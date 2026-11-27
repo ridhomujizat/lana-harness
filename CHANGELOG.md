@@ -7,6 +7,10 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+### Changed
+
+- Workbench: the Agents list shows the newest agent first in each group, by its last output, else by when it was created.
+
 ## [0.6.0-beta.14] - 2026-11-26
 
 ### Added
