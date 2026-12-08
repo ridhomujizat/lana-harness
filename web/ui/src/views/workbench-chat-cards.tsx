@@ -140,7 +140,19 @@ export function QuestionCard({ item, dialog, actions }: { item: ChatItem; dialog
         {questions.length > 1 ? (
           <div className="wbc-tabs" role="tablist">
             {questions.map((qq, i) => (
-              <button key={i} type="button" role="tab" aria-selected={i === tab} className={i === tab ? "is-active" : ""} onClick={() => setTab(i)}>
+              <button
+                key={i}
+                type="button"
+                role="tab"
+                aria-selected={i === tab}
+                className={i === tab ? "is-active" : ""}
+                disabled={actions.disabled}
+                onClick={() => {
+                  if (i === tab) return;
+                  actions.keys(tabKeys(tab, i));
+                  setTab(i);
+                }}
+              >
                 {qq.header || "Question " + (i + 1)}
                 {picked[i]?.length ? <Ic name="check" size={12} /> : null}
               </button>
@@ -194,8 +206,20 @@ export function QuestionCard({ item, dialog, actions }: { item: ChatItem; dialog
           <button type="button" className="wbc-btn" disabled={actions.disabled} onClick={() => actions.keys(["esc"])}>
             Skip
           </button>
-          <button type="button" className="wbc-btn wbc-btn-primary" disabled={actions.disabled} onClick={() => actions.keys(["enter"])}>
-            {tab >= questions.length - 1 ? "Submit" : "Next"}
+          <button
+            type="button"
+            className="wbc-btn wbc-btn-primary"
+            disabled={actions.disabled}
+            onClick={() => {
+              /* Enter on a checkbox list ticks the option under the cursor,
+                 so a multi-select question moves on with → instead. */
+              if (q.multi_select) {
+                actions.keys(["right"]);
+                if (tab < questions.length - 1) setTab(tab + 1);
+              } else actions.keys(["enter"]);
+            }}
+          >
+            {tab >= questions.length - 1 && !q.multi_select ? "Submit" : "Next"}
           </button>
         </span>
       </div>
@@ -325,6 +349,17 @@ export function ScreenQuestionCard({ dialog, actions }: { dialog: ChatDialog; ac
       {dialog.body?.length ? (
         <div className="wbc-q-review">
           {dialog.body.map((line, n) => {
+            /* Claude Code 2.1.339+ lists "Header:  answer" on one line. */
+            const pair = /^([^:→➜>●•·][^:]{0,59}):\s{2,}(\S.*)$/.exec(line);
+            if (pair) {
+              const none = /^not answered$/i.test(pair[2]!.trim());
+              return (
+                <div key={n} className="wbc-q-review-pair">
+                  <span className="wbc-q-review-q">{pair[1]}</span>
+                  <span className={none ? "wbc-q-review-none" : "wbc-q-review-a"}>{none ? "Not answered" : "→ " + pair[2]}</span>
+                </div>
+              );
+            }
             const answer = /^[→➜>]\s*/.test(line);
             return (
               <div key={n} className={answer ? "wbc-q-review-a" : "wbc-q-review-q"}>
@@ -363,7 +398,7 @@ export function ScreenQuestionCard({ dialog, actions }: { dialog: ChatDialog; ac
         })}
         {typeAt >= 0 ? (
           <div className="wbc-q-option is-other">
-            <span className="wbc-radio" aria-hidden="true" />
+            <span className={multi ? "wbc-check" : "wbc-radio"} aria-hidden="true" />
             <span className="wbc-q-label">Other:</span>
             <input
               value={other}
@@ -414,7 +449,7 @@ export function ScreenQuestionCard({ dialog, actions }: { dialog: ChatDialog; ac
               {dialog.options[nextAt]!.label.trim()}
             </button>
           ) : tabs.length > 1 && activeTab !== tabs.length - 1 ? (
-            <button type="button" className="wbc-btn wbc-btn-primary" disabled={actions.disabled} onClick={() => actions.keys(["tab"])}>
+            <button type="button" className="wbc-btn wbc-btn-primary" disabled={actions.disabled} onClick={() => actions.keys(["right"])}>
               Next
             </button>
           ) : null}

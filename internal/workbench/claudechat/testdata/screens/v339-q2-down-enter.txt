@@ -1,0 +1,44 @@
+
+ ▐▛███▛█   Claude Code v2.1.339
+▝▜██████▀  Haiku 5.5 with high effort · Claude Pro
+ ▝▝   ▝▝   /private/tmp/claude-501/s/324972903555/scratchpad/proj
+
+
+❯ Use the AskUserQuestion tool once with three questions: (1) header Color, single select: Red, Blue, Green;
+  (2) header Toppings, multiSelect true: Cheese, Mushroom, Olive, Pepper; (3) header Size, single select:
+  Small, Large. Give each option a short description and mark one option Recommended. Do nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Color   Toppings ✔   Size   Submit
+
+  Which toppings do you want? Select all that apply.
+    1. [✔] Cheese (Recommended)
+           Classic, mild, melts well. Most people pick it.
+  ❯ 2. [✔] Mushroom
+           Earthy, savory flavor with a soft texture.
+    3. [ ] Olive
+           Salty, briny bite. Pairs well with cheese.
+    4. [ ] Pepper
+           Sweet or spicy crunch, depending on the type.
+    5. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · Space to toggle · Esc to cancel

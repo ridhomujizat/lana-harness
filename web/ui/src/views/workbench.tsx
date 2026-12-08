@@ -242,6 +242,13 @@ function SpaceTile({ space, label, size = 22 }: { space: WbSpace; label: string;
   );
 }
 
+/* The time an agent row sorts by: its last output, else its creation; 0 when
+   neither parses. */
+export function agentTime(s: WorkbenchSession): number {
+  const t = Date.parse(s.last_output || s.created || "");
+  return Number.isNaN(t) ? 0 : t;
+}
+
 function tabStatus(tab: WbTab, sessions: Sessions): Status {
   const statuses = tabSessions(tab).map((id) => statusOf(sessions[id]));
   return STATUS_ORDER.find((s) => statuses.includes(s)) || "idle";
@@ -285,7 +292,10 @@ function Panel(props: PanelProps) {
   const grouping = layout.grouping || "space";
   const space = pickSpace(layout);
 
-  const agents = Object.values(sessions).filter(isAgent);
+  /* Newest first: the last output, else the creation time. */
+  const agents = Object.values(sessions)
+    .filter(isAgent)
+    .sort((a, b) => agentTime(b) - agentTime(a));
   const spaceOf = (id: string) => locate(layout, id)?.space;
 
   const row = (s: WorkbenchSession, showSpace: boolean) => {

@@ -231,6 +231,32 @@ func TestMirrorSnapshotWideCharMarks(t *testing.T) {
 	}
 }
 
+// TestMirrorSnapshotReverseVideoMarks checks that a reverse-video cell is
+// marked like a background-coloured one: Claude Code v2.1.339 draws the active
+// question chip with SGR 7, and the parser reads the marks to find it.
+func TestMirrorSnapshotReverseVideoMarks(t *testing.T) {
+	m := NewMirror(20, 3)
+	defer m.Close()
+
+	if _, err := m.Write([]byte("A\x1b[7mB\x1b[27mC")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	lines, marked := m.Snapshot()
+	if len(lines) == 0 || len(marked) == 0 {
+		t.Fatalf("Snapshot() = %q, %v; want at least one row", lines, marked)
+	}
+	line, row := lines[0], marked[0]
+	var markedRunes []rune
+	for i, r := range []rune(line) {
+		if i < len(row) && row[i] {
+			markedRunes = append(markedRunes, r)
+		}
+	}
+	if string(markedRunes) != "B" {
+		t.Errorf("marked runes = %q, want %q; line=%q row=%v", string(markedRunes), "B", line, row)
+	}
+}
+
 // TestMirrorNoopOSC7702 checks that the no-op OSC 7702 marker does not disturb
 // the screen.
 func TestMirrorNoopOSC7702(t *testing.T) {

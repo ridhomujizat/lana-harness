@@ -628,6 +628,22 @@
   color: var(--green, #4fae6b);
 }
 
+.wbc-q-review-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wbc-q-review-pair + .wbc-q-review-pair {
+  margin-top: 6px;
+}
+
+.wbc-q-review-none {
+  padding-left: 14px;
+  color: var(--wb-term-dim);
+  font-style: italic;
+}
+
 .wbc-card-ask .wbc-tab.is-done {
   border-color: var(--wbc-line-strong);
 }
@@ -885,6 +901,11 @@
 .wbc-q-option.is-other {
   align-items: center;
   cursor: default;
+}
+
+.wbc-q-option.is-other .wbc-q-label {
+  flex: none;
+  white-space: nowrap;
 }
 
 .wbc-q-option.is-other input {

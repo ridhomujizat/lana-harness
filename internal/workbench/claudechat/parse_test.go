@@ -703,3 +703,256 @@ func contains(ss []string, want string) bool {
 	}
 	return false
 }
+
+// optionDetail is one option expected in full: label, description and the two
+// selection marks.
+type optionDetail struct {
+	key, label, description string
+	selected, checked       bool
+}
+
+func wantOptionDetails(t *testing.T, got []DialogOption, want []optionDetail) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("options = %+v, want %d options", got, len(want))
+	}
+	for i, w := range want {
+		o := got[i]
+		if o.Key != w.key || o.Label != w.label || o.Description != w.description ||
+			o.Selected != w.selected || o.Checked != w.checked {
+			t.Errorf("option %d = %+v, want {key:%q label:%q description:%q selected:%v checked:%v}",
+				i, o, w.key, w.label, w.description, w.selected, w.checked)
+		}
+	}
+}
+
+// parseRawScreen replays a raw pane fixture into a 110x44 mirror and parses its
+// marked screen, so the active chip can be read.
+func parseRawScreen(t *testing.T, name string) Screen {
+	t.Helper()
+	m := NewMirror(110, 44)
+	defer m.Close()
+	writeRaw(t, m, rawPane(t, name), 0)
+	lines, marked := m.Snapshot()
+	return ParseScreenMarked(lines, marked)
+}
+
+// TestParseV339Screens covers Claude Code v2.1.339's AskUserQuestion dialogs as
+// plain screen text: the "Ask" tab row, options whose descriptions align under
+// the label, the "Type something else" row and the review page.
+func TestParseV339Screens(t *testing.T) {
+	cases := []struct {
+		file    string
+		kind    string // "" means no dialog
+		title   string
+		multi   bool
+		tabs    []tabWant
+		options []optionDetail
+		body    []string
+	}{
+		{file: "v339-q1-color.txt", kind: "question", title: "Which color do you want?",
+			tabs: []tabWant{{"Color", false}, {"Toppings", false}, {"Size", false}, {"Submit", false}},
+			options: []optionDetail{
+				{key: "1", label: "Blue (Recommended)", description: "Cool, calm tone. Safe default choice.", selected: true},
+				{key: "2", label: "Red", description: "Bold, high-energy tone that stands out."},
+				{key: "3", label: "Green", description: "Fresh, natural tone tied to growth or go-ahead."},
+				{key: "4", label: "Type something else"},
+			}},
+		{file: "v339-q2-multi.txt", kind: "question", title: "Which toppings do you want? Select all that apply.", multi: true,
+			tabs: []tabWant{{"Color", false}, {"Toppings", false}, {"Size", false}, {"Submit", false}},
+			options: []optionDetail{
+				{key: "1", label: "Cheese (Recommended)", description: "Classic, mild, melts well. Most people pick it.", selected: true},
+				{key: "2", label: "Mushroom", description: "Earthy, savory flavor with a soft texture."},
+				{key: "3", label: "Olive", description: "Salty, briny bite. Pairs well with cheese."},
+				{key: "4", label: "Pepper", description: "Sweet or spicy crunch, depending on the type."},
+				{key: "5", label: "Type something else"},
+				{key: "", label: "Next"},
+			}},
+		{file: "v339-q2-space.txt", kind: "question", title: "Which toppings do you want? Select all that apply.", multi: true,
+			tabs: []tabWant{{"Color", false}, {"Toppings", true}, {"Size", false}, {"Submit", false}},
+			options: []optionDetail{
+				{key: "1", label: "Cheese (Recommended)", description: "Classic, mild, melts well. Most people pick it.", selected: true, checked: true},
+				{key: "2", label: "Mushroom", description: "Earthy, savory flavor with a soft texture."},
+				{key: "3", label: "Olive", description: "Salty, briny bite. Pairs well with cheese."},
+				{key: "4", label: "Pepper", description: "Sweet or spicy crunch, depending on the type."},
+				{key: "5", label: "Type something else"},
+				{key: "", label: "Next"},
+			}},
+		{file: "v339-q2-type-typed.txt", kind: "question", title: "Which toppings do you want? Select all that apply.", multi: true,
+			options: []optionDetail{
+				{key: "1", label: "Cheese (Recommended)", description: "Classic, mild, melts well. Most people pick it.", checked: true},
+				{key: "2", label: "Mushroom", description: "Earthy, savory flavor with a soft texture."},
+				{key: "3", label: "Olive", description: "Salty, briny bite. Pairs well with cheese."},
+				{key: "4", label: "Pepper", description: "Sweet or spicy crunch, depending on the type."},
+				{key: "5", label: "anchovy", selected: true, checked: true},
+				{key: "", label: "Next"},
+			}},
+		{file: "v339-q3-size.txt", kind: "question", title: "Which size do you want?",
+			tabs: []tabWant{{"Color", false}, {"Toppings", true}, {"Size", false}, {"Submit", false}},
+			options: []optionDetail{
+				{key: "1", label: "Large (Recommended)", description: "More servings. Good for sharing or big appetites.", selected: true},
+				{key: "2", label: "Small", description: "Single serving. Lighter and quicker."},
+				{key: "3", label: "Type something else"},
+			}},
+		{file: "v339-q4-submit.txt", kind: "question", title: "Review your answers",
+			tabs: []tabWant{{"Color", false}, {"Toppings", true}, {"Size", true}, {"Submit", false}},
+			body: []string{
+				"Color:     Not answered",
+				"Toppings:  Cheese (Recommended), anchovy",
+				"Size:      medium",
+			},
+			options: []optionDetail{
+				{key: "1", label: "Submit answers", selected: true},
+				{key: "2", label: "Cancel"},
+			}},
+		{file: "v339-qp1-preview.txt", kind: "question", title: "Which layout do you want?",
+			options: []optionDetail{
+				{key: "1", label: "Grid", description: "Items in rows and columns: [ a ][ b ][ c ] / [ d ][ e ][ f ]", selected: true},
+				{key: "2", label: "List", description: "Items stacked one per row: [ a ] / [ b ] / [ c ]"},
+				{key: "3", label: "Type something else"},
+			}},
+		{file: "v339-p1-permission.txt", kind: "permission", title: "Do you want to proceed?",
+			options: []optionDetail{
+				{key: "1", label: "Yes", selected: true},
+				{key: "2", label: "Yes, and don't ask again for mkdir -p zz and touch zz/a.txt commands in /private/tmp/claude-501/s/324972903555/scratchpad/proj"},
+				{key: "3", label: "Yes, and switch to auto mode · auto mode handles these prompts for you"},
+				{key: "4", label: "No"},
+			}},
+		{file: "v339-plan1.txt", kind: "plan", title: "Would you like to proceed?",
+			options: []optionDetail{
+				{key: "1", label: "Yes, and use auto mode", selected: true},
+				{key: "2", label: "Yes, manually approve edits"},
+				{key: "3", label: "Tell Claude what to change", description: "shift+tab to approve with this feedback"},
+			}},
+		{file: "v339-plan2-typed.txt", kind: "plan", title: "Would you like to proceed?",
+			options: []optionDetail{
+				{key: "1", label: "Yes, and use auto mode"},
+				{key: "2", label: "Yes, manually approve edits"},
+				{key: "3", label: "write hey instead of hi", description: "shift+tab to approve with this feedback", selected: true},
+			}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.file, func(t *testing.T) {
+			s := ParseScreen(loadScreen(t, tc.file))
+			d := wantDialog(t, s, tc.kind, tc.title)
+			if d == nil {
+				return
+			}
+			if d.Multi != tc.multi {
+				t.Errorf("Multi = %v, want %v", d.Multi, tc.multi)
+			}
+			if tc.tabs != nil {
+				wantTabs(t, d.Tabs, tc.tabs)
+			}
+			if tc.options != nil {
+				wantOptionDetails(t, d.Options, tc.options)
+			}
+			if tc.body != nil {
+				wantBody(t, d.Body, tc.body)
+			}
+		})
+	}
+}
+
+// TestParseV339Modes covers the idle v2.1.339 screens: the footer's mode is read
+// and no dialog is open.
+func TestParseV339Modes(t *testing.T) {
+	cases := []struct {
+		file string
+		mode string
+	}{
+		{"v339-mode-1.txt", "default"},
+		{"v339-q5-after.txt", "auto"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.file, func(t *testing.T) {
+			checkMode(tc.mode)(t, ParseScreen(loadScreen(t, tc.file)))
+		})
+	}
+}
+
+// TestParseV339Tabs covers the active chip of the v2.1.339 tab row: it is drawn
+// in reverse video, so only the marked screen from the raw replay tells it
+// apart.
+func TestParseV339Tabs(t *testing.T) {
+	cases := []struct {
+		raw    string
+		title  string
+		tabs   []tabWant
+		active []string
+	}{
+		{raw: "v339-q1-color.raw", title: "Which color do you want?",
+			tabs:   []tabWant{{"Color", false}, {"Toppings", false}, {"Size", false}, {"Submit", false}},
+			active: []string{"Color"}},
+		{raw: "v339-q2-multi.raw", title: "Which toppings do you want? Select all that apply.",
+			tabs:   []tabWant{{"Color", false}, {"Toppings", false}, {"Size", false}, {"Submit", false}},
+			active: []string{"Toppings"}},
+		{raw: "v339-q2-space.raw", title: "Which toppings do you want? Select all that apply.",
+			tabs:   []tabWant{{"Color", false}, {"Toppings", true}, {"Size", false}, {"Submit", false}},
+			active: []string{"Toppings"}},
+		{raw: "v339-q3-size.raw", title: "Which size do you want?",
+			tabs:   []tabWant{{"Color", false}, {"Toppings", true}, {"Size", false}, {"Submit", false}},
+			active: []string{"Size"}},
+		{raw: "v339-q4-submit.raw", title: "Review your answers",
+			tabs:   []tabWant{{"Color", false}, {"Toppings", true}, {"Size", true}, {"Submit", false}},
+			active: []string{"Submit"}},
+		{raw: "v339-qp1-preview.raw", title: "Which layout do you want?",
+			tabs: []tabWant{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.raw, func(t *testing.T) {
+			d := wantDialog(t, parseRawScreen(t, tc.raw), "question", tc.title)
+			if d == nil {
+				return
+			}
+			wantTabs(t, d.Tabs, tc.tabs)
+			wantActive(t, d.Tabs, tc.active...)
+		})
+	}
+}
+
+// TestParseV339NextCursor covers a multi-select question whose ❯ cursor sits on
+// the keyless "Next" row: the row stays an option and carries the selection,
+// while the numbered options stay unselected.
+func TestParseV339NextCursor(t *testing.T) {
+	s := ParseScreen(loadScreen(t, "v339-q2-next-cursor.txt"))
+	d := wantDialog(t, s, "question", "Which toppings do you want? Select all that apply.")
+	if d == nil {
+		return
+	}
+	if !d.Multi {
+		t.Errorf("Multi = false, want true")
+	}
+	wantOptionDetails(t, d.Options, []optionDetail{
+		{key: "1", label: "Cheese (Recommended)", description: "Classic, mild, melts well. Most people pick it.", checked: true},
+		{key: "2", label: "Mushroom", description: "Earthy, savory flavor with a soft texture."},
+		{key: "3", label: "Olive", description: "Salty, briny bite. Pairs well with cheese."},
+		{key: "4", label: "Pepper", description: "Sweet or spicy crunch, depending on the type."},
+		{key: "5", label: "anchovy", checked: true},
+		{key: "", label: "Next", selected: true},
+	})
+	for i, o := range d.Options[:len(d.Options)-1] {
+		if o.Selected {
+			t.Errorf("option %d = %+v, want no selection", i, o)
+		}
+	}
+}
+
+// TestParseV339MultiKind pins the reported bug: a multi-select question with no
+// option checked yet must still parse as a question, both as plain text and
+// through the mirror.
+func TestParseV339MultiKind(t *testing.T) {
+	for _, s := range []Screen{
+		ParseScreen(loadScreen(t, "v339-q2-multi.txt")),
+		parseRawScreen(t, "v339-q2-multi.raw"),
+	} {
+		d := wantDialog(t, s, "question", "Which toppings do you want? Select all that apply.")
+		if d == nil {
+			continue
+		}
+		if !d.Multi {
+			t.Errorf("Multi = false, want true")
+		}
+		wantTabs(t, d.Tabs, []tabWant{{"Color", false}, {"Toppings", false}, {"Size", false}, {"Submit", false}})
+	}
+}
