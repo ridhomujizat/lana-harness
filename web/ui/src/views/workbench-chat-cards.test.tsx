@@ -1,0 +1,79 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import type { ChatDialog } from "../api/workbench-chat";
+import { ScreenQuestionCard } from "./workbench-chat-cards";
+
+/* Dialogs as the daemon parses Claude Code 2.1.339 screens
+   (internal/workbench/claudechat/testdata/screens/v339-*.txt). */
+const tabs = (active: number, done: number[] = []) =>
+  ["Color", "Toppings", "Size", "Submit"].map((label, i) => ({ label, done: done.includes(i), active: i === active }));
+
+const multi: ChatDialog = {
+  kind: "question",
+  title: "Which toppings do you want? Select all that apply.",
+  lines: [],
+  tabs: tabs(1),
+  multi: true,
+  options: [
+    { key: "1", label: "Cheese (Recommended)", selected: true, description: "Classic, mild." , checked: true },
+    { key: "2", label: "Mushroom", selected: false, description: "Earthy." },
+    { key: "3", label: "Olive", selected: false },
+    { key: "4", label: "Pepper", selected: false },
+    { key: "5", label: "Type something else", selected: false },
+    { key: "", label: "Next", selected: false },
+  ],
+};
+
+describe("ScreenQuestionCard", () => {
+  it("shows multi-select options as checkboxes with their ticks", () => {
+    const keys = vi.fn();
+    const { container } = render(<ScreenQuestionCard dialog={multi} actions={{ keys, openTerminal: () => {} }} />);
+    const options = container.querySelectorAll(".wbc-q-option:not(.is-other)");
+    expect(options).toHaveLength(4);
+    expect(container.querySelectorAll(".wbc-q-option .wbc-check")).toHaveLength(5);
+    expect(options[0]!.classList.contains("is-on")).toBe(true);
+    expect(options[1]!.classList.contains("is-on")).toBe(false);
+    expect(screen.getByText("Recommended")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Toppings" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("toggles an option by moving the cursor to it and pressing Enter", () => {
+    const keys = vi.fn();
+    render(<ScreenQuestionCard dialog={multi} actions={{ keys, openTerminal: () => {} }} />);
+    fireEvent.click(screen.getByText("Olive"));
+    expect(keys).toHaveBeenLastCalledWith(["down", "down", "enter"]);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(keys).toHaveBeenLastCalledWith(["down", "down", "down", "down", "down", "enter"]);
+    fireEvent.click(screen.getByRole("tab", { name: "Size" }));
+    expect(keys).toHaveBeenLastCalledWith(["right"]);
+  });
+
+  it("types a free answer on the Type something else row", () => {
+    const keys = vi.fn();
+    const { container } = render(<ScreenQuestionCard dialog={multi} actions={{ keys, openTerminal: () => {} }} />);
+    const input = container.querySelector(".wbc-q-option.is-other input")!;
+    fireEvent.change(input, { target: { value: "anchovy" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(keys).toHaveBeenLastCalledWith(["down", "down", "down", "down", "enter", "text:anchovy", "enter"]);
+  });
+
+  it("lists the review answers of the Submit step", () => {
+    const review: ChatDialog = {
+      kind: "question",
+      title: "Review your answers",
+      lines: [],
+      tabs: tabs(3, [1, 2]),
+      body: ["Color:     Not answered", "Toppings:  Cheese (Recommended), anchovy", "Size:      medium"],
+      options: [
+        { key: "1", label: "Submit answers", selected: true },
+        { key: "2", label: "Cancel", selected: false },
+      ],
+    };
+    const { container } = render(<ScreenQuestionCard dialog={review} actions={{ keys: vi.fn(), openTerminal: () => {} }} />);
+    const pairs = container.querySelectorAll(".wbc-q-review-pair");
+    expect(pairs).toHaveLength(3);
+    expect(pairs[0]!.querySelector(".wbc-q-review-none")!.textContent).toBe("Not answered");
+    expect(pairs[1]!.textContent).toBe("Toppings→ Cheese (Recommended), anchovy");
+    expect(screen.getByText("Submit answers")).toBeTruthy();
+  });
+});

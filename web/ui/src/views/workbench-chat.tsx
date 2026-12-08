@@ -19,6 +19,7 @@ import { Composer, modelLabel } from "./workbench-chat-composer";
 import { AgentLogo } from "./agent-logo";
 import { FallbackCard, PermissionCard, PlanCard, QuestionCard, ScreenQuestionCard, type CardActions } from "./workbench-chat-cards";
 import { BackgroundTray, SubagentRow, TasksContext } from "./workbench-chat-tasks";
+import { CLAUDE_TESTED_VERSION, ackVersion, ackedVersion, isUntestedClaude } from "./workbench-chat-version";
 
 /* Spec 71: the Claude Code chat view of a Workbench pane. It reads the
    daemon's chat stream (the transcript plus a mirror of the screen) and is
@@ -135,6 +136,22 @@ export function planTextFor(items: ChatItem[], plan: ChatItem): string {
   for (let i = at - 1; i >= 0; i--) {
     const it = items[i]!;
     if (it.kind === "plan") break;
+    const path = typeof it.input?.file_path === "string" ? (it.input.file_path as string) : "";
+    if (it.kind === "tool" && it.name === "Write" && /\/plans\/[^/]+\.md$/.test(path)) {
+      const content = typeof it.input?.content === "string" ? (it.input.content as string) : it.diff?.new || "";
+      if (content.trim()) return content;
+    }
+  }
+  return "";
+}
+
+/* The plan of an approval prompt on screen that the transcript does not
+   have yet: Claude Code 2.1.339 writes ExitPlanMode only once it is
+   answered, so take the last Write to a plans/ file of the current turn. */
+export function screenPlanText(items: ChatItem[]): string {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]!;
+    if (it.kind === "user" || it.kind === "command" || it.kind === "plan") return "";
     const path = typeof it.input?.file_path === "string" ? (it.input.file_path as string) : "";
     if (it.kind === "tool" && it.name === "Write" && /\/plans\/[^/]+\.md$/.test(path)) {
       const content = typeof it.input?.content === "string" ? (it.input.content as string) : it.diff?.new || "";
@@ -718,6 +735,7 @@ export function ChatPane(props: ChatPaneProps) {
   const [toast, setToast] = useState("");
   const [drops, setDrops] = useState<File[] | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [versionAck, setVersionAck] = useState(ackedVersion);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -835,6 +853,10 @@ export function ChatPane(props: ChatPaneProps) {
     if (openQuestion && (blocked || dialog?.kind === "question")) return null; /* shown inline */
     if (openPlan && (blocked || dialog?.kind === "plan")) return null; /* shown inline */
     if (dialog && dialog.options.length && dialog.kind === "question") return <ScreenQuestionCard dialog={dialog} actions={actions} />;
+    if (dialog && dialog.options.length && dialog.kind === "plan") {
+      const item: ChatItem = { id: "screen-plan", kind: "plan", state: "pending", plan: screenPlanText(view) };
+      return <PlanCard dialog={dialog} item={item} actions={actions} />;
+    }
     if (dialog && dialog.options.length) return <PermissionCard dialog={dialog} pending={pendingTool} actions={actions} />;
     if (blocked) return <FallbackCard actions={actions} />;
     return null;
@@ -922,6 +944,29 @@ export function ChatPane(props: ChatPaneProps) {
         }}
       >
         <div className="wbc-col">
+          {meta && isUntestedClaude(meta.version) && versionAck !== meta.version ? (
+            <div className="wbc-banner" role="status">
+              <Ic name="info" size={14} />
+              <span>
+                Claude Code {meta.version} is newer than the version this chat was tested with ({CLAUDE_TESTED_VERSION}). If a question or
+                permission card looks wrong, answer it in the terminal.
+              </span>
+              <span className="wb-spacer" />
+              <button type="button" className="wbc-link" onClick={props.onOpenTerminal}>
+                Open terminal
+              </button>
+              <button
+                type="button"
+                className="wbc-link"
+                onClick={() => {
+                  ackVersion(meta.version);
+                  setVersionAck(meta.version);
+                }}
+              >
+                Got it
+              </button>
+            </div>
+          ) : null}
           {meta && meta.unknown_lines > 0 ? (
             <div className="wbc-banner">
               <Ic name="triangle-alert" size={14} />
@@ -964,6 +1009,13 @@ export function ChatPane(props: ChatPaneProps) {
             if (b.type === "thinking" && !(working && bi === blocks.length - 1)) return null;
             if (b.type === "question") {
               const isOpen = !b.item.answered && b.item.id === openQuestion?.id && blocked;
+              /* The screen is the truth while the dialog is open (cursor,
+                 ticks, tab): Claude Code 2.1.339 writes the question to the
+                 transcript before it is answered, and the transcript card
+                 cannot see what the terminal holds. */
+              if (isOpen && dialog?.kind === "question" && dialog.options.length) {
+                return <ScreenQuestionCard key={key} dialog={dialog} actions={actions} />;
+              }
               return isOpen ? (
                 <QuestionCard key={key} item={b.item} dialog={dialog} actions={actions} />
               ) : (

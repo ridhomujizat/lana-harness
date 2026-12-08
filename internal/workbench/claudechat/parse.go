@@ -21,9 +21,10 @@ type DialogOption struct {
 }
 
 // DialogTab is one chip of a question dialog's tab row. Done marks the chips
-// whose step is finished ("✔"/"☒"). Active marks the chip of the question on
-// screen: its span carries a non-default background on the chips row, so it is
-// read from the screen's marks (spec 71 REQ-WC-021).
+// whose step is finished ("✔"/"☒" or a v2.1.339 trailing " ✔"). Active marks the
+// chip of the question on screen: its span is drawn with a non-default
+// background or in reverse video, so it is read from the screen's marks (spec 71
+// REQ-WC-021).
 type DialogTab struct {
 	Label  string `json:"label"`
 	Done   bool   `json:"done"`
@@ -110,11 +111,11 @@ func ParseScreen(lines []string) Screen {
 	return ParseScreenMarked(lines, nil)
 }
 
-// ParseScreenMarked is ParseScreen with the per-rune background marks a mirror
-// reports: marked[row][i] is true when the i-th rune of lines[row] sits in a
-// cell whose background colour is not the default. The marks tell which chip of
-// a question dialog is active. A nil or short marked leaves every tab inactive,
-// which is what ParseScreen does (spec 71 REQ-WC-021).
+// ParseScreenMarked is ParseScreen with the per-rune marks a mirror reports:
+// marked[row][i] is true when the i-th rune of lines[row] sits in a cell drawn
+// with a non-default background or in reverse video. The marks tell which chip
+// of a question dialog is active. A nil or short marked leaves every tab
+// inactive, which is what ParseScreen does (spec 71 REQ-WC-021).
 func ParseScreenMarked(lines []string, marked [][]bool) Screen {
 	// A wide terminal draws Claude Code's side panel to the right of the
 	// conversation; cut it off before anything reads a line so its text does
@@ -449,32 +450,94 @@ func buildDialog(lines []string, group []rawOption, marked [][]bool) *Dialog {
 	}
 	titleIdx, title := findTitle(lines, firstOpt)
 	var tabs []DialogTab
+	tabRow := false
+	var summary []string
 	if chipsIdx, spans := findChips(lines, firstOpt); chipsIdx >= 0 {
-		tabs = chipTabs(spans, markRow(marked, chipsIdx))
+		tabRow = isTabRow(lines[chipsIdx])
+		if len(spans) > 0 {
+			tabs = chipTabs(spans, markRow(marked, chipsIdx))
+		}
 		// A chips line names a question dialog: its title is the first line
 		// under the chips, not the nearest "?" line.
 		if ti, tt := titleBelowChips(lines, chipsIdx, firstOpt); ti >= 0 {
 			titleIdx, title = ti, tt
 		}
+		// The v2.1.339 review page lists the answers instead of a title.
+		if tabRow {
+			if entries, ok := submitSummary(lines, chipsIdx, firstOpt); ok {
+				title, summary = "Review your answers", entries
+			}
+		}
 	}
-	opts := buildOptions(lines, group, title)
+	question := tabRow || len(tabs) > 0 || questionOptions(lines, group)
+	opts := buildOptions(lines, group, title, question)
 	if len(opts) < 2 {
 		return nil
 	}
 	kind := dialogKind(lines, title, titleIdx, firstOpt)
-	if len(tabs) > 0 {
+	if question {
 		kind = "question"
+	}
+	body := dialogBody(lines, titleIdx, firstOpt)
+	if summary != nil {
+		body = summary
 	}
 	return &Dialog{
 		Kind:    kind,
 		Title:   title,
 		Lines:   dialogLines(lines, titleIdx, firstOpt),
-		Body:    dialogBody(lines, titleIdx, firstOpt),
+		Body:    body,
 		Tabs:    tabs,
 		Options: opts,
 		Preview: preview,
 		Multi:   hasCheckboxOption(group),
 	}
+}
+
+// isTabRow reports whether a line is the v2.1.339 "Ask" tab row (a chip list
+// or the single-question "Ask · Header").
+func isTabRow(line string) bool {
+	_, ok := parseTabRow(line)
+	return ok
+}
+
+// questionOptions reports whether a run names a question dialog: a checkbox
+// option, a "Type something" free-text row, or a "switch"/"toggle" hint.
+func questionOptions(lines []string, group []rawOption) bool {
+	if hasCheckboxOption(group) {
+		return true
+	}
+	for _, o := range group {
+		if strings.HasPrefix(o.label, "Type something") {
+			return true
+		}
+	}
+	return containsAny(lines, "←/→ to switch") || containsAny(lines, "Space to toggle")
+}
+
+// summaryRE matches a v2.1.339 review page's "Header:  value" answer line.
+var summaryRE = regexp.MustCompile(`^\s*[^:\s][^:]*:[ ]{2,}\S`)
+
+// submitSummary reads the answered questions below a v2.1.339 review page's tab
+// row: consecutive "Header:  value" lines between the row and the first option.
+// ok is false unless every such line matches, so a plain title is never taken
+// for a summary.
+func submitSummary(lines []string, chipsIdx, firstOpt int) ([]string, bool) {
+	var out []string
+	for i := chipsIdx + 1; i < firstOpt && i < len(lines); i++ {
+		t := strings.TrimSpace(lines[i])
+		if t == "" || isRule(lines[i]) {
+			continue
+		}
+		if !summaryRE.MatchString(lines[i]) {
+			return nil, false
+		}
+		out = append(out, t)
+	}
+	if len(out) == 0 {
+		return nil, false
+	}
+	return out, true
 }
 
 // hasCheckboxOption reports whether any option of a run carries a bracketed
@@ -490,17 +553,73 @@ func hasCheckboxOption(group []rawOption) bool {
 
 // findChips finds the chips line of a question dialog: a line above the first
 // option, inside the dialog box (before its top rule), that carries ☐/☒/✔
-// chips. It returns the line index and the chips it holds, or -1.
+// chips or a v2.1.339 "Ask" tab row. It returns the line index and the chips it
+// holds, or -1.
 func findChips(lines []string, firstOpt int) (int, []chipSpan) {
 	for i := firstOpt - 1; i >= 0; i-- {
 		if isRule(lines[i]) {
 			return -1, nil
+		}
+		if spans, ok := parseTabRow(lines[i]); ok {
+			return i, spans
 		}
 		if spans, ok := parseChipsLine(lines[i]); ok {
 			return i, spans
 		}
 	}
 	return -1, nil
+}
+
+// parseTabRow reads the v2.1.339 question tab row: "Ask" followed by chips
+// separated by two or more spaces, a finished chip carrying a trailing " ✔".
+// The single-question header "Ask · Layout" carries no chips and returns an
+// empty, non-nil result. Each chip keeps the rune span it occupies in the line.
+func parseTabRow(line string) ([]chipSpan, bool) {
+	trimmed := strings.TrimLeftFunc(line, unicode.IsSpace)
+	if trimmed != "Ask" && !strings.HasPrefix(trimmed, "Ask ") {
+		return nil, false
+	}
+	rest := trimmed[len("Ask"):]
+	if strings.HasPrefix(rest, " ·") {
+		return nil, true
+	}
+	runes := []rune(line)
+	i := leadingIndent(line) + utf8.RuneCountInString("Ask")
+	var spans []chipSpan
+	for i < len(runes) {
+		for i < len(runes) && unicode.IsSpace(runes[i]) {
+			i++
+		}
+		if i >= len(runes) {
+			break
+		}
+		start := i
+		j := start
+		for j < len(runes) {
+			if !unicode.IsSpace(runes[j]) {
+				j++
+				continue
+			}
+			k := j
+			for k < len(runes) && unicode.IsSpace(runes[k]) {
+				k++
+			}
+			if k-j >= 2 {
+				break
+			}
+			// A single space stays inside the chip, as in "Toppings ✔".
+			j = k
+		}
+		seg := string(runes[start:j])
+		tab := DialogTab{Label: strings.TrimSpace(seg)}
+		if strings.HasSuffix(seg, " ✔") {
+			tab.Label = strings.TrimSpace(strings.TrimSuffix(seg, " ✔"))
+			tab.Done = true
+		}
+		spans = append(spans, chipSpan{tab: tab, start: start, end: j})
+		i = j
+	}
+	return spans, true
 }
 
 // titleBelowChips returns the first non-empty line between a chips line and the
@@ -687,10 +806,10 @@ func joinWrappedTitle(lines []string, idx int) (int, string) {
 }
 
 // buildOptions finalizes a run's options: it strips any multi-select marker,
-// joins wrapped label continuations and deeper-indented descriptions, marks a
-// selection, and repairs the permission prompt whose "1. Yes" was overwritten
-// by a render glitch.
-func buildOptions(lines []string, group []rawOption, title string) []DialogOption {
+// joins wrapped label continuations, keeps a question option's description,
+// marks a selection, and repairs the permission prompt whose "1. Yes" was
+// overwritten by a render glitch.
+func buildOptions(lines []string, group []rawOption, title string, question bool) []DialogOption {
 	extra, extraIdx := unnumberedOptions(lines, group)
 	opts := make([]DialogOption, 0, len(group))
 	for gi, o := range group {
@@ -714,11 +833,12 @@ func buildOptions(lines []string, group []rawOption, title string) []DialogOptio
 				continue
 			}
 			indent := leadingIndent(lines[i])
-			// A checkbox option's description is indented to the option's label
-			// column, which sits after the marker; it must go to Description and
-			// never be joined into the label. A wrapped label of a plain option
-			// also starts at its label column, so this test is checkbox-only.
-			if !labelDone && hasNext && checkbox && indent == o.labelCol {
+			// A description sits at the option's label column. A question's
+			// plain option and a checkbox option both align it under the label
+			// text, so it must go to Description and never be joined into the
+			// label. A wrapped permission/plan label starts there too, hence the
+			// question-only test.
+			if !labelDone && hasNext && (checkbox || question) && indent == o.labelCol {
 				opt.Description = strings.TrimSpace(opt.Description + " " + t)
 				continue
 			}
@@ -743,6 +863,11 @@ func buildOptions(lines []string, group []rawOption, title string) []DialogOptio
 			anySelected = true
 			break
 		}
+	}
+	// A keyless row can carry the selection, as when the ❯ cursor sits on the
+	// "Next" row.
+	for _, o := range extra {
+		anySelected = anySelected || o.Selected
 	}
 	// A glitch in the permission prompt can overwrite the "1. Yes" line and
 	// leave only options 2, 3, 4. Put the missing option back; it is selected
@@ -786,23 +911,43 @@ func unnumberedOptions(lines []string, group []rawOption) ([]DialogOption, map[i
 			continue
 		}
 		indent := leadingIndent(lines[i])
+		label, labelCol, atCursor := keylessOption(lines[i], indent)
 		if !sawRule {
 			// Before the rule, only the keyless "Next"/"Submit" row, indented
-			// under the last option, is an option.
-			if !isNextKey(t) || indent <= lastIndent {
+			// under the last option, is an option. The row can carry the ❯
+			// cursor; its label then starts past the cursor, at the column a
+			// bare row's text occupies.
+			if !isNextKey(label) || labelCol <= lastIndent {
 				continue
 			}
-			out = append(out, DialogOption{Key: "", Label: t})
+			out = append(out, DialogOption{Key: "", Label: label, Selected: atCursor})
 			idx[i] = true
 			continue
 		}
-		if indent != col {
+		if labelCol != col {
 			continue
 		}
-		out = append(out, DialogOption{Key: "", Label: optionText(lines[i])})
+		text := optionText(lines[i])
+		if atCursor {
+			text = strings.TrimSpace(strings.TrimPrefix(text, "❯"))
+		}
+		out = append(out, DialogOption{Key: "", Label: text, Selected: atCursor})
 		idx[i] = true
 	}
 	return out, idx
+}
+
+// keylessOption reads a keyless option row and the column its label starts at.
+// A row can carry the ❯ cursor; the cursor and the spaces after it are dropped
+// from the label, and the label column counts every cell before the label, so a
+// cursor row lands at the same column as the bare row it replaces.
+func keylessOption(line string, indent int) (label string, labelCol int, atCursor bool) {
+	t := strings.TrimLeftFunc(line, unicode.IsSpace)
+	if !strings.HasPrefix(t, "❯") {
+		return strings.TrimSpace(line), indent, false
+	}
+	rest := t[len("❯"):]
+	return strings.TrimSpace(rest), indent + 1 + leadingIndent(rest), true
 }
 
 // optionText is the label of a trailing option line: a numbered line is read as
