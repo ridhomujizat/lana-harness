@@ -7,9 +7,21 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.15] - 2026-12-09
+
+### Added
+
+- Chats: archive a chat to hide an agent or team you no longer use, and clear a chat to start its timeline fresh. Hover a row and open ⋯ (or right-click; long-press on the phone) for Archive chat and Clear chat…. Archived chats sit under an Archived row at the bottom of the list, keep their unread count there, and stay archived when new messages arrive; an archived chat shows a banner with Unarchive, and Lana itself cannot be archived. Clear keeps the old sessions in History and offers Undo. The daemon serves it as `POST /v1/rooms/{name}/archive` and `POST /v1/rooms/{name}/clear`. The database moves to schema 13, so an older lana refuses to open it after this update.
+- Workbench chat: a banner tells when the pane's Claude Code is newer than the version the chat was last tested with (2.1.339), because a newer Claude Code may draw its dialogs differently; it offers Open terminal and Got it, once per version.
+
 ### Changed
 
 - Workbench: the Agents list shows the newest agent first in each group, by its last output, else by when it was created.
+
+### Fixed
+
+- Workbench chat: Claude Code 2.1.339 dialogs work again. Multi-select questions show their checkboxes and tick the right option, Next moves to the next question, question tabs follow the terminal, option descriptions no longer run into the label, and the Submit step lists each answer. While a question is open the card follows the terminal screen, so a tick never gets undone. A plan approval shows the plan with its feedback field.
+- macOS app: the System theme follows macOS again instead of staying on the theme the window opened with.
 
 ## [0.6.0-beta.14] - 2026-11-26
 
