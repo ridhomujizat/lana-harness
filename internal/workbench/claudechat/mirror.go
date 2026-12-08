@@ -8,6 +8,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/vt"
 )
 
@@ -251,9 +252,9 @@ func (m *Mirror) Lines() []string {
 
 // Snapshot returns the visible screen rows, right-trimmed of spaces, together
 // with a mark for each of their runes: marked[row][i] is true when the i-th rune
-// of lines[row] sits in a cell whose background colour is not the default. The
-// parser uses the marks to tell which chip of a question dialog is active
-// (spec 71 REQ-WC-021). Lines returns only the strings.
+// of lines[row] sits in a cell drawn with a non-default background or in reverse
+// video. The parser uses the marks to tell which chip of a question dialog is
+// active (spec 71 REQ-WC-021). Lines returns only the strings.
 func (m *Mirror) Snapshot() (lines []string, marked [][]bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -269,10 +270,11 @@ func (m *Mirror) Snapshot() (lines []string, marked [][]bool) {
 }
 
 // rowMarked rebuilds one screen row from the emulator's cells and reports the
-// background mark of each of its runes. It reads cells rather than the row's
-// text so every rune can be tied back to its cell: a wide character occupies
-// one rune but two cells, and counting runes keeps the marks aligned with the
-// returned string (spec 71 REQ-WC-021).
+// mark of each of its runes: true when the cell has a background colour or is
+// drawn in reverse video. It reads cells rather than the row's text so every
+// rune can be tied back to its cell: a wide character occupies one rune but two
+// cells, and counting runes keeps the marks aligned with the returned string
+// (spec 71 REQ-WC-021).
 func (m *Mirror) rowMarked(y, w int) (string, []bool) {
 	var buf strings.Builder
 	var marks []bool
@@ -286,7 +288,7 @@ func (m *Mirror) rowMarked(y, w int) (string, []bool) {
 		if cell.IsZero() || cell.Content == "" {
 			continue
 		}
-		bg := cell.Style.Bg != nil
+		bg := cell.Style.Bg != nil || cell.Style.Attrs&uv.AttrReverse != 0
 		buf.WriteString(cell.Content)
 		for n := utf8.RuneCountInString(cell.Content); n > 0; n-- {
 			marks = append(marks, bg)
