@@ -7,6 +7,17 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.16] - 2026-12-09
+
+### Added
+
+- Home is now a usage dashboard of every coding agent on this Mac: Claude Code, OMP, Antigravity, Command Code and DeepSeek Harness history plus the router's records of Lana agents. Cost (an API price estimate), Tokens and Limits views; filter by environment (Workbench, Lana agents, Terminal) and source; ranges of 24 hours, 7, 30 and 90 days; a per-source chart, totals, cost by type and environment, and a model, project and day breakdown. Limits shows the Router's plan windows and balances. The daemon reads the history into an incremental index at `<lana home>/usage/index.json` (the first scan runs in the background at start) and serves it as `GET /v1/usage`. Router calls of Claude Code and Antigravity accounts and of Lana's proxy are counted once, from the tool's own history. Workbench panes record their agent session ids in `<lana home>/workbench/agent-sessions.jsonl`, so usage from this version on is split into Workbench and Terminal.
+
+### Fixed
+
+- Workbench: Switch here resumes the conversation the pane's Claude Code shows now, also after `/clear` or `/resume`, and starts a plain `claude` on the other account when the conversation has no message yet, instead of "session not found". New panes run Claude Code with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, so a conversation continued on another account does not stop at the "This session belongs to another account" prompt.
+- Workbench: a screenshot dragged from the macOS floating thumbnail onto a terminal reaches Claude Code again. The thumbnail's temporary file is deleted as soon as the drop ends, so Claude Code attached the clipboard instead; the dropped file is now uploaded to the daemon and its saved path typed.
+
 ## [0.6.0-beta.15] - 2026-12-09
 
 ### Added
