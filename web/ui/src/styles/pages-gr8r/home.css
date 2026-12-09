@@ -367,3 +367,630 @@ a.home-row:hover .home-row-label {
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
+
+/* ------------------------------------------------------------------ */
+/* Usage dashboard (spec 86, design "Home · Usage")                   */
+/* ------------------------------------------------------------------ */
+
+.page.usage-page {
+  min-width: 0;
+  max-width: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.usage-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px var(--gutter);
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface);
+  flex-wrap: wrap;
+}
+
+.usage-crumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-md);
+}
+
+.usage-crumb-home {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.usage-crumb-sep {
+  color: var(--text-4);
+}
+
+.usage-crumb-cur {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.usage-crumb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  margin: 0 -6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.usage-crumb-btn:hover,
+.usage-crumb-btn[aria-expanded="true"] {
+  background: var(--surface-2);
+}
+
+.usage-crumb-btn svg {
+  color: var(--text-3);
+}
+
+.usage-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.usage-sp {
+  flex: 1 1 auto;
+}
+
+.usage-spinning svg,
+svg.usage-spinning {
+  animation: usage-spin 0.9s linear infinite;
+}
+
+@keyframes usage-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usage-spinning svg,
+  svg.usage-spinning {
+    animation: none;
+  }
+}
+
+/* Environment and source menus */
+
+.usage-menu .mi {
+  align-items: center;
+  min-height: 44px;
+}
+
+.usage-menu .mi > .trunc {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  white-space: normal;
+}
+
+.usage-menu-h {
+  padding: 6px 10px 4px;
+  color: var(--text-4);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.usage-menu-t {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.usage-menu-d {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
+.usage-menu-note {
+  margin: 4px 10px 6px;
+  color: var(--text-4);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.usage-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+/* Body */
+
+.usage-body {
+  flex: 1 1 auto;
+}
+
+.usage-content {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 26px var(--gutter) 56px;
+}
+
+.usage-content h2 {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.usage-scan {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.usage-hero {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 40px;
+  align-items: start;
+}
+
+.usage-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.usage-big b {
+  display: block;
+  font-size: 40px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.usage-big b small {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--text-3);
+  letter-spacing: 0;
+}
+
+.usage-big p {
+  margin: 6px 0 0;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+
+.usage-big p.usage-partial {
+  margin-top: 2px;
+  color: var(--text-4);
+}
+
+.usage-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.usage-now:hover {
+  color: var(--text);
+}
+
+.usage-dot-live {
+  width: 7px;
+  height: 7px;
+  background: var(--green);
+}
+
+.usage-now-sep {
+  color: var(--text-4);
+}
+
+.usage-now-wait {
+  color: var(--amber, #e5b567);
+}
+
+.usage-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.usage-source-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.usage-source-name {
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.usage-source-n {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.usage-source-h b {
+  font-family: var(--mono);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.usage-sources p {
+  margin: 3px 0 0;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
+.usage-none {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+
+/* Chart */
+
+.usage-chart {
+  width: 100%;
+  min-width: 0;
+}
+
+.usage-chart-h {
+  margin-bottom: 8px;
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.usage-chart-plot {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  outline: none;
+  border-radius: var(--r-sm);
+}
+
+.usage-chart-plot:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.usage-chart-plot svg {
+  display: block;
+}
+
+.usage-chart-grid {
+  stroke: var(--divider);
+  stroke-width: 1;
+}
+
+.usage-chart-base {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.usage-chart-tick {
+  fill: var(--text-4);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.usage-chart-guide {
+  stroke: var(--text-3);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.usage-chart-tip {
+  position: absolute;
+  top: 4px;
+  min-width: 170px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-md, 0 8px 24px rgba(0, 0, 0, 0.3));
+  font-size: var(--fs-xs);
+  pointer-events: none;
+}
+
+.usage-chart-tip-h {
+  margin-bottom: 4px;
+  color: var(--text-3);
+  font-family: var(--mono);
+}
+
+.usage-chart-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  line-height: 1.7;
+}
+
+.usage-chart-tip-row i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.usage-chart-tip-row b {
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-weight: 600;
+}
+
+/* Totals */
+
+.usage-totals {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.usage-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.usage-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.usage-stat span {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+
+.usage-stat b {
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+/* By type / by environment */
+
+.usage-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 48px;
+}
+
+.usage-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.usage-bars-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.usage-bars-r {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
+.usage-stackbar {
+  gap: 3px;
+  background: none;
+}
+
+.usage-stackbar i {
+  border-radius: 3px;
+}
+
+.usage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
+.usage-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.usage-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.usage-legend b {
+  color: var(--text);
+  font-family: var(--mono);
+  font-weight: 500;
+}
+
+/* Breakdown */
+
+.usage-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.usage-table th {
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--divider);
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  text-align: left;
+}
+
+.usage-table td {
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--divider);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  vertical-align: middle;
+}
+
+.usage-table .usage-col-n {
+  width: 36px;
+  color: var(--text-4);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+}
+
+.usage-table .usage-col-v {
+  width: 104px;
+  text-align: right;
+  font-family: var(--mono);
+}
+
+.usage-table th.usage-col-v {
+  font-family: inherit;
+}
+
+.usage-table .usage-strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.usage-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.usage-name.mono {
+  font-family: var(--mono);
+}
+
+.usage-name .usage-dot {
+  width: 7px;
+  height: 7px;
+}
+
+.usage-share {
+  height: 2px;
+  margin-top: 6px;
+  border-radius: 1px;
+  max-width: 100%;
+}
+
+/* Limits mode keeps the Router quota cards. */
+.usage-page .rt-quota {
+  max-width: none;
+}
+
+/* Phone and narrow windows */
+
+@media (max-width: 900px) {
+  .usage-hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+
+  .usage-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .usage-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+}
+
+@media (max-width: 640px) {
+  .usage-bar {
+    gap: 8px;
+  }
+
+  .usage-controls {
+    width: 100%;
+  }
+
+  .usage-range {
+    flex: 1 1 auto;
+  }
+
+  .usage-big b {
+    font-size: 34px;
+  }
+
+  .usage-content {
+    gap: 24px;
+    padding-top: 18px;
+  }
+
+  .usage-table .usage-col-share {
+    display: none;
+  }
+
+  .usage-table .usage-col-v {
+    width: 84px;
+  }
+}

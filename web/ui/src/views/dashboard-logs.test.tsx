@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { ApiError } from "../api/client";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getDashboard } from "../api/dashboard";
 import type { Dashboard } from "../api/dashboard";
 import { Sidebar } from "../app/Sidebar";
-import { HomePage } from "./home";
 import { LogsPage } from "./logs";
 
 /* The dashboard reads one endpoint, so the module is mocked and the view is
@@ -212,37 +210,10 @@ const EMPTY_DASHBOARD: Partial<Dashboard> = {
 afterEach(() => {
   vi.clearAllMocks();
   /* The agent tests write the hash; start every test from a clean home URL. */
-  window.history.replaceState(null, "", "#/home");
+  window.history.replaceState(null, "", "#/logs");
 });
 
 describe("dashboard render (AC-DSH-004)", () => {
-  it("renders every section from a mocked response", async () => {
-    vi.mocked(getDashboard).mockResolvedValue(makeDashboard());
-    render(<HomePage />);
-
-    expect(await screen.findByText("Right now")).toBeTruthy();
-    expect(screen.getByText("129,000")).toBeTruthy();
-    expect(screen.getByText("Cached 67% of input")).toBeTruthy();
-    expect(screen.getByText("Failed 3 · 7%")).toBeTruthy();
-    expect(screen.getByText("Errors 12 · 4%")).toBeTruthy();
-    expect(screen.getByText("Provider retries")).toBeTruthy();
-
-    expect(
-      screen.getByRole("img", { name: /Token usage over time/ })
-    ).toBeTruthy();
-
-    expect(screen.getByText("By model")).toBeTruthy();
-    expect(screen.getByText("By agent")).toBeTruthy();
-    expect(screen.getByText("By source")).toBeTruthy();
-    expect(screen.getByText("Chat turns")).toBeTruthy();
-    expect(screen.getByText("Compaction")).toBeTruthy();
-    expect(screen.getByText("Memory capture")).toBeTruthy();
-    expect(screen.getByText("Tools")).toBeTruthy();
-    expect(screen.getByText("Turn outcomes")).toBeTruthy();
-    /* The error log moved to Observe → Logs (2026-11-05). */
-    expect(screen.queryByText("Error log")).toBeNull();
-  });
-
   it("marks a tool row only with enough calls and a high error share", async () => {
     vi.mocked(getDashboard).mockResolvedValue(makeDashboard());
     render(<LogsPage />);
@@ -254,22 +225,6 @@ describe("dashboard render (AC-DSH-004)", () => {
     expect(grep?.className).not.toContain("is-danger");
   });
 
-  it("shows empty states for every section", async () => {
-    vi.mocked(getDashboard).mockResolvedValue(makeDashboard(EMPTY_DASHBOARD));
-    render(<HomePage />);
-
-    expect(
-      await screen.findByText("No token usage in this range.")
-    ).toBeTruthy();
-    expect(
-      screen.getByText("No token usage by source in this range.")
-    ).toBeTruthy();
-    expect(screen.getByText("No model usage in this range.")).toBeTruthy();
-    expect(screen.getByText("No agent activity in this range.")).toBeTruthy();
-    expect(screen.getByText("No tool calls in this range.")).toBeTruthy();
-    expect(screen.getByText("No turns in this range.")).toBeTruthy();
-  });
-
   it("shows the empty error log on the Logs page", async () => {
     vi.mocked(getDashboard).mockResolvedValue(makeDashboard(EMPTY_DASHBOARD));
     render(<LogsPage />);
@@ -279,7 +234,7 @@ describe("dashboard render (AC-DSH-004)", () => {
 
   it("switches range and refetches with the new range", async () => {
     vi.mocked(getDashboard).mockResolvedValue(makeDashboard());
-    render(<HomePage />);
+    render(<LogsPage />);
 
     await waitFor(() => {
       expect(vi.mocked(getDashboard)).toHaveBeenCalledWith("24h");
@@ -291,53 +246,6 @@ describe("dashboard render (AC-DSH-004)", () => {
     });
   });
 
-  it("ignores a response for a range the owner already left", async () => {
-    const pending = new Map<string, (value: Dashboard) => void>();
-    vi.mocked(getDashboard).mockImplementation(
-      (next) =>
-        new Promise<Dashboard>((resolve) => {
-          pending.set(next, resolve);
-        })
-    );
-
-    render(<HomePage />);
-    await waitFor(() => expect(pending.has("24h")).toBe(true));
-
-    fireEvent.click(screen.getByRole("tab", { name: "7 days" }));
-    await waitFor(() => expect(pending.has("7d")).toBe(true));
-
-    const sevenDay = makeDashboard({
-      range: "7d",
-      summary: { ...EMPTY_DASHBOARD.summary!, input_tokens: 700000 },
-    });
-
-    /* The 7d response resolves first and is shown. */
-    pending.get("7d")!(sevenDay);
-    expect(await screen.findByText("700,000")).toBeTruthy();
-
-    /* The slower 24h response resolves last and must not overwrite it. */
-    await act(async () => {
-      pending.get("24h")!(makeDashboard());
-    });
-    expect(screen.getByText("700,000")).toBeTruthy();
-    expect(screen.queryByText("129,000")).toBeNull();
-  });
-
-  it("keeps the last data and offers a retry when a request fails", async () => {
-    vi.mocked(getDashboard).mockResolvedValueOnce(makeDashboard());
-    render(<HomePage />);
-    await screen.findByText("Right now");
-
-    vi.mocked(getDashboard).mockRejectedValueOnce(
-      new ApiError(500, "internal_error", "boom")
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("boom");
-    expect(screen.getByText("Right now")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
-  });
 });
 
 describe("error log (AC-DSH-005)", () => {
@@ -381,7 +289,7 @@ describe("error log (AC-DSH-005)", () => {
 describe("agent filter (AC-DSH-008)", () => {
   it("lists the agents from the response next to the range switch", async () => {
     vi.mocked(getDashboard).mockResolvedValue(makeDashboard());
-    render(<HomePage />);
+    render(<LogsPage />);
 
     const select = await screen.findByRole("combobox", { name: "Agent" });
     fireEvent.click(select);
@@ -394,7 +302,7 @@ describe("agent filter (AC-DSH-008)", () => {
 
   it("refetches with the chosen agent and writes it to the hash", async () => {
     vi.mocked(getDashboard).mockResolvedValue(makeDashboard());
-    render(<HomePage />);
+    render(<LogsPage />);
     await waitFor(() => {
       expect(vi.mocked(getDashboard)).toHaveBeenCalledWith("24h");
     });
@@ -405,15 +313,15 @@ describe("agent filter (AC-DSH-008)", () => {
     await waitFor(() => {
       expect(vi.mocked(getDashboard)).toHaveBeenCalledWith("24h", "lana");
     });
-    expect(window.location.hash).toBe("#/home?agent=lana");
+    expect(window.location.hash).toBe("#/logs?agent=lana");
   });
 
   it("restores the range and agent from the hash", async () => {
-    window.history.replaceState(null, "", "#/home?range=7d&agent=lana");
+    window.history.replaceState(null, "", "#/logs?range=7d&agent=lana");
     vi.mocked(getDashboard).mockResolvedValue(
       makeDashboard({ range: "7d", agent: "lana" })
     );
-    render(<HomePage />);
+    render(<LogsPage />);
 
     await waitFor(() => {
       expect(vi.mocked(getDashboard)).toHaveBeenNthCalledWith(1, "7d", "lana");
@@ -426,11 +334,11 @@ describe("agent filter (AC-DSH-008)", () => {
   });
 
   it("keeps an agent the response no longer lists as an option", async () => {
-    window.history.replaceState(null, "", "#/home?agent=lana");
+    window.history.replaceState(null, "", "#/logs?agent=lana");
     vi.mocked(getDashboard).mockResolvedValue(
       makeDashboard({ agent: "lana", agents: ["assistant"] })
     );
-    render(<HomePage />);
+    render(<LogsPage />);
 
     const select = await screen.findByRole("combobox", { name: "Agent" });
     expect(select.textContent).toContain("lana");
@@ -439,9 +347,9 @@ describe("agent filter (AC-DSH-008)", () => {
   });
 
   it("falls back to 24 hours for an invalid range", async () => {
-    window.history.replaceState(null, "", "#/home?range=1y&agent=lana");
+    window.history.replaceState(null, "", "#/logs?range=1y&agent=lana");
     vi.mocked(getDashboard).mockResolvedValue(makeDashboard());
-    render(<HomePage />);
+    render(<LogsPage />);
 
     await waitFor(() => {
       expect(vi.mocked(getDashboard)).toHaveBeenCalledWith("24h", "lana");
@@ -449,9 +357,9 @@ describe("agent filter (AC-DSH-008)", () => {
   });
 
   it("writes a non-default range and keeps the agent", async () => {
-    window.history.replaceState(null, "", "#/home?agent=lana");
+    window.history.replaceState(null, "", "#/logs?agent=lana");
     vi.mocked(getDashboard).mockResolvedValue(makeDashboard({ agent: "lana" }));
-    render(<HomePage />);
+    render(<LogsPage />);
     await waitFor(() => {
       expect(vi.mocked(getDashboard)).toHaveBeenCalledWith("24h", "lana");
     });
@@ -460,13 +368,13 @@ describe("agent filter (AC-DSH-008)", () => {
     await waitFor(() => {
       expect(vi.mocked(getDashboard)).toHaveBeenCalledWith("7d", "lana");
     });
-    expect(window.location.hash).toBe("#/home?range=7d&agent=lana");
+    expect(window.location.hash).toBe("#/logs?range=7d&agent=lana");
   });
 
   it("omits default values from the hash", async () => {
-    window.history.replaceState(null, "", "#/home?range=7d&agent=lana");
+    window.history.replaceState(null, "", "#/logs?range=7d&agent=lana");
     vi.mocked(getDashboard).mockResolvedValue(makeDashboard());
-    render(<HomePage />);
+    render(<LogsPage />);
     await waitFor(() => {
       expect(vi.mocked(getDashboard)).toHaveBeenCalledWith("7d", "lana");
     });
@@ -474,12 +382,12 @@ describe("agent filter (AC-DSH-008)", () => {
     fireEvent.click(screen.getByRole("combobox", { name: "Agent" }));
     fireEvent.click(screen.getByRole("option", { name: "All agents" }));
     await waitFor(() => {
-      expect(window.location.hash).toBe("#/home?range=7d");
+      expect(window.location.hash).toBe("#/logs?range=7d");
     });
 
     fireEvent.click(screen.getByRole("tab", { name: "24 hours" }));
     await waitFor(() => {
-      expect(window.location.hash).toBe("#/home");
+      expect(window.location.hash).toBe("#/logs");
     });
   });
 
@@ -504,7 +412,7 @@ describe("sidebar (AC-DSH-006)", () => {
   it("shows Home for the home item", () => {
     render(
       <Sidebar
-        route={{ view: "home", section: "home", params: {}, path: "#/home" }}
+        route={{ view: "home", section: "home", params: {}, path: "#/logs" }}
         collapsed={false}
         onToggle={() => {}}
         onLogout={() => {}}
