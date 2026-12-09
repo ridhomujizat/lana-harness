@@ -57,6 +57,49 @@ func TestSessionEnvStripsWorkbenchTTY(t *testing.T) {
 	}
 }
 
+func TestSessionEnvDisablesAccountDialog(t *testing.T) {
+	// Every Workbench terminal turns off the "This session belongs to another
+	// account" dialog. An entry inherited from the core's own environment is
+	// stripped like any other CLAUDE_CODE_* key, so the result carries the
+	// default exactly once even when the core's env sets the key to 0.
+	t.Setenv("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", "0")
+	env := sessionEnv("s1", nil)
+	if got := countEnv(env, "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1"); got != 1 {
+		t.Errorf("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 entries = %d, want 1", got)
+	}
+	if v, _ := lookupEnv(env, "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"); v != "1" {
+		t.Errorf("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = %q, want %q", v, "1")
+	}
+}
+
+func TestSessionEnvAccountDialogExtraWins(t *testing.T) {
+	// The caller's extra entries are appended after the default, so an extra
+	// that sets the key overrides it the way the OS reads the list: the default
+	// sits at a lower index than the extra entry.
+	env := sessionEnv("s1", []string{"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=0"})
+	def, extra := -1, -1
+	for i, kv := range env {
+		if kv == "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1" {
+			def = i
+		}
+		if kv == "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=0" {
+			extra = i
+		}
+	}
+	if def < 0 {
+		t.Fatalf("default CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 entry missing")
+	}
+	if extra < 0 {
+		t.Fatalf("extra CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=0 entry missing")
+	}
+	if def > extra {
+		t.Errorf("default entry at %d, extra at %d: want the default first", def, extra)
+	}
+	if v, _ := lookupEnv(env, "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"); v != "0" {
+		t.Errorf("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = %q, want %q", v, "0")
+	}
+}
+
 func TestSessionEnvLocale(t *testing.T) {
 	tests := []struct {
 		name string

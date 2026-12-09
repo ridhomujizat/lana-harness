@@ -285,9 +285,13 @@ func TestRestoreRunningAndExited(t *testing.T) {
 
 func TestRestoreAgentResume(t *testing.T) {
 	home := shortHome(t)
+	userHome := t.TempDir()
+	t.Setenv("HOME", userHome)
 	dir := t.TempDir()
 	t.Setenv("SHELL", catScript(t))
 	const uuid = "0123abcd-0000-0000-0000-000000000000"
+	// The restored conversation's transcript must exist to be resumed.
+	writeClaudeTranscript(t, filepath.Join(userHome, ".claude"), uuid)
 	const (
 		idOne = "aaaaaaaaaaaa"
 		idTwo = "bbbbbbbbbbbb"

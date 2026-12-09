@@ -20,6 +20,13 @@ func writeTestFile(t *testing.T, path, content string) {
 	}
 }
 
+// writeClaudeTranscript writes the transcript a claude conversation with one
+// message has, under configDir/projects/<dir>/<id>.jsonl.
+func writeClaudeTranscript(t *testing.T, configDir, id string) {
+	t.Helper()
+	writeTestFile(t, filepath.Join(configDir, "projects", "test", id+".jsonl"), "{}\n")
+}
+
 // chtimes sets a file's modification time, so session scanning can be ordered.
 func chtimes(t *testing.T, path string, mod time.Time) {
 	t.Helper()
@@ -58,6 +65,124 @@ func TestClaudeAdapterLookup(t *testing.T) {
 		`{"pid":4243,"sessionId":"","cwd":"/tmp/empty"}`)
 	if _, ok := lookupAgentSession("claude", agentQuery{Home: home, PID: 4243}); ok {
 		t.Fatal("lookup with an empty sessionId returned a session")
+	}
+}
+
+// Claude rewrites its sessionId on /clear and /resume, and the poll picks the
+// new id up for the same pid instead of keeping the first one (spec 82).
+func TestClaudeLookupRefreshesChangedSessionID(t *testing.T) {
+	home := t.TempDir()
+	config := t.TempDir()
+	const (
+		pid   = 5150
+		idOne = "0123abcd-1111-1111-1111-111111111111"
+		idTwo = "0123abcd-2222-2222-2222-222222222222"
+	)
+	sessionFile := filepath.Join(config, "sessions", "5150.json")
+	writeTestFile(t, sessionFile, `{"pid":5150,"sessionId":"`+idOne+`","cwd":"/tmp/one"}`)
+
+	s := &session{rAgent: "claude", agentPID: pid}
+	a, ok := adapterFor("claude")
+	if !ok {
+		t.Fatal("no claude adapter")
+	}
+	poll := func() {
+		t.Helper()
+		s.mu.Lock()
+		due := s.agentLookupDueLocked(time.Now(), a)
+		s.mu.Unlock()
+		if !due {
+			t.Fatal("lookup not due")
+		}
+		found, ok := lookupAgentSession("claude", agentQuery{
+			Home: home, Env: []string{"CLAUDE_CONFIG_DIR=" + config}, PID: pid,
+		})
+		if !ok {
+			t.Fatal("lookup found nothing")
+		}
+		s.mu.Lock()
+		s.applyAgentFoundLocked("claude", pid, found)
+		s.mu.Unlock()
+	}
+
+	poll()
+	if s.agentSession != idOne || s.agentCwd != "/tmp/one" || s.agentConfigDir != config {
+		t.Fatalf("first lookup = %+v", s)
+	}
+
+	// The same id is kept even when the directory moved.
+	writeTestFile(t, sessionFile, `{"pid":5150,"sessionId":"`+idOne+`","cwd":"/tmp/moved"}`)
+	s.agentLookupAt = time.Time{}
+	poll()
+	if s.agentSession != idOne || s.agentCwd != "/tmp/one" {
+		t.Fatalf("same id was replaced: %+v", s)
+	}
+
+	// /clear rewrote the id: the next poll picks it up.
+	writeTestFile(t, sessionFile, `{"pid":5150,"sessionId":"`+idTwo+`","cwd":"/tmp/two"}`)
+	s.agentLookupAt = time.Time{}
+	poll()
+	if s.agentSession != idTwo || s.agentCwd != "/tmp/two" || s.agentConfigDir != config {
+		t.Fatalf("refresh lookup = %+v", s)
+	}
+
+	// omp keeps its once-per-process lookup.
+	omp, ok := adapterFor("omp")
+	if !ok {
+		t.Fatal("no omp adapter")
+	}
+	settled := &session{rAgent: "omp", agentPID: pid, agentSession: idOne}
+	settled.mu.Lock()
+	due := settled.agentLookupDueLocked(time.Now(), omp)
+	settled.mu.Unlock()
+	if due {
+		t.Fatal("omp looked up again with a conversation")
+	}
+}
+
+// claudeTranscriptExists reads the transcript a conversation keeps under its
+// config folder's projects tree, following a projects symlink.
+func TestClaudeTranscriptExists(t *testing.T) {
+	home := t.TempDir()
+	config := t.TempDir()
+	const id = "0123abcd-0000-0000-0000-000000000000"
+
+	// No projects dir, an empty folder and no home are all no transcript.
+	if claudeTranscriptExists(config, home, nil, id) {
+		t.Fatal("found a transcript in an empty config dir")
+	}
+	if claudeTranscriptExists("", "", nil, id) {
+		t.Fatal("found a transcript with no folder at all")
+	}
+	if claudeTranscriptExists(filepath.Join(t.TempDir(), "missing"), home, nil, id) {
+		t.Fatal("found a transcript in a missing folder")
+	}
+
+	writeClaudeTranscript(t, config, id)
+	if !claudeTranscriptExists(config, home, nil, id) {
+		t.Fatal("missed the transcript under the config dir")
+	}
+
+	// CLAUDE_CONFIG_DIR from env is used when configDir is empty.
+	if !claudeTranscriptExists("", home, []string{"CLAUDE_CONFIG_DIR=" + config}, id) {
+		t.Fatal("missed the transcript under CLAUDE_CONFIG_DIR")
+	}
+
+	// <home>/.claude is the default folder.
+	writeClaudeTranscript(t, filepath.Join(home, ".claude"), id)
+	if !claudeTranscriptExists("", home, nil, id) {
+		t.Fatal("missed the transcript under <home>/.claude")
+	}
+
+	// projects/ is followed through a symlink.
+	real := t.TempDir()
+	writeClaudeTranscript(t, real, id)
+	linked := t.TempDir()
+	if err := os.Symlink(filepath.Join(real, "projects"), filepath.Join(linked, "projects")); err != nil {
+		t.Fatal(err)
+	}
+	if !claudeTranscriptExists(linked, home, nil, id) {
+		t.Fatal("did not follow a projects symlink")
 	}
 }
 
@@ -178,6 +303,9 @@ func TestOmpAdapterLookup(t *testing.T) {
 
 func TestResumeLine(t *testing.T) {
 	const uuid = "0123abcd-0000-0000-0000-000000000000"
+	home := t.TempDir()
+	// A valid id resumes only while its transcript exists.
+	writeClaudeTranscript(t, filepath.Join(home, ".claude"), uuid)
 	cases := []struct {
 		label string
 		id    string
@@ -192,7 +320,7 @@ func TestResumeLine(t *testing.T) {
 		{"cursor-agent", uuid, "", false},
 	}
 	for _, c := range cases {
-		got, ok := resumeLine(c.label, c.id, "", "", nil)
+		got, ok := resumeLine(c.label, c.id, "", home, nil)
 		if got != c.want || ok != c.ok {
 			t.Errorf("resumeLine(%q, %q) = (%q, %v), want (%q, %v)", c.label, c.id, got, ok, c.want, c.ok)
 		}
@@ -207,18 +335,26 @@ func TestResumeLineClaudeConfigDir(t *testing.T) {
 	profile := filepath.Join(home, ".claude-swap-backup", "sessions", "3-owner_example.com")
 	writeTestFile(t, filepath.Join(profile, ".claude.json"),
 		`{"oauthAccount":{"emailAddress":"a@b.c"}}`)
+	writeClaudeTranscript(t, profile, uuid)
 
 	// A profile with no .claude.json, and one with a bad email.
 	noEmail := filepath.Join(home, ".claude-swap-backup", "sessions", "4-owner_example.com")
 	writeTestFile(t, filepath.Join(noEmail, "sessions", "keep"), "")
+	writeClaudeTranscript(t, noEmail, uuid)
 	badEmail := filepath.Join(home, ".claude-swap-backup", "sessions", "5-owner_example.com")
 	writeTestFile(t, filepath.Join(badEmail, ".claude.json"),
 		`{"oauthAccount":{"emailAddress":"not an email"}}`)
+	writeClaudeTranscript(t, badEmail, uuid)
 
 	// A non-cswap custom config dir that exists, and one with a quote.
 	custom := t.TempDir()
+	writeClaudeTranscript(t, custom, uuid)
 	quoted := filepath.Join(t.TempDir(), "we'ird")
 	writeTestFile(t, filepath.Join(quoted, "x"), "")
+	writeClaudeTranscript(t, quoted, uuid)
+
+	// The default folder for the built-in account.
+	writeClaudeTranscript(t, filepath.Join(home, ".claude"), uuid)
 
 	orig := cswapInstalled
 	t.Cleanup(func() { cswapInstalled = orig })
@@ -241,7 +377,8 @@ func TestResumeLineClaudeConfigDir(t *testing.T) {
 		{"custom config dir", uuid, custom, true, "CLAUDE_CONFIG_DIR='" + custom + "' CLAUDE_SECURESTORAGE_CONFIG_DIR='" + custom + "' claude --resume " + uuid},
 		{"custom config dir, no id", "", custom, true, "CLAUDE_CONFIG_DIR='" + custom + "' CLAUDE_SECURESTORAGE_CONFIG_DIR='" + custom + "' claude --continue"},
 		{"config dir with a quote", uuid, quoted, true, "claude --resume " + uuid},
-		{"config dir gone", uuid, filepath.Join(home, "gone"), true, "claude --resume " + uuid},
+		// A gone config dir has no transcript, so the account starts plain.
+		{"config dir gone", uuid, filepath.Join(home, "gone"), true, "claude"},
 	}
 	for _, c := range cases {
 		install(c.installed)

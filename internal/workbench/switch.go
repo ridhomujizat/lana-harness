@@ -27,7 +27,7 @@ const (
 // builtinClaudeResumePrefix starts the line that resumes a conversation on the
 // built-in account: neither config variable reaches claude, whatever the
 // pane's environment holds (spec 82 REQ-WAS-002 step 4).
-const builtinClaudeResumePrefix = "env -u CLAUDE_CONFIG_DIR -u CLAUDE_SECURESTORAGE_CONFIG_DIR claude "
+const builtinClaudeResumePrefix = "env -u CLAUDE_CONFIG_DIR -u CLAUDE_SECURESTORAGE_CONFIG_DIR claude"
 
 // errSwitchBusy answers a second switch of a pane while one runs.
 var errSwitchBusy = errors.New("workbench: an account switch is already running in this pane")
@@ -94,8 +94,10 @@ func stillRunningError(agent string) error {
 // switchResumeLine is the line that resumes conversation id of agent on the
 // account of configDir. Claude Code: the spec 60 claudeResumeLine form for a
 // named account, the env -u form for the built-in one (configDir ""). agy: the
-// account's HOME line of spec 83 REQ-WAG-002. id must be validated already.
-func switchResumeLine(agent, id, configDir, home string, env []string) (string, error) {
+// account's HOME line of spec 83 REQ-WAG-002. A transcript false reports a
+// conversation with no messages yet, so the account's claude starts plain
+// instead of immediately failing to resume. id must be validated already.
+func switchResumeLine(agent, id, configDir, home string, env []string, transcript bool) (string, error) {
 	if agent == AgentAgy {
 		line, ok := agyResumeLine(configDir, "--conversation "+id)
 		if !ok {
@@ -103,9 +105,12 @@ func switchResumeLine(agent, id, configDir, home string, env []string) (string, 
 		}
 		return line, nil
 	}
-	tail := "--resume " + id
+	tail := ""
+	if transcript {
+		tail = "--resume " + id
+	}
 	if configDir == "" {
-		return builtinClaudeResumePrefix + tail, nil
+		return joinTail(builtinClaudeResumePrefix, tail), nil
 	}
 	if !safeConfigDir(configDir) {
 		return "", errSwitchConfigDir
@@ -131,7 +136,7 @@ func (s *session) switchAccount(o SwitchOptions) error {
 		want = "claude"
 	}
 	s.mu.Lock()
-	state, agent, id, _ := s.switchStateLocked()
+	state, agent, id, srcConfigDir := s.switchStateLocked()
 	if agent != want {
 		state = CodeNoConversation
 	}
@@ -153,7 +158,14 @@ func (s *session) switchAccount(o SwitchOptions) error {
 		s.switching = false
 		s.mu.Unlock()
 	}()
-	line, err := switchResumeLine(agent, id, o.ConfigDir, home, env)
+	// A claude conversation with no transcript yet must not be resumed: the
+	// target account's claude starts plain, else it fails on a missing session
+	// (spec 82). The transcript lives under the source conversation's folder.
+	transcript := true
+	if agent == "claude" {
+		transcript = claudeTranscriptExists(srcConfigDir, home, env, id)
+	}
+	line, err := switchResumeLine(agent, id, o.ConfigDir, home, env, transcript)
 	if err != nil {
 		return err
 	}

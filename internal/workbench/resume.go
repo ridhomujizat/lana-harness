@@ -22,6 +22,10 @@ type agentAdapter struct {
 	validID func(id string) bool
 	resume  string // e.g. "claude --resume"
 	cont    string // e.g. "claude --continue"
+	// refresh re-runs the lookup while the agent stays in the foreground, so a
+	// conversation id the agent rewrote (/clear, /resume) is picked up. Only
+	// the cheap claude lookup sets it (spec 82).
+	refresh bool
 }
 
 // agentFound is what an adapter's lookup returns (spec 60 REQ-WR-010). ConfigDir
@@ -56,6 +60,7 @@ var agentAdapters = []agentAdapter{
 		validID: isClaudeID,
 		resume:  "claude --resume",
 		cont:    "claude --continue",
+		refresh: true,
 	},
 	{
 		label:   "omp",
@@ -108,9 +113,16 @@ func resumeLine(label, id, configDir, home string, env []string) (string, bool) 
 		return "", false
 	}
 	cmd, resume, _ := strings.Cut(a.resume, " ")
-	_, tail, _ := strings.Cut(a.cont, " ")
-	if id != "" && a.validID(id) {
+	_, cont, _ := strings.Cut(a.cont, " ")
+	tail := cont
+	valid := id != "" && a.validID(id)
+	if valid {
 		tail = resume + " " + id
+	}
+	// A valid conversation whose transcript is missing has no messages yet:
+	// start the account's claude rather than resume nothing (spec 82).
+	if label == "claude" && valid && !claudeTranscriptExists(configDir, home, env, id) {
+		tail = ""
 	}
 	if label == "claude" && configDir != "" {
 		if line, ok := claudeResumeLine(configDir, tail, home, env); ok {
@@ -123,7 +135,37 @@ func resumeLine(label, id, configDir, home string, env []string) (string, bool) 
 			return line, true
 		}
 	}
-	return cmd + " " + tail, true
+	return joinTail(cmd, tail), true
+}
+
+// joinTail joins a command and its optional tail with one space, adding none
+// for an empty tail so a line never ends in a space.
+func joinTail(cmd, tail string) string {
+	if tail == "" {
+		return cmd
+	}
+	return cmd + " " + tail
+}
+
+// claudeTranscriptExists reports whether the claude config folder holds a
+// transcript for id: any <folder>/projects/*/<id>.jsonl. The folder is
+// configDir when non-empty, else CLAUDE_CONFIG_DIR from env, else
+// <home>/.claude. projects/ may be a symlink, which filepath.Glob follows; a
+// folder with no projects dir is simply no transcript. id is already validated
+// by isClaudeID (spec 82).
+func claudeTranscriptExists(configDir, home string, env []string, id string) bool {
+	folder := configDir
+	if folder == "" {
+		folder = envValueLast(env, "CLAUDE_CONFIG_DIR")
+	}
+	if folder == "" {
+		if home == "" {
+			return false
+		}
+		folder = filepath.Join(home, ".claude")
+	}
+	matches, err := filepath.Glob(filepath.Join(folder, "projects", "*", id+".jsonl"))
+	return err == nil && len(matches) > 0
 }
 
 // claudeResumeLine returns the claude resume line for a known config dir, or
@@ -139,13 +181,18 @@ func claudeResumeLine(configDir, tail, home string, env []string) (string, bool)
 	}
 	if isCswapProfile(configDir, home) && cswapInstalled(env, home) {
 		if email := claudeAccountEmail(configDir); emailPattern.MatchString(email) {
-			return "cswap run " + email + " -- " + tail, true
+			base := "cswap run " + email
+			if tail == "" {
+				return base, true
+			}
+			return base + " -- " + tail, true
 		}
 	}
 	if safeConfigDir(configDir) {
 		// Spec 77 REQ-WRA-006: a Router account keeps its Keychain login under
 		// CLAUDE_SECURESTORAGE_CONFIG_DIR, so both are set.
-		return "CLAUDE_CONFIG_DIR='" + configDir + "' CLAUDE_SECURESTORAGE_CONFIG_DIR='" + configDir + "' claude " + tail, true
+		base := "CLAUDE_CONFIG_DIR='" + configDir + "' CLAUDE_SECURESTORAGE_CONFIG_DIR='" + configDir + "' claude"
+		return joinTail(base, tail), true
 	}
 	return "", false
 }
