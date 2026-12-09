@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	indexVersion   = 1
+	indexVersion   = 2
 	retentionDays  = 400
 	saveEveryFiles = 500
 )
@@ -86,7 +86,11 @@ func Open(path string) (*Store, error) {
 		return store, nil
 	}
 	var doc indexFile
-	if err := json.Unmarshal(data, &doc); err != nil || doc.Version != indexVersion {
+	if err := json.Unmarshal(data, &doc); err != nil {
+		slog.Warn("usage: index is corrupt, starting empty", "path", path)
+		return store, nil
+	}
+	if doc.Version != indexVersion && doc.Version != 1 {
 		slog.Warn("usage: index is corrupt, starting empty", "path", path)
 		return store, nil
 	}
@@ -98,6 +102,13 @@ func Open(path string) (*Store, error) {
 			state.Rows = []Row{}
 		}
 		store.files[state.Path] = state
+	}
+	// REQ-USG-016: a version-1 index keeps its history-file rows but drops
+	// its router rows and cursor, so the router records fold again under
+	// REQ-USG-014/015. The next save writes version 2.
+	if doc.Version == 1 {
+		slog.Info("usage: upgrading index from version 1, the router records fold again", "path", path)
+		return store, nil
 	}
 	if doc.Router != nil {
 		store.router = doc.Router
@@ -405,7 +416,8 @@ func jsonlMode(state fileState, info os.FileInfo) int {
 }
 
 // rowKey is the aggregation key of a Row: one hour, session, project, model
-// and speed, plus source and Lana home.
+// and speed, plus source, Lana home and whether the cost was priced from the
+// table.
 type rowKey struct {
 	hour    int64
 	source  string
@@ -414,6 +426,7 @@ type rowKey struct {
 	model   string
 	fast    bool
 	lana    bool
+	priced  bool
 }
 
 // aggregateRows merges add into existing by rowKey and returns a sorted
@@ -427,6 +440,7 @@ func aggregateRows(existing, add []Row) []Row {
 		key := rowKey{
 			hour: row.Hour, source: row.Source, session: row.Session,
 			project: row.Project, model: row.Model, fast: row.Fast, lana: row.LanaHome,
+			priced: row.Priced,
 		}
 		if current, ok := merged[key]; ok {
 			current.Calls += row.Calls
@@ -473,7 +487,10 @@ func aggregateRows(existing, add []Row) []Row {
 		if a.Fast != b.Fast {
 			return !a.Fast
 		}
-		return !a.LanaHome
+		if a.LanaHome != b.LanaHome {
+			return !a.LanaHome
+		}
+		return !a.Priced
 	})
 	return out
 }

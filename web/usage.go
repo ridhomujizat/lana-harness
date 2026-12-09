@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/ridhomujizat/lana-harness/internal/usage"
 )
@@ -32,6 +33,7 @@ var usageSources = map[string]bool{
 	usage.SourceAgy:    true,
 	usage.SourceCmd:    true,
 	usage.SourceDsh:    true,
+	usage.SourceProxy:  true,
 }
 
 // UsageBackend is the optional port of the usage dashboard endpoint
@@ -39,8 +41,9 @@ var usageSources = map[string]bool{
 // SetBackend. It is not part of the Backend interface so other implementations
 // stay unchanged.
 type UsageBackend interface {
-	// Usage returns the usage dashboard for rangeName, env and source.
-	Usage(ctx context.Context, rangeName, env, source string) (usage.Payload, error)
+	// Usage returns the usage dashboard for the query's range (with From and
+	// To for a custom range), env and source. Now and Loc are left zero.
+	Usage(ctx context.Context, q usage.Query) (usage.Payload, error)
 }
 
 // registerUsageRoutes registers GET /v1/usage through Handle so the Host,
@@ -60,10 +63,20 @@ func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 	if rangeName == "" {
 		rangeName = defaultUsageRange
 	}
-	// API-USG-001: a range outside the four names is invalid_request.
+	// API-USG-001: a range outside the four names and custom is invalid_request.
 	if !usage.ValidRange(rangeName) {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "range must be one of 24h, 7d, 30d, 90d")
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "range must be one of 24h, 7d, 30d, 90d, custom")
 		return
+	}
+	var from, to string
+	// REQ-USG-017: a custom range needs valid from and to days; a preset
+	// ignores them.
+	if rangeName == usage.RangeCustom {
+		from, to = query.Get("from"), query.Get("to")
+		if _, _, err := usage.ParseDays(from, to, time.Local); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
 	}
 	env := query.Get("env")
 	if env == "" {
@@ -78,10 +91,12 @@ func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 		source = defaultUsageSource
 	}
 	if !usageSources[source] {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "source must be one of all, claude, lana, omp, agy, cmd, dsh")
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "source must be one of all, claude, lana, omp, agy, cmd, dsh, proxy")
 		return
 	}
-	payload, err := s.usageBackend.Usage(r.Context(), rangeName, env, source)
+	payload, err := s.usageBackend.Usage(r.Context(), usage.Query{
+		Range: rangeName, From: from, To: to, Env: env, Source: source,
+	})
 	if err != nil {
 		s.logger.Error("web: usage", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")

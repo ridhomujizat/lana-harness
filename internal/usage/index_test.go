@@ -190,6 +190,60 @@ func TestScanAndDashboardConcurrent(t *testing.T) {
 	}
 }
 
+// TestOpenVersion1KeepsFilesDropsRouter covers REQ-USG-016: a version-1 index
+// keeps its history-file rows, drops its router rows and cursor, and the next
+// save writes version 2.
+func TestOpenVersion1KeepsFilesDropsRouter(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "usage", "index.json")
+	hour := time.Now().UTC().Truncate(time.Hour).UnixMilli()
+	body := fmt.Sprintf(`{"version":1,"files":[{"path":"/x/s.jsonl","kind":"claude","size":10,"mtime_ns":5,"rows":[{"h":%d,"src":"claude","s":"kept","n":1,"i":7}]}],"router":[{"h":%d,"src":"lana","s":"router","n":1,"i":9}],"router_cursor":500}`, hour, hour)
+	writeTestFile(t, path, body)
+
+	store, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	rows := store.rowsSnapshot()
+	if len(rows) != 1 || rows[0].Session != "kept" {
+		t.Fatalf("rows = %+v, want the history-file row kept", rows)
+	}
+	if cursor := store.RouterCursor(); cursor != 0 {
+		t.Fatalf("cursor = %d, want 0", cursor)
+	}
+
+	store.AddRouterRows(nil, 0)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read index: %v", err)
+	}
+	var doc indexFile
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("index is not valid JSON after save: %v", err)
+	}
+	if doc.Version != 2 || len(doc.Router) != 0 {
+		t.Fatalf("index doc = %+v, want version 2 and no router rows", doc)
+	}
+}
+
+// TestOpenUnknownVersionStartsEmpty covers a version other than 1 or the
+// current one: the store starts empty.
+func TestOpenUnknownVersionStartsEmpty(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "usage", "index.json")
+	hour := time.Now().UTC().Truncate(time.Hour).UnixMilli()
+	body := fmt.Sprintf(`{"version":99,"files":[{"path":"/x/s.jsonl","kind":"claude","rows":[{"h":%d,"src":"claude","s":"kept","n":1}]}],"router":[{"h":%d,"src":"lana","s":"router","n":1}]}`, hour, hour)
+	writeTestFile(t, path, body)
+
+	store, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if rows := store.rowsSnapshot(); len(rows) != 0 {
+		t.Fatalf("rows = %+v, want none", rows)
+	}
+}
+
 func TestSaveDropsRowsOlderThanRetention(t *testing.T) {
 	store := openTestStore(t, t.TempDir())
 	now := time.Now()
