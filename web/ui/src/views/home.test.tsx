@@ -16,6 +16,7 @@ vi.mock("./router/quota", () => ({
 }));
 
 const DAY = 86400000;
+const NO_DAYS = { from: "", to: "" };
 
 function makeUsage(overrides: Partial<Usage> = {}): Usage {
   return normalizeUsage({
@@ -88,7 +89,7 @@ describe("usage dashboard (REQ-USG-010)", () => {
     vi.mocked(getUsage).mockResolvedValue(makeUsage());
     render(<HomePage />);
     expect(await screen.findByText("$1,302.80")).toBeTruthy();
-    expect(getUsage).toHaveBeenCalledWith("30d", "all", "all");
+    expect(getUsage).toHaveBeenCalledWith("30d", "all", "all", NO_DAYS);
     expect(screen.getByText("Claude Code")).toBeTruthy();
     expect(screen.getByText("$1,041.22")).toBeTruthy();
     expect(screen.getByText("2 running")).toBeTruthy();
@@ -123,7 +124,7 @@ describe("usage dashboard (REQ-USG-010)", () => {
     await screen.findByText("$1,302.80");
     fireEvent.click(screen.getByRole("button", { name: /All environments/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Workbench/ }));
-    await waitFor(() => expect(getUsage).toHaveBeenLastCalledWith("30d", "workbench", "all"));
+    await waitFor(() => expect(getUsage).toHaveBeenLastCalledWith("30d", "workbench", "all", NO_DAYS));
     expect(window.location.hash).toBe("#/home?env=workbench");
   });
 
@@ -132,7 +133,73 @@ describe("usage dashboard (REQ-USG-010)", () => {
     vi.mocked(getUsage).mockResolvedValue(makeUsage());
     render(<HomePage />);
     await screen.findByText("$1,302.80");
-    expect(getUsage).toHaveBeenCalledWith("7d", "all", "claude");
+    expect(getUsage).toHaveBeenCalledWith("7d", "all", "claude", NO_DAYS);
+  });
+
+  it("shows Router proxy calls as their own source (REQ-USG-014)", async () => {
+    window.location.hash = "#/home?source=proxy";
+    const base = makeUsage();
+    vi.mocked(getUsage).mockResolvedValue(
+      makeUsage({
+        sources: [
+          ...base.sources,
+          { source: "proxy", sessions: 0, cost_usd: 73.4, tokens: 707000000, cached_tokens: 600000000, first_at: 1 },
+        ],
+      })
+    );
+    render(<HomePage />);
+    expect(await screen.findAllByText("Router proxy")).not.toHaveLength(0);
+    expect(screen.getByText("$73.40")).toBeTruthy();
+    expect(getUsage).toHaveBeenCalledWith("30d", "all", "proxy", NO_DAYS);
+  });
+
+  it("picks a preset from the range picker", async () => {
+    vi.mocked(getUsage).mockResolvedValue(makeUsage());
+    render(<HomePage />);
+    await screen.findByText("$1,302.80");
+    fireEvent.click(screen.getByRole("button", { name: /Last 30 days/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Last 7 days" }));
+    await waitFor(() => expect(getUsage).toHaveBeenLastCalledWith("7d", "all", "all", NO_DAYS));
+    expect(window.location.hash).toBe("#/home?range=7d");
+  });
+
+  it("picks a custom range with two calendar clicks (REQ-USG-017)", async () => {
+    vi.mocked(getUsage).mockResolvedValue(makeUsage());
+    render(<HomePage />);
+    await screen.findByText("$1,302.80");
+    fireEvent.click(screen.getByRole("button", { name: /Last 30 days/ }));
+    const month = new Date();
+    const name = (day: number) =>
+      new Date(month.getFullYear(), month.getMonth(), day).toLocaleDateString("en-US", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      });
+    const key = (day: number) =>
+      `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    /* The later day first: the order of the clicks does not matter. */
+    fireEvent.click(await screen.findByRole("button", { name: name(1) }));
+    fireEvent.click(screen.getByRole("button", { name: name(1) }));
+    await waitFor(() =>
+      expect(getUsage).toHaveBeenLastCalledWith("custom", "all", "all", { from: key(1), to: key(1) })
+    );
+    expect(window.location.hash).toBe(`#/home?range=custom&from=${key(1)}&to=${key(1)}`);
+  });
+
+  it("restores a custom range from the hash and drops a bad one", async () => {
+    window.location.hash = "#/home?range=custom&from=2026-12-01&to=2026-12-09";
+    vi.mocked(getUsage).mockResolvedValue(makeUsage());
+    const { unmount } = render(<HomePage />);
+    await screen.findByText("$1,302.80");
+    expect(getUsage).toHaveBeenCalledWith("custom", "all", "all", { from: "2026-12-01", to: "2026-12-09" });
+    expect(screen.getByRole("button", { name: /1 – 9 Dec 2026/ })).toBeTruthy();
+    unmount();
+
+    vi.mocked(getUsage).mockClear();
+    window.location.hash = "#/home?range=custom&from=2026-12-09&to=2026-12-01";
+    render(<HomePage />);
+    await screen.findByText("$1,302.80");
+    expect(getUsage).toHaveBeenCalledWith("30d", "all", "all", NO_DAYS);
   });
 
   it("shows the scan progress while the first scan runs (REQ-USG-011)", async () => {

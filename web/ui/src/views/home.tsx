@@ -7,6 +7,7 @@ import { ErrorState, IconButton, Menu, MenuItem, MenuSeparator, Seg, Stackbar } 
 import { Ic } from "../ui/icons";
 import { RouterQuota } from "./router/quota";
 import { UsageChart, bucketTick } from "./usage-chart";
+import { RangePicker, validDayRange } from "./usage-range";
 import type { ChartSeries } from "./usage-chart";
 
 /* Home is the usage dashboard (spec 86, REQ-USG-010): what every coding agent
@@ -18,13 +19,6 @@ import type { ChartSeries } from "./usage-chart";
 
 type Mode = "cost" | "tokens" | "limits";
 type Breakdown = "model" | "project" | "day";
-
-const RANGES: Array<{ value: UsageRange; label: string }> = [
-  { value: "24h", label: "Past 24h" },
-  { value: "7d", label: "7 days" },
-  { value: "30d", label: "30 days" },
-  { value: "90d", label: "90 days" },
-];
 
 const MODES: Array<{ value: Mode; label: string }> = [
   { value: "cost", label: "Cost" },
@@ -39,6 +33,7 @@ export const SOURCES: Record<string, { label: string; color: string }> = {
   agy: { label: "Antigravity", color: "#6FA8E8" },
   cmd: { label: "Command Code", color: "#E5B567" },
   dsh: { label: "DeepSeek Harness", color: "#D46FA0" },
+  proxy: { label: "Router proxy", color: "#8FBF6A" },
 };
 
 type EnvId = "workbench" | "lana" | "terminal";
@@ -49,7 +44,7 @@ export const ENVIRONMENTS: Record<EnvId, { label: string; detail: string; color:
   terminal: { label: "Terminal", detail: "Coding agents outside Lana", color: "#B5B2AB" },
 };
 
-const SOURCE_ORDER: UsageSource[] = ["claude", "lana", "omp", "agy", "cmd", "dsh"];
+const SOURCE_ORDER: UsageSource[] = ["claude", "lana", "omp", "agy", "cmd", "dsh", "proxy"];
 const ENV_ORDER: EnvId[] = ["workbench", "lana", "terminal"];
 
 const TYPE_PARTS: Array<{ key: "input" | "cache_read" | "cache_write" | "output" | "other"; label: string; color: string }> = [
@@ -130,13 +125,16 @@ function plural(value: number, word: string): string {
 
 interface ViewState {
   range: UsageRange;
+  /* First and last day of a custom range (YYYY-MM-DD), "" for a preset. */
+  from: string;
+  to: string;
   env: UsageEnv;
   source: UsageSource;
   mode: Mode;
   breakdown: Breakdown;
 }
 
-const DEFAULT_VIEW: ViewState = { range: "30d", env: "all", source: "all", mode: "cost", breakdown: "model" };
+const DEFAULT_VIEW: ViewState = { range: "30d", from: "", to: "", env: "all", source: "all", mode: "cost", breakdown: "model" };
 
 function readView(): ViewState {
   if (typeof window === "undefined") {
@@ -149,10 +147,20 @@ function readView(): ViewState {
     const value = query.get(key) as T | null;
     return value && allowed.includes(value) ? value : fallback;
   };
+  /* A custom range needs two valid days; otherwise the default range. */
+  let range: UsageRange = pick("range", ["24h", "7d", "30d", "90d", "custom"] as const, DEFAULT_VIEW.range);
+  const from = query.get("from") || "";
+  const to = query.get("to") || "";
+  const custom = range === "custom" && validDayRange(from, to);
+  if (range === "custom" && !custom) {
+    range = DEFAULT_VIEW.range;
+  }
   return {
-    range: pick("range", ["24h", "7d", "30d", "90d"] as const, DEFAULT_VIEW.range),
+    range,
+    from: custom ? from : "",
+    to: custom ? to : "",
     env: pick("env", ["all", "workbench", "lana", "terminal"] as const, DEFAULT_VIEW.env),
-    source: pick("source", ["all", "claude", "lana", "omp", "agy", "cmd", "dsh"] as const, DEFAULT_VIEW.source),
+    source: pick("source", ["all", "claude", "lana", "omp", "agy", "cmd", "dsh", "proxy"] as const, DEFAULT_VIEW.source),
     mode: pick("mode", ["cost", "tokens", "limits"] as const, DEFAULT_VIEW.mode),
     breakdown: pick("by", ["model", "project", "day"] as const, DEFAULT_VIEW.breakdown),
   };
@@ -164,6 +172,10 @@ function writeView(view: ViewState) {
   }
   const query = new URLSearchParams();
   if (view.range !== DEFAULT_VIEW.range) query.set("range", view.range);
+  if (view.range === "custom") {
+    query.set("from", view.from);
+    query.set("to", view.to);
+  }
   if (view.env !== DEFAULT_VIEW.env) query.set("env", view.env);
   if (view.source !== DEFAULT_VIEW.source) query.set("source", view.source);
   if (view.mode !== DEFAULT_VIEW.mode) query.set("mode", view.mode);
@@ -187,7 +199,7 @@ function useUsage(view: ViewState) {
     const mine = ++seq.current;
     setLoading(true);
     try {
-      const next = await getUsage(view.range, view.env, view.source);
+      const next = await getUsage(view.range, view.env, view.source, { from: view.from, to: view.to });
       if (mine === seq.current) {
         setData(next);
         setError("");
@@ -201,7 +213,7 @@ function useUsage(view: ViewState) {
         setLoading(false);
       }
     }
-  }, [view.range, view.env, view.source]);
+  }, [view.range, view.from, view.to, view.env, view.source]);
 
   useEffect(() => {
     if (!limits) {
@@ -263,11 +275,11 @@ export function HomePage() {
         <span className="usage-sp" />
         <div className="usage-controls">
           {!limits ? (
-            <Seg
-              className="usage-range"
-              options={RANGES}
-              value={view.range}
-              onChange={(value) => update({ range: value as UsageRange })}
+            <RangePicker
+              preset={view.range === "custom" ? null : view.range}
+              custom={view.range === "custom" ? { from: view.from, to: view.to } : null}
+              onPreset={(range) => update({ range, from: "", to: "" })}
+              onCustom={(days) => update({ range: "custom", ...days })}
             />
           ) : null}
           <Seg options={MODES} value={view.mode} onChange={(value) => update({ mode: value as Mode })} />
