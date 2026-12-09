@@ -79,6 +79,7 @@ type Server struct {
 	skillStore       SkillStore
 	jobBackend       JobBackend
 	dashboardBackend DashboardBackend
+	usageBackend     UsageBackend
 	knowledgeBackend KnowledgeBackend
 	// knowledgeDomainBackend serves the page list, page read, review queue,
 	// and the agent overview knowledge block (API-DKN-004–008); nil when the
@@ -521,6 +522,7 @@ func (s *Server) routes() {
 	s.registerRemoteControlRoutes()
 	s.registerRemoteAPIRoutes()
 	s.registerDashboardRoutes()
+	s.registerUsageRoutes()
 	s.registerKnowledgeRoutes()
 }
 

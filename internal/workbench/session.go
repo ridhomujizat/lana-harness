@@ -818,6 +818,9 @@ func (s *session) applyAgentFoundLocked(label string, pid int, found agentFound)
 		dir = s.cwd
 	}
 	s.agentCwd, s.agentConfigDir = dir, found.ConfigDir
+	// REQ-USG-006: the journal records every agent conversation id the core
+	// finds, so the usage dashboard can tell a Workbench pane from a terminal.
+	appendAgentSession(coreHome(), label, s.agentSession, time.Now())
 }
 
 // expireAgentLocked clears the persisted agent fields once an agent has been
