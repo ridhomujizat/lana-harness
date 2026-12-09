@@ -248,6 +248,54 @@ func TestDashboardNilEnvIsTerminal(t *testing.T) {
 	}
 }
 
+// TestAddCostByTypeTablePricedRouterRows covers the new split of REQ-USG-015:
+// a Lana or proxy row priced from the table splits by token type, while one
+// with a given cost stays in other.
+func TestAddCostByTypeTablePricedRouterRows(t *testing.T) {
+	hour := time.Date(2026, 1, 10, 9, 0, 0, 0, time.UTC).UnixMilli()
+	row := Row{
+		Hour: hour, Source: SourceLana, Session: "s", Project: "p",
+		Model: "commandcode/deepseek/deepseek-v4.1-flash", Priced: true,
+		Input: 1_000_000, CacheRead: 2_000_000, Output: 500_000, CostUSD: 0.456,
+	}
+	var lana CostByType
+	addCostByType(&lana, row)
+	if !almostEqual(lana.Input, 0.15) || !almostEqual(lana.CacheRead, 0.006) ||
+		!almostEqual(lana.Output, 0.30) || !almostEqual(lana.Other, 0) {
+		t.Fatalf("lana priced row cost_by_type = %+v", lana)
+	}
+
+	row.Source = SourceProxy
+	var proxy CostByType
+	addCostByType(&proxy, row)
+	if !almostEqual(proxy.Input, 0.15) || !almostEqual(proxy.CacheRead, 0.006) ||
+		!almostEqual(proxy.Output, 0.30) || !almostEqual(proxy.Other, 0) {
+		t.Fatalf("proxy priced row cost_by_type = %+v", proxy)
+	}
+
+	given := Row{
+		Hour: hour, Source: SourceLana, Session: "s", Project: "p",
+		Model: row.Model, Input: 1_000_000, CostUSD: 0.9,
+	}
+	var other CostByType
+	addCostByType(&other, given)
+	if !almostEqual(other.Input, 0) || !almostEqual(other.Other, 0.9) {
+		t.Fatalf("lana given-cost row cost_by_type = %+v", other)
+	}
+}
+
+// TestAggregateRowsKeepsPricedAndGivenCostApart covers the priced flag in the
+// aggregation key: a table-priced row and a given-cost row stay separate.
+func TestAggregateRowsKeepsPricedAndGivenCostApart(t *testing.T) {
+	hour := time.Date(2026, 1, 10, 9, 0, 0, 0, time.UTC).UnixMilli()
+	priced := Row{Hour: hour, Source: SourceLana, Session: "s", Project: "p", Model: "m", Calls: 1, Input: 10, CostUSD: 0.5, Priced: true}
+	given := Row{Hour: hour, Source: SourceLana, Session: "s", Project: "p", Model: "m", Calls: 1, Input: 10, CostUSD: 0.5}
+	rows := aggregateRows(nil, []Row{priced, given})
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v, want the priced and given-cost rows apart", rows)
+	}
+}
+
 func TestDashboardRangesAndBuckets(t *testing.T) {
 	store := openTestStore(t, t.TempDir())
 	now := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
@@ -290,5 +338,62 @@ func TestDashboardRangesAndBuckets(t *testing.T) {
 	wantTo := time.Date(2026, 2, 2, 0, 0, 0, 0, loc).UnixMilli()
 	if local.From != wantFrom || local.To != wantTo {
 		t.Fatalf("local window = %d..%d, want %d..%d", local.From, local.To, wantFrom, wantTo)
+	}
+}
+
+// TestDashboardCustomRange covers REQ-USG-017: one day has hourly buckets,
+// more days have daily buckets, both ends included, and rows outside are left
+// out. A bad custom range falls back to 30d.
+func TestDashboardCustomRange(t *testing.T) {
+	loc := time.FixedZone("UTC+7", 7*60*60)
+	hour := func(d, h int) int64 { return time.Date(2026, 12, d, h, 0, 0, 0, loc).UnixMilli() }
+	rows := []Row{
+		{Hour: hour(1, 9), Source: SourceClaude, Session: "a", Model: "m", Input: 10, Calls: 1, CostUSD: 1},
+		{Hour: hour(3, 23), Source: SourceClaude, Session: "b", Model: "m", Input: 20, Calls: 1, CostUSD: 2},
+		{Hour: hour(4, 0), Source: SourceClaude, Session: "c", Model: "m", Input: 40, Calls: 1, CostUSD: 4},
+		{Hour: hour(5, 1), Source: SourceClaude, Session: "d", Model: "m", Input: 80, Calls: 1, CostUSD: 8},
+	}
+	store := seededStore(t, rows)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, loc)
+
+	days := store.Dashboard(Query{Range: RangeCustom, From: "2026-12-02", To: "2026-12-04", Now: now, Loc: loc}, nil)
+	if days.Range != RangeCustom || len(days.Series) != 3 || days.BucketMS != dayMS ||
+		days.From != hour(2, 0) || days.To != hour(5, 0) {
+		t.Fatalf("days = range %q buckets %d from %d to %d bucket %d",
+			days.Range, len(days.Series), days.From, days.To, days.BucketMS)
+	}
+	if days.Totals.CostUSD != 6 {
+		t.Fatalf("days cost = %v, want 6 (Dec 3 and Dec 4 only)", days.Totals.CostUSD)
+	}
+
+	one := store.Dashboard(Query{Range: RangeCustom, From: "2026-12-04", To: "2026-12-04", Now: now, Loc: loc}, nil)
+	if len(one.Series) != 24 || one.BucketMS != hourMS || one.From != hour(4, 0) || one.To != hour(5, 0) {
+		t.Fatalf("one day = buckets %d from %d to %d bucket %d", len(one.Series), one.From, one.To, one.BucketMS)
+	}
+	if one.Totals.CostUSD != 4 {
+		t.Fatalf("one day cost = %v, want 4", one.Totals.CostUSD)
+	}
+
+	for _, q := range []Query{
+		{Range: RangeCustom, Now: now, Loc: loc},
+		{Range: RangeCustom, From: "2026-12-04", To: "2026-12-02", Now: now, Loc: loc},
+		{Range: RangeCustom, From: "2025-01-01", To: "2026-12-04", Now: now, Loc: loc},
+	} {
+		if got := store.Dashboard(q, nil); got.Range != "30d" {
+			t.Fatalf("%+v range = %q, want the 30d fallback", q, got.Range)
+		}
+	}
+}
+
+func TestParseDays(t *testing.T) {
+	utc := time.UTC
+	if _, _, err := ParseDays("2026-01-01", "2027-02-04", utc); err != nil {
+		t.Fatalf("400 days: %v", err)
+	}
+	if _, _, err := ParseDays("2026-01-01", "2027-02-05", utc); err == nil {
+		t.Fatal("401 days passed")
+	}
+	if _, _, err := ParseDays("2026-1-1", "2026-01-02", utc); err == nil {
+		t.Fatal("malformed from passed")
 	}
 }

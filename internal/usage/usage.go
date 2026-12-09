@@ -9,6 +9,8 @@
 package usage
 
 import (
+	"errors"
+	"fmt"
 	"path/filepath"
 	"sort"
 	"time"
@@ -22,6 +24,7 @@ const (
 	SourceCmd    = "cmd"
 	SourceDsh    = "dsh"
 	SourceLana   = "lana"
+	SourceProxy  = "proxy"
 )
 
 // Environment names an EnvFunc may return (REQ-USG-005).
@@ -43,7 +46,7 @@ const (
 // It is the unit stored in the index and aggregated by Dashboard.
 type Row struct {
 	Hour     int64  `json:"h"`   // unix ms, start of the UTC hour
-	Source   string `json:"src"` // "claude" | "omp" | "agy" | "cmd" | "dsh" | "lana"
+	Source   string `json:"src"` // "claude" | "omp" | "agy" | "cmd" | "dsh" | "lana" | "proxy"
 	Session  string `json:"s"`   // agent session id
 	Project  string `json:"p"`   // project name (base name of cwd)
 	Model    string `json:"m"`   // model id
@@ -64,6 +67,9 @@ type Row struct {
 	// CostGiven marks a cost copied from the source's own record instead of
 	// priced from the table, so cost_by_type cannot split it.
 	CostGiven bool `json:"cg,omitempty"`
+	// Priced marks a cost priced from the built-in table, not given by the
+	// source or the router.
+	Priced bool `json:"pr,omitempty"`
 }
 
 // Tokens is every token of the row: input, cache read, cache write, output
@@ -131,22 +137,56 @@ type Progress struct {
 }
 
 // Query selects a dashboard view. Range, Env and Source are the request
-// parameters; Now and Loc make the buckets deterministic in tests.
+// parameters; From and To are the first and last day (YYYY-MM-DD) of a custom
+// range (REQ-USG-017); Now and Loc make the buckets deterministic in tests.
 type Query struct {
 	Range  string
+	From   string
+	To     string
 	Env    string
 	Source string
 	Now    time.Time
 	Loc    *time.Location
 }
 
-// ValidRange reports whether r is one of the dashboard ranges.
+// RangeCustom is the range name of a first-to-last-day window (REQ-USG-017).
+const RangeCustom = "custom"
+
+// dayLayout is the date format of a custom range's From and To.
+const dayLayout = "2006-01-02"
+
+// ValidRange reports whether r is one of the dashboard ranges: a preset or
+// "custom".
 func ValidRange(r string) bool {
 	switch r {
-	case "24h", "7d", "30d", "90d":
+	case "24h", "7d", "30d", "90d", RangeCustom:
 		return true
 	}
 	return false
+}
+
+// ParseDays parses a custom range's first and last day in loc. Both days are
+// included. It fails for a malformed date, a last day before the first, or a
+// span over 400 days, the index's retention (REQ-USG-017, REQ-USG-007).
+func ParseDays(from, to string, loc *time.Location) (first, last time.Time, err error) {
+	if loc == nil {
+		loc = time.Local
+	}
+	first, err = time.ParseInLocation(dayLayout, from, loc)
+	if err != nil {
+		return time.Time{}, time.Time{}, errors.New("from must be a date YYYY-MM-DD")
+	}
+	last, err = time.ParseInLocation(dayLayout, to, loc)
+	if err != nil {
+		return time.Time{}, time.Time{}, errors.New("to must be a date YYYY-MM-DD")
+	}
+	if last.Before(first) {
+		return time.Time{}, time.Time{}, errors.New("to must not be before from")
+	}
+	if first.AddDate(0, 0, retentionDays-1).Before(last) {
+		return time.Time{}, time.Time{}, fmt.Errorf("a range spans at most %d days", retentionDays)
+	}
+	return first, last, nil
 }
 
 // EnvFunc returns the environment of a row: "workbench", "lana" or

@@ -25,7 +25,15 @@ func (s *Store) Dashboard(q Query, env EnvFunc) Payload {
 		now = time.Now()
 	}
 
-	starts, from, to, bucketMS := buckets(rangeName, now, loc)
+	var starts []int64
+	var from, to, bucketMS int64
+	if rangeName == RangeCustom {
+		// normalizeQuery checked the days; a failure here fell back to 30d.
+		first, last, _ := ParseDays(q.From, q.To, loc)
+		starts, from, to, bucketMS = dayBuckets(first, last, loc)
+	} else {
+		starts, from, to, bucketMS = buckets(rangeName, now, loc)
+	}
 	series := make([]SeriesPoint, len(starts))
 	for i := range series {
 		series[i] = SeriesPoint{Start: starts[i], Sources: map[string]SeriesValue{}}
@@ -279,6 +287,11 @@ func normalizeQuery(q Query) (rangeName, env, source string) {
 	if !ValidRange(rangeName) {
 		rangeName = "30d"
 	}
+	if rangeName == RangeCustom {
+		if _, _, err := ParseDays(q.From, q.To, q.Loc); err != nil {
+			rangeName = "30d"
+		}
+	}
 	env = q.Env
 	if env == "" {
 		env = "all"
@@ -318,6 +331,25 @@ func buckets(rangeName string, now time.Time, loc *time.Location) (starts []int6
 	return starts, starts[0], today.AddDate(0, 0, 1).UnixMilli(), dayMS
 }
 
+// dayBuckets returns the buckets of a custom range from the first to the last
+// day, both included (REQ-USG-017): 24 hourly buckets for one day, one bucket
+// per day otherwise.
+func dayBuckets(first, last time.Time, loc *time.Location) (starts []int64, from, to, bucketMS int64) {
+	first = time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, loc)
+	last = time.Date(last.Year(), last.Month(), last.Day(), 0, 0, 0, 0, loc)
+	end := last.AddDate(0, 0, 1)
+	if first.Equal(last) {
+		for at := first; at.Before(end); at = at.Add(time.Hour) {
+			starts = append(starts, at.UnixMilli())
+		}
+		return starts, first.UnixMilli(), end.UnixMilli(), hourMS
+	}
+	for at := first; at.Before(end); at = at.AddDate(0, 0, 1) {
+		starts = append(starts, at.UnixMilli())
+	}
+	return starts, first.UnixMilli(), end.UnixMilli(), dayMS
+}
+
 // hourStart is the local hour boundary containing t.
 func hourStart(t time.Time, loc *time.Location) time.Time {
 	t = t.In(loc)
@@ -331,11 +363,12 @@ func bucketIndex(starts []int64, hour int64) int {
 
 // addCostByType splits a row's cost by the kind of token it paid for. A row
 // priced from the built-in table is split; a row whose cost came from the
-// source's own record (OMP, Command Code costUsd) and a Lana router row go to
-// other.
+// source's own record (OMP, Command Code costUsd) and a Lana or proxy router
+// row with a given cost go to other.
 func addCostByType(cost *CostByType, row Row) {
 	split := row.Source == SourceClaude || row.Source == SourceAgy || row.Source == SourceDsh ||
-		(row.Source == SourceCmd && !row.CostGiven)
+		(row.Source == SourceCmd && !row.CostGiven) ||
+		((row.Source == SourceLana || row.Source == SourceProxy) && row.Priced)
 	if split {
 		if price, ok := PriceFor(row.Model, row.Fast); ok {
 			input := float64(row.Input) * price.Input / 1e6

@@ -49,6 +49,12 @@ var priceTable = []priceEntry{
 	{key: "deepseek-v4.1-flash", input: 0.30, output: 1.20, cacheRead: 0.006, cacheWrite5m: 0.30, cacheWrite1h: 0.30},
 	{key: "deepseek-v4-flash", input: 0.30, output: 1.20, cacheRead: 0.006, cacheWrite5m: 0.30, cacheWrite1h: 0.30},
 	{key: "deepseek-flash", input: 0.30, output: 1.20, cacheRead: 0.006, cacheWrite5m: 0.30, cacheWrite1h: 0.30},
+	// Command Code rates (REQ-USG-015), not DeepSeek's: a call to a provider
+	// of kind commandcode bills DeepSeek Flash at these rates.
+	{key: "commandcode/deepseek/deepseek-v4.1-flash", input: 0.15, output: 0.60, cacheRead: 0.003, cacheWrite5m: 0.15, cacheWrite1h: 0.15},
+	{key: "commandcode/deepseek/deepseek-v4-flash", input: 0.15, output: 0.60, cacheRead: 0.003, cacheWrite5m: 0.15, cacheWrite1h: 0.15},
+	{key: "commandcode/deepseek-v4.1-flash", input: 0.15, output: 0.60, cacheRead: 0.003, cacheWrite5m: 0.15, cacheWrite1h: 0.15},
+	{key: "commandcode/deepseek-v4-flash", input: 0.15, output: 0.60, cacheRead: 0.003, cacheWrite5m: 0.15, cacheWrite1h: 0.15},
 }
 
 // fastModels are the keys whose every rate doubles in fast mode.
@@ -126,6 +132,19 @@ func stripDateSuffix(id string) string {
 		}
 	}
 	return id[:dash]
+}
+
+// TableCost returns the USD cost of input, cache read and output tokens at the
+// built-in table's default (non-fast) rates, and false when the model has no
+// price.
+func TableCost(model string, input, cacheRead, output int64) (float64, bool) {
+	price, ok := PriceFor(model, false)
+	if !ok {
+		return 0, false
+	}
+	return (float64(input)*price.Input +
+		float64(cacheRead)*price.CacheRead +
+		float64(output)*price.Output) / 1e6, true
 }
 
 // costUSD prices one call at the given rates. Reasoning tokens are charged at

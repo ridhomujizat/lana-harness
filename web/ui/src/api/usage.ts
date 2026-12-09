@@ -4,9 +4,11 @@ import { queryString, request } from "./client";
    agent on this Mac, from Claude Code, OMP, Antigravity, Command Code and
    DeepSeek Harness history plus the router's records of Lana agents. */
 
-export type UsageRange = "24h" | "7d" | "30d" | "90d";
+export type UsagePreset = "24h" | "7d" | "30d" | "90d";
+/* "custom" is a first-to-last-day window (REQ-USG-017). */
+export type UsageRange = UsagePreset | "custom";
 export type UsageEnv = "all" | "workbench" | "lana" | "terminal";
-export type UsageSource = "all" | "claude" | "lana" | "omp" | "agy" | "cmd" | "dsh";
+export type UsageSource = "all" | "claude" | "lana" | "omp" | "agy" | "cmd" | "dsh" | "proxy";
 
 export interface UsageScan {
   running: boolean;
@@ -160,12 +162,21 @@ export function normalizeUsage(data: Partial<Usage> | null | undefined): Usage {
   };
 }
 
-export async function getUsage(range: UsageRange, env: UsageEnv, source: UsageSource): Promise<Usage> {
+/* A custom range sends its first and last day (YYYY-MM-DD, both included). */
+export async function getUsage(
+  range: UsageRange,
+  env: UsageEnv,
+  source: UsageSource,
+  days?: { from: string; to: string } | null
+): Promise<Usage> {
+  const custom = range === "custom" && days ? days : null;
   const data = await request<Partial<Usage> | null>(
     "GET",
     "/v1/usage" +
       queryString({
         range,
+        from: custom ? custom.from : undefined,
+        to: custom ? custom.to : undefined,
         env: env === "all" ? undefined : env,
         source: source === "all" ? undefined : source,
       })

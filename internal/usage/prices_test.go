@@ -56,7 +56,6 @@ func TestPriceForDeepSeek(t *testing.T) {
 	for _, model := range []string{
 		"deepseek-flash",
 		"deepseek/deepseek-v4-flash",
-		"commandcode/deepseek/deepseek-v4.1-flash",
 		"deepseek-v4.1-flash-20260101",
 	} {
 		got, ok := PriceFor(model, false)
@@ -69,6 +68,52 @@ func TestPriceForDeepSeek(t *testing.T) {
 			!almostEqual(got.CacheWrite1h, want.CacheWrite1h) {
 			t.Fatalf("PriceFor(%q) = %+v, want %+v", model, got, want)
 		}
+	}
+}
+
+// TestPriceForCommandCodeDeepSeek covers the Command Code rates of
+// REQ-USG-015: the full commandcode id prices lower than DeepSeek's own, and
+// the same model without the provider path keeps the last-segment fallback.
+func TestPriceForCommandCodeDeepSeek(t *testing.T) {
+	want := Price{Input: 0.15, Output: 0.60, CacheRead: 0.003, CacheWrite5m: 0.15, CacheWrite1h: 0.15}
+	for _, model := range []string{
+		"commandcode/deepseek/deepseek-v4.1-flash",
+		"commandcode/deepseek/deepseek-v4-flash",
+		"commandcode/deepseek-v4.1-flash",
+		"commandcode/deepseek-v4-flash",
+	} {
+		got, ok := PriceFor(model, false)
+		if !ok {
+			t.Fatalf("PriceFor(%q) not found", model)
+		}
+		if !almostEqual(got.Input, want.Input) || !almostEqual(got.Output, want.Output) ||
+			!almostEqual(got.CacheRead, want.CacheRead) ||
+			!almostEqual(got.CacheWrite5m, want.CacheWrite5m) ||
+			!almostEqual(got.CacheWrite1h, want.CacheWrite1h) {
+			t.Fatalf("PriceFor(%q) = %+v, want %+v", model, got, want)
+		}
+	}
+	// Without the commandcode provider path, the last segment falls back to
+	// DeepSeek's own rate.
+	deepseek, ok := PriceFor("deepseek/deepseek-v4.1-flash", false)
+	if !ok || !almostEqual(deepseek.Input, 0.30) || !almostEqual(deepseek.Output, 1.20) {
+		t.Fatalf("PriceFor(deepseek/deepseek-v4.1-flash) = %+v, want DeepSeek's 0.30/1.20", deepseek)
+	}
+}
+
+// TestTableCost covers the input, cache read and output arithmetic at the
+// default rates.
+func TestTableCost(t *testing.T) {
+	cost, ok := TableCost("commandcode/deepseek/deepseek-v4.1-flash", 1_000_000, 2_000_000, 500_000)
+	if !ok {
+		t.Fatal("TableCost did not price the commandcode model")
+	}
+	// 1M input at 0.15, 2M cache read at 0.003, 0.5M output at 0.60.
+	if !almostEqual(cost, 0.15+0.006+0.30) {
+		t.Fatalf("TableCost = %v, want 0.456", cost)
+	}
+	if _, ok := TableCost("unknown-model", 1, 1, 1); ok {
+		t.Fatal("TableCost priced an unknown model")
 	}
 }
 

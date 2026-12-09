@@ -83,13 +83,14 @@ func TestRouterCursorPersistsAcrossReload(t *testing.T) {
 	}
 }
 
-// TestOpenOldIndexWithoutCursor covers an index written before the cursor
-// field: it loads with a 0 cursor and keeps its rows.
-func TestOpenOldIndexWithoutCursor(t *testing.T) {
+// TestOpenVersion1DropsRouter covers REQ-USG-016: a version-1 index drops its
+// router rows and cursor so the router records fold again, and only keeps its
+// history-file rows (none here).
+func TestOpenVersion1DropsRouter(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "usage", "index.json")
 	hour := time.Now().UTC().Truncate(time.Hour).UnixMilli()
-	body := `{"version":1,"files":[],"router":[{"h":` + strconv.FormatInt(hour, 10) + `,"src":"lana","s":"old","n":1,"i":9}]}`
+	body := `{"version":1,"files":[],"router":[{"h":` + strconv.FormatInt(hour, 10) + `,"src":"lana","s":"old","n":1,"i":9}],"router_cursor":500}`
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -104,8 +105,7 @@ func TestOpenOldIndexWithoutCursor(t *testing.T) {
 	if cursor := store.RouterCursor(); cursor != 0 {
 		t.Fatalf("cursor = %d, want 0", cursor)
 	}
-	rows := store.rowsSnapshot()
-	if len(rows) != 1 || rows[0].Session != "old" {
-		t.Fatalf("rows = %+v", rows)
+	if rows := store.rowsSnapshot(); len(rows) != 0 {
+		t.Fatalf("rows = %+v, want the router rows dropped", rows)
 	}
 }
