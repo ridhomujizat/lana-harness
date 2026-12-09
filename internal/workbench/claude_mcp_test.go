@@ -64,6 +64,10 @@ func TestRestoreMirrorsNamedClaudeAccount(t *testing.T) {
 	}
 
 	const uuid = "0123abcd-0000-0000-0000-000000000000"
+	// Both named accounts hold the conversation's transcript, so each restore
+	// resumes it rather than starting claude plain.
+	writeClaudeTranscript(t, named, uuid)
+	writeClaudeTranscript(t, other, uuid)
 	dir := t.TempDir()
 	now := time.Now()
 	recs := []sessionRecord{

@@ -45,12 +45,13 @@ const ignoreInt = `trap '' INT`
 // switchSession starts an interactive /bin/sh pane with bin first on its PATH.
 func switchSession(t *testing.T, bin string, command []string) *session {
 	t.Helper()
+	paneConfig := t.TempDir()
 	ss, err := newSession(newID(), CreateOptions{
 		Command: command,
 		Dir:     t.TempDir(),
 		// Wide enough that the echo of a typed line never wraps.
 		Cols: 1000,
-		Env:  []string{"PATH=" + bin + ":/usr/bin:/bin", "PS1=$ ", "ENV=", "CLAUDE_CONFIG_DIR=/pane/own", "CLAUDE_SECURESTORAGE_CONFIG_DIR=/pane/own"},
+		Env:  []string{"PATH=" + bin + ":/usr/bin:/bin", "PS1=$ ", "ENV=", "CLAUDE_CONFIG_DIR=" + paneConfig, "CLAUDE_SECURESTORAGE_CONFIG_DIR=" + paneConfig},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +81,8 @@ func waitOutput(t *testing.T, ss *session, want string) {
 }
 
 // runFakeClaude types fakeclaude into the pane's shell and waits for it, then
-// records it as the pane's claude conversation the way the lookup would.
+// records it as the pane's claude conversation the way the lookup would,
+// leaving a transcript so a switch may resume it.
 func runFakeClaude(t *testing.T, ss *session, configDir string) {
 	t.Helper()
 	waitOutput(t, ss, "$ ")
@@ -88,6 +90,13 @@ func runFakeClaude(t *testing.T, ss *session, configDir string) {
 		t.Fatal(err)
 	}
 	waitOutput(t, ss, "fake-claude-ready")
+	folder := configDir
+	if folder == "" {
+		folder = envValueLast(ss.env, "CLAUDE_CONFIG_DIR")
+	}
+	if folder != "" {
+		writeClaudeTranscript(t, folder, switchTestID)
+	}
 	ss.mu.Lock()
 	ss.rAgent, ss.agentSession, ss.agentConfigDir, ss.agentSeen = "claude", switchTestID, configDir, time.Now()
 	ss.mu.Unlock()
@@ -136,9 +145,11 @@ func TestSwitchAccountNamed(t *testing.T) {
 func TestSwitchAccountBuiltinAtPrompt(t *testing.T) {
 	bin := fakeClaudeBin(t, exitOnSecondInt)
 	ss := switchSession(t, bin, []string{"/bin/sh"})
+	source := t.TempDir()
+	writeClaudeTranscript(t, source, switchTestID)
 	waitOutput(t, ss, "$ ")
 	ss.mu.Lock()
-	ss.rAgent, ss.agentSession, ss.agentConfigDir, ss.agentSeen = "claude", switchTestID, "/some/account", time.Now()
+	ss.rAgent, ss.agentSession, ss.agentConfigDir, ss.agentSeen = "claude", switchTestID, source, time.Now()
 	ss.mu.Unlock()
 	if err := ss.switchAccount(SwitchOptions{}); err != nil {
 		t.Fatalf("switch: %v\n%s", err, ss.output())
@@ -239,25 +250,49 @@ func TestSwitchableCommand(t *testing.T) {
 
 // The resume line: the spec 60 form with the account's dir for a named
 // account, env -u for the built-in one, and nothing for a dir that cannot be
-// typed or does not exist.
+// typed or does not exist. Without a transcript the account starts plain.
 func TestSwitchResumeLine(t *testing.T) {
 	home := t.TempDir()
 	dir := t.TempDir()
-	got, err := switchResumeLine("claude", switchTestID, dir, home, nil)
-	want := "CLAUDE_CONFIG_DIR='" + dir + "' CLAUDE_SECURESTORAGE_CONFIG_DIR='" + dir + "' claude --resume " + switchTestID
-	if err != nil || got != want {
-		t.Fatalf("named = %q, %v; want %q", got, err, want)
+	named := "CLAUDE_CONFIG_DIR='" + dir + "' CLAUDE_SECURESTORAGE_CONFIG_DIR='" + dir + "' claude"
+	builtin := "env -u CLAUDE_CONFIG_DIR -u CLAUDE_SECURESTORAGE_CONFIG_DIR claude"
+	cases := []struct {
+		name       string
+		configDir  string
+		transcript bool
+		want       string
+	}{
+		{"named, transcript", dir, true, named + " --resume " + switchTestID},
+		{"named, no transcript", dir, false, named},
+		{"built-in, transcript", "", true, builtin + " --resume " + switchTestID},
+		{"built-in, no transcript", "", false, builtin},
 	}
-	got, err = switchResumeLine("claude", switchTestID, "", home, nil)
-	if err != nil || got != "env -u CLAUDE_CONFIG_DIR -u CLAUDE_SECURESTORAGE_CONFIG_DIR claude --resume "+switchTestID {
-		t.Fatalf("built-in = %q, %v", got, err)
+	for _, c := range cases {
+		got, err := switchResumeLine("claude", switchTestID, c.configDir, home, nil, c.transcript)
+		if err != nil || got != c.want {
+			t.Errorf("%s = %q, %v; want %q", c.name, got, err, c.want)
+		}
 	}
+
+	// A claude-swap profile's plain start line has no ` -- ` either.
+	profile := filepath.Join(home, ".claude-swap-backup", "sessions", "3-owner_example.com")
+	writeTestFile(t, filepath.Join(profile, ".claude.json"), `{"oauthAccount":{"emailAddress":"a@b.c"}}`)
+	orig := cswapInstalled
+	t.Cleanup(func() { cswapInstalled = orig })
+	cswapInstalled = func([]string, string) bool { return true }
+	if got, err := switchResumeLine("claude", switchTestID, profile, home, nil, true); err != nil || got != "cswap run a@b.c -- --resume "+switchTestID {
+		t.Errorf("cswap transcript = %q, %v", got, err)
+	}
+	if got, err := switchResumeLine("claude", switchTestID, profile, home, nil, false); err != nil || got != "cswap run a@b.c" {
+		t.Errorf("cswap no transcript = %q, %v", got, err)
+	}
+
 	quoted := filepath.Join(t.TempDir(), "it's")
 	if err := os.Mkdir(quoted, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{quoted, filepath.Join(dir, "missing"), "relative/dir"} {
-		if got, err := switchResumeLine("claude", switchTestID, bad, home, nil); err == nil {
+		if got, err := switchResumeLine("claude", switchTestID, bad, home, nil, true); err == nil {
 			t.Fatalf("%q: line %q, want an error", bad, got)
 		}
 	}

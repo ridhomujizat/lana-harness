@@ -661,7 +661,20 @@ export function takeNativeDragPaths(
   if (!drag || !Array.isArray(drag.paths) || typeof drag.at !== "number") return null;
   if (now - drag.at > maxAgeMs || now < drag.at - 1000) return null;
   const paths = drag.paths.filter((p): p is string => typeof p === "string" && p !== "");
+  /* A file the drag source only lends for the drop, such as the screenshot
+     thumbnail's NSIRD_screencaptureui copy, is deleted right after it: a
+     program reading the typed path later finds nothing (Claude Code then
+     attaches the clipboard instead). The browser's own copy of the file
+     (dataTransfer.files) is uploaded in that case. */
+  if (paths.some(isEphemeralDragPath)) return null;
   return paths.length > 0 ? paths : null;
+}
+
+/* isEphemeralDragPath reports a path in a macOS temporary items folder,
+   where drag sources such as the screenshot thumbnail keep a file only for the
+   length of the drop. */
+export function isEphemeralDragPath(path: string): boolean {
+  return /\/TemporaryItems\//.test(path) || /\/NSIRD_[^/]*\//.test(path);
 }
 
 /* GoRex-style Workbench shortcuts (macOS). ⇧⌘T opens a new space. They are

@@ -25,6 +25,7 @@ import {
   shellEscapePath,
   dropText,
   takeNativeDragPaths,
+  isEphemeralDragPath,
   workbenchShortcut,
   tabAtShortcut,
   paneInDirection,
@@ -244,6 +245,17 @@ describe("drop paths", () => {
     };
     expect(takeNativeDragPaths(holder, 2000)).toEqual(["/x.png"]);
     expect(takeNativeDragPaths(holder, 2000)).toBeNull();
+  });
+
+  it("leaves a screenshot thumbnail's temporary file to the upload path", () => {
+    const thumb =
+      "/var/folders/nd/abc/T/TemporaryItems/NSIRD_screencaptureui_Ab12/Screenshot 2026-12-09 at 16.16.15.png";
+    expect(isEphemeralDragPath(thumb)).toBe(true);
+    expect(isEphemeralDragPath("/Users/me/Documents/screenshot/Screenshot.png")).toBe(false);
+    expect(takeNativeDragPaths({ lanaNativeDrag: { paths: [thumb], at: 1000 } }, 2000)).toBeNull();
+    expect(
+      takeNativeDragPaths({ lanaNativeDrag: { paths: ["/Users/me/a.png", thumb], at: 1000 } }, 2000)
+    ).toBeNull();
   });
 
   it("ignores stale or empty native paths", () => {

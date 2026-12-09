@@ -354,6 +354,98 @@ const agentFileFixture: AgentFileResponse = {
   limit: 20_000,
 };
 
+/* ------------------------------------------------------------------ usage */
+
+/* Spec 86: thirty days of made-up usage for the Home dashboard preview. */
+function usageFixture() {
+  const day = 86400000;
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const first = start.getTime() - 29 * day;
+  const wave = (i: number, peaks: Array<[number, number, number]>) =>
+    peaks.reduce((sum, [c, h, w]) => sum + h * Math.exp(-(((i - c) / w) ** 2)), 0);
+  const series = Array.from({ length: 30 }, (_, i) => {
+    const claude = wave(i, [[2, 48, 1.6], [9, 72, 1.8], [18, 96, 1.5], [21, 64, 1.3], [25, 88, 1.6], [28, 40, 1.2]]);
+    const lana = wave(i, [[4, 14, 1.5], [11, 22, 1.4], [23, 26, 1.6], [27, 18, 1.3]]);
+    const omp = wave(i, [[6, 8, 1.1], [15, 10, 1.2], [26, 6, 1]]);
+    const agy = wave(i, [[16, 5, 1], [24, 4, 1]]);
+    return {
+      start: first + i * day,
+      sources: {
+        claude: { cost_usd: claude, tokens: claude * 1.3e6 },
+        lana: { cost_usd: lana, tokens: lana * 1.5e6 },
+        omp: { cost_usd: omp, tokens: omp * 0.9e6 },
+        agy: { cost_usd: agy, tokens: agy * 1.8e6 },
+      },
+    };
+  });
+  return {
+    range: "30d",
+    env: "all",
+    source: "all",
+    from: first,
+    to: Date.now(),
+    bucket_ms: day,
+    scan: { running: false, files_done: 3312, files_total: 3312, finished_at: Date.now() },
+    now: { sessions_running: 2, sessions_waiting_input: 1 },
+    totals: {
+      cost_usd: 1302.8,
+      cost_partial: false,
+      unpriced_tokens: 0,
+      sessions: 442,
+      tokens: 1.8e9,
+      input_tokens: 21.6e6,
+      cache_read_tokens: 1.71e9,
+      cache_write_tokens: 54.2e6,
+      output_tokens: 14.2e6,
+      reasoning_tokens: 0,
+      cache_savings_usd: 8412.06,
+      fast_cost_usd: 118.4,
+    },
+    cost_by_type: { input: 64.8, cache_read: 702.14, cache_write: 281.7, output: 232.66, other: 21.5 },
+    sources: [
+      { source: "claude", sessions: 318, cost_usd: 1041.22, tokens: 1.42e9, cached_tokens: 1.38e9, first_at: first },
+      { source: "lana", sessions: 84, cost_usd: 201.65, tokens: 312e6, cached_tokens: 275e6, first_at: first },
+      { source: "omp", sessions: 10, cost_usd: 41.53, tokens: 38.4e6, cached_tokens: 35e6, first_at: first },
+      { source: "agy", sessions: 30, cost_usd: 18.4, tokens: 34.6e6, cached_tokens: 32.4e6, first_at: first },
+    ],
+    environments: [
+      { env: "workbench", sessions: 210, cost_usd: 660.58, tokens: 902e6 },
+      { env: "lana", sessions: 84, cost_usd: 201.65, tokens: 312e6 },
+      { env: "terminal", sessions: 148, cost_usd: 440.57, tokens: 556e6 },
+    ],
+    series,
+    by_model: [
+      { model: "claude-opus-5-5", source: "claude", cost_usd: 812.3, tokens: 1.12e9, sessions: 220 },
+      { model: "claude-sonnet-5-5", source: "claude", cost_usd: 171.04, tokens: 214e6, sessions: 60 },
+      { model: "deepseek-v4", source: "lana", cost_usd: 96.12, tokens: 188e6, sessions: 40 },
+      { model: "claude-fable-5-2", source: "claude", cost_usd: 57.88, tokens: 84e6, sessions: 12 },
+      { model: "commandcode/qwen3.5-coder", source: "lana", cost_usd: 48.27, tokens: 96.2e6, sessions: 20 },
+      { model: "openai/gpt-6.2-sol", source: "omp", cost_usd: 41.53, tokens: 38.4e6, sessions: 10 },
+      { model: "gemini-4-neon", source: "agy", cost_usd: 17.92, tokens: 32.8e6, sessions: 30 },
+    ],
+    by_project: [
+      { project: "lana-harness", source: "claude", cost_usd: 498.2, tokens: 702e6, sessions: 120 },
+      { project: "sxored-hub", source: "claude", cost_usd: 231.47, tokens: 318e6, sessions: 60 },
+      { project: "lana", source: "lana", cost_usd: 142.03, tokens: 221e6, sessions: 50 },
+      { project: "rdms", source: "claude", cost_usd: 118.66, tokens: 164e6, sessions: 30 },
+      { project: "", source: "agy", cost_usd: 18.4, tokens: 34.6e6, sessions: 30 },
+    ],
+    by_day: series
+      .slice()
+      .reverse()
+      .map((point) => {
+        const values = Object.values(point.sources);
+        return {
+          start: point.start,
+          cost_usd: values.reduce((sum, v) => sum + v.cost_usd, 0),
+          tokens: values.reduce((sum, v) => sum + v.tokens, 0),
+          sessions: 12,
+        };
+      }),
+  };
+}
+
 /* -------------------------------------------------------------- dashboard */
 
 const dashboardSeries: DashboardSeriesPoint[] = Array.from(
@@ -1982,6 +2074,8 @@ export function mockApi(method: string, url: URL, body?: unknown): MockResult {
     }
     case "dashboard":
       return { status: 200, body: dashboardFixture };
+    case "usage":
+      return { status: 200, body: usageFixture() };
     case "config": {
       if (isGet) return { status: 200, body: configFixture };
       return { status: 200, body: putConfigFixture };

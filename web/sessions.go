@@ -271,6 +271,9 @@ func (s *Server) SetBackend(backend Backend) {
 	if port, ok := backend.(DashboardBackend); ok {
 		s.dashboardBackend = port
 	}
+	if port, ok := backend.(UsageBackend); ok {
+		s.usageBackend = port
+	}
 	if port, ok := backend.(KnowledgeBackend); ok {
 		s.knowledgeBackend = port
 	}

@@ -299,6 +299,12 @@ func sessionEnv(id string, extra []string) []string {
 	if home := coreHome(); home != "" {
 		env = append(env, envWorkbenchHome+"="+home)
 	}
+	// Workbench accounts share one conversation history (spec 77), and Switch
+	// here (spec 82) resumes a conversation on another account. Claude Code
+	// 2.1.337 and newer then stops with a "This session belongs to another
+	// account" dialog that blocks the pane, so turn it off; the caller's extra
+	// entries come later and can still override this.
+	env = append(env, "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1")
 	env = append(env, extra...)
 	// A non-login shell started from launchd has no locale: the core runs under
 	// launchd, which sets none, and a non-login shell skips /etc/zprofile,
@@ -752,9 +758,8 @@ func (s *session) refreshProgram() {
 				s.agentSession, s.agentCwd, s.agentConfigDir = "", "", ""
 				s.agentLookupAt = time.Time{}
 			}
-			_, hasAdapter := adapterFor(label)
-			if hasAdapter && s.agentSession == "" && now.Sub(s.agentLookupAt) >= agentLookupInterval {
-				s.agentLookupAt = now
+			a, hasAdapter := adapterFor(label)
+			if hasAdapter && s.agentLookupDueLocked(now, a) {
 				lookup, lookupPID = true, s.agentPID
 				home, _ := os.UserHomeDir()
 				query = agentQuery{
@@ -778,17 +783,44 @@ func (s *session) refreshProgram() {
 		return
 	}
 	s.mu.Lock()
-	if !s.exited && s.rAgent == label && s.agentPID == lookupPID {
-		s.agentSession = found.ID
-		// The adapter's directory is authoritative; an empty one keeps the
-		// directory the core already knows.
-		dir := found.Dir
-		if dir == "" {
-			dir = s.cwd
-		}
-		s.agentCwd, s.agentConfigDir = dir, found.ConfigDir
-	}
+	s.applyAgentFoundLocked(label, lookupPID, found)
 	s.mu.Unlock()
+}
+
+// agentLookupDueLocked reports whether the conversation-id lookup is due for an
+// agent in the foreground, and marks it done. It runs once while the session is
+// unset and, for an adapter with refresh (claude), again every interval so an
+// id the agent rewrote on /clear or /resume is picked up. The session lock is
+// held.
+func (s *session) agentLookupDueLocked(now time.Time, a agentAdapter) bool {
+	if now.Sub(s.agentLookupAt) < agentLookupInterval {
+		return false
+	}
+	if s.agentSession != "" && !a.refresh {
+		return false
+	}
+	s.agentLookupAt = now
+	return true
+}
+
+// applyAgentFoundLocked records what a lookup found for the agent pid it was
+// made for, replacing the conversation only when the id changed so a refresh
+// keeps the stable id until claude rewrites it. The session lock is held.
+func (s *session) applyAgentFoundLocked(label string, pid int, found agentFound) {
+	if s.exited || s.rAgent != label || s.agentPID != pid || s.agentSession == found.ID {
+		return
+	}
+	s.agentSession = found.ID
+	// The adapter's directory is authoritative; an empty one keeps the
+	// directory the core already knows.
+	dir := found.Dir
+	if dir == "" {
+		dir = s.cwd
+	}
+	s.agentCwd, s.agentConfigDir = dir, found.ConfigDir
+	// REQ-USG-006: the journal records every agent conversation id the core
+	// finds, so the usage dashboard can tell a Workbench pane from a terminal.
+	appendAgentSession(coreHome(), label, s.agentSession, time.Now())
 }
 
 // expireAgentLocked clears the persisted agent fields once an agent has been

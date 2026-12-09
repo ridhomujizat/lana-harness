@@ -35,6 +35,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/internal/models"
 	"github.com/ridhomujizat/lana-harness/internal/roommemory"
 	"github.com/ridhomujizat/lana-harness/internal/stats"
+	"github.com/ridhomujizat/lana-harness/internal/usage"
 	"github.com/ridhomujizat/lana-harness/internal/webfiles"
 	"github.com/ridhomujizat/lana-harness/router"
 	"github.com/ridhomujizat/lana-harness/tools/permission"
@@ -82,6 +83,22 @@ type webBackend struct {
 	// proxy is the router proxy handler and its key last-use throttle
 	// (spec 37, REQ-RTR-015).
 	proxy routerProxyState
+
+	// usageOnce opens the usage index of spec 86 once; usageStore is it, nil
+	// when it could not be opened. usageMu guards the scan state below.
+	usageOnce     sync.Once
+	usageStore    *usage.Store
+	usageMu       sync.Mutex
+	usageScanning bool
+	usageScanDone time.Time
+	usageCancel   context.CancelFunc
+	usageWG       sync.WaitGroup
+	// usageRuntimeMu guards the cached Lana runtime session id set and the
+	// newest event time scanned so far (REQ-USG-005).
+	usageRuntimeMu    sync.Mutex
+	usageRuntimeSets  map[string]struct{}
+	usageRuntimeSince int64
+	usageRuntimeAt    time.Time
 }
 
 var _ web.Backend = (*webBackend)(nil)

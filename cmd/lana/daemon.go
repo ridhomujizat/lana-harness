@@ -365,6 +365,12 @@ func runDaemonLocked(ctx context.Context, stderr io.Writer, signals <-chan os.Si
 	if webServer != nil {
 		backend := newWebBackend(rt, home, leases, runCtx)
 		backend.SetLogBuffer(logBuffer)
+		// Spec 86 REQ-USG-008: the usage index folds new history in the
+		// background as the daemon starts, so the first Home read is quick.
+		backend.startUsageScan()
+		// A background scan must not outlive the daemon: stop and join it on
+		// the way out so no goroutine writes the index after shutdown.
+		defer backend.stopUsageScan()
 		backend.SetRestartController(restart)
 		backend.SetDrainController(drain)
 		webServer.SetBackend(backend)
