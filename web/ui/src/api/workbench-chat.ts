@@ -155,6 +155,8 @@ export interface ChatLive {
   status: string;
   mode: string;
   effort?: string;
+  /* agy: the model name its footer shows ("Gemini 4 Neon"). */
+  model?: string;
   input_empty: boolean;
   dialog: ChatDialog | null;
 }
@@ -205,6 +207,19 @@ export function chatMode(id: string, mode: ChatMode): Promise<{ mode: string }> 
 
 export function chatModel(id: string, input: { model?: string; effort?: string }): Promise<void> {
   return request("POST", base(id) + "/model", input);
+}
+
+/* agy: the models its /model picker lists, each with its own effort levels
+   (read by opening the picker in the pane; the daemon caches the answer). */
+export interface ChatPickerModel {
+  label: string;
+  current: boolean;
+  efforts?: string[];
+  effort?: string;
+}
+
+export function chatModels(id: string): Promise<{ models: ChatPickerModel[] }> {
+  return request("GET", base(id) + "/models");
 }
 
 export function chatCommands(id: string): Promise<{ commands: ChatCommand[] }> {

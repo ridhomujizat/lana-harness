@@ -1358,6 +1358,16 @@
   cursor: default;
 }
 
+/* agy's model menu while the daemon reads the /model picker. */
+.wbc-pop-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  color: var(--wb-term-dim);
+  font-size: 12px;
+}
+
 .wbc-mode.tone-amber > span {
   color: var(--amber);
 }

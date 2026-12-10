@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Ic } from "../ui/icons";
 import { Markdown } from "../lib/markdown";
 import type { ChatDialog, ChatItem } from "../api/workbench-chat";
+import { useChatAgent } from "./workbench-chat-agent";
 
 /* Spec 71 REQ-WC-054: the cards that answer Claude Code from the chat. The
    options come from the pane's screen (the daemon's mirror); clicking one
@@ -53,15 +54,16 @@ function OptionList({ dialog, actions, tone }: { dialog: ChatDialog; actions: Ca
 /* A permission prompt ("Do you want to proceed?"): the pending tool's command
    from the transcript when there is one, else the dialog's own lines. */
 export function PermissionCard({ dialog, pending, actions }: { dialog: ChatDialog; pending?: ChatItem; actions: CardActions }) {
+  const agent = useChatAgent();
   const command = pending?.summary?.target || "";
   const lines = command ? [] : dialog.lines.filter((l) => l.trim());
   const verb = pending?.name || dialog.lines[0] || "";
   return (
-    <div className="wbc-card wbc-card-amber" role="group" aria-label="Claude needs permission">
+    <div className="wbc-card wbc-card-amber" role="group" aria-label={agent.name + " needs permission"}>
       <div className="wbc-card-head">
         <Ic name="triangle-alert" size={15} />
         <div>
-          <div className="wbc-card-title">{pending ? "Claude wants to use " + (pending.name || "a tool") : dialog.title || "Claude needs you"}</div>
+          <div className="wbc-card-title">{pending ? agent.name + " wants to use " + (pending.name || "a tool") : dialog.title || agent.name + " needs you"}</div>
           {pending ? <div className="wbc-card-sub">{verb}</div> : null}
         </div>
       </div>
@@ -83,12 +85,13 @@ export function PermissionCard({ dialog, pending, actions }: { dialog: ChatDialo
 
 /* Claude is blocked but nothing could be parsed (REQ-WC-058). */
 export function FallbackCard({ actions }: { actions: CardActions }) {
+  const agent = useChatAgent();
   return (
     <div className="wbc-card wbc-card-amber">
       <div className="wbc-card-head">
         <Ic name="triangle-alert" size={15} />
         <div>
-          <div className="wbc-card-title">Claude is waiting for an answer in the terminal</div>
+          <div className="wbc-card-title">{agent.name} is waiting for an answer in the terminal</div>
           <div className="wbc-card-text">This dialog can't be read from the screen. Answer it in the terminal.</div>
         </div>
       </div>

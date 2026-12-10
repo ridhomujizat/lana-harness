@@ -1,0 +1,30 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.27
+     ▀▀▀▀▀▀       someone.tester@mail.co (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (XHigh)
+   ▄▀▀    ▀▀▄     /private/tmp/claude-501/s/989861264183/scratchpad/agytest
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Run the shell command 'ls' here, then read a.txt, then tell me what you found in one sentence.
+
+● Ran (ls)
+● Explored 1 file (a.txt) (ctrl+o to expand)
+⣟  Reading file...
+└ Tip: Start your message with ! to run a shell command.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancel                                                           auto · Gemini 4 Neon · xhigh
+
+
+
+
+
+
+
+
+
+
+
+

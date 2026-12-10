@@ -1,0 +1,626 @@
+package agychat
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ridhomujizat/lana-harness/internal/workbench/claudechat"
+)
+
+const (
+	testCwd  = "/private/tmp/claude-501/s/989861264183/scratchpad/agytest"
+	testUUID = "11111111-1111-1111-1111-111111111111"
+)
+
+// writeLines writes the lines as a JSONL transcript and returns its path.
+func writeLines(t *testing.T, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "transcript.jsonl")
+	var b strings.Builder
+	for _, line := range lines {
+		b.WriteString(line)
+		b.WriteString("\n")
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatalf("write transcript: %v", err)
+	}
+	return path
+}
+
+func itemByID(items []claudechat.Item, id string) (claudechat.Item, bool) {
+	for _, it := range items {
+		if it.ID == id {
+			return it, true
+		}
+	}
+	return claudechat.Item{}, false
+}
+
+func idsOf(items []claudechat.Item) []string {
+	ids := make([]string, len(items))
+	for i, it := range items {
+		ids[i] = it.ID
+	}
+	return ids
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func inputField(t *testing.T, it claudechat.Item, key string) string {
+	t.Helper()
+	var in map[string]any
+	if err := json.Unmarshal(it.Input, &in); err != nil {
+		t.Fatalf("input %s: %v", it.Input, err)
+	}
+	s, _ := in[key].(string)
+	return s
+}
+
+func TestToolsFixture(t *testing.T) {
+	tr := Open("testdata/transcripts/tools.jsonl", testCwd)
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+	want := []string{"s0", "s1-t0", "s3-t0", "s5"}
+	if got := idsOf(items); !equalStrings(got, want) {
+		t.Fatalf("items = %v, want %v", got, want)
+	}
+
+	user, _ := itemByID(items, "s0")
+	if user.Kind != "user" || user.Text != "Run the shell command 'ls' here, then read a.txt, then tell me what you found in one sentence." || user.At == "" {
+		t.Errorf("user = %+v", user)
+	}
+
+	bash, _ := itemByID(items, "s1-t0")
+	if bash.Kind != "tool" || bash.Name != "Bash" || bash.Status != "done" {
+		t.Errorf("bash = %+v", bash)
+	}
+	if bash.Summary == nil || bash.Summary.Verb != "Bash" || bash.Summary.Target != "ls" {
+		t.Errorf("bash summary = %+v", bash.Summary)
+	}
+	if bash.Result == nil || bash.Result.Text != "a.txt" || bash.Result.Lines != 1 || bash.Result.IsError || bash.Result.Truncated {
+		t.Errorf("bash result = %+v", bash.Result)
+	}
+
+	read, _ := itemByID(items, "s3-t0")
+	if read.Name != "Read" || read.Status != "done" {
+		t.Errorf("read = %+v", read)
+	}
+	if read.Summary == nil || read.Summary.Verb != "Read" || read.Summary.Target != "a.txt" {
+		t.Errorf("read summary = %+v", read.Summary)
+	}
+	if read.Result == nil || read.Result.Text != "1: a" {
+		t.Errorf("read result = %+v", read.Result)
+	}
+	if got := inputField(t, read, "file_path"); got != filepath.Join(testCwd, "a.txt") {
+		t.Errorf("read file_path = %q", got)
+	}
+
+	assistant, _ := itemByID(items, "s5")
+	if assistant.Kind != "assistant" || assistant.Model != "gemini-4-neon-xhigh" || !strings.HasPrefix(assistant.Text, "The directory contains only") {
+		t.Errorf("assistant = %+v", assistant)
+	}
+
+	meta := tr.Meta()
+	if meta.Model != "gemini-4-neon-xhigh" || meta.Mode != "" || meta.Effort != "" || meta.Version != "" || meta.UnknownLines != 0 {
+		t.Errorf("meta = %+v", meta)
+	}
+	if meta.Context.Used != 2182+9341 || meta.Context.Input != 2182 || meta.Context.CacheRead != 9341 || meta.Context.Output != 163 || meta.Context.Window != 0 {
+		t.Errorf("context = %+v", meta.Context)
+	}
+}
+
+func TestPongFixture(t *testing.T) {
+	tr := Open("testdata/transcripts/pong.jsonl", testCwd)
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+	if got := idsOf(items); !equalStrings(got, []string{"s0", "s1"}) {
+		t.Fatalf("items = %v", got)
+	}
+	user, _ := itemByID(items, "s0")
+	if user.Text != "reply with just the word pong" {
+		t.Errorf("user text = %q", user.Text)
+	}
+	assistant, _ := itemByID(items, "s1")
+	if assistant.Kind != "assistant" || assistant.Text != "pong" {
+		t.Errorf("assistant = %+v", assistant)
+	}
+	meta := tr.Meta()
+	if meta.Context.Used != 11168 || meta.Context.Output != 24 {
+		t.Errorf("context = %+v", meta.Context)
+	}
+}
+
+func TestPermissionFixture(t *testing.T) {
+	tr := Open("testdata/transcripts/permission.jsonl", testCwd)
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+	if got := idsOf(items); !equalStrings(got, []string{"s0", "s1-think", "s1-t0", "s3"}) {
+		t.Fatalf("items = %v", got)
+	}
+	thinking, _ := itemByID(items, "s1-think")
+	if thinking.Kind != "thinking" || !strings.Contains(thinking.Text, "User requested deleting") {
+		t.Errorf("thinking = %+v", thinking)
+	}
+	bash, _ := itemByID(items, "s1-t0")
+	if bash.Name != "Bash" || bash.Summary == nil || bash.Summary.Target != "rm a.txt" {
+		t.Errorf("bash = %+v", bash)
+	}
+	if bash.Result == nil || bash.Result.Text != "No output from the command." {
+		t.Errorf("bash result = %+v", bash.Result)
+	}
+	assistant, _ := itemByID(items, "s3")
+	if assistant.Kind != "assistant" || !strings.Contains(assistant.Text, "Deleted [a.txt]") {
+		t.Errorf("assistant = %+v", assistant)
+	}
+	meta := tr.Meta()
+	if meta.Context.Used != 2480+8377 || meta.Context.Output != 198 {
+		t.Errorf("context = %+v", meta.Context)
+	}
+}
+
+func TestEditFileTargetReplacement(t *testing.T) {
+	path := writeLines(t,
+		`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T00:00:00Z","model":"m","tool_calls":[{"name":"edit_file","args":{"Path":"\"src/a.go\"","Target":"\"old\"","Replacement":"\"new\""}}]}`,
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T00:00:01Z","content":"Created At: x\nCompleted At: y\nEdited src/a.go."}`,
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, ok := itemByID(items, "s0-t0")
+	if !ok {
+		t.Fatalf("tool missing: %v", idsOf(items))
+	}
+	if it.Name != "Edit" || it.Status != "done" {
+		t.Errorf("item = %+v", it)
+	}
+	if it.Summary == nil || it.Summary.Verb != "Edit" || it.Summary.Target != "src/a.go" || it.Summary.Meta != "+1 −1" {
+		t.Errorf("summary = %+v", it.Summary)
+	}
+	if it.Diff == nil || it.Diff.Old != "old" || it.Diff.New != "new" {
+		t.Errorf("diff = %+v", it.Diff)
+	}
+	if got := inputField(t, it, "file_path"); got != "/work/src/a.go" {
+		t.Errorf("file_path = %q", got)
+	}
+	if it.Result == nil || it.Result.Text != "Edited src/a.go." {
+		t.Errorf("result = %+v", it.Result)
+	}
+}
+
+func TestEditFileEdits(t *testing.T) {
+	path := writeLines(t,
+		`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T00:00:00Z","model":"m","tool_calls":[{"name":"edit_file","args":{"Path":"\"a.txt\"","Edits":"[{\"Target\":\"x\",\"Replacement\":\"y\"},{\"Target\":\"p\",\"Replacement\":\"q\"}]"}}]}`,
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, ok := itemByID(items, "s0-t0")
+	if !ok {
+		t.Fatalf("tool missing: %v", idsOf(items))
+	}
+	if it.Summary == nil || it.Summary.Target != "a.txt" || it.Summary.Meta != "+3 −3" {
+		t.Errorf("summary = %+v", it.Summary)
+	}
+	if it.Diff == nil || it.Diff.Old != "x\n…\np" || it.Diff.New != "y\n…\nq" {
+		t.Errorf("diff = %+v", it.Diff)
+	}
+	if it.Status != "running" {
+		t.Errorf("status = %q, want running (no result yet)", it.Status)
+	}
+}
+
+func TestWriteFile(t *testing.T) {
+	path := writeLines(t,
+		`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T00:00:00Z","model":"m","tool_calls":[{"name":"write_file","args":{"Path":"\"b.txt\"","Content":"\"line1\\nline2\"","Overwrite":"true"}}]}`,
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, ok := itemByID(items, "s0-t0")
+	if !ok {
+		t.Fatalf("tool missing: %v", idsOf(items))
+	}
+	if it.Name != "Write" || it.Summary == nil || it.Summary.Verb != "Write" || it.Summary.Target != "b.txt" || it.Summary.Meta != "+2" {
+		t.Errorf("item = %+v summary = %+v", it, it.Summary)
+	}
+	if it.Diff == nil || it.Diff.Old != "" || it.Diff.New != "line1\nline2" {
+		t.Errorf("diff = %+v", it.Diff)
+	}
+	if got := inputField(t, it, "file_path"); got != "/work/b.txt" {
+		t.Errorf("file_path = %q", got)
+	}
+}
+
+func TestBackgroundResult(t *testing.T) {
+	path := writeLines(t,
+		`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T00:00:00Z","model":"m","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"sleep 5\""}}]}`,
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-10T00:00:01Z","content":"Created At: x\nTool is running as a background task with task id: t1"}`,
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, ok := itemByID(items, "s0-t0")
+	if !ok {
+		t.Fatalf("tool missing: %v", idsOf(items))
+	}
+	if it.Status != "done" {
+		t.Errorf("status = %q, want done", it.Status)
+	}
+	if it.Summary == nil || it.Summary.Meta != "background" {
+		t.Errorf("summary = %+v", it.Summary)
+	}
+	if it.Result == nil || it.Result.Text != "Tool is running as a background task with task id: t1" {
+		t.Errorf("result = %+v", it.Result)
+	}
+}
+
+func TestErrorResult(t *testing.T) {
+	path := writeLines(t,
+		`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T00:00:00Z","model":"m","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"false\""}}]}`,
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"ERROR","created_at":"2026-12-10T00:00:01Z","content":"Created At: x\nBoom"}`,
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, _ := itemByID(items, "s0-t0")
+	if it.Status != "error" || it.Result == nil || !it.Result.IsError || it.Result.Text != "Boom" {
+		t.Errorf("item = %+v result = %+v", it, it.Result)
+	}
+}
+
+func TestCleanResultKeepsBodyHeaderLikeLine(t *testing.T) {
+	path := writeLines(t,
+		`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T00:00:00Z","model":"m","tool_calls":[{"name":"read_file","args":{"Path":"\"a.txt\""}}]}`,
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T00:00:01Z","content":"Created At: 2026-12-10T08:55:56+07:00\nCompleted At: 2026-12-10T08:55:57+07:00\nShowing lines 1-2 of 2\nCreated At: x\n2: b"}`,
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, ok := itemByID(items, "s0-t0")
+	if !ok {
+		t.Fatalf("tool missing: %v", idsOf(items))
+	}
+	if it.Status != "done" || it.Result == nil {
+		t.Fatalf("item = %+v result = %+v", it, it.Result)
+	}
+	if want := "Created At: x\n2: b"; it.Result.Text != want {
+		t.Errorf("result text = %q, want %q", it.Result.Text, want)
+	}
+}
+
+func TestBashExitCodeError(t *testing.T) {
+	path := writeLines(t,
+		`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T00:00:00Z","model":"m","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"false\""}}]}`,
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T00:00:01Z","content":"Created At: x\nCompleted At: y\nCommand exited with code 2.\n\nCommand output:\nboom"}`,
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, ok := itemByID(items, "s0-t0")
+	if !ok {
+		t.Fatalf("tool missing: %v", idsOf(items))
+	}
+	if it.Status != "error" || it.Result == nil || !it.Result.IsError {
+		t.Fatalf("item = %+v result = %+v, want error", it, it.Result)
+	}
+	if it.Result.Text != "boom" {
+		t.Errorf("result text = %q, want boom", it.Result.Text)
+	}
+}
+
+func TestBashExitCodeZeroOk(t *testing.T) {
+	path := writeLines(t,
+		`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T00:00:00Z","model":"m","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"true\""}}]}`,
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T00:00:01Z","content":"Created At: x\nCompleted At: y\nCommand exited with code 0.\n\nCommand output:\nok"}`,
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, _ := itemByID(items, "s0-t0")
+	if it.Status != "done" || it.Result == nil || it.Result.IsError || it.Result.Text != "ok" {
+		t.Errorf("item = %+v result = %+v, want done", it, it.Result)
+	}
+}
+
+func TestErrorMessageFallback(t *testing.T) {
+	path := writeLines(t,
+		`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T00:00:00Z","model":"m","tool_calls":[{"name":"read_file","args":{"Path":"\"a.txt\""}}]}`,
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T00:00:01Z","error":"permission denied"}`,
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, _ := itemByID(items, "s0-t0")
+	if it.Status != "error" || it.Result == nil || !it.Result.IsError || it.Result.Text != "permission denied" {
+		t.Errorf("item = %+v result = %+v", it, it.Result)
+	}
+}
+
+func TestTruncatedResult(t *testing.T) {
+	path := writeLines(t,
+		`{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T00:00:00Z","model":"m","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"x\""}}]}`,
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T00:00:01Z","content":"Created At: x\nshort","truncated_fields":["content"]}`,
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, _ := itemByID(items, "s0-t0")
+	if it.Result == nil || !it.Result.Truncated {
+		t.Errorf("result = %+v, want truncated", it.Result)
+	}
+}
+
+func TestImageMedia(t *testing.T) {
+	home := t.TempDir()
+	path := TranscriptPath(home, testUUID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(conversationDir(path), "shot.png")
+	if err := os.WriteFile(inside, []byte("png-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(home, "outside.jpg")
+	if err := os.WriteFile(outside, []byte("jpg-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T00:00:00Z","content":"<USER_REQUEST>\nlook at these\n</USER_REQUEST>","media":[{"mime_type":"image/png","uri":"file://%s"},{"mime_type":"image/jpeg","uri":"%s"}]}`,
+		inside, outside)
+	if err := os.WriteFile(path, []byte(line+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tr := Open(path, home)
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, ok := itemByID(items, "s0")
+	if !ok {
+		t.Fatalf("user missing: %v", idsOf(items))
+	}
+	if user.Text != "look at these" {
+		t.Errorf("text = %q", user.Text)
+	}
+	if len(user.Images) != 2 || user.Images[0].Ref != "s0:0" || user.Images[0].MediaType != "image/png" {
+		t.Fatalf("images = %+v", user.Images)
+	}
+
+	mediaType, data, ok := tr.ImageBytes("s0:0")
+	if !ok || mediaType != "image/png" || string(data) != "png-bytes" {
+		t.Errorf("ImageBytes(s0:0) = %q %q %v", mediaType, data, ok)
+	}
+	if _, _, ok := tr.ImageBytes("s0:1"); ok {
+		t.Errorf("ImageBytes served a file outside the conversation folder")
+	}
+	if _, _, ok := tr.ImageBytes("s0:2"); ok {
+		t.Errorf("ImageBytes served an out-of-range index")
+	}
+	if _, _, ok := tr.ImageBytes("bad"); ok {
+		t.Errorf("ImageBytes served a malformed ref")
+	}
+}
+
+func TestMalformedAndUnknownLines(t *testing.T) {
+	path := writeLines(t,
+		`not json`,
+		`{"step_index":0,"source":"MODEL","type":"MYSTERY","status":"DONE","created_at":"2026-12-10T00:00:00Z"}`,
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T00:00:01Z","content":"orphan"}`,
+		`{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T00:00:02Z","content":"hi"}`,
+	)
+	tr := Open(path, "/work")
+	items, metaChanged, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !metaChanged {
+		t.Errorf("metaChanged should be true")
+	}
+	if n := tr.Meta().UnknownLines; n != 3 {
+		t.Errorf("unknown = %d, want 3", n)
+	}
+	if got := idsOf(items); !equalStrings(got, []string{"s2"}) {
+		t.Errorf("items = %v", got)
+	}
+}
+
+func TestPartialLastLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "t.jsonl")
+	l1 := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T00:00:00Z","content":"one"}`
+	l2 := `{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T00:00:01Z","content":"two"}`
+	if err := os.WriteFile(path, []byte(l1+"\n"+l2[:20]), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := idsOf(items); !equalStrings(got, []string{"s0"}) {
+		t.Fatalf("first poll items = %v, want [s0]", got)
+	}
+
+	if err := os.WriteFile(path, []byte(l1+"\n"+l2+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	items, _, err = tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := idsOf(items); !equalStrings(got, []string{"s1"}) {
+		t.Fatalf("second poll items = %v, want [s1]", got)
+	}
+
+	items, metaChanged, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 || metaChanged {
+		t.Fatalf("third poll items = %v metaChanged = %v, want none", idsOf(items), metaChanged)
+	}
+}
+
+func TestShrunkFileRereads(t *testing.T) {
+	path := writeLines(t,
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T00:00:00Z","content":"one"}`,
+		`{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T00:00:01Z","content":"two"}`,
+	)
+	tr := Open(path, "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+
+	shorter := `{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T00:00:02Z","content":"three"}` + "\n"
+	if err := os.WriteFile(path, []byte(shorter), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	items, metaChanged, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !metaChanged {
+		t.Errorf("metaChanged should be true after a rewrite")
+	}
+	if got := idsOf(items); !equalStrings(got, []string{"s2"}) {
+		t.Errorf("items = %v, want [s2]", got)
+	}
+	if _, ok := tr.Before("s0", 1); ok {
+		t.Errorf("old item s0 survived the reread")
+	}
+}
+
+func TestReplacedFileRereads(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "transcript.jsonl")
+	first := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T00:00:00Z","content":"one"}` + "\n"
+	if err := os.WriteFile(path, []byte(first), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tr := Open(path, "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+
+	replacement := filepath.Join(dir, "new.jsonl")
+	second := `{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T00:00:01Z","content":"two"}` + "\n"
+	if err := os.WriteFile(replacement, []byte(second), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+
+	items, metaChanged, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !metaChanged {
+		t.Errorf("metaChanged should be true after a replacement")
+	}
+	if got := idsOf(items); !equalStrings(got, []string{"s1"}) {
+		t.Errorf("items = %v, want [s1]", got)
+	}
+}
+
+func TestSnapshotAndBefore(t *testing.T) {
+	var lines []string
+	for i := 0; i < 5; i++ {
+		lines = append(lines, fmt.Sprintf(
+			`{"step_index":%d,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T00:00:0%dZ","content":"m%d"}`, i, i, i))
+	}
+	tr := Open(writeLines(t, lines...), "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, truncated := tr.Snapshot(3)
+	if got := idsOf(snap); !equalStrings(got, []string{"s2", "s3", "s4"}) || !truncated {
+		t.Errorf("snapshot = %v truncated = %v", got, truncated)
+	}
+	snap, truncated = tr.Snapshot(10)
+	if len(snap) != 5 || truncated {
+		t.Errorf("snapshot all = %v truncated = %v", idsOf(snap), truncated)
+	}
+
+	page, more := tr.Before("s4", 2)
+	if got := idsOf(page); !equalStrings(got, []string{"s2", "s3"}) || !more {
+		t.Errorf("before s4 = %v more = %v", got, more)
+	}
+	page, more = tr.Before("s1", 5)
+	if got := idsOf(page); !equalStrings(got, []string{"s0"}) || more {
+		t.Errorf("before s1 = %v more = %v", got, more)
+	}
+	page, more = tr.Before("s0", 3)
+	if len(page) != 0 || more {
+		t.Errorf("before s0 = %v more = %v", idsOf(page), more)
+	}
+	if page, more := tr.Before("missing", 3); page != nil || more {
+		t.Errorf("before missing = %v more = %v", page, more)
+	}
+}
+
+func TestMissingFileIsNotError(t *testing.T) {
+	tr := Open(filepath.Join(t.TempDir(), "nope.jsonl"), "/work")
+	items, metaChanged, err := tr.Poll()
+	if err != nil || items != nil || metaChanged {
+		t.Fatalf("items = %v metaChanged = %v err = %v", items, metaChanged, err)
+	}
+}
+
+func TestUserTextWithoutRequestTag(t *testing.T) {
+	path := writeLines(t,
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T00:00:00Z","content":"hello\n<ADDITIONAL_METADATA>\nmeta\n</ADDITIONAL_METADATA>"}`,
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, _ := itemByID(items, "s0")
+	if user.Text != "hello" {
+		t.Errorf("text = %q, want %q", user.Text, "hello")
+	}
+}
