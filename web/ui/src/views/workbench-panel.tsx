@@ -112,30 +112,26 @@ function outputTime(s: WorkbenchSession): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
-/* How long after a pane gets focus its output is a redraw, not work. */
-const FOCUS_REDRAW_MS = 4000;
-
-/* Rows sort by the latest activity, newest first, like the old Agents list.
-   Clicking a row focuses its pane, which redraws and would count as output:
-   for a few seconds after a pane gets focus its output does not move its
-   row (owner, 2026-12-10). */
+/* Rows sort by the latest activity, newest first (owner, 2026-12-10). The
+   activity is when a session last STARTED working or started waiting for an
+   answer, not its last output: a shell's prompt redraws, an agent streams
+   while it works, and a pane redraws when it is clicked, so raw output made
+   rows jump around. A session seen for the first time starts at its last
+   output, so the first order matches the old Agents list. */
 export class ActivityClock {
-  private seen = new Map<string, number>();
-  private focus: string | undefined;
-  private focusAt = 0;
+  private seen = new Map<string, { t: number; active: boolean }>();
 
-  setFocus(id: string | undefined, now = Date.now()): void {
-    if (id === this.focus) return;
-    this.focus = id;
-    this.focusAt = now;
-  }
-
-  time(s: WorkbenchSession, now = Date.now()): number {
-    const t = outputTime(s);
+  time(s: WorkbenchSession, status: Status): number {
+    const active = status === "working" || status === "blocked";
     const prev = this.seen.get(s.id);
-    if (prev !== undefined && t > prev && s.id === this.focus && now - this.focusAt < FOCUS_REDRAW_MS) return prev;
-    this.seen.set(s.id, t);
-    return t;
+    if (!prev) {
+      const first = { t: outputTime(s), active };
+      this.seen.set(s.id, first);
+      return first.t;
+    }
+    if (active && !prev.active) prev.t = Math.max(prev.t, outputTime(s));
+    prev.active = active;
+    return prev.t;
   }
 }
 
@@ -398,8 +394,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
     return hay.some((h) => (h || "").toLowerCase().includes(needle));
   };
   const [clock] = useState(() => new ActivityClock());
-  clock.setFocus(focusSession);
-  const sessionTime = (s: WorkbenchSession) => clock.time(s);
+  const sessionTime = (s: WorkbenchSession) => clock.time(s, statusOf(s));
   const listed = inScope.filter(matches).sort((a, b) => sessionTime(b) - sessionTime(a));
   const blocked = listed.filter((s) => statusOf(s) === "blocked");
   const running = listed.filter((s) => statusOf(s) === "working");

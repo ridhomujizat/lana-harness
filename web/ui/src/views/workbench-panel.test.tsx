@@ -101,15 +101,19 @@ afterEach(() => {
 
 describe("ActivityClock", () => {
   const at = (iso: string) => Date.parse(iso);
-  it("ignores a focused pane's redraw for a few seconds", () => {
+  const s = (last: string) => session({ id: "c1", last_output: last });
+  it("moves a session only when it starts working or waiting", () => {
     const clock = new ActivityClock();
-    const s = (last: string) => session({ id: "c1", last_output: last });
-    expect(clock.time(s("2026-12-10T11:00:00Z"), at("2026-12-10T11:00:00Z"))).toBe(at("2026-12-10T11:00:00Z"));
-    clock.setFocus("c1", at("2026-12-10T11:05:00Z"));
-    /* The redraw right after the click does not move the row. */
-    expect(clock.time(s("2026-12-10T11:05:01Z"), at("2026-12-10T11:05:01Z"))).toBe(at("2026-12-10T11:00:00Z"));
-    /* Later output is activity again. */
-    expect(clock.time(s("2026-12-10T11:05:30Z"), at("2026-12-10T11:05:30Z"))).toBe(at("2026-12-10T11:05:30Z"));
+    expect(clock.time(s("2026-12-10T11:00:00Z"), "idle")).toBe(at("2026-12-10T11:00:00Z"));
+    /* A prompt redraw or a click's redraw while idle does not count. */
+    expect(clock.time(s("2026-12-10T11:05:00Z"), "idle")).toBe(at("2026-12-10T11:00:00Z"));
+    /* Starting to work does. */
+    expect(clock.time(s("2026-12-10T11:06:00Z"), "working")).toBe(at("2026-12-10T11:06:00Z"));
+    /* Output while it keeps working does not move it again. */
+    expect(clock.time(s("2026-12-10T11:07:00Z"), "working")).toBe(at("2026-12-10T11:06:00Z"));
+    expect(clock.time(s("2026-12-10T11:08:00Z"), "idle")).toBe(at("2026-12-10T11:06:00Z"));
+    /* Waiting for an answer counts as a start too. */
+    expect(clock.time(s("2026-12-10T11:09:00Z"), "blocked")).toBe(at("2026-12-10T11:09:00Z"));
   });
 });
 
