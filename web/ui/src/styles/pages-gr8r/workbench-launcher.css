@@ -1,0 +1,413 @@
+/* Workbench UX r2: the new terminal launcher (Cmd+T). A centered dialog
+   portalled to body, so its tokens sit on .wbl-dialog itself: light by
+   default, dark under :root[data-theme="dark"] (as workbench.css does). The
+   selected row is a filled background, never a coloured left edge. */
+
+.wbl-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.32);
+  animation: fade 0.14s ease both;
+}
+
+.wbl-dialog {
+  --wbl-bg: #fdfcfa;
+  --wbl-line: rgba(29, 28, 26, 0.08);
+  --wbl-row-on: rgba(29, 28, 26, 0.06);
+  --wbl-tile: rgba(29, 28, 26, 0.05);
+  --wbl-text: #1d1c1a;
+  --wbl-dim: #6b6760;
+  --wbl-faint: #8c8880;
+  --wbl-kbd-bg: rgba(29, 28, 26, 0.04);
+  --wbl-kbd-line: rgba(29, 28, 26, 0.12);
+  --wbl-shadow: 0 24px 64px -16px rgba(28, 25, 20, 0.28), 0 4px 14px -4px rgba(28, 25, 20, 0.1);
+  position: fixed;
+  top: 96px;
+  left: 50%;
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+  width: min(620px, calc(100vw - 24px));
+  max-height: calc(100vh - 128px);
+  transform: translateX(-50%);
+  overflow: hidden;
+  border: 1px solid var(--wbl-line);
+  border-radius: 14px;
+  background: var(--wbl-bg);
+  box-shadow: var(--wbl-shadow);
+  color: var(--wbl-text);
+  font-size: 13px;
+  animation: fade 0.14s ease both;
+}
+
+:root[data-theme="dark"] .wbl-scrim {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme="dark"] .wbl-dialog {
+  --wbl-bg: #1f1e1c;
+  --wbl-line: rgba(255, 255, 255, 0.08);
+  --wbl-row-on: rgba(255, 255, 255, 0.07);
+  --wbl-tile: rgba(255, 255, 255, 0.06);
+  --wbl-text: #ece9e4;
+  --wbl-dim: #a29e96;
+  --wbl-faint: #7c7870;
+  --wbl-kbd-bg: rgba(255, 255, 255, 0.05);
+  --wbl-kbd-line: rgba(255, 255, 255, 0.12);
+  --wbl-shadow: 0 28px 80px -12px rgba(0, 0, 0, 0.7), 0 6px 18px -6px rgba(0, 0, 0, 0.5);
+}
+
+/* Input row */
+
+.wbl-input-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 50px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--wbl-line);
+}
+
+.wbl-input-ic {
+  flex: none;
+  color: var(--wbl-dim);
+}
+
+.wbl-in {
+  flex: none;
+  color: var(--wbl-dim);
+  white-space: nowrap;
+}
+
+.wbl-folder-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  max-width: 200px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--wbl-line);
+  border-radius: 7px;
+  background: var(--wbl-tile);
+  color: var(--wbl-text);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.wbl-folder-chip:hover {
+  background: var(--wbl-row-on);
+}
+
+.wbl-folder-chip > span:first-child {
+  display: inline-flex;
+}
+
+.wbl-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wbl-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--wbl-text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.wbl-input::placeholder {
+  color: var(--wbl-faint);
+}
+
+/* Groups and rows */
+
+.wbl-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 6px 8px;
+}
+
+.wbl-group + .wbl-group {
+  margin-top: 4px;
+}
+
+.wbl-group-h {
+  padding: 8px 10px 4px;
+  color: var(--wbl-faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.wbl-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.wbl-row.is-active {
+  background: var(--wbl-row-on);
+}
+
+.wbl-tile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--wbl-tile);
+  color: var(--wbl-dim);
+}
+
+.wbl-tile-claude {
+  color: #d97757;
+}
+
+.wbl-tile-agy {
+  color: var(--blue);
+}
+
+.wbl-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.wbl-label,
+.wbl-sub-label {
+  overflow: hidden;
+  color: var(--wbl-text);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wbl-desc {
+  overflow: hidden;
+  color: var(--wbl-dim);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* An account under Claude Code / Antigravity: indented under the tile. */
+.wbl-sub {
+  min-height: 32px;
+  padding-left: 50px;
+}
+
+.wbl-sub .wbl-sub-label {
+  flex: none;
+  max-width: 45%;
+}
+
+.wbl-sub .wbl-desc {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wbl-sub.is-muted .wbl-sub-label,
+.wbl-sub.is-muted .wbl-desc {
+  color: var(--wbl-faint);
+}
+
+.wbl-pill {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+:root[data-theme="dark"] .wbl-pill {
+  background: rgba(74, 190, 120, 0.14);
+  color: #6fcf97;
+}
+
+.wbl-check {
+  display: inline-flex;
+  flex: none;
+  color: var(--green);
+}
+
+:root[data-theme="dark"] .wbl-check {
+  color: #6fcf97;
+}
+
+.wbl-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--orange, var(--amber));
+}
+
+.wbl-chev {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wbl-dim);
+  cursor: pointer;
+}
+
+.wbl-chev:hover {
+  background: var(--wbl-tile);
+  color: var(--wbl-text);
+}
+
+.wbl-empty {
+  padding: 18px 12px;
+  color: var(--wbl-dim);
+  text-align: center;
+}
+
+/* Keys */
+
+.wbl-kbd {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--wbl-kbd-line);
+  border-radius: 5px;
+  background: var(--wbl-kbd-bg);
+  color: var(--wbl-dim);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1;
+}
+
+/* Footer hints */
+
+.wbl-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--wbl-line);
+  color: var(--wbl-dim);
+  font-size: 12px;
+}
+
+.wbl-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.wbl-spacer {
+  flex: 1 1 auto;
+}
+
+.wbl-muted {
+  color: var(--wbl-faint);
+}
+
+/* Phone: a bottom sheet over the Workbench tab bar. Full width, rounded top,
+   bigger rows for a thumb, no key hints (no keyboard to press them on). */
+@media (max-width: 640px) {
+  .wbl-dialog {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    max-height: 85dvh;
+    transform: none;
+    border-width: 1px 0 0;
+    border-radius: 16px 16px 0 0;
+    font-size: 14px;
+    animation: wblSheetIn 0.22s var(--ease-drawer, ease-out) both;
+  }
+
+  /* The grip: a sheet, not a dialog. */
+  .wbl-dialog::before {
+    flex: none;
+    width: 36px;
+    height: 4px;
+    margin: 8px auto 0;
+    border-radius: 2px;
+    background: var(--wbl-kbd-line);
+    content: "";
+  }
+
+  .wbl-input-row {
+    height: 52px;
+  }
+
+  .wbl-in,
+  .wbl-input-row > .wbl-kbd,
+  .wbl-kbd.wbl-enter,
+  .wbl-foot {
+    display: none;
+  }
+
+  .wbl-folder-chip {
+    max-width: 45%;
+    height: 32px;
+  }
+
+  .wbl-input {
+    font-size: 16px; /* 16px or more: iOS does not zoom the page on focus. */
+  }
+
+  .wbl-list {
+    padding: 6px 8px calc(10px + var(--safe-bottom, 0px));
+  }
+
+  .wbl-row {
+    min-height: 44px;
+    padding: 6px 10px;
+  }
+
+  .wbl-sub {
+    min-height: 44px;
+  }
+
+  .wbl-chev {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+@keyframes wblSheetIn {
+  from {
+    transform: translateY(30%);
+    opacity: 0;
+  }
+}

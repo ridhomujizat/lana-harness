@@ -1,0 +1,103 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+
+import type { WorkbenchSession } from "../api/workbench";
+import type { WbLayout, WbSpace } from "./workbench-model";
+import { ManageSpacesDialog, type ManageSpacesProps } from "./workbench-spaces";
+
+function session(id: string, dir: string): WorkbenchSession {
+  return {
+    id,
+    title: "",
+    command: ["/bin/zsh"],
+    dir,
+    pid: 1,
+    created: "2026-12-10T10:00:00Z",
+    cols: 80,
+    rows: 24,
+    program: "zsh",
+    state: "idle",
+    exit_code: 0,
+    needs_you: false,
+    last_output: "2026-12-10T10:00:00Z",
+    attached: 0,
+  } as WorkbenchSession;
+}
+
+function space(id: string, name: string, ids: string[], auto = false): WbSpace {
+  return {
+    id,
+    name,
+    color: "#3E9C8F",
+    dir: "",
+    auto,
+    activeTab: ids[0] ? "t_" + ids[0] : undefined,
+    tabs: ids.map((sid) => ({ id: "t_" + sid, root: { type: "pane", session: sid }, focus: sid })),
+  } as WbSpace;
+}
+
+const sessions = { a: session("a", "/Users/me/code/app"), b: session("b", "/Users/me"), c: session("c", "/Users/me") };
+const layout = {
+  version: 1,
+  spaces: [space("sp_app", "app", ["a"]), space("sp_h1", "~", ["b", "c"], true), space("sp_e", "scratch", [])],
+  activeSpace: "sp_app",
+} as WbLayout;
+
+function props(over: Partial<ManageSpacesProps> = {}): ManageSpacesProps {
+  return {
+    layout,
+    sessions,
+    onClose: vi.fn(),
+    onOpen: vi.fn(),
+    onRename: vi.fn(),
+    onColor: vi.fn(),
+    onCloseSpaces: vi.fn(),
+    ...over,
+  };
+}
+
+describe("ManageSpacesDialog", () => {
+  it("lists every space with its terminals and marks the current one", () => {
+    render(<ManageSpacesDialog {...props()} />);
+    expect(screen.getByText("3 spaces · 3 terminals")).toBeTruthy();
+    expect(screen.getByText("Current")).toBeTruthy();
+    expect(screen.getByText("2 terminals · ~")).toBeTruthy();
+    expect(screen.getByText("0 terminals")).toBeTruthy();
+  });
+
+  it("renames in place on Enter", () => {
+    const p = props();
+    render(<ManageSpacesDialog {...p} />);
+    const name = screen.getByRole("textbox", { name: "Name of ~" });
+    fireEvent.change(name, { target: { value: "home" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    fireEvent.blur(name);
+    expect(p.onRename).toHaveBeenCalledWith("sp_h1", "home");
+  });
+
+  it("closes empty spaces at once and asks before stopping terminals", () => {
+    const p = props();
+    render(<ManageSpacesDialog {...p} />);
+    fireEvent.click(screen.getByRole("button", { name: "Select empty (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close 1 space" }));
+    expect(p.onCloseSpaces).toHaveBeenCalledWith(["sp_e"]);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select ~" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select app" }));
+    expect(screen.getByText("2 spaces selected · 3 terminals")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close 2 spaces" }));
+    expect(screen.getByText(/Their 3 terminals are stopped/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close 2 spaces" }));
+    expect(p.onCloseSpaces).toHaveBeenLastCalledWith(["sp_app", "sp_h1"]);
+  });
+
+  it("opens a space and changes its colour", () => {
+    const p = props();
+    render(<ManageSpacesDialog {...p} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open scratch" }));
+    expect(p.onOpen).toHaveBeenCalledWith("sp_e");
+    fireEvent.click(screen.getByRole("button", { name: "Colour of app" }));
+    fireEvent.click(screen.getByRole("button", { name: "Colour #5B7BE0" }));
+    expect(p.onColor).toHaveBeenCalledWith("sp_app", "#5B7BE0");
+  });
+});

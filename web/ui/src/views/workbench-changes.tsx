@@ -61,6 +61,7 @@ export function DiffView({
   scope,
   change,
   footer,
+  fileNav,
   onOpenFile,
 }: {
   worktree: string;
@@ -68,6 +69,9 @@ export function DiffView({
   scope: GitScope;
   change?: GitFileChange;
   footer?: string;
+  /* The Changes tab steps through its files: [ and ] then move a file, and
+     { and } a hunk (Workbench UX r2). */
+  fileNav?: { index: number; total: number };
   onOpenFile?: (path: string) => void;
 }) {
   const [diff, setDiff] = useState<GitDiff | null>(null);
@@ -113,10 +117,13 @@ export function DiffView({
     bodyRef.current?.scrollTo({ top: win.offsetOf(hunkRows[i] ?? 0), behavior: "smooth" });
   };
 
-  /* ] and [ step through the hunks while the viewer has focus. */
+  /* ] and [ step through the hunks while the viewer has focus; with a file
+     list around it they step the files and } and { the hunks. */
+  const nextKey = fileNav ? "}" : "]";
+  const prevKey = fileNav ? "{" : "[";
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "]") goHunk(hunk + 1);
-    else if (e.key === "[") goHunk(hunk - 1);
+    if (e.key === nextKey) goHunk(hunk + 1);
+    else if (e.key === prevKey) goHunk(hunk - 1);
   };
 
   const setModeSaved = (m: DiffMode) => {
@@ -218,16 +225,38 @@ export function DiffView({
         {diff?.truncated ? <p className="wbg-note">The diff is cut at 5,000 lines.</p> : null}
       </div>
       <footer className="wbg-viewer-foot">
-        <span>{footer || (hunks.length ? hunks.length + (hunks.length === 1 ? " hunk" : " hunks") : "")}</span>
+        {fileNav ? (
+          <>
+            <span className="wbg-foot-pos">
+              {fileNav.index + 1} of {fileNav.total} {fileNav.total === 1 ? "file" : "files"}
+            </span>
+            {footer ? <span className="wbg-foot-dim wbg-foot-note">{footer}</span> : null}
+          </>
+        ) : (
+          <span>{footer || (hunks.length ? hunks.length + (hunks.length === 1 ? " hunk" : " hunks") : "")}</span>
+        )}
         <span className="wb-spacer" />
-        <button type="button" className="wbg-icon-btn" aria-label="Previous hunk" data-tip="Previous hunk [" disabled={hunk <= 0} onClick={() => goHunk(hunk - 1)}>
+        {fileNav && fileNav.total > 1 ? (
+          <span className="wbg-kbd-hint">
+            <kbd>[</kbd>
+            <kbd>]</kbd> prev / next file
+          </span>
+        ) : null}
+        <button
+          type="button"
+          className="wbg-icon-btn"
+          aria-label="Previous hunk"
+          data-tip={"Previous hunk " + prevKey}
+          disabled={hunk <= 0}
+          onClick={() => goHunk(hunk - 1)}
+        >
           <Ic name="chevron-up" size={14} />
         </button>
         <button
           type="button"
           className="wbg-icon-btn"
           aria-label="Next hunk"
-          data-tip="Next hunk ]"
+          data-tip={"Next hunk " + nextKey}
           disabled={hunk >= hunks.length - 1}
           onClick={() => goHunk(hunk + 1)}
         >
@@ -240,14 +269,21 @@ export function DiffView({
 
 type ScopeKind = "uncommitted" | "branch" | "last_commit";
 const SCOPE_KEY = "lana.workbench.changesScope";
+const SCOPES = ["uncommitted", "branch", "last_commit"] as const;
 
-function scopeLabel(kind: ScopeKind, base?: string): string {
-  if (kind === "branch") return "vs " + (base ? base.replace(/^origin\//, "") : "base");
-  if (kind === "last_commit") return "Last commit";
-  return "Uncommitted";
+function baseLabel(base?: string): string {
+  return base ? base.replace(/^origin\//, "") : "base";
 }
 
-/* REQ-WG-066, 067: the Changes tab. */
+/* The scope segments: label and the tooltip that says what each compares. */
+function scopeInfo(kind: ScopeKind, base?: string): { label: string; tip: string } {
+  if (kind === "branch") return { label: "Whole branch", tip: "Everything this branch adds vs " + baseLabel(base) };
+  if (kind === "last_commit") return { label: "Last commit", tip: "HEAD~1..HEAD" };
+  return { label: "Uncommitted", tip: "Working tree + staged vs HEAD" };
+}
+
+/* REQ-WG-066, 067: the Changes tab. Workbench UX r2: a scope segmented
+   control, the changed files above, the diff at full width below. */
 export function ChangesTab({
   worktree,
   status,
@@ -271,32 +307,35 @@ export function ChangesTab({
   onOpenFile: (path: string) => void;
   phone?: boolean;
 }) {
-  const [menu, setMenu] = useState(false);
   const [counts, setCounts] = useState<Partial<Record<ScopeKind, number>>>({});
-  const menuRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
-  /* The scope menu shows each scope's file count; ask when it opens. */
+  /* Each segment shows its scope's file count. The shown scope's count comes
+     from the status; the others are asked again when that status changes. */
+  const shownFiles = status && !commit ? status.totals.files : undefined;
+  const statusKey = status ? status.totals.files + ":" + status.totals.add + ":" + status.totals.del : "";
   useEffect(() => {
-    if (!menu) return;
     let cancelled = false;
-    (["uncommitted", "branch", "last_commit"] as const).forEach((k) => {
+    SCOPES.forEach((k) => {
+      if (k === scopeKind && !commit) return;
       getGitStatus(worktree, k)
-        .then((s) => !cancelled && setCounts((c) => ({ ...c, [k]: s.totals.files })))
+        .then((s) => !cancelled && setCounts((c) => (c[k] === s.totals.files ? c : { ...c, [k]: s.totals.files })))
         .catch(() => {});
     });
-    const close = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(false);
-    };
-    window.addEventListener("mousedown", close);
     return () => {
       cancelled = true;
-      window.removeEventListener("mousedown", close);
     };
-  }, [menu, worktree]);
+  }, [worktree, scopeKind, commit, statusKey]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- another worktree drops the old counts
+    setCounts({});
+  }, [worktree]);
 
   const files = useMemo(() => status?.files ?? [], [status]);
   const scope: GitScope = commit ? `commit:${commit}` : scopeKind;
   const current = files.find((f) => f.path === selected) ?? null;
+  const index = current ? files.indexOf(current) : -1;
 
   /* Keep a selection: the first file when none, or when the old one left. */
   useEffect(() => {
@@ -308,51 +347,81 @@ export function ChangesTab({
     if (!selected || !files.some((f) => f.path === selected)) onSelect(files[0]?.path ?? null);
   }, [files, selected, onSelect, phone]);
 
-  const list = (
-    <div className="wbg-list">
-      <div className="wbg-scope-wrap" ref={menuRef}>
-        <button type="button" className="wbg-scope" onClick={() => setMenu((m) => !m)} aria-expanded={menu}>
-          <Ic name="git-compare" size={14} />
-          <b>{scopeLabel(scopeKind, status?.base)}</b>
-          <span>{status ? status.totals.files + (status.totals.files === 1 ? " file" : " files") : ""}</span>
-          <Ic name="chevrons-up-down" size={14} className="wbg-scope-chev" />
-        </button>
-        {menu ? (
-          <div className="wbg-menu wbg-scope-menu" role="menu">
-            {(
-              [
-                ["uncommitted", "Uncommitted changes", "Working tree + staged vs HEAD"],
-                ["branch", "Branch vs " + (status?.base?.replace(/^origin\//, "") || "base"), "Everything this branch adds"],
-                ["last_commit", "Last commit", "HEAD~1..HEAD"],
-              ] as const
-            ).map(([k, label, sub]) => (
-              <button
-                key={k}
-                type="button"
-                role="menuitem"
-                className={"wbg-menu-item" + (k === scopeKind ? " is-on" : "")}
-                onClick={() => {
-                  onScopeKind(k);
-                  savePref(SCOPE_KEY, k);
-                  onCommit(null);
-                  setMenu(false);
-                }}
-              >
-                <span className="wbg-menu-check">{k === scopeKind ? <Ic name="check" size={14} /> : null}</span>
-                <span className="wbg-menu-text">
-                  <b>{label}</b>
-                  <small>{sub}</small>
-                </span>
-                <span className="wbg-menu-count">{counts[k] ?? ""}</span>
-              </button>
-            ))}
-          </div>
-        ) : null}
-      </div>
-      {scopeKind === "branch" && status?.commits?.length ? (
+  /* The picked row stays in sight when [ and ] move it. */
+  useEffect(() => {
+    const row = listRef.current?.querySelector<HTMLElement>(".wbg-change.is-on");
+    row?.scrollIntoView?.({ block: "nearest" });
+  }, [selected]);
+
+  const pick = (path: string) => {
+    onSelect(path);
+    /* WebKit does not focus a clicked button: hold the focus in the tab so
+       [ and ] work right after a click. */
+    const el = rootRef.current;
+    if (el && !phone && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+  };
+
+  const step = (d: -1 | 1) => {
+    if (!files.length) return;
+    const next = files[Math.max(0, Math.min(files.length - 1, (index < 0 ? 0 : index) + d))];
+    if (next) onSelect(next.path);
+  };
+
+  /* [ and ] step through the files while the tab has focus. */
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key !== "[" && e.key !== "]") return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target instanceof HTMLElement ? e.target : null;
+    if (t?.closest("input, textarea, select, [contenteditable='true']")) return;
+    e.preventDefault();
+    step(e.key === "]" ? 1 : -1);
+  };
+
+  const bar = (
+    <div className="wbg-changes-bar">
+      <span className="wbg-seg wbg-scope-seg" role="group" aria-label="Scope">
+        {SCOPES.map((k) => {
+          const { label, tip } = scopeInfo(k, status?.base);
+          const n = k === scopeKind && !commit ? shownFiles : counts[k];
+          return (
+            <button
+              key={k}
+              type="button"
+              className={k === scopeKind ? "is-on" : ""}
+              aria-pressed={k === scopeKind}
+              data-tip={tip}
+              onClick={() => {
+                onScopeKind(k);
+                savePref(SCOPE_KEY, k);
+                onCommit(null);
+              }}
+            >
+              <span className="wbg-scope-label">{label}</span>
+              {n !== undefined ? <small>{n}</small> : null}
+            </button>
+          );
+        })}
+      </span>
+      <span className="wb-spacer" />
+      {status ? (
+        files.length ? (
+          <Counts add={status.totals.add} del={status.totals.del} />
+        ) : (
+          <span className="wbg-changes-none">No changes</span>
+        )
+      ) : (
+        <span className="wbg-changes-none">Loading…</span>
+      )}
+    </div>
+  );
+
+  const commits = scopeKind === "branch" && status?.commits?.length ? status.commits : null;
+  const rows = (
+    <div className="wbg-changes-list" ref={listRef}>
+      {commits ? (
         <>
-          <div className="wbg-section">Commits · {status.commits.length}</div>
-          {status.commits.map((c) => (
+          <div className="wbg-section">Commits · {commits.length}</div>
+          {commits.map((c) => (
             <button
               key={c.sha}
               type="button"
@@ -366,32 +435,28 @@ export function ChangesTab({
           ))}
           <div className="wbg-section">Files · {files.length}</div>
         </>
-      ) : (
-        <div className="wbg-summary">
-          <span>{status ? (files.length === 0 ? "No changes" : files.length === 1 ? "1 changed file" : files.length + " changed files") : "Loading…"}</span>
-          {status ? <Counts add={status.totals.add} del={status.totals.del} /> : null}
-        </div>
-      )}
-      <div className="wbg-rows">
-        {files.map((f) => (
+      ) : null}
+      {files.map((f) => {
+        const dir = dirName(f.path);
+        return (
           <button
             key={f.path}
             type="button"
             className={"wbg-change" + (f.path === selected ? " is-on" : "")}
-            onClick={() => onSelect(f.path)}
+            aria-current={f.path === selected ? "true" : undefined}
+            onClick={() => pick(f.path)}
             title={f.old_path ? f.old_path + " → " + f.path : f.path}
           >
             <StatusLetter status={f.status} />
             <span className="wbg-change-text">
+              {dir ? <small className="wbg-change-dir">{dir.replace(/\/?$/, "/")}</small> : null}
               <span className={"wbg-change-name" + (f.status === "D" ? " is-deleted" : "")}>{baseName(f.path)}</span>
-              <small>{dirName(f.path)}</small>
             </span>
             {f.binary ? <span className="wbg-bin">bin</span> : <Counts add={f.add} del={f.del} />}
             {phone ? <Ic name="chevron-right" size={14} className="wbg-row-chev" /> : null}
           </button>
-        ))}
-
-      </div>
+        );
+      })}
     </div>
   );
 
@@ -404,37 +469,29 @@ export function ChangesTab({
           </button>
           <span className="wb-spacer" />
           <span className="wbg-pos">
-            {files.indexOf(current) + 1}/{files.length}
+            {index + 1}/{files.length}
           </span>
-          <button
-            type="button"
-            className="wbg-icon-btn"
-            aria-label="Previous file"
-            disabled={files.indexOf(current) <= 0}
-            onClick={() => onSelect(files[files.indexOf(current) - 1]?.path ?? current.path)}
-          >
+          <button type="button" className="wbg-icon-btn" aria-label="Previous file" disabled={index <= 0} onClick={() => step(-1)}>
             <Ic name="chevron-up" size={18} />
           </button>
-          <button
-            type="button"
-            className="wbg-icon-btn"
-            aria-label="Next file"
-            disabled={files.indexOf(current) >= files.length - 1}
-            onClick={() => onSelect(files[files.indexOf(current) + 1]?.path ?? current.path)}
-          >
+          <button type="button" className="wbg-icon-btn" aria-label="Next file" disabled={index >= files.length - 1} onClick={() => step(1)}>
             <Ic name="chevron-down" size={18} />
           </button>
         </div>
         <DiffView worktree={worktree} path={current.path} scope={scope} change={current} onOpenFile={onOpenFile} />
       </div>
     ) : (
-      list
+      <div className="wbg-changes is-phone">
+        {bar}
+        {rows}
+      </div>
     );
   }
 
   return (
-    <div className="wbg-split">
-      {list}
+    <div className="wbg-changes" ref={rootRef} tabIndex={-1} onKeyDown={onKey}>
+      {bar}
+      {files.length || commits ? rows : null}
       {current ? (
         <DiffView
           worktree={worktree}
@@ -442,6 +499,7 @@ export function ChangesTab({
           scope={scope}
           change={current}
           onOpenFile={onOpenFile}
+          fileNav={{ index, total: files.length }}
           footer={status?.merge_base && scopeKind === "branch" ? "vs merge-base " + status.merge_base : undefined}
         />
       ) : status && !files.length ? (
@@ -451,7 +509,7 @@ export function ChangesTab({
             <b>Nothing to review</b>
             <span>
               {scopeKind === "uncommitted"
-                ? "The working tree matches HEAD. Switch the scope to compare with the base branch or the last commit."
+                ? "The working tree matches HEAD. Switch the scope to compare the whole branch with its base or the last commit."
                 : "No changes in this scope."}
             </span>
           </div>
@@ -464,7 +522,7 @@ export function ChangesTab({
 }
 
 export function readScopeKind(): ScopeKind {
-  return readPref(SCOPE_KEY, ["uncommitted", "branch", "last_commit"] as const, "uncommitted");
+  return readPref(SCOPE_KEY, SCOPES, "uncommitted");
 }
 
 export type { ScopeKind };
