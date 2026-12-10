@@ -7,6 +7,16 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.19] - 2026-12-10
+
+### Added
+
+- Workbench: when an agent finishes while nobody looks at its pane, its row in the panel shows a blue dot on the logo until the pane is opened.
+
+### Fixed
+
+- Workbench: panel rows no longer jump around. A row moves to the top only when its session starts working or starts waiting for an answer. A shell's prompt redraws, an agent's output while it works and a pane's redraw on click no longer move it.
+
 ## [0.6.0-beta.18] - 2026-12-10
 
 ### Fixed
