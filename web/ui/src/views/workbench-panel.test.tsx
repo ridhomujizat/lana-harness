@@ -85,6 +85,7 @@ function props(over: Partial<WorkbenchPanelProps> = {}): WorkbenchPanelProps {
 }
 
 const section = (name: string) => screen.getByRole("region", { name });
+const rowIn = (el: HTMLElement, id: string) => el.querySelector<HTMLElement>(`[data-session="${id}"]`);
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -101,13 +102,13 @@ describe("WorkbenchPanel", () => {
   it("groups the active space's terminals by status", () => {
     render(<WorkbenchPanel {...props()} />);
     const needs = section("Needs you");
-    expect(within(needs).getByText("Claude Code · app")).toBeTruthy();
+    expect(within(needs).getByText("Review PR")).toBeTruthy();
     const running = section("Running");
     expect(within(running).getByText("Fix login")).toBeTruthy();
     const rest = section("Done · idle");
-    expect(within(rest).getByText("zsh · app")).toBeTruthy();
+    expect(rowIn(rest, "s1")).toBeTruthy();
     /* Other spaces' terminals are not listed in the space scope. */
-    expect(screen.queryByText("Codex · api")).toBeNull();
+    expect(rowIn(document.body, "x1")).toBeNull();
     /* The switcher shows the space; other spaces sit below. */
     const switcher = screen.getByRole("button", { name: /Switch space: app/ });
     expect(switcher.textContent).toContain("3 terminals");
@@ -135,9 +136,26 @@ describe("WorkbenchPanel", () => {
     expect(onNewSpace).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the task title on top, not the program name", () => {
+    const titled = {
+      ...sessions,
+      c3: session({ id: "c3", agent: "claude", program: "claude", title: "✳ Claude Code", last_output: minutesAgo(4) }),
+    };
+    const lay = { ...layout, spaces: [space("sp_app", "app", "#3E9C8F", ["c1", "c3"])] } as WbLayout;
+    render(<WorkbenchPanel {...props({ layout: lay, sessions: titled })} />);
+    const c1 = rowIn(document.body, "c1")!;
+    expect(c1.querySelector(".wbp-row-title")!.textContent).toBe("Fix login");
+    expect(c1.querySelector(".wbp-row-sub")!.textContent).toBe("Working · app");
+    /* A title that only names the program leaves the folder as the name. */
+    const c3 = rowIn(document.body, "c3")!;
+    expect(c3.querySelector(".wbp-row-title")!.textContent).toBe("app");
+    expect(c3.querySelector(".wbp-row-sub")!.textContent).toBe("Idle");
+    expect(document.body.textContent).not.toContain("Claude Code · app");
+  });
+
   it("marks the focused pane's row", () => {
     render(<WorkbenchPanel {...props({ focusSession: "s1" })} />);
-    const row = within(section("Done · idle")).getByText("zsh · app").closest("button")!;
+    const row = rowIn(section("Done · idle"), "s1")!;
     expect(row.className).toContain("is-active");
     fireEvent.click(row);
   });
@@ -154,7 +172,7 @@ describe("WorkbenchPanel", () => {
     expect(window.localStorage.getItem("lana.workbench.panelScope")).toBe("all");
     expect(screen.getByRole("button", { name: /Switch space: All spaces/ }).textContent).toContain("4 agents · 2 spaces");
     /* Every space's terminals, the unplaced one included. */
-    expect(within(section("Running")).getByText("Codex · scratch")).toBeTruthy();
+    expect(rowIn(section("Running"), "o1")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Other spaces" })).toBeNull();
 
     /* Picking a space goes back to the space scope. */
@@ -169,13 +187,13 @@ describe("WorkbenchPanel", () => {
     window.localStorage.removeItem("lana.workbench.panelGrouping");
     render(<WorkbenchPanel {...props()} />);
     const running = section("Running");
-    expect(within(running).getByText("Fix login").closest(".wbp-row-sub")!.textContent).toContain("app · ");
-    expect(within(running).getByText("Codex · scratch").closest("button")!.textContent).toContain("unplaced · ");
-    expect(within(section("Done · idle")).getByText("Codex · api").closest("button")!.textContent).toContain("api · ");
+    expect(rowIn(running, "c1")!.querySelector(".wbp-row-sub")!.textContent).toContain("app · ");
+    expect(rowIn(running, "o1")!.textContent).toContain("unplaced · ");
+    expect(rowIn(section("Done · idle"), "x1")!.textContent).toContain("api · ");
     /* Shells of every space fold into one row. */
     const fold = within(section("Done · idle")).getByRole("button", { name: "3 shells" });
     fireEvent.click(fold);
-    expect(within(section("Done · idle")).getByText("zsh · notes")).toBeTruthy();
+    expect(rowIn(section("Done · idle"), "s3")).toBeTruthy();
   });
 
   it("switches All spaces to group by space from the Group menu", () => {
@@ -189,13 +207,13 @@ describe("WorkbenchPanel", () => {
     const groups = screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
     expect(groups).toEqual(["Needs you", "app", "api", "unplaced"]);
     expect(within(section("app")).getByText("Fix login")).toBeTruthy();
-    expect(within(section("unplaced")).getByText("Codex · scratch")).toBeTruthy();
+    expect(rowIn(section("unplaced"), "o1")).toBeTruthy();
     expect(section("Needs you").textContent).toContain("app");
     /* Shells fold per space, behind "N shells" in the heading. */
     const api = section("api");
     const fold = within(api).getByRole("button", { name: /2 shells/ });
     fireEvent.click(fold);
-    expect(within(api).getByText("zsh · notes")).toBeTruthy();
+    expect(rowIn(api, "s3")).toBeTruthy();
     expect(within(section("app")).getByRole("button", { name: /1 shell/ }).getAttribute("aria-expanded")).toBe("false");
     savePanelGrouping("status");
   });
@@ -213,18 +231,18 @@ describe("WorkbenchPanel", () => {
     const find = screen.getByRole("searchbox", { name: "Find a terminal" });
     fireEvent.change(find, { target: { value: "LOGIN" } });
     expect(screen.getByText("Fix login")).toBeTruthy();
-    expect(screen.queryByText("Codex · api")).toBeNull();
+    expect(rowIn(document.body, "x1")).toBeNull();
     expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
 
     fireEvent.change(find, { target: { value: "notes" } });
-    expect(screen.getByText("zsh · notes")).toBeTruthy();
-    expect(screen.queryByText("zsh · app")).toBeNull();
+    expect(rowIn(document.body, "s3")).toBeTruthy();
+    expect(rowIn(document.body, "s1")).toBeNull();
     fireEvent.keyDown(find, { key: "Enter" });
     expect(p.onOpenSession).toHaveBeenCalledWith("s3");
 
     fireEvent.change(find, { target: { value: "api" } });
-    expect(screen.getByText("Codex · api")).toBeTruthy();
-    expect(screen.getByText("zsh · api")).toBeTruthy();
+    expect(rowIn(document.body, "x1")).toBeTruthy();
+    expect(rowIn(document.body, "s2")).toBeTruthy();
 
     fireEvent.change(find, { target: { value: "nothing here" } });
     expect(screen.getByText(/No terminal matches/)).toBeTruthy();

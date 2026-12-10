@@ -12,6 +12,7 @@ import {
   isAgent,
   programName,
   sessionTitle,
+  taskTitle,
   spaceCwd,
   spaceLabel,
   spaceSessions,
@@ -115,10 +116,6 @@ function sessionTime(s: WorkbenchSession): number {
 
 function folderOf(s: WorkbenchSession): string {
   return folderName(s.work_dir || s.cwd || s.dir || "");
-}
-
-function rowTitle(s: WorkbenchSession): string {
-  return programName(s) + " · " + folderOf(s);
 }
 
 function plural(n: number, one: string, many = one + "s"): string {
@@ -250,13 +247,19 @@ function SessionRow({
   onOpen: () => void;
 }) {
   const status = statusOf(session);
-  const title = sessionTitle(session);
-  const program = programName(session);
-  const sub = title !== program ? title : status === "blocked" ? "Needs you" : STATUS_LABEL[status];
+  /* Owner, 2026-12-10: the task title on top, not "Claude Code · ~"; the
+     logo already says which program it is. Without a title the folder is
+     the name. */
+  const task = taskTitle(session);
+  const folder = folderOf(session);
+  const top = task || folder;
+  const state = status === "blocked" ? "Needs you" : STATUS_LABEL[status];
+  const sub = task ? state + " · " + folder : state;
   return (
     <button
       type="button"
       className={"wbp-row" + (active ? " is-active" : "")}
+      data-session={session.id}
       aria-current={active ? "true" : undefined}
       onClick={onOpen}
       title={session.work_dir || session.cwd || session.dir || undefined}
@@ -265,7 +268,7 @@ function SessionRow({
       <span className="wbp-row-text">
         <span className="wbp-row-title">
           <ProgramTile session={session} size="tab" className="wbp-ptile" />
-          <span className="wbp-trunc">{rowTitle(session)}</span>
+          <span className="wbp-trunc">{top}</span>
         </span>
         <span className="wbp-row-sub">
           {tag ? <TagChip tag={tag} /> : null}

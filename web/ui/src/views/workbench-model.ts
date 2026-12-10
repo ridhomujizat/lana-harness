@@ -573,6 +573,21 @@ export function programName(session: WorkbenchSession | undefined): string {
   return session.program || session.command?.[0]?.split("/").pop() || "Terminal";
 }
 
+/* The task an agent or program wrote as its window title ("Pertanyaan
+   umum"), or "" when the title only names the program (Claude Code sets
+   "Claude Code" when idle; shells and Lana report their own name). */
+const GENERIC_TITLES = ["claude code", "claude", "antigravity", "antigravity cli", "agy", "lana", "terminal", "codex", "gemini", "opencode"];
+export function taskTitle(session: WorkbenchSession | undefined): string {
+  if (!session) return "";
+  const title = (session.title || "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
+  if (!title) return "";
+  const lower = title.toLowerCase();
+  const program = (session.program || "").toLowerCase().replace(/^-/, "");
+  if (GENERIC_TITLES.includes(lower) || lower === program || lower === programName(session).toLowerCase()) return "";
+  if (SHELL_PROGRAMS.includes(lower)) return "";
+  return title;
+}
+
 export function sessionTitle(session: WorkbenchSession | undefined, fallback = "Terminal"): string {
   if (!session) return fallback;
   /* Agents set the window title to a spinner or mark plus the task; drop
