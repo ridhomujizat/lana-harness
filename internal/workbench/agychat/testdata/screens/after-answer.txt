@@ -1,0 +1,30 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.27
+     ▀▀▀▀▀▀       someone.tester@mail.co (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (XHigh)
+   ▄▀▀    ▀▀▄     /private/tmp/claude-501/s/989861264183/scratchpad/agytest
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Delete the file a.txt with the rm command.
+
+○ Thought for 3.9s (User requested deleting a specific file. Initial thought points to executin...)
+● Ran (rm a.txt) (ctrl+o to expand)
+
+  Deleted a.txt using rm a.txt.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                Gemini 4 Neon · xhigh
+
+
+
+
+
+
+
+
+
+
+

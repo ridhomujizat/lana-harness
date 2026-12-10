@@ -1,0 +1,22 @@
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+Switch Model
+
+  Search:
+          ────────────────────
+
+  Gemini 4 Carbon
+  Gemini 4 Hydrogen
+  Orchestrator
+> Claude Opus 5.5
+
+  Effort  ◂        ●━━━━━━━━━━━━━━◉──────────────○        ▸
+                  low          medium          high
+            Balanced speed and reasoning quality for most tasks
+  [2-5 of 6 items]
+
+Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back
+
+                                                                        auto · Gemini 4 Neon · xhigh
