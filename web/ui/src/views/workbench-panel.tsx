@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 
 import type { WorkbenchSession } from "../api/workbench";
-import { chatKeys, getChat, subscribeChat, type ChatDialog } from "../api/workbench-chat";
+import { getChat, subscribeChat, type ChatDialog } from "../api/workbench-chat";
 import { Ic } from "../ui/icons";
 import { Menu, MenuItem, MenuSeparator } from "../ui/gr8r";
 import {
@@ -23,8 +23,6 @@ import {
 import { longPress, type MenuTarget } from "./workbench-actions";
 import { ProgramTile } from "./workbench-tile";
 import { useWbGit } from "./workbench-git-state";
-import { usePaneAccess } from "./workbench-remote";
-import { pickKeys } from "./workbench-chat-cards";
 import { isMacPlatform } from "./workbench-links";
 
 /* Workbench UX r2: the panel on the left of the Workbench page. One space
@@ -198,22 +196,11 @@ function hasChatDialog(s: WorkbenchSession): boolean {
 
 /* Options that ask for typed text, which a card button cannot give. */
 export const FREE_TEXT_OPTION = /^(type something|other\b|chat about this|tell (claude|antigravity|it) what)/i;
-const MAX_CARD_OPTIONS = 4;
 
 /* Dialog text read from the screen can keep the box's left border ("│ ")
    or a quote bar; the card shows the words only. */
 export function cleanDialogText(text: string): string {
   return text.replace(/^[\s│┃|▌▎>]+/, "").trim();
-}
-
-function primaryLabel(dialog: ChatDialog, label: string): string {
-  if (dialog.kind === "permission" && /^yes\b/i.test(label)) return "Allow";
-  return label;
-}
-
-function secondaryLabel(dialog: ChatDialog, label: string): string {
-  if (dialog.kind === "permission" && /^no\b/i.test(label)) return "Deny";
-  return label;
 }
 
 /* The dialog a blocked claude or agy session shows on its screen, as the
@@ -245,112 +232,6 @@ export function useLiveDialog(session: WorkbenchSession | undefined): ChatDialog
     };
   }, [id, session?.last_output, blocked, canChat]);
   return blocked && canChat ? dialog : null;
-}
-
-export function NeedsYouCard(props: {
-  session: WorkbenchSession;
-  spaceTag?: { label: string; color: string };
-  onOpen: () => void;
-  size?: "sm" | "lg";
-}): JSX.Element {
-  const { session, spaceTag, onOpen, size = "sm" } = props;
-  const access = usePaneAccess();
-  const readOnly = access.mode !== "control";
-  const [sending, setSending] = useState(false);
-  const shown = useLiveDialog(session);
-  const options = shown?.options ?? [];
-  const rawBody = shown ? shown.title || shown.lines.find((l) => l.trim()) || "" : "";
-  const body = cleanDialogText(rawBody) || "Waiting for you";
-  /* Allow / Deny fit two buttons; anything else (a question, a longer list)
-     shows as a short list of its own options. Free-text rows ("Type
-     something else") need the terminal, so they are left to Open. */
-  const twoButtons = !!shown && shown.kind === "permission" && options.length >= 1;
-  const listed = options.map((o, i) => ({ o, i })).filter(({ o }) => !FREE_TEXT_OPTION.test(o.label.trim()));
-  const shownList = listed.slice(0, MAX_CARD_OPTIONS);
-  const hidden = options.length - shownList.length;
-
-  const pick = (index: number) => {
-    if (!shown || readOnly || sending) return;
-    setSending(true);
-    chatKeys(session.id, pickKeys(shown, index))
-      .catch(() => {
-        /* The card stays; the terminal shows what happened. */
-      })
-      .finally(() => setSending(false));
-  };
-
-  return (
-    <div className={"wbp-card wbp-card-" + size} role="group" aria-label={"Needs you: " + rowTitle(session)}>
-      <button type="button" className="wbp-card-head" onClick={onOpen} aria-label={"Open " + rowTitle(session)}>
-        <ProgramTile session={session} size="tab" className="wbp-ptile" />
-        <span className="wbp-card-title">{rowTitle(session)}</span>
-        <LanaAvatar session={session} />
-        <span className="wbp-age">{age(session.last_output || session.created)}</span>
-      </button>
-      {spaceTag ? (
-        <div className="wbp-card-space">
-          <i style={{ background: spaceTag.color }} />
-          {spaceTag.label}
-        </div>
-      ) : null}
-      <p className="wbp-card-body">{body}</p>
-      <div className="wbp-card-actions">
-        {twoButtons && shown ? (
-          <>
-            <button
-              type="button"
-              className="wbp-btn wbp-btn-primary"
-              disabled={readOnly || sending}
-              title={options[0]!.label}
-              onClick={() => pick(0)}
-            >
-              <span className="wbp-btn-text">{primaryLabel(shown, options[0]!.label)}</span>
-            </button>
-            {options.length > 1 ? (
-              <button
-                type="button"
-                className="wbp-btn"
-                disabled={readOnly || sending}
-                title={options[options.length - 1]!.label}
-                onClick={() => pick(options.length - 1)}
-              >
-                <span className="wbp-btn-text">{secondaryLabel(shown, options[options.length - 1]!.label)}</span>
-              </button>
-            ) : null}
-            <button type="button" className="wbp-btn wbp-btn-link" onClick={onOpen}>
-              Open →
-            </button>
-          </>
-        ) : shownList.length && shown ? (
-          <div className="wbp-card-opts">
-            {shownList.map(({ o, i }) => (
-              <button
-                key={o.key + ":" + i}
-                type="button"
-                className={"wbp-opt" + (o.selected ? " is-selected" : "")}
-                disabled={readOnly || sending}
-                title={o.label}
-                onClick={() => pick(i)}
-              >
-                <kbd>{o.key || i + 1}</kbd>
-                <span>{o.label}</span>
-              </button>
-            ))}
-            <div className="wbp-card-foot">
-              {hidden > 0 ? <span>{hidden === 1 ? "1 more option" : hidden + " more options"} in the terminal</span> : null}
-              <button type="button" className="wbp-btn wbp-btn-link" onClick={onOpen}>
-                Open →
-              </button>
-            </div>
-          </div>
-        ) : (
-          <button type="button" className="wbp-btn wbp-btn-primary" onClick={onOpen}>
-            Open
-          </button>
-        )}
-      </div>
-    </div>
-  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -548,7 +429,6 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
           .sort((a, b) => Number(b.blocked) - Number(a.blocked) || b.at - a.at)
           .map((x) => x.sp)
       : [];
-  const size: "sm" | "lg" = props.onCollapse ? "sm" : "lg";
 
   const footerText =
     attached > 1 ? "Core running · " + attached + " clients" : attached === 1 ? "Core running · this browser attached" : "Core running";
@@ -604,17 +484,15 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
       <>
         {blocked.length ? (
           <Section label="Needs you" count={blocked.length}>
-            <div className="wbp-cards">
-              {blocked.map((s) => (
-                <NeedsYouCard
-                  key={s.id}
-                  session={s}
-                  spaceTag={cardTag ? tagOf(s) : undefined}
-                  onOpen={() => props.onOpenSession(s.id)}
-                  size={size}
-                />
-              ))}
-            </div>
+            {blocked.map((s) => (
+              <SessionRow
+                key={s.id}
+                session={s}
+                active={s.id === focusSession}
+                tag={cardTag ? tagOf(s) : undefined}
+                onOpen={() => props.onOpenSession(s.id)}
+              />
+            ))}
           </Section>
         ) : null}
         {bySpace ? (

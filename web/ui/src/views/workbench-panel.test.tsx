@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { WorkbenchSession } from "../api/workbench";
 import * as chat from "../api/workbench-chat";
 import type { WbLayout, WbSpace } from "./workbench-model";
 import {
-  NeedsYouCard,
   WorkbenchPanel,
   readPanelGrouping,
   readPanelScope,
@@ -13,7 +12,6 @@ import {
   savePanelScope,
   type WorkbenchPanelProps,
 } from "./workbench-panel";
-import { PaneAccessContext } from "./workbench-remote";
 
 vi.mock("../api/workbench-chat", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/workbench-chat")>();
@@ -271,81 +269,3 @@ describe("WorkbenchPanel", () => {
   });
 });
 
-describe("NeedsYouCard", () => {
-  const blocked = sessions.c2!;
-  const dialog: chat.ChatDialog = {
-    kind: "permission",
-    title: "Do you want to run npm test?",
-    lines: [],
-    options: [
-      { key: "1", label: "Yes", selected: true },
-      { key: "2", label: "Yes, and don't ask again", selected: false },
-      { key: "3", label: "No, and tell Claude what to do differently", selected: false },
-    ],
-  };
-
-  it("lists a question's options and leaves typed answers to the terminal", async () => {
-    const question: chat.ChatDialog = {
-      kind: "question",
-      title: "│ Kuis singkat: HTTP status code mana yang paling tepat?",
-      lines: [],
-      options: [
-        { key: "1", label: "400 Bad Request", selected: true },
-        { key: "2", label: "422 Unprocessable Entity", selected: false },
-        { key: "3", label: "Type something else", selected: false },
-      ],
-    };
-    vi.mocked(chat.getChat).mockResolvedValue({ available: true, live: { state: "blocked", status: "", mode: "", input_empty: true, dialog: question } });
-    render(<NeedsYouCard session={blocked} onOpen={vi.fn()} />);
-    const second = await screen.findByRole("button", { name: /422 Unprocessable Entity/ });
-    expect(screen.getByText("Kuis singkat: HTTP status code mana yang paling tepat?")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Type something else/ })).toBeNull();
-    expect(screen.getByText("1 more option in the terminal")).toBeTruthy();
-    fireEvent.click(second);
-    expect(chat.chatKeys).toHaveBeenCalledWith("c2", ["down", "enter"]);
-  });
-
-  it("answers the live dialog with the right keys", async () => {
-    vi.mocked(chat.getChat).mockResolvedValue({ available: true, live: { state: "blocked", status: "", mode: "", input_empty: true, dialog } });
-    const onOpen = vi.fn();
-    render(<NeedsYouCard session={blocked} onOpen={onOpen} />);
-    const allow = await screen.findByRole("button", { name: "Allow" });
-    expect(screen.getByText("Do you want to run npm test?")).toBeTruthy();
-    expect(chat.getChat).toHaveBeenCalledWith("c2");
-    fireEvent.click(allow);
-    expect(chat.chatKeys).toHaveBeenCalledWith("c2", ["enter"]);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Deny" }).hasAttribute("disabled")).toBe(false));
-    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
-    expect(chat.chatKeys).toHaveBeenLastCalledWith("c2", ["down", "down", "enter"]);
-    fireEvent.click(screen.getByRole("button", { name: "Open →" }));
-    expect(onOpen).toHaveBeenCalled();
-  });
-
-  it("falls back to Open when there is no dialog", async () => {
-    render(<NeedsYouCard session={blocked} onOpen={vi.fn()} spaceTag={{ label: "app", color: "#3E9C8F" }} />);
-    await waitFor(() => expect(chat.getChat).toHaveBeenCalled());
-    expect(screen.getByText("Waiting for you")).toBeTruthy();
-    expect(screen.getByText("app")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Open" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
-  });
-
-  it("does not fetch a dialog for agents without a chat", () => {
-    const codex = session({ id: "k1", agent: "codex", program: "codex", needs_you: true });
-    render(<NeedsYouCard session={codex} onOpen={vi.fn()} />);
-    expect(chat.getChat).not.toHaveBeenCalled();
-    expect(screen.getByText("Waiting for you")).toBeTruthy();
-  });
-
-  it("disables the options in a read-only remote browser", async () => {
-    vi.mocked(chat.getChat).mockResolvedValue({ available: true, live: { state: "blocked", status: "", mode: "", input_empty: true, dialog } });
-    render(
-      <PaneAccessContext.Provider value={{ mode: "view" }}>
-        <NeedsYouCard session={blocked} onOpen={vi.fn()} />
-      </PaneAccessContext.Provider>
-    );
-    const allow = await screen.findByRole("button", { name: "Allow" });
-    expect(allow.hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "Open →" }).hasAttribute("disabled")).toBe(false);
-  });
-});
