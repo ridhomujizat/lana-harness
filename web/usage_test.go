@@ -16,14 +16,16 @@ type fakeUsageBackend struct {
 	payload   usage.Payload
 	err       error
 	gotRange  string
+	gotFrom   string
+	gotTo     string
 	gotEnv    string
 	gotSource string
 	called    bool
 }
 
-func (b *fakeUsageBackend) Usage(_ context.Context, rangeName, env, source string) (usage.Payload, error) {
+func (b *fakeUsageBackend) Usage(_ context.Context, q usage.Query) (usage.Payload, error) {
 	b.called = true
-	b.gotRange, b.gotEnv, b.gotSource = rangeName, env, source
+	b.gotRange, b.gotFrom, b.gotTo, b.gotEnv, b.gotSource = q.Range, q.From, q.To, q.Env, q.Source
 	return b.payload, b.err
 }
 
@@ -91,6 +93,11 @@ func TestUsageBadParamsIs400(t *testing.T) {
 	cases := []string{
 		"range=1h",
 		"range=week",
+		"range=custom",
+		"range=custom&from=2026-12-01",
+		"range=custom&from=2026-12-01&to=12/09/2026",
+		"range=custom&from=2026-12-09&to=2026-12-01",
+		"range=custom&from=2025-01-01&to=2026-12-01",
 		"env=desktop",
 		"env=LANA",
 		"source=gpt",
@@ -113,9 +120,11 @@ func TestUsageBadParamsIs400(t *testing.T) {
 func TestUsageAcceptableParams(t *testing.T) {
 	for _, query := range []string{
 		"range=24h", "range=7d", "range=30d", "range=90d",
+		"range=custom&from=2026-12-01&to=2026-12-09", "range=custom&from=2026-12-09&to=2026-12-09",
+		"range=7d&from=bad&to=bad",
 		"env=all", "env=workbench", "env=lana", "env=terminal",
 		"source=all", "source=claude", "source=lana", "source=omp", "source=agy",
-		"source=cmd", "source=dsh",
+		"source=cmd", "source=dsh", "source=proxy",
 	} {
 		backend := &fakeUsageBackend{fakeWebBackend: newFakeWebBackend(), payload: sampleUsage()}
 		s, cookie, _ := newLoggedInSessionServer(t, backend)
@@ -123,6 +132,30 @@ func TestUsageAcceptableParams(t *testing.T) {
 		if rr.Code != http.StatusOK {
 			t.Fatalf("%s: status = %d, body = %q", query, rr.Code, rr.Body.String())
 		}
+	}
+}
+
+// TestUsageCustomRangeReachesBackend covers REQ-USG-017: a custom range passes
+// its days to the backend, and a preset drops them.
+func TestUsageCustomRangeReachesBackend(t *testing.T) {
+	backend := &fakeUsageBackend{fakeWebBackend: newFakeWebBackend(), payload: sampleUsage()}
+	s, cookie, _ := newLoggedInSessionServer(t, backend)
+	rr := serveAuth(s, sessionTestRequest(http.MethodGet, "/v1/usage?range=custom&from=2026-12-01&to=2026-12-09", "", cookie, ""))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	if backend.gotRange != "custom" || backend.gotFrom != "2026-12-01" || backend.gotTo != "2026-12-09" {
+		t.Fatalf("backend got %q %q %q", backend.gotRange, backend.gotFrom, backend.gotTo)
+	}
+
+	backend = &fakeUsageBackend{fakeWebBackend: newFakeWebBackend(), payload: sampleUsage()}
+	s, cookie, _ = newLoggedInSessionServer(t, backend)
+	rr = serveAuth(s, sessionTestRequest(http.MethodGet, "/v1/usage?range=7d&from=2026-12-01&to=2026-12-09", "", cookie, ""))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	if backend.gotFrom != "" || backend.gotTo != "" {
+		t.Fatalf("a preset passed days %q %q", backend.gotFrom, backend.gotTo)
 	}
 }
 

@@ -1,9 +1,11 @@
 package web
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ridhomujizat/lana-harness/internal/workbench"
+	"github.com/ridhomujizat/lana-harness/internal/workbench/agychat"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/claudechat"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/gitinfo"
 )
@@ -62,6 +65,21 @@ var (
 // to come up.
 var chatMirrorWait = time.Second
 
+// chatPickerOpenWait, chatPickerEnterWait, chatPickerStepWait and
+// chatPickerCloseWait bound the steps of driving an agy model picker
+// (REQ-WC-034). They are variables so tests can shorten them.
+var (
+	chatPickerOpenWait  = 3 * time.Second
+	chatPickerEnterWait = time.Second
+	chatPickerStepWait  = time.Second
+	chatPickerCloseWait = 2 * time.Second
+	chatPickerLockWait  = time.Second
+)
+
+// chatModelsTTL is how long the model list probed from an agy pane is reused
+// before the picker is walked again. It is a variable so tests can shorten it.
+var chatModelsTTL = 10 * time.Minute
+
 // chatViewBackoff is how long a failed view attach waits before it is retried
 // (REQ-WC-020).
 const chatViewBackoff = 2 * time.Second
@@ -87,9 +105,123 @@ const (
 // package var so tests can stub it.
 var chatLocate = claudechat.Locate
 
+// chatLocateAgy finds the Antigravity conversation of a Workbench session. It
+// is a package var so tests can stub it.
+var chatLocateAgy = locateAgyChat
+
 // chatHome returns the home directory the transcript lookup and the command
 // scan read. It is a package var so tests can point it at a temp dir.
 var chatHome = os.UserHomeDir
+
+// chatReader is the transcript surface the hub and the handlers use. Both
+// claudechat.Transcript and agychat.Transcript implement it.
+type chatReader interface {
+	Poll() ([]claudechat.Item, bool, error)
+	Snapshot(int) ([]claudechat.Item, bool)
+	Before(string, int) ([]claudechat.Item, bool)
+	Meta() claudechat.Meta
+	ImageBytes(string) (string, []byte, bool)
+}
+
+var (
+	_ chatReader = (*claudechat.Transcript)(nil)
+	_ chatReader = (*agychat.Transcript)(nil)
+)
+
+// chatAgentSupported reports whether the chat view serves an agent.
+func chatAgentSupported(agent string) bool {
+	return agent == "claude" || agent == "agy"
+}
+
+// locateChat finds the conversation of a session's agent.
+func locateChat(agent string, sess workbench.Session, home string) (claudechat.Conversation, bool) {
+	if agent == "agy" {
+		return chatLocateAgy(sess, home)
+	}
+	return chatLocate(sess.PID, home)
+}
+
+// openChatTranscript opens the transcript of a session's agent.
+func openChatTranscript(agent, path, cwd string) chatReader {
+	if agent == "agy" {
+		return agychat.Open(path, cwd)
+	}
+	return claudechat.Open(path, cwd)
+}
+
+// locateAgyChat finds the Antigravity conversation of a Workbench session: the
+// conversation the core reports for the pane, else the newest one its history
+// names for the session's folder. A known id whose transcript does not exist
+// yet is reported with an empty Path, which the caller shows as "waiting".
+func locateAgyChat(sess workbench.Session, home string) (claudechat.Conversation, bool) {
+	cwd := sess.Cwd
+	if cwd == "" {
+		cwd = sess.Dir
+	}
+	if sess.ConversationAgent == "agy" && agychat.ValidID(sess.ConversationID) {
+		agyHome := sess.AgentConfigDir
+		if agyHome == "" {
+			agyHome = home
+		}
+		conv := claudechat.Conversation{
+			SessionID: sess.ConversationID,
+			Cwd:       cwd,
+			ConfigDir: agyHome,
+		}
+		if path := agychat.TranscriptPath(agyHome, sess.ConversationID); path != "" {
+			if _, err := os.Stat(path); err == nil {
+				conv.Path = path
+				conv.Started = agyTranscriptStarted(path)
+			}
+		}
+		return conv, true
+	}
+
+	path, found := agychat.LocateFromHistory(home, cwd, sess.Created)
+	if !found {
+		return claudechat.Conversation{}, false
+	}
+	conv := claudechat.Conversation{
+		SessionID: agyConversationID(path),
+		Cwd:       cwd,
+		ConfigDir: home,
+	}
+	if _, err := os.Stat(path); err == nil {
+		conv.Path = path
+		conv.Started = agyTranscriptStarted(path)
+	}
+	return conv, true
+}
+
+// agyConversationID reads the conversation id from a transcript path laid out
+// as <home>/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/....
+func agyConversationID(path string) string {
+	return filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path))))
+}
+
+// agyTranscriptStarted reads the created_at of the transcript's first line.
+func agyTranscriptStarted(path string) time.Time {
+	f, err := os.Open(path)
+	if err != nil {
+		return time.Time{}
+	}
+	defer func() { _ = f.Close() }()
+	line, err := bufio.NewReader(f).ReadString('\n')
+	if err != nil && line == "" {
+		return time.Time{}
+	}
+	var head struct {
+		CreatedAt string `json:"created_at"`
+	}
+	if json.Unmarshal([]byte(strings.TrimSpace(line)), &head) != nil || head.CreatedAt == "" {
+		return time.Time{}
+	}
+	at, err := time.Parse(time.RFC3339, head.CreatedAt)
+	if err != nil {
+		return time.Time{}
+	}
+	return at
+}
 
 // ChatUpdate is the GET /chat body and the first SSE event of a stream
 // (spec 71 api-contract). Reset is true for a full snapshot; a delta omits Meta
@@ -132,6 +264,7 @@ type chatLive struct {
 	State      string             `json:"state"`
 	Status     string             `json:"status,omitempty"`
 	Mode       string             `json:"mode,omitempty"`
+	Model      string             `json:"model,omitempty"`
 	Effort     string             `json:"effort,omitempty"`
 	InputEmpty bool               `json:"input_empty"`
 	Dialog     *claudechat.Dialog `json:"dialog"`
@@ -157,6 +290,7 @@ func (s *Server) registerWorkbenchChatRoutes() {
 	s.Handle("POST /v1/workbench/sessions/{id}/chat/keys", http.HandlerFunc(s.handleWorkbenchChatKeys))
 	s.Handle("POST /v1/workbench/sessions/{id}/chat/mode", http.HandlerFunc(s.handleWorkbenchChatMode))
 	s.Handle("POST /v1/workbench/sessions/{id}/chat/model", http.HandlerFunc(s.handleWorkbenchChatModel))
+	s.Handle("GET /v1/workbench/sessions/{id}/chat/models", http.HandlerFunc(s.handleWorkbenchChatModels))
 	s.Handle("GET /v1/workbench/sessions/{id}/chat/commands", http.HandlerFunc(s.handleWorkbenchChatCommands))
 	s.Handle("GET /v1/workbench/sessions/{id}/chat/files", http.HandlerFunc(s.handleWorkbenchChatFiles))
 	s.Handle("GET /v1/workbench/sessions/{id}/chat/image", http.HandlerFunc(s.handleWorkbenchChatImage))
@@ -189,7 +323,7 @@ func (s *Server) chatWritable(w http.ResponseWriter, r *http.Request) (workbench
 	if !ok {
 		return workbench.Session{}, false
 	}
-	if sess.Agent != "claude" {
+	if !chatAgentSupported(sess.Agent) {
 		writeAPIError(w, http.StatusConflict, "not_claude", "the workbench session does not run Claude Code")
 		return workbench.Session{}, false
 	}
@@ -224,17 +358,16 @@ func (s *Server) chatSnapshot(sess workbench.Session, home string) ChatUpdate {
 	case sess.Agent == "":
 		up.Reason = "no_agent"
 		return up
-	case sess.Agent != "claude":
+	case !chatAgentSupported(sess.Agent):
 		up.Reason = "unsupported_agent"
 		return up
 	}
-	up.Agent = "claude"
-	conv, ok := chatLocate(sess.PID, home)
+	conv, ok := locateChat(sess.Agent, sess, home)
 	if !ok || conv.Path == "" {
 		up.Reason = "waiting"
 		return up
 	}
-	tr := claudechat.Open(conv.Path, conv.Cwd)
+	tr := openChatTranscript(sess.Agent, conv.Path, conv.Cwd)
 	_, _, _ = tr.Poll()
 	items, truncated := tr.Snapshot(chatSnapshotItems)
 	meta := tr.Meta()
@@ -249,12 +382,12 @@ func (s *Server) chatSnapshot(sess workbench.Session, home string) ChatUpdate {
 // chatPage returns the items before one item id (REQ-WC-015).
 func (s *Server) chatPage(sess workbench.Session, home, before string) ChatUpdate {
 	up := ChatUpdate{Agent: sess.Agent}
-	conv, ok := chatLocate(sess.PID, home)
+	conv, ok := locateChat(sess.Agent, sess, home)
 	if !ok || conv.Path == "" {
 		up.Reason = "waiting"
 		return up
 	}
-	tr := claudechat.Open(conv.Path, conv.Cwd)
+	tr := openChatTranscript(sess.Agent, conv.Path, conv.Cwd)
 	_, _, _ = tr.Poll()
 	items, more := tr.Before(before, chatPageItems)
 	up.Available = true
@@ -396,7 +529,8 @@ func (s *Server) handleWorkbenchChatKeys(w http.ResponseWriter, r *http.Request)
 // handleWorkbenchChatMode answers POST …/chat/mode (REQ-WC-033): it presses
 // Shift+Tab until the mirror reports the target mode.
 func (s *Server) handleWorkbenchChatMode(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.chatWritable(w, r); !ok {
+	sess, ok := s.chatWritable(w, r)
+	if !ok {
 		return
 	}
 	var body struct {
@@ -405,7 +539,11 @@ func (s *Server) handleWorkbenchChatMode(w http.ResponseWriter, r *http.Request)
 	if !decodeJSONObject(w, r, workbenchBodyLimit, &body) {
 		return
 	}
-	if !claudechat.ValidMode(body.Mode) {
+	validMode, parseMode, presses := claudechat.ValidMode, claudeScreenMode, 6
+	if sess.Agent == "agy" {
+		validMode, parseMode, presses = agychat.ValidMode, agyScreenMode, len(agychat.ModeCycle)+1
+	}
+	if !validMode(body.Mode) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "unknown permission mode")
 		return
 	}
@@ -426,8 +564,8 @@ func (s *Server) handleWorkbenchChatMode(w http.ResponseWriter, r *http.Request)
 		}
 		seen[mode] = true
 	}
-	for i := 0; i < 6; i++ {
-		current := claudechat.ParseScreen(mirror.Lines()).Mode
+	for i := 0; i < presses; i++ {
+		current := parseMode(mirror.Lines())
 		record(current)
 		if current == body.Mode {
 			writeJSON(w, http.StatusOK, struct {
@@ -439,9 +577,9 @@ func (s *Server) handleWorkbenchChatMode(w http.ResponseWriter, r *http.Request)
 			s.writeWorkbenchError(w, "workbench chat mode", err)
 			return
 		}
-		waitModeChange(mirror, current, chatModeWait, chatModePoll)
+		waitModeChange(mirror, current, chatModeWait, chatModePoll, parseMode)
 	}
-	final := claudechat.ParseScreen(mirror.Lines()).Mode
+	final := parseMode(mirror.Lines())
 	if final == body.Mode {
 		writeJSON(w, http.StatusOK, struct {
 			Mode string `json:"mode"`
@@ -457,6 +595,10 @@ func (s *Server) handleWorkbenchChatMode(w http.ResponseWriter, r *http.Request)
 func (s *Server) handleWorkbenchChatModel(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.chatWritable(w, r)
 	if !ok {
+		return
+	}
+	if sess.Agent == "agy" {
+		s.handleWorkbenchChatAgyModel(w, r, sess)
 		return
 	}
 	if sess.AgentState == "working" {
@@ -510,10 +652,515 @@ func (s *Server) handleWorkbenchChatModel(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// chatModel is one row of GET …/chat/models: the picker label, whether the model
+// is the one in use, its effort levels and the level selected when it was probed.
+type chatModel struct {
+	Label   string   `json:"label"`
+	Current bool     `json:"current"`
+	Efforts []string `json:"efforts"`
+	Effort  string   `json:"effort"`
+}
+
+// chatModelsBody is the GET …/chat/models answer.
+type chatModelsBody struct {
+	Models []chatModel `json:"models"`
+}
+
+// chatModelsCache is a probe's answer, kept on the hub for chatModelsTTL.
+type chatModelsCache struct {
+	models []chatModel
+	footer string
+	at     time.Time
+}
+
+// writeAgyBusy answers the model routes' busy guard for an agy pane.
+func writeAgyBusy(w http.ResponseWriter) {
+	writeAPIError(w, http.StatusConflict, "busy", "Antigravity is working; try again when it is idle")
+}
+
+// handleWorkbenchChatModels answers GET …/chat/models for an agy pane: it opens
+// the "/model" picker, walks every row and reports each model with its effort
+// levels. The answer is cached on the hub because walking the picker moves its
+// cursor and a second view should not move it again.
+func (s *Server) handleWorkbenchChatModels(w http.ResponseWriter, r *http.Request) {
+	if !s.controlAllowed(r) {
+		refuseControlLocked(w)
+		return
+	}
+	sess, ok := s.chatSession(w, r)
+	if !ok {
+		return
+	}
+	if sess.Agent != "agy" {
+		writeAPIError(w, http.StatusNotFound, "not_found", "the agent has no model list")
+		return
+	}
+	if sess.AgentState == "working" || sess.AgentState == "blocked" {
+		writeAgyBusy(w)
+		return
+	}
+	hub := s.getChatHub(r.PathValue("id"))
+	if hub.hasDialog() {
+		writeAgyBusy(w)
+		return
+	}
+	if models, cached := hub.cachedModels(hub.screenModel()); cached {
+		writeJSON(w, http.StatusOK, chatModelsBody{Models: models})
+		return
+	}
+	if !hub.lockPicker(chatPickerLockWait) {
+		writeAPIError(w, http.StatusConflict, "busy", "another model request is in progress")
+		return
+	}
+	defer hub.unlockPicker()
+
+	hub.addView()
+	defer hub.removeView()
+
+	mirror := hub.waitMirror(chatMirrorWait)
+	if mirror == nil {
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "no screen to read the model picker from")
+		return
+	}
+	read, write, press := hub.pickerIO(mirror)
+	if !openModelPicker(read, write, press) {
+		closeModelPicker(read, press)
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "the model picker did not open")
+		return
+	}
+	defer closeModelPicker(read, press)
+
+	footer := agyScreenModel(read())
+	rows, probed := probeModelPicker(read, press)
+	if !probed {
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "could not read the model picker")
+		return
+	}
+	models := chatModelsFromRows(rows)
+	hub.storeModels(models, footer)
+	writeJSON(w, http.StatusOK, chatModelsBody{Models: models})
+}
+
+// handleWorkbenchChatAgyModel answers POST …/chat/model for an agy pane: it
+// drives the "/model" picker to the requested row and effort and selects it.
+func (s *Server) handleWorkbenchChatAgyModel(w http.ResponseWriter, r *http.Request, sess workbench.Session) {
+	if sess.AgentState == "working" || sess.AgentState == "blocked" {
+		writeAgyBusy(w)
+		return
+	}
+	var body struct {
+		Model  string `json:"model"`
+		Effort string `json:"effort"`
+	}
+	if !decodeJSONObject(w, r, workbenchBodyLimit, &body) {
+		return
+	}
+	model := strings.TrimSpace(body.Model)
+	effort := strings.TrimSpace(body.Effort)
+	if model == "" {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "model is required")
+		return
+	}
+	hub := s.getChatHub(r.PathValue("id"))
+	if hub.hasDialog() {
+		writeAgyBusy(w)
+		return
+	}
+	if !hub.lockPicker(chatPickerLockWait) {
+		writeAPIError(w, http.StatusConflict, "busy", "another model request is in progress")
+		return
+	}
+	defer hub.unlockPicker()
+
+	hub.addView()
+	defer hub.removeView()
+
+	mirror := hub.waitMirror(chatMirrorWait)
+	if mirror == nil {
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "no screen to read the model picker from")
+		return
+	}
+	read, write, press := hub.pickerIO(mirror)
+	if !openModelPicker(read, write, press) {
+		closeModelPicker(read, press)
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "the model picker did not open")
+		return
+	}
+	defer closeModelPickerIfOpen(read, press)
+
+	picker, open := agychat.ParseModelPicker(read())
+	if !open {
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "the model picker did not stay open")
+		return
+	}
+	footer := agyScreenModel(read())
+	models, cached := hub.cachedModels(footer)
+	if !cached {
+		models = pickerList(picker)
+	}
+	target := modelIndex(models, model)
+	if !cached && (target < 0 || effort != "") {
+		rows, probed := probeModelPicker(read, press)
+		if !probed {
+			writeAPIError(w, http.StatusConflict, "model_unavailable", "could not read the model picker")
+			return
+		}
+		models = chatModelsFromRows(rows)
+		hub.storeModels(models, footer)
+		target = modelIndex(models, model)
+	}
+	if target < 0 {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "unknown model")
+		return
+	}
+	if effort != "" && !containsString(models[target].Efforts, effort) {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "unknown effort")
+		return
+	}
+	if !driveModelPicker(read, press, models, model, effort) {
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "could not reach the model in the picker")
+		return
+	}
+	if !waitModelSelected(read, model, effort) {
+		lines := read()
+		screen := agychat.ParseScreen(lines)
+		_, stillOpen := agychat.ParseModelPicker(lines)
+		closeModelPickerIfOpen(read, press)
+		state := "closed"
+		if stillOpen {
+			state = "open"
+		}
+		writeAPIError(w, http.StatusConflict, "model_unavailable",
+			fmt.Sprintf("could not switch to model %q; screen shows model %q effort %q, picker %s",
+				model, screen.Model, screen.Effort, state))
+		return
+	}
+	hub.dropModels()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// pickerIO returns the screen reader, raw writer and named-key presser that
+// drive the model picker of the pane behind mirror.
+func (h *chatHub) pickerIO(mirror *claudechat.Mirror) (read func() []string, write func([]byte) error, press func(string) error) {
+	read = mirror.Lines
+	write = h.write
+	press = func(name string) error {
+		b, err := claudechat.KeyBytes(name)
+		if err != nil {
+			return err
+		}
+		return h.write(b)
+	}
+	return read, write, press
+}
+
+// modelPickerRow is one picker row as probeModelPicker read it.
+type modelPickerRow struct {
+	Label   string
+	Current bool
+	Efforts []string
+	Effort  string
+}
+
+// openModelPicker runs agy's "/model" command and waits for the picker to
+// appear. The autocomplete list opens it with Enter, so when it is still
+// showing after chatPickerEnterWait a second Enter is sent once.
+func openModelPicker(read func() []string, write func([]byte) error, press func(string) error) bool {
+	ctrlU, _ := claudechat.KeyBytes("ctrl+u")
+	if err := write(ctrlU); err != nil {
+		return false
+	}
+	if err := write(claudechat.PasteBytes("/model", nil)); err != nil {
+		return false
+	}
+	time.Sleep(chatEnterDelay)
+	if err := press("enter"); err != nil {
+		return false
+	}
+	start := time.Now()
+	deadline := start.Add(chatPickerOpenWait)
+	resent := false
+	for {
+		if _, ok := agychat.ParseModelPicker(read()); ok {
+			return true
+		}
+		now := time.Now()
+		if !resent && now.Sub(start) >= chatPickerEnterWait {
+			resent = true
+			if err := press("enter"); err != nil {
+				return false
+			}
+		}
+		if !now.Before(deadline) {
+			return false
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+// closeModelPicker presses Esc and waits for the picker to go away, so the pane
+// is left in its normal state on every path that opened it.
+func closeModelPicker(read func() []string, press func(string) error) {
+	_ = press("esc")
+	deadline := time.Now().Add(chatPickerCloseWait)
+	for {
+		if _, ok := agychat.ParseModelPicker(read()); !ok {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			return
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+// closeModelPickerIfOpen presses Esc only while the picker is still up, so a
+// selection that already closed it is not disturbed.
+func closeModelPickerIfOpen(read func() []string, press func(string) error) {
+	if _, ok := agychat.ParseModelPicker(read()); ok {
+		closeModelPicker(read, press)
+	}
+}
+
+// probeModelPicker walks an open picker from its top row to the bottom and
+// records each row's effort levels. A short pane only shows a window of rows, so
+// the walk uses absolute cursors and fills the result by list index. Every wait
+// is bounded so a pane that stopped redrawing cannot hold the route.
+func probeModelPicker(read func() []string, press func(string) error) ([]modelPickerRow, bool) {
+	picker, ok := agychat.ParseModelPicker(read())
+	if !ok || picker.Total <= 0 {
+		return nil, false
+	}
+	total := picker.Total
+	for i := 0; i <= total && picker.Cursor > 0; i++ {
+		previous := picker.Cursor
+		if err := press("up"); err != nil {
+			return nil, false
+		}
+		picker, ok = waitPickerCursor(read, previous)
+		if !ok || picker.Cursor == previous {
+			break
+		}
+	}
+	if picker.Cursor != 0 {
+		return nil, false
+	}
+	rows := make([]modelPickerRow, total)
+	seen := make([]bool, total)
+	for i := 0; i <= total; i++ {
+		picker, ok = agychat.ParseModelPicker(read())
+		if !ok {
+			return nil, false
+		}
+		abs := picker.Cursor
+		if abs < 0 || abs >= total {
+			return nil, false
+		}
+		row, visible := picker.Row(abs)
+		if !visible {
+			return nil, false
+		}
+		rows[abs] = modelPickerRow{
+			Label:   row.Label,
+			Current: row.Current,
+			Efforts: append([]string(nil), picker.Efforts...),
+			Effort:  picker.Effort,
+		}
+		seen[abs] = true
+		if picker.Cursor >= total-1 {
+			break
+		}
+		previous := picker.Cursor
+		if err := press("down"); err != nil {
+			return nil, false
+		}
+		picker, ok = waitPickerCursor(read, previous)
+		if !ok || picker.Cursor == previous {
+			return nil, false
+		}
+	}
+	for _, found := range seen {
+		if !found {
+			return nil, false
+		}
+	}
+	return rows, true
+}
+
+// driveModelPicker moves an open picker to label, sets its effort when asked and
+// presses Enter. The target index is absolute, and every move is verified against
+// the screen.
+func driveModelPicker(read func() []string, press func(string) error, models []chatModel, label, effort string) bool {
+	target := modelIndex(models, label)
+	if target < 0 {
+		return false
+	}
+	picker, ok := agychat.ParseModelPicker(read())
+	if !ok {
+		return false
+	}
+	for i := 0; i <= picker.Total; i++ {
+		picker, ok = agychat.ParseModelPicker(read())
+		if !ok {
+			return false
+		}
+		if picker.Cursor == target {
+			break
+		}
+		key := "down"
+		if picker.Cursor > target {
+			key = "up"
+		}
+		previous := picker.Cursor
+		if err := press(key); err != nil {
+			return false
+		}
+		picker, ok = waitPickerCursor(read, previous)
+		if !ok || picker.Cursor == previous {
+			return false
+		}
+		row, visible := picker.Row(picker.Cursor)
+		if !visible || row.Label == "" {
+			return false
+		}
+	}
+	if picker.Cursor != target {
+		return false
+	}
+	row, visible := picker.Row(target)
+	if !visible || row.Label != label {
+		return false
+	}
+	if effort != "" {
+		from := indexOfString(picker.Efforts, picker.Effort)
+		to := indexOfString(picker.Efforts, effort)
+		if from < 0 || to < 0 {
+			return false
+		}
+		for i := 0; i <= len(picker.Efforts)+1 && picker.Effort != effort; i++ {
+			key := "right"
+			if to < from {
+				key = "left"
+			}
+			previous := picker.Effort
+			if err := press(key); err != nil {
+				return false
+			}
+			picker, ok = waitPickerEffort(read, previous)
+			if !ok || picker.Effort == previous {
+				return false
+			}
+		}
+		if picker.Effort != effort {
+			return false
+		}
+	}
+	return press("enter") == nil
+}
+
+// modelIndex returns the index of label in models, or -1.
+func modelIndex(models []chatModel, label string) int {
+	for i, model := range models {
+		if model.Label == label {
+			return i
+		}
+	}
+	return -1
+}
+
+// chatModelsFromRows converts probed picker rows to the model route's answer.
+func chatModelsFromRows(rows []modelPickerRow) []chatModel {
+	models := make([]chatModel, len(rows))
+	for i, row := range rows {
+		models[i] = chatModel(row)
+	}
+	return models
+}
+
+// pickerList lays a picker's visible rows into their absolute positions, so a
+// label can be found by index while only a window is on screen.
+func pickerList(picker agychat.ModelPicker) []chatModel {
+	models := make([]chatModel, picker.Total)
+	for i, row := range picker.Models {
+		abs := picker.Start + i
+		if abs < 0 || abs >= len(models) {
+			continue
+		}
+		models[abs] = chatModel{Label: row.Label, Current: row.Current}
+	}
+	return models
+}
+
+// waitPickerCursor polls an open picker until its cursor leaves previous, or
+// chatPickerStepWait passes.
+func waitPickerCursor(read func() []string, previous int) (agychat.ModelPicker, bool) {
+	deadline := time.Now().Add(chatPickerStepWait)
+	for {
+		picker, ok := agychat.ParseModelPicker(read())
+		if ok && picker.Cursor != previous {
+			return picker, true
+		}
+		if !time.Now().Before(deadline) {
+			return picker, ok
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+// waitPickerEffort polls an open picker until its slider leaves previous, or
+// chatPickerStepWait passes.
+func waitPickerEffort(read func() []string, previous string) (agychat.ModelPicker, bool) {
+	deadline := time.Now().Add(chatPickerStepWait)
+	for {
+		picker, ok := agychat.ParseModelPicker(read())
+		if ok && picker.Effort != previous {
+			return picker, true
+		}
+		if !time.Now().Before(deadline) {
+			return picker, ok
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+// waitModelSelected waits for the picker to close and the footer to report the
+// model, and the effort when one was set. It gives up after chatPickerCloseWait.
+func waitModelSelected(read func() []string, model, effort string) bool {
+	deadline := time.Now().Add(chatPickerCloseWait)
+	for {
+		lines := read()
+		screen := agychat.ParseScreen(lines)
+		_, open := agychat.ParseModelPicker(lines)
+		if !open && screen.Model == model && (effort == "" || screen.Effort == effort) {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+// indexOfString returns the index of want in values, or -1.
+func indexOfString(values []string, want string) int {
+	for i, value := range values {
+		if value == want {
+			return i
+		}
+	}
+	return -1
+}
+
 // handleWorkbenchChatCommands answers GET …/chat/commands (REQ-WC-035).
 func (s *Server) handleWorkbenchChatCommands(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.chatSession(w, r)
 	if !ok {
+		return
+	}
+	if sess.Agent == "agy" {
+		writeJSON(w, http.StatusOK, struct {
+			Commands []claudechat.Command `json:"commands"`
+		}{Commands: []claudechat.Command{}})
 		return
 	}
 	home := chatHomeDir()
@@ -521,7 +1168,7 @@ func (s *Server) handleWorkbenchChatCommands(w http.ResponseWriter, r *http.Requ
 	if cwd == "" {
 		cwd = sess.Dir
 	}
-	if conv, found := chatLocate(sess.PID, home); found && conv.Cwd != "" {
+	if conv, found := locateChat(sess.Agent, sess, home); found && conv.Cwd != "" {
 		cwd = conv.Cwd
 	}
 	commands := claudechat.Commands(cwd, home)
@@ -625,7 +1272,7 @@ func chatSessionRoot(sess workbench.Session, home string) string {
 	if root == "" {
 		root = sess.Dir
 	}
-	if conv, found := chatLocate(sess.PID, home); found && conv.Cwd != "" {
+	if conv, found := locateChat(sess.Agent, sess, home); found && conv.Cwd != "" {
 		root = conv.Cwd
 	}
 	return root
@@ -818,12 +1465,16 @@ func (s *Server) handleWorkbenchChatAgent(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	if sess.Agent == "agy" {
+		writeAPIError(w, http.StatusNotFound, "not_found", "the agent was not found")
+		return
+	}
 	agentID := r.PathValue("agent_id")
 	if !claudechat.ValidAgentID(agentID) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "invalid agent id")
 		return
 	}
-	conv, found := chatLocate(sess.PID, chatHomeDir())
+	conv, found := locateChat(sess.Agent, sess, chatHomeDir())
 	if !found || conv.Path == "" {
 		writeAPIError(w, http.StatusNotFound, "not_found", "the agent was not found")
 		return
@@ -865,7 +1516,7 @@ func chatAgentSteps(items []claudechat.Item) int {
 
 // chatTranscript returns the transcript a hub already holds for the session, or
 // reads one fresh, so an image can be served (REQ-WC-036).
-func (s *Server) chatTranscript(id string, sess workbench.Session, home string) *claudechat.Transcript {
+func (s *Server) chatTranscript(id string, sess workbench.Session, home string) chatReader {
 	if hub := s.lookupChatHub(id); hub != nil {
 		hub.mu.Lock()
 		tr := hub.transcript
@@ -874,11 +1525,11 @@ func (s *Server) chatTranscript(id string, sess workbench.Session, home string) 
 			return tr
 		}
 	}
-	conv, ok := chatLocate(sess.PID, home)
+	conv, ok := locateChat(sess.Agent, sess, home)
 	if !ok || conv.Path == "" {
 		return nil
 	}
-	tr := claudechat.Open(conv.Path, conv.Cwd)
+	tr := openChatTranscript(sess.Agent, conv.Path, conv.Cwd)
 	if _, _, err := tr.Poll(); err != nil {
 		return nil
 	}
@@ -930,12 +1581,46 @@ func countChatPaths(paths []string) int {
 	return n
 }
 
+// claudeScreenMode reads the permission mode of a Claude Code screen.
+func claudeScreenMode(lines []string) string {
+	return claudechat.ParseScreen(lines).Mode
+}
+
+// agyScreenMode reads the permission mode of an Antigravity screen.
+func agyScreenMode(lines []string) string {
+	return agychat.ParseScreen(lines).Mode
+}
+
+// agyScreenModel reads the model named by an Antigravity screen's footer. The
+// model picker hides the footer's hint, so ParseScreen cannot split that footer
+// into its parts; the "·" parts still name the model.
+func agyScreenModel(lines []string) string {
+	if model := agychat.ParseScreen(lines).Model; model != "" {
+		return model
+	}
+	last := ""
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) != "" {
+			last = lines[i]
+			break
+		}
+	}
+	parts := strings.Split(strings.TrimSpace(last), " · ")
+	switch len(parts) {
+	case 2:
+		return strings.TrimSpace(parts[0])
+	case 3:
+		return strings.TrimSpace(parts[1])
+	}
+	return ""
+}
+
 // waitModeChange polls the mirror until its mode leaves previous, or the wait
-// elapses (REQ-WC-033).
-func waitModeChange(m *claudechat.Mirror, previous string, wait, poll time.Duration) string {
+// elapses (REQ-WC-033). parse reads the mode of an agent's screen.
+func waitModeChange(m *claudechat.Mirror, previous string, wait, poll time.Duration, parse func([]string) string) string {
 	deadline := time.Now().Add(wait)
 	for {
-		mode := claudechat.ParseScreen(m.Lines()).Mode
+		mode := parse(m.Lines())
 		if mode != previous {
 			return mode
 		}
@@ -1063,7 +1748,7 @@ type chatHub struct {
 	reason     string
 	agent      string
 	conv       *chatConversation
-	transcript *claudechat.Transcript
+	transcript chatReader
 	convPath   string
 	lastKey    string
 
@@ -1080,13 +1765,16 @@ type chatHub struct {
 	pendingStream io.ReadWriteCloser
 	pendingMirror *claudechat.Mirror
 
-	live         *chatLive
-	liveJSON     string
-	liveSentJSON string
-	liveSentAt   time.Time
-	screenEffort string
+	live          *chatLive
+	liveJSON      string
+	liveSentJSON  string
+	liveSentAt    time.Time
+	screenEffort  string
+	screenVersion string
+	models        *chatModelsCache
 
 	writeMu      sync.Mutex
+	pickerMu     sync.Mutex
 	control      io.ReadWriteCloser
 	controlTimer *time.Timer
 	controlGen   int
@@ -1147,7 +1835,7 @@ func (h *chatHub) refresh(ctx context.Context) {
 		agent     string
 		conv      *chatConversation
 		convPath  string
-		tr        *claudechat.Transcript
+		tr        chatReader
 	)
 	var items []claudechat.Item
 	metaChanged := false
@@ -1156,7 +1844,7 @@ func (h *chatHub) refresh(ctx context.Context) {
 	case err != nil:
 		// The session is gone: tell the chat and stop (REQ-WC-003).
 		available, reason, agent = false, "no_agent", ""
-	case sess.Agent != "claude":
+	case !chatAgentSupported(sess.Agent):
 		available, agent = false, sess.Agent
 		reason = "unsupported_agent"
 		if sess.Agent == "" {
@@ -1164,18 +1852,18 @@ func (h *chatHub) refresh(ctx context.Context) {
 		}
 	default:
 		home := chatHomeDir()
-		located, found := chatLocate(sess.PID, home)
+		located, found := locateChat(sess.Agent, sess, home)
 		if !found || located.Path == "" {
-			available, reason, agent = false, "waiting", "claude"
+			available, reason, agent = false, "waiting", sess.Agent
 			break
 		}
-		available, agent = true, "claude"
+		available, agent = true, sess.Agent
 		conv = conversationUpdate(located, home)
 		// The comparison below uses the absolute path; conv.Path is the
 		// display form with "~".
 		convPath = located.Path
 		h.mu.Lock()
-		same := h.transcript != nil && h.convPath == located.Path
+		same := h.transcript != nil && h.convPath == located.Path && h.agent == sess.Agent
 		h.mu.Unlock()
 		if same {
 			h.mu.Lock()
@@ -1186,7 +1874,7 @@ func (h *chatHub) refresh(ctx context.Context) {
 				items, metaChanged = changed, meta
 			}
 		} else {
-			tr = claudechat.Open(located.Path, located.Cwd)
+			tr = openChatTranscript(sess.Agent, located.Path, located.Cwd)
 			_, _, _ = tr.Poll()
 		}
 	}
@@ -1228,7 +1916,7 @@ func (h *chatHub) emitUpdate(stateChanged bool, items []claudechat.Item, metaCha
 	}
 	if len(items) > 0 || metaChanged {
 		h.mu.Lock()
-		delta := chatDelta{Available: true, Agent: "claude", Items: items}
+		delta := chatDelta{Available: true, Agent: h.agent, Items: items}
 		if metaChanged {
 			delta.Meta = h.metaLocked()
 		}
@@ -1273,8 +1961,8 @@ func (h *chatHub) snapshotLocked() ChatUpdate {
 	return up
 }
 
-// metaLocked is the transcript meta with the screen's effort filled in when the
-// transcript has none (REQ-WC-013). The caller holds h.mu.
+// metaLocked is the transcript meta with the screen's effort and version filled
+// in when the transcript has none (REQ-WC-013). The caller holds h.mu.
 func (h *chatHub) metaLocked() *claudechat.Meta {
 	if h.transcript == nil {
 		return nil
@@ -1282,6 +1970,9 @@ func (h *chatHub) metaLocked() *claudechat.Meta {
 	meta := h.transcript.Meta()
 	if meta.Effort == "" && h.screenEffort != "" {
 		meta.Effort = h.screenEffort
+	}
+	if meta.Version == "" && h.screenVersion != "" {
+		meta.Version = h.screenVersion
 	}
 	return &meta
 }
@@ -1318,28 +2009,47 @@ func (h *chatHub) updateLive(sess workbench.Session) {
 	if h.mirror != nil {
 		lines, marked = h.mirror.Snapshot()
 	}
-	screen := claudechat.ParseScreenMarked(lines, marked)
+	var (
+		status     string
+		mode       string
+		effort     string
+		model      string
+		version    string
+		inputEmpty bool
+		parsed     *claudechat.Dialog
+	)
+	if h.agent == "agy" {
+		screen := agychat.ParseScreen(lines)
+		status, mode, effort, model = screen.Status, screen.Mode, screen.Effort, screen.Model
+		version, inputEmpty, parsed = screen.Version, screen.InputEmpty, screen.Dialog
+	} else {
+		screen := claudechat.ParseScreenMarked(lines, marked)
+		status, mode, effort = screen.Status, screen.Mode, screen.Effort
+		inputEmpty, parsed = screen.InputEmpty, screen.Dialog
+	}
 	state := sess.AgentState
 	if state == "" {
 		state = "idle"
 	}
 	var dialog *claudechat.Dialog
-	if screen.Dialog != nil && (state == "blocked" || chatDialogKind(screen.Dialog.Kind)) {
-		dialog = screen.Dialog
+	if parsed != nil && (state == "blocked" || chatDialogKind(parsed.Kind)) {
+		dialog = parsed
 	}
 	live := &chatLive{
 		State:      state,
-		Status:     screen.Status,
-		Mode:       screen.Mode,
-		Effort:     h.stickyEffort(screen.Effort),
-		InputEmpty: screen.InputEmpty,
+		Status:     status,
+		Mode:       mode,
+		Model:      model,
+		Effort:     h.stickyEffort(effort),
+		InputEmpty: inputEmpty,
 		Dialog:     dialog,
 	}
 	h.live = live
 	if b, err := json.Marshal(live); err == nil {
 		h.liveJSON = string(b)
 	}
-	h.screenEffort = screen.Effort
+	h.screenEffort = effort
+	h.screenVersion = version
 }
 
 // ensureView keeps the hub's view attachment and screen mirror in step with the
@@ -1484,6 +2194,80 @@ func (h *chatHub) waitMirror(wait time.Duration) *claudechat.Mirror {
 		}
 		time.Sleep(chatModePoll)
 	}
+}
+
+// lockPicker claims the hub's model picker, waiting up to wait for a request
+// already driving it to finish.
+func (h *chatHub) lockPicker(wait time.Duration) bool {
+	deadline := time.Now().Add(wait)
+	for {
+		if h.pickerMu.TryLock() {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+// unlockPicker releases the hub's model picker.
+func (h *chatHub) unlockPicker() {
+	h.pickerMu.Unlock()
+}
+
+// screenModel returns the model the current screen footer names, or "" when
+// there is no mirror yet.
+func (h *chatHub) screenModel() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.mirror == nil {
+		return ""
+	}
+	return agyScreenModel(h.mirror.Lines())
+}
+
+// cachedModels returns the cached model list while it is fresh and the footer
+// still names the model it was probed with. A stale entry, or one whose model
+// changed, is dropped.
+func (h *chatHub) cachedModels(footer string) ([]chatModel, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.modelsFreshLocked(footer) {
+		return nil, false
+	}
+	return append([]chatModel(nil), h.models.models...), true
+}
+
+// modelsFreshLocked reports whether the cache is usable, dropping it when it
+// expired or the screen footer names another model. The caller holds h.mu.
+func (h *chatHub) modelsFreshLocked(footer string) bool {
+	if h.models == nil {
+		return false
+	}
+	if time.Since(h.models.at) >= chatModelsTTL || h.models.footer != footer {
+		h.models = nil
+		return false
+	}
+	return true
+}
+
+// storeModels caches a probe's answer for chatModelsTTL.
+func (h *chatHub) storeModels(models []chatModel, footer string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.models = &chatModelsCache{
+		models: append([]chatModel(nil), models...),
+		footer: footer,
+		at:     time.Now(),
+	}
+}
+
+// dropModels forgets the cached model list after a change.
+func (h *chatHub) dropModels() {
+	h.mu.Lock()
+	h.models = nil
+	h.mu.Unlock()
 }
 
 // hasDialog reports whether the hub's live state holds an open dialog, the same

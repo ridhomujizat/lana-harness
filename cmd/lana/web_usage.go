@@ -7,12 +7,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/routerdb"
 	"github.com/ridhomujizat/lana-harness/internal/usage"
 	"github.com/ridhomujizat/lana-harness/internal/workbench"
+	"github.com/ridhomujizat/lana-harness/providers/commandcode"
 	"github.com/ridhomujizat/lana-harness/web"
 )
 
@@ -97,13 +99,21 @@ func (b *webBackend) stopUsageScan() {
 }
 
 // foldRouterRows adds the router call records newer than the stored cursor to
-// the index (REQ-USG-004). Runtime account records are skipped: their history
-// is counted from the runtime's own files. A missing router store is skipped
-// silently.
+// the index (REQ-USG-004). Proxy calls are counted as router proxy rows
+// (REQ-USG-014). Runtime account records are skipped: their history is counted
+// from the runtime's own files. A missing router store is skipped silently.
 func (b *webBackend) foldRouterRows(ctx context.Context, store *usage.Store) {
 	st, err := b.routerStore()
 	if err != nil {
 		return
+	}
+	keyNames := map[string]string{}
+	if keys, err := st.ListRouterKeys(ctx); err != nil {
+		slog.Warn("web: list router keys for usage", "error", err)
+	} else {
+		for _, key := range keys {
+			keyNames[key.ID] = key.Name
+		}
 	}
 	cursor := store.RouterCursor()
 	var rows []usage.Row
@@ -130,10 +140,11 @@ func (b *webBackend) foldRouterRows(ctx context.Context, store *usage.Store) {
 			if call.ID > maxID {
 				maxID = call.ID
 			}
-			if runtimeProviderKind(b.routerProviderKind(call.Provider)) {
+			kind := b.routerProviderKind(call.Provider)
+			if runtimeProviderKind(kind) {
 				continue
 			}
-			if row, ok := routerCallRow(call); ok {
+			if row, ok := routerCallRow(call, kind, keyNames); ok {
 				rows = append(rows, row)
 			}
 		}
@@ -168,27 +179,31 @@ func runtimeProviderKind(kind string) bool {
 	return kind == core.ClaudeCodeKind || kind == core.AntigravityKind
 }
 
-// routerProxySource marks a router call served through Lana's proxy. Its
-// tokens are counted from the dsh/cmd history instead.
-const routerProxySource = "proxy"
-
 // routerCallRow converts one router call record to a usage row. It reports
-// false for a proxied dsh/cmd call, which the source history counts, and for
-// the legacy runtime provider names, whose tokens are counted from the
-// runtime's own history (REQ-USG-004).
-func routerCallRow(call routerdb.Call) (usage.Row, bool) {
-	if call.Source == routerProxySource {
-		return usage.Row{}, false
-	}
+// false for the legacy runtime provider names, whose tokens are counted from
+// the runtime's own history (REQ-USG-004). A call of source "proxy" is counted
+// as a router proxy row (REQ-USG-014); kind is the router's provider kind and
+// keyNames maps a proxy key id to its name.
+func routerCallRow(call routerdb.Call, kind string, keyNames map[string]string) (usage.Row, bool) {
 	if call.Provider == "claude-agent" || call.Provider == "claude-code" {
 		return usage.Row{}, false
 	}
+	source := usage.SourceLana
+	project := call.Agent
+	if call.Source == "proxy" {
+		source = usage.SourceProxy
+		project = proxyProject(call.Agent, keyNames)
+	}
+	model := call.Model
+	if kind == commandcode.Kind && !strings.HasPrefix(model, commandcode.Kind+"/") {
+		model = commandcode.Kind + "/" + model
+	}
 	row := usage.Row{
 		Hour:      call.At.UTC().Truncate(time.Hour).UnixMilli(),
-		Source:    usage.SourceLana,
+		Source:    source,
 		Session:   call.SessionID,
-		Project:   call.Agent,
-		Model:     call.Model,
+		Project:   project,
+		Model:     model,
 		Input:     max(call.InputTokens-call.CachedTokens, 0),
 		CacheRead: call.CachedTokens,
 		Output:    call.OutputTokens,
@@ -196,15 +211,31 @@ func routerCallRow(call routerdb.Call) (usage.Row, bool) {
 	}
 	if call.CostUSD != nil {
 		row.CostUSD = *call.CostUSD
+	} else if cost, ok := usage.TableCost(row.Model, row.Input, row.CacheRead, row.Output); ok {
+		row.CostUSD = cost
+		row.Priced = true
 	} else {
 		row.Unpriced = call.InputTokens + call.OutputTokens
 	}
 	return row, true
 }
 
+// proxyProject is the project of a proxy call: the proxy key's name, the key
+// id when the key is gone, or "proxy" when the call has no key id.
+func proxyProject(agent string, keyNames map[string]string) string {
+	id := strings.TrimPrefix(agent, "proxy:")
+	if id == agent || id == "" {
+		return "proxy"
+	}
+	if name, ok := keyNames[id]; ok {
+		return name
+	}
+	return id
+}
+
 // Usage implements web.UsageBackend (API-USG-001). It answers with what the
 // index has and starts a background scan when the last one is old.
-func (b *webBackend) Usage(ctx context.Context, rangeName, env, source string) (usage.Payload, error) {
+func (b *webBackend) Usage(ctx context.Context, q usage.Query) (usage.Payload, error) {
 	store := b.usageIndex()
 	if store == nil {
 		return usage.Payload{}, errors.New("usage index is not available")
@@ -226,9 +257,8 @@ func (b *webBackend) Usage(ctx context.Context, rangeName, env, source string) (
 	}
 	envFn := usageEnvFunc(b.usageRuntimeSetIDs(ctx), workbenchIDs)
 
-	payload := store.Dashboard(usage.Query{
-		Range: rangeName, Env: env, Source: source, Now: time.Now(), Loc: time.Local,
-	}, envFn)
+	q.Now, q.Loc = time.Now(), time.Local
+	payload := store.Dashboard(q, envFn)
 	payload.Scan = store.Progress()
 	running, waiting, err := b.sessionStatusCounts(ctx, "")
 	if err != nil {
@@ -275,12 +305,16 @@ func (b *webBackend) usageRuntimeSetIDs(ctx context.Context) map[string]struct{}
 }
 
 // usageEnvFunc resolves a row's environment (REQ-USG-005): a Lana row or a row
-// with the Lana home flag is lana; a Lana runtime session id is lana; a
-// Workbench-recorded session id is workbench; anything else is terminal.
+// with the Lana home flag is lana; a router proxy row is terminal; a Lana
+// runtime session id is lana; a Workbench-recorded session id is workbench;
+// anything else is terminal.
 func usageEnvFunc(runtimeIDs, workbenchIDs map[string]struct{}) usage.EnvFunc {
 	return func(row usage.Row) string {
 		if row.Source == usage.SourceLana || row.LanaHome {
 			return usage.EnvLana
+		}
+		if row.Source == usage.SourceProxy {
+			return usage.EnvTerminal
 		}
 		if _, ok := runtimeIDs[row.Session]; ok {
 			return usage.EnvLana

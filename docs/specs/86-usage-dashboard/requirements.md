@@ -1,7 +1,7 @@
 # Spec 86: Usage dashboard on Home
 
 - **Status**: Approved (owner 2026-12-09: "buat dashboard seperti ini usage. jadi ga cuman hanya dari agent tapi dari workbench juga", "replace home aja", design approved with "oke lanjut build")
-- **Revision**: 2 (owner 2026-12-09: "check usage dsh coder juga bisa ga? commandcode dan deepseek harness", "oke tambahin, harga deepseek juga")
+- **Revision**: 3 (owner 2026-12-10: "usage qouta cmdcode di router yg di pakai di env stric kok ga ke baca, ga ada di home dashboard"; "filternya bisa range date dong. jadi ketika di click picker ada pilihan pas 24 jam 7days 30 day 90 days"); r2 (owner 2026-12-09: "check usage dsh coder juga bisa ga? commandcode dan deepseek harness", "oke tambahin, harga deepseek juga")
 - **Branch**: feature/usage-dashboard
 - **Design**: design/lana-design-system.figcraft, page "Home · Usage" (1 Cost, 2 Tokens · by project, 3 Limits, 4 Environment menu, 5 Phone)
 - **Related**: spec 37 (router, call records, limits), spec 39 (Claude Code runtime, usage probe), spec 60 (Workbench agent session lookup), spec 74 (Antigravity), spec 77 (Workbench accounts)
@@ -77,8 +77,20 @@ Decisions (owner interview 2026-12-09):
   (zstd JSONL, rewritten whole, so a changed file is read again). The `session` line gives `id` (without `session-`)
   and `cwd`; each `assistant/message` line counts with `time`, `data.usage` (input excludes cache reads) and
   `data.message.source.model`. dsh keeps no cost; the price table applies.
-- **REQ-USG-014** (r2) Router calls with source `proxy` are dsh or Command Code calls through Lana's proxy and are
-  skipped (REQ-USG-004), so they are counted once, from REQ-USG-012/013.
+- **REQ-USG-014** (r3) Router proxy. A router call with source `proxy` comes from a client outside Lana that uses a
+  proxy key (spec 37), such as a tool in another environment. No local history Lana reads has these calls (r2
+  assumed dsh and Command Code; the records showed 4,562 calls of key `pentes` that no history has), so they count
+  from the router as source `proxy` ("Router proxy"), environment `terminal`, project = the key's name (the key id
+  when the key is gone). A dsh or Command Code session pointed at the proxy is then counted twice; that is accepted.
+- **REQ-USG-015** (r3) Router call price. A router record without `cost_usd` is priced from the table
+  (REQ-USG-009) instead of marked partial. A call to a provider of kind `commandcode` keeps the model id
+  `commandcode/<model>` and prices at Command Code's rates (DeepSeek Flash $0.15 / $0.003 / $0.60 per MTok, as
+  REQ-USG-012 verified), not DeepSeek's own. Its cost splits by token type like a table-priced row.
+- **REQ-USG-016** (r3) The index format version goes up to 2. An index of version 1 keeps its history-file rows and
+  drops its router rows and cursor, so the router records fold again under REQ-USG-014/015.
+- **REQ-USG-017** (r3) Date range. Besides the four presets the dashboard takes a custom range: a first and a last
+  day (local dates of the daemon, both included). One day shows 24 hourly buckets; more days show one bucket per
+  day. The range may not end before it starts and may span at most 400 days (REQ-USG-007 retention).
 
 ### Index
 
@@ -107,8 +119,10 @@ Decisions (owner interview 2026-12-09):
 
 ### Endpoint
 
-- **API-USG-001** `GET /v1/usage?range=24h|7d|30d|90d&env=all|workbench|lana|terminal&source=all|claude|lana|omp|agy`
-  (defaults 30d, all, all; anything else is `400 invalid_request`). Through `Handle`, so the host, origin, cookie
+- **API-USG-001** `GET /v1/usage?range=24h|7d|30d|90d|custom[&from=YYYY-MM-DD&to=YYYY-MM-DD]&env=all|workbench|lana|terminal&source=all|claude|lana|omp|agy|cmd|dsh|proxy`
+  (defaults 30d, all, all; anything else is `400 invalid_request`). `range=custom` (r3, REQ-USG-017) needs `from`
+  and `to`; a missing or malformed date, `to` before `from`, or a span over 400 days is `400 invalid_request`. With
+  a preset, `from` and `to` are ignored. The body's `range` is `custom` and `from`/`to` are the window in unix ms. Through `Handle`, so the host, origin, cookie
   and CSRF checks apply. Body:
 
   ```json
@@ -140,7 +154,8 @@ Decisions (owner interview 2026-12-09):
 ### Page
 
 - **REQ-USG-010** Home is the usage dashboard of the design: breadcrumb with environment and source menus, range
-  (Past 24h, 7 days, 30 days, 90 days), mode (Cost, Tokens, Limits), refresh. Cost and Tokens show the total, the
+  (r3: a date picker button; its panel lists Past 24 hours, 7 days, 30 days, 90 days and a month calendar where two
+  clicks choose a custom first and last day, REQ-USG-017), mode (Cost, Tokens, Limits), refresh. Cost and Tokens show the total, the
   running/waiting line, one row per source, the stacked daily chart per source, totals, by type and by environment
   bars, and the breakdown table (Model, Project, Day). Limits shows one card per Router limit snapshot (API-RTR-013)
   with its plan windows, credit or balance, reusing the Router page's limit pieces. Phone stacks the same blocks.

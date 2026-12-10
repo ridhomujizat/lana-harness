@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Ic } from "../ui/icons";
 import { Markdown } from "../lib/markdown";
 import type { ChatDialog, ChatItem } from "../api/workbench-chat";
+import { useChatAgent } from "./workbench-chat-agent";
 
 /* Spec 71 REQ-WC-054: the cards that answer Claude Code from the chat. The
    options come from the pane's screen (the daemon's mirror); clicking one
@@ -53,15 +54,16 @@ function OptionList({ dialog, actions, tone }: { dialog: ChatDialog; actions: Ca
 /* A permission prompt ("Do you want to proceed?"): the pending tool's command
    from the transcript when there is one, else the dialog's own lines. */
 export function PermissionCard({ dialog, pending, actions }: { dialog: ChatDialog; pending?: ChatItem; actions: CardActions }) {
+  const agent = useChatAgent();
   const command = pending?.summary?.target || "";
   const lines = command ? [] : dialog.lines.filter((l) => l.trim());
   const verb = pending?.name || dialog.lines[0] || "";
   return (
-    <div className="wbc-card wbc-card-amber" role="group" aria-label="Claude needs permission">
+    <div className="wbc-card wbc-card-amber" role="group" aria-label={agent.name + " needs permission"}>
       <div className="wbc-card-head">
         <Ic name="triangle-alert" size={15} />
         <div>
-          <div className="wbc-card-title">{pending ? "Claude wants to use " + (pending.name || "a tool") : dialog.title || "Claude needs you"}</div>
+          <div className="wbc-card-title">{pending ? agent.name + " wants to use " + (pending.name || "a tool") : dialog.title || agent.name + " needs you"}</div>
           {pending ? <div className="wbc-card-sub">{verb}</div> : null}
         </div>
       </div>
@@ -83,12 +85,13 @@ export function PermissionCard({ dialog, pending, actions }: { dialog: ChatDialo
 
 /* Claude is blocked but nothing could be parsed (REQ-WC-058). */
 export function FallbackCard({ actions }: { actions: CardActions }) {
+  const agent = useChatAgent();
   return (
     <div className="wbc-card wbc-card-amber">
       <div className="wbc-card-head">
         <Ic name="triangle-alert" size={15} />
         <div>
-          <div className="wbc-card-title">Claude is waiting for an answer in the terminal</div>
+          <div className="wbc-card-title">{agent.name} is waiting for an answer in the terminal</div>
           <div className="wbc-card-text">This dialog can't be read from the screen. Answer it in the terminal.</div>
         </div>
       </div>
@@ -296,34 +299,66 @@ export function tabKeys(from: number, to: number): string[] {
    transcript only once it is answered, so the card is built from the
    screen (tabs, options with descriptions, checkboxes). Choosing moves the
    cursor and presses Enter; "Other" picks "Type something." and types. */
+const otherDrafts = new Map<string, string>();
+
 export function ScreenQuestionCard({ dialog, actions }: { dialog: ChatDialog; actions: CardActions }) {
-  const [other, setOther] = useState("");
-  const typeAt = dialog.options.findIndex((o) => /^type something/i.test(o.label));
+  /* The typed "Other" answer survives a remount of the card (it can unmount
+     for a moment while Claude Code redraws), keyed by the question. */
+  const draftKey = dialog.title;
+  const [other, setOtherState] = useState(() => otherDrafts.get(draftKey) ?? "");
+  const setOther = (v: string) => {
+    if (v) otherDrafts.set(draftKey, v);
+    else otherDrafts.delete(draftKey);
+    setOtherState(v);
+  };
+  const agent = useChatAgent();
+  /* Claude Code's "Type something else" row, agy's "Write-in…". */
+  const typeAt = dialog.options.findIndex((o) => /^(type something|write-in)/i.test(o.label.trim()));
   const chatAt = dialog.options.findIndex((o) => /^chat about this/i.test(o.label));
   const multi = !!dialog.multi || dialog.options.some((o) => !!o.checked);
   /* Multi-select lists end with a keyless "Next" row; it is the Next button. */
   const nextAt = dialog.options.findIndex((o) => !o.key && /^(next|submit)$/i.test(o.label.trim()));
   const choices = dialog.options.map((o, i) => ({ o, i })).filter(({ i }) => i !== typeAt && i !== chatAt && i !== nextAt);
-  /* With a preview, a click moves the cursor (the preview follows it) and
-     Choose answers; without one, a click answers at once. */
+  /* A click on a single-select option only moves the cursor; Next / Submit
+     answers it (owner, 2026-12-10). A multi-select click toggles the row,
+     which Claude Code does with Enter. */
   const preview = dialog.preview || "";
   const cursorAt = Math.max(0, dialog.options.findIndex((o) => o.selected));
-  const onPick = (i: number) => actions.keys(preview ? pickKeys(dialog, i, []) : pickKeys(dialog, i));
+  const onPick = (i: number) => {
+    if (!multi) setOther("");
+    actions.keys(multi ? pickKeys(dialog, i) : pickKeys(dialog, i, []));
+  };
   /* Question tabs: Claude Code moves between them with ←/→; the chip on
      screen is the one the daemon read as highlighted (-1 when unknown). */
   const tabs = dialog.tabs ?? [];
   const activeTab = tabs.findIndex((t) => t.active);
-  const sendOther = () => {
-    const text = other.trim();
-    if (!text || typeAt < 0) return;
-    actions.keys(pickKeys(dialog, typeAt, ["enter", "text:" + text.slice(0, 200), "enter"]));
-    setOther("");
+  /* Claude Code 2.1.341: with the cursor on "Type something else", typed
+     text goes into that row and Enter answers with it. */
+  const otherText = other.trim();
+  const otherOn = typeAt >= 0 && (!!otherText || dialog.options[typeAt]?.selected);
+  const answer = () => {
+    if (otherText && typeAt >= 0) {
+      const text = "text:" + otherText.slice(0, 200);
+      /* agy opens a "Your answer:" box with Enter (already open when its body
+         shows it); Claude Code multi-select keeps the 2.1.339 order, Enter
+         first; Claude Code single-select types straight into the row. */
+      const boxOpen = agent.id === "agy" && (dialog.body ?? []).some((l) => /^your answer:/i.test(l.trim()));
+      const keys = boxOpen ? [text, "enter"] : agent.id === "agy" || multi ? ["enter", text, "enter"] : [text, "enter"];
+      actions.keys(boxOpen ? keys : pickKeys(dialog, typeAt, keys));
+      setOther("");
+      return;
+    }
+    actions.keys(["enter"]);
   };
+  /* Enter on a question moves to the next one; after the last comes the
+     review page (the last tab), where it submits. */
+  const onLastTab = tabs.length > 0 && activeTab === tabs.length - 1;
+  const answerLabel = tabs.length > 1 && !onLastTab ? "Next" : "Submit";
   return (
-    <div className="wbc-card wbc-card-ask" role="group" aria-label="Claude asks">
+    <div className="wbc-card wbc-card-ask" role="group" aria-label={agent.name + " asks"}>
       <div className="wbc-card-head">
         <Ic name="message-square" size={15} />
-        <div className="wbc-card-title">Claude asks</div>
+        <div className="wbc-card-title">{agent.name} asks</div>
         <span className="wb-spacer" />
         {tabs.length ? (
           <div className="wbc-tabs" role="tablist">
@@ -381,7 +416,7 @@ export function ScreenQuestionCard({ dialog, actions }: { dialog: ChatDialog; ac
               className={"wbc-q-option" + (on ? " is-on" : "") + (o.selected ? " is-cursor" : "")}
               disabled={actions.disabled}
               onClick={() => onPick(i)}
-              onDoubleClick={() => preview && actions.keys(["enter"])}
+              onDoubleClick={() => !multi && actions.keys(["enter"])}
             >
               <span className={multi ? "wbc-check" : "wbc-radio"} aria-hidden="true">
                 {on ? multi ? <Ic name="check" size={11} /> : <i /> : null}
@@ -397,18 +432,21 @@ export function ScreenQuestionCard({ dialog, actions }: { dialog: ChatDialog; ac
           );
         })}
         {typeAt >= 0 ? (
-          <div className="wbc-q-option is-other">
-            <span className={multi ? "wbc-check" : "wbc-radio"} aria-hidden="true" />
+          <div className={"wbc-q-option is-other" + (otherOn ? " is-on" : "")}>
+            <span className={multi ? "wbc-check" : "wbc-radio"} aria-hidden="true">
+              {otherOn && !multi ? <i /> : null}
+            </span>
             <span className="wbc-q-label">Other:</span>
             <input
               value={other}
               placeholder="type your own answer…"
               disabled={actions.disabled}
+              onFocus={() => !dialog.options[typeAt]?.selected && actions.keys(pickKeys(dialog, typeAt, []))}
               onChange={(e) => setOther(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (e.key === "Enter" && otherText) {
                   e.preventDefault();
-                  sendOther();
+                  answer();
                 }
               }}
             />
@@ -439,18 +477,19 @@ export function ScreenQuestionCard({ dialog, actions }: { dialog: ChatDialog; ac
               Prev
             </button>
           ) : null}
-          {preview ? (
-            <button type="button" className="wbc-btn wbc-btn-primary" disabled={actions.disabled} onClick={() => actions.keys(["enter"])}>
-              Choose {dialog.options[cursorAt]?.label.replace(/\s*\(Recommended\)\s*$/i, "") || ""}
-            </button>
-          ) : null}
           {nextAt >= 0 ? (
             <button type="button" className="wbc-btn wbc-btn-primary" disabled={actions.disabled} onClick={() => actions.keys(pickKeys(dialog, nextAt))}>
               {dialog.options[nextAt]!.label.trim()}
             </button>
-          ) : tabs.length > 1 && activeTab !== tabs.length - 1 ? (
-            <button type="button" className="wbc-btn wbc-btn-primary" disabled={actions.disabled} onClick={() => actions.keys(["right"])}>
-              Next
+          ) : !multi ? (
+            <button
+              type="button"
+              className="wbc-btn wbc-btn-primary"
+              disabled={actions.disabled}
+              title={otherText ? "Answer: " + otherText : "Answer: " + (dialog.options[cursorAt]?.label || "")}
+              onClick={answer}
+            >
+              {answerLabel}
             </button>
           ) : null}
         </span>

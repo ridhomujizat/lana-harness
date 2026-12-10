@@ -20,6 +20,7 @@ import { AgentLogo } from "./agent-logo";
 import { FallbackCard, PermissionCard, PlanCard, QuestionCard, ScreenQuestionCard, type CardActions } from "./workbench-chat-cards";
 import { BackgroundTray, SubagentRow, TasksContext } from "./workbench-chat-tasks";
 import { CLAUDE_TESTED_VERSION, ackVersion, ackedVersion, isUntestedClaude } from "./workbench-chat-version";
+import { ChatAgentContext, agyModelLabel, chatAgentInfo, useChatAgent } from "./workbench-chat-agent";
 
 /* Spec 71: the Claude Code chat view of a Workbench pane. It reads the
    daemon's chat stream (the transcript plus a mirror of the screen) and is
@@ -642,6 +643,7 @@ function CopyButton({ text, label = "Copy reply" }: { text: string; label?: stri
 }
 
 const BlockView = memo(function BlockView({ block, sessionId, replyText }: { block: Block; sessionId: string; replyText: string }) {
+  const agent = useChatAgent();
   switch (block.type) {
     case "user": {
       const it = block.item;
@@ -679,11 +681,11 @@ const BlockView = memo(function BlockView({ block, sessionId, replyText }: { blo
       return (
         <div className="wbc-head">
           <span className="wbc-head-tile">
-            <AgentLogo agent="claude" size={18} />
+            <AgentLogo agent={agent.id} size={18} />
           </span>
-          <span className="wbc-head-name">Claude</span>
+          <span className="wbc-head-name">{agent.name}</span>
           <span className="wbc-head-meta">
-            {[block.model ? modelLabel(block.model) : "", hhmm(block.at)].filter(Boolean).join(" · ")}
+            {[block.model ? (agent.id === "agy" ? agyModelLabel(block.model) : modelLabel(block.model)) : "", hhmm(block.at)].filter(Boolean).join(" · ")}
           </span>
         </div>
       );
@@ -723,9 +725,10 @@ export function ChatPane(props: ChatPaneProps) {
   const [items, setItems] = useState<ChatItem[]>([]);
   const [meta, setMeta] = useState<ChatMeta | null>(null);
   const [live, setLive] = useState<ChatLive | null>(null);
-  const [state, setState] = useState<{ available: boolean; reason: string; conversation: string; started: string; truncated: boolean }>({
+  const [state, setState] = useState<{ available: boolean; reason: string; agent: string; conversation: string; started: string; truncated: boolean }>({
     available: false,
     reason: "",
+    agent: "",
     conversation: "",
     started: "",
     truncated: false,
@@ -744,6 +747,7 @@ export function ChatPane(props: ChatPaneProps) {
     setState((s) => ({
       available: u.available,
       reason: u.reason || "",
+      agent: u.agent || s.agent,
       conversation: u.conversation?.id ?? (u.reset ? "" : s.conversation),
       started: u.conversation?.started ?? (u.reset ? "" : s.started),
       truncated: u.reset ? !!u.truncated_before : s.truncated,
@@ -844,8 +848,9 @@ export function ChatPane(props: ChatPaneProps) {
     return map;
   }, [blocks]);
 
+  const agent = chatAgentInfo(state.agent || session?.agent);
   let lockedReason = "";
-  if (blocked && (dialog || openQuestion || openPlan)) lockedReason = "Answer Claude's question above first";
+  if (blocked && (dialog || openQuestion || openPlan)) lockedReason = "Answer " + agent.name + "'s question above first";
   else if (blocked) lockedReason = "Answer in the terminal first";
 
   const cardFor = () => {
@@ -858,7 +863,9 @@ export function ChatPane(props: ChatPaneProps) {
       return <PlanCard dialog={dialog} item={item} actions={actions} />;
     }
     if (dialog && dialog.options.length) return <PermissionCard dialog={dialog} pending={pendingTool} actions={actions} />;
-    if (blocked) return <FallbackCard actions={actions} />;
+    /* Until the screen state has arrived the dialog is unknown, not
+       unreadable: no fallback card on the first frames of the stream. */
+    if (blocked && live) return <FallbackCard actions={actions} />;
     return null;
   };
 
@@ -868,20 +875,21 @@ export function ChatPane(props: ChatPaneProps) {
   const fresh = loaded && !state.available && state.reason === "waiting";
   if (loaded && !state.available && !fresh) {
     return (
+      <ChatAgentContext.Provider value={agent}>
       <div className="wbc">
         <div className="wbc-empty">
           {state.reason === "waiting" ? <Ic name="loader" size={18} className="wbc-spin" /> : <Ic name="message-square" size={18} />}
           <div className="wbc-empty-title">
             {state.reason === "waiting"
-              ? "Waiting for the Claude Code conversation…"
+              ? "Waiting for the " + agent.product + " conversation…"
               : state.reason === "unsupported_agent"
                 ? "Chat is not available for this agent yet"
-                : "Claude Code is not running in this pane"}
+                : agent.product + " is not running in this pane"}
           </div>
           <div className="wbc-empty-text">
             {state.reason === "waiting"
               ? "The chat appears once the conversation id is known and the first message is in the transcript."
-              : "Start claude in the terminal, then switch to Chat."}
+              : "Start " + agent.command + " in the terminal, then switch to Chat."}
           </div>
           {dialog && dialog.options.length ? (
             <div className="wbc-empty-card">
@@ -894,6 +902,7 @@ export function ChatPane(props: ChatPaneProps) {
           )}
         </div>
       </div>
+      </ChatAgentContext.Provider>
     );
   }
 
@@ -915,6 +924,7 @@ export function ChatPane(props: ChatPaneProps) {
       })),
   ];
   return (
+    <ChatAgentContext.Provider value={agent}>
     <OpenFileContext.Provider value={props.onOpenFile ?? null}>
     <TasksContext.Provider value={{ sessionId, tasks }}>
     <div
@@ -944,7 +954,7 @@ export function ChatPane(props: ChatPaneProps) {
         }}
       >
         <div className="wbc-col">
-          {meta && isUntestedClaude(meta.version) && versionAck !== meta.version ? (
+          {agent.id === "claude" && meta && isUntestedClaude(meta.version) && versionAck !== meta.version ? (
             <div className="wbc-banner" role="status">
               <Ic name="info" size={14} />
               <span>
@@ -971,7 +981,7 @@ export function ChatPane(props: ChatPaneProps) {
             <div className="wbc-banner">
               <Ic name="triangle-alert" size={14} />
               <span>
-                Claude Code {meta.version}: {meta.unknown_lines} unknown transcript {meta.unknown_lines === 1 ? "line was" : "lines were"} skipped.
+                {agent.product} {meta.version ? meta.version + ": " : ""}{meta.unknown_lines} unknown transcript {meta.unknown_lines === 1 ? "line was" : "lines were"} skipped.
               </span>
               <span className="wb-spacer" />
               <button type="button" className="wbc-link" onClick={props.onOpenTerminal}>
@@ -987,7 +997,7 @@ export function ChatPane(props: ChatPaneProps) {
           {state.conversation ? (
             <div className="wbc-divider is-session">
               <span>
-                Conversation {state.conversation.slice(0, 8)} · from the Claude Code transcript
+                Conversation {state.conversation.slice(0, 8)} · from the {agent.product} transcript
                 {state.started ? " · started " + hhmm(state.started) : ""}
               </span>
             </div>
@@ -996,10 +1006,10 @@ export function ChatPane(props: ChatPaneProps) {
           {fresh && !items.length ? (
             <div className="wbc-fresh">
               <span className="wbc-head-tile">
-                <AgentLogo agent="claude" size={28} />
+                <AgentLogo agent={agent.id} size={28} />
               </span>
-              <div className="wbc-fresh-title">New Claude Code conversation</div>
-              <div className="wbc-fresh-text">Ask anything below. The message is typed into this pane's claude.</div>
+              <div className="wbc-fresh-title">New {agent.product} conversation</div>
+              <div className="wbc-fresh-text">Ask anything below. The message is typed into this pane's {agent.command}.</div>
             </div>
           ) : null}
           {blocks.map((b, bi) => {
@@ -1008,7 +1018,9 @@ export function ChatPane(props: ChatPaneProps) {
                the live tail of a running turn (owner, 2026-11-23). */
             if (b.type === "thinking" && !(working && bi === blocks.length - 1)) return null;
             if (b.type === "question") {
-              const isOpen = !b.item.answered && b.item.id === openQuestion?.id && blocked;
+              /* Moving the cursor can flip the agent state to idle for a
+                 moment; an open question dialog on screen keeps the card. */
+              const isOpen = !b.item.answered && b.item.id === openQuestion?.id && (blocked || dialog?.kind === "question");
               /* The screen is the truth while the dialog is open (cursor,
                  ticks, tab): Claude Code 2.1.339 writes the question to the
                  transcript before it is answered, and the transcript card
@@ -1063,7 +1075,7 @@ export function ChatPane(props: ChatPaneProps) {
               {p.text ? <UserText text={p.text} className={p.queued ? "is-queued" : "is-sending"} /> : null}
               {p.queued ? (
                 <div className="wbc-queued">
-                  Queued · sent when Claude finishes ·{" "}
+                  Queued · sent when {agent.name} finishes ·{" "}
                   <button type="button" className="wbc-link" onClick={() => setPending((cur) => cur.filter((x) => x.key !== p.key))}>
                     Hide
                   </button>
@@ -1094,7 +1106,7 @@ export function ChatPane(props: ChatPaneProps) {
           readOnly={readOnly}
           compact={compact}
           mode={mode}
-          model={meta?.model || ""}
+          model={live?.model || meta?.model || ""}
           effort={live?.effort || meta?.effort || ""}
           context={items.length ? meta?.context : undefined}
           onSent={(text, images) => {
@@ -1110,13 +1122,14 @@ export function ChatPane(props: ChatPaneProps) {
         {!compact ? (
           <div className="wbc-hint">
             {working
-              ? "Claude is working: new messages join its queue · ■ = Esc"
-              : "Enter to send · ⇧Enter new line · Esc to stop — typed into the same claude terminal"}
+              ? agent.name + " is working: new messages join its queue · ■ = Esc"
+              : "Enter to send · ⇧Enter new line · Esc to stop — typed into the same " + agent.command + " terminal"}
           </div>
         ) : null}
       </div>
     </div>
     </TasksContext.Provider>
     </OpenFileContext.Provider>
+    </ChatAgentContext.Provider>
   );
 }

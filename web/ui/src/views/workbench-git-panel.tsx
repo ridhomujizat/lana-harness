@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import type { WorkbenchPreview } from "../api/workbench";
-import { getGitStatus, listGitWorktrees, type GitInfo, type GitStatus, type GitWorktree } from "../api/workbench-git";
+import { getGitSettings, getGitStatus, listGitWorktrees, putGitSettings, type GitInfo, type GitStatus, type GitWorktree } from "../api/workbench-git";
+import { errorMessage } from "../api/client";
 import { Ic } from "../ui/icons";
 import { useSheetDrag } from "../ui/sheet-drag";
 import { ChangesTab, readScopeKind, type ScopeKind } from "./workbench-changes";
@@ -19,11 +20,13 @@ export const GIT_TABS = ["files", "changes", "worktrees"] as const;
 
 const WIDTH_KEY = "lana.workbench.previewWidth";
 const MIN_WIDTH = 360;
+/* Workbench UX r2: the panel opens 520 px wide unless the owner dragged it. */
+const DEFAULT_WIDTH = 520;
 const MAX_FRACTION = 0.9;
 
-function readWidth(): number {
-  /* About the design's 760 px at 1680 wide, never more than 45%. */
-  const fallback = Math.max(MIN_WIDTH, Math.min(760, Math.round((typeof window !== "undefined" ? window.innerWidth : 1280) * 0.45)));
+export function readWidth(): number {
+  /* 520 px, never more than 45% of a small window. */
+  const fallback = Math.max(MIN_WIDTH, Math.min(DEFAULT_WIDTH, Math.round((typeof window !== "undefined" ? window.innerWidth : 1280) * 0.45)));
   try {
     const v = Number(window.localStorage.getItem(WIDTH_KEY));
     return Number.isFinite(v) && v >= MIN_WIDTH ? v : fallback;
@@ -83,6 +86,11 @@ export interface GitPanelProps {
   /* Spec 69 REQ-WA-042, 043. */
   onClearReport?: () => void;
   notice?: string;
+  /* REQ-WG-072: the panel follows the focused pane, or a worktree picked by
+     hand holds it until the focus moves (pinned comes from pinned). */
+  follow?: "follows" | "picked";
+  /* Back to following the focused pane (unpins, drops a hand pick). */
+  onFollow?: () => void;
 }
 
 export function GitPanel(props: GitPanelProps) {
@@ -126,6 +134,22 @@ export function GitPanel(props: GitPanelProps) {
   const [changeSel, setChangeSel] = useState<string | null>(null);
   const [picker, setPicker] = useState(false);
   const root = worktree?.worktree ?? null;
+  const repo = worktree?.repo ?? null;
+
+  /* The base the whole branch compares with (the repo's git setting). */
+  const [base, setBase] = useState<string | null>(null);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- another repo starts with no known base
+    setBase(null);
+    if (!repo) return;
+    let cancelled = false;
+    getGitSettings(repo)
+      .then((s) => !cancelled && setBase(s.base))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [repo]);
 
   /* The Changes tab has its own scope; uncommitted reuses the page's poll. */
   const scoped = useGitStatus(
@@ -134,6 +158,7 @@ export function GitPanel(props: GitPanelProps) {
     3000
   );
   const changesStatus = scopeKind === "uncommitted" && !commit ? status : scoped.data;
+  const baseShown = (base ?? changesStatus?.base ?? "").replace(/^origin\//, "");
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- another worktree drops the commit filter and the selection
@@ -247,6 +272,137 @@ export function GitPanel(props: GitPanelProps) {
       />
     );
 
+  const clearReport = props.onClearReport
+    ? () => {
+        props.onClearReport?.();
+        setPicker(false);
+      }
+    : undefined;
+  /* Workbench UX r2: under the tabs, what the panel shows: the branch (or
+     the root), the base the branch compares with, and whether it follows
+     the focused pane. */
+  let where: ReactNode = null;
+  let compares = false;
+  if (props.root && (rv || !worktree)) {
+    where = (
+      <div className="wbg-picker-wrap">
+        <button type="button" className={"wbg-picker" + (picker ? " is-open" : "")} onClick={() => setPicker((p) => !p)} title={props.root.info.path}>
+          <Ic name="folders" size={14} />
+          <span className="wbg-picker-label">All repos · {props.root.info.name}</span>
+          <Ic name="chevron-down" size={13} />
+        </button>
+        {picker ? (
+          <RootPicker
+            root={props.root.info}
+            summary={props.root.summary}
+            current={null}
+            onPick={(w) => {
+              props.root?.onPick(w);
+              setPicker(false);
+            }}
+            onClose={() => setPicker(false)}
+            onClearReport={clearReport}
+          />
+        ) : null}
+      </div>
+    );
+  } else if (worktree && props.root) {
+    compares = true;
+    where = (
+      <div className="wbg-picker-wrap">
+        <button type="button" className={"wbg-picker" + (picker ? " is-open" : "")} onClick={() => setPicker((p) => !p)} title={worktree.worktree}>
+          <i className="wbg-wt-dot" style={{ background: worktree.color }} />
+          <span className="wbg-picker-label">
+            <span className="wbg-picker-repo">{baseName(worktree.worktree)} · </span>
+            {worktree.branch}
+          </span>
+          <Ic name="chevron-down" size={13} />
+        </button>
+        {picker ? (
+          <RootPicker
+            root={props.root.info}
+            summary={props.root.summary}
+            current={props.root.narrowed}
+            onPick={(w) => {
+              props.root?.onPick(w);
+              setPicker(false);
+            }}
+            onClose={() => setPicker(false)}
+            onClearReport={clearReport}
+          />
+        ) : null}
+      </div>
+    );
+  } else if (worktree) {
+    compares = true;
+    where = (
+      <div className="wbg-picker-wrap">
+        <button type="button" className={"wbg-picker" + (picker ? " is-open" : "")} onClick={() => setPicker((p) => !p)} title={worktree.worktree}>
+          <Ic name="git-branch" size={14} />
+          <span className="wbg-picker-label">{worktree.branch}</span>
+          <Ic name="chevron-down" size={13} />
+        </button>
+        {picker ? (
+          <WorktreePicker
+            current={worktree}
+            inSpace={props.inSpace}
+            pinned={props.pinned}
+            onPin={props.onPin}
+            onPick={(w) => {
+              props.onPick(w);
+              setPicker(false);
+            }}
+            onManage={() => {
+              onTab("worktrees");
+              setPicker(false);
+            }}
+            onClose={() => setPicker(false)}
+            onClearReport={clearReport}
+          />
+        ) : null}
+      </div>
+    );
+  }
+  const follow = props.pinned ? "pinned" : (props.follow ?? "follows");
+  const branchRow = where ? (
+    <div className="wbg-branch-row">
+      {where}
+      {compares && worktree ? (
+        <>
+          <span className="wbg-vs">vs</span>
+          <BaseChip
+            repo={worktree.repo}
+            base={baseShown}
+            onBase={setBase}
+            onChanged={() => {
+              props.onRefresh();
+              scoped.refresh();
+            }}
+          />
+        </>
+      ) : null}
+      <span className="wb-spacer" />
+      {props.notice ? (
+        <span className="wbr-notice">{props.notice}</span>
+      ) : follow === "follows" ? (
+        <span className="wbg-follow" data-tip="The panel shows the focused pane's repo">
+          <Ic name="link" size={12} />
+          <span className="wbg-follow-label">Follows focused pane</span>
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="wbg-follow is-held"
+          data-tip={follow === "pinned" ? "Pinned to this worktree · click to follow the focused pane" : "Picked by hand · click to follow the focused pane"}
+          onClick={() => (props.onFollow ? props.onFollow() : props.onPin(false))}
+        >
+          <Ic name={follow === "pinned" ? "pin" : "hand"} size={12} />
+          <span className="wbg-follow-label">{follow === "pinned" ? "Pinned" : "Picked"}</span>
+        </button>
+      )}
+    </div>
+  ) : null;
+
   return (
     <>
     {phone ? <div className="wbg-scrim" onClick={props.onClose} aria-hidden="true" /> : null}
@@ -262,7 +418,7 @@ export function GitPanel(props: GitPanelProps) {
         <div className="wb-preview-resizer" role="separator" aria-orientation="vertical" aria-label="Resize panel" onPointerDown={startResize} />
       )}
       <header className="wbg-head">
-        <span className="wbg-seg" role="tablist" aria-label="Panel">
+        <span className="wbg-seg wbg-tabs" role="tablist" aria-label="Panel">
           {(
             [
               ["files", "Files", "files"],
@@ -278,77 +434,6 @@ export function GitPanel(props: GitPanelProps) {
           ))}
         </span>
         <span className="wb-spacer" />
-        {props.notice ? <span className="wbr-notice">{props.notice}</span> : null}
-        {props.root && (rv || !worktree) ? (
-          <div className="wbg-picker-wrap">
-            <button type="button" className={"wbg-picker" + (picker ? " is-open" : "")} onClick={() => setPicker((p) => !p)} title={props.root.info.path}>
-              <Ic name="folders" size={14} />
-              <span className="wbg-picker-label">All repos · {props.root.info.name}</span>
-              <Ic name="chevrons-up-down" size={13} />
-            </button>
-            {picker ? (
-              <RootPicker
-                root={props.root.info}
-                summary={props.root.summary}
-                current={null}
-                onPick={(w) => {
-                  props.root?.onPick(w);
-                  setPicker(false);
-                }}
-                onClose={() => setPicker(false)}
-                onClearReport={props.onClearReport ? () => { props.onClearReport?.(); setPicker(false); } : undefined}
-              />
-            ) : null}
-          </div>
-        ) : worktree && props.root ? (
-          <div className="wbg-picker-wrap">
-            <button type="button" className={"wbg-picker" + (picker ? " is-open" : "")} onClick={() => setPicker((p) => !p)} title={worktree.worktree}>
-              <i className="wbg-wt-dot" style={{ background: worktree.color }} />
-              <span className="wbg-picker-label">{worktree.worktree.slice(worktree.worktree.lastIndexOf("/") + 1)} · {worktree.short}</span>
-              <Ic name="chevrons-up-down" size={13} />
-            </button>
-            {picker ? (
-              <RootPicker
-                root={props.root.info}
-                summary={props.root.summary}
-                current={props.root.narrowed}
-                onPick={(w) => {
-                  props.root?.onPick(w);
-                  setPicker(false);
-                }}
-                onClose={() => setPicker(false)}
-                onClearReport={props.onClearReport ? () => { props.onClearReport?.(); setPicker(false); } : undefined}
-              />
-            ) : null}
-          </div>
-        ) : worktree ? (
-          <div className="wbg-picker-wrap">
-            <button type="button" className={"wbg-picker" + (picker ? " is-open" : "")} onClick={() => setPicker((p) => !p)} title={worktree.worktree}>
-              <Ic name="git-branch" size={14} />
-              <span className="wbg-picker-label">{worktree.branch}</span>
-              {props.pinned ? <Ic name="pin" size={13} /> : null}
-              <Ic name="chevrons-up-down" size={13} />
-            </button>
-            {picker ? (
-              <WorktreePicker
-                current={worktree}
-                inSpace={props.inSpace}
-                pinned={props.pinned}
-                onPin={props.onPin}
-                onPick={(w) => {
-                  props.onPick(w);
-                  setPicker(false);
-                }}
-                onManage={() => {
-                  onTab("worktrees");
-                  setPicker(false);
-                }}
-                onClose={() => setPicker(false)}
-                onClearReport={props.onClearReport ? () => { props.onClearReport?.(); setPicker(false); } : undefined}
-              />
-            ) : null}
-          </div>
-        ) : null}
         {!phone && props.onFocusMode ? (
           <button
             type="button"
@@ -379,6 +464,7 @@ export function GitPanel(props: GitPanelProps) {
           <Ic name="x" size={15} />
         </button>
       </header>
+      {branchRow}
       {props.root && !rv && props.root.narrowed ? (
         <button type="button" className="wbr-back" onClick={() => props.root?.onPick(null)}>
           <Ic name="chevron-left" size={14} />
@@ -503,6 +589,145 @@ function WorktreePicker({
           </span>
         </button>
       ) : null}
+    </div>
+  );
+}
+
+/* Workbench UX r2: the base the whole branch compares with, as a chip that
+   picks another (the repo's git setting, REQ-WG-050). */
+function BaseChip({ repo, base, onBase, onChanged }: { repo: string; base: string; onBase: (base: string) => void; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  return (
+    <div className="wbg-base-wrap" ref={ref}>
+      <button
+        type="button"
+        className={"wbg-base" + (open ? " is-open" : "")}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={"Base branch " + (base || "not set")}
+        data-tip="Base for Whole branch"
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span className="wbg-base-label">{base || "base"}</span>
+        <Ic name="chevron-down" size={12} />
+      </button>
+      {open ? (
+        <BaseMenu
+          repo={repo}
+          base={base}
+          anchor={ref}
+          onPick={(b) => {
+            onBase(b);
+            onChanged();
+            setOpen(false);
+          }}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function BaseMenu({
+  repo,
+  base,
+  anchor,
+  onPick,
+  onClose,
+}: {
+  repo: string;
+  base: string;
+  anchor: React.RefObject<HTMLDivElement | null>;
+  onPick: (base: string) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [branches, setBranches] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    listGitWorktrees(repo)
+      .then((l) => !cancelled && setBranches(l.worktrees.map((w) => w.branch).filter(Boolean)))
+      .catch(() => {});
+    const away = (e: MouseEvent) => {
+      if (anchor.current && !anchor.current.contains(e.target as Node)) onClose();
+    };
+    window.addEventListener("mousedown", away);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("mousedown", away);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repo]);
+
+  const q = query.trim();
+  const seen = new Set<string>();
+  const options = [base, "development", "main", "master", ...branches].filter((b) => {
+    if (!b || seen.has(b)) return false;
+    seen.add(b);
+    return !q || b.toLowerCase().includes(q.toLowerCase());
+  });
+
+  const save = (b: string) => {
+    if (!b || saving) return;
+    if (b === base) {
+      onClose();
+      return;
+    }
+    setSaving(true);
+    setError("");
+    putGitSettings(repo, { base: b })
+      .then((s) => onPick(s.base.replace(/^origin\//, "")))
+      .catch((err) => {
+        setSaving(false);
+        setError(errorMessage(err));
+      });
+  };
+
+  return (
+    <div className="wbg-menu wbg-base-menu" role="menu">
+      <label className="wbg-filter">
+        <Ic name="search" size={14} />
+        <input
+          autoFocus
+          value={query}
+          placeholder="Base branch"
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              onClose();
+            }
+            if (e.key === "Enter") save(q || options[0] || "");
+          }}
+        />
+      </label>
+      <div className="wbg-section">Compare the whole branch with</div>
+      <div className="wbg-menu-scroll">
+        {options.slice(0, 40).map((b) => (
+          <button key={b} type="button" role="menuitem" className={"wbg-menu-item" + (b === base ? " is-on" : "")} disabled={saving} onClick={() => save(b)}>
+            <Ic name="git-branch" size={14} />
+            <span className="wbg-menu-text">
+              <b className="mono">{b}</b>
+            </span>
+            {b === base ? <Ic name="check" size={13} /> : null}
+          </button>
+        ))}
+        {q && !options.includes(q) ? (
+          <button type="button" role="menuitem" className="wbg-menu-item" disabled={saving} onClick={() => save(q)}>
+            <Ic name="corner-down-left" size={14} />
+            <span className="wbg-menu-text">
+              <b>
+                Use <span className="mono">{q}</span>
+              </b>
+            </span>
+          </button>
+        ) : null}
+      </div>
+      {error ? <p className="wbg-error">{error}</p> : null}
     </div>
   );
 }

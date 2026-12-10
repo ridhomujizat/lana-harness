@@ -155,6 +155,8 @@ export interface ChatLive {
   status: string;
   mode: string;
   effort?: string;
+  /* agy: the model name its footer shows ("Gemini 4 Neon"). */
+  model?: string;
   input_empty: boolean;
   dialog: ChatDialog | null;
 }
@@ -187,8 +189,19 @@ function base(id: string): string {
   return "/v1/workbench/sessions/" + encodeURIComponent(id) + "/chat";
 }
 
+/* A dialog's lists can arrive as null (a Go nil slice); the views read
+   them as arrays. */
+export function normalizeChatUpdate(update: ChatUpdate): ChatUpdate {
+  const dialog = update?.live?.dialog;
+  if (dialog) {
+    dialog.lines = dialog.lines ?? [];
+    dialog.options = dialog.options ?? [];
+  }
+  return update;
+}
+
 export function getChat(id: string, before?: string): Promise<ChatUpdate> {
-  return request("GET", base(id) + (before ? "?before=" + encodeURIComponent(before) : ""));
+  return request<ChatUpdate>("GET", base(id) + (before ? "?before=" + encodeURIComponent(before) : "")).then(normalizeChatUpdate);
 }
 
 export function chatSay(id: string, text: string, paths?: string[], force?: boolean): Promise<void> {
@@ -205,6 +218,19 @@ export function chatMode(id: string, mode: ChatMode): Promise<{ mode: string }> 
 
 export function chatModel(id: string, input: { model?: string; effort?: string }): Promise<void> {
   return request("POST", base(id) + "/model", input);
+}
+
+/* agy: the models its /model picker lists, each with its own effort levels
+   (read by opening the picker in the pane; the daemon caches the answer). */
+export interface ChatPickerModel {
+  label: string;
+  current: boolean;
+  efforts?: string[];
+  effort?: string;
+}
+
+export function chatModels(id: string): Promise<{ models: ChatPickerModel[] }> {
+  return request("GET", base(id) + "/models");
 }
 
 export function chatCommands(id: string): Promise<{ commands: ChatCommand[] }> {
@@ -233,7 +259,7 @@ export function subscribeChat(id: string, onUpdate: (update: ChatUpdate) => void
   const source = new EventSource(base(id) + "/stream", { withCredentials: true });
   const handler = (message: MessageEvent) => {
     try {
-      onUpdate(JSON.parse(String(message.data)) as ChatUpdate);
+      onUpdate(normalizeChatUpdate(JSON.parse(String(message.data)) as ChatUpdate));
     } catch {
       /* A malformed event is skipped. */
     }

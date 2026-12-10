@@ -78,31 +78,6 @@
   background: var(--surface);
 }
 
-.wb-spaces,
-.wb-agents {
-  display: flex;
-  flex: 1 1 50%;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 0;
-  padding: var(--s-3) var(--s-2);
-  overflow-y: auto;
-}
-
-.wb-agents {
-  border-top: 1px solid var(--border);
-}
-
-.wb-sec-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 2px var(--s-2) var(--s-2);
-  color: var(--text-3);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-}
-
 .wb-icon-btn {
   display: inline-grid;
   place-items: center;
@@ -139,64 +114,13 @@
   text-box: trim-both cap alphabetic;
 }
 
-.wb-space {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.wb-space-btn {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding: 7px var(--s-2);
-  border: 1px solid transparent;
-  border-radius: var(--r-md, 8px);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: var(--fs);
-  text-align: left;
-  cursor: pointer;
-}
-
-.wb-space-btn:hover {
-  background: var(--surface-2);
-}
-
-.wb-space.is-active .wb-space-btn {
-  border-color: var(--border);
-  background: var(--surface);
-  box-shadow: var(--shadow-xs, 0 1px 2px rgba(0, 0, 0, 0.04));
-  font-weight: 500;
-}
-
-.wb-space-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb-space-meta {
-  margin-left: auto;
-  color: var(--text-4);
-  font-size: var(--fs-xs);
-}
-
 .wb-space-x {
   position: absolute;
   right: 4px;
   opacity: 0;
 }
 
-.wb-space:hover .wb-space-x {
-  opacity: 1;
-}
-
-.wb-add-space,
-.wb-orphans {
+.wb-add-space {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -212,14 +136,9 @@
   cursor: pointer;
 }
 
-.wb-add-space:hover,
-.wb-orphans:hover {
+.wb-add-space:hover {
   background: var(--surface-2);
   color: var(--text);
-}
-
-.wb-orphans {
-  color: var(--orange, var(--amber));
 }
 
 .wb-space-form {
@@ -236,95 +155,6 @@
   display: flex;
   justify-content: flex-end;
   gap: 6px;
-}
-
-.wb-toggle {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 7px;
-  background: var(--surface-2);
-}
-
-.wb-toggle button {
-  display: inline-grid;
-  place-items: center;
-  width: 26px;
-  height: 24px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-4);
-  cursor: pointer;
-}
-
-.wb-toggle button.is-on {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-}
-
-.wb-group-head {
-  padding: var(--s-3) var(--s-2) var(--s-1);
-  color: var(--text-3);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-}
-
-.wb-count {
-  margin-left: 4px;
-  color: var(--text-4);
-  font-weight: 400;
-}
-
-.wb-agent {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-  padding: 7px var(--s-2);
-  border: 1px solid transparent;
-  border-radius: var(--r-md, 8px);
-  background: transparent;
-  color: var(--text-2);
-  font: inherit;
-  font-size: var(--fs-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.wb-agent:hover {
-  background: var(--surface-2);
-}
-
-.wb-agent.is-active {
-  border-color: var(--border);
-  background: var(--surface);
-  color: var(--text);
-}
-
-.wb-agent-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb-agent-label b {
-  color: var(--text);
-  font-weight: 500;
-}
-
-.wb-agent-title.muted {
-  color: var(--text-4);
-}
-
-.wb-age {
-  flex: none;
-  color: var(--text-4);
-  font-size: var(--fs-xs);
 }
 
 .wb-empty-note {
@@ -546,15 +376,6 @@
   color: var(--text);
 }
 
-.wb-attached {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-3);
-  font-size: var(--fs-xs);
-}
-
 .wb-workspace {
   display: flex;
   flex: 1 1 auto;
@@ -636,15 +457,6 @@
 
 .wb-pane-title {
   font-weight: 600;
-}
-
-.wb-pane-dir {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--wb-term-dim);
-  font-family: var(--mono);
-  font-size: 12px;
-  text-overflow: ellipsis;
 }
 
 .wb-pane-state {
@@ -830,7 +642,7 @@
   white-space: nowrap;
 }
 
-.wb-phone-title span {
+.wb-phone-title > span {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -839,21 +651,6 @@
   color: var(--text-3);
   font-size: 11.5px;
   white-space: nowrap;
-}
-
-/* The header's one action: the menu. A dot says Changes has something. */
-.wb-phone-top .wb-icon-btn[aria-label="Space actions"] {
-  position: relative;
-}
-
-.wb-phone-menu-dot {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--amber, #d99a3a);
 }
 
 .wb-strip {
@@ -1400,11 +1197,6 @@
   font-weight: 600;
 }
 
-.wb-pane-dir {
-  font-family: var(--font);
-  font-size: 13px;
-}
-
 .wb-pane-tools button {
   color: var(--wb-term-dim);
 }
@@ -1462,12 +1254,6 @@
 
 :root:not([data-theme="dark"]) .wb-dots i {
   background: #d9d5ce;
-}
-
-.wb-sec-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
 }
 
 /* Drag the panel's right edge to resize it (double-click resets). */
@@ -1564,34 +1350,8 @@ body.wb-resizing {
   min-width: 40px;
 }
 
-/* Clear selection states (owner feedback 2026-11-17: the focused space, agent
-   and tab were hard to see, mostly in dark mode). */
-.wb-space.is-active .wb-space-btn,
-.wb-agent.is-active {
-  position: relative;
-  border-color: var(--border-strong);
-  background: var(--surface-3, var(--surface-2));
-  box-shadow: none;
-  color: var(--text);
-  font-weight: 600;
-}
-
-/* No side bar on the active row (owner feedback 2026-11-18): the row's colour
-   alone marks it, tinted with the accent so it still stands out. */
-.wb-space.is-active .wb-space-btn,
-.wb-agent.is-active {
-  background: color-mix(in srgb, var(--acc-l, #1a1831) 7%, var(--surface-3, var(--surface-2)));
-}
-
-:root[data-theme="dark"] .wb-space.is-active .wb-space-btn,
-:root[data-theme="dark"] .wb-agent.is-active {
-  border-color: color-mix(in srgb, #b9a6f2 30%, var(--border-strong));
-  background: color-mix(in srgb, #b9a6f2 16%, var(--surface-3, var(--surface-2)));
-}
-
-.wb-agent.is-active .wb-agent-title {
-  color: var(--text);
-}
+/* Clear selection states (owner feedback 2026-11-17: the focused tab was
+   hard to see, mostly in dark mode). */
 
 .wb-tab.is-on {
   outline: 1px solid var(--border-strong);
@@ -1651,35 +1411,6 @@ body.wb-resizing {
   text-transform: lowercase;
 }
 
-/* Space and tab actions (rename, close). The ⋯ button shows on hover, and
-   always on touch screens. */
-.wb-space-more {
-  position: absolute;
-  right: 4px;
-  opacity: 0;
-}
-
-.wb-space:hover .wb-space-more,
-.wb-space.is-active .wb-space-more,
-.wb-space-more:focus-visible {
-  opacity: 1;
-}
-
-.wb-space:hover .wb-space-meta,
-.wb-space.is-active .wb-space-meta {
-  visibility: hidden;
-}
-
-@media (hover: none) {
-  .wb-space-more {
-    opacity: 1;
-  }
-
-  .wb-space-meta {
-    visibility: hidden;
-  }
-}
-
 .wb-chip {
   -webkit-touch-callout: none;
   user-select: none;
@@ -1718,28 +1449,6 @@ body.wb-resizing {
 .wb-rename-hint {
   margin: 0;
   font-size: var(--fs-xs);
-}
-
-/* Spec 56: the Accounts tab-bar button. */
-.wb-acc-btn {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  margin-right: 8px;
-  padding: 5px 10px 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--text-2);
-  font: inherit;
-  font-size: var(--fs-sm);
-  cursor: pointer;
-}
-
-.wb-acc-btn:hover {
-  color: var(--text);
-  border-color: var(--border-strong);
 }
 
 .spin {
@@ -2342,15 +2051,6 @@ body.wb-resizing {
   white-space: nowrap;
 }
 
-.wb-sound {
-  margin-left: auto;
-  margin-right: 4px;
-}
-
-.wb-sound.is-on {
-  color: var(--text-2);
-}
-
 /* ------------------------------------------------------------------ */
 /* Remote control bar and unlock sheet (spec 57, REQ-RA-085)          */
 /* ------------------------------------------------------------------ */
@@ -2802,4 +2502,550 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wb-sheet.is-full {
 
 .wb-acc-confirm > .wb-acc-actions {
   margin-left: 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Workbench UX r2: calmer pane header, account chip, needs-you chip,  */
+/* working spinner, CLI adopt toast. No coloured side bars.            */
+/* ------------------------------------------------------------------ */
+
+/* Working is a small spinning ring (a still dot when motion is reduced). */
+.wb-status-working {
+  box-sizing: border-box;
+  background: transparent;
+  border: 1.5px solid var(--green);
+  border-right-color: transparent;
+  animation: wb-spin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-status-working {
+    border: 0;
+    background: var(--green);
+    animation: none;
+  }
+}
+
+/* The folder name leads the header; its full path is the tooltip. */
+.wb-pane-head .wb-pane-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-pane-head-gap {
+  flex: 1 1 auto;
+  min-width: 4px;
+}
+
+.wb-pane-head .wb-pane-tools {
+  margin-left: 0;
+}
+
+/* One state pill. */
+.wb-pane-head .wb-pane-state {
+  flex: none;
+  padding: 2px 8px 2px 6px;
+  border-radius: 999px;
+  background: var(--wb-btn-hover);
+}
+
+.wb-pane-head .wb-pane-state-blocked {
+  background: var(--amber-soft, rgba(216, 164, 67, 0.14));
+}
+
+/* The account a claude or agy pane runs on; opens the Accounts popup. */
+.wb-pane-account {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  height: 24px;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--wb-pane-border, var(--wb-term-line));
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wb-term-dim);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wb-pane-account:hover,
+.wb-pane-account:focus-visible {
+  background: var(--wb-btn-hover);
+  color: var(--wb-term-text);
+}
+
+.wb-pane-account-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Split, zoom and close stay quiet until the pane is hovered or focused. */
+.wb-pane-tools button:not(.wb-view-btn) {
+  opacity: 0.45;
+  transition: opacity 120ms ease;
+}
+
+.wb-pane:hover .wb-pane-tools button,
+.wb-pane:focus-within .wb-pane-tools button,
+.wb-pane-tools button:focus-visible {
+  opacity: 1;
+}
+
+/* "N needs you" beside the space chip while the panel is hidden. */
+.wb-needs-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin-left: 2px;
+  padding: 0 10px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent);
+  border-radius: 999px;
+  background: var(--amber-soft, rgba(216, 164, 67, 0.14));
+  color: var(--amber);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wb-needs-chip:hover {
+  background: color-mix(in srgb, var(--amber) 22%, transparent);
+}
+
+.wb-needs-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+
+/* Terminals from the CLI were added to the space: a dark card at the bottom
+   of the workspace, with Undo. */
+.wb-workspace {
+  position: relative;
+}
+
+.wb-adopt-toast {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  padding: 8px 8px 8px 14px;
+  border-radius: 10px;
+  background: #1f1e1c;
+  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.2);
+  color: #f2efe9;
+  font-size: var(--fs-sm);
+  transform: translateX(-50%);
+  animation: wb-toast-in 180ms ease-out;
+}
+
+:root[data-theme="dark"] .wb-adopt-toast {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #2b2a27;
+}
+
+.wb-adopt-toast > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wb-adopt-undo {
+  flex: none;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wb-adopt-undo:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.wb-adopt-x {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  cursor: pointer;
+}
+
+.wb-adopt-x:hover {
+  color: #fff;
+}
+
+@keyframes wb-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-adopt-toast {
+    animation: none;
+  }
+}
+
+/* ---------------------------------------------------------------- */
+/* Workbench UX r2: phone tab bar, pane header, answer card          */
+/* ---------------------------------------------------------------- */
+
+:root {
+  --wb-tabbar-h: calc(56px + var(--safe-bottom));
+}
+
+/* The bar sits under the home indicator's safe area and owns that padding,
+   so the page above it (key bar, chat composer) drops its own. */
+.wb-phone.has-tabbar {
+  --safe-bottom: 0px;
+  padding-bottom: var(--wb-tabbar-h);
+}
+
+.wb-phone.has-tabbar ~ .wb-remote-bar {
+  bottom: var(--wb-tabbar-h);
+  padding-bottom: 10px;
+}
+
+.wb-phone.has-tabbar:has(~ .wb-remote-bar) {
+  padding-bottom: calc(64px + var(--wb-tabbar-h));
+}
+
+.wb-tabbar {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 45;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  height: var(--wb-tabbar-h);
+  padding-bottom: var(--safe-bottom);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+/* With the git sheet open the bar stays above its scrim, showing the tab. */
+.wb-tabbar.is-sheet {
+  z-index: 51;
+}
+
+body:has(.wb-tabbar) .wbg-panel.wbg-sheet {
+  bottom: var(--wb-tabbar-h);
+}
+
+.wb-tabbar-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.wb-tabbar-btn.is-on {
+  color: var(--text);
+}
+
+.wb-tabbar-ic {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  height: 26px;
+  border-radius: 13px;
+  transition: background var(--dur, 0.15s);
+}
+
+.wb-tabbar-btn.is-on .wb-tabbar-ic {
+  background: var(--surface-2);
+}
+
+.wb-tabbar-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-tabbar-badge {
+  position: absolute;
+  top: -4px;
+  right: 2px;
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--amber);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+:root[data-theme="dark"] .wb-tabbar-badge {
+  color: #1d1c1a;
+}
+
+/* The pane header's second line: the branch and one state pill. */
+.wb-phone-title > .wb-phone-sub {
+  gap: 6px;
+}
+
+.wb-phone-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-family: var(--mono);
+}
+
+.wb-phone-branch > .i {
+  flex: none;
+}
+
+.wb-phone-sub-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-phone-state {
+  flex: none;
+  padding: 1px 7px 1px 5px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.wb-phone-state.wb-pane-state-working {
+  color: #7fd39a;
+}
+
+.wb-phone-state.wb-pane-state-blocked,
+.wb-phone-state.wb-pane-state-exited {
+  background: var(--amber-soft);
+  color: #f0a860;
+}
+
+:root:not([data-theme="dark"]) .wb-phone-state.wb-pane-state-working {
+  color: #2f8a4e;
+}
+
+:root:not([data-theme="dark"]) .wb-phone-state.wb-pane-state-blocked,
+:root:not([data-theme="dark"]) .wb-phone-state.wb-pane-state-exited {
+  color: #b5651d;
+}
+
+/* A blocked agent's question, docked above the key bar. */
+.wb-answer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 55%;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.wb-answer-head {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.wb-answer-ic {
+  flex: none;
+  margin-top: 1px;
+  color: var(--amber);
+}
+
+.wb-answer-q {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.wb-answer-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Buttons are nowrap app-wide: a long option wraps here instead. */
+.wb-answer-opt {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.3;
+  text-align: left;
+  white-space: normal;
+}
+
+.wb-answer-opt.is-primary {
+  border-color: var(--acc-l, #1a1831);
+  background: var(--acc-l, #1a1831);
+  color: #fff;
+}
+
+.wb-answer-opt:disabled {
+  opacity: 0.5;
+}
+
+.wb-answer-n {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.wb-answer-opt.is-primary .wb-answer-n {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+.wb-answer-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wb-answer-hint {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: center;
+}
+
+.wb-answer-alt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+/* Workbench UX r2: the desktop space menu (header, colour swatches). */
+.wb-menu-space .wb-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 8px;
+}
+
+.wb-menu-head-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.wb-menu-head-text b {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-menu-head-text span {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-menu-colors {
+  display: flex;
+  gap: 6px;
+  padding: 6px 10px 6px 34px;
+}
+
+.wb-menu-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+
+.wb-menu-swatch:hover {
+  transform: scale(1.08);
+}
+
+.wb-menu-swatch.is-on {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
 }

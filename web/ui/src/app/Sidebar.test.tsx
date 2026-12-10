@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { ROUTER_TREE_KEY, Sidebar } from "./Sidebar";
+import { ROUTER_TREE_KEY, Sidebar, autoRail, effectiveCollapsed } from "./Sidebar";
 import type { Route } from "./router";
 
 /* Home and Chats sit under Workspace (owner request 2026-11-02, replacing the
@@ -316,5 +316,26 @@ describe("sidebar router tree in the mobile drawer", () => {
     expect(screen.getByRole("link", { name: "Router" }).getAttribute("aria-haspopup")).toBeNull();
     expect(screen.getByRole("button", { name: "Router pages" }).getAttribute("aria-expanded")).toBe("true");
     expect(treeLabels()).toEqual(ROUTER_PAGES);
+  });
+});
+
+describe("Workbench folds the sidebar to the rail (Workbench UX r2)", () => {
+  it("shows the rail on the Workbench at desktop widths without the saved preference", () => {
+    expect(autoRail("workbench", false)).toBe(true);
+    expect(effectiveCollapsed(false, "workbench", false, null)).toBe(true);
+    expect(effectiveCollapsed(true, "workbench", false, null)).toBe(true);
+  });
+
+  it("lets the Workbench toggle expand it for the visit", () => {
+    expect(effectiveCollapsed(false, "workbench", false, false)).toBe(false);
+    expect(effectiveCollapsed(true, "workbench", false, false)).toBe(false);
+  });
+
+  it("follows the saved preference elsewhere and on phone widths", () => {
+    expect(autoRail("chats", false)).toBe(false);
+    expect(autoRail("workbench", true)).toBe(false);
+    expect(effectiveCollapsed(false, "chats", false, true)).toBe(false);
+    expect(effectiveCollapsed(true, "chats", false, false)).toBe(true);
+    expect(effectiveCollapsed(false, "workbench", true, null)).toBe(false);
   });
 });

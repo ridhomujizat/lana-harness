@@ -209,6 +209,11 @@ export function renameSpace(layout: WbLayout, spaceId: string, name: string): Wb
   return mapSpace(layout, spaceId, (s) => (clean ? { ...s, name: clean, auto: false } : { ...s, auto: true }));
 }
 
+/* Gives a space another colour (its tile in the panel, switcher and menus). */
+export function setSpaceColor(layout: WbLayout, spaceId: string, color: string): WbLayout {
+  return mapSpace(layout, spaceId, (s) => ({ ...s, color }));
+}
+
 /* Renames a tab; an empty title goes back to the program's own label. */
 export function renameTab(layout: WbLayout, spaceId: string, tabId: string, title: string): WbLayout {
   const clean = title.trim();
@@ -496,11 +501,25 @@ export function isAgent(session: WorkbenchSession): boolean {
    WorkbenchSession.done). */
 export type Status = "blocked" | "working" | "done" | "idle" | "exited";
 
+/* Shells whose own output (a prompt redraw, a short command's few lines) the
+   core reports as "working" for two seconds. */
+const SHELL_PROGRAMS = ["zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh"];
+
+/* A plain shell sitting at its prompt: the core's "working" there only means
+   recent output (workingWindow), so a fresh terminal would spin for two
+   seconds. A command in the foreground (go test, npm run dev) changes the
+   program and still counts as working. */
+export function shellAtPrompt(session: WorkbenchSession): boolean {
+  if (session.agent || session.labels?.["lana.agent"]) return false;
+  const program = (session.program || "").toLowerCase().replace(/^-/, "");
+  return SHELL_PROGRAMS.includes(program);
+}
+
 export function statusOf(session: WorkbenchSession | undefined): Status {
   if (!session) return "idle";
   if (session.needs_you) return "blocked";
   if (session.state === "exited") return "exited";
-  if (session.state === "working") return "working";
+  if (session.state === "working" && !shellAtPrompt(session)) return "working";
   return session.done ? "done" : "idle";
 }
 
@@ -552,6 +571,21 @@ export function programName(session: WorkbenchSession | undefined): string {
   if (!session) return "Terminal";
   if (session.agent) return agentName(session.agent);
   return session.program || session.command?.[0]?.split("/").pop() || "Terminal";
+}
+
+/* The task an agent or program wrote as its window title ("Pertanyaan
+   umum"), or "" when the title only names the program (Claude Code sets
+   "Claude Code" when idle; shells and Lana report their own name). */
+const GENERIC_TITLES = ["claude code", "claude", "antigravity", "antigravity cli", "agy", "lana", "terminal", "codex", "gemini", "opencode"];
+export function taskTitle(session: WorkbenchSession | undefined): string {
+  if (!session) return "";
+  const title = (session.title || "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
+  if (!title) return "";
+  const lower = title.toLowerCase();
+  const program = (session.program || "").toLowerCase().replace(/^-/, "");
+  if (GENERIC_TITLES.includes(lower) || lower === program || lower === programName(session).toLowerCase()) return "";
+  if (SHELL_PROGRAMS.includes(lower)) return "";
+  return title;
 }
 
 export function sessionTitle(session: WorkbenchSession | undefined, fallback = "Terminal"): string {

@@ -22,6 +22,8 @@ interface UsageChartProps {
   series: ChartSeries[];
   format: (value: number) => string;
   axisFormat: (value: number) => string;
+  /* The least plot height; the plot grows with its box (the hero row is as
+     tall as the source list beside it). */
   height?: number;
 }
 
@@ -89,9 +91,11 @@ function smoothPath(points: Array<[number, number]>, base: number): string {
   return d;
 }
 
-export function UsageChart({ title, starts, bucketMs, series, format, axisFormat, height = 220 }: UsageChartProps) {
+export function UsageChart({ title, starts, bucketMs, series, format, axisFormat, height: minHeight = 220 }: UsageChartProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(MIN_W);
+  const [boxHeight, setBoxHeight] = useState(minHeight);
+  const height = Math.max(minHeight, boxHeight);
   const [hover, setHover] = useState<number | null>(null);
 
   useLayoutEffect(() => {
@@ -99,7 +103,12 @@ export function UsageChart({ title, starts, bucketMs, series, format, axisFormat
     if (!box) {
       return undefined;
     }
-    const measure = () => setWidth(Math.max(MIN_W, Math.round(box.clientWidth)));
+    /* The svg is absolutely placed, so its size never feeds back into the
+       box it is measured from. */
+    const measure = () => {
+      setWidth(Math.max(MIN_W, Math.round(box.clientWidth)));
+      setBoxHeight(Math.round(box.clientHeight));
+    };
     measure();
     if (typeof ResizeObserver === "undefined") {
       return undefined;
@@ -174,6 +183,7 @@ export function UsageChart({ title, starts, bucketMs, series, format, axisFormat
       <div
         ref={boxRef}
         className="usage-chart-plot"
+        style={{ minHeight }}
         tabIndex={0}
         role="img"
         aria-label={title}
@@ -182,7 +192,7 @@ export function UsageChart({ title, starts, bucketMs, series, format, axisFormat
         onBlur={() => setHover(null)}
         onKeyDown={onKey}
       >
-        <svg style={{ width: "100%", height }} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
+        <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
           <defs>
             {series.map((line) => (
               <linearGradient key={line.id} id={"usage-fill-" + line.id} x1="0" y1="0" x2="0" y2="1">

@@ -1,0 +1,366 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+
+import type { WorkbenchSession } from "../api/workbench";
+import * as api from "../api/workbench";
+import * as router from "../api/router";
+
+/* Workbench UX r2: the page wiring around the new panel and launcher. The
+   terminals, the git panel, the panel and the launcher are stubbed; the page's
+   own tab strip, pane header, shortcuts and CLI adoption are real. */
+
+let emit: (event: unknown) => void = () => {};
+
+vi.mock("../api/workbench", async (orig) => ({
+  ...(await orig<typeof import("../api/workbench")>()),
+  listWorkbenchSessions: vi.fn(),
+  getWorkbenchLayout: vi.fn(),
+  putWorkbenchLayout: vi.fn(() => Promise.resolve()),
+  createWorkbenchSession: vi.fn(),
+  killWorkbenchSession: vi.fn(() => Promise.resolve()),
+  restartWorkbenchSession: vi.fn(),
+  previewWorkbenchFile: vi.fn(),
+  subscribeWorkbench: vi.fn((onEvent: (event: unknown) => void) => {
+    emit = onEvent;
+    return () => {};
+  }),
+}));
+
+vi.mock("../api/router", async (orig) => ({
+  ...(await orig<typeof import("../api/router")>()),
+  getClaudeAgent: vi.fn(),
+  getAntigravity: vi.fn(),
+}));
+
+vi.mock("./workbench-term", () => ({ TermPane: () => <div data-testid="term" /> }));
+vi.mock("./workbench-chat", () => ({ ChatPane: () => null }));
+vi.mock("./workbench-term-cache", () => ({ prune: () => {} }));
+vi.mock("./workbench-sound", () => ({
+  chime: () => {},
+  setSoundEnabled: () => {},
+  soundEnabled: () => false,
+  unlockAudio: () => {},
+}));
+vi.mock("./workbench-core", () => ({
+  useWorkbenchRestart: () => ({ outdated: false, open: () => {}, notice: null, dialog: null }),
+}));
+vi.mock("./workbench-remote", async () => {
+  const React = await import("react");
+  return {
+    PaneAccessContext: React.createContext({ mode: "control" }),
+    usePaneAccess: () => ({ mode: "control" }),
+    useRemoteControl: () => ({ canControl: true, refresh: () => {} }),
+    RemoteControlBar: () => null,
+  };
+});
+vi.mock("./workbench-git-state", async () => {
+  const React = await import("react");
+  return {
+    WbGitContext: React.createContext(null),
+    useWbGit: () => null,
+    useWorkbenchGit: () => ({
+      context: null,
+      toggleButton: null,
+      panel: null,
+      open: false,
+      maximized: false,
+      focusMode: false,
+      setFocusMode: () => {},
+      toggle: () => {},
+      tab: "changes",
+      close: () => {},
+      changeCount: 0,
+      inSpace: [],
+      focused: undefined,
+      openNewWorktree: () => {},
+      openWorktrees: () => {},
+      showPreview: () => {},
+    }),
+  };
+});
+vi.mock("./workbench-accounts", async (orig) => ({
+  ...(await orig<typeof import("./workbench-accounts")>()),
+  AccountsPopover: () => <div data-testid="accounts-popover" />,
+  AgentHookNotice: () => null,
+}));
+vi.mock("./workbench-panel", () => ({ WorkbenchPanel: () => <aside data-testid="panel" />, useLiveDialog: () => null }));
+vi.mock("./workbench-launcher", () => ({
+  NewTerminalLauncher: (props: { open: boolean; onLaunch: (req: { program: "shell"; dir: string }) => void }) =>
+    props.open ? (
+      <div role="dialog" aria-label="New terminal launcher">
+        <button type="button" onClick={() => props.onLaunch({ program: "shell", dir: "/tmp/launched" })}>
+          launch shell
+        </button>
+      </div>
+    ) : null,
+}));
+
+import { WorkbenchPage } from "./workbench";
+
+function session(id: string, over: Partial<WorkbenchSession> = {}): WorkbenchSession {
+  return {
+    id,
+    title: "",
+    command: ["zsh"],
+    dir: "/Users/me",
+    pid: 100,
+    created: "2026-12-10T00:00:00Z",
+    cols: 80,
+    rows: 24,
+    program: "zsh",
+    state: "idle",
+    exit_code: 0,
+    needs_you: false,
+    last_output: "",
+    attached: 1,
+    ...over,
+  };
+}
+
+function tabOf(id: string, sessionId: string) {
+  return { id, root: { type: "pane", session: sessionId }, focus: sessionId };
+}
+
+function setup(sessions: WorkbenchSession[], spaces: unknown[], activeSpace?: string) {
+  vi.mocked(api.listWorkbenchSessions).mockResolvedValue({ sessions });
+  vi.mocked(api.getWorkbenchLayout).mockResolvedValue({ version: 1, spaces, activeSpace } as never);
+}
+
+async function flush() {
+  for (let i = 0; i < 5; i++) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+}
+
+function tabs(): HTMLElement[] {
+  return screen.queryAllByRole("tab");
+}
+
+beforeEach(() => {
+  vi.mocked(router.getClaudeAgent).mockResolvedValue({ accounts: [] } as never);
+  vi.mocked(router.getAntigravity).mockResolvedValue({ accounts: [], binary: "" } as never);
+  window.sessionStorage.clear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.clearAllMocks();
+});
+
+describe("Workbench tab strip", () => {
+  it("labels an untitled tab program · folder, the task in the tooltip", async () => {
+    setup(
+      [session("s1", { agent: "claude", program: "claude", cwd: "/Users/me/code/usage-proxy", title: "✳ Fix the proxy" })],
+      [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1")], activeTab: "t1" }],
+      "sp1"
+    );
+    render(<WorkbenchPage />);
+    await flush();
+    const btn = within(tabs()[0]!).getAllByRole("button")[0]!;
+    expect(btn.textContent).toContain("claude · usage-proxy");
+    expect(btn.getAttribute("title")).toContain("Fix the proxy");
+  });
+
+  it("drops the Accounts button and the Attached pill", async () => {
+    setup([session("s1")], [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1")], activeTab: "t1" }], "sp1");
+    const { container } = render(<WorkbenchPage />);
+    await flush();
+    expect(container.querySelector(".wb-acc-btn")).toBeNull();
+    expect(screen.queryByText(/Attached here/)).toBeNull();
+  });
+
+  it("shows N needs you across spaces and opens the first one", async () => {
+    window.localStorage.setItem("lana.workbench.panel", "closed");
+    setup(
+      [session("s1"), session("s2", { needs_you: true, cwd: "/Users/me/api" }), session("s3", { needs_you: true })],
+      [
+        { id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1")], activeTab: "t1" },
+        { id: "sp2", name: "api", color: "#5B7BE0", dir: "", tabs: [tabOf("t2", "s2"), tabOf("t3", "s3")], activeTab: "t3" },
+      ],
+      "sp1"
+    );
+    render(<WorkbenchPage />);
+    await flush();
+    const chip = screen.getByRole("button", { name: /2 needs you/ });
+    fireEvent.click(chip);
+    await flush();
+    const on = tabs().find((t) => t.getAttribute("aria-selected") === "true");
+    expect(on?.textContent).toContain("zsh · api");
+  });
+
+  it("hides the needs-you chip when nothing is blocked", async () => {
+    window.localStorage.setItem("lana.workbench.panel", "closed");
+    setup([session("s1")], [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1")], activeTab: "t1" }], "sp1");
+    render(<WorkbenchPage />);
+    await flush();
+    expect(screen.queryByRole("button", { name: /needs you/ })).toBeNull();
+  });
+});
+
+describe("Workbench pane header", () => {
+  it("shows the folder, one state pill and the account chip that opens Accounts", async () => {
+    const dir = "/Users/me/.lana/claude/claude-3";
+    vi.mocked(router.getClaudeAgent).mockResolvedValue({
+      accounts: [
+        { name: "claude-code", builtin: true, config_dir: "", display_name: "me@home.dev", label: "" },
+        { name: "claude-3", builtin: false, config_dir: dir, display_name: "work", label: "work" },
+      ],
+    } as never);
+    setup(
+      [
+        session("s1", {
+          agent: "claude",
+          program: "claude",
+          state: "working",
+          cwd: "/Users/me/code/usage-proxy",
+          account_switch: "ready",
+          conversation_agent: "claude",
+          agent_config_dir: dir,
+        }),
+      ],
+      [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1")], activeTab: "t1" }],
+      "sp1"
+    );
+    const { container } = render(<WorkbenchPage />);
+    await flush();
+    const head = container.querySelector(".wb-pane-head") as HTMLElement;
+    expect(within(head).getByText("usage-proxy").getAttribute("title")).toContain("/Users/me/code/usage-proxy");
+    expect(container.querySelectorAll(".wb-pane-state")).toHaveLength(1);
+    expect(head.querySelector(".wb-pane-state")?.textContent).toContain("Working");
+    const chip = within(head).getByRole("button", { name: "Account: work" });
+    expect(screen.queryByTestId("accounts-popover")).toBeNull();
+    fireEvent.click(chip);
+    expect(screen.getByTestId("accounts-popover")).toBeTruthy();
+  });
+
+  it("says Account when the pane's account is unknown, and has no chip for a shell", async () => {
+    setup(
+      [session("s1", { agent: "claude", program: "claude" }), session("s2")],
+      [
+        {
+          id: "sp1",
+          name: "~",
+          color: "#3E9C8F",
+          dir: "",
+          tabs: [{ id: "t1", root: { type: "split", dir: "row", children: [{ type: "pane", session: "s1" }, { type: "pane", session: "s2" }] }, focus: "s1" }],
+          activeTab: "t1",
+        },
+      ],
+      "sp1"
+    );
+    const { container } = render(<WorkbenchPage />);
+    await flush();
+    expect(screen.getByRole("button", { name: "Account: Account" })).toBeTruthy();
+    expect(container.querySelectorAll(".wb-pane-account")).toHaveLength(1);
+  });
+});
+
+describe("Workbench new terminal", () => {
+  it("⌘T and + open the launcher; ⇧-click on + opens a shell at once", async () => {
+    setup([session("s1")], [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1")], activeTab: "t1" }], "sp1");
+    vi.mocked(api.createWorkbenchSession).mockResolvedValue(session("s9", { cwd: "/tmp/launched" }));
+    render(<WorkbenchPage />);
+    await flush();
+    expect(screen.queryByRole("dialog", { name: "New terminal launcher" })).toBeNull();
+    fireEvent.keyDown(window, { key: "t", code: "KeyT", metaKey: true });
+    expect(screen.getByRole("dialog", { name: "New terminal launcher" })).toBeTruthy();
+    expect(api.createWorkbenchSession).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "launch shell" }));
+    await flush();
+    expect(api.createWorkbenchSession).toHaveBeenCalledWith(expect.objectContaining({ dir: "/tmp/launched" }));
+    expect(screen.queryByRole("dialog", { name: "New terminal launcher" })).toBeNull();
+    expect(tabs()).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+    expect(screen.getByRole("dialog", { name: "New terminal launcher" })).toBeTruthy();
+  });
+
+  it("⇧-click on + skips the launcher", async () => {
+    setup([session("s1")], [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1")], activeTab: "t1" }], "sp1");
+    vi.mocked(api.createWorkbenchSession).mockResolvedValue(session("s9"));
+    render(<WorkbenchPage />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "New terminal" }), { shiftKey: true });
+    await flush();
+    expect(screen.queryByRole("dialog", { name: "New terminal launcher" })).toBeNull();
+    expect(api.createWorkbenchSession).toHaveBeenCalledTimes(1);
+    expect(tabs()).toHaveLength(2);
+  });
+});
+
+describe("Workbench CLI terminals", () => {
+  const spaces = [{ id: "sp1", name: "work", color: "#3E9C8F", dir: "", auto: false, tabs: [tabOf("t1", "s1")], activeTab: "t1" }];
+
+  it("adopts an unplaced terminal into the active space, keeps the tab in view, and Undo removes it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    setup([session("s1"), session("cli", { cwd: "/tmp/cli" })], spaces, "sp1");
+    render(<WorkbenchPage />);
+    await flush();
+    expect(tabs()).toHaveLength(1);
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(screen.getByRole("status").textContent).toContain("1 terminal from the CLI was added to work");
+    expect(tabs()).toHaveLength(2);
+    expect(tabs()[0]!.getAttribute("aria-selected")).toBe("true");
+    expect(tabs()[1]!.textContent).toContain("zsh · cli");
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(tabs()).toHaveLength(1);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(JSON.parse(window.sessionStorage.getItem("lana.workbench.adoptUndone") || "[]")).toEqual(["cli"]);
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(tabs()).toHaveLength(1);
+  });
+
+  it("does not adopt a terminal undone earlier in this browser session", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    window.sessionStorage.setItem("lana.workbench.adoptUndone", JSON.stringify(["cli"]));
+    setup([session("s1"), session("cli")], spaces, "sp1");
+    render(<WorkbenchPage />);
+    await flush();
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(tabs()).toHaveLength(1);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("never brings back a terminal that left the layout (closed on another client)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    setup(
+      [session("s1"), session("s2")],
+      [{ id: "sp1", name: "work", color: "#3E9C8F", dir: "", auto: false, tabs: [tabOf("t1", "s1"), tabOf("t2", "s2")], activeTab: "t1" }],
+      "sp1"
+    );
+    render(<WorkbenchPage />);
+    await flush();
+    expect(tabs()).toHaveLength(2);
+    /* Another client closed s2's tab; its kill has not landed yet. */
+    await act(async () => {
+      emit({ type: "layout.changed", layout: { version: 1, activeSpace: "sp1", spaces: [{ ...spaces[0], tabs: [tabOf("t1", "s1")] }] } });
+    });
+    expect(tabs()).toHaveLength(1);
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(tabs()).toHaveLength(1);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("leaves exited terminals alone", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    setup([session("s1"), session("old", { state: "exited" })], spaces, "sp1");
+    render(<WorkbenchPage />);
+    await flush();
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(tabs()).toHaveLength(1);
+  });
+});

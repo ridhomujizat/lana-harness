@@ -7,6 +7,38 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.17] - 2026-12-10
+
+### Added
+
+- Workbench: Antigravity panes have the chat view too. It reads the agy transcript, so you can follow the conversation and send messages from the chat. It also covers:
+  - mode switching with Shift+Tab;
+  - permission and folder trust cards;
+  - agy's question tool, including Write-in answers;
+  - picking a model and effort, which drives agy's `/model` picker, short panes included.
+
+  Picking a model there also sets agy's default model, the same as `/model` in the terminal.
+- Workbench redesign ("Workbench · UX r2"):
+  - The panel's space switcher shows the space's name, with All spaces first.
+  - The panel lists sessions by status, or, in All spaces, grouped by space under plain headings. Rows are one line: the logo and the task's title.
+  - Other spaces have a + button.
+  - Manage spaces renames, recolours, opens or closes several spaces at once.
+  - ⌘T opens a launcher with agent logos, accounts and worktrees.
+  - ⌘P shows the find field.
+  - Phones have tabs.
+- Home usage: a custom date range with a calendar. Calls through Lana's router proxy count as their own source. Router calls without a cost are priced from the price table.
+
+### Changed
+
+- Workbench: a question card in the chat answers only on Next or Submit. A click moves the selection. The Other answer is typed on Claude Code's "Type something else" row.
+- Workbench: sessions waiting for an answer show as plain rows under Needs you, without inline answer buttons.
+
+### Fixed
+
+- Workbench: a shell at its prompt no longer shows as working.
+- Workbench: Claude Code 2.1.341 can report idle while a question is open. The question card stays, and so does the typed Other answer.
+- Workbench: an agy dialog with only a title no longer blanks the Workbench.
+
 ## [0.6.0-beta.16] - 2026-12-09
 
 ### Added

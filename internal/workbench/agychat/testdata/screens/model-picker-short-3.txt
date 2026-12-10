@@ -1,0 +1,22 @@
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+Switch Model
+
+  Search:
+          ────────────────────
+
+  Gemini 4 Neon     (current)
+  Gemini 4 Carbon
+  Gemini 4 Hydrogen
+> Orchestrator
+  Claude Opus 5.5
+
+▸ Planner   ◂ [Gemini 4 Neon] ▸      1 of 3    Effort    ●━━━━━━━●━━━━━━━◉───────○    high
+  Executor     Gemini 4 Hydrogen     1 of 3    Effort    ●━━━━━━━●━━━━━━━◉───────○    high
+  [1-5 of 6 items]
+
+Keyboard: ↑/↓ Navigate  ←/→ Planner  tab Next Field  enter Select  esc Go Back
+
+                                                                        auto · Gemini 4 Neon · xhigh
