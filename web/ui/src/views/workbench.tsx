@@ -78,7 +78,7 @@ import { emitGitRootEvent } from "../api/workbench-git";
 import { baseName, isUnder, repoDisplay } from "./workbench-git-model";
 import { ProgramTile, TabTiles, programKey } from "./workbench-tile";
 import { AccountsPanel, AccountsPopover, AgentHookNotice, accountLine, agyLine, createAccountSession, type AccountActions } from "./workbench-accounts";
-import { WorkbenchPanel, useLiveDialog } from "./workbench-panel";
+import { FREE_TEXT_OPTION, WorkbenchPanel, cleanDialogText, useLiveDialog } from "./workbench-panel";
 import type { GitTab } from "./workbench-git-panel";
 import { chatKeys } from "../api/workbench-chat";
 import { pickKeys } from "./workbench-chat-cards";
@@ -1012,7 +1012,7 @@ function PhoneAnswerCard({ id, session, onOpenChat }: { id: string; session: Wor
   const dialog = useLiveDialog(session);
   const [sending, setSending] = useState(false);
   if (!dialog) return null;
-  const question = dialog.title || dialog.lines.find((l) => l.trim()) || "Waiting for you";
+  const question = cleanDialogText(dialog.title || dialog.lines.find((l) => l.trim()) || "") || "Waiting for you";
   const simple = !dialog.multi && !dialog.tabs?.length && dialog.options.length > 0;
   const pick = (index: number) => {
     if (readOnly || sending) return;
@@ -1034,7 +1034,8 @@ function PhoneAnswerCard({ id, session, onOpenChat }: { id: string; session: Wor
       {simple ? (
         <>
           <div className="wb-answer-opts">
-            {dialog.options.map((o, i) => (
+            {dialog.options.map((o, i) =>
+              FREE_TEXT_OPTION.test(o.label.trim()) ? null : (
               <button
                 key={o.key + ":" + i}
                 type="button"

@@ -284,6 +284,27 @@ describe("NeedsYouCard", () => {
     ],
   };
 
+  it("lists a question's options and leaves typed answers to the terminal", async () => {
+    const question: chat.ChatDialog = {
+      kind: "question",
+      title: "│ Kuis singkat: HTTP status code mana yang paling tepat?",
+      lines: [],
+      options: [
+        { key: "1", label: "400 Bad Request", selected: true },
+        { key: "2", label: "422 Unprocessable Entity", selected: false },
+        { key: "3", label: "Type something else", selected: false },
+      ],
+    };
+    vi.mocked(chat.getChat).mockResolvedValue({ available: true, live: { state: "blocked", status: "", mode: "", input_empty: true, dialog: question } });
+    render(<NeedsYouCard session={blocked} onOpen={vi.fn()} />);
+    const second = await screen.findByRole("button", { name: /422 Unprocessable Entity/ });
+    expect(screen.getByText("Kuis singkat: HTTP status code mana yang paling tepat?")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Type something else/ })).toBeNull();
+    expect(screen.getByText("1 more option in the terminal")).toBeTruthy();
+    fireEvent.click(second);
+    expect(chat.chatKeys).toHaveBeenCalledWith("c2", ["down", "enter"]);
+  });
+
   it("answers the live dialog with the right keys", async () => {
     vi.mocked(chat.getChat).mockResolvedValue({ available: true, live: { state: "blocked", status: "", mode: "", input_empty: true, dialog } });
     const onOpen = vi.fn();
