@@ -145,11 +145,12 @@ describe("WorkbenchPanel", () => {
     render(<WorkbenchPanel {...props({ layout: lay, sessions: titled })} />);
     const c1 = rowIn(document.body, "c1")!;
     expect(c1.querySelector(".wbp-row-title")!.textContent).toBe("Fix login");
-    expect(c1.querySelector(".wbp-row-sub")!.textContent).toBe("Working · app");
+    /* The section heading already says the status. */
+    expect(c1.querySelector(".wbp-row-sub")!.textContent).toBe("app");
     /* A title that only names the program leaves the folder as the name. */
     const c3 = rowIn(document.body, "c3")!;
     expect(c3.querySelector(".wbp-row-title")!.textContent).toBe("app");
-    expect(c3.querySelector(".wbp-row-sub")!.textContent).toBe("Idle");
+    expect(c3.querySelector(".wbp-row-sub")).toBeNull();
     expect(document.body.textContent).not.toContain("Claude Code · app");
   });
 

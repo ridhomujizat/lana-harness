@@ -239,11 +239,15 @@ function SessionRow({
   session,
   active,
   tag,
+  showStatus,
   onOpen,
 }: {
   session: WorkbenchSession;
   active: boolean;
   tag?: SpaceTag;
+  /* Only rows grouped by space say their status; under a status heading it
+     would repeat the heading (owner, 2026-12-10). */
+  showStatus?: boolean;
   onOpen: () => void;
 }) {
   const status = statusOf(session);
@@ -254,7 +258,7 @@ function SessionRow({
   const folder = folderOf(session);
   const top = task || folder;
   const state = status === "blocked" ? "Needs you" : STATUS_LABEL[status];
-  const sub = task ? state + " · " + folder : state;
+  const sub = [showStatus ? state : "", task ? folder : ""].filter(Boolean).join(" · ");
   return (
     <button
       type="button"
@@ -270,10 +274,12 @@ function SessionRow({
           <ProgramTile session={session} size="tab" className="wbp-ptile" />
           <span className="wbp-trunc">{top}</span>
         </span>
-        <span className="wbp-row-sub">
-          {tag ? <TagChip tag={tag} /> : null}
-          <span className="wbp-trunc">{sub}</span>
-        </span>
+        {tag || sub ? (
+          <span className="wbp-row-sub">
+            {tag ? <TagChip tag={tag} /> : null}
+            {sub ? <span className="wbp-trunc">{sub}</span> : null}
+          </span>
+        ) : null}
       </span>
       <LanaAvatar session={session} />
       <span className="wbp-age">{age(session.last_output || session.created)}</span>
@@ -397,6 +403,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
       session={s}
       active={s.id === focusSession}
       tag={withTag ? tagOf(s) : undefined}
+      showStatus={bySpace}
       onOpen={() => props.onOpenSession(s.id)}
     />
   );
