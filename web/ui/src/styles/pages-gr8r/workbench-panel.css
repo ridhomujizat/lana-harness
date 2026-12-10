@@ -285,8 +285,8 @@
   gap: 9px;
   width: 100%;
   height: auto;
-  min-height: 42px;
-  padding: 5px 8px;
+  min-height: 34px;
+  padding: 4px 8px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -869,4 +869,23 @@
   margin: 0;
   color: var(--text-2);
   line-height: 1.5;
+}
+
+/* A row is one line: the program logo and the session's name. */
+.wbp-row-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.wbp-tag.is-end {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

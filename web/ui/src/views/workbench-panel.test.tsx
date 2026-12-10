@@ -136,21 +136,18 @@ describe("WorkbenchPanel", () => {
     expect(onNewSpace).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the task title on top, not the program name", () => {
+  it("names a row by its task, else by its program, on one line", () => {
     const titled = {
       ...sessions,
       c3: session({ id: "c3", agent: "claude", program: "claude", title: "✳ Claude Code", last_output: minutesAgo(4) }),
     };
-    const lay = { ...layout, spaces: [space("sp_app", "app", "#3E9C8F", ["c1", "c3"])] } as WbLayout;
+    const lay = { ...layout, spaces: [space("sp_app", "app", "#3E9C8F", ["c1", "c3", "s1"])] } as WbLayout;
     render(<WorkbenchPanel {...props({ layout: lay, sessions: titled })} />);
-    const c1 = rowIn(document.body, "c1")!;
-    expect(c1.querySelector(".wbp-row-title")!.textContent).toBe("Fix login");
-    /* The section heading already says the status. */
-    expect(c1.querySelector(".wbp-row-sub")!.textContent).toBe("app");
-    /* A title that only names the program leaves the folder as the name. */
-    const c3 = rowIn(document.body, "c3")!;
-    expect(c3.querySelector(".wbp-row-title")!.textContent).toBe("app");
-    expect(c3.querySelector(".wbp-row-sub")).toBeNull();
+    const name = (id: string) => rowIn(document.body, id)!.querySelector(".wbp-row-name")!.textContent;
+    expect(name("c1")).toBe("Fix login");
+    /* A title that only names the program: the program is the name. */
+    expect(name("c3")).toBe("Claude Code");
+    expect(name("s1")).toBe("zsh app");
     expect(document.body.textContent).not.toContain("Claude Code · app");
   });
 
@@ -188,9 +185,9 @@ describe("WorkbenchPanel", () => {
     window.localStorage.removeItem("lana.workbench.panelGrouping");
     render(<WorkbenchPanel {...props()} />);
     const running = section("Running");
-    expect(rowIn(running, "c1")!.querySelector(".wbp-row-sub")!.textContent).toContain("app · ");
-    expect(rowIn(running, "o1")!.textContent).toContain("unplaced · ");
-    expect(rowIn(section("Done · idle"), "x1")!.textContent).toContain("api · ");
+    expect(rowIn(running, "c1")!.querySelector(".wbp-tag")!.textContent).toBe("app");
+    expect(rowIn(running, "o1")!.querySelector(".wbp-tag")!.textContent).toBe("unplaced");
+    expect(rowIn(section("Done · idle"), "x1")!.querySelector(".wbp-tag")!.textContent).toBe("api");
     /* Shells of every space fold into one row. */
     const fold = within(section("Done · idle")).getByRole("button", { name: "3 shells" });
     fireEvent.click(fold);

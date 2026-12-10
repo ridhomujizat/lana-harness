@@ -7,7 +7,6 @@ import { Menu, MenuItem, MenuSeparator } from "../ui/gr8r";
 import {
   STATUS_LABEL,
   activeSpace as pickSpace,
-  age,
   folderName,
   isAgent,
   programName,
@@ -172,16 +171,6 @@ interface SpaceTag {
   color: string;
 }
 
-function TagChip({ tag }: { tag: SpaceTag }) {
-  return (
-    <span className="wbp-tag">
-      <i style={{ background: tag.color }} />
-      {tag.label}
-      {" · "}
-    </span>
-  );
-}
-
 /* ------------------------------------------------------------------ */
 /* Needs you card                                                      */
 /* ------------------------------------------------------------------ */
@@ -251,14 +240,13 @@ function SessionRow({
   onOpen: () => void;
 }) {
   const status = statusOf(session);
-  /* Owner, 2026-12-10: the task title on top, not "Claude Code · ~"; the
-     logo already says which program it is. Without a title the folder is
-     the name. */
+  /* Owner, 2026-12-10: one line, the logo and a name, like a plain list.
+     The name is the task the agent set as its title; without one, the
+     program ("Claude Code", "Antigravity", "zsh ~"). */
   const task = taskTitle(session);
   const folder = folderOf(session);
-  const top = task || folder;
+  const name = task || (session.agent ? programName(session) : programName(session) + " " + folder);
   const state = status === "blocked" ? "Needs you" : STATUS_LABEL[status];
-  const sub = [showStatus ? state : "", task ? folder : ""].filter(Boolean).join(" · ");
   return (
     <button
       type="button"
@@ -266,23 +254,18 @@ function SessionRow({
       data-session={session.id}
       aria-current={active ? "true" : undefined}
       onClick={onOpen}
-      title={session.work_dir || session.cwd || session.dir || undefined}
+      title={[name, state, session.work_dir || session.cwd || session.dir || ""].filter(Boolean).join(" · ")}
     >
-      <StateGlyph status={status} />
-      <span className="wbp-row-text">
-        <span className="wbp-row-title">
-          <ProgramTile session={session} size="tab" className="wbp-ptile" />
-          <span className="wbp-trunc">{top}</span>
+      <ProgramTile session={session} size="tab" className="wbp-ptile" />
+      <span className="wbp-trunc wbp-row-name">{name}</span>
+      {tag ? (
+        <span className="wbp-tag is-end">
+          <i style={{ background: tag.color }} />
+          {tag.label}
         </span>
-        {tag || sub ? (
-          <span className="wbp-row-sub">
-            {tag ? <TagChip tag={tag} /> : null}
-            {sub ? <span className="wbp-trunc">{sub}</span> : null}
-          </span>
-        ) : null}
-      </span>
+      ) : null}
       <LanaAvatar session={session} />
-      <span className="wbp-age">{age(session.last_output || session.created)}</span>
+      {showStatus || status === "working" ? <StateGlyph status={status} /> : null}
     </button>
   );
 }
