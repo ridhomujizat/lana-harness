@@ -111,7 +111,7 @@ describe("WorkbenchPanel", () => {
     expect(rowIn(document.body, "x1")).toBeNull();
     /* The switcher shows the space; other spaces sit below. */
     const switcher = screen.getByRole("button", { name: /Switch space: app/ });
-    expect(switcher.textContent).toContain("3 terminals");
+    expect(switcher.textContent).toBe("Aapp");
     expect(within(section("Other spaces")).getByText("api")).toBeTruthy();
   });
 
@@ -168,7 +168,6 @@ describe("WorkbenchPanel", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: /All spaces/ }));
     expect(readPanelScope()).toBe("all");
     expect(window.localStorage.getItem("lana.workbench.panelScope")).toBe("all");
-    expect(screen.getByRole("button", { name: /Switch space: All spaces/ }).textContent).toContain("4 agents · 2 spaces");
     /* Every space's terminals, the unplaced one included. */
     expect(rowIn(section("Running"), "o1")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Other spaces" })).toBeNull();
@@ -225,7 +224,14 @@ describe("WorkbenchPanel", () => {
   it("filters the list by title, program, folder or space", () => {
     savePanelScope("all");
     const p = props();
+    const nav = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
     render(<WorkbenchPanel {...p} />);
+    /* The field is hidden until ⌘P. */
+    expect(screen.queryByRole("searchbox", { name: "Find a terminal" })).toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "p", metaKey: true, bubbles: true, cancelable: true }));
+    });
+    nav.mockRestore();
     const find = screen.getByRole("searchbox", { name: "Find a terminal" });
     fireEvent.change(find, { target: { value: "LOGIN" } });
     expect(screen.getByText("Fix login")).toBeTruthy();

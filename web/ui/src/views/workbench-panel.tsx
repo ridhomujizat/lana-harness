@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import type { WorkbenchSession } from "../api/workbench";
 import { getChat, subscribeChat, type ChatDialog } from "../api/workbench-chat";
@@ -22,7 +22,6 @@ import {
 } from "./workbench-model";
 import { longPress, type MenuTarget } from "./workbench-actions";
 import { ProgramTile } from "./workbench-tile";
-import { useWbGit } from "./workbench-git-state";
 import { isMacPlatform } from "./workbench-links";
 
 /* Workbench UX r2: the panel on the left of the Workbench page. One space
@@ -282,7 +281,7 @@ function Section({ label, count, children }: { label: string; count: number; chi
   );
 }
 
-function useFindShortcut(input: RefObject<HTMLInputElement | null>) {
+function useFindShortcut(open: () => void) {
   useEffect(() => {
     const mac = isMacPlatform();
     const onKey = (e: KeyboardEvent) => {
@@ -291,21 +290,19 @@ function useFindShortcut(input: RefObject<HTMLInputElement | null>) {
          elsewhere. Read before xterm.js and the browser's print dialog. */
       const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
       if (!mod) return;
-      const el = input.current;
-      if (!el) return;
       e.preventDefault();
       e.stopPropagation();
-      el.focus();
-      el.select();
+      /* The field is hidden until ⌘P shows it; the panel focuses it once
+         it is drawn. */
+      open();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [input]);
+  }, [open]);
 }
 
 export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
   const { layout, sessions, focusSession, attached } = props;
-  const git = useWbGit();
   const [scope, setScopeState] = useState<PanelScope>(readPanelScope);
   const [menuOpen, setMenuOpen] = useState(false);
   const [grouping, setGroupingState] = useState<PanelGrouping>(readPanelGrouping);
@@ -328,7 +325,19 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
     });
   const switcherRef = useRef<HTMLButtonElement>(null);
   const findRef = useRef<HTMLInputElement>(null);
-  useFindShortcut(findRef);
+  const [findOpen, setFindOpen] = useState(false);
+  /* Bumped by each ⌘P, so a second press focuses the open field again. */
+  const [findTick, setFindTick] = useState(0);
+  const openFind = useCallback(() => {
+    setFindOpen(true);
+    setFindTick((n) => n + 1);
+  }, []);
+  useFindShortcut(openFind);
+  useEffect(() => {
+    if (!findTick) return;
+    findRef.current?.focus();
+    findRef.current?.select();
+  }, [findTick]);
 
   const setScope = (s: PanelScope) => {
     setScopeState(s);
@@ -392,19 +401,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
   );
 
   /* Switcher text. */
-  const worktrees = new Set<string>();
-  if (space && git) {
-    for (const id of spaceSessions(space)) {
-      const info = git.gitOf(id);
-      if (info) worktrees.add(info.worktree);
-    }
-  }
-  const spaceCount = space ? terminalsIn(space).length : 0;
   const switcherName = scope === "all" ? "All spaces" : space ? label(space) : "No space";
-  const switcherSub =
-    scope === "all"
-      ? plural(all.filter(isAgent).length, "agent") + " · " + plural(layout.spaces.length, "space")
-      : (worktrees.size > 1 ? worktrees.size + " worktrees · " : "") + plural(spaceCount, "terminal");
 
   const spaceMenu = (el: HTMLElement) => {
     if (space) props.onMenu({ kind: "space", spaceId: space.id, anchor: el });
@@ -542,6 +539,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
       }
     >
       <div className="wbp-top">
+        <div className="wbp-switch-row">
         <button
           ref={switcherRef}
           type="button"
@@ -569,10 +567,24 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
           )}
           <span className="wbp-switcher-text">
             <span className="wbp-switcher-name">{switcherName}</span>
-            <span className="wbp-switcher-sub">{switcherSub}</span>
           </span>
           <Ic name="chevrons-up-down" size={15} className="wbp-switcher-chev" />
         </button>
+        {scope === "all" ? (
+          <button
+            ref={groupRef}
+            type="button"
+            className={"wbp-group-btn" + (groupMenu ? " is-open" : "")}
+            aria-label={"Group by " + grouping}
+            aria-haspopup="menu"
+            aria-expanded={groupMenu}
+            data-tip="Group"
+            onClick={() => setGroupMenu((o) => !o)}
+          >
+            <Ic name="list-filter" size={15} />
+          </button>
+        ) : null}
+        </div>
         {menuOpen ? (
           <Menu anchorRef={switcherRef} open onClose={() => setMenuOpen(false)} className="wbp-menu" width={256}>
             <MenuItem
@@ -655,6 +667,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
             ) : null}
           </Menu>
         ) : null}
+        {findOpen || query ? (
         <div className="wbp-find-row">
         <label className="wbp-find">
           <Ic name="search" size={14} />
@@ -665,9 +678,13 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
             aria-label="Find a terminal"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onBlur={() => {
+              if (!query) setFindOpen(false);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 setQuery("");
+                setFindOpen(false);
                 e.currentTarget.blur();
               } else if (e.key === "Enter") {
                 /* The first row as shown: Needs you, then Running, then the rest. */
@@ -678,21 +695,8 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
           />
           <kbd className="wbp-kbd">⌘P</kbd>
         </label>
-        {scope === "all" ? (
-          <button
-            ref={groupRef}
-            type="button"
-            className={"wbp-group-btn" + (groupMenu ? " is-open" : "")}
-            aria-label={"Group by " + grouping}
-            aria-haspopup="menu"
-            aria-expanded={groupMenu}
-            data-tip="Group"
-            onClick={() => setGroupMenu((o) => !o)}
-          >
-            <Ic name="list-filter" size={15} />
-          </button>
-        ) : null}
         </div>
+        ) : null}
         {groupMenu ? (
           <Menu anchorRef={groupRef} open onClose={() => setGroupMenu(false)} className="wbp-menu" width={190}>
             <div className="wbp-menu-label">Group by</div>

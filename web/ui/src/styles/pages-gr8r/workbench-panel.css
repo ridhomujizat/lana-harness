@@ -889,3 +889,16 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+/* The space switcher and, in All spaces, the Group button on one row. */
+.wbp-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wbp-switch-row .wbp-switcher {
+  flex: 1;
+  min-width: 0;
+}
