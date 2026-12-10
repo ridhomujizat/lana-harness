@@ -202,10 +202,11 @@ describe("WorkbenchPanel", () => {
     expect(readPanelGrouping()).toBe("space");
     /* The active space first, then layout order, then the unplaced ones. */
     const groups = screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
-    expect(groups).toEqual(["Needs you", "app", "api", "unplaced"]);
+    expect(groups).toEqual(["app", "api", "unplaced"]);
     expect(within(section("app")).getByText("Fix login")).toBeTruthy();
     expect(rowIn(section("unplaced"), "o1")).toBeTruthy();
-    expect(section("Needs you").textContent).toContain("app");
+    /* A session waiting for an answer stays in its space, first. */
+    expect(section("app").querySelector("[data-session]")!.getAttribute("data-session")).toBe("c2");
     /* Shells fold per space, behind "N shells" in the heading. */
     const api = section("api");
     const fold = within(api).getByRole("button", { name: /2 shells/ });

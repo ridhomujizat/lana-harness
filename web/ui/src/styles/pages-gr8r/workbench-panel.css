@@ -53,10 +53,10 @@
   gap: 10px;
   width: 100%;
   height: auto;
-  min-height: 48px;
-  padding: 8px 10px;
+  min-height: 34px;
+  padding: 4px 8px;
   border: 1px solid var(--wbp-line);
-  border-radius: 10px;
+  border-radius: 9px;
   background: var(--wbp-fill);
   color: var(--text);
   font: inherit;
@@ -632,18 +632,21 @@
 
 /* All spaces: a heading per space, like the old Agents list grouped by
    space (owner, 2026-12-10). */
-.wbp-group + .wbp-group {
-  margin-top: 6px;
+.wbp-group {
+  padding-top: 10px;
 }
 
+/* The space's name as plain text above its terminals, like the old Agents
+   list grouped by space (owner, 2026-12-10). */
 .wbp-group-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px 4px;
-  color: var(--text-2);
-  font-size: 12px;
-  font-weight: 600;
+  gap: 7px;
+  min-height: 24px;
+  padding: 2px 8px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
 .wbp-group-head .wbp-sec-n {
@@ -688,11 +691,11 @@
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border: 1px solid var(--wbp-line);
-  border-radius: 8px;
+  border-radius: 9px;
   background: transparent;
   color: var(--text-3);
   cursor: pointer;

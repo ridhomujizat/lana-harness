@@ -450,7 +450,9 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
   if (bySpace) {
     const ordered = space ? [space, ...layout.spaces.filter((sp) => sp.id !== space.id)] : layout.spaces;
     const groupOf = (items: WorkbenchSession[], key: string, name: string, sp?: WbSpace) => {
-      const mine = items.filter((s) => statusOf(s) !== "blocked").sort(byStatus);
+      /* Grouped by space, a session waiting for an answer stays in its
+         space, first (owner, 2026-12-10). */
+      const mine = [...items].sort((a, b) => Number(statusOf(b) === "blocked") - Number(statusOf(a) === "blocked") || byStatus(a, b));
       if (!mine.length) return;
       const agents = fold ? mine.filter(isAgent) : mine;
       const shellsHere = fold ? mine.filter((s) => !isAgent(s)) : [];
@@ -472,7 +474,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
   } else {
     list = (
       <>
-        {blocked.length ? (
+        {blocked.length && !bySpace ? (
           <Section label="Needs you" count={blocked.length}>
             {blocked.map((s) => (
               <SessionRow
@@ -489,7 +491,6 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
           spaceGroups.map((g) => (
             <section key={g.key} className="wbp-sec wbp-group" aria-label={g.label}>
               <div className="wbp-group-head">
-                {g.space ? <SpaceTile space={g.space} label={g.label} size={16} /> : <span className="wbp-tile wbp-tile-empty" />}
                 <span className="wbp-trunc">{g.label}</span>
                 {g.shells.length ? (
                   <button
@@ -559,9 +560,9 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
           {...longPress(spaceMenu)}
         >
           {scope === "all" ? (
-            <Mosaic spaces={layout.spaces} />
+            <Mosaic spaces={layout.spaces} size={18} />
           ) : space ? (
-            <SpaceTile space={space} label={label(space)} />
+            <SpaceTile space={space} label={label(space)} size={18} />
           ) : (
             <span className="wbp-tile wbp-tile-empty" />
           )}
