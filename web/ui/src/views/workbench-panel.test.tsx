@@ -182,6 +182,14 @@ describe("WorkbenchPanel", () => {
     expect(ids.indexOf("c1")).toBeLessThan(ids.indexOf("c3"));
   });
 
+  it("puts a blue dot on a finished session's logo until it is opened", () => {
+    const withDone = { ...sessions, x1: { ...sessions.x1!, done: true } };
+    const lay = { ...layout, activeSpace: "sp_api" } as WbLayout;
+    render(<WorkbenchPanel {...props({ layout: lay, sessions: withDone })} />);
+    expect(rowIn(document.body, "x1")!.querySelector(".wbp-done-dot")).toBeTruthy();
+    expect(rowIn(document.body, "s2")!.querySelector(".wbp-done-dot")).toBeNull();
+  });
+
   it("marks the focused pane's row", () => {
     render(<WorkbenchPanel {...props({ focusSession: "s1" })} />);
     const row = rowIn(section("Done · idle"), "s1")!;

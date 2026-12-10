@@ -905,3 +905,22 @@
   flex: 1;
   min-width: 0;
 }
+
+/* The row's logo carries a blue dot while its agent's finished work is
+   unseen (owner, 2026-12-10). */
+.wbp-ptile-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.wbp-done-dot {
+  position: absolute;
+  top: -3px;
+  right: 1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 0 0 2px var(--surface);
+}

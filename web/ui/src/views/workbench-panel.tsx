@@ -278,7 +278,11 @@ function SessionRow({
       onClick={onOpen}
       title={[name, state, session.work_dir || session.cwd || session.dir || ""].filter(Boolean).join(" · ")}
     >
-      <ProgramTile session={session} size="tab" className="wbp-ptile" />
+      <span className="wbp-ptile-wrap">
+        <ProgramTile session={session} size="tab" className="wbp-ptile" />
+        {/* Finished while nobody looked: a blue dot until its pane is opened. */}
+        {status === "done" ? <i className="wbp-done-dot" aria-label="Done, not opened yet" /> : null}
+      </span>
       <span className="wbp-trunc wbp-row-name">{name}</span>
       {tag ? (
         <span className="wbp-tag is-end">
