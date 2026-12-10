@@ -170,6 +170,30 @@ function readNarrow(): boolean {
   );
 }
 
+/* Whether the window is at the phone drawer width. */
+export function useNarrow(): boolean {
+  return useSyncExternalStore(subscribeNarrow, readNarrow, () => false);
+}
+
+/* Workbench UX r2: the Workbench folds the sidebar to the icon rail while it
+   is open (desktop widths only), without touching the saved preference.
+   override is the Workbench-only toggle (null: not toggled there yet). */
+export function autoRail(view: string, narrow: boolean): boolean {
+  return view === "workbench" && !narrow;
+}
+
+export function effectiveCollapsed(
+  saved: boolean,
+  view: string,
+  narrow: boolean,
+  override: boolean | null
+): boolean {
+  if (!autoRail(view, narrow)) {
+    return saved;
+  }
+  return override ?? true;
+}
+
 /* Spec 46 REQ-DKN-071: the number of pending review items, shown on the
    Knowledge item. It loads once, refreshes after a review decision and when
    the window regains focus, and stays 0 when the knowledge service is off or
@@ -614,7 +638,7 @@ export function Sidebar({
   daemon,
 }: SidebarProps) {
   const daemonTip = daemon.title + " · " + daemon.meta;
-  const narrow = useSyncExternalStore(subscribeNarrow, readNarrow, () => false);
+  const narrow = useNarrow();
   /* The icon-only rail; the mobile drawer keeps the full tree. */
   const rail = collapsed && !narrow;
   const reviewPending = useReviewPending();

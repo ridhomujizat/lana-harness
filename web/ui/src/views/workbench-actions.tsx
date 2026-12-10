@@ -65,6 +65,9 @@ export function ActionMenu({
   onRename,
   onCloseTarget,
   extra,
+  header,
+  items,
+  closeLabel,
 }: {
   target: MenuTarget;
   onClose: () => void;
@@ -72,13 +75,20 @@ export function ActionMenu({
   onCloseTarget: () => void;
   /* Items above Rename, such as the phone's text size (spec 66). */
   extra?: ReactNode;
+  /* Desktop space menu: which space it is, its own actions, and what Close
+     takes with it (Workbench UX r2). */
+  header?: ReactNode;
+  items?: ReactNode;
+  closeLabel?: string;
 }) {
   /* The menu anchors to the element that opened it. */
   const anchorRef = useMemo(() => ({ current: target.anchor as HTMLElement | null }), [target.anchor]);
   const what = target.kind === "space" ? "space" : "tab";
   return (
-    <Menu anchorRef={anchorRef} open onClose={onClose} className="wb-menu">
+    <Menu anchorRef={anchorRef} open onClose={onClose} className={"wb-menu" + (header ? " wb-menu-space" : "")} width={header ? 248 : undefined}>
+      {header}
       {extra}
+      {items}
       <MenuItem
         icon="pencil"
         onClick={() => {
@@ -97,7 +107,7 @@ export function ActionMenu({
           onCloseTarget();
         }}
       >
-        Close {what}
+        {closeLabel ?? "Close " + what}
       </MenuItem>
     </Menu>
   );

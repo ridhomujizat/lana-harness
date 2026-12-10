@@ -42,10 +42,11 @@ import {
   selectTab,
   sessionTitle,
   programName,
-  setGrouping,
   spaceSessions,
   renameTab,
   renameSpace,
+  setSpaceColor,
+  SPACE_COLORS,
   folderName,
   spaceCwd,
   spaceLabel,
@@ -75,10 +76,17 @@ import { prune as pruneTermCache } from "./workbench-term-cache";
 import { WbGitContext, useWbGit, useWorkbenchGit } from "./workbench-git-state";
 import { emitGitRootEvent } from "../api/workbench-git";
 import { baseName, isUnder, repoDisplay } from "./workbench-git-model";
-import { ProgramTile, TabTiles } from "./workbench-tile";
-import { AccountsPanel, AccountsPopover, AgentHookNotice, createAccountSession, type AccountActions } from "./workbench-accounts";
+import { ProgramTile, TabTiles, programKey } from "./workbench-tile";
+import { AccountsPanel, AccountsPopover, AgentHookNotice, accountLine, agyLine, createAccountSession, type AccountActions } from "./workbench-accounts";
+import { WorkbenchPanel, useLiveDialog } from "./workbench-panel";
+import type { GitTab } from "./workbench-git-panel";
+import { chatKeys } from "../api/workbench-chat";
+import { pickKeys } from "./workbench-chat-cards";
+import { NewTerminalLauncher, type LaunchRequest, type LauncherFolder } from "./workbench-launcher";
+import { getAntigravity, getClaudeAgent, type AntigravityAccount, type ClaudeAccount } from "../api/router";
 import { useWorkbenchRestart } from "./workbench-core";
 import { chime, setSoundEnabled, soundEnabled, unlockAudio } from "./workbench-sound";
+import { ManageSpacesDialog } from "./workbench-spaces";
 import { ActionMenu, CloseSpaceDialog, RenameDialog, longPress, type DialogState, type MenuTarget } from "./workbench-actions";
 import { Menu, MenuItem, MenuSeparator } from "../ui/gr8r";
 import { LAYOUT_MOTION_MS, holdLayout, reducedMotion, withViewTransition } from "../app/layout-motion";
@@ -163,40 +171,6 @@ function reportedTip(s: WorkbenchSession | undefined): string {
   return "Reported by " + (s?.agent || "the agent") + time;
 }
 
-/* Spec 66 REQ-WG-074: a space whose sessions use several worktrees shows
-   their colours and "N worktrees · M terminals"; otherwise its tab count. */
-function SpaceText({ space, sessions, label }: { space: WbSpace; sessions: Sessions; label: string }) {
-  const git = useWbGit();
-  const ids = space.tabs.flatMap(tabSessions);
-  const trees = new Map<string, string>();
-  for (const id of ids) {
-    const info = git?.gitOf(id);
-    if (info) trees.set(info.worktree, info.color);
-  }
-  void sessions;
-  const tabs = space.tabs.length ? space.tabs.length + (space.tabs.length === 1 ? " tab" : " tabs") : "";
-  /* One line, like every space row: the worktree colours sit before the
-     tab count; the full count is in the tooltip. */
-  return (
-    <>
-      <span className="wb-space-name">{label}</span>
-      <span
-        className={"wb-space-meta" + (trees.size > 1 ? " wbg-space-meta" : "")}
-        title={trees.size > 1 ? trees.size + " worktrees · " + ids.length + " terminals" : undefined}
-      >
-        {trees.size > 1 ? (
-          <span className="wbg-dots">
-            {Array.from(trees.values()).map((c, i) => (
-              <i key={i} className="wbg-wt-dot" style={{ background: c }} />
-            ))}
-          </span>
-        ) : null}
-        {tabs}
-      </span>
-    </>
-  );
-}
-
 /* Spec 66 REQ-WG-073: hovering a tab whose panes use more than one worktree
    shows which pane works where. Fixed, so the tab strip does not clip it. */
 function TabWorktreeCard({ tabId, rect, tab, sessions }: { tabId: string; rect: DOMRect; tab: WbTab | undefined; sessions: Sessions }) {
@@ -254,229 +228,33 @@ function tabStatus(tab: WbTab, sessions: Sessions): Status {
   return STATUS_ORDER.find((s) => statuses.includes(s)) || "idle";
 }
 
+/* The folder a session works in: the worktree its agent reported, else its
+   live cwd, else the folder it started in. */
+function sessionDirOf(s: WorkbenchSession | undefined): string {
+  return s?.work_dir || s?.cwd || s?.dir || "";
+}
+
+/* Workbench UX r2: a tab without a custom title reads "<program> · <folder>"
+   for its focused pane ("claude · usage-proxy", "zsh · ui"); the task title
+   moves to the tooltip (tabTip). */
 function tabLabel(tab: WbTab, sessions: Sessions): string {
   if (tab.title) return tab.title;
   const focus = tab.focus || tabSessions(tab)[0];
-  return sessionTitle(focus ? sessions[focus] : undefined);
+  const s = focus ? sessions[focus] : undefined;
+  if (!s) return "Terminal";
+  const program = programKey(s) || programName(s);
+  const dir = sessionDirOf(s);
+  return dir ? program + " · " + folderName(dir) : program;
 }
 
-/* ------------------------------------------------------------------ */
-/* Panel: Spaces + Agents (herdr layout)                               */
-/* ------------------------------------------------------------------ */
-
-interface PanelProps {
-  layout: WbLayout;
-  sessions: Sessions;
-  onSelectSpace: (id: string) => void;
-  onNewSpace: () => void;
-  onMenu: (target: MenuTarget) => void;
-  onRenameSpace: (spaceId: string) => void;
-  soundOn: boolean;
-  onToggleSound: () => void;
-  onOpenSession: (id: string) => void;
-  onGrouping: (grouping: "space" | "status") => void;
-  orphans: WorkbenchSession[];
-  onAdoptOrphans: () => void;
-  focusSession?: string;
-  /* Desktop only: hides the panel (the phone shows it as a page). */
-  onCollapse?: () => void;
-  width?: number;
-  /* The panel is sliding open ("in") or closed ("out"). */
-  motion?: "in" | "out" | null;
-  onResizeStart?: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  onResizeReset?: () => void;
-}
-
-function Panel(props: PanelProps) {
-  const { layout, sessions, focusSession } = props;
-  const grouping = layout.grouping || "space";
-  const space = pickSpace(layout);
-
-  /* Newest first: the last output, else the creation time. */
-  const agents = Object.values(sessions)
-    .filter(isAgent)
-    .sort((a, b) => agentTime(b) - agentTime(a));
-  const spaceOf = (id: string) => locate(layout, id)?.space;
-
-  const row = (s: WorkbenchSession, showSpace: boolean) => {
-    const owner = s.labels?.["lana.agent"];
-    const sp = spaceOf(s.id);
-    return (
-      <button
-        key={s.id}
-        type="button"
-        className={"wb-agent" + (s.id === focusSession ? " is-active" : "")}
-        onClick={() => props.onOpenSession(s.id)}
-      >
-        <ProgramTile session={s} size="pane" />
-        <span className="wb-agent-label">
-          {showSpace ? <b>{sp ? spaceLabel(sp, sessions) : "unplaced"}</b> : null}
-          <span className={showSpace ? "wb-agent-title muted" : "wb-agent-title"}>
-            {showSpace ? " · " : ""}
-            {sessionTitle(s)}
-          </span>
-        </span>
-        {owner ? (
-          <span className="wb-lana-av" style={{ background: hashColor(owner) }} title={"Lana agent " + owner}>
-            {owner[0]?.toUpperCase()}
-          </span>
-        ) : null}
-        <span className="wb-age">{age(s.last_output || s.created)}</span>
-        <StatusDot status={statusOf(s)} />
-      </button>
-    );
-  };
-
-  let groups: ReactNode[] = [];
-  if (grouping === "space") {
-    const placed = new Set<string>();
-    groups = layout.spaces.map((sp) => {
-      const ids = sp.tabs.flatMap(tabSessions);
-      const items = agents.filter((a) => ids.includes(a.id));
-      items.forEach((a) => placed.add(a.id));
-      if (!items.length) return null;
-      return (
-        <div key={sp.id} className="wb-group">
-          <div className="wb-group-head">{spaceLabel(sp, sessions)}</div>
-          {items.map((a) => row(a, false))}
-        </div>
-      );
-    });
-    const rest = agents.filter((a) => !placed.has(a.id));
-    if (rest.length) {
-      groups.push(
-        <div key="_unplaced" className="wb-group">
-          <div className="wb-group-head">unplaced</div>
-          {rest.map((a) => row(a, false))}
-        </div>
-      );
-    }
-  } else {
-    groups = STATUS_ORDER.map((status) => {
-      const items = agents.filter((a) => statusOf(a) === status);
-      if (!items.length) return null;
-      return (
-        <div key={status} className="wb-group">
-          <div className="wb-group-head">
-            {STATUS_LABEL[status]} <span className="wb-count">{items.length}</span>
-          </div>
-          {items.map((a) => row(a, true))}
-        </div>
-      );
-    });
-  }
-
-  return (
-    <aside
-      className={"wb-panel" + (props.motion === "in" ? " is-entering" : props.motion === "out" ? " is-leaving" : "")}
-      aria-label="Workbench"
-      style={
-        props.width
-          ? ({ width: props.width, flexBasis: props.width, "--wb-panel-w": props.width + "px" } as CSSProperties)
-          : undefined
-      }
-    >
-      <section className="wb-spaces">
-        <div className="wb-sec-head">
-          <span>Spaces</span>
-          <span className="wb-sec-tools">
-            <button type="button" className="wb-icon-btn" aria-label="New space" data-tip="New space" onClick={props.onNewSpace}>
-              <Ic name="plus" size={16} />
-            </button>
-            {props.onCollapse ? (
-              <button type="button" className="wb-icon-btn" aria-label="Hide panel" data-tip="Hide panel" onClick={props.onCollapse}>
-                <Ic name="panel-left" size={16} />
-              </button>
-            ) : null}
-          </span>
-        </div>
-        {layout.spaces.map((sp) => (
-          <div
-            key={sp.id}
-            className={"wb-space" + (space?.id === sp.id ? " is-active" : "")}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              props.onMenu({ kind: "space", spaceId: sp.id, anchor: e.currentTarget });
-            }}
-            {...longPress((el) => props.onMenu({ kind: "space", spaceId: sp.id, anchor: el }))}
-          >
-            <button
-              type="button"
-              className="wb-space-btn"
-              onClick={() => props.onSelectSpace(sp.id)}
-              onDoubleClick={() => props.onRenameSpace(sp.id)}
-              title={spaceCwd(sp, sessions) || undefined}
-            >
-              <SpaceTile space={sp} label={spaceLabel(sp, sessions)} />
-              <SpaceText space={sp} sessions={sessions} label={spaceLabel(sp, sessions)} />
-            </button>
-            <button
-              type="button"
-              className="wb-icon-btn wb-space-more"
-              aria-label={"Space actions: " + spaceLabel(sp, sessions)}
-              onClick={(e) => props.onMenu({ kind: "space", spaceId: sp.id, anchor: e.currentTarget })}
-            >
-              <Ic name="ellipsis" size={15} />
-            </button>
-          </div>
-        ))}
-        {props.orphans.length ? (
-          <button type="button" className="wb-orphans" onClick={props.onAdoptOrphans}>
-            {props.orphans.length} unplaced {props.orphans.length === 1 ? "terminal" : "terminals"} · open here
-          </button>
-        ) : null}
-      </section>
-      <section className="wb-agents">
-        <div className="wb-sec-head">
-          <span>Agents</span>
-          <button
-            type="button"
-            className={"wb-icon-btn wb-sound" + (props.soundOn ? " is-on" : "")}
-            aria-pressed={props.soundOn}
-            aria-label={props.soundOn ? "Sound on when an agent finishes" : "Sound off"}
-            data-tip={props.soundOn ? "Sound on" : "Sound off"}
-            onClick={props.onToggleSound}
-          >
-            <Ic name={props.soundOn ? "bell-ring" : "bell-off"} size={15} />
-          </button>
-          <span className="wb-toggle" role="group" aria-label="Group agents">
-            <button
-              type="button"
-              className={grouping === "space" ? "is-on" : ""}
-              aria-pressed={grouping === "space"}
-              aria-label="Group by space"
-              data-tip="Group by space"
-              onClick={() => props.onGrouping("space")}
-            >
-              <Ic name="layers" size={15} />
-            </button>
-            <button
-              type="button"
-              className={grouping === "status" ? "is-on" : ""}
-              aria-pressed={grouping === "status"}
-              aria-label="Group by status"
-              data-tip="Group by status"
-              onClick={() => props.onGrouping("status")}
-            >
-              <Ic name="clock" size={15} />
-            </button>
-          </span>
-        </div>
-        {agents.length ? groups : <p className="wb-empty-note">Claude Code, Codex and Lana runs show up here.</p>}
-      </section>
-      {props.onResizeStart ? (
-        <div
-          className="wb-resizer"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize panel"
-          title="Drag to resize · double-click to reset"
-          onPointerDown={props.onResizeStart}
-          onDoubleClick={props.onResizeReset}
-        />
-      ) : null}
-    </aside>
-  );
+function tabTip(tab: WbTab, sessions: Sessions): string {
+  const focus = tab.focus || tabSessions(tab)[0];
+  const s = focus ? sessions[focus] : undefined;
+  const task = sessionTitle(s);
+  const dir = sessionDirOf(s);
+  const lines = [tab.title && tab.title !== task ? tab.title + " · " + task : task];
+  if (dir) lines.push(dir.replace(/^\/Users\/[^/]+/, "~"));
+  return lines.join("\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -496,6 +274,30 @@ interface PaneActions {
   onResize: (path: number[], sizes: number[] | undefined) => void;
   /* REQ-WG-078: a pane dragged by its header icon onto another pane. */
   onMove: (source: string, target: string, side: PaneDropSide) => void;
+  /* Workbench UX r2: the account a claude or agy pane runs on (null for
+     other programs), and the Accounts popup opened from that chip. */
+  accountOf: (session: WorkbenchSession | undefined) => PaneAccount | null;
+  onAccounts: (id: string, anchor: HTMLElement) => void;
+  /* When the pane started working, if this page saw it start. */
+  workingSince: (id: string) => number | undefined;
+}
+
+/* The account chip of a pane: the account's short name ("Account" when it
+   cannot be known) and a longer tooltip. */
+interface PaneAccount {
+  name: string;
+  tip: string;
+}
+
+/* One state pill: "Working · 4m", "Needs you", "Done", "Idle", "Exited 1". */
+function paneStateText(status: Status, session: WorkbenchSession | undefined, since: number | undefined): string {
+  if (status === "blocked") return "Needs you";
+  if (status === "exited") return "Exited" + (session?.exit_code ? " " + session.exit_code : "");
+  if (status === "working") {
+    const took = since ? age(new Date(since).toISOString()) : "";
+    return took ? "Working · " + took : "Working";
+  }
+  return STATUS_LABEL[status];
 }
 
 /* Spec 66 REQ-WG-078: drag a pane by its header icon onto another pane of the
@@ -663,6 +465,8 @@ function PaneView({
   const root = git?.rootOf(id);
   const rootChanged = root ? git?.rootChanged(root.path) : undefined;
   const shared = git?.shared.get(id);
+  const dir = sessionDirOf(session);
+  const account = actions.accountOf(session);
   return (
     <div
       className={"wb-pane" + (focused ? " is-focused" : "") + (closing ? " is-closing" : "") + (entering ? " is-entering" : "")}
@@ -684,9 +488,12 @@ function PaneView({
             </span>
           </span>
         ) : (
-          <ProgramTile session={session} size="pane" />
+          <ProgramTile session={session} size="pane" title={programName(session)} />
         )}
-        <span className="wb-pane-title">{programName(session)}</span>
+        {/* Workbench UX r2: the folder name, the full path in its tooltip. */}
+        <span className="wb-pane-title" title={(dir ? dir + "\n" : "") + programName(session)}>
+          {dir ? folderName(dir) : programName(session)}
+        </span>
         {info ? (
           <span
             className={"wbg-pane-chip" + (shared?.length ? " is-shared" : "") + (session?.work_dir ? " is-reported" : "")}
@@ -728,15 +535,12 @@ function PaneView({
             <span>shared with {git.describe(shared[0] ?? "")}</span>
           </button>
         ) : null}
-        {session?.cwd || session?.dir ? (
-          <span className="wb-pane-dir">{(session.cwd || session.dir).replace(/^\/Users\/[^/]+/, "~")}</span>
-        ) : null}
-        <LanaChip session={session} />
-        <RestoredChip session={session} />
         <span className={"wb-pane-state wb-pane-state-" + status}>
           <StatusDot status={status} />
-          {status === "exited" ? "exited " + (session?.exit_code ?? 0) : status === "blocked" ? "needs you" : status}
+          {paneStateText(status, session, actions.workingSince(id))}
         </span>
+        <LanaChip session={session} />
+        <RestoredChip session={session} />
         {cycle ? (
           <span className="wbg-cycle" onMouseDown={(e) => e.stopPropagation()}>
             <button type="button" aria-label="Previous pane" data-tip="Previous pane" onClick={() => cycle.go(-1)}>
@@ -749,6 +553,21 @@ function PaneView({
               <Ic name="chevron-right" size={14} />
             </button>
           </span>
+        ) : null}
+        <span className="wb-pane-head-gap" />
+        {account ? (
+          <button
+            type="button"
+            className="wb-pane-account"
+            title={account.tip}
+            aria-label={"Account: " + account.name}
+            aria-haspopup="dialog"
+            onClick={(e) => actions.onAccounts(id, e.currentTarget)}
+          >
+            <Ic name="users" size={13} />
+            <span className="wb-pane-account-name">{account.name}</span>
+            <Ic name="chevron-down" size={12} />
+          </button>
         ) : null}
         <span className="wb-pane-tools">
           {/* Terminal ⇄ Chat (spec 71) leads the pane tools, set off from
@@ -1009,16 +828,21 @@ interface PhoneProps {
   view: "home" | "space";
   setView: (v: "home" | "space") => void;
   onNewTerminal: () => void;
-  onNewSpace: () => void;
   onSelectTab: (spaceId: string, tabId: string) => void;
   onFocus: (spaceId: string, tabId: string, id: string) => void;
   onRestart: (id: string) => void;
   onClose: (id: string) => void;
   /* Spec 61 REQ-WP-010: a file path was tapped in a terminal. */
   onOpenFile: (id: string, link: string, fallback?: string) => void;
-  /* Spec 66 REQ-WG-090: the Changes button and its count. */
-  onChanges: () => void;
+  /* Workbench UX r2: the bottom tab bar. gitTab is the git sheet's tab while
+     the sheet is open (null when closed); onGitTab opens the sheet on a tab
+     (or closes it when that tab is already shown); onTerminals closes it. */
+  gitTab: GitTab | null;
+  onGitTab: (tab: GitTab) => void;
+  onTerminals: () => void;
   changeCount: number;
+  /* When the shown pane started working, for its state pill. */
+  workingSince: (id: string) => number | undefined;
 }
 
 const PHONE_FONT_KEY = "lana.workbench.phoneFont";
@@ -1058,24 +882,19 @@ function usePhoneFont(): number {
   return useSyncExternalStore(subscribePhoneFont, readPhoneFont, () => PHONE_FONT);
 }
 
-/* REQ-WG-090: the Text size stepper and Files, at the top of the phone's
-   space menu. */
+/* REQ-WG-090: the view switch, New terminal, Accounts and the Text size
+   stepper, at the top of the phone's space menu. Files and Changes live in
+   the bottom tab bar since Workbench UX r2. */
 function PhoneMenuExtra({
-  onFiles,
   onDone,
   paneId,
   agent,
-  onChanges,
-  changeCount,
   onNewTerminal,
   onAccounts,
 }: {
-  onFiles: () => void;
   onDone: () => void;
   paneId?: string;
   agent?: string;
-  onChanges: () => void;
-  changeCount: number;
   onNewTerminal: () => void;
   onAccounts?: () => void;
 }) {
@@ -1102,8 +921,6 @@ function PhoneMenuExtra({
       {paneId && support === "yes"
         ? item(view === "chat" ? "square-terminal" : "message-square", view === "chat" ? "Show the terminal" : "Show as chat", () => setPaneView(paneId, view === "chat" ? "terminal" : "chat"))
         : null}
-      {item("files", "Files", onFiles)}
-      {item("git-compare", "Changes", onChanges, changeCount ? <span className="wbg-badge">{changeCount}</span> : null)}
       {item("plus", "New terminal", onNewTerminal)}
       {onAccounts ? item("users", "Accounts", onAccounts) : null}
       <div className="msep" role="separator" />
@@ -1147,8 +964,110 @@ function useVisualViewport(): { top: number; height: number; keyboard: boolean }
   return state;
 }
 
+/* Workbench UX r2: the phone's bottom tab bar. Terminals is the Workbench
+   itself (the home list or a pane); the other three open the git sheet on
+   that tab. */
+type PhoneBarTab = "terminals" | GitTab;
+
+const PHONE_BAR: { id: PhoneBarTab; icon: string; label: string }[] = [
+  { id: "terminals", icon: "square-terminal", label: "Terminals" },
+  { id: "changes", icon: "git-compare", label: "Changes" },
+  { id: "files", icon: "files", label: "Files" },
+  { id: "worktrees", icon: "folder-git-2", label: "Worktrees" },
+];
+
+function PhoneTabBar({ active, changeCount, onSelect }: { active: PhoneBarTab; changeCount: number; onSelect: (tab: PhoneBarTab) => void }) {
+  return (
+    <nav className={"wb-tabbar" + (active !== "terminals" ? " is-sheet" : "")} aria-label="Workbench sections">
+      {PHONE_BAR.map((it) => {
+        const on = it.id === active;
+        const badge = it.id === "changes" && changeCount > 0 ? (changeCount > 99 ? "99+" : String(changeCount)) : "";
+        return (
+          <button
+            key={it.id}
+            type="button"
+            className={"wb-tabbar-btn" + (on ? " is-on" : "")}
+            aria-current={on ? "page" : undefined}
+            aria-label={badge ? it.label + ", " + badge + " changed" : it.label}
+            onClick={() => onSelect(it.id)}
+          >
+            <span className="wb-tabbar-ic">
+              <Ic name={it.icon} size={20} />
+              {badge ? <span className="wb-tabbar-badge">{badge}</span> : null}
+            </span>
+            <span className="wb-tabbar-label">{it.label}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+/* Workbench UX r2: a blocked claude or agy pane's question, docked above the
+   key bar, every option a full-width button. A multi-select dialog or one
+   with question tabs is answered in the terminal (or the chat). */
+function PhoneAnswerCard({ id, session, onOpenChat }: { id: string; session: WorkbenchSession; onOpenChat?: () => void }) {
+  const access = usePaneAccess();
+  const readOnly = access.mode !== "control";
+  const dialog = useLiveDialog(session);
+  const [sending, setSending] = useState(false);
+  if (!dialog) return null;
+  const question = dialog.title || dialog.lines.find((l) => l.trim()) || "Waiting for you";
+  const simple = !dialog.multi && !dialog.tabs?.length && dialog.options.length > 0;
+  const pick = (index: number) => {
+    if (readOnly || sending) return;
+    setSending(true);
+    chatKeys(id, pickKeys(dialog, index))
+      .catch(() => {
+        /* The card stays; the terminal shows what happened. */
+      })
+      .finally(() => setSending(false));
+  };
+  return (
+    <section className="wb-answer" role="group" aria-label={"Answer: " + question}>
+      <div className="wb-answer-head">
+        <Ic name="shield-check" size={16} className="wb-answer-ic" />
+        <p className="wb-answer-q" title={question}>
+          {question}
+        </p>
+      </div>
+      {simple ? (
+        <>
+          <div className="wb-answer-opts">
+            {dialog.options.map((o, i) => (
+              <button
+                key={o.key + ":" + i}
+                type="button"
+                className={"wb-answer-opt" + (i === 0 ? " is-primary" : "")}
+                disabled={readOnly || sending}
+                onClick={() => pick(i)}
+              >
+                <span className="wb-answer-n" aria-hidden="true">
+                  {i + 1}
+                </span>
+                <span className="wb-answer-label">{o.label}</span>
+              </button>
+            ))}
+          </div>
+          {readOnly ? <p className="wb-answer-hint">Take over to answer</p> : null}
+        </>
+      ) : (
+        <div className="wb-answer-alt">
+          <span>Answer in the terminal</span>
+          {onOpenChat ? (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenChat}>
+              Open chat
+            </button>
+          ) : null}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function PhoneWorkbench(props: PhoneProps) {
   const access = usePaneAccess();
+  const git = useWbGit();
   const { layout, sessions, view } = props;
   const space = pickSpace(layout);
   const tab = pickTab(space);
@@ -1177,20 +1096,34 @@ function PhoneWorkbench(props: PhoneProps) {
       : null;
   }, [ctrl]);
 
+  /* Workbench UX r2: the bottom tab bar, hidden while the on-screen
+     keyboard is up (the key bar rides on the keyboard then). */
+  const barTab: PhoneBarTab = props.gitTab ?? "terminals";
+  const selectBar = (t: PhoneBarTab) => {
+    if (t !== "terminals") props.onGitTab(t);
+    else if (props.gitTab) props.onTerminals();
+    /* Terminals again on a pane goes back to the list, like a phone tab bar. */
+    else if (view === "space") props.setView("home");
+  };
+  const bar = viewport?.keyboard ? null : <PhoneTabBar active={barTab} changeCount={props.changeCount} onSelect={selectBar} />;
+
   if (view === "home" || !space) {
     return (
-      <main id="main" className="wb-page wb-phone">
-        <header className="wb-phone-head">
-          <button type="button" className="wb-back" aria-label="Open navigation" onClick={openNav}>
-            <Ic name="menu" size={20} />
-          </button>
-          <h1>Workbench</h1>
-          <button type="button" className="wb-icon-btn wb-icon-btn-lg" aria-label="New space" onClick={props.onNewSpace}>
-            <Ic name="plus" size={18} />
-          </button>
-        </header>
-        <div className="wb-phone-panel">{props.panel}</div>
-      </main>
+      <>
+        <main id="main" className={"wb-page wb-phone" + (bar ? " has-tabbar" : "")}>
+          <header className="wb-phone-head">
+            <button type="button" className="wb-back" aria-label="Open navigation" onClick={openNav}>
+              <Ic name="menu" size={20} />
+            </button>
+            <h1>Workbench</h1>
+            <button type="button" className="wb-icon-btn wb-icon-btn-lg" aria-label="New terminal" aria-haspopup="dialog" onClick={props.onNewTerminal}>
+              <Ic name="plus" size={18} />
+            </button>
+          </header>
+          <div className="wb-phone-panel">{props.panel}</div>
+        </main>
+        {bar}
+      </>
     );
   }
 
@@ -1231,21 +1164,45 @@ function PhoneWorkbench(props: PhoneProps) {
     ? { position: "fixed" as const, top: viewport.top, left: 0, right: 0, height: viewport.height, zIndex: 40 }
     : undefined;
 
+  /* Workbench UX r2: the header names the shown pane like a desktop tab
+     ("claude · usage-proxy"), with its branch and one state pill. */
+  const info = current ? git?.gitOf(current) : undefined;
+  const title = tab ? tabLabel(tab, sessions) : spaceLabel(space, sessions);
+  const answerable = !!session && !!current && status === "blocked" && phoneView !== "chat";
+
   return (
-    <main id="main" className="wb-page wb-phone wb-phone-space" style={pinned}>
+    <>
+    <main id="main" className={"wb-page wb-phone wb-phone-space" + (bar ? " has-tabbar" : "")} style={pinned}>
       <header className="wb-phone-top">
         <button type="button" className="wb-back" aria-label="Back" onClick={() => props.setView("home")}>
           <Ic name="chevron-left" size={22} />
         </button>
         <SpaceTile space={space} label={spaceLabel(space, sessions)} size={26} />
-        <div className="wb-phone-title">
-          <b>{spaceLabel(space, sessions)}</b>
-          <span>
-            <StatusDot status={counts.blocked ? "blocked" : counts.working ? "working" : "idle"} /> {summary}
+        <div className="wb-phone-title" title={spaceLabel(space, sessions) + " · " + summary}>
+          <b>{title}</b>
+          <span className="wb-phone-sub">
+            {info ? (
+              <span className="wb-phone-branch" title={info.branch + " · " + info.worktree}>
+                <Ic name="git-branch" size={11} />
+                <span className="wb-phone-sub-text">{info.short}</span>
+              </span>
+            ) : (
+              <span className="wb-phone-sub-text">{spaceLabel(space, sessions)}</span>
+            )}
+            {session && current ? (
+              <span className={"wb-pane-state wb-phone-state wb-pane-state-" + status}>
+                <StatusDot status={status} />
+                {paneStateText(status, session, props.workingSince(current))}
+              </span>
+            ) : null}
           </span>
         </div>
-        {/* Owner, 2026-11-23: a clean title; every action lives in the
-            menu (view, Files and changes, new tab, accounts, space). */}
+        {/* Owner, 2026-11-23: a clean title. "+" opens the New terminal
+            launcher; the menu holds the view, new tab, accounts and the
+            space (Files and Changes are in the tab bar). */}
+        <button type="button" className="wb-icon-btn wb-icon-btn-lg" aria-label="New terminal" aria-haspopup="dialog" onClick={props.onNewTerminal}>
+          <Ic name="plus" size={18} />
+        </button>
         <button
           type="button"
           className="wb-icon-btn wb-icon-btn-lg"
@@ -1253,7 +1210,6 @@ function PhoneWorkbench(props: PhoneProps) {
           onClick={(e) => props.onMenu({ kind: "space", spaceId: space.id, anchor: e.currentTarget })}
         >
           <Ic name="ellipsis" size={18} />
-          {props.changeCount ? <span className="wb-phone-menu-dot" aria-hidden="true" /> : null}
         </button>
       </header>
       <div className="wb-strip">
@@ -1349,6 +1305,14 @@ function PhoneWorkbench(props: PhoneProps) {
             />
             </div>
           </div>
+          {answerable && session && current ? (
+            <PhoneAnswerCard
+              key={current}
+              id={current}
+              session={session}
+              onOpenChat={chatSupport(session.agent) === "yes" ? () => setPaneView(current, "chat") : undefined}
+            />
+          ) : null}
           {phoneView === "chat" && status !== "exited" ? null : status === "exited" ? (
             <div className="wb-phone-bar">
               <div>
@@ -1476,6 +1440,8 @@ function PhoneWorkbench(props: PhoneProps) {
         </div>
       ) : null}
     </main>
+    {bar}
+    </>
   );
 }
 
@@ -1588,6 +1554,108 @@ function paneRects(): { id: string; left: number; top: number; right: number; bo
   });
 }
 
+/* Workbench UX r2: unplaced sessions are adopted into the active space once
+   they stayed unplaced this long (see the rule in WorkbenchPage); the toast
+   that says so stays this long. Undone ids are kept for this browser
+   session. */
+const ADOPT_SETTLE_MS = 2500;
+const ADOPT_TOAST_MS = 10000;
+const UNDONE_KEY = "lana.workbench.adoptUndone";
+
+function readUndone(): Set<string> {
+  try {
+    const raw = JSON.parse(window.sessionStorage.getItem(UNDONE_KEY) || "[]");
+    return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveUndone(ids: string[]): void {
+  try {
+    const all = readUndone();
+    for (const id of ids) all.add(id);
+    window.sessionStorage.setItem(UNDONE_KEY, JSON.stringify([...all]));
+  } catch {
+    /* Storage is optional. */
+  }
+}
+
+/* Workbench UX r2: the Router's Claude Code and Antigravity accounts, for
+   the pane header's account chip and the launcher's account launches. Read
+   once a claude or agy pane is on screen, again when a pane runs under a
+   folder no account matches, and on demand (`reload`). A failed read leaves
+   that provider empty: the chip then says "Account". */
+interface RouterAccounts {
+  claude: ClaudeAccount[];
+  agy: AntigravityAccount[];
+  agyBinary: string;
+}
+
+const NO_ACCOUNTS: RouterAccounts = { claude: [], agy: [], agyBinary: "" };
+
+function useRouterAccounts(enabled: boolean, wantKey: string): { accounts: RouterAccounts | null; reload: () => Promise<RouterAccounts> } {
+  const [accounts, setAccounts] = useState<RouterAccounts | null>(null);
+  const reload = useCallback(async () => {
+    const [claude, agy] = await Promise.all([getClaudeAgent().catch(() => null), getAntigravity().catch(() => null)]);
+    const next: RouterAccounts = {
+      claude: claude?.accounts ?? [],
+      agy: agy?.accounts ?? [],
+      agyBinary: agy?.binary ?? "",
+    };
+    setAccounts(next);
+    return next;
+  }, []);
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!enabled || asked.current === wantKey) return;
+    asked.current = wantKey;
+    void reload();
+  }, [enabled, wantKey, reload]);
+  return { accounts, reload };
+}
+
+/* Finds a launcher account by its Router name, else its label or shown name. */
+function findAccount<T extends { name: string; label: string; display_name: string }>(list: T[], key: string): T | undefined {
+  return list.find((a) => a.name === key) ?? list.find((a) => a.label === key || a.display_name === key);
+}
+
+/* The agent whose account a pane runs on: the conversation's agent, else the
+   detected one, else the one resumed into it; undefined for other programs. */
+function accountAgent(s: WorkbenchSession | undefined): "claude" | "agy" | undefined {
+  const agent = s?.conversation_agent || s?.agent || s?.resumed_agent;
+  return agent === "claude" || agent === "agy" ? agent : undefined;
+}
+
+/* The folder a pane's account is known by: only when the core reports a
+   switchable conversation (spec 82/83) is agent_config_dir trusted ("" is
+   the built-in account). */
+function paneAccountDir(s: WorkbenchSession | undefined): string | undefined {
+  return s?.account_switch === "ready" ? s.agent_config_dir || "" : undefined;
+}
+
+function paneAccount(s: WorkbenchSession | undefined, accounts: RouterAccounts | null): PaneAccount | null {
+  const agent = accountAgent(s);
+  if (!agent) return null;
+  const dir = paneAccountDir(s);
+  const fallback: PaneAccount = { name: "Account", tip: "Accounts · switch this pane or open another account" };
+  if (dir === undefined) return fallback;
+  const list: { builtin: boolean; name: string; display_name: string; dir: string }[] =
+    agent === "agy"
+      ? (accounts?.agy ?? []).map((a) => ({ builtin: a.builtin, name: a.name, display_name: a.display_name, dir: a.home }))
+      : (accounts?.claude ?? []).map((a) => ({ builtin: a.builtin, name: a.name, display_name: a.display_name, dir: a.config_dir }));
+  const found = dir === "" ? list.find((a) => a.builtin) : list.find((a) => a.dir === dir);
+  const where = dir ? "\n" + dir.replace(/^\/Users\/[^/]+/, "~") : "";
+  if (found) {
+    const name = found.display_name || found.name;
+    return { name, tip: "Runs on " + name + where + "\nSwitch here or open another account" };
+  }
+  /* Accounts not read yet, or a folder no account owns: a named account's
+     folder is named after it (…/claude-3), the built-in one has none. */
+  if (dir === "") return { name: "Built-in", tip: "Runs on the built-in account\nSwitch here or open another account" };
+  return { name: folderName(dir), tip: "Runs under " + dir.replace(/^\/Users\/[^/]+/, "~") + "\nSwitch here or open another account" };
+}
+
 export function WorkbenchPage() {
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
   /* Spec 57 (REQ-RA-085): a remote browser attaches in view mode until it
@@ -1684,6 +1752,9 @@ export function WorkbenchPage() {
   }, []);
   const [deskFont, setDeskFont] = useState(readDeskFont);
   const chimedAt = useRef<Record<string, number>>({});
+  /* When each session started working, as this page saw it (for the pane's
+     "Working · 4m" pill); absent for one already working at load. */
+  const workingSince = useRef<Map<string, number>>(new Map());
   const [soundOn, setSoundOn] = useState(soundEnabled);
   useEffect(() => {
     /* Browsers allow audio only after a gesture: unlock on the first one. */
@@ -1892,6 +1963,11 @@ export function WorkbenchPage() {
         }
         const before = sessionsRef.current[event.session.id];
         const after = event.session;
+        if (after.state === "working") {
+          if (before && before.state !== "working") workingSince.current.set(after.id, Date.now());
+        } else {
+          workingSince.current.delete(after.id);
+        }
         if (after.state === "working" || after.state === "exited" || after.needs_you) {
           setDoneIds((prev) => dropDone(prev, after.id));
         } else if (before?.state === "working" && after.state === "idle" && isAgent(after) && !inView(layoutRef.current, after.id)) {
@@ -1930,7 +2006,6 @@ export function WorkbenchPage() {
   }, [windowActive, viewFocus]);
 
   const placedIds = useMemo(() => new Set(layout.spaces.flatMap((s) => s.tabs.flatMap(tabSessions))), [layout]);
-  const orphans = useMemo(() => Object.values(sessions).filter((s) => !placedIds.has(s.id)), [sessions, placedIds]);
   /* Spec 55: keep a terminal alive only while its session is in the layout. A
      session that leaves the layout (closed, killed, removed) drops its cached
      terminal; switching tabs or spaces leaves this set unchanged, so those panes
@@ -1954,22 +2029,42 @@ export function WorkbenchPage() {
     return s;
   }, []);
 
-  /* herdr behaviour: a new terminal opens in the folder of the space's
-     active terminal; in an empty space it opens in the home folder. */
-  const newTerminal = useCallback(async () => {
-    const sp = pickSpace(layoutRef.current);
-    if (!sp) return;
-    try {
-      const s = await create(spaceCwd(sp, sessionsRef.current));
-      /* REQ-WP-021: the new terminal takes the focus and the keyboard at once;
-         REQ-WP-023: it fades in. */
-      markEntering(s.id);
-      update((l) => addTab(l, sp.id, s.id));
+  /* A session this page just started goes into the active space: beside the
+     focused pane when `split` is set (as the pane split actions do), else in
+     a new tab. REQ-WP-021: it takes the focus and the keyboard at once;
+     REQ-WP-023: it fades in. */
+  const placeNew = useCallback(
+    (spaceId: string, sessionId: string, split?: "row" | "col", title?: string) => {
+      markEntering(sessionId);
+      update((l) => {
+        const sp = l.spaces.find((x) => x.id === spaceId);
+        const t = pickTab(sp);
+        const ids = t ? tabSessions(t) : [];
+        const focus = t?.focus && ids.includes(t.focus) ? t.focus : ids[0];
+        if (split && t && focus) return splitPane(l, spaceId, t.id, focus, sessionId, split);
+        return addTab(l, spaceId, sessionId, title);
+      });
       setPhoneView("space");
-    } catch (err) {
-      setError(errorMessage(err));
-    }
-  }, [create, update, markEntering]);
+    },
+    [update, markEntering]
+  );
+
+  /* herdr behaviour: a new terminal opens in the folder of the space's
+     active terminal; in an empty space it opens in the home folder. The
+     launcher passes its own folder and, for a split, the direction. */
+  const newTerminal = useCallback(
+    async (opts?: { dir?: string; split?: "row" | "col" }) => {
+      const sp = pickSpace(layoutRef.current);
+      if (!sp) return;
+      try {
+        const s = await create(opts?.dir ?? spaceCwd(sp, sessionsRef.current));
+        placeNew(sp.id, s.id, opts?.split);
+      } catch (err) {
+        setError(errorMessage(err));
+      }
+    },
+    [create, placeNew]
+  );
 
   /* "+" in Spaces: a new space with one terminal in the home folder, named
      after its folder as the terminal moves. */
@@ -2038,9 +2133,23 @@ export function WorkbenchPage() {
   const [tabHover, setTabHover] = useState<{ id: string; rect: DOMRect } | null>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
-  /* REQ-WG-076: the "+" menu. */
-  const plusRef = useRef<HTMLSpanElement | null>(null);
-  const [plusMenu, setPlusMenu] = useState(false);
+  /* Workbench UX r2: "+" and ⌘T open the New terminal launcher (it holds
+     what the old "⌄" menu had); ⇧-click on "+" still opens a shell at once. */
+  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [accountsAnchor, setAccountsAnchor] = useState<HTMLElement | null>(null);
+  /* The pane header's account chip (claude and agy panes). */
+  const accountWant = useMemo(() => {
+    const dirs = new Set<string>();
+    let any = false;
+    for (const s of Object.values(sessions)) {
+      if (!accountAgent(s)) continue;
+      any = true;
+      const dir = paneAccountDir(s);
+      if (dir !== undefined) dirs.add(dir);
+    }
+    return any ? [...dirs].sort().join("\n") : null;
+  }, [sessions]);
+  const { accounts: routerAccounts, reload: reloadAccounts } = useRouterAccounts(accountWant !== null, accountWant ?? "");
   const spaceRef = useRef<HTMLSpanElement | null>(null);
   const [spaceMenu, setSpaceMenu] = useState(false);
 
@@ -2118,11 +2227,18 @@ export function WorkbenchPage() {
       const t = pickTab(sp);
       if (sp && t) withViewTransition(() => flushSync(() => update((l) => movePane(l, sp.id, t.id, source, target, side))));
     },
+    accountOf: (s) => paneAccount(s, routerAccounts),
+    onAccounts: (id, anchor) => {
+      /* The header's mousedown already focused the pane, so Switch here acts
+         on it; a second click closes the popup. */
+      actions.onFocus(id);
+      setAccountsAnchor((prev) => (prev === anchor ? null : anchor));
+    },
+    workingSince: (id) => workingSince.current.get(id),
   };
 
   /* Spec 77: the Accounts popup reads the Router's Claude Code and
      Antigravity accounts; it needs no tool, so it is always on. */
-  const [accountsAnchor, setAccountsAnchor] = useState<HTMLElement | null>(null);
   const [accountsSheet, setAccountsSheet] = useState(false);
   const { attach: accountsAttach, full: accountsFull, gripProps: accountsGrip } = useSheetDrag(() => setAccountsSheet(false));
   /* Spec 82: Switch here acts on the focused pane of the shown tab. */
@@ -2174,6 +2290,7 @@ export function WorkbenchPage() {
 
   /* Rename and close (spaces and tabs). */
   const [menu, setMenu] = useState<MenuTarget | null>(null);
+  const [manageSpaces, setManageSpaces] = useState(false);
   const [dialog, setDialog] = useState<DialogState>(null);
   const findSpace = (id: string) => layoutRef.current.spaces.find((s) => s.id === id);
   const openRenameSpace = (spaceId: string) => {
@@ -2220,24 +2337,102 @@ export function WorkbenchPage() {
     if (n === 0) closeSpaceNow(spaceId);
     else setDialog({ kind: "close-space", spaceId, label: spaceLabel(sp, sessionsRef.current), terminals: n });
   };
+  /* "~/…/workbench-r2/web/ui": home as ~, long paths keep their last parts. */
+  const shortPath = (path: string): string => {
+    const home = path.replace(/^\/(Users|home)\/[^/]+/, "~");
+    const parts = home.split("/");
+    return home.length > 34 && parts.length > 3 ? parts[0] + "/…/" + parts.slice(-2).join("/") : home;
+  };
+  /* Workbench UX r2: the desktop space menu says which space it is and
+     offers Open, New terminal here and its colour before Rename / Close. */
+  const spaceMenuParts = (spaceId: string) => {
+    const sp = layout.spaces.find((x) => x.id === spaceId);
+    if (!sp) return {};
+    const label = spaceLabel(sp, sessions);
+    const cwd = spaceCwd(sp, sessions);
+    const n = spaceSessions(sp).length;
+    const active = pickSpace(layout)?.id === sp.id;
+    return {
+      header: (
+        <div className="wb-menu-head">
+          <SpaceTile space={sp} label={label} size={26} />
+          <span className="wb-menu-head-text">
+            <b>{label}</b>
+            <span title={cwd || undefined}>{cwd ? shortPath(cwd) : n ? "" : "No terminals yet"}</span>
+          </span>
+        </div>
+      ),
+      items: (
+        <>
+          <MenuSeparator />
+          {active ? null : (
+            <MenuItem
+              icon="arrow-right"
+              onClick={() => {
+                setMenu(null);
+                update((l) => selectSpace(l, sp.id));
+              }}
+            >
+              Open space
+            </MenuItem>
+          )}
+          <MenuItem
+            icon="square-terminal"
+            kbd={active ? "⌘T" : undefined}
+            onClick={() => {
+              setMenu(null);
+              if (!active) update((l) => selectSpace(l, sp.id));
+              setLauncherOpen(true);
+            }}
+          >
+            New terminal here
+          </MenuItem>
+          <div className="wb-menu-colors" role="group" aria-label="Space colour">
+            {SPACE_COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                className={"wb-menu-swatch" + (c.toLowerCase() === sp.color.toLowerCase() ? " is-on" : "")}
+                style={{ background: c }}
+                aria-label={"Colour " + c}
+                aria-pressed={c.toLowerCase() === sp.color.toLowerCase()}
+                onClick={() => update((l) => setSpaceColor(l, sp.id, c))}
+              />
+            ))}
+          </div>
+          <MenuSeparator />
+        </>
+      ),
+      closeLabel: n ? "Close space · " + n + (n === 1 ? " terminal" : " terminals") : "Close space",
+    };
+  };
   const overlays = (
     <>
+      {manageSpaces ? (
+        <ManageSpacesDialog
+          layout={layout}
+          sessions={sessions}
+          onClose={() => setManageSpaces(false)}
+          onOpen={(id) => update((l) => selectSpace(l, id))}
+          onRename={(id, name) => update((l) => renameSpace(l, id, name))}
+          onColor={(id, color) => update((l) => setSpaceColor(l, id, color))}
+          onCloseSpaces={(ids) => ids.forEach(closeSpaceNow)}
+        />
+      ) : null}
       {menu ? (
         <ActionMenu
           target={menu}
           onClose={() => setMenu(null)}
           onRename={() => (menu.kind === "space" ? openRenameSpace(menu.spaceId) : openRenameTab(menu.spaceId, menu.tabId))}
           onCloseTarget={() => (menu.kind === "space" ? askCloseSpace(menu.spaceId) : closeTabNow(menu.spaceId, menu.tabId))}
+          {...(!phone && menu.kind === "space" ? spaceMenuParts(menu.spaceId) : {})}
           extra={
             phone && menu.kind === "space" ? (
               <PhoneMenuExtra
-                onFiles={() => git.toggle("files")}
                 onDone={() => setMenu(null)}
                 paneId={phonePane}
                 agent={phonePane ? sessions[phonePane]?.agent : undefined}
-                onChanges={() => git.toggle("changes")}
-                changeCount={git.changeCount}
-                onNewTerminal={() => void newTerminal()}
+                onNewTerminal={() => setLauncherOpen(true)}
                 onAccounts={() => setAccountsSheet(true)}
               />
             ) : undefined
@@ -2295,7 +2490,8 @@ export function WorkbenchPage() {
     const focus = t?.focus && ids.includes(t.focus) ? t.focus : ids[0];
     switch (sc.kind) {
       case "new-tab":
-        void newTerminal();
+        /* Workbench UX r2: ⌘T opens the New terminal launcher. */
+        setLauncherOpen(true);
         break;
       case "new-space":
         void newSpace();
@@ -2368,7 +2564,7 @@ export function WorkbenchPage() {
   const modalRef = useRef(false);
   useEffect(() => {
     shortcutRef.current = runShortcut;
-    modalRef.current = menu !== null || dialog !== null || accountsAnchor !== null || accountsSheet;
+    modalRef.current = menu !== null || dialog !== null || accountsAnchor !== null || accountsSheet || launcherOpen;
   });
   useEffect(() => {
     if (phone) return;
@@ -2405,18 +2601,164 @@ export function WorkbenchPage() {
     setPhoneView("space");
   };
 
+  /* Workbench UX r2: shell, claude or agy from the launcher, in its folder,
+     as a new tab or a split of the focused pane. An account launch types the
+     account's line into a shell, like the Accounts popup's New tab. */
+  const launch = (req: LaunchRequest) => {
+    setLauncherOpen(false);
+    if (req.program === "shell") {
+      void newTerminal({ dir: req.dir, split: req.split });
+      return;
+    }
+    const sp = pickSpace(layoutRef.current);
+    if (!sp) return;
+    const run = async () => {
+      let line = "";
+      let claudeAccount: string | undefined;
+      let agyAccount: string | undefined;
+      if (req.account) {
+        const acc = routerAccounts ?? (await reloadAccounts().catch(() => NO_ACCOUNTS));
+        if (req.program === "claude") {
+          const a = findAccount(acc.claude, req.account);
+          if (a) {
+            line = accountLine(a);
+            claudeAccount = a.name;
+          }
+        } else {
+          const a = findAccount(acc.agy, req.account);
+          line = a ? agyLine(a, acc.agyBinary) : "";
+          if (line && a) agyAccount = a.name;
+        }
+      }
+      const s = line
+        ? await createAccount(req.dir, line, undefined, claudeAccount, agyAccount)
+        : await create(req.dir, [req.program], req.program === "claude" ? "Claude Code" : "Antigravity");
+      placeNew(sp.id, s.id, req.split);
+    };
+    run().catch((err) => setError(errorMessage(err)));
+  };
+
+  /* Sessions in no space. Workbench UX r2 replaces the "N unplaced terminals
+     · open here" link with adopting them.
+
+     The rule (no session the owner closed on purpose may come back):
+     - Closing a pane or a tab kills its session and drops it from the
+       layout; it stays in the session list until the core reports it gone.
+       Every session this page has ever seen in the layout (any client's) is
+       remembered in `everPlaced` and never adopted, so a closed one is never
+       resurrected, even while its kill is in flight or failed.
+     - A candidate is a live (not exited) session that this page never saw
+       placed and the owner did not Undo (UNDONE_KEY, this browser session):
+       one started from the CLI or by Lana, before or after the page loaded.
+     - It must stay unplaced for ADOPT_SETTLE_MS first: another client's new
+       terminal is in no space until that client saves its layout (debounced)
+       and the layout event arrives.
+     - Only a visible desktop page adopts, and only into the active space,
+       without switching away from the tab in view. Each id is checked
+       against the latest layout before its tab is added (addTab itself
+       would add a second tab for a placed id). The layout is one document
+       saved whole, so two visible clients adopting at once end with the
+       last save's tabs, never a duplicate. */
+  const everPlaced = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    for (const id of placedIds) everPlaced.current.add(id);
+  }, [placedIds]);
+  const unplacedSince = useRef<Map<string, number>>(new Map());
+  const adoptTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (adoptTimer.current) clearTimeout(adoptTimer.current);
+    },
+    []
+  );
+  const [adoptToast, setAdoptToast] = useState<{ ids: string[]; label: string } | null>(null);
+  useEffect(() => {
+    if (!adoptToast) return;
+    const timer = window.setTimeout(() => setAdoptToast(null), ADOPT_TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [adoptToast]);
+  const adoptCandidates = (): string[] => {
+    const undone = readUndone();
+    const placed = new Set(layoutRef.current.spaces.flatMap((sp) => sp.tabs.flatMap(tabSessions)));
+    return Object.values(sessionsRef.current)
+      .filter((s) => s.state !== "exited" && !placed.has(s.id) && !everPlaced.current.has(s.id) && !undone.has(s.id))
+      .map((s) => s.id);
+  };
+  const adoptRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    adoptRef.current = () => {
+      adoptTimer.current = null;
+      const now = Date.now();
+      const ready: string[] = [];
+      let wait = Infinity;
+      for (const id of adoptCandidates()) {
+        const since = unplacedSince.current.get(id) ?? now;
+        if (now - since >= ADOPT_SETTLE_MS) ready.push(id);
+        else wait = Math.min(wait, since + ADOPT_SETTLE_MS - now);
+      }
+      const sp = pickSpace(layoutRef.current);
+      if (ready.length && sp && !phone && document.visibilityState !== "hidden") {
+        const added: string[] = [];
+        update((l) => {
+          const keep = l.spaces.find((x) => x.id === sp.id)?.activeTab;
+          let next = l;
+          for (const id of ready) {
+            if (locate(next, id)) continue;
+            next = addTab(next, sp.id, id);
+            added.push(id);
+          }
+          return keep ? selectTab(next, sp.id, keep) : next;
+        });
+        for (const id of added) everPlaced.current.add(id);
+        if (added.length) setAdoptToast({ ids: added, label: spaceLabel(sp, sessionsRef.current) });
+      }
+      if (wait !== Infinity) adoptTimer.current = setTimeout(() => adoptRef.current(), wait);
+    };
+  });
+  useEffect(() => {
+    if (!loaded || phone) return;
+    const now = Date.now();
+    const ids = adoptCandidates();
+    for (const id of [...unplacedSince.current.keys()]) if (!ids.includes(id)) unplacedSince.current.delete(id);
+    for (const id of ids) if (!unplacedSince.current.has(id)) unplacedSince.current.set(id, now);
+    if (!ids.length || adoptTimer.current) return;
+    const due = Math.min(...ids.map((id) => (unplacedSince.current.get(id) ?? now) + ADOPT_SETTLE_MS));
+    adoptTimer.current = setTimeout(() => adoptRef.current(), Math.max(0, due - now));
+    /* adoptCandidates reads the refs these follow; windowActive re-checks
+       once a hidden page is shown again. */
+  }, [loaded, phone, liveSessions, placedIds, windowActive]);
+  const undoAdopt = () => {
+    const toast = adoptToast;
+    if (!toast) return;
+    setAdoptToast(null);
+    saveUndone(toast.ids);
+    update((l) => toast.ids.reduce((acc, id) => removeSession(acc, id), l));
+  };
+
+  /* Needs you, in every space: the amber chip beside the space chip. Placed
+     sessions in layout order first, then unplaced ones. */
+  const blockedIds = [
+    ...layout.spaces.flatMap((sp) => sp.tabs.flatMap(tabSessions)).filter((id) => statusOf(sessions[id]) === "blocked"),
+    ...Object.values(sessions)
+      .filter((s) => !placedIds.has(s.id) && statusOf(s) === "blocked")
+      .map((s) => s.id),
+  ];
+
+  const attached = tab ? tabSessions(tab).reduce((n, id) => Math.max(n, sessions[id]?.attached || 0), 0) : 0;
+
   const panel = (
-    <Panel
+    <WorkbenchPanel
       layout={layout}
       sessions={sessions}
       focusSession={tab?.focus}
-      orphans={orphans}
+      attached={attached}
       onSelectSpace={(id) => {
         update((l) => selectSpace(l, id));
         setPhoneView("space");
       }}
       onNewSpace={newSpace}
       onMenu={setMenu}
+      onManageSpaces={() => setManageSpaces(true)}
       onRenameSpace={openRenameSpace}
       soundOn={soundOn}
       onToggleSound={() => {
@@ -2427,12 +2769,6 @@ export function WorkbenchPage() {
         if (next) setTimeout(() => chime("done"), 30);
       }}
       onOpenSession={openSession}
-      onGrouping={(g) => update((l) => setGrouping(l, g))}
-      onAdoptOrphans={() => {
-        const sp = pickSpace(layoutRef.current);
-        if (!sp) return;
-        update((l) => orphans.reduce((acc, s) => addTab(acc, sp.id, s.id), l));
-      }}
       {...(phone
         ? {}
         : {
@@ -2447,6 +2783,27 @@ export function WorkbenchPage() {
           })}
     />
   );
+
+  /* The launcher's folders: the focused pane's folder first, then the
+     space's worktrees. */
+  const launcherDir = (() => {
+    const ids = tab ? tabSessions(tab) : [];
+    const focus = tab?.focus && ids.includes(tab.focus) ? tab.focus : ids[0];
+    return sessionDirOf(focus ? sessions[focus] : undefined) || (space ? spaceCwd(space, sessions) : "");
+  })();
+  const launcherFolders: LauncherFolder[] = (() => {
+    const trees: LauncherFolder[] = git.inSpace.map((w) => ({
+      path: w.info.worktree,
+      label: folderName(w.info.worktree) || w.info.branch,
+      detail: w.info.branch,
+      color: w.info.color,
+    }));
+    if (!launcherDir) return trees;
+    const home = trees.find((f) => f.path === launcherDir);
+    if (home) return [home, ...trees.filter((f) => f !== home)];
+    const owner = trees.find((f) => isUnder(launcherDir, f.path));
+    return [{ path: launcherDir, label: folderName(launcherDir), detail: owner?.detail, color: owner?.color }, ...trees];
+  })();
 
   const banner = error ? (
     <div className="wb-error" role="alert">
@@ -2464,6 +2821,33 @@ export function WorkbenchPage() {
     </div>
   ) : null;
 
+  /* Workbench UX r2: one New terminal launcher for the desktop and the phone
+     (a bottom sheet there, without split launches). */
+  const launcher = (
+    <NewTerminalLauncher
+      open={launcherOpen}
+      onClose={() => setLauncherOpen(false)}
+      defaultDir={launcherDir}
+      folders={launcherFolders}
+      sessions={sessions}
+      layout={layout}
+      phone={phone}
+      onLaunch={launch}
+      onJump={(id) => {
+        setLauncherOpen(false);
+        openSession(id);
+      }}
+      onNewWorktree={() => {
+        setLauncherOpen(false);
+        git.openNewWorktree();
+      }}
+      onAllWorktrees={() => {
+        setLauncherOpen(false);
+        git.openWorktrees();
+      }}
+    />
+  );
+
   if (phone) {
     return (
       <PaneAccessContext.Provider value={paneAccess}>
@@ -2474,14 +2858,14 @@ export function WorkbenchPage() {
         {overlays}
         {accountsOverlay}
         {coreRestart.dialog}
+        {launcher}
         <PhoneWorkbench
           layout={layout}
           sessions={sessions}
           panel={panel}
           view={phoneView}
           setView={setPhoneView}
-          onNewTerminal={newTerminal}
-          onNewSpace={newSpace}
+          onNewTerminal={() => setLauncherOpen(true)}
           onMenu={setMenu}
           onCloseTab={closeTabNow}
           onAccounts={() => setAccountsSheet(true)}
@@ -2490,8 +2874,11 @@ export function WorkbenchPage() {
           onRestart={actions.onRestart}
           onClose={actions.onClose}
           onOpenFile={openPreview}
-          onChanges={() => git.toggle("changes")}
+          gitTab={git.open ? git.tab : null}
+          onGitTab={(t) => git.toggle(t)}
+          onTerminals={git.close}
           changeCount={git.changeCount}
+          workingSince={actions.workingSince}
         />
         <RemoteControlBar control={remoteControl} />
         {git.panel}
@@ -2507,7 +2894,6 @@ export function WorkbenchPage() {
   const tabPanes = tab ? paneSessions(tab.root) : [];
   const focusOnly = !zoomed && git.open && git.focusMode && tabPanes.length > 1 ? (tab?.focus && tabPanes.includes(tab.focus) ? tab.focus : tabPanes[0]) : undefined;
   const shownAlone = zoomed ?? focusOnly;
-  const attached = tab ? tabSessions(tab).reduce((n, id) => Math.max(n, sessions[id]?.attached || 0), 0) : 0;
 
   return (
     <PaneAccessContext.Provider value={paneAccess}>
@@ -2516,6 +2902,7 @@ export function WorkbenchPage() {
       {overlays}
       {accountsOverlay}
       {coreRestart.dialog}
+      {launcher}
       {panelOpen ? panel : null}
       <section className="wb-main">
         {banner}
@@ -2550,6 +2937,20 @@ export function WorkbenchPage() {
                 <Ic name="chevron-down" size={13} className="wb-tabs-space-chev" />
               </button>
             </span>
+          ) : null}
+          {!panelOpen && blockedIds.length ? (
+            <button
+              type="button"
+              className="wb-needs-chip"
+              title={blockedIds.map((id) => programName(sessions[id]) + " · " + sessionTitle(sessions[id])).join("\n")}
+              onClick={() => {
+                const first = blockedIds[0];
+                if (first) openSession(first);
+              }}
+            >
+              <span className="wb-needs-dot" aria-hidden="true" />
+              {blockedIds.length} needs you
+            </button>
           ) : null}
           {spaceMenu && !panelOpen ? (
             <Menu anchorRef={spaceRef} open onClose={() => setSpaceMenu(false)} className="wb-space-menu" width={260}>
@@ -2617,7 +3018,7 @@ export function WorkbenchPage() {
                   className="wb-tab-btn"
                   onClick={() => space && update((l) => selectTab(l, space.id, t.id))}
                   onDoubleClick={() => space && openRenameTab(space.id, t.id)}
-                  title={tabLabel(t, sessions)}
+                  title={tabTip(t, sessions)}
                 >
                   <TabTiles ids={tabSessions(t)} focus={t.focus} sessions={sessions} />
                   <span className="wb-tab-label">{tabLabel(t, sessions)}</span>
@@ -2634,87 +3035,20 @@ export function WorkbenchPage() {
               </div>
             );
           })}
-          {/* "+" opens a terminal at once; "⌄" next to it holds the other ways
-              to start a tab (owner, 2026-11-22). */}
-          <span className="wbg-plus-group" ref={plusRef}>
-            <button type="button" className="wb-tab-new" aria-label="New terminal" data-tip="New tab ⌘T" onClick={() => void newTerminal()}>
-              <Ic name="plus" size={15} />
-            </button>
-            <button
-              type="button"
-              className={"wb-tab-new wbg-plus-more" + (plusMenu ? " is-open" : "")}
-              aria-label="More ways to open a tab"
-              aria-haspopup="menu"
-              aria-expanded={plusMenu}
-              onClick={() => setPlusMenu((m) => !m)}
-            >
-              <Ic name="chevron-down" size={13} />
-            </button>
-          </span>
-          {plusMenu ? (
-            <Menu anchorRef={plusRef} open onClose={() => setPlusMenu(false)} className="wbg-plus-menu">
-              {git.focused ? (
-                <MenuItem
-                  icon="sparkles"
-                  right={
-                    <span className="wbg-pane-chip">
-                      <i className="wbg-wt-dot" style={{ background: git.focused.color }} />
-                      {git.focused.short}
-                    </span>
-                  }
-                  onClick={() => {
-                    setPlusMenu(false);
-                    const f = git.focused;
-                    if (f) gitOpenTab(f.worktree, "claude");
-                  }}
-                >
-                  Claude Code here
-                </MenuItem>
-              ) : null}
-              {git.inSpace.length ? (
-                <>
-                  <MenuSeparator />
-                  <div className="wbg-menu-label">Claude Code in worktree</div>
-                  {git.inSpace.map((w) => (
-                    <MenuItem
-                      key={w.info.worktree}
-                      onClick={() => {
-                        setPlusMenu(false);
-                        gitOpenTab(w.info.worktree, "claude");
-                      }}
-                      right={<i className="wbg-wt-dot" style={{ background: w.info.color }} />}
-                    >
-                      <span className="mono">{w.info.branch}</span>
-                    </MenuItem>
-                  ))}
-                  <MenuItem icon="folder-git-2" onClick={() => (setPlusMenu(false), git.openWorktrees())}>
-                    All worktrees…
-                  </MenuItem>
-                </>
-              ) : null}
-              <MenuSeparator />
-              <MenuItem icon="folder-plus" kbd="⇧⌘N" onClick={() => (setPlusMenu(false), git.openNewWorktree())}>
-                New worktree…
-              </MenuItem>
-            </Menu>
-          ) : null}
-          {tabHover ? <TabWorktreeCard tabId={tabHover.id} rect={tabHover.rect} tab={space?.tabs.find((x) => x.id === tabHover.id)} sessions={sessions} /> : null}
-          <span className="wb-spacer" />
+          {/* Workbench UX r2: "+" opens the New terminal launcher; ⇧-click
+              still opens a shell at once. */}
           <button
             type="button"
-            className="wb-acc-btn"
-            aria-label="Accounts"
-            data-tip="Accounts"
-            onClick={(e) => setAccountsAnchor(accountsAnchor ? null : e.currentTarget)}
+            className="wb-tab-new"
+            aria-label="New terminal"
+            data-tip="New terminal ⌘T · ⇧-click for a shell"
+            aria-haspopup="dialog"
+            onClick={(e) => (e.shiftKey ? void newTerminal() : setLauncherOpen(true))}
           >
-            <Ic name="users" size={15} />
-            <span>Accounts</span>
+            <Ic name="plus" size={15} />
           </button>
-          {tab ? (
-            <span className="wb-attached">
-              <StatusDot status="working" /> {attached > 1 ? "Attached here · " + attached + " clients" : "Attached here"}
-            </span>
-          ) : null}
+          {tabHover ? <TabWorktreeCard tabId={tabHover.id} rect={tabHover.rect} tab={space?.tabs.find((x) => x.id === tabHover.id)} sessions={sessions} /> : null}
+          <span className="wb-spacer" />
           {/* The Changes button hides while the panel is open; the panel has
               its own close (owner, 2026-11-22). */}
           {git.open ? null : (
@@ -2768,11 +3102,27 @@ export function WorkbenchPage() {
             <div className="wb-empty">
               <Ic name="terminal" size={28} />
               <p>{space ? "No terminals in " + spaceLabel(space, sessions) + " yet." : "No space yet."}</p>
-              <button type="button" className="btn btn-primary" onClick={newTerminal}>
+              <button type="button" className="btn btn-primary" onClick={() => setLauncherOpen(true)}>
                 New terminal
               </button>
             </div>
           )}
+          {adoptToast ? (
+            <div className="wb-adopt-toast" role="status">
+              <Ic name="terminal" size={15} />
+              <span>
+                {adoptToast.ids.length === 1
+                  ? "1 terminal from the CLI was added to " + adoptToast.label
+                  : adoptToast.ids.length + " terminals from the CLI were added to " + adoptToast.label}
+              </span>
+              <button type="button" className="wb-adopt-undo" onClick={undoAdopt}>
+                Undo
+              </button>
+              <button type="button" className="wb-adopt-x" aria-label="Dismiss" onClick={() => setAdoptToast(null)}>
+                <Ic name="x" size={13} />
+              </button>
+            </div>
+          ) : null}
         </div>
         <RemoteControlBar control={remoteControl} />
       </section>

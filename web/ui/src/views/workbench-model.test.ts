@@ -185,7 +185,15 @@ describe("workbench sessions", () => {
     expect(isAgent(session({ program: "lazygit" }))).toBe(false);
     expect(statusOf(session({ needs_you: true, state: "working" }))).toBe("blocked");
     expect(statusOf(session({ state: "exited" }))).toBe("exited");
-    expect(statusOf(session({ state: "working" }))).toBe("working");
+    expect(statusOf(session({ state: "working", program: "go" }))).toBe("working");
+    expect(statusOf(session({ state: "working", program: "claude", agent: "claude" }))).toBe("working");
+    expect(statusOf(session({ state: "working", program: "zsh", labels: { "lana.agent": "coder" } }))).toBe("working");
+  });
+
+  it("does not spin for a shell at its prompt", () => {
+    expect(statusOf(session({ state: "working", program: "zsh" }))).toBe("idle");
+    expect(statusOf(session({ state: "working", program: "-bash" }))).toBe("idle");
+    expect(statusOf(session({ state: "working", program: "zsh", done: true }))).toBe("done");
   });
 
   it("formats ages and ctrl keys", () => {

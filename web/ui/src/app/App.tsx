@@ -15,7 +15,14 @@ import {
 import type { ThemeChoice } from "./theme";
 import { DEFAULT_ROUTE, ROUTE_REDIRECTS, parseRoute, safeNextHash } from "./router";
 import type { Route } from "./router";
-import { Sidebar, readCollapsed, saveCollapsed } from "./Sidebar";
+import {
+  Sidebar,
+  autoRail,
+  effectiveCollapsed,
+  readCollapsed,
+  saveCollapsed,
+  useNarrow,
+} from "./Sidebar";
 import type { DaemonCard } from "./Sidebar";
 import { dragRegion, isMacAppShell, topbarToggle } from "./shell";
 import { useAnnounce } from "../ui/ui";
@@ -397,7 +404,23 @@ export function App() {
   const label = useAgentLabel();
   const [auth, setAuth] = useState<AuthState>("checking");
   const [theme, setTheme] = useState<ThemeChoice>(initialTheme);
-  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [savedCollapsed, setSavedCollapsed] = useState(readCollapsed);
+  /* Workbench UX r2: the Workbench shows the icon rail while it is open
+     (desktop widths); its toggle expands it for this visit only, so the
+     saved preference stays as it is. */
+  const narrow = useNarrow();
+  const [workbenchOverride, setWorkbenchOverride] = useState<boolean | null>(null);
+  const onAutoRail = autoRail(route.view, narrow);
+  const collapsed = effectiveCollapsed(savedCollapsed, route.view, narrow, workbenchOverride);
+  /* Leaving the Workbench drops its override (state adjusted while
+     rendering, so no frame shows the stale value). */
+  const [wasAutoRail, setWasAutoRail] = useState(onAutoRail);
+  if (wasAutoRail !== onAutoRail) {
+    setWasAutoRail(onAutoRail);
+    if (!onAutoRail) {
+      setWorkbenchOverride(null);
+    }
+  }
   const [mnav, setMnav] = useState(false);
   /* Pages without the topbar (the Workbench) open the phone navigation
      drawer with this event. */
@@ -525,9 +548,13 @@ export function App() {
 
   function toggleSidebar() {
     const next = !collapsed;
-    saveCollapsed(next);
     holdLayout();
-    setCollapsed(next);
+    if (onAutoRail) {
+      setWorkbenchOverride(next);
+    } else {
+      saveCollapsed(next);
+      setSavedCollapsed(next);
+    }
     announce(next ? "Sidebar collapsed." : "Sidebar expanded.");
   }
 

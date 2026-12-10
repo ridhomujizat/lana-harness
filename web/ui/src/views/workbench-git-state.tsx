@@ -65,6 +65,8 @@ export interface UseWorkbenchGit {
   /* A spec 61 preview resolved from a ⌘+click (REQ-WG-063). */
   showPreview: (sessionId: string, data: WorkbenchPreview) => void;
   toggle: (tab?: GitTab) => void;
+  /* The tab the panel shows (or shows next time it opens). */
+  tab: GitTab;
   /* The worktrees used in the active space, with their tabs (REQ-WG-072). */
   inSpace: SpaceWorktree[];
   /* The focused pane's worktree. */
@@ -462,6 +464,11 @@ export function useWorkbenchGit({
           : null
       }
       notice={notice}
+      follow={chosen ? "picked" : "follows"}
+      onFollow={() => {
+        setPinned(null);
+        setChosen(null);
+      }}
       onClearReport={focused && focusedSession?.work_dir ? () => void clearWorktreeReport(focused).catch(() => {}) : undefined}
       file={file}
       onFile={(path, line) => {
@@ -486,19 +493,34 @@ export function useWorkbenchGit({
     />
   ) : null;
 
-  const tip = count ? count + " changed" + (shown ? " · " + shown.branch : "") : "Files & changes";
+  /* Workbench UX r2: a labelled pair, each half opens the panel on its tab. */
+  const shownOpen = open && motion !== "out";
   const toggleButton = (
-    <button
-      type="button"
-      className={"wbg-toggle" + (open && motion !== "out" ? " is-on" : "")}
-      aria-label="Files and changes"
-      aria-pressed={open && motion !== "out"}
-      data-tip={"Files & changes ⇧⌘E · " + tip}
-      onClick={() => toggle()}
-    >
-      <Ic name="git-compare" size={16} />
-      {count ? <span className="wbg-badge">{count}</span> : null}
-    </button>
+    <span className="wbg-toggle-pair" role="group" aria-label="Files and changes">
+      <button
+        type="button"
+        className={"wbg-toggle-seg" + (shownOpen && gitTab === "files" ? " is-on" : "")}
+        aria-label="Files"
+        aria-pressed={shownOpen && gitTab === "files"}
+        data-tip="Files ⇧⌘E"
+        onClick={() => toggle("files")}
+      >
+        <Ic name="files" size={15} />
+        <span className="wbg-toggle-label">Files</span>
+      </button>
+      <button
+        type="button"
+        className={"wbg-toggle-seg" + (shownOpen && gitTab === "changes" ? " is-on" : "")}
+        aria-label={count ? "Changes, " + count + " changed" : "Changes"}
+        aria-pressed={shownOpen && gitTab === "changes"}
+        data-tip={"Changes ⇧⌘G" + (count ? " · " + count + " changed" + (shown ? " · " + shown.branch : "") : "")}
+        onClick={() => toggle("changes")}
+      >
+        <Ic name="git-compare" size={15} />
+        <span className="wbg-toggle-label">Changes</span>
+        {count ? <span className="wbg-badge">{count}</span> : null}
+      </button>
+    </span>
   );
 
   const describe = (id: string) => {
@@ -535,6 +557,7 @@ export function useWorkbenchGit({
     context,
     showPreview,
     toggle,
+    tab: gitTab,
     close,
     changeCount: count,
     inSpace,
