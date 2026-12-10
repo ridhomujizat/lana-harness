@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.27
+     ▀▀▀▀▀▀       someone.tester@mail.co (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (XHigh)
+   ▄▀▀    ▀▀▄     /private/tmp/claude-501/s/989861264183/scratchpad/agyq
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Use your question tool to ask me exactly two multiple-choice questions at once: 1) Pick a color:
+  Red, Green, Blue. 2) Pick a size: Small, Large. Then stop.
+
+▸ Thought for 4s, 370 tokens
+  Target payload requires formatting two distinct multiple-choice prompts within a single struct...
+
+? Pick a color
+? Pick a size
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/2: Pick a color
+
+> 1. Red
+  2. Green
+  3. Blue
+  4. Write-in...
+
+  ↑/↓ Navigate · → Next · enter Select · esc Skip
+esc to cancel                                                           auto · Gemini 4 Neon · xhigh
+
+
+
+
+
+
+
+
+
+
+

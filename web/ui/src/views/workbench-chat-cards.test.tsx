@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ChatDialog } from "../api/workbench-chat";
 import { ScreenQuestionCard } from "./workbench-chat-cards";
+import { AGY_AGENT, ChatAgentContext } from "./workbench-chat-agent";
 
 /* Dialogs as the daemon parses Claude Code 2.1.339 screens
    (internal/workbench/claudechat/testdata/screens/v339-*.txt). */
@@ -96,6 +97,36 @@ describe("ScreenQuestionCard", () => {
     fireEvent.change(input, { target: { value: "Purple" } });
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(keys).toHaveBeenLastCalledWith(["down", "down", "text:Purple", "enter"]);
+  });
+
+  it("answers an agy question with Write-in: Enter, the text, Enter", () => {
+    const keys = vi.fn();
+    const agy: ChatDialog = {
+      kind: "question",
+      title: "Pick a color",
+      lines: [],
+      tabs: [
+        { label: "Q1", active: true, done: false },
+        { label: "Q2", active: false, done: false },
+      ],
+      options: [
+        { key: "1", label: "Red", selected: true },
+        { key: "2", label: "Green", selected: false },
+        { key: "3", label: "Write-in...", selected: false },
+      ],
+    };
+    const { container } = render(
+      <ChatAgentContext.Provider value={AGY_AGENT}>
+        <ScreenQuestionCard dialog={agy} actions={{ keys, openTerminal: () => {} }} />
+      </ChatAgentContext.Provider>,
+    );
+    expect(screen.getByText("Antigravity asks")).toBeTruthy();
+    fireEvent.click(screen.getByText("Green"));
+    expect(keys).toHaveBeenLastCalledWith(["down"]);
+    const input = container.querySelector(".wbc-q-option.is-other input")!;
+    fireEvent.change(input, { target: { value: "Purple" } });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(keys).toHaveBeenLastCalledWith(["down", "down", "enter", "text:Purple", "enter"]);
   });
 
   it("submits on the review step", () => {

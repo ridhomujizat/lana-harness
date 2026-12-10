@@ -45,10 +45,23 @@ var (
 	versionRE = regexp.MustCompile(`Antigravity CLI\s+v?([0-9][A-Za-z0-9.+~_-]*)`)
 	// numberedOptionRE matches a numbered dialog option's text after any cursor.
 	numberedOptionRE = regexp.MustCompile(`^(\d+)\.\s+(.+)$`)
+	// questionRE matches the question tool's step header, such as
+	// "Question 1/2: Pick a color".
+	questionRE = regexp.MustCompile(`^Question (\d+)/(\d+):\s*(.+)$`)
+	// answerRE matches the write-in input's "Your answer:" label and any text
+	// shown on the same line.
+	answerRE = regexp.MustCompile(`^\s*Your answer:\s*(.*)$`)
 )
 
 // dialogHint is the hint line that marks an open dialog.
 const dialogHint = "↑/↓ Navigate"
+
+// writeinHint is the hint line of the question tool's write-in input state. It
+// replaces the "↑/↓ Navigate" hint while the free-text row is open.
+const writeinHint = "enter Submit · esc Back"
+
+// recommendedTag marks an option the question tool suggests.
+const recommendedTag = "(Recommended)"
 
 // ParseScreen reads the visible screen rows into the live state the chat shows.
 // It never panics: a nil or empty slice is accepted and short or odd lines are
@@ -242,20 +255,28 @@ func parseStatus(lines []string, limit int) string {
 	return ""
 }
 
-// parseDialog finds the dialog above the "↑/↓ Navigate" hint line, if any.
+// parseDialog finds the dialog above its hint line, if any. A numbered dialog
+// hint is "↑/↓ Navigate"; the question tool's write-in input state has its own
+// hint and a "Your answer:" line above it.
 func parseDialog(lines []string) *claudechat.Dialog {
-	hint := -1
-	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.Contains(lines[i], dialogHint) {
-			hint = i
-			break
-		}
-	}
+	hint := findDialogHint(lines)
 	if hint < 0 {
 		return nil
 	}
 
+	answer, typed := -1, ""
+	writein := !strings.Contains(lines[hint], dialogHint)
+	if writein {
+		answer, typed = findAnswerLine(lines, hint)
+		if answer < 0 {
+			return nil
+		}
+	}
+
 	i := hint - 1
+	if writein {
+		i = answer - 1
+	}
 	for i >= 0 && strings.TrimSpace(lines[i]) == "" {
 		i--
 	}
@@ -296,6 +317,10 @@ func parseDialog(lines []string) *claudechat.Dialog {
 	}
 
 	text := dialogText(lines, first)
+	if q, ok := findQuestion(text); ok {
+		return buildQuestionDialog(text, q, opts, writein, typed)
+	}
+
 	at := -1
 	for j := len(text) - 1; j >= 0; j-- {
 		if strings.HasSuffix(strings.TrimSpace(text[j]), "?") {
@@ -319,6 +344,114 @@ func parseDialog(lines []string) *claudechat.Dialog {
 		body = []string{} // JSON [] rather than null: the web views read an array
 	}
 	return &claudechat.Dialog{Kind: "permission", Title: title, Lines: body, Options: opts}
+}
+
+// findDialogHint returns the index of the last line that marks a dialog: the
+// "↑/↓ Navigate" hint or the question tool's write-in hint.
+func findDialogHint(lines []string) int {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.Contains(lines[i], dialogHint) || strings.Contains(lines[i], writeinHint) {
+			return i
+		}
+	}
+	return -1
+}
+
+// findAnswerLine returns the index of the "Your answer:" line above a write-in
+// hint and the text typed there. Text on the label line wins; otherwise the
+// first non-empty line between the label and the hint is the answer.
+func findAnswerLine(lines []string, hint int) (int, string) {
+	for i := hint - 1; i >= 0; i-- {
+		m := answerRE.FindStringSubmatch(lines[i])
+		if m == nil {
+			continue
+		}
+		typed := strings.TrimSpace(m[1])
+		if typed == "" {
+			for j := i + 1; j < hint; j++ {
+				if t := strings.TrimSpace(lines[j]); t != "" {
+					typed = t
+					break
+				}
+			}
+		}
+		return i, typed
+	}
+	return -1, ""
+}
+
+// questionInfo is the question tool's step header: the current and total step
+// and the question text, plus the header's index in the dialog text.
+type questionInfo struct {
+	current int
+	total   int
+	title   string
+	line    int
+}
+
+// findQuestion reads the question tool's "Question i/n: text" header from the
+// dialog text.
+func findQuestion(text []string) (questionInfo, bool) {
+	for i, line := range text {
+		m := questionRE.FindStringSubmatch(strings.TrimSpace(line))
+		if m == nil {
+			continue
+		}
+		current, _ := strconv.Atoi(m[1])
+		total, _ := strconv.Atoi(m[2])
+		return questionInfo{current: current, total: total, title: strings.TrimSpace(m[3]), line: i}, true
+	}
+	return questionInfo{}, false
+}
+
+// buildQuestionDialog turns the question tool's dialog into a question: the
+// step header becomes the title and the tab row, and the other dialog text
+// lines stay in Lines. A write-in input state adds the typed answer to Body.
+func buildQuestionDialog(text []string, q questionInfo, opts []claudechat.DialogOption, writein bool, typed string) *claudechat.Dialog {
+	lines := []string{}
+	for i, line := range text {
+		if i == q.line || strings.TrimSpace(line) == "" {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	tabs := make([]claudechat.DialogTab, 0, q.total)
+	for n := 1; n <= q.total; n++ {
+		tabs = append(tabs, claudechat.DialogTab{
+			Label:  "Q" + strconv.Itoa(n),
+			Active: n == q.current,
+			Done:   n < q.current,
+		})
+	}
+	for i := range opts {
+		opts[i].Label = recommendedLabel(opts[i].Label)
+	}
+	var body []string
+	if writein {
+		answer := "Your answer:"
+		if typed != "" {
+			answer += " " + typed
+		}
+		body = []string{answer}
+	}
+	return &claudechat.Dialog{
+		Kind:    "question",
+		Title:   q.title,
+		Lines:   lines,
+		Body:    body,
+		Tabs:    tabs,
+		Options: opts,
+	}
+}
+
+// recommendedLabel moves a leading "(Recommended)" marker behind the option
+// text, so the web card can tag it by suffix.
+func recommendedLabel(label string) string {
+	rest, ok := strings.CutPrefix(label, recommendedTag+" ")
+	if !ok {
+		return label
+	}
+	return strings.TrimSpace(rest) + " " + recommendedTag
 }
 
 // dialogText returns the non-empty, right-trimmed lines between the rule above

@@ -3,8 +3,11 @@ package agychat
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ridhomujizat/lana-harness/internal/workbench/claudechat"
 )
 
 // loadScreen reads a rendered screen fixture as it is stored: plain text split
@@ -248,5 +251,134 @@ func TestValidMode(t *testing.T) {
 	}
 	if got := strings.Join(ModeCycle, ","); got != "auto,plan,default,acceptEdits" {
 		t.Errorf("ModeCycle = %q", got)
+	}
+}
+
+func TestParseScreenQuestionDialogs(t *testing.T) {
+	type option struct {
+		key      string
+		label    string
+		selected bool
+	}
+	firstOfTwo := []claudechat.DialogTab{
+		{Label: "Q1", Active: true},
+		{Label: "Q2"},
+	}
+	secondOfTwo := []claudechat.DialogTab{
+		{Label: "Q1", Done: true},
+		{Label: "Q2", Active: true},
+	}
+	colorOptions := func(writein bool, selected int) []option {
+		opts := []option{
+			{"1", "Red", selected == 0},
+			{"2", "Green", selected == 1},
+			{"3", "Blue", selected == 2},
+		}
+		if writein {
+			opts = append(opts, option{"4", "Write-in...", selected == 3})
+		}
+		return opts
+	}
+
+	cases := []struct {
+		file    string
+		title   string
+		tabs    []claudechat.DialogTab
+		options []option
+		body    []string
+	}{
+		{
+			file: "question-1of2.txt", title: "Pick a color",
+			tabs: firstOfTwo, options: colorOptions(true, 0),
+		},
+		{
+			file: "question-1of2-down.txt", title: "Pick a color",
+			tabs: firstOfTwo, options: colorOptions(true, 1),
+		},
+		{
+			file: "question-1of2-writein.txt", title: "Pick a color",
+			tabs: firstOfTwo, options: colorOptions(true, 3),
+		},
+		{
+			file: "question-2of2.txt", title: "Pick a size",
+			tabs: secondOfTwo,
+			options: []option{
+				{"1", "Small", true},
+				{"2", "Large", false},
+				{"3", "Write-in...", false},
+			},
+		},
+		{
+			file: "question-writein-open.txt", title: "Pick a color",
+			tabs: firstOfTwo, options: colorOptions(true, 3),
+			body: []string{"Your answer:"},
+		},
+		{
+			file: "question-writein-typed.txt", title: "Pick a color",
+			tabs: firstOfTwo, options: colorOptions(true, 3),
+			body: []string{"Your answer: Purple"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.file, func(t *testing.T) {
+			d := ParseScreen(loadScreen(t, tc.file)).Dialog
+			if d == nil {
+				t.Fatal("Dialog = nil")
+			}
+			if d.Kind != "question" {
+				t.Errorf("Kind = %q, want question", d.Kind)
+			}
+			if d.Title != tc.title {
+				t.Errorf("Title = %q, want %q", d.Title, tc.title)
+			}
+			if d.Lines == nil {
+				t.Error("Lines = nil, want []")
+			}
+			if !slices.Equal(d.Tabs, tc.tabs) {
+				t.Errorf("Tabs = %+v, want %+v", d.Tabs, tc.tabs)
+			}
+			if !slices.Equal(d.Body, tc.body) {
+				t.Errorf("Body = %q, want %q", d.Body, tc.body)
+			}
+			if len(d.Options) != len(tc.options) {
+				t.Fatalf("Options = %+v, want %d", d.Options, len(tc.options))
+			}
+			for i, want := range tc.options {
+				got := d.Options[i]
+				if got.Key != want.key || got.Label != want.label || got.Selected != want.selected {
+					t.Errorf("Options[%d] = %+v, want %+v", i, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestParseScreenQuestionAnswered(t *testing.T) {
+	if d := ParseScreen(loadScreen(t, "question-answered.txt")).Dialog; d != nil {
+		t.Errorf("Dialog = %+v, want nil", d)
+	}
+}
+
+func TestParseScreenQuestionRecommendedOption(t *testing.T) {
+	lines := []string{
+		strings.Repeat("─", 40),
+		"",
+		"Question 1/1: Which one?",
+		"",
+		"> 1. (Recommended) REST API",
+		"  2. GraphQL",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+	}
+	d := ParseScreen(lines).Dialog
+	if d == nil || len(d.Options) != 2 {
+		t.Fatalf("Dialog = %+v, want 2 options", d)
+	}
+	if d.Options[0].Label != "REST API (Recommended)" {
+		t.Errorf("Options[0].Label = %q, want %q", d.Options[0].Label, "REST API (Recommended)")
+	}
+	if d.Options[1].Label != "GraphQL" {
+		t.Errorf("Options[1].Label = %q, want %q", d.Options[1].Label, "GraphQL")
 	}
 }

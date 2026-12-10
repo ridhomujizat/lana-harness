@@ -311,7 +311,9 @@ export function ScreenQuestionCard({ dialog, actions }: { dialog: ChatDialog; ac
     else otherDrafts.delete(draftKey);
     setOtherState(v);
   };
-  const typeAt = dialog.options.findIndex((o) => /^type something/i.test(o.label));
+  const agent = useChatAgent();
+  /* Claude Code's "Type something else" row, agy's "Write-in…". */
+  const typeAt = dialog.options.findIndex((o) => /^(type something|write-in)/i.test(o.label.trim()));
   const chatAt = dialog.options.findIndex((o) => /^chat about this/i.test(o.label));
   const multi = !!dialog.multi || dialog.options.some((o) => !!o.checked);
   /* Multi-select lists end with a keyless "Next" row; it is the Next button. */
@@ -337,8 +339,12 @@ export function ScreenQuestionCard({ dialog, actions }: { dialog: ChatDialog; ac
   const answer = () => {
     if (otherText && typeAt >= 0) {
       const text = "text:" + otherText.slice(0, 200);
-      /* Multi-select keeps the 2.1.339 order: Enter opens the row first. */
-      actions.keys(pickKeys(dialog, typeAt, multi ? ["enter", text, "enter"] : [text, "enter"]));
+      /* agy opens a "Your answer:" box with Enter (already open when its body
+         shows it); Claude Code multi-select keeps the 2.1.339 order, Enter
+         first; Claude Code single-select types straight into the row. */
+      const boxOpen = agent.id === "agy" && (dialog.body ?? []).some((l) => /^your answer:/i.test(l.trim()));
+      const keys = boxOpen ? [text, "enter"] : agent.id === "agy" || multi ? ["enter", text, "enter"] : [text, "enter"];
+      actions.keys(boxOpen ? keys : pickKeys(dialog, typeAt, keys));
       setOther("");
       return;
     }
@@ -349,10 +355,10 @@ export function ScreenQuestionCard({ dialog, actions }: { dialog: ChatDialog; ac
   const onLastTab = tabs.length > 0 && activeTab === tabs.length - 1;
   const answerLabel = tabs.length > 1 && !onLastTab ? "Next" : "Submit";
   return (
-    <div className="wbc-card wbc-card-ask" role="group" aria-label="Claude asks">
+    <div className="wbc-card wbc-card-ask" role="group" aria-label={agent.name + " asks"}>
       <div className="wbc-card-head">
         <Ic name="message-square" size={15} />
-        <div className="wbc-card-title">Claude asks</div>
+        <div className="wbc-card-title">{agent.name} asks</div>
         <span className="wb-spacer" />
         {tabs.length ? (
           <div className="wbc-tabs" role="tablist">
