@@ -5,6 +5,7 @@ import type { WorkbenchSession } from "../api/workbench";
 import * as chat from "../api/workbench-chat";
 import type { WbLayout, WbSpace } from "./workbench-model";
 import {
+  ActivityClock,
   WorkbenchPanel,
   readPanelGrouping,
   readPanelScope,
@@ -98,6 +99,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("ActivityClock", () => {
+  const at = (iso: string) => Date.parse(iso);
+  it("ignores a focused pane's redraw for a few seconds", () => {
+    const clock = new ActivityClock();
+    const s = (last: string) => session({ id: "c1", last_output: last });
+    expect(clock.time(s("2026-12-10T11:00:00Z"), at("2026-12-10T11:00:00Z"))).toBe(at("2026-12-10T11:00:00Z"));
+    clock.setFocus("c1", at("2026-12-10T11:05:00Z"));
+    /* The redraw right after the click does not move the row. */
+    expect(clock.time(s("2026-12-10T11:05:01Z"), at("2026-12-10T11:05:01Z"))).toBe(at("2026-12-10T11:00:00Z"));
+    /* Later output is activity again. */
+    expect(clock.time(s("2026-12-10T11:05:30Z"), at("2026-12-10T11:05:30Z"))).toBe(at("2026-12-10T11:05:30Z"));
+  });
+});
+
 describe("WorkbenchPanel", () => {
   it("groups the active space's terminals by status", () => {
     render(<WorkbenchPanel {...props()} />);
@@ -151,6 +166,18 @@ describe("WorkbenchPanel", () => {
     expect(document.body.textContent).not.toContain("Claude Code · app");
   });
 
+  it("orders rows by latest activity, newest first", () => {
+    const timed = {
+      ...sessions,
+      c1: session({ id: "c1", agent: "claude", program: "claude", title: "Fix login", created: minutesAgo(50), last_output: minutesAgo(1) }),
+      c3: session({ id: "c3", agent: "claude", program: "claude", title: "Newer task", created: minutesAgo(5), last_output: minutesAgo(40) }),
+    };
+    const lay = { ...layout, spaces: [space("sp_app", "app", "#3E9C8F", ["c1", "c3"])] } as WbLayout;
+    render(<WorkbenchPanel {...props({ layout: lay, sessions: timed })} />);
+    const ids = [...document.querySelectorAll("[data-session]")].map((e) => e.getAttribute("data-session"));
+    expect(ids.indexOf("c1")).toBeLessThan(ids.indexOf("c3"));
+  });
+
   it("marks the focused pane's row", () => {
     render(<WorkbenchPanel {...props({ focusSession: "s1" })} />);
     const row = rowIn(section("Done · idle"), "s1")!;
@@ -200,13 +227,14 @@ describe("WorkbenchPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Group by status" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /Space/ }));
     expect(readPanelGrouping()).toBe("space");
-    /* The active space first, then layout order, then the unplaced ones. */
+    /* Spaces newest first (the layout is in creation order), then the
+       unplaced ones. */
     const groups = screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
-    expect(groups).toEqual(["app", "api", "unplaced"]);
+    expect(groups).toEqual(["api", "app", "unplaced"]);
     expect(within(section("app")).getByText("Fix login")).toBeTruthy();
     expect(rowIn(section("unplaced"), "o1")).toBeTruthy();
-    /* A session waiting for an answer stays in its space, first. */
-    expect(section("app").querySelector("[data-session]")!.getAttribute("data-session")).toBe("c2");
+    /* A session waiting for an answer stays in its space. */
+    expect(rowIn(section("app"), "c2")).toBeTruthy();
     /* Shells fold per space, behind "N shells" in the heading. */
     const api = section("api");
     const fold = within(api).getByRole("button", { name: /2 shells/ });

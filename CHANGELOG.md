@@ -7,6 +7,13 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.18] - 2026-12-10
+
+### Fixed
+
+- Workbench: clicking a row in the panel no longer moves it to the top. Rows still sort by latest activity, newest first. The redraw a pane makes when it gets focus no longer counts as activity.
+- Workbench: spaces sort by when they were made, newest first, in All spaces grouped by space and in Other spaces. The active space no longer jumps to the top.
+
 ## [0.6.0-beta.17] - 2026-12-10
 
 ### Added

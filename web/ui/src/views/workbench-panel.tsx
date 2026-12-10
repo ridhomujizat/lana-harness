@@ -107,9 +107,36 @@ function hashColor(text: string): string {
   return colors[h % colors.length] ?? "#7652C2";
 }
 
-function sessionTime(s: WorkbenchSession): number {
+function outputTime(s: WorkbenchSession): number {
   const t = Date.parse(s.last_output || s.created || "");
   return Number.isNaN(t) ? 0 : t;
+}
+
+/* How long after a pane gets focus its output is a redraw, not work. */
+const FOCUS_REDRAW_MS = 4000;
+
+/* Rows sort by the latest activity, newest first, like the old Agents list.
+   Clicking a row focuses its pane, which redraws and would count as output:
+   for a few seconds after a pane gets focus its output does not move its
+   row (owner, 2026-12-10). */
+export class ActivityClock {
+  private seen = new Map<string, number>();
+  private focus: string | undefined;
+  private focusAt = 0;
+
+  setFocus(id: string | undefined, now = Date.now()): void {
+    if (id === this.focus) return;
+    this.focus = id;
+    this.focusAt = now;
+  }
+
+  time(s: WorkbenchSession, now = Date.now()): number {
+    const t = outputTime(s);
+    const prev = this.seen.get(s.id);
+    if (prev !== undefined && t > prev && s.id === this.focus && now - this.focusAt < FOCUS_REDRAW_MS) return prev;
+    this.seen.set(s.id, t);
+    return t;
+  }
 }
 
 function folderOf(s: WorkbenchSession): string {
@@ -370,6 +397,9 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
     const hay = [sessionTitle(s), programName(s), s.program, folderOf(s), sp ? label(sp) : "unplaced"];
     return hay.some((h) => (h || "").toLowerCase().includes(needle));
   };
+  const [clock] = useState(() => new ActivityClock());
+  clock.setFocus(focusSession);
+  const sessionTime = (s: WorkbenchSession) => clock.time(s);
   const listed = inScope.filter(matches).sort((a, b) => sessionTime(b) - sessionTime(a));
   const blocked = listed.filter((s) => statusOf(s) === "blocked");
   const running = listed.filter((s) => statusOf(s) === "working");
@@ -407,18 +437,11 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
     if (space) props.onMenu({ kind: "space", spaceId: space.id, anchor: el });
   };
 
-  /* Other spaces: the ones that need you first, then the most recently
-     active. The list scrolls inside a short box, so many spaces do not push
-     the footer down (owner, 2026-12-10: no "N more" toggle). */
-  const lastActive = (sp: WbSpace) => terminalsIn(sp).reduce((t, id) => Math.max(t, sessionTime(sessions[id]!)), 0);
-  const others =
-    scope === "space" && layout.spaces.length > 1
-      ? layout.spaces
-          .filter((sp) => sp.id !== space?.id)
-          .map((sp) => ({ sp, blocked: blockedIn(sp), at: lastActive(sp) }))
-          .sort((a, b) => Number(b.blocked) - Number(a.blocked) || b.at - a.at)
-          .map((x) => x.sp)
-      : [];
+  /* Spaces in the order they were made, newest first: the layout keeps
+     them in creation order (a new space is appended). The other-spaces list
+     scrolls inside a short box (owner, 2026-12-10: no "N more" toggle). */
+  const newestSpaces = [...layout.spaces].reverse();
+  const others = scope === "space" && layout.spaces.length > 1 ? newestSpaces.filter((sp) => sp.id !== space?.id) : [];
 
   const footerText =
     attached > 1 ? "Core running · " + attached + " clients" : attached === 1 ? "Core running · this browser attached" : "Core running";
@@ -443,16 +466,13 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
      order), like the old Agents list grouped by space (owner, 2026-12-10).
      Inside a group: working, then done, idle, exited; newest first. Blocked
      sessions are the cards above. */
-  const RANK: Record<string, number> = { working: 0, done: 1, idle: 2, exited: 3 };
-  const byStatus = (a: WorkbenchSession, b: WorkbenchSession) =>
-    (RANK[statusOf(a)] ?? 9) - (RANK[statusOf(b)] ?? 9) || sessionTime(b) - sessionTime(a);
   const spaceGroups: { key: string; label: string; space?: WbSpace; count: number; agents: WorkbenchSession[]; shells: WorkbenchSession[] }[] = [];
   if (bySpace) {
-    const ordered = space ? [space, ...layout.spaces.filter((sp) => sp.id !== space.id)] : layout.spaces;
+    const ordered = newestSpaces;
     const groupOf = (items: WorkbenchSession[], key: string, name: string, sp?: WbSpace) => {
-      /* Grouped by space, a session waiting for an answer stays in its
-         space, first (owner, 2026-12-10). */
-      const mine = [...items].sort((a, b) => Number(statusOf(b) === "blocked") - Number(statusOf(a) === "blocked") || byStatus(a, b));
+      /* Newest terminal first, like every other list; a session waiting for
+         an answer keeps its place and shows its amber state. */
+      const mine = [...items].sort((a, b) => sessionTime(b) - sessionTime(a));
       if (!mine.length) return;
       const agents = fold ? mine.filter(isAgent) : mine;
       const shellsHere = fold ? mine.filter((s) => !isAgent(s)) : [];
