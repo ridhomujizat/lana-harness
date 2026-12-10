@@ -124,8 +124,9 @@ describe("WorkbenchPanel", () => {
     expect(within(needs).getByText("Review PR")).toBeTruthy();
     const running = section("Running");
     expect(within(running).getByText("Fix login")).toBeTruthy();
-    const rest = section("Done · idle");
-    expect(rowIn(rest, "s1")).toBeTruthy();
+    /* Plain shells are tabs already: the panel lists agents only. */
+    expect(rowIn(document.body, "s1")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Done · idle" })).toBeNull();
     /* Other spaces' terminals are not listed in the space scope. */
     expect(rowIn(document.body, "x1")).toBeNull();
     /* The switcher shows the space; other spaces sit below. */
@@ -166,7 +167,6 @@ describe("WorkbenchPanel", () => {
     expect(name("c1")).toBe("Fix login");
     /* A title that only names the program: the program is the name. */
     expect(name("c3")).toBe("Claude Code");
-    expect(name("s1")).toBe("zsh app");
     expect(document.body.textContent).not.toContain("Claude Code · app");
   });
 
@@ -187,12 +187,12 @@ describe("WorkbenchPanel", () => {
     const lay = { ...layout, activeSpace: "sp_api" } as WbLayout;
     render(<WorkbenchPanel {...props({ layout: lay, sessions: withDone })} />);
     expect(rowIn(document.body, "x1")!.querySelector(".wbp-done-dot")).toBeTruthy();
-    expect(rowIn(document.body, "s2")!.querySelector(".wbp-done-dot")).toBeNull();
+    expect(rowIn(document.body, "c1")).toBeNull();
   });
 
   it("marks the focused pane's row", () => {
-    render(<WorkbenchPanel {...props({ focusSession: "s1" })} />);
-    const row = rowIn(section("Done · idle"), "s1")!;
+    render(<WorkbenchPanel {...props({ focusSession: "c1" })} />);
+    const row = rowIn(section("Running"), "c1")!;
     expect(row.className).toContain("is-active");
     fireEvent.click(row);
   });
@@ -226,10 +226,8 @@ describe("WorkbenchPanel", () => {
     expect(rowIn(running, "c1")!.querySelector(".wbp-tag")!.textContent).toBe("app");
     expect(rowIn(running, "o1")!.querySelector(".wbp-tag")!.textContent).toBe("unplaced");
     expect(rowIn(section("Done · idle"), "x1")!.querySelector(".wbp-tag")!.textContent).toBe("api");
-    /* Shells of every space fold into one row. */
-    const fold = within(section("Done · idle")).getByRole("button", { name: "3 shells" });
-    fireEvent.click(fold);
-    expect(rowIn(section("Done · idle"), "s3")).toBeTruthy();
+    /* Shells are not listed in any space. */
+    expect(rowIn(document.body, "s3")).toBeNull();
   });
 
   it("switches All spaces to group by space from the Group menu", () => {
@@ -247,12 +245,8 @@ describe("WorkbenchPanel", () => {
     expect(rowIn(section("unplaced"), "o1")).toBeTruthy();
     /* A session waiting for an answer stays in its space. */
     expect(rowIn(section("app"), "c2")).toBeTruthy();
-    /* Shells fold per space, behind "N shells" in the heading. */
-    const api = section("api");
-    const fold = within(api).getByRole("button", { name: /2 shells/ });
-    fireEvent.click(fold);
-    expect(rowIn(api, "s3")).toBeTruthy();
-    expect(within(section("app")).getByRole("button", { name: /1 shell/ }).getAttribute("aria-expanded")).toBe("false");
+    /* Only agents: api lists its codex, not its two shells. */
+    expect(section("api").querySelectorAll("[data-session]")).toHaveLength(1);
     savePanelGrouping("status");
   });
 
@@ -328,7 +322,7 @@ describe("WorkbenchPanel", () => {
 
   it("shows an empty note with no terminals", () => {
     render(<WorkbenchPanel {...props({ sessions: {}, layout: { spaces: [], activeSpace: undefined } as unknown as WbLayout })} />);
-    expect(screen.getByText("No terminals yet. Press ⌘T to start one.")).toBeTruthy();
+    expect(screen.getByText("No agents running. Press ⌘T to start one.")).toBeTruthy();
   });
 });
 
