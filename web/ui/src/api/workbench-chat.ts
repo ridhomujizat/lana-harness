@@ -189,8 +189,19 @@ function base(id: string): string {
   return "/v1/workbench/sessions/" + encodeURIComponent(id) + "/chat";
 }
 
+/* A dialog's lists can arrive as null (a Go nil slice); the views read
+   them as arrays. */
+export function normalizeChatUpdate(update: ChatUpdate): ChatUpdate {
+  const dialog = update?.live?.dialog;
+  if (dialog) {
+    dialog.lines = dialog.lines ?? [];
+    dialog.options = dialog.options ?? [];
+  }
+  return update;
+}
+
 export function getChat(id: string, before?: string): Promise<ChatUpdate> {
-  return request("GET", base(id) + (before ? "?before=" + encodeURIComponent(before) : ""));
+  return request<ChatUpdate>("GET", base(id) + (before ? "?before=" + encodeURIComponent(before) : "")).then(normalizeChatUpdate);
 }
 
 export function chatSay(id: string, text: string, paths?: string[], force?: boolean): Promise<void> {
@@ -248,7 +259,7 @@ export function subscribeChat(id: string, onUpdate: (update: ChatUpdate) => void
   const source = new EventSource(base(id) + "/stream", { withCredentials: true });
   const handler = (message: MessageEvent) => {
     try {
-      onUpdate(JSON.parse(String(message.data)) as ChatUpdate);
+      onUpdate(normalizeChatUpdate(JSON.parse(String(message.data)) as ChatUpdate));
     } catch {
       /* A malformed event is skipped. */
     }

@@ -315,6 +315,9 @@ func parseDialog(lines []string) *claudechat.Dialog {
 		body = append(append([]string(nil), text[:at]...), text[at+1:]...)
 	}
 
+	if body == nil {
+		body = []string{} // JSON [] rather than null: the web views read an array
+	}
 	return &claudechat.Dialog{Kind: "permission", Title: title, Lines: body, Options: opts}
 }
 

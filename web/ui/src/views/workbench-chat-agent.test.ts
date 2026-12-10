@@ -29,3 +29,15 @@ describe("chat agents", () => {
     expect(chatSupport("codex")).toBe("none");
   });
 });
+
+describe("normalizeChatUpdate", () => {
+  it("turns a dialog's null lists into arrays", async () => {
+    const { normalizeChatUpdate } = await import("../api/workbench-chat");
+    const update = normalizeChatUpdate({
+      available: true,
+      live: { state: "blocked", status: "", mode: "", input_empty: true, dialog: { kind: "permission", title: "Run?", lines: null, options: null } },
+    } as unknown as Parameters<typeof normalizeChatUpdate>[0]);
+    expect(update.live?.dialog?.lines).toEqual([]);
+    expect(update.live?.dialog?.options).toEqual([]);
+  });
+});
