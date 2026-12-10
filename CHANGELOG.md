@@ -7,6 +7,12 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.20] - 2026-12-10
+
+### Changed
+
+- Workbench: the panel lists agent sessions only. A plain shell is already a tab in the tab strip, so the "N shells" folds are gone. ⌘P still finds shells.
+
 ## [0.6.0-beta.19] - 2026-12-10
 
 ### Added
