@@ -9,24 +9,21 @@ import {
   chatKeys,
   chatMode,
   chatModel,
+  chatModels,
   chatSay,
   type ChatCommand,
+  type ChatPickerModel,
   type ChatContext,
   type ChatMode,
 } from "../api/workbench-chat";
+import { CLAUDE_AGENT, agyModelLabel, useChatAgent, type ChatModeInfo } from "./workbench-chat-agent";
 
 /* Spec 71 REQ-WC-055 … 057: the chat composer. An outer shell with 6 px of
    padding around the field, the round send button inside the field, and the
    toolbar in the bottom padding (decision 4). Every action becomes terminal
    input on the daemon side. */
 
-export const MODES: { id: ChatMode; label: string; short: string; desc: string; tone: string }[] = [
-  { id: "default", label: "⏸ Manual", short: "⏸ manual", desc: "Ask before edits and commands", tone: "" },
-  { id: "acceptEdits", label: "⏵⏵ Accept edits", short: "⏵⏵ accept edits", desc: "Edit files without asking, still ask for commands", tone: "amber" },
-  { id: "plan", label: "⏸ Plan mode", short: "⏸ plan mode", desc: "Plan first, never changes files", tone: "blue" },
-  { id: "auto", label: "⏵⏵ Auto mode", short: "⏵⏵ auto mode", desc: "Claude decides, risky actions are still checked", tone: "green" },
-  { id: "bypassPermissions", label: "⏵⏵ Bypass permissions", short: "⏵⏵ bypass", desc: "Never asks (only when enabled)", tone: "red" },
-];
+export const MODES: ChatModeInfo[] = CLAUDE_AGENT.modes;
 
 /* The models of the Claude 5 family by full id, so /model sets exactly
    that version (owner feedback 2026-11-23). */
@@ -120,6 +117,7 @@ interface MenuEntry {
 
 export function Composer(props: ComposerProps) {
   const { sessionId, cwd, locked, working, readOnly, compact } = props;
+  const agent = useChatAgent();
   const [text, setText] = useState("");
   const [menu, setMenu] = useState<MenuName>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -319,6 +317,37 @@ export function Composer(props: ComposerProps) {
     setMenu(null);
     chatMode(sessionId, m).catch((err) => props.onError(errorMessage(err)));
   };
+  /* agy: its /model picker's models, read when the model menu opens. */
+  const [agyModels, setAgyModels] = useState<ChatPickerModel[] | null>(null);
+  const [agyLoading, setAgyLoading] = useState(false);
+  const openAgyModels = () => {
+    const open = menu !== "model";
+    setMenu(open ? "model" : null);
+    if (!open || agyModels || agyLoading) return;
+    setAgyLoading(true);
+    chatModels(sessionId)
+      .then((r) => setAgyModels(r.models))
+      .catch((err) => {
+        setMenu(null);
+        props.onError(errorMessage(err));
+      })
+      .finally(() => setAgyLoading(false));
+  };
+  const pickAgy = (model: string, effort?: string) => {
+    if (model !== props.model) {
+      setPendingModel({ value: model, base: props.model });
+      setMenu(null);
+    }
+    if (effort) setPendingEffort({ value: effort, base: props.effort });
+    chatModel(sessionId, effort ? { model, effort } : { model })
+      .then(() => setAgyModels(null))
+      .catch((err) => {
+        setPendingModel(null);
+        setPendingEffort(null);
+        props.onError(errorMessage(err));
+      });
+  };
+
   const pickModel = (input: { model?: string; effort?: string }) => {
     if (input.model) {
       setPendingModel({ value: input.model, base: props.model });
@@ -385,7 +414,7 @@ export function Composer(props: ComposerProps) {
     }
   };
 
-  const modeInfo = MODES.find((m) => m.id === props.mode) ?? MODES[0]!;
+  const modeInfo = agent.modes.find((m) => m.id === props.mode) ?? agent.modes[0]!;
   const ctx = props.context;
   const pct = ctx && ctx.window ? Math.round((ctx.used / ctx.window) * 100) : 0;
   const menuOpen = !!trigger && caret >= 0 && !disabled;
@@ -504,7 +533,7 @@ export function Composer(props: ComposerProps) {
             rows={1}
             value={text}
             disabled={disabled}
-            placeholder={locked || (readOnly ? "View only: control is locked" : compact ? "Ask Claude anything…" : "Ask Claude anything…  / commands · @ files")}
+            placeholder={locked || (readOnly ? "View only: control is locked" : compact ? `Ask ${agent.name} anything…` : `Ask ${agent.name} anything…  / commands · @ files`)}
             onChange={(e) => {
               setText(e.target.value);
               setCaret(e.target.selectionStart ?? e.target.value.length);
@@ -576,7 +605,7 @@ export function Composer(props: ComposerProps) {
                 }}
               />
             ) : null}
-            <div className="wbc-pop-foot">Attachments are file paths Claude reads</div>
+            <div className="wbc-pop-foot">Attachments are file paths {agent.name} reads</div>
           </Pop>
         </Anchor>
         <input
@@ -597,7 +626,7 @@ export function Composer(props: ComposerProps) {
             <Ic name="chevron-down" size={12} />
           </button>
           <Pop className="wbc-pop-left" width={330}>
-            {MODES.map((m) => (
+            {agent.modes.map((m) => (
               <PopRow key={m.id} label={m.label} desc={m.desc} tone={m.tone} checked={m.id === modeInfo.id} onClick={() => pickMode(m.id)} />
             ))}
             <div className="wbc-pop-foot">⇧⇥ to cycle · sent as Shift+Tab</div>
@@ -606,43 +635,94 @@ export function Composer(props: ComposerProps) {
         <span className="wb-spacer" />
         {/* Model and context show on the phone too (owner, 2026-11-23); the
             phone label drops the effort to fit the row. */}
-        <Anchor open={menu === "model"}>
-          <button type="button" className={"wbc-tool" + (menu === "model" ? " is-on" : "")} disabled={disabled} onClick={() => setMenu(menu === "model" ? null : "model")}>
-            <span>
-              {modelLabel(shownModel)}
-              {shownEffort && !compact ? " · " + shownEffort : ""}
-            </span>
-            <Ic name="chevron-down" size={12} />
-          </button>
-          <Pop className="wbc-pop-right" width={300}>
-            <div className="wbc-pop-sec">Model</div>
-            {MODELS.map((m) => (
-              <PopRow key={m.id} label={m.label} tag={m.tag} desc={m.desc} checked={sameModel(shownModel, m.id)} onClick={() => pickModel({ model: m.id })} />
-            ))}
-            <div className="wbc-pop-sec">Effort</div>
-            <div className="wbc-seg">
-              {EFFORTS.map((e) => (
-                <button key={e} type="button" className={e === shownEffort ? "is-on" : ""} onClick={() => pickModel({ effort: e })}>
-                  {e}
-                </button>
+        {agent.pickModel ? (
+          <Anchor open={menu === "model"}>
+            <button type="button" className={"wbc-tool" + (menu === "model" ? " is-on" : "")} disabled={disabled} onClick={() => setMenu(menu === "model" ? null : "model")}>
+              <span>
+                {modelLabel(shownModel)}
+                {shownEffort && !compact ? " · " + shownEffort : ""}
+              </span>
+              <Ic name="chevron-down" size={12} />
+            </button>
+            <Pop className="wbc-pop-right" width={300}>
+              <div className="wbc-pop-sec">Model</div>
+              {MODELS.map((m) => (
+                <PopRow key={m.id} label={m.label} tag={m.tag} desc={m.desc} checked={sameModel(shownModel, m.id)} onClick={() => pickModel({ model: m.id })} />
               ))}
-            </div>
-            <div className="wbc-pop-foot">{working ? "Applies when Claude is idle" : "Applied in the terminal with /model and /effort"}</div>
-          </Pop>
-        </Anchor>
+              <div className="wbc-pop-sec">Effort</div>
+              <div className="wbc-seg">
+                {EFFORTS.map((e) => (
+                  <button key={e} type="button" className={e === shownEffort ? "is-on" : ""} onClick={() => pickModel({ effort: e })}>
+                    {e}
+                  </button>
+                ))}
+              </div>
+              <div className="wbc-pop-foot">{working ? "Applies when Claude is idle" : "Applied in the terminal with /model and /effort"}</div>
+            </Pop>
+          </Anchor>
+        ) : (
+          /* agy: the models and effort levels of its /model picker, which
+             the daemon drives in the pane. */
+          <Anchor open={menu === "model"}>
+            <button type="button" className={"wbc-tool" + (menu === "model" ? " is-on" : "")} disabled={disabled} onClick={openAgyModels}>
+              <span>
+                {agyModelLabel(shownModel)}
+                {shownEffort && !compact ? " · " + shownEffort : ""}
+              </span>
+              <Ic name="chevron-down" size={12} />
+            </button>
+            <Pop className="wbc-pop-right" width={300}>
+              <div className="wbc-pop-sec">Model</div>
+              {!agyModels ? (
+                <div className="wbc-pop-wait">
+                  <Ic name="loader" size={13} className="wbc-spin" /> Reading the models from agy…
+                </div>
+              ) : (
+                <>
+                  {agyModels.map((m) => (
+                    <PopRow
+                      key={m.label}
+                      label={m.label}
+                      desc={m.efforts?.length ? m.efforts.join(" · ") : undefined}
+                      checked={m.label === agyModelLabel(shownModel) || (m.current && !pendingModel)}
+                      onClick={() => pickAgy(m.label)}
+                    />
+                  ))}
+                  {(() => {
+                    const cur = agyModels.find((m) => m.label === agyModelLabel(shownModel)) ?? agyModels.find((m) => m.current);
+                    if (!cur?.efforts?.length) return null;
+                    return (
+                      <>
+                        <div className="wbc-pop-sec">Effort</div>
+                        <div className="wbc-seg">
+                          {cur.efforts.map((e) => (
+                            <button key={e} type="button" className={e === shownEffort ? "is-on" : ""} onClick={() => pickAgy(cur.label, e)}>
+                              {e}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    );
+                  })()}
+                </>
+              )}
+              <div className="wbc-pop-foot">{working ? "Applies when Antigravity is idle" : "Set with /model in the pane · also agy's default"}</div>
+            </Pop>
+          </Anchor>
+        )}
         <Anchor open={menu === "ctx"} hover={!compact}>
           <button type="button" className={"wbc-tool wbc-ctx" + (menu === "ctx" ? " is-on" : "")} aria-label="Context" onClick={() => setMenu(menu === "ctx" ? null : "ctx")}>
-            <Donut pct={pct} />
-            <span>{ctx ? pct + "%" : "–"}</span>
+            {ctx && !ctx.window ? null : <Donut pct={pct} />}
+            <span>{ctx ? (ctx.window ? pct + "%" : fmtK(ctx.used)) : "–"}</span>
           </button>
           <Pop className="wbc-pop-right" width={280}>
             <div className="wbc-ctx-head">
-              <Donut pct={pct} size={36} />
+              {ctx && !ctx.window ? null : <Donut pct={pct} size={36} />}
               <div>
                 <div className="wbc-ctx-big">
-                  {ctx ? fmtK(ctx.used) + " / " + fmtK(ctx.window) + " tokens" : "No usage yet"}
+                  {ctx ? fmtK(ctx.used) + (ctx.window ? " / " + fmtK(ctx.window) : "") + " tokens" : "No usage yet"}
                 </div>
-                <div className="wbc-ctx-sub">{pct}% of context used</div>
+                <div className="wbc-ctx-sub">{ctx && !ctx.window ? "in context on the last turn" : pct + "% of context used"}</div>
               </div>
             </div>
             {ctx ? (
@@ -653,21 +733,27 @@ export function Composer(props: ComposerProps) {
                 <dd>{fmtK(ctx.input)}</dd>
                 <dt>Last turn output</dt>
                 <dd>{fmtK(ctx.output)}</dd>
-                <dt>Left before auto-compact</dt>
-                <dd>~{fmtK(Math.max(0, Math.round(ctx.window * 0.8) - ctx.used))}</dd>
+                {ctx.window ? (
+                  <>
+                    <dt>Left before auto-compact</dt>
+                    <dd>~{fmtK(Math.max(0, Math.round(ctx.window * 0.8) - ctx.used))}</dd>
+                  </>
+                ) : null}
               </dl>
             ) : null}
-            <button
-              type="button"
-              className="wbc-pop-action"
-              disabled={disabled || working}
-              onClick={() => {
-                setMenu(null);
-                chatSay(sessionId, "/compact").catch((err) => props.onError(errorMessage(err)));
-              }}
-            >
-              Compact now <span>/compact</span>
-            </button>
+            {agent.id === "claude" ? (
+              <button
+                type="button"
+                className="wbc-pop-action"
+                disabled={disabled || working}
+                onClick={() => {
+                  setMenu(null);
+                  chatSay(sessionId, "/compact").catch((err) => props.onError(errorMessage(err)));
+                }}
+              >
+                Compact now <span>/compact</span>
+              </button>
+            ) : null}
           </Pop>
         </Anchor>
       </div>
