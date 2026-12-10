@@ -1018,7 +1018,9 @@ export function ChatPane(props: ChatPaneProps) {
                the live tail of a running turn (owner, 2026-11-23). */
             if (b.type === "thinking" && !(working && bi === blocks.length - 1)) return null;
             if (b.type === "question") {
-              const isOpen = !b.item.answered && b.item.id === openQuestion?.id && blocked;
+              /* Moving the cursor can flip the agent state to idle for a
+                 moment; an open question dialog on screen keeps the card. */
+              const isOpen = !b.item.answered && b.item.id === openQuestion?.id && (blocked || dialog?.kind === "question");
               /* The screen is the truth while the dialog is open (cursor,
                  ticks, tab): Claude Code 2.1.339 writes the question to the
                  transcript before it is answered, and the transcript card

@@ -57,6 +57,64 @@ describe("ScreenQuestionCard", () => {
     expect(keys).toHaveBeenLastCalledWith(["down", "down", "down", "down", "enter", "text:anchovy", "enter"]);
   });
 
+  it("moves the cursor on a single-select click and answers on Next", () => {
+    const keys = vi.fn();
+    const single: ChatDialog = {
+      kind: "question",
+      title: "Which color do you want?",
+      lines: [],
+      tabs: tabs(0, []),
+      options: [
+        { key: "1", label: "Red", selected: true },
+        { key: "2", label: "Green", selected: false },
+        { key: "3", label: "Blue", selected: false },
+        { key: "4", label: "Type something else", selected: false },
+      ],
+    };
+    render(<ScreenQuestionCard dialog={single} actions={{ keys, openTerminal: () => {} }} />);
+    fireEvent.click(screen.getByText("Green"));
+    expect(keys).toHaveBeenLastCalledWith(["down"]);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(keys).toHaveBeenLastCalledWith(["enter"]);
+  });
+
+  it("answers a single-select question with typed text on Next", () => {
+    const keys = vi.fn();
+    const single: ChatDialog = {
+      kind: "question",
+      title: "Which color do you want?",
+      lines: [],
+      tabs: tabs(0, []),
+      options: [
+        { key: "1", label: "Red", selected: true },
+        { key: "2", label: "Green", selected: false },
+        { key: "3", label: "Type something else", selected: false },
+      ],
+    };
+    const { container } = render(<ScreenQuestionCard dialog={single} actions={{ keys, openTerminal: () => {} }} />);
+    const input = container.querySelector(".wbc-q-option.is-other input")!;
+    fireEvent.change(input, { target: { value: "Purple" } });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(keys).toHaveBeenLastCalledWith(["down", "down", "text:Purple", "enter"]);
+  });
+
+  it("submits on the review step", () => {
+    const keys = vi.fn();
+    const review: ChatDialog = {
+      kind: "question",
+      title: "Review your answers",
+      lines: [],
+      tabs: tabs(3, [0, 1, 2]),
+      options: [
+        { key: "1", label: "Submit answers", selected: true },
+        { key: "2", label: "Cancel", selected: false },
+      ],
+    };
+    render(<ScreenQuestionCard dialog={review} actions={{ keys, openTerminal: () => {} }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(keys).toHaveBeenLastCalledWith(["enter"]);
+  });
+
   it("lists the review answers of the Submit step", () => {
     const review: ChatDialog = {
       kind: "question",
