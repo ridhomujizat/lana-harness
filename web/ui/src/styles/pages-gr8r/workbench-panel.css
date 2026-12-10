@@ -432,21 +432,6 @@
   }
 }
 
-.wbp-shells .wbp-row-title {
-  color: var(--text-3);
-  font-weight: 400;
-}
-
-.wbp-shells {
-  min-height: 32px;
-}
-
-.wbp-shell-list {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
 /* ---------------------------------------------------------------- */
 /* Other spaces                                                     */
 /* ---------------------------------------------------------------- */
@@ -651,29 +636,6 @@
 
 .wbp-group-head .wbp-sec-n {
   margin-left: auto;
-}
-
-/* A space's shells fold behind "N shells" in its heading. */
-.wbp-group-shells {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-left: auto;
-  padding: 2px 4px 2px 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-4);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.wbp-group-shells:hover,
-.wbp-group-shells[aria-expanded="true"] {
-  background: var(--wbp-hover);
-  color: var(--text-2);
 }
 
 /* The find field and, in All spaces, the Group by button beside it. */

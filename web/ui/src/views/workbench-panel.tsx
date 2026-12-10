@@ -340,16 +340,6 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
     savePanelGrouping(g);
   };
   const [query, setQuery] = useState("");
-  /* Which groups show their folded shells ("rest" in the space scope, a
-     space id or "_unplaced" in All spaces). */
-  const [shellsOpen, setShellsOpen] = useState<Set<string>>(() => new Set());
-  const toggleShells = (key: string) =>
-    setShellsOpen((cur) => {
-      const next = new Set(cur);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
   const switcherRef = useRef<HTMLButtonElement>(null);
   const findRef = useRef<HTMLInputElement>(null);
   const [findOpen, setFindOpen] = useState(false);
@@ -399,18 +389,18 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
   };
   const [clock] = useState(() => new ActivityClock());
   const sessionTime = (s: WorkbenchSession) => clock.time(s, statusOf(s));
-  const listed = inScope.filter(matches).sort((a, b) => sessionTime(b) - sessionTime(a));
+  /* The panel lists agents only: a plain shell is already a tab in the tab
+     strip (owner, 2026-12-10). ⌘P still finds shells. */
+  const listed = inScope
+    .filter((s) => (needle ? true : isAgent(s)))
+    .filter(matches)
+    .sort((a, b) => sessionTime(b) - sessionTime(a));
   const blocked = listed.filter((s) => statusOf(s) === "blocked");
   const running = listed.filter((s) => statusOf(s) === "working");
   const rest = listed.filter((s) => {
     const st = statusOf(s);
     return st === "done" || st === "idle" || st === "exited";
   });
-  /* Every space: plain shells fold into one row unless the find field is in
-     use. */
-  const fold = scope === "all" && !needle;
-  const shells = fold ? rest.filter((s) => !isAgent(s)) : [];
-  const restRows = fold ? rest.filter((s) => isAgent(s)) : rest;
   /* All spaces by space: rows sit under their space's heading, so they need
      no tag; by status every row carries one. The needs-you cards on top keep
      theirs either way. */
@@ -446,26 +436,11 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
     attached > 1 ? "Core running · " + attached + " clients" : attached === 1 ? "Core running · this browser attached" : "Core running";
   const footerTip = attached > 1 ? "This browser and " + plural(attached - 1, "other client") + " attached" : undefined;
 
-  const shellFold = (key: string, items: WorkbenchSession[]) =>
-    items.length ? (
-      <>
-        <button type="button" className="wbp-row wbp-shells" aria-expanded={shellsOpen.has(key)} onClick={() => toggleShells(key)}>
-          <span className="wbp-glyph">
-            <Ic name={shellsOpen.has(key) ? "chevron-down" : "chevron-right"} size={14} />
-          </span>
-          <span className="wbp-row-text">
-            <span className="wbp-row-title">{plural(items.length, "shell")}</span>
-          </span>
-        </button>
-        {shellsOpen.has(key) ? <div className="wbp-shell-list">{items.map(row)}</div> : null}
-      </>
-    ) : null;
-
   /* All spaces: one group per space (the active one first, then layout
      order), like the old Agents list grouped by space (owner, 2026-12-10).
      Inside a group: working, then done, idle, exited; newest first. Blocked
      sessions are the cards above. */
-  const spaceGroups: { key: string; label: string; space?: WbSpace; count: number; agents: WorkbenchSession[]; shells: WorkbenchSession[] }[] = [];
+  const spaceGroups: { key: string; label: string; space?: WbSpace; agents: WorkbenchSession[] }[] = [];
   if (bySpace) {
     const ordered = newestSpaces;
     const groupOf = (items: WorkbenchSession[], key: string, name: string, sp?: WbSpace) => {
@@ -473,21 +448,21 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
          an answer keeps its place and shows its amber state. */
       const mine = [...items].sort((a, b) => sessionTime(b) - sessionTime(a));
       if (!mine.length) return;
-      const agents = fold ? mine.filter(isAgent) : mine;
-      const shellsHere = fold ? mine.filter((s) => !isAgent(s)) : [];
-      spaceGroups.push({ key, label: name, space: sp, count: mine.length, agents, shells: shellsHere });
+      spaceGroups.push({ key, label: name, space: sp, agents: mine });
     };
     for (const sp of ordered) groupOf(listed.filter((s) => spaceOf.get(s.id)?.id === sp.id), sp.id, label(sp), sp);
     groupOf(listed.filter((s) => !spaceOf.has(s.id)), "_unplaced", "unplaced");
   }
 
   let list: ReactNode;
-  if (all.length === 0) {
-    list = <p className="wbp-empty">No terminals yet. Press ⌘T to start one.</p>;
-  } else if (!listed.length) {
+  if (!listed.length) {
     list = (
       <p className="wbp-empty">
-        {needle ? "No terminal matches “" + query.trim() + "”." : "No terminals in this space. Press ⌘T to start one."}
+        {needle
+          ? "No terminal matches “" + query.trim() + "”."
+          : scope === "all" || all.length === 0
+            ? "No agents running. Press ⌘T to start one."
+            : "No agents in this space. Press ⌘T to start one."}
       </p>
     );
   } else {
@@ -511,22 +486,9 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
             <section key={g.key} className="wbp-sec wbp-group" aria-label={g.label}>
               <div className="wbp-group-head">
                 <span className="wbp-trunc">{g.label}</span>
-                {g.shells.length ? (
-                  <button
-                    type="button"
-                    className="wbp-group-shells"
-                    aria-expanded={shellsOpen.has(g.key)}
-                    onClick={() => toggleShells(g.key)}
-                  >
-                    {plural(g.shells.length, "shell")}
-                    <Ic name={shellsOpen.has(g.key) ? "chevron-down" : "chevron-right"} size={12} />
-                  </button>
-                ) : (
-                  <span className="wbp-sec-n">{g.count}</span>
-                )}
+                <span className="wbp-sec-n">{g.agents.length}</span>
               </div>
               {g.agents.map(row)}
-              {g.shells.length && shellsOpen.has(g.key) ? <div className="wbp-shell-list">{g.shells.map(row)}</div> : null}
             </section>
           ))
         ) : (
@@ -538,8 +500,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
             ) : null}
             {rest.length ? (
               <Section label="Done · idle" count={rest.length}>
-                {restRows.map(row)}
-                {shellFold("rest", shells)}
+                {rest.map(row)}
               </Section>
             ) : null}
           </>
@@ -708,7 +669,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
                 e.currentTarget.blur();
               } else if (e.key === "Enter") {
                 /* The first row as shown: Needs you, then Running, then the rest. */
-                const first = blocked[0] ?? running[0] ?? restRows[0] ?? shells[0];
+                const first = blocked[0] ?? running[0] ?? rest[0];
                 if (first) props.onOpenSession(first.id);
               }
             }}
