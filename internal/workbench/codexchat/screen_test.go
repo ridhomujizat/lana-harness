@@ -76,6 +76,9 @@ func TestParseScreenFixtures(t *testing.T) {
 		"v177-idle.txt": {
 			kind: "idle", model: "GPT-6.2-Sol", effort: "low", inputEmpty: true,
 		},
+		"v177-idle-home.txt": {
+			kind: "idle", model: "GPT-6.2-Sol", effort: "low", inputEmpty: true,
+		},
 		"v177-model-picker.txt": {
 			kind: "model", modelRows: 8, current: "GPT-6.2-Sol", selectedRow: 2,
 		},

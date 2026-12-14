@@ -142,7 +142,8 @@ func parseStatusFooter(lines []string) (model, effort, cwd, title string, ok boo
 	for _, line := range lines {
 		t := strings.TrimSpace(line)
 		parts := strings.Split(t, " · ")
-		if len(parts) < 2 || !strings.HasPrefix(parts[1], "/") {
+		// Codex shows a cwd under the home directory as "~/…".
+		if len(parts) < 2 || !(strings.HasPrefix(parts[1], "/") || strings.HasPrefix(parts[1], "~")) {
 			continue
 		}
 		m, e := splitModelEffort(parts[0])
