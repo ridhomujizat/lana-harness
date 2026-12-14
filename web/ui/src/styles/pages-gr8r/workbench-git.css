@@ -3090,6 +3090,19 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   }
 }
 
+/* A touch screen (iPad): icon and badge only, the labels take too much of
+   the tab bar (owner, 2026-12-15). The tooltip and aria-label still name
+   each button. */
+@media (any-pointer: coarse) {
+  .wbg-toggle-label {
+    display: none;
+  }
+
+  .wbg-toggle-seg {
+    padding: 0 7px;
+  }
+}
+
 /* Header tabs: icon and label, the active one a filled segment. */
 .wbg-head > .wbg-tabs {
   min-width: 0;

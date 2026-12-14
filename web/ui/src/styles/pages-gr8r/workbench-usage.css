@@ -217,3 +217,9 @@
     padding: 0 8px;
   }
 }
+
+@media (any-pointer: coarse) {
+  .wbu-btn {
+    padding: 0 8px;
+  }
+}
