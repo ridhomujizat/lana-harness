@@ -947,6 +947,21 @@ export function AccountsPanel({
                           {a.disabled ? <span className="wb-acc-tag">disabled</span> : null}
                         </span>
                       </div>
+                      {/* Spec 87 REQ-CDX-007: the 5h and weekly windows, like Antigravity's bars. */}
+                      {a.windows && a.windows.length ? (
+                        <div className="wb-acc-bars is-agy">
+                          {a.windows.map((w, j) => (
+                            <Bar
+                              key={(w.label || "") + ":" + j}
+                              label={w.label === "weekly" ? "Weekly" : w.label || "Usage"}
+                              pct={typeof w.used_percent === "number" ? w.used_percent : null}
+                              resetsAt={w.resets_at || undefined}
+                            />
+                          ))}
+                        </div>
+                      ) : a.signed_in ? (
+                        <p className="wb-acc-note wb-acc-nouse">No usage read yet.</p>
+                      ) : null}
                       <div className="wb-acc-actions">
                         {!a.signed_in ? (
                           <a className="wb-acc-act is-main" href={CODEX_MANAGE_HREF} onClick={onClose}>

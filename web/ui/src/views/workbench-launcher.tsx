@@ -150,14 +150,31 @@ function agyNote(a: AntigravityAccount): string {
   return used.pct + (used.weekly ? "% used this week" : "% used");
 }
 
+/* Spec 87 REQ-CDX-007: the weekly window of a Codex account, else its first
+   window; null before any usage was read. */
+function codexWeekUsed(a: CodexAccount): { pct: number; weekly: boolean } | null {
+  const windows = (a.windows || []).filter((w) => typeof w.used_percent === "number");
+  const weekly = windows.find((w) => (w.label || "").toLowerCase() === "weekly");
+  const w = weekly || windows[0];
+  if (!w || typeof w.used_percent !== "number") return null;
+  return { pct: Math.round(w.used_percent), weekly: Boolean(weekly) };
+}
+
+function codexLimited(a: CodexAccount): boolean {
+  return (a.windows || []).some((w) => typeof w.used_percent === "number" && w.used_percent >= 100);
+}
+
 function codexMuted(a: CodexAccount): boolean {
-  return !a.signed_in || Boolean(a.disabled);
+  return !a.signed_in || Boolean(a.disabled) || codexLimited(a);
 }
 
 function codexNote(a: CodexAccount): string {
   if (!a.signed_in) return "Signed out";
   if (a.disabled) return "Disabled";
-  return a.plan || "";
+  if (codexLimited(a)) return "Limit reached";
+  const used = codexWeekUsed(a);
+  const usage = used ? used.pct + (used.weekly ? "% used this week" : "% used") : "";
+  return [a.plan || "", usage].filter(Boolean).join(" · ");
 }
 
 /* A named Codex account without its own CODEX_HOME cannot start, so it is not

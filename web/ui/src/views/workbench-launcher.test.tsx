@@ -406,7 +406,18 @@ describe("NewTerminalLauncher", () => {
     vi.mocked(workbench.getCodex).mockResolvedValue({
       installed: true,
       accounts: [
-        { name: "codex", builtin: true, label: "", home: "", signed_in: true, plan: "plus" },
+        {
+          name: "codex",
+          builtin: true,
+          label: "",
+          home: "",
+          signed_in: true,
+          plan: "plus",
+          windows: [
+            { label: "5h", used_percent: 10, resets_at: "2026-12-14T19:52:30Z" },
+            { label: "weekly", used_percent: 2, resets_at: "2026-12-19T09:37:39Z" },
+          ],
+        },
         { name: "codex-work", builtin: false, label: "Work Codex", email: "me@work.dev", home: "/Users/me/.lana/codex/work", signed_in: true },
       ],
     });
@@ -423,6 +434,8 @@ describe("NewTerminalLauncher", () => {
       .getAllByRole("option")
       .filter((el) => el.className.includes("wbl-sub"));
     expect(subs.map((el) => el.querySelector(".wbl-sub-label")?.textContent)).toEqual(["codex", "Work Codex"]);
+    /* Spec 87 REQ-CDX-007: the plan and the weekly window, like Antigravity's note. */
+    expect(subs[0]?.querySelector(".wbl-desc")?.textContent).toContain("plus · 2% used this week");
 
     key("ArrowDown");
     key("ArrowDown");
