@@ -13,6 +13,7 @@ vi.mock("../api/router", async (importOriginal) => {
     refreshRouterLimits: vi.fn(),
     getClaudeAgent: vi.fn(),
     getAntigravity: vi.fn(),
+    getRouter: vi.fn(),
   };
 });
 
@@ -39,12 +40,22 @@ function usage(range: "24h" | "7d") {
 function setup() {
   vi.mocked(usageApi.getUsage).mockImplementation(async (range) => usage(range as "24h" | "7d"));
   vi.mocked(router.getRouterLimits).mockResolvedValue([
+    { provider: "yeta", kind: "openai_compat", balance: { currency: "USD", total: 4, granted: 0, topped_up: 4 } },
+    { provider: "cmd", kind: "commandcode", plan: { name: "Pro", status: "active" } },
+    { provider: "agy1", kind: "antigravity", windows: [{ type: "weekly", status: "allowed", utilization: 0.1 }] },
+    { provider: "codex", kind: "codex", windows: [{ type: "five_hour", status: "allowed", utilization: 0.2 }] },
     {
       provider: "work",
       kind: "claude-code",
       windows: [{ type: "five_hour", status: "allowed", utilization: 0.42 }],
     },
   ]);
+  vi.mocked(router.getRouter).mockResolvedValue({
+    providers: [
+      { name: "cmd", kind: "commandcode" },
+      { name: "yeta", kind: "openai_compat", base_url: "https://example.invalid/v1" },
+    ],
+  } as unknown as router.RouterOverview);
   vi.mocked(router.getClaudeAgent).mockResolvedValue({
     accounts: [
       {
@@ -59,7 +70,9 @@ function setup() {
       },
     ],
   } as unknown as router.ClaudeAgentStatus);
-  vi.mocked(router.getAntigravity).mockResolvedValue({ accounts: [] } as unknown as router.AntigravityStatus);
+  vi.mocked(router.getAntigravity).mockResolvedValue({
+    accounts: [{ name: "agy1", display_name: "Agy Main" }],
+  } as unknown as router.AntigravityStatus);
   render(<WorkbenchUsageButton />);
 }
 
@@ -80,6 +93,17 @@ describe("Workbench usage button", () => {
     await screen.findByText("Work");
     expect(screen.getByText("Claude Code · Max")).toBeTruthy();
     expect(screen.getByText(/42 % used/)).toBeTruthy();
+  });
+
+  it("orders the limits: Claude Code, Codex, Antigravity, Command Code, then the rest", async () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Usage" }));
+    await screen.findByText("Command Code");
+    const names = Array.from(document.querySelectorAll(".wbu-acc-top b")).map((b) => b.textContent);
+    expect(names).toEqual(["Work", "Codex", "Agy Main", "Command Code", "yeta"]);
+    /* The Command Code row carries its own logo, not a monogram. */
+    const cmd = document.querySelectorAll(".wbu-acc-top")[3]!;
+    expect(cmd.querySelector("[data-monogram]")).toBeNull();
   });
 
   it("switches to daily tokens for 7 days", async () => {

@@ -5,6 +5,7 @@ import {
   CLAUDE_AGENT_PROVIDER,
   getAntigravity,
   getClaudeAgent,
+  getRouter,
   getRouterLimits,
   refreshRouterLimits,
   type AntigravityAccount,
@@ -17,8 +18,9 @@ import { Popover } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { AgentLogo } from "./agent-logo";
 import { SOURCES, tokensText } from "./home";
-import { ANTIGRAVITY_KIND } from "./router/presets";
-import { PlanWindows, accountWindows, balanceText, creditText, planLabel } from "./router/limits";
+import { ANTIGRAVITY_KIND, CLAUDE_CODE_KIND, familyLabel, type ProviderShape } from "./router/presets";
+import { PlanWindows, accountWindows, balanceText, creditText, planLabel, planLine } from "./router/limits";
+import { ProviderMark, providerIndex } from "./router/provider-logo";
 import { useTick } from "./router/limits-refresh";
 import { UsageChart } from "./usage-chart";
 
@@ -39,9 +41,14 @@ function readRange(): Range {
   }
 }
 
+/* A row's mark: a coding agent's logo, or a Router provider's logo. */
+type RowMark = { agent: string } | { provider: ProviderShape };
+
 interface LimitRow {
   key: string;
-  logo: string | null;
+  /* The sort group: subscriptions first, then Command Code, then the rest. */
+  rank: number;
+  mark: RowMark;
   name: string;
   sub: string;
   windows: PlanWindow[];
@@ -49,14 +56,39 @@ interface LimitRow {
   error: string;
 }
 
+const CODEX_KIND = "codex";
+const COMMANDCODE_KIND = "commandcode";
+
+/* Owner, 2026-12-15: the subscriptions first (Claude Code, Codex,
+   Antigravity), then Command Code, then every other provider. */
+function rankOf(kind: string): number {
+  switch (kind) {
+    case CLAUDE_CODE_KIND:
+      return 0;
+    case CODEX_KIND:
+      return 1;
+    case ANTIGRAVITY_KIND:
+      return 2;
+    case COMMANDCODE_KIND:
+      return 3;
+    default:
+      return 4;
+  }
+}
+
 function sourceMeta(id: string) {
   return SOURCES[id] || { label: id, color: "#9A968F" };
 }
 
 /* One row per account with something to show: Claude Code accounts that
-   are signed in, Antigravity accounts, then other providers with plan
-   windows, credit or a balance. */
-function limitRows(limits: LimitSnapshot[], claude: ClaudeAccount[], agy: AntigravityAccount[]): LimitRow[] {
+   are signed in, Codex and Antigravity accounts, then other providers with
+   plan windows, credit or a balance, in the rankOf order. */
+function limitRows(
+  limits: LimitSnapshot[],
+  claude: ClaudeAccount[],
+  agy: AntigravityAccount[],
+  providers: Record<string, ProviderShape>
+): LimitRow[] {
   const rows: LimitRow[] = [];
   const claudeNames = new Set(claude.map((a) => a.name));
   for (const a of claude) {
@@ -67,7 +99,8 @@ function limitRows(limits: LimitSnapshot[], claude: ClaudeAccount[], agy: Antigr
     if (!a.logged_in && windows.length === 0) continue;
     rows.push({
       key: "claude:" + a.name,
-      logo: "claude",
+      rank: rankOf(CLAUDE_CODE_KIND),
+      mark: { agent: "claude" },
       name: a.display_name || a.label || a.email || a.name,
       sub: ["Claude Code", planLabel(a.plan)].filter(Boolean).join(" · "),
       windows,
@@ -76,13 +109,16 @@ function limitRows(limits: LimitSnapshot[], claude: ClaudeAccount[], agy: Antigr
     });
   }
   for (const l of limits) {
-    if (l.provider === CLAUDE_AGENT_PROVIDER || l.kind === "claude-code" || claudeNames.has(l.provider)) continue;
+    if (l.provider === CLAUDE_AGENT_PROVIDER || l.kind === CLAUDE_CODE_KIND || claudeNames.has(l.provider)) continue;
     const windows = Array.isArray(l.windows) ? l.windows : [];
-    if (l.kind === ANTIGRAVITY_KIND) {
+    const provider = providers[l.provider] || { name: l.provider, kind: l.kind || "" };
+    const kind = l.kind || provider.kind;
+    if (kind === ANTIGRAVITY_KIND) {
       const acc = agy.find((a) => a.name === l.provider);
       rows.push({
         key: "agy:" + l.provider,
-        logo: "agy",
+        rank: rankOf(kind),
+        mark: { agent: "agy" },
         name: acc?.display_name || acc?.label || acc?.email || l.provider,
         sub: "Antigravity",
         windows,
@@ -92,18 +128,23 @@ function limitRows(limits: LimitSnapshot[], claude: ClaudeAccount[], agy: Antigr
       continue;
     }
     const note = l.credit ? creditText(l.credit) : l.balance ? balanceText(l.balance) : "";
-    if (windows.length === 0 && !note) continue;
+    if (windows.length === 0 && !note && !l.plan?.name) continue;
+    const family = kind === CODEX_KIND ? "Codex" : familyLabel(provider);
     rows.push({
       key: "p:" + l.provider,
-      logo: l.kind === "codex" ? "codex" : null,
-      name: l.provider,
-      sub: l.plan?.name ? l.plan.name + " plan" : "",
+      rank: rankOf(kind),
+      mark: kind === CODEX_KIND ? { agent: "codex" } : { provider },
+      name: family || l.provider,
+      sub: [family && family !== l.provider ? l.provider : "", l.plan?.name ? planLine(l.plan) : ""]
+        .filter(Boolean)
+        .join(" · "),
       windows,
       note,
       error: l.error || "",
     });
   }
-  return rows;
+  /* A stable sort keeps the accounts of one group in their Router order. */
+  return rows.map((r, i) => ({ r, i })).sort((x, y) => x.r.rank - y.r.rank || x.i - y.i).map((x) => x.r);
 }
 
 export function WorkbenchUsagePanel() {
@@ -113,6 +154,7 @@ export function WorkbenchUsagePanel() {
   const [limits, setLimits] = useState<LimitSnapshot[] | null>(null);
   const [claude, setClaude] = useState<ClaudeAccount[]>([]);
   const [agy, setAgy] = useState<AntigravityAccount[]>([]);
+  const [providers, setProviders] = useState<Record<string, ProviderShape>>({});
   const [limitError, setLimitError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   useTick();
@@ -127,10 +169,11 @@ export function WorkbenchUsagePanel() {
   }, []);
 
   const loadLimits = useCallback(async (refresh: boolean) => {
-    const [l, c, a] = await Promise.allSettled([
+    const [l, c, a, r] = await Promise.allSettled([
       refresh ? refreshRouterLimits() : getRouterLimits(false),
       getClaudeAgent(),
       getAntigravity(),
+      getRouter(),
     ]);
     if (l.status === "fulfilled") {
       setLimits(l.value);
@@ -141,6 +184,7 @@ export function WorkbenchUsagePanel() {
     }
     if (c.status === "fulfilled") setClaude(c.value.accounts || []);
     if (a.status === "fulfilled" && a.value && Array.isArray(a.value.accounts)) setAgy(a.value.accounts);
+    if (r.status === "fulfilled" && r.value && Array.isArray(r.value.providers)) setProviders(providerIndex(r.value.providers));
   }, []);
 
   useEffect(() => {
@@ -174,7 +218,7 @@ export function WorkbenchUsagePanel() {
     }
   };
 
-  const rows = useMemo(() => limitRows(limits || [], claude, agy), [limits, claude, agy]);
+  const rows = useMemo(() => limitRows(limits || [], claude, agy, providers), [limits, claude, agy, providers]);
   const series = useMemo(
     () =>
       (usage?.sources || []).map((s) => ({
@@ -276,7 +320,7 @@ export function WorkbenchUsagePanel() {
           {rows.map((r) => (
             <div key={r.key} className="wbu-acc">
               <div className="wbu-acc-top">
-                {r.logo ? <AgentLogo agent={r.logo} size={16} /> : <Ic name="server" size={14} />}
+                {"agent" in r.mark ? <AgentLogo agent={r.mark.agent} size={16} /> : <ProviderMark provider={r.mark.provider} size={16} />}
                 <b className="trunc" title={r.name}>
                   {r.name}
                 </b>
