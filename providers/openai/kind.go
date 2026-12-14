@@ -52,7 +52,7 @@ func kindFactory(kind string) router.Factory {
 			return nil, err
 		}
 		switch kind {
-		case kindDeepSeek, kindOpenRouter:
+		case kindDeepSeek, kindOpenRouter, kindCompat:
 			return balanceAdapter{adapter}, nil
 		}
 		return adapter, nil
