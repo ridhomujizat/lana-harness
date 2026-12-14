@@ -310,7 +310,6 @@ export function WorkbenchUsageButton() {
         onClick={() => setOpen((o) => !o)}
       >
         <Ic name="gauge" size={15} />
-        <span className="wbg-toggle-label">Usage</span>
       </button>
       {open ? (
         <Popover anchorRef={ref} open onClose={() => setOpen(false)} role="dialog" className="wbu-pop" width={440}>
