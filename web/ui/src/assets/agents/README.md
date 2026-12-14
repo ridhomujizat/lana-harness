@@ -13,5 +13,5 @@ The logos are trademarks of their owners and are used here only to name the
 agent. Agents without a logo in the set (pi, omp, droid, letta, maki) get a
 monogram tile.
 
-`codex-dark.svg` is not from the set: it is the set's `codex.svg` glyph in white on a
-dark tile (the Codex app icon look the owner asked for on 2026-12-14).
+`openai-dark.svg` is not from the set: it is the set's `openai.svg` mark in white on a dark tile,
+the Codex logo the owner asked for on 2026-12-14.
