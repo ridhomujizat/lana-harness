@@ -2740,7 +2740,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wb-sheet.is-full {
   left: 0;
   z-index: 45;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   height: var(--wb-tabbar-h);
   padding-bottom: var(--safe-bottom);
   border-top: 1px solid var(--border);

@@ -42,6 +42,10 @@ vi.mock("../api/router", async (orig) => ({
   getAntigravity: vi.fn(),
 }));
 
+vi.mock("./workbench-usage", () => ({
+  WorkbenchUsageButton: () => null,
+  WorkbenchUsagePanel: () => <div data-testid="usage-panel" />,
+}));
 vi.mock("./workbench-term", () => ({ TermPane: () => <div data-testid="term" /> }));
 vi.mock("./workbench-chat", () => ({ ChatPane: () => <div data-testid="chat" /> }));
 vi.mock("./workbench-term-cache", () => ({ prune: () => {} }));
@@ -226,6 +230,18 @@ describe("Workbench phone tab bar", () => {
     expect(within(bar).getByRole("button", { name: "Terminals" }).getAttribute("aria-current")).toBeNull();
     fireEvent.click(within(bar).getByRole("button", { name: "Terminals" }));
     expect(state.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("Usage opens the usage sheet", async () => {
+    setup([session("s1")]);
+    render(<WorkbenchPage />);
+    await flush();
+    const bar = screen.getByRole("navigation", { name: "Workbench sections" });
+    expect(screen.queryByTestId("usage-panel")).toBeNull();
+    fireEvent.click(within(bar).getByRole("button", { name: "Usage" }));
+    expect(screen.getByRole("dialog", { name: "Usage" })).toBeTruthy();
+    expect(screen.getByTestId("usage-panel")).toBeTruthy();
+    expect(state.toggle).not.toHaveBeenCalled();
   });
 
   it("drops Files and Changes from the space menu", async () => {

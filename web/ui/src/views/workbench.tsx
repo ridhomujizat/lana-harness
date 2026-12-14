@@ -77,7 +77,7 @@ import { WbGitContext, useWbGit, useWorkbenchGit } from "./workbench-git-state";
 import { emitGitRootEvent } from "../api/workbench-git";
 import { baseName, isUnder, repoDisplay } from "./workbench-git-model";
 import { ProgramTile, TabTiles, programKey } from "./workbench-tile";
-import { WorkbenchUsageButton } from "./workbench-usage";
+import { WorkbenchUsageButton, WorkbenchUsagePanel } from "./workbench-usage";
 import { AccountsPanel, AccountsPopover, AgentHookNotice, accountLine, agyLine, createAccountSession, type AccountActions } from "./workbench-accounts";
 import { FREE_TEXT_OPTION, WorkbenchPanel, cleanDialogText, useLiveDialog } from "./workbench-panel";
 import type { GitTab } from "./workbench-git-panel";
@@ -844,6 +844,9 @@ interface PhoneProps {
   changeCount: number;
   /* When the shown pane started working, for its state pill. */
   workingSince: (id: string) => number | undefined;
+  /* The usage sheet: whether it is open, and opening it. */
+  usageOpen: boolean;
+  onUsage: () => void;
 }
 
 const PHONE_FONT_KEY = "lana.workbench.phoneFont";
@@ -967,14 +970,15 @@ function useVisualViewport(): { top: number; height: number; keyboard: boolean }
 
 /* Workbench UX r2: the phone's bottom tab bar. Terminals is the Workbench
    itself (the home list or a pane); the other three open the git sheet on
-   that tab. */
-type PhoneBarTab = "terminals" | GitTab;
+   that tab. Usage (owner, 2026-12-15) opens the usage sheet. */
+type PhoneBarTab = "terminals" | GitTab | "usage";
 
 const PHONE_BAR: { id: PhoneBarTab; icon: string; label: string }[] = [
   { id: "terminals", icon: "square-terminal", label: "Terminals" },
   { id: "changes", icon: "git-compare", label: "Changes" },
   { id: "files", icon: "files", label: "Files" },
   { id: "worktrees", icon: "folder-git-2", label: "Worktrees" },
+  { id: "usage", icon: "gauge", label: "Usage" },
 ];
 
 function PhoneTabBar({ active, changeCount, onSelect }: { active: PhoneBarTab; changeCount: number; onSelect: (tab: PhoneBarTab) => void }) {
@@ -1100,9 +1104,12 @@ function PhoneWorkbench(props: PhoneProps) {
 
   /* Workbench UX r2: the bottom tab bar, hidden while the on-screen
      keyboard is up (the key bar rides on the keyboard then). */
-  const barTab: PhoneBarTab = props.gitTab ?? "terminals";
+  const barTab: PhoneBarTab = props.usageOpen ? "usage" : props.gitTab ?? "terminals";
   const selectBar = (t: PhoneBarTab) => {
-    if (t !== "terminals") props.onGitTab(t);
+    if (t === "usage") {
+      if (props.gitTab) props.onTerminals();
+      props.onUsage();
+    } else if (t !== "terminals") props.onGitTab(t);
     else if (props.gitTab) props.onTerminals();
     /* Terminals again on a pane goes back to the list, like a phone tab bar. */
     else if (view === "space") props.setView("home");
@@ -2268,8 +2275,25 @@ export function WorkbenchPage() {
         .catch((err) => setError(errorMessage(err)));
     },
   };
+  /* The phone's usage sheet (the desktop has a popover in the tab bar). */
+  const [usageSheet, setUsageSheet] = useState(false);
+  const { attach: usageAttach, full: usageFull, gripProps: usageGrip } = useSheetDrag(() => setUsageSheet(false));
   const accountsOverlay = (
     <>
+      {usageSheet ? (
+        <div className="wb-sheet-back" onClick={() => setUsageSheet(false)}>
+          <div
+            ref={usageAttach}
+            className={"wb-sheet" + (usageFull ? " is-full" : "")}
+            role="dialog"
+            aria-label="Usage"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="wb-sheet-grip sheet-grip" {...usageGrip} />
+            <WorkbenchUsagePanel />
+          </div>
+        </div>
+      ) : null}
       {accountsAnchor ? (
         <AccountsPopover anchor={accountsAnchor} actions={accountActions} onClose={() => setAccountsAnchor(null)} />
       ) : null}
@@ -2566,7 +2590,7 @@ export function WorkbenchPage() {
   const modalRef = useRef(false);
   useEffect(() => {
     shortcutRef.current = runShortcut;
-    modalRef.current = menu !== null || dialog !== null || accountsAnchor !== null || accountsSheet || launcherOpen;
+    modalRef.current = menu !== null || dialog !== null || accountsAnchor !== null || accountsSheet || usageSheet || launcherOpen;
   });
   useEffect(() => {
     if (phone) return;
@@ -2871,6 +2895,8 @@ export function WorkbenchPage() {
           onMenu={setMenu}
           onCloseTab={closeTabNow}
           onAccounts={() => setAccountsSheet(true)}
+          usageOpen={usageSheet}
+          onUsage={() => setUsageSheet(true)}
           onSelectTab={(sid, tid) => update((l) => selectTab(l, sid, tid))}
           onFocus={(sid, tid, id) => update((l) => focusPane(l, sid, tid, id))}
           onRestart={actions.onRestart}
