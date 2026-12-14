@@ -25,6 +25,7 @@ import {
   mergeAccountChoices,
   modelAccounts,
   useAntigravityAccounts,
+  useCodexAccounts,
   withAccount,
 } from "./model-accounts";
 import { choiceLevels, effortChoice, keptEffort } from "./effort";
@@ -163,6 +164,7 @@ export function CreateAgentDialog({
   const [router, setRouter] = useState<RouterOverview | null>(null);
   const { accounts } = useClaudeAccounts();
   const agyAccounts = useAntigravityAccounts();
+  const codexAccounts = useCodexAccounts();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [details, setDetails] = useState<unknown[]>([]);
@@ -197,10 +199,10 @@ export function CreateAgentDialog({
     claudeAccount !== ""
   );
   /* Spec 77 revision 6: the accounts offering the picked model. */
-  const modelFamily = modelAccounts(model, choices, router ? router.providers : null, accounts);
+  const modelFamily = modelAccounts(model, choices, router ? router.providers : null, accounts, codexAccounts);
   const modelOptions = useMemo((): ModelOption[] => {
     const options = choiceOptions(
-      mergeAccountChoices(choices, model, router ? router.providers : null, accounts),
+      mergeAccountChoices(choices, model, router ? router.providers : null, accounts, codexAccounts),
       router ? router.providers : undefined,
       accounts,
       true
@@ -211,7 +213,7 @@ export function CreateAgentDialog({
       ...(known ? [] : [{ value: model, label: model, group: "Current" }]),
       ...options,
     ];
-  }, [choices, router, accounts, model]);
+  }, [choices, router, accounts, codexAccounts, model]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -388,13 +390,15 @@ export function CreateAgentDialog({
               aria-label="Account"
               value={model.slice(0, model.indexOf("/"))}
               disabled={busy}
-              options={accountOptions(modelFamily, accounts, agyAccounts)}
+              options={accountOptions(modelFamily, accounts, agyAccounts, codexAccounts)}
               onChange={(account) => setModel(withAccount(model, account))}
             />
             <span className="hint">
               {modelFamily.family === "antigravity"
                 ? "The Antigravity account the model runs on."
-                : "The Claude Code account the model runs on."}
+                : modelFamily.family === "codex"
+                  ? "The ChatGPT account the model runs on."
+                  : "The Claude Code account the model runs on."}
             </span>
           </div>
         ) : null}

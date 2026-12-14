@@ -75,6 +75,7 @@ import {
   mergeAccountChoices,
   modelAccounts,
   useAntigravityAccounts,
+  useCodexAccounts,
   withAccount,
 } from "./model-accounts";
 
@@ -686,6 +687,7 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
   const [legacyRuntime, setLegacyRuntime] = useState(false);
   const { accounts } = useClaudeAccounts();
   const agyAccounts = useAntigravityAccounts();
+  const codexAccounts = useCodexAccounts();
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const pendingTabFocus = useRef(false);
 
@@ -1334,22 +1336,23 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
       ? [{ value: form.model, label: form.model, group: "Current" }]
       : []),
     ...choiceOptions(
-      mergeAccountChoices(choices, formModel, page ? page.providers : null, accounts),
+      mergeAccountChoices(choices, formModel, page ? page.providers : null, accounts, codexAccounts),
       page ? page.providers : undefined,
       accounts,
       true
     ),
     { value: OTHER_MODEL, label: "Other…", sticky: true },
   ];
-  /* Spec 77 revision 6: the account the picked Claude Code or Antigravity
-     model runs on, when more than one account offers it. */
+  /* Spec 77 revision 6 and spec 87 REQ-CDX-009: the account the picked
+     Claude Code, Antigravity, or Codex model runs on, when more than one
+     account offers it. */
   const modelFamily =
     legacy || customModel
       ? null
-      : modelAccounts(formModel, choices, page ? page.providers : null, accounts);
+      : modelAccounts(formModel, choices, page ? page.providers : null, accounts, codexAccounts);
   const accountChoices =
     modelFamily && modelFamily.accounts.length > 1
-      ? accountOptions(modelFamily, accounts, agyAccounts)
+      ? accountOptions(modelFamily, accounts, agyAccounts, codexAccounts)
       : null;
   const modelValue = legacy
     ? LEGACY_MODEL
@@ -1715,7 +1718,9 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
                     <div className="d">
                       {modelFamily && modelFamily.family === "antigravity"
                         ? "The Antigravity account the model runs on."
-                        : "The Claude Code account the model runs on."}
+                        : modelFamily && modelFamily.family === "codex"
+                          ? "The ChatGPT account the model runs on."
+                          : "The Claude Code account the model runs on."}
                     </div>
                   </div>
                   <div className="agent-ctl">

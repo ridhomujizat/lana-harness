@@ -1,20 +1,28 @@
 import { useEffect, useState } from "react";
-import { getAntigravity } from "../api/router";
-import type { AntigravityAccount, ClaudeAccount, RouterChoice, RouterProvider } from "../api/router";
+import { getAntigravity, getCodex } from "../api/router";
+import type {
+  AntigravityAccount,
+  ClaudeAccount,
+  CodexAccount,
+  RouterChoice,
+  RouterProvider,
+} from "../api/router";
 import type { SelectOption } from "../ui/gr8r";
 import { addressAccount, claudeAccountNames, isClaudeChoice } from "./router/claude-code";
-import { isAntigravityGroup } from "./router/presets";
+import { isAntigravityGroup, isCodexGroup } from "./router/presets";
 
-/* Spec 77 revision 6: the agent model picker lists each Claude Code and
-   Antigravity model once, under one "Claude Code" or "Antigravity" group.
-   The account the model runs on is a separate choice under the picker,
-   shown when more than one account offers the model. The saved value stays
-   the full address, "<account>/<model>". */
+/* Spec 77 revision 6 and spec 87 REQ-CDX-009: the agent model picker lists
+   each Claude Code, Antigravity, and Codex model once, under one "Claude
+   Code", "Antigravity", or "ChatGPT" group. The account the model runs on is
+   a separate choice under the picker, shown when more than one account
+   offers the model. The saved value stays the full address,
+   "<account>/<model>". */
 
-export type AccountFamily = "claude" | "antigravity";
+export type AccountFamily = "claude" | "antigravity" | "codex";
 
 export const CLAUDE_FAMILY_GROUP = "Claude Code";
 export const ANTIGRAVITY_FAMILY_GROUP = "Antigravity";
+export const CODEX_FAMILY_GROUP = "ChatGPT";
 
 /* The part of an address after the account: "opus" of "claude-work/opus". */
 export function addressModel(value: string): string {
@@ -23,12 +31,63 @@ export function addressModel(value: string): string {
   return slash > 0 ? text.slice(slash + 1) : "";
 }
 
-function familyOf(choice: RouterChoice, claudeNames: string[]): AccountFamily | null {
+/* The names of the Codex accounts the caller knows: the account status, kind
+   "codex" providers, and the prefixes of the Codex picker groups. The
+   built-in codex is always one. */
+export function codexAccountNames(
+  choices: RouterChoice[],
+  providers?: RouterProvider[] | null,
+  accounts?: CodexAccount[] | null
+): string[] {
+  const names: string[] = [];
+  const add = (name: string) => {
+    if (name && !names.includes(name)) {
+      names.push(name);
+    }
+  };
+  for (const account of accounts || []) {
+    add(account.name);
+  }
+  for (const provider of providers || []) {
+    if (provider.kind === "codex") {
+      add(provider.name);
+    }
+  }
+  for (const choice of choices) {
+    if (isCodexGroup(choice.group)) {
+      add(addressAccount(choice.value));
+    }
+  }
+  if (names.length === 0) {
+    add("codex");
+  }
+  return names;
+}
+
+/* Whether a choice is a Codex model: its group is a Codex one, its account
+   is a known Codex account, or the daemon labels it "ChatGPT · <model>". */
+export function isCodexChoice(choice: RouterChoice, names: string[]): boolean {
+  if (choice.group === "Combos") {
+    return false;
+  }
+  if (isCodexGroup(choice.group)) {
+    return true;
+  }
+  if (names.includes(addressAccount(choice.value))) {
+    return true;
+  }
+  return /^ChatGPT · /.test(choice.label || "");
+}
+
+function familyOf(choice: RouterChoice, claudeNames: string[], codexNames: string[]): AccountFamily | null {
   if (choice.group === "Combos") {
     return null;
   }
   if (isAntigravityGroup(choice.group)) {
     return "antigravity";
+  }
+  if (isCodexChoice(choice, codexNames)) {
+    return "codex";
   }
   if (isClaudeChoice(choice, claudeNames)) {
     return "claude";
@@ -36,10 +95,13 @@ function familyOf(choice: RouterChoice, claudeNames: string[]): AccountFamily | 
   return null;
 }
 
-/* "Claude Code (claude-work) · Opus" reads "Claude Code · Opus". */
+/* "Claude Code (claude-work) · Opus" reads "Claude Code · Opus", and
+   "ChatGPT (codex) · GPT-6" reads "ChatGPT · GPT-6". */
 function familyLabel(choice: RouterChoice): string {
   const label = choice.label || choice.value;
-  return label.replace(/^Claude Code \([^)]*\) · /, "Claude Code · ");
+  return label
+    .replace(/^Claude Code \([^)]*\) · /, "Claude Code · ")
+    .replace(/^ChatGPT \([^)]*\) · /, "ChatGPT · ");
 }
 
 interface FamilyModel {
@@ -49,10 +111,14 @@ interface FamilyModel {
   accounts: string[];
 }
 
-function familyModels(choices: RouterChoice[], claudeNames: string[]): Map<string, FamilyModel> {
+function familyModels(
+  choices: RouterChoice[],
+  claudeNames: string[],
+  codexNames: string[]
+): Map<string, FamilyModel> {
   const out = new Map<string, FamilyModel>();
   for (const choice of choices) {
-    const family = familyOf(choice, claudeNames);
+    const family = familyOf(choice, claudeNames, codexNames);
     const account = addressAccount(choice.value);
     const model = addressModel(choice.value);
     if (!family || !account || !model) {
@@ -79,17 +145,19 @@ export function mergeAccountChoices(
   choices: RouterChoice[],
   current: string,
   providers?: RouterProvider[] | null,
-  accounts?: ClaudeAccount[] | null
+  accounts?: ClaudeAccount[] | null,
+  codexAccounts?: CodexAccount[] | null
 ): RouterChoice[] {
   const claudeNames = claudeAccountNames(choices, providers, accounts);
-  const models = familyModels(choices, claudeNames);
+  const codexNames = codexAccountNames(choices, providers, codexAccounts);
+  const models = familyModels(choices, claudeNames, codexNames);
   const currentChoice = choices.find((choice) => choice.value === current);
-  const currentFamily = currentChoice ? familyOf(currentChoice, claudeNames) : null;
+  const currentFamily = currentChoice ? familyOf(currentChoice, claudeNames, codexNames) : null;
   const currentAccount = addressAccount(current);
   const seen = new Set<string>();
   const out: RouterChoice[] = [];
   for (const choice of choices) {
-    const family = familyOf(choice, claudeNames);
+    const family = familyOf(choice, claudeNames, codexNames);
     const model = addressModel(choice.value);
     if (!family || !model) {
       out.push(choice);
@@ -111,7 +179,12 @@ export function mergeAccountChoices(
       ...source,
       value,
       label: familyLabel(source),
-      group: family === "claude" ? CLAUDE_FAMILY_GROUP : ANTIGRAVITY_FAMILY_GROUP,
+      group:
+        family === "claude"
+          ? CLAUDE_FAMILY_GROUP
+          : family === "antigravity"
+            ? ANTIGRAVITY_FAMILY_GROUP
+            : CODEX_FAMILY_GROUP,
     });
   }
   return out;
@@ -123,16 +196,18 @@ export function modelAccounts(
   value: string,
   choices: RouterChoice[],
   providers?: RouterProvider[] | null,
-  accounts?: ClaudeAccount[] | null
+  accounts?: ClaudeAccount[] | null,
+  codexAccounts?: CodexAccount[] | null
 ): FamilyModel | null {
   const claudeNames = claudeAccountNames(choices, providers, accounts);
+  const codexNames = codexAccountNames(choices, providers, codexAccounts);
   const choice = choices.find((item) => item.value === value);
-  const family = choice ? familyOf(choice, claudeNames) : null;
+  const family = choice ? familyOf(choice, claudeNames, codexNames) : null;
   const model = addressModel(value);
   if (!family || !model) {
     return null;
   }
-  return familyModels(choices, claudeNames).get(family + "\u0000" + model) || null;
+  return familyModels(choices, claudeNames, codexNames).get(family + "\u0000" + model) || null;
 }
 
 /* The address of the same model on another account. */
@@ -152,9 +227,11 @@ interface NamedAccount {
 export function accountOptions(
   entry: FamilyModel,
   claude: ClaudeAccount[] | null | undefined,
-  antigravity: AntigravityAccount[] | null | undefined
+  antigravity: AntigravityAccount[] | null | undefined,
+  codex?: CodexAccount[] | null
 ): SelectOption[] {
-  const list: NamedAccount[] = entry.family === "claude" ? claude || [] : antigravity || [];
+  const list: NamedAccount[] =
+    entry.family === "claude" ? claude || [] : entry.family === "antigravity" ? antigravity || [] : codex || [];
   return entry.accounts.map((name) => {
     const account = list.find((item) => item.name === name);
     const shown = account ? account.label || account.email || account.name : name;
@@ -172,6 +249,29 @@ export function useAntigravityAccounts(): AntigravityAccount[] {
     let alive = true;
     Promise.resolve()
       .then(() => getAntigravity())
+      .then((status) => {
+        if (alive && status && Array.isArray(status.accounts)) {
+          setAccounts(status.accounts);
+        }
+      })
+      .catch(() => {
+        /* names stand in for the labels */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return accounts;
+}
+
+/* The Codex accounts of GET /v1/router/codex (spec 87 REQ-CDX-009); empty
+   when the call fails, so callers fall back to account names. */
+export function useCodexAccounts(): CodexAccount[] {
+  const [accounts, setAccounts] = useState<CodexAccount[]>([]);
+  useEffect(() => {
+    let alive = true;
+    Promise.resolve()
+      .then(() => getCodex())
       .then((status) => {
         if (alive && status && Array.isArray(status.accounts)) {
           setAccounts(status.accounts);
