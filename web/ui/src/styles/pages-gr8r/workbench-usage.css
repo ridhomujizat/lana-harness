@@ -1,0 +1,219 @@
+/* Workbench usage (owner, 2026-12-15): the Usage button beside Files and
+   Changes, and its popover with the token chart and the plan limits. */
+
+.wbu-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-left: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wbu-btn:hover,
+.wbu-btn.is-on {
+  background: var(--wb-btn-hover);
+  color: var(--text);
+}
+
+.wbu-btn > .i {
+  flex: none;
+}
+
+.pop.wbu-pop,
+.pop.wbu-pop[popover] {
+  display: flex;
+  flex-direction: column;
+  width: 440px !important;
+  max-width: calc(100vw - 24px);
+  max-height: min(720px, 82vh);
+  padding: 0;
+  overflow: hidden;
+}
+
+.wbu {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.wbu-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.wbu-head b {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.wbu-range {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.wbu-range-seg {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wbu-range-seg:hover {
+  color: var(--text);
+}
+
+.wbu-range-seg.is-on {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.wbu-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--divider);
+}
+
+.wbu-h {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.wbu-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.wbu-total b {
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.wbu-total-sub {
+  flex-basis: 100%;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.wbu-chart {
+  display: flex;
+  min-height: 170px;
+}
+
+.wbu-chart .usage-chart-h {
+  font-size: 12px;
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.wbu-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.wbu-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wbu-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.wbu-legend b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.wbu-limits {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.wbu-acc {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wbu-acc-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.wbu-acc-top b {
+  min-width: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.wbu-acc-sub {
+  min-width: 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.wbu-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.wbu-error {
+  margin: 0;
+  color: var(--red);
+  font-size: 12px;
+}
+
+@container wb-page (max-width: 900px) {
+  .wbu-btn {
+    padding: 0 8px;
+  }
+}

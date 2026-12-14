@@ -478,7 +478,6 @@ function LauncherDialog({
       const p = programs.find((x) => x.program === row.program)!;
       const expandable = row.program !== "shell" && accountsOf(row.program).length > 0;
       const open = row.program !== "shell" && expanded[row.program];
-      const showPill = row.program === "claude" ? Boolean(claudeBest) : row.program === "agy" ? Boolean(agyBest) : false;
       return (
         <div key={row.key} {...rowProps(row)}>
           <span className={"wbl-tile wbl-tile-" + row.program}>
@@ -488,7 +487,6 @@ function LauncherDialog({
             <span className="wbl-label">{p.label}</span>
             <span className="wbl-desc">{p.desc}</span>
           </span>
-          {showPill ? <span className="wbl-pill">Most room</span> : null}
           {on ? enterKbd : null}
           {expandable ? (
             <button
@@ -516,13 +514,11 @@ function LauncherDialog({
       if (!a) return null;
       const muted = isClaude ? claudeMuted(a as ClaudeAccount) : agyMuted(a as AntigravityAccount);
       const note = isClaude ? claudeNote(a as ClaudeAccount) : agyNote(a as AntigravityAccount);
-      const best = isClaude ? claudeBest?.name === a.name : agyBest?.name === a.name;
       const props = rowProps(row);
       return (
         <div key={row.key} {...props} className={props.className + " wbl-sub" + (muted ? " is-muted" : "")}>
           <span className="wbl-sub-label">{a.display_name}</span>
           <span className="wbl-desc">{[isClaude ? "Claude Code" : "Antigravity", note].filter(Boolean).join(" · ")}</span>
-          {best ? <span className="wbl-pill">Most room</span> : null}
           {on ? enterKbd : null}
         </div>
       );

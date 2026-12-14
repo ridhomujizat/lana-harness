@@ -77,6 +77,7 @@ import { WbGitContext, useWbGit, useWorkbenchGit } from "./workbench-git-state";
 import { emitGitRootEvent } from "../api/workbench-git";
 import { baseName, isUnder, repoDisplay } from "./workbench-git-model";
 import { ProgramTile, TabTiles, programKey } from "./workbench-tile";
+import { WorkbenchUsageButton } from "./workbench-usage";
 import { AccountsPanel, AccountsPopover, AgentHookNotice, accountLine, agyLine, createAccountSession, type AccountActions } from "./workbench-accounts";
 import { FREE_TEXT_OPTION, WorkbenchPanel, cleanDialogText, useLiveDialog } from "./workbench-panel";
 import type { GitTab } from "./workbench-git-panel";
@@ -3058,6 +3059,7 @@ export function WorkbenchPage() {
               {git.toggleButton}
             </>
           )}
+          <WorkbenchUsageButton />
         </div>
         <div className="wb-workspace">
           {!loaded ? (
