@@ -366,6 +366,8 @@ func (t *Transcript) processLine(raw []byte) {
 		t.processEvent(ln)
 	case "token_usage_record":
 		// The token_count event carries the cumulative usage the chat shows.
+	case "world_state":
+		// Codex's snapshot of the workspace for the model, not a chat item.
 	default:
 		t.bumpUnknown()
 	}
@@ -553,8 +555,9 @@ func (t *Transcript) processResponseItem(ln rawLine) {
 		t.processToolCall(ln, p, true)
 	case "custom_tool_call_output", "function_call_output":
 		t.processToolOutput(ln, p)
-	case "additional_tools":
-		// Harness bookkeeping, not a chat item.
+	case "additional_tools", "configuration_update":
+		// Harness bookkeeping (tool lists, mid-thread settings), not a chat
+		// item.
 	default:
 		t.bumpUnknown()
 	}

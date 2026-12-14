@@ -411,3 +411,24 @@ func TestRolloutQuestion(t *testing.T) {
 		t.Errorf("unknown lines = %d, want 0", n)
 	}
 }
+
+// Codex 0.172 writes world_state lines and configuration_update items in live
+// rollouts; they are bookkeeping, not unknown lines (REQ-WCX-005).
+func TestTranscriptBookkeepingLinesAreKnown(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	lines := `{"timestamp":"2026-12-14T00:00:00Z","type":"session_meta","payload":{"id":"01a27527-72a1-7c42-a542-f5c0a8e961e5","cwd":"/w","cli_version":"0.172.0"}}
+{"timestamp":"2026-12-14T00:00:01Z","type":"world_state","payload":{"cwd":"/w"}}
+{"timestamp":"2026-12-14T00:00:02Z","type":"response_item","payload":{"type":"configuration_update","settings":{}}}
+{"timestamp":"2026-12-14T00:00:03Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}
+`
+	if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	tr := Open(path, "")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+	if got := tr.Meta().UnknownLines; got != 0 {
+		t.Fatalf("unknown lines = %d, want 0", got)
+	}
+}
