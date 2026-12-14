@@ -2793,6 +2793,7 @@ export function WorkbenchPage() {
         if (next) setTimeout(() => chime("done"), 30);
       }}
       onOpenSession={openSession}
+      onCloseSession={actions.onClose}
       {...(phone
         ? {}
         : {
