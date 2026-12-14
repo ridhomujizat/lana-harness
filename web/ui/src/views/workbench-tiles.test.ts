@@ -28,13 +28,13 @@ describe("program tile table", () => {
     expect(tile.logo).toBe("claude");
   });
 
-  it("gives codex a near-white tile with a dark mono logo", () => {
+  it("gives codex a dark tile with a white mono logo, like the Codex app icon", () => {
     const tile = tileFor("codex");
-    expect(tile.bg).toBe("#F7F7F7");
-    expect(tile.fg).toBe("#1A1A1A");
+    expect(tile.bg).toBe("#0D0D0D");
+    expect(tile.fg).toBe("#FFFFFF");
     expect(tile.glyph).toBe("mono");
     expect(tile.logo).toBe("codex");
-    expect(tile.border).toBe("rgba(26, 26, 26, 0.16)");
+    expect(tile.border).toBeUndefined();
   });
 
   it("gives a mono agent the near-black tile", () => {
