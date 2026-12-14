@@ -77,6 +77,13 @@ var (
 	chatPickerLockWait  = time.Second
 )
 
+// chatQuestionOpenWait and chatQuestionPoll bound how long answering a Codex
+// question waits for its answer picker to open (spec 88 REQ-WCX-005).
+var (
+	chatQuestionOpenWait = 2 * time.Second
+	chatQuestionPoll     = 50 * time.Millisecond
+)
+
 // chatModelsTTL is how long the model list probed from an agy pane is reused
 // before the picker is walked again. It is a variable so tests can shorten it.
 var chatModelsTTL = 10 * time.Minute
@@ -595,6 +602,11 @@ func (s *Server) handleWorkbenchChatKeys(w http.ResponseWriter, r *http.Request)
 		seqs = append(seqs, b)
 	}
 	hub := s.getChatHub(r.PathValue("id"))
+	if sess.Agent == "codex" {
+		// A pending Codex question opens its answer picker on the first answer
+		// key (spec 88 REQ-WCX-005).
+		s.openCodexQuestion(hub)
+	}
 	for i, b := range seqs {
 		if i > 0 {
 			time.Sleep(chatKeyGap)
@@ -605,6 +617,42 @@ func (s *Server) handleWorkbenchChatKeys(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// openCodexQuestion opens Codex's question answer picker when the question is
+// still pending on screen, then waits for it, so the answer keys that follow
+// land on the picker instead of the main prompt. It is a no-op while the picker
+// is already open or no question is pending (spec 88 REQ-WCX-005).
+func (s *Server) openCodexQuestion(hub *chatHub) {
+	hub.mu.Lock()
+	live, agent := hub.live, hub.agent
+	hub.mu.Unlock()
+	if agent != "codex" || live == nil || live.Dialog == nil || live.Dialog.Kind != "question" {
+		return
+	}
+
+	hub.addView()
+	defer hub.removeView()
+	mirror := hub.waitMirror(chatMirrorWait)
+	if mirror == nil {
+		return
+	}
+	if q := codexchat.ParseScreen(mirror.Lines()).Question; q == nil || q.Open {
+		return
+	}
+	if err := hub.write([]byte(codexchat.QuestionOpenKey)); err != nil {
+		return
+	}
+	deadline := time.Now().Add(chatQuestionOpenWait)
+	for {
+		if q := codexchat.ParseScreen(mirror.Lines()).Question; q != nil && q.Open {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			return
+		}
+		time.Sleep(chatQuestionPoll)
+	}
 }
 
 // handleWorkbenchChatMode answers POST …/chat/mode (REQ-WC-033): it presses
@@ -2118,7 +2166,11 @@ type chatHub struct {
 	liveSentAt    time.Time
 	screenEffort  string
 	screenVersion string
-	models        *chatModelsCache
+	// pendingQuestion is true while a Codex question waits for its answer
+	// picker to open: the card shows but the main prompt still takes input
+	// (spec 88 REQ-WCX-005).
+	pendingQuestion bool
+	models          *chatModelsCache
 
 	writeMu      sync.Mutex
 	pickerMu     sync.Mutex
@@ -2357,14 +2409,15 @@ func (h *chatHub) updateLive(sess workbench.Session) {
 		lines, marked = h.mirror.Snapshot()
 	}
 	var (
-		status      string
-		mode        string
-		effort      string
-		model       string
-		version     string
-		inputEmpty  bool
-		screenState string
-		parsed      *claudechat.Dialog
+		status          string
+		mode            string
+		effort          string
+		model           string
+		version         string
+		inputEmpty      bool
+		screenState     string
+		questionPending bool
+		parsed          *claudechat.Dialog
 	)
 	switch h.agent {
 	case "agy":
@@ -2375,6 +2428,7 @@ func (h *chatHub) updateLive(sess workbench.Session) {
 		screen := codexchat.ParseScreen(lines)
 		status, effort, model = screen.Status, screen.Effort, screen.Model
 		inputEmpty, parsed = screen.InputEmpty, screen.Dialog
+		questionPending = screen.Question != nil && !screen.Question.Open
 		switch {
 		case screen.Exited:
 			screenState = "exited"
@@ -2412,6 +2466,7 @@ func (h *chatHub) updateLive(sess workbench.Session) {
 	if b, err := json.Marshal(live); err == nil {
 		h.liveJSON = string(b)
 	}
+	h.pendingQuestion = questionPending
 	h.screenEffort = effort
 	h.screenVersion = version
 }
@@ -2637,11 +2692,13 @@ func (h *chatHub) dropModels() {
 // hasDialog reports whether the hub's live state holds an open dialog, the same
 // state the stream publishes (REQ-WC-031). Reading h.live keeps `say` in step
 // with the updateLive gating, which hides a parsed dialog the chat does not
-// show.
+// show. A Codex question that has not opened its answer picker is not modal:
+// the main prompt still takes input, so it does not block say (spec 88
+// REQ-WCX-005).
 func (h *chatHub) hasDialog() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.live != nil && h.live.Dialog != nil
+	return h.live != nil && h.live.Dialog != nil && !h.pendingQuestion
 }
 
 // currentLive returns the hub's last live state, or nil.

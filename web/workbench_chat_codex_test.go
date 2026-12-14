@@ -13,6 +13,7 @@ import (
 
 	"github.com/ridhomujizat/lana-harness/internal/workbench"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/claudechat"
+	"github.com/ridhomujizat/lana-harness/internal/workbench/codexchat"
 )
 
 // Spec 88 REQ-WCX-005: the Codex chat view reads the rollout for the transcript
@@ -396,5 +397,105 @@ func TestWorkbenchChatCodexModeOffersNone(t *testing.T) {
 	}
 	if ctrl := fake.streamFor("abc", "control"); ctrl != nil && bytes.Contains(ctrl.input(), []byte("\x1b[Z")) {
 		t.Fatal("Shift+Tab was sent to a Codex pane")
+	}
+}
+
+// waitCodexQuestion waits for the hub's live state to report the question tool's
+// prompt (spec 88 REQ-WCX-005).
+func waitCodexQuestion(t *testing.T, hub *chatHub) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		live := hub.currentLive()
+		if live != nil && live.Dialog != nil && live.Dialog.Kind == "question" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no question on the live state")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// newCodexQuestionTest returns a Codex pane showing the pending question
+// fixture, with its answer picker pushed when the daemon presses Shift+Left.
+func newCodexQuestionTest(t *testing.T) (*Server, *http.Cookie, string, *fakeWorkbench, *chatHub) {
+	t.Helper()
+	s, cookie, csrf, fake := newCodexChatTestServer(t)
+	hub := s.getChatHub("abc")
+	stopHubAfter(t, hub)
+	hub.addView()
+
+	view := waitFakeStream(t, fake, "abc", "view")
+	raw := codexScreenFixture(t, "question-pending.txt")
+	view.push([]byte(strings.ReplaceAll(string(raw), "\n", "\r\n")))
+	waitCodexQuestion(t, hub)
+
+	open := codexScreenFixture(t, "question-open.txt")
+	open = []byte(strings.ReplaceAll(string(open), "\n", "\r\n"))
+	fake.controlHook = func(p []byte) {
+		if string(p) == codexchat.QuestionOpenKey {
+			fake.pushView("abc", open)
+		}
+	}
+	return s, cookie, csrf, fake, hub
+}
+
+// TestWorkbenchChatCodexQuestionAnswer answers option 2 (Green) of a pending
+// question: the daemon opens the picker with Shift+Left, moves the cursor once
+// and presses Enter (spec 88 REQ-WCX-005).
+func TestWorkbenchChatCodexQuestionAnswer(t *testing.T) {
+	s, cookie, csrf, fake, hub := newCodexQuestionTest(t)
+	if hub.hasDialog() {
+		t.Fatal("a pending question blocked the chat")
+	}
+
+	rr := workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/keys", `{"keys":["down","enter"]}`, cookie, csrf)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("answer status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	ctrl := fake.streamFor("abc", "control")
+	if ctrl == nil {
+		t.Fatal("no control stream")
+	}
+	want := codexchat.QuestionOpenKey + "\x1b[B" + "\r"
+	if got := string(ctrl.input()); got != want {
+		t.Fatalf("control input = %q, want %q", got, want)
+	}
+}
+
+// TestWorkbenchChatCodexQuestionWriteIn types a custom answer: the daemon opens
+// the picker, moves to the Other row, types the text as plain bytes and presses
+// Enter (spec 88 REQ-WCX-005).
+func TestWorkbenchChatCodexQuestionWriteIn(t *testing.T) {
+	s, cookie, csrf, fake, _ := newCodexQuestionTest(t)
+
+	rr := workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/keys",
+		`{"keys":["down","down","down","text:Purple","enter"]}`, cookie, csrf)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("answer status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	ctrl := fake.streamFor("abc", "control")
+	if ctrl == nil {
+		t.Fatal("no control stream")
+	}
+	want := codexchat.QuestionOpenKey + "\x1b[B\x1b[B\x1b[B" + "Purple" + "\r"
+	if got := string(ctrl.input()); got != want {
+		t.Fatalf("control input = %q, want %q", got, want)
+	}
+}
+
+// TestWorkbenchChatCodexQuestionPendingSay checks the main prompt still takes a
+// message while the question only waits for its picker to open (spec 88
+// REQ-WCX-005).
+func TestWorkbenchChatCodexQuestionPendingSay(t *testing.T) {
+	s, cookie, csrf, _, hub := newCodexQuestionTest(t)
+	if hub.hasDialog() {
+		t.Fatal("a pending question reports an open dialog")
+	}
+
+	rr := workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/say", `{"text":"hi"}`, cookie, csrf)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("say status = %d, body = %q", rr.Code, rr.Body.String())
 	}
 }

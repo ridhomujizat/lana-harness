@@ -56,6 +56,7 @@ type Screen struct {
 	Input        string             // typed input text ("" when empty or a placeholder)
 	Command      string             // command of an open approval dialog, after "$ "
 	Dialog       *claudechat.Dialog // open approval or numbered dialog, or nil
+	Question     *Question          // question tool prompt (pending or open), or nil
 	Picker       *ModelPicker       // open "/model" model picker, or nil
 	EffortPicker *EffortPicker      // open "/model" effort picker, or nil
 	Exited       bool               // the pane printed its resume command
@@ -82,6 +83,9 @@ func ParseScreen(lines []string) Screen {
 		s.Picker = &p
 	} else if p, ok := ParseEffortPicker(lines); ok {
 		s.EffortPicker = &p
+	} else if q, ok := parseQuestion(lines); ok {
+		s.Question = &q
+		s.Dialog = q.Dialog()
 	} else {
 		s.Dialog, s.Command = parseDialog(lines)
 	}

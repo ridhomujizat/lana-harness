@@ -63,10 +63,12 @@ type Transcript struct {
 	lastInfo os.FileInfo
 	seq      int
 
-	items   []claudechat.Item
-	index   map[string]int    // item id -> position in items
-	calls   map[string]string // call id -> tool item id
-	changed map[int]bool      // positions changed by the current Poll
+	items         []claudechat.Item
+	index         map[string]int    // item id -> position in items
+	calls         map[string]string // call id -> tool item id
+	questionCalls map[string]string // call id -> question item id
+	skippedCalls  map[string]bool   // call ids whose output the chat hides
+	changed       map[int]bool      // positions changed by the current Poll
 
 	meta        claudechat.Meta
 	session     SessionMeta
@@ -153,6 +155,7 @@ type responsePayload struct {
 	Phase     string          `json:"phase"`
 	Content   []contentPart   `json:"content"`
 	Name      string          `json:"name"`
+	Namespace string          `json:"namespace"`
 	CallID    string          `json:"call_id"`
 	Input     string          `json:"input"`
 	Arguments json.RawMessage `json:"arguments"`
@@ -170,10 +173,12 @@ type contentPart struct {
 // working directory; session_meta overrides it once read.
 func Open(path, cwd string) *Transcript {
 	return &Transcript{
-		path:  path,
-		cwd:   cwd,
-		index: map[string]int{},
-		calls: map[string]string{},
+		path:          path,
+		cwd:           cwd,
+		index:         map[string]int{},
+		calls:         map[string]string{},
+		questionCalls: map[string]string{},
+		skippedCalls:  map[string]bool{},
 	}
 }
 
@@ -332,6 +337,8 @@ func (t *Transcript) resetState() {
 	t.items = nil
 	t.index = map[string]int{}
 	t.calls = map[string]string{}
+	t.questionCalls = map[string]string{}
+	t.skippedCalls = map[string]bool{}
 	t.meta = claudechat.Meta{}
 	t.session = SessionMeta{}
 	t.limits = RateLimits{}
@@ -539,6 +546,10 @@ func (t *Transcript) processResponseItem(ln rawLine) {
 	case "custom_tool_call":
 		t.processToolCall(ln, p, false)
 	case "function_call":
+		if isQuestionTool(p.Name) {
+			t.processQuestionCall(ln, p)
+			break
+		}
 		t.processToolCall(ln, p, true)
 	case "custom_tool_call_output", "function_call_output":
 		t.processToolOutput(ln, p)
@@ -558,6 +569,9 @@ func (t *Transcript) processMessage(ln rawLine, p responsePayload) {
 	text := contentText(p.Content)
 	switch p.Role {
 	case "user":
+		if t.applyQuestionReply(text) {
+			return
+		}
 		if text == "" || isContextWrapper(text) {
 			return
 		}
@@ -642,6 +656,16 @@ func (t *Transcript) processToolCall(ln rawLine, p responsePayload, function boo
 	callID := p.CallID
 	if callID == "" {
 		callID = p.ID
+	}
+
+	if isHiddenTool(p.Name, p.Namespace) {
+		// Real Codex 0.172 waits for a queued question answer with clock.sleep;
+		// the tool row is noise while the question is on screen (spec 88
+		// REQ-WCX-005).
+		if callID != "" {
+			t.skippedCalls[callID] = true
+		}
+		return
 	}
 
 	var inputText string
@@ -842,12 +866,173 @@ func parseJSString(s string, i int) (string, int, bool) {
 	return "", i, false
 }
 
+// isQuestionTool reports whether name is one of the function names Codex's
+// question tool is exposed under. The async variant is the one codex 0.172
+// calls (spec 88 REQ-WCX-005).
+func isQuestionTool(name string) bool {
+	return name == "request_user_input_async" || name == "request_user_input"
+}
+
+// isHiddenTool reports whether a tool call is one the chat never shows. A
+// clock.sleep while a question waits is the model idling, not work
+// (spec 88 REQ-WCX-005).
+func isHiddenTool(name, namespace string) bool {
+	return name == "sleep" && (namespace == "" || namespace == "clock")
+}
+
+// questionCallArgs is the arguments of a request_user_input(_async) call.
+type questionCallArgs struct {
+	Questions []questionCallItem `json:"questions"`
+}
+
+// questionCallItem is one question of the tool's arguments.
+type questionCallItem struct {
+	Title       string   `json:"title"`
+	Options     []string `json:"options"`
+	MultiSelect bool     `json:"multi_select"`
+}
+
+// processQuestionCall maps a request_user_input(_async) call to a question item.
+// Its output is consumed silently; the answer arrives later as a reply message.
+func (t *Transcript) processQuestionCall(ln rawLine, p responsePayload) {
+	questions := parseQuestionCalls(p.Arguments)
+	if len(questions) == 0 {
+		t.bumpUnknown()
+		return
+	}
+	id := t.lineID(ln)
+	callID := p.CallID
+	if callID == "" {
+		callID = p.ID
+	}
+	t.addItem(claudechat.Item{
+		ID:        id,
+		Kind:      "question",
+		At:        ln.Timestamp,
+		ToolUseID: callID,
+		Questions: questions,
+	})
+	if callID != "" {
+		t.questionCalls[callID] = id
+	}
+}
+
+// parseQuestionCalls reads the questions of a request_user_input call's
+// arguments, a JSON object held either as text or as a JSON value.
+func parseQuestionCalls(raw json.RawMessage) []claudechat.Question {
+	text, _ := decodeFunctionArguments(raw)
+	if text == "" {
+		return nil
+	}
+	var args questionCallArgs
+	if json.Unmarshal([]byte(text), &args) != nil {
+		return nil
+	}
+	out := make([]claudechat.Question, 0, len(args.Questions))
+	for _, q := range args.Questions {
+		opts := make([]claudechat.QuestionOption, 0, len(q.Options))
+		for _, label := range q.Options {
+			opts = append(opts, claudechat.QuestionOption{Label: label})
+		}
+		out = append(out, claudechat.Question{
+			Question:    q.Title,
+			MultiSelect: q.MultiSelect,
+			Options:     opts,
+		})
+	}
+	return out
+}
+
+// questionReplyOpen and questionReplyClose wrap the user message Codex writes
+// with the answer to a question (spec 88 REQ-WCX-005).
+const (
+	questionReplyOpen  = "<send_user_message_question_reply>"
+	questionReplyClose = "</send_user_message_question_reply>"
+)
+
+// questionReply is one answer of the reply message. questionItemId names the
+// call and the question's index as a JSON array string.
+type questionReply struct {
+	Answer         string `json:"answer"`
+	Question       string `json:"question"`
+	QuestionItemID string `json:"questionItemId"`
+}
+
+// applyQuestionReply marks the question item a reply message answers. It reports
+// whether text was a question reply, so the wrapper never becomes a user item.
+func (t *Transcript) applyQuestionReply(text string) bool {
+	s := strings.TrimSpace(text)
+	if !strings.HasPrefix(s, questionReplyOpen) {
+		return false
+	}
+	s = strings.TrimSpace(strings.TrimPrefix(s, questionReplyOpen))
+	s = strings.TrimSpace(strings.TrimSuffix(s, questionReplyClose))
+	var replies []questionReply
+	if json.Unmarshal([]byte(s), &replies) != nil {
+		return true // the wrapper is harness text either way
+	}
+	for _, r := range replies {
+		callID, _, ok := parseQuestionItemID(r.QuestionItemID)
+		if !ok {
+			continue
+		}
+		id, ok := t.questionCalls[callID]
+		if !ok {
+			continue
+		}
+		idx, ok := t.index[id]
+		if !ok {
+			continue
+		}
+		it := &t.items[idx]
+		it.Answered = true
+		switch {
+		case r.Answer == "":
+		case it.Answer == "":
+			it.Answer = r.Answer
+		default:
+			it.Answer += "\n" + r.Answer
+		}
+		t.changed[idx] = true
+	}
+	return true
+}
+
+// parseQuestionItemID reads the call id and question index out of a
+// questionItemId such as ["request_user_input_async","call_…",0].
+func parseQuestionItemID(raw string) (callID string, index int, ok bool) {
+	if raw == "" {
+		return "", 0, false
+	}
+	var parts []json.RawMessage
+	if json.Unmarshal([]byte(raw), &parts) != nil || len(parts) < 2 {
+		return "", 0, false
+	}
+	if json.Unmarshal(parts[1], &callID) != nil || callID == "" {
+		return "", 0, false
+	}
+	if len(parts) >= 3 {
+		_ = json.Unmarshal(parts[2], &index)
+	}
+	return callID, index, true
+}
+
 // processToolOutput applies a tool output line to the tool item its call id
 // names.
 func (t *Transcript) processToolOutput(ln rawLine, p responsePayload) {
 	callID := p.CallID
 	if callID == "" {
 		callID = p.ID
+	}
+	if _, ok := t.questionCalls[callID]; ok {
+		// The {"accepted":true} output only says the question tool took the
+		// prompt; the answer comes later in the reply message, so keep the call
+		// mapped until that message is read (spec 88 REQ-WCX-005).
+		return
+	}
+	if t.skippedCalls[callID] {
+		delete(t.skippedCalls, callID)
+		return
 	}
 	id, ok := t.calls[callID]
 	if !ok {

@@ -37,6 +37,11 @@ type screenWant struct {
 	effortRows    int
 	effortDefault int
 	exitID        string
+	// questionOpen marks the answer picker; questionTitle and questionOptions
+	// are the parsed prompt, and selected is the row under the "›" cursor.
+	questionOpen    bool
+	questionTitle   string
+	questionOptions []string
 }
 
 func TestParseScreenFixtures(t *testing.T) {
@@ -76,6 +81,29 @@ func TestParseScreenFixtures(t *testing.T) {
 		},
 		"model-picker.txt": {
 			kind: "model", modelRows: 8, current: "GPT-6.2-Astra", selectedRow: 2,
+		},
+		"question-answered.txt": {
+			kind: "idle", model: "GPT-6.2-Sol", effort: "low", inputEmpty: true,
+		},
+		"question-open.txt": {
+			kind: "question", questionOpen: true, questionTitle: "Which color do you choose?",
+			questionOptions: []string{"Red", "Green", "Blue", "Write-in..."}, selected: 1,
+		},
+		"question-open-down.txt": {
+			kind: "question", questionOpen: true, questionTitle: "Which color do you choose?",
+			questionOptions: []string{"Red", "Green", "Blue", "Write-in..."}, selected: 2,
+		},
+		"question-other.txt": {
+			kind: "question", questionOpen: true, questionTitle: "Which color do you choose?",
+			questionOptions: []string{"Red", "Green", "Blue", "Write-in..."}, selected: 4,
+		},
+		"question-other-typed.txt": {
+			kind: "question", questionOpen: true, questionTitle: "Which color do you choose?",
+			questionOptions: []string{"Red", "Green", "Blue", "Write-in..."}, selected: 4,
+		},
+		"question-pending.txt": {
+			kind: "question", questionTitle: "Which color do you choose?",
+			questionOptions: []string{"Red", "Green", "Blue", "Write-in..."},
 		},
 		"working-tools.txt": {
 			kind: "working", model: "GPT-6.2-Astra", effort: "medium",
@@ -170,6 +198,29 @@ func TestParseScreenFixtures(t *testing.T) {
 				}
 				if s.EffortPicker.Default != want.effortDefault {
 					t.Errorf("Default = %d, want %d", s.EffortPicker.Default, want.effortDefault)
+				}
+			case "question":
+				if s.Dialog == nil || s.Dialog.Kind != "question" {
+					t.Fatalf("Dialog = %+v, want a question", s.Dialog)
+				}
+				if s.Question == nil || s.Question.Open != want.questionOpen {
+					t.Errorf("Question = %+v, want Open = %v", s.Question, want.questionOpen)
+				}
+				if s.Dialog.Title != want.questionTitle {
+					t.Errorf("Title = %q, want %q", s.Dialog.Title, want.questionTitle)
+				}
+				labels := make([]string, len(s.Dialog.Options))
+				for i, opt := range s.Dialog.Options {
+					labels[i] = opt.Label
+				}
+				if !equalStrings(labels, want.questionOptions) {
+					t.Errorf("Options = %q, want %q", labels, want.questionOptions)
+				}
+				if got := selectedOption(s.Dialog); got != want.selected {
+					t.Errorf("selected option = %d, want %d", got, want.selected)
+				}
+				if s.Picker != nil || s.EffortPicker != nil {
+					t.Errorf("Picker = %+v EffortPicker = %+v, want none", s.Picker, s.EffortPicker)
 				}
 			case "exited":
 				if !s.Exited {

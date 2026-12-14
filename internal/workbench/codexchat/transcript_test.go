@@ -367,3 +367,47 @@ func TestFunctionCallAndOutput(t *testing.T) {
 		t.Errorf("result = %+v status = %q", tool.Result, tool.Status)
 	}
 }
+
+// TestRolloutQuestion covers the real codex 0.172 question tool: the function
+// call becomes one question item, the reply message answers it, and the
+// clock.sleep wait leaves no tool row (spec 88 REQ-WCX-005).
+func TestRolloutQuestion(t *testing.T) {
+	tr, items := pollFixture(t, "question-other.jsonl")
+
+	questions := itemsOfKind(items, "question")
+	if len(questions) != 1 {
+		t.Fatalf("questions = %d, want 1 (%v)", len(questions), idsOf(items))
+	}
+	q := questions[0]
+	if len(q.Questions) != 1 {
+		t.Fatalf("Questions = %+v, want one", q.Questions)
+	}
+	if q.Questions[0].Question != "Which color do you choose?" {
+		t.Errorf("title = %q", q.Questions[0].Question)
+	}
+	labels := make([]string, len(q.Questions[0].Options))
+	for i, opt := range q.Questions[0].Options {
+		labels[i] = opt.Label
+	}
+	if !equalStrings(labels, []string{"Red", "Green", "Blue"}) {
+		t.Errorf("options = %q, want Red, Green, Blue", labels)
+	}
+	if q.ToolUseID != "call_9d97cb0651d34b03a016ea33c283e1d9" {
+		t.Errorf("tool_use_id = %q", q.ToolUseID)
+	}
+	if !q.Answered || q.Answer != "Purple" {
+		t.Errorf("answered = %v answer = %q, want Purple", q.Answered, q.Answer)
+	}
+
+	for _, it := range items {
+		if it.Kind == "tool" && it.Name == "sleep" {
+			t.Errorf("item %s kept the clock.sleep tool row", it.ID)
+		}
+		if strings.Contains(it.Text, "send_user_message_question_reply") {
+			t.Errorf("item %s leaked the question reply wrapper", it.ID)
+		}
+	}
+	if n := tr.Meta().UnknownLines; n != 0 {
+		t.Errorf("unknown lines = %d, want 0", n)
+	}
+}
