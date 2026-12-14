@@ -77,6 +77,7 @@ import { WbGitContext, useWbGit, useWorkbenchGit } from "./workbench-git-state";
 import { emitGitRootEvent } from "../api/workbench-git";
 import { baseName, isUnder, repoDisplay } from "./workbench-git-model";
 import { ProgramTile, TabTiles, programKey } from "./workbench-tile";
+import { WorkbenchUsageButton, WorkbenchUsagePanel } from "./workbench-usage";
 import { AccountsPanel, AccountsPopover, AgentHookNotice, accountLine, agyLine, createAccountSession, type AccountActions } from "./workbench-accounts";
 import { FREE_TEXT_OPTION, WorkbenchPanel, cleanDialogText, useLiveDialog } from "./workbench-panel";
 import type { GitTab } from "./workbench-git-panel";
@@ -882,7 +883,7 @@ function usePhoneFont(): number {
   return useSyncExternalStore(subscribePhoneFont, readPhoneFont, () => PHONE_FONT);
 }
 
-/* REQ-WG-090: the view switch, New terminal, Accounts and the Text size
+/* REQ-WG-090: the view switch, New terminal, Accounts, Usage and the Text size
    stepper, at the top of the phone's space menu. Files and Changes live in
    the bottom tab bar since Workbench UX r2. */
 function PhoneMenuExtra({
@@ -891,12 +892,15 @@ function PhoneMenuExtra({
   agent,
   onNewTerminal,
   onAccounts,
+  onUsage,
 }: {
   onDone: () => void;
   paneId?: string;
   agent?: string;
   onNewTerminal: () => void;
   onAccounts?: () => void;
+  /* The usage sheet (owner, 2026-12-15). */
+  onUsage?: () => void;
 }) {
   const size = usePhoneFont();
   const view = usePaneView(paneId || "", true);
@@ -923,6 +927,7 @@ function PhoneMenuExtra({
         : null}
       {item("plus", "New terminal", onNewTerminal)}
       {onAccounts ? item("users", "Accounts", onAccounts) : null}
+      {onUsage ? item("gauge", "Usage", onUsage) : null}
       <div className="msep" role="separator" />
       <div className="wbg-font-row">
         <span>Text size</span>
@@ -2267,8 +2272,25 @@ export function WorkbenchPage() {
         .catch((err) => setError(errorMessage(err)));
     },
   };
+  /* The phone's usage sheet (the desktop has a popover in the tab bar). */
+  const [usageSheet, setUsageSheet] = useState(false);
+  const { attach: usageAttach, full: usageFull, gripProps: usageGrip } = useSheetDrag(() => setUsageSheet(false));
   const accountsOverlay = (
     <>
+      {usageSheet ? (
+        <div className="wb-sheet-back" onClick={() => setUsageSheet(false)}>
+          <div
+            ref={usageAttach}
+            className={"wb-sheet" + (usageFull ? " is-full" : "")}
+            role="dialog"
+            aria-label="Usage"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="wb-sheet-grip sheet-grip" {...usageGrip} />
+            <WorkbenchUsagePanel />
+          </div>
+        </div>
+      ) : null}
       {accountsAnchor ? (
         <AccountsPopover anchor={accountsAnchor} actions={accountActions} onClose={() => setAccountsAnchor(null)} />
       ) : null}
@@ -2435,6 +2457,7 @@ export function WorkbenchPage() {
                 agent={phonePane ? sessions[phonePane]?.agent : undefined}
                 onNewTerminal={() => setLauncherOpen(true)}
                 onAccounts={() => setAccountsSheet(true)}
+                onUsage={() => setUsageSheet(true)}
               />
             ) : undefined
           }
@@ -2565,7 +2588,7 @@ export function WorkbenchPage() {
   const modalRef = useRef(false);
   useEffect(() => {
     shortcutRef.current = runShortcut;
-    modalRef.current = menu !== null || dialog !== null || accountsAnchor !== null || accountsSheet || launcherOpen;
+    modalRef.current = menu !== null || dialog !== null || accountsAnchor !== null || accountsSheet || usageSheet || launcherOpen;
   });
   useEffect(() => {
     if (phone) return;
@@ -3058,6 +3081,7 @@ export function WorkbenchPage() {
               {git.toggleButton}
             </>
           )}
+          <WorkbenchUsageButton />
         </div>
         <div className="wb-workspace">
           {!loaded ? (

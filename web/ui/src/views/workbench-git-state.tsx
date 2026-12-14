@@ -493,7 +493,8 @@ export function useWorkbenchGit({
     />
   ) : null;
 
-  /* Workbench UX r2: a labelled pair, each half opens the panel on its tab. */
+  /* Workbench UX r2: a pair, each half opens the panel on its tab. Icons and
+     the Changes count only; the tooltip names each (owner, 2026-12-15). */
   const shownOpen = open && motion !== "out";
   const toggleButton = (
     <span className="wbg-toggle-pair" role="group" aria-label="Files and changes">
@@ -506,7 +507,6 @@ export function useWorkbenchGit({
         onClick={() => toggle("files")}
       >
         <Ic name="files" size={15} />
-        <span className="wbg-toggle-label">Files</span>
       </button>
       <button
         type="button"
@@ -517,7 +517,6 @@ export function useWorkbenchGit({
         onClick={() => toggle("changes")}
       >
         <Ic name="git-compare" size={15} />
-        <span className="wbg-toggle-label">Changes</span>
         {count ? <span className="wbg-badge">{count}</span> : null}
       </button>
     </span>

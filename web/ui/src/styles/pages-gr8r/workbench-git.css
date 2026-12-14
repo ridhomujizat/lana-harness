@@ -3059,7 +3059,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   align-items: center;
   gap: 6px;
   height: 22px;
-  padding: 0 8px;
+  padding: 0 7px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -3082,12 +3082,6 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
 
 .wbg-toggle-seg > .i {
   flex: none;
-}
-
-@container wb-page (max-width: 900px) {
-  .wbg-toggle-label {
-    display: none;
-  }
 }
 
 /* Header tabs: icon and label, the active one a filled segment. */

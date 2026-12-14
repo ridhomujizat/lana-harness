@@ -223,7 +223,8 @@ describe("NewTerminalLauncher", () => {
     expect(within(checked).getByText("lana-harness")).toBeTruthy();
     /* Account with most room: Work (20% weekly, tightest 20%). */
     await waitFor(() => expect(screen.getByText("Account Work · 20% used this week")).toBeTruthy());
-    expect(screen.getAllByText("Most room").length).toBe(1);
+    /* The launcher shows no "Most room" pill (owner, 2026-12-15). */
+    expect(screen.queryByText("Most room")).toBeNull();
     /* Antigravity is not installed. */
     expect(screen.queryByText("Antigravity")).toBeNull();
   });

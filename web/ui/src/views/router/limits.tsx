@@ -118,7 +118,7 @@ function money(value: number, currency: string): string {
   return value.toFixed(2) + " " + code;
 }
 
-function balanceText(balance: BalanceLimit): string {
+export function balanceText(balance: BalanceLimit): string {
   return money(balance.total, balance.currency) + " balance";
 }
 
