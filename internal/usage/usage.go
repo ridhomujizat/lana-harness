@@ -1,7 +1,7 @@
 // Package usage reads the local usage history of coding agents (Claude Code,
-// OMP, Antigravity, Command Code and DeepSeek Harness), keeps a folded index
-// on disk, and aggregates it into the usage dashboard payload of API-USG-001
-// (spec 86).
+// OMP, Antigravity, Command Code, DeepSeek Harness and Codex), keeps a folded
+// index on disk, and aggregates it into the usage dashboard payload of
+// API-USG-001 (spec 86).
 //
 // The package is pure data: a later layer wires Store.Scan into the daemon and
 // Store.Dashboard into the HTTP API. It never reads the user's home directory
@@ -11,18 +11,21 @@ package usage
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"time"
 )
 
-// Sources of a usage record (REQ-USG-001..004).
+// Sources of a usage record (REQ-USG-001..004). SourceCodex is the ChatGPT
+// subscription Codex CLI (REQ-WCX-006).
 const (
 	SourceClaude = "claude"
 	SourceOMP    = "omp"
 	SourceAgy    = "agy"
 	SourceCmd    = "cmd"
 	SourceDsh    = "dsh"
+	SourceCodex  = "codex"
 	SourceLana   = "lana"
 	SourceProxy  = "proxy"
 )
@@ -40,18 +43,19 @@ const (
 	geminiDirName      = ".gemini"
 	commandCodeDirName = ".commandcode"
 	dshDirName         = ".dsh"
+	codexDirName       = ".codex"
 )
 
 // Row is the folded usage of one hour, session, project, model and speed.
 // It is the unit stored in the index and aggregated by Dashboard.
 type Row struct {
 	Hour     int64  `json:"h"`   // unix ms, start of the UTC hour
-	Source   string `json:"src"` // "claude" | "omp" | "agy" | "cmd" | "dsh" | "lana" | "proxy"
+	Source   string `json:"src"` // "claude" | "omp" | "agy" | "cmd" | "dsh" | "codex" | "lana" | "proxy"
 	Session  string `json:"s"`   // agent session id
 	Project  string `json:"p"`   // project name (base name of cwd)
 	Model    string `json:"m"`   // model id
 	Fast     bool   `json:"f,omitempty"`
-	LanaHome bool   `json:"l,omitempty"` // agy DB under ~/.lana/antigravity
+	LanaHome bool   `json:"l,omitempty"` // agy DB or Codex account under a Lana home
 
 	Calls int64 `json:"n"`
 
@@ -85,6 +89,13 @@ type AgyRoot struct {
 	Lana bool
 }
 
+// CodexRoot is one Codex home (a CODEX_HOME). Lana is true for a named account
+// below <lana home>/codex (REQ-WCX-006).
+type CodexRoot struct {
+	Dir  string
+	Lana bool
+}
+
 // Roots are the history directories a scan walks. A missing directory is
 // skipped silently.
 type Roots struct {
@@ -93,13 +104,15 @@ type Roots struct {
 	Agy    []AgyRoot
 	Cmd    []string
 	Dsh    []string
+	Codex  []CodexRoot
 }
 
 // DefaultRoots returns the history directories of this Mac:
 // ~/.claude/projects, ~/.omp/agent/sessions, the three ~/.gemini Antigravity
-// conversation directories, ~/.commandcode/projects, ~/.dsh/sessions, and the
-// same three Antigravity directories below every
-// <lanaHome>/antigravity/<account>/.gemini.
+// conversation directories, ~/.commandcode/projects, ~/.dsh/sessions,
+// $CODEX_HOME else ~/.codex, and the same three Antigravity directories below
+// every <lanaHome>/antigravity/<account>/.gemini plus every Codex account below
+// <lanaHome>/codex (REQ-WCX-006).
 func DefaultRoots(userHome, lanaHome string) Roots {
 	gemini := filepath.Join(userHome, geminiDirName)
 	roots := Roots{
@@ -108,6 +121,11 @@ func DefaultRoots(userHome, lanaHome string) Roots {
 		Cmd:    []string{filepath.Join(userHome, commandCodeDirName, "projects")},
 		Dsh:    []string{filepath.Join(userHome, dshDirName, "sessions")},
 	}
+	codexHome := os.Getenv("CODEX_HOME")
+	if codexHome == "" {
+		codexHome = filepath.Join(userHome, codexDirName)
+	}
+	roots.Codex = append(roots.Codex, CodexRoot{Dir: codexHome})
 	addAgy := func(base string, lana bool) {
 		roots.Agy = append(roots.Agy,
 			AgyRoot{Dir: filepath.Join(base, "antigravity-cli", "conversations"), Lana: lana},
@@ -122,6 +140,13 @@ func DefaultRoots(userHome, lanaHome string) Roots {
 			sort.Strings(matches)
 			for _, match := range matches {
 				addAgy(match, true)
+			}
+		}
+		accounts, err := filepath.Glob(filepath.Join(lanaHome, "codex", "*"))
+		if err == nil {
+			sort.Strings(accounts)
+			for _, account := range accounts {
+				roots.Codex = append(roots.Codex, CodexRoot{Dir: account, Lana: true})
 			}
 		}
 	}

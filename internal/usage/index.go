@@ -27,6 +27,7 @@ const (
 	kindAgy    = "agy"
 	kindCmd    = "cmd"
 	kindDsh    = "dsh"
+	kindCodex  = "codex"
 )
 
 // readResult is what one file read contributes to the index.
@@ -36,6 +37,7 @@ type readResult struct {
 	recentIDs []string
 	session   string
 	project   string
+	model     string
 }
 
 // fileState is the index entry of one history file.
@@ -48,6 +50,7 @@ type fileState struct {
 	Offset    int64    `json:"offset,omitempty"`
 	Session   string   `json:"session,omitempty"`
 	Project   string   `json:"project,omitempty"`
+	Model     string   `json:"model,omitempty"`
 	RecentIDs []string `json:"recent_ids,omitempty"`
 	Rows      []Row    `json:"rows,omitempty"`
 }
@@ -339,12 +342,13 @@ func (s *Store) scanJSONLFile(task scanTask, info os.FileInfo, state fileState) 
 	}
 	start := int64(0)
 	recent := []string(nil)
-	session, project := "", ""
+	session, project, model := "", "", ""
 	if mode == jsonlIncremental {
 		start = state.Offset
 		recent = state.RecentIDs
 		session = state.Session
 		project = state.Project
+		model = state.Model
 	}
 
 	var res readResult
@@ -356,11 +360,18 @@ func (s *Store) scanJSONLFile(task scanTask, info os.FileInfo, state fileState) 
 		res, err = readOMP(task.path, start, session, project)
 	case kindCmd:
 		res, err = readCmd(task.path, start, recent, session, project)
+	case kindCodex:
+		res, err = readCodex(task.path, start, session, project, model)
 	default:
 		return fmt.Errorf("usage: unknown file kind %q for %s", task.kind, task.path)
 	}
 	if err != nil {
 		return err
+	}
+	if task.kind == kindCodex {
+		for i := range res.rows {
+			res.rows[i].LanaHome = task.lana
+		}
 	}
 
 	s.mu.Lock()
@@ -383,13 +394,16 @@ func (s *Store) scanJSONLFile(task scanTask, info os.FileInfo, state fileState) 
 	if task.kind == kindClaude || task.kind == kindCmd {
 		next.RecentIDs = res.recentIDs
 	}
-	if task.kind == kindOMP || task.kind == kindCmd {
+	if task.kind == kindOMP || task.kind == kindCmd || task.kind == kindCodex {
 		if res.session != "" {
 			next.Session = res.session
 		}
 		if res.project != "" {
 			next.Project = res.project
 		}
+	}
+	if task.kind == kindCodex && res.model != "" {
+		next.Model = res.model
 	}
 	return nil
 }
@@ -597,6 +611,10 @@ func discover(roots Roots) []scanTask {
 	for _, root := range roots.Dsh {
 		discoverDsh(root, &tasks)
 	}
+	seenCodex := map[string]*codexSeen{}
+	for _, root := range roots.Codex {
+		discoverCodex(root, seenCodex, &tasks)
+	}
 	sort.Slice(tasks, func(i, j int) bool { return tasks[i].path < tasks[j].path })
 	return tasks
 }
@@ -737,4 +755,86 @@ func appendJSONL(dir, kind string, lana bool, tasks *[]scanTask) {
 		}
 		*tasks = append(*tasks, scanTask{path: filepath.Join(dir, entry.Name()), kind: kind, lana: lana})
 	}
+}
+
+// codexSeen is a rollout file already discovered by its resolved real path.
+// owner marks a task found through a real sessions directory (the built-in
+// account); a named account links its sessions/ to the owner's.
+type codexSeen struct {
+	index int
+	owner bool
+}
+
+// discoverCodex walks <root>/sessions/YYYY/MM/DD/rollout-*.jsonl. The sessions
+// directory may be a symlink (a named account shares the owner's history), so
+// the walk follows it and seen dedupes the same rollout by its resolved real
+// path (REQ-WCX-006).
+func discoverCodex(root CodexRoot, seen map[string]*codexSeen, tasks *[]scanTask) {
+	sessions := filepath.Join(root.Dir, "sessions")
+	info, err := os.Lstat(sessions)
+	if err != nil {
+		return
+	}
+	owner := info.Mode()&os.ModeSymlink == 0
+	years, err := os.ReadDir(sessions)
+	if err != nil {
+		return
+	}
+	for _, year := range years {
+		if !year.IsDir() {
+			continue
+		}
+		yearDir := filepath.Join(sessions, year.Name())
+		months, err := os.ReadDir(yearDir)
+		if err != nil {
+			continue
+		}
+		for _, month := range months {
+			if !month.IsDir() {
+				continue
+			}
+			monthDir := filepath.Join(yearDir, month.Name())
+			days, err := os.ReadDir(monthDir)
+			if err != nil {
+				continue
+			}
+			for _, day := range days {
+				if !day.IsDir() {
+					continue
+				}
+				dayDir := filepath.Join(monthDir, day.Name())
+				entries, err := os.ReadDir(dayDir)
+				if err != nil {
+					continue
+				}
+				for _, entry := range entries {
+					name := entry.Name()
+					if entry.IsDir() || !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(name, ".jsonl") {
+						continue
+					}
+					addCodexTask(filepath.Join(dayDir, name), root.Lana, owner, seen, tasks)
+				}
+			}
+		}
+	}
+}
+
+// addCodexTask adds a rollout file once. A rollout already seen through a
+// symlinked account root is re-attributed to the owner root, so the built-in
+// account owns the conversation (REQ-WCX-006).
+func addCodexTask(path string, lana, owner bool, seen map[string]*codexSeen, tasks *[]scanTask) {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		real = path
+	}
+	if previous, ok := seen[real]; ok {
+		if owner && !previous.owner {
+			(*tasks)[previous.index].path = path
+			(*tasks)[previous.index].lana = lana
+			previous.owner = true
+		}
+		return
+	}
+	*tasks = append(*tasks, scanTask{path: path, kind: kindCodex, lana: lana})
+	seen[real] = &codexSeen{index: len(*tasks) - 1, owner: owner}
 }
