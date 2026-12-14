@@ -237,6 +237,7 @@ The router shall keep, per provider, the latest limits the provider reports:
   OpenRouter `x-ratelimit-*`, Anthropic `anthropic-ratelimit-*`), updated on every response;
 - credit limit, usage, and remaining from OpenRouter's key endpoint;
 - account balance from DeepSeek's balance endpoint.
+- account balance from new-api / one-api gateways (`GET /api/usage/token/`, quota converted to USD by `/api/status` `quota_per_unit`, default 500000) for kind `openai_compat`; a host without these endpoints reports nothing.
 
 Balances are fetched when the Router page asks and at most every 5 minutes; snapshots survive a restart.
 A provider that reports nothing shows "Not reported by this provider". The Claude Agent plan windows

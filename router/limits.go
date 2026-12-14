@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"sync"
 	"time"
@@ -358,6 +359,10 @@ func (r *Router) refreshBalances(ctx context.Context, snap *snapshot) {
 			defer wg.Done()
 			u, err := fetcher.FetchBalance(ctx)
 			if err != nil {
+				// A provider without a balance API reports nothing.
+				if errors.Is(err, ErrNotSupported) {
+					return
+				}
 				msg := truncate(Redact(err.Error(), snap.apiKeys(r.opts.secrets, name)...), maxRecordError)
 				r.UpdateLimits(LimitUpdate{Provider: name, Kind: entry.kind, Error: &msg})
 				return

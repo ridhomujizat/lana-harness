@@ -584,15 +584,16 @@ func TestOpenRouterCredit(t *testing.T) {
 	}
 }
 
-// Kinds without a balance API are not balance fetchers.
-func TestBalanceOnlyForDeepSeekAndOpenRouter(t *testing.T) {
+// Kinds without a balance API are not balance fetchers; openai_compat hosts
+// may be new-api or one-api gateways.
+func TestBalanceOnlyForSupportedKinds(t *testing.T) {
 	r := newRouter(t, map[string]core.ProviderConfig{
 		"oa":     {Kind: "openai"},
 		"compat": {Kind: "openai_compat", BaseURL: "http://localhost:1"},
 		"ds":     {Kind: "deepseek"},
 		"or":     {Kind: "openrouter"},
 	})
-	for name, want := range map[string]bool{"oa": false, "compat": false, "ds": true, "or": true} {
+	for name, want := range map[string]bool{"oa": false, "compat": true, "ds": true, "or": true} {
 		p, _ := r.Provider(name)
 		if _, ok := p.(router.BalanceFetcher); ok != want {
 			t.Fatalf("%s balance fetcher=%v want %v", name, ok, want)
