@@ -19,6 +19,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/internal/workbench"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/agychat"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/claudechat"
+	"github.com/ridhomujizat/lana-harness/internal/workbench/codexchat"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/gitinfo"
 )
 
@@ -109,12 +110,16 @@ var chatLocate = claudechat.Locate
 // is a package var so tests can stub it.
 var chatLocateAgy = locateAgyChat
 
+// chatLocateCodex finds the Codex conversation of a Workbench session. It is a
+// package var so tests can stub it.
+var chatLocateCodex = locateCodexChat
+
 // chatHome returns the home directory the transcript lookup and the command
 // scan read. It is a package var so tests can point it at a temp dir.
 var chatHome = os.UserHomeDir
 
-// chatReader is the transcript surface the hub and the handlers use. Both
-// claudechat.Transcript and agychat.Transcript implement it.
+// chatReader is the transcript surface the hub and the handlers use.
+// claudechat.Transcript, agychat.Transcript and codexReader implement it.
 type chatReader interface {
 	Poll() ([]claudechat.Item, bool, error)
 	Snapshot(int) ([]claudechat.Item, bool)
@@ -123,28 +128,42 @@ type chatReader interface {
 	ImageBytes(string) (string, []byte, bool)
 }
 
+// codexReader adapts a codexchat.Transcript to chatReader. A Codex rollout
+// carries no images, so ImageBytes reports none (spec 88 REQ-WCX-005).
+type codexReader struct{ *codexchat.Transcript }
+
+// ImageBytes reports that a Codex rollout holds no images.
+func (codexReader) ImageBytes(string) (string, []byte, bool) { return "", nil, false }
+
 var (
 	_ chatReader = (*claudechat.Transcript)(nil)
 	_ chatReader = (*agychat.Transcript)(nil)
+	_ chatReader = (*codexReader)(nil)
 )
 
 // chatAgentSupported reports whether the chat view serves an agent.
 func chatAgentSupported(agent string) bool {
-	return agent == "claude" || agent == "agy"
+	return agent == "claude" || agent == "agy" || agent == "codex"
 }
 
 // locateChat finds the conversation of a session's agent.
 func locateChat(agent string, sess workbench.Session, home string) (claudechat.Conversation, bool) {
-	if agent == "agy" {
+	switch agent {
+	case "agy":
 		return chatLocateAgy(sess, home)
+	case "codex":
+		return chatLocateCodex(sess, home)
 	}
 	return chatLocate(sess.PID, home)
 }
 
 // openChatTranscript opens the transcript of a session's agent.
 func openChatTranscript(agent, path, cwd string) chatReader {
-	if agent == "agy" {
+	switch agent {
+	case "agy":
 		return agychat.Open(path, cwd)
+	case "codex":
+		return codexReader{codexchat.Open(path, cwd)}
 	}
 	return claudechat.Open(path, cwd)
 }
@@ -221,6 +240,46 @@ func agyTranscriptStarted(path string) time.Time {
 		return time.Time{}
 	}
 	return at
+}
+
+// locateCodexChat finds the Codex conversation of a Workbench session (spec 88
+// REQ-WCX-005): the id and CODEX_HOME the core recorded for the pane. An empty
+// home is the owner's CODEX_HOME, else ~/.codex. A known id whose rollout does
+// not exist yet is reported with an empty Path, which the caller shows as
+// waiting.
+func locateCodexChat(sess workbench.Session, home string) (claudechat.Conversation, bool) {
+	if sess.ConversationAgent != "codex" || !codexchat.ValidID(sess.ConversationID) {
+		return claudechat.Conversation{}, false
+	}
+	cwd := sess.Cwd
+	if cwd == "" {
+		cwd = sess.Dir
+	}
+	codexHome := sess.AgentConfigDir
+	if codexHome == "" {
+		codexHome = codexOwnerHome(home)
+	}
+	conv := claudechat.Conversation{
+		SessionID: sess.ConversationID,
+		Cwd:       cwd,
+		ConfigDir: codexHome,
+	}
+	if path, found := codexchat.Locate(codexHome, sess.ConversationID); found {
+		conv.Path = path
+	}
+	return conv, true
+}
+
+// codexOwnerHome is the built-in Codex account's home: $CODEX_HOME when set,
+// else the owner's ~/.codex (spec 88 REQ-WCX-005).
+func codexOwnerHome(home string) string {
+	if dir := strings.TrimSpace(os.Getenv("CODEX_HOME")); dir != "" {
+		return filepath.Clean(dir)
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".codex")
 }
 
 // ChatUpdate is the GET /chat body and the first SSE event of a stream
@@ -493,15 +552,37 @@ func (s *Server) handleWorkbenchChatSay(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleWorkbenchChatKeys answers POST …/chat/keys (REQ-WC-032).
+// handleWorkbenchChatKeys answers POST …/chat/keys (REQ-WC-032). An option
+// answers a Codex dialog by index; the keys that select it come from
+// codexchat.AnswerKeys (spec 88 REQ-WCX-005).
 func (s *Server) handleWorkbenchChatKeys(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.chatWritable(w, r); !ok {
+	sess, ok := s.chatWritable(w, r)
+	if !ok {
 		return
 	}
 	var body struct {
-		Keys []string `json:"keys"`
+		Keys   []string `json:"keys"`
+		Option *int     `json:"option"`
 	}
 	if !decodeJSONObject(w, r, workbenchBodyLimit, &body) {
+		return
+	}
+	if body.Option != nil {
+		if sess.Agent != "codex" {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", "option answers a Codex dialog only")
+			return
+		}
+		hub := s.getChatHub(r.PathValue("id"))
+		live := hub.currentLive()
+		if live == nil || live.Dialog == nil {
+			writeAPIError(w, http.StatusConflict, "no_dialog", "no dialog is open")
+			return
+		}
+		if err := hub.write([]byte(codexchat.AnswerKeys(live.Dialog, *body.Option))); err != nil {
+			s.writeWorkbenchError(w, "workbench chat keys", err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	seqs := make([][]byte, 0, len(body.Keys))
@@ -537,6 +618,14 @@ func (s *Server) handleWorkbenchChatMode(w http.ResponseWriter, r *http.Request)
 		Mode string `json:"mode"`
 	}
 	if !decodeJSONObject(w, r, workbenchBodyLimit, &body) {
+		return
+	}
+	if sess.Agent == "codex" {
+		// Codex has no Shift+Tab permission cycle in this design (spec 88
+		// REQ-WCX-005): offer no modes and never press Shift+Tab.
+		writeJSON(w, http.StatusOK, struct {
+			Modes []string `json:"modes"`
+		}{Modes: []string{}})
 		return
 	}
 	validMode, parseMode, presses := claudechat.ValidMode, claudeScreenMode, 6
@@ -599,6 +688,10 @@ func (s *Server) handleWorkbenchChatModel(w http.ResponseWriter, r *http.Request
 	}
 	if sess.Agent == "agy" {
 		s.handleWorkbenchChatAgyModel(w, r, sess)
+		return
+	}
+	if sess.Agent == "codex" {
+		s.handleWorkbenchChatCodexModel(w, r, sess)
 		return
 	}
 	if sess.AgentState == "working" {
@@ -689,6 +782,10 @@ func (s *Server) handleWorkbenchChatModels(w http.ResponseWriter, r *http.Reques
 	}
 	sess, ok := s.chatSession(w, r)
 	if !ok {
+		return
+	}
+	if sess.Agent == "codex" {
+		s.handleWorkbenchChatCodexModels(w, r, sess)
 		return
 	}
 	if sess.Agent != "agy" {
@@ -837,6 +934,256 @@ func (s *Server) handleWorkbenchChatAgyModel(w http.ResponseWriter, r *http.Requ
 	}
 	hub.dropModels()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeCodexBusy answers the Codex model routes' busy guard.
+func writeCodexBusy(w http.ResponseWriter) {
+	writeAPIError(w, http.StatusConflict, "busy", "Codex is working; try again when it is idle")
+}
+
+// handleWorkbenchChatCodexModels answers GET …/chat/models for a Codex pane: it
+// opens the "/model" picker, reads its rows and closes it again (spec 88
+// REQ-WCX-005).
+func (s *Server) handleWorkbenchChatCodexModels(w http.ResponseWriter, r *http.Request, sess workbench.Session) {
+	if sess.AgentState == "working" || sess.AgentState == "blocked" {
+		writeCodexBusy(w)
+		return
+	}
+	hub := s.getChatHub(r.PathValue("id"))
+	if hub.hasDialog() {
+		writeCodexBusy(w)
+		return
+	}
+	if !hub.lockPicker(chatPickerLockWait) {
+		writeAPIError(w, http.StatusConflict, "busy", "another model request is in progress")
+		return
+	}
+	defer hub.unlockPicker()
+
+	hub.addView()
+	defer hub.removeView()
+
+	mirror := hub.waitMirror(chatMirrorWait)
+	if mirror == nil {
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "no screen to read the model picker from")
+		return
+	}
+	read, write, press := hub.pickerIO(mirror)
+	if !openCodexModelPicker(read, write) {
+		closeCodexModelPicker(read, press)
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "the model picker did not open")
+		return
+	}
+	defer closeCodexModelPicker(read, press)
+
+	picker, ok := codexchat.ParseModelPicker(read())
+	if !ok {
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "could not read the model picker")
+		return
+	}
+	writeJSON(w, http.StatusOK, chatModelsBody{Models: codexModelRows(picker)})
+}
+
+// handleWorkbenchChatCodexModel answers POST …/chat/model for a Codex pane: it
+// opens the "/model" picker, moves to the model, confirms it, and then picks the
+// effort for this session only (spec 88 REQ-WCX-005). It never presses Enter in
+// the effort picker: Enter changes Codex's global default, while "s" applies the
+// level to this session.
+func (s *Server) handleWorkbenchChatCodexModel(w http.ResponseWriter, r *http.Request, sess workbench.Session) {
+	if sess.AgentState == "working" || sess.AgentState == "blocked" {
+		writeCodexBusy(w)
+		return
+	}
+	var body struct {
+		Model  string `json:"model"`
+		Effort string `json:"effort"`
+	}
+	if !decodeJSONObject(w, r, workbenchBodyLimit, &body) {
+		return
+	}
+	model := strings.TrimSpace(body.Model)
+	effort := strings.TrimSpace(body.Effort)
+	if model == "" {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "model is required")
+		return
+	}
+	hub := s.getChatHub(r.PathValue("id"))
+	if hub.hasDialog() {
+		writeCodexBusy(w)
+		return
+	}
+	if !hub.lockPicker(chatPickerLockWait) {
+		writeAPIError(w, http.StatusConflict, "busy", "another model request is in progress")
+		return
+	}
+	defer hub.unlockPicker()
+
+	hub.addView()
+	defer hub.removeView()
+
+	mirror := hub.waitMirror(chatMirrorWait)
+	if mirror == nil {
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "no screen to read the model picker from")
+		return
+	}
+	read, write, press := hub.pickerIO(mirror)
+	if !openCodexModelPicker(read, write) {
+		closeCodexModelPicker(read, press)
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "the model picker did not open")
+		return
+	}
+	picker, ok := codexchat.ParseModelPicker(read())
+	if !ok {
+		closeCodexModelPicker(read, press)
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "the model picker did not stay open")
+		return
+	}
+	target := codexModelTarget(picker, model)
+	if target < 0 {
+		closeCodexModelPicker(read, press)
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "unknown model")
+		return
+	}
+	if err := write([]byte(codexchat.ModelSelectKeys(picker, target))); err != nil {
+		closeCodexModelPicker(read, press)
+		s.writeWorkbenchError(w, "workbench chat model", err)
+		return
+	}
+	effortPicker, ok := waitCodexEffortPicker(read)
+	if !ok {
+		closeCodexModelPicker(read, press)
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "the effort picker did not open")
+		return
+	}
+	effortTarget := codexEffortTarget(effortPicker, effort)
+	if effortTarget < 0 {
+		closeCodexModelPicker(read, press)
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "unknown effort")
+		return
+	}
+	// EffortSelectKeys ends in "s", never Enter (spec 88 REQ-WCX-005).
+	if err := write([]byte(codexchat.EffortSelectKeys(effortPicker, effortTarget))); err != nil {
+		closeCodexModelPicker(read, press)
+		s.writeWorkbenchError(w, "workbench chat model", err)
+		return
+	}
+	hub.dropModels()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// openCodexModelPicker types Codex's "/model" command and waits for the picker
+// to appear (spec 88 REQ-WCX-005).
+func openCodexModelPicker(read func() []string, write func([]byte) error) bool {
+	ctrlU, _ := claudechat.KeyBytes("ctrl+u")
+	if err := write(ctrlU); err != nil {
+		return false
+	}
+	if err := write(claudechat.PasteBytes("/model", nil)); err != nil {
+		return false
+	}
+	time.Sleep(chatEnterDelay)
+	if err := write([]byte("\r")); err != nil {
+		return false
+	}
+	deadline := time.Now().Add(chatPickerOpenWait)
+	for {
+		if _, ok := codexchat.ParseModelPicker(read()); ok {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+// closeCodexModelPicker presses Esc while a model or effort picker is still up,
+// so a failed request leaves the pane in its normal state. An effort picker
+// goes back to the model picker first, so it may take two presses.
+func closeCodexModelPicker(read func() []string, press func(string) error) {
+	for i := 0; i < 2; i++ {
+		_, modelOpen := codexchat.ParseModelPicker(read())
+		_, effortOpen := codexchat.ParseEffortPicker(read())
+		if !modelOpen && !effortOpen {
+			return
+		}
+		_ = press("esc")
+		deadline := time.Now().Add(chatPickerCloseWait)
+		for {
+			_, m := codexchat.ParseModelPicker(read())
+			_, e := codexchat.ParseEffortPicker(read())
+			if !m && !e {
+				return
+			}
+			if !time.Now().Before(deadline) {
+				break
+			}
+			time.Sleep(chatModePoll)
+		}
+	}
+}
+
+// waitCodexEffortPicker waits for the effort picker the model Enter opened, or
+// reports false after chatPickerOpenWait.
+func waitCodexEffortPicker(read func() []string) (codexchat.EffortPicker, bool) {
+	deadline := time.Now().Add(chatPickerOpenWait)
+	for {
+		if picker, ok := codexchat.ParseEffortPicker(read()); ok {
+			return picker, true
+		}
+		if !time.Now().Before(deadline) {
+			return codexchat.EffortPicker{}, false
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+// codexModelRows converts a Codex picker's rows to the model route's answer.
+// Codex picks the effort on a second screen, so a row carries no effort levels.
+func codexModelRows(picker codexchat.ModelPicker) []chatModel {
+	models := make([]chatModel, len(picker.Models))
+	for i, row := range picker.Models {
+		models[i] = chatModel{Label: row.Label, Current: row.Current}
+	}
+	return models
+}
+
+// codexModelTarget returns the picker row of label, or -1.
+func codexModelTarget(picker codexchat.ModelPicker, label string) int {
+	for i, row := range picker.Models {
+		if row.Label == label {
+			return i
+		}
+	}
+	return -1
+}
+
+// codexEffortTarget returns the effort picker row for effort, or -1. An empty
+// effort keeps the row under the cursor, so the level Codex already shows stays.
+func codexEffortTarget(picker codexchat.EffortPicker, effort string) int {
+	if effort == "" {
+		return picker.Cursor
+	}
+	want := strings.ToLower(strings.TrimSpace(effort))
+	for i, level := range picker.Levels {
+		if strings.ToLower(level.Label) == want {
+			return i
+		}
+	}
+	for i, level := range picker.Levels {
+		label := strings.ToLower(level.Label)
+		switch want {
+		case "xhigh", "extra high":
+			if strings.HasPrefix(label, "extra high") {
+				return i
+			}
+		case "max", "ultra":
+			if level.More {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // pickerIO returns the screen reader, raw writer and named-key presser that
@@ -1157,7 +1504,7 @@ func (s *Server) handleWorkbenchChatCommands(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	if sess.Agent == "agy" {
+	if sess.Agent == "agy" || sess.Agent == "codex" {
 		writeJSON(w, http.StatusOK, struct {
 			Commands []claudechat.Command `json:"commands"`
 		}{Commands: []claudechat.Command{}})
@@ -1465,7 +1812,7 @@ func (s *Server) handleWorkbenchChatAgent(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if sess.Agent == "agy" {
+	if sess.Agent == "agy" || sess.Agent == "codex" {
 		writeAPIError(w, http.StatusNotFound, "not_found", "the agent was not found")
 		return
 	}
@@ -2010,19 +2357,33 @@ func (h *chatHub) updateLive(sess workbench.Session) {
 		lines, marked = h.mirror.Snapshot()
 	}
 	var (
-		status     string
-		mode       string
-		effort     string
-		model      string
-		version    string
-		inputEmpty bool
-		parsed     *claudechat.Dialog
+		status      string
+		mode        string
+		effort      string
+		model       string
+		version     string
+		inputEmpty  bool
+		screenState string
+		parsed      *claudechat.Dialog
 	)
-	if h.agent == "agy" {
+	switch h.agent {
+	case "agy":
 		screen := agychat.ParseScreen(lines)
 		status, mode, effort, model = screen.Status, screen.Mode, screen.Effort, screen.Model
 		version, inputEmpty, parsed = screen.Version, screen.InputEmpty, screen.Dialog
-	} else {
+	case "codex":
+		screen := codexchat.ParseScreen(lines)
+		status, effort, model = screen.Status, screen.Effort, screen.Model
+		inputEmpty, parsed = screen.InputEmpty, screen.Dialog
+		switch {
+		case screen.Exited:
+			screenState = "exited"
+		case screen.Working:
+			screenState = "working"
+		case screen.Idle:
+			screenState = "idle"
+		}
+	default:
 		screen := claudechat.ParseScreenMarked(lines, marked)
 		status, mode, effort = screen.Status, screen.Mode, screen.Effort
 		inputEmpty, parsed = screen.InputEmpty, screen.Dialog
@@ -2031,8 +2392,11 @@ func (h *chatHub) updateLive(sess workbench.Session) {
 	if state == "" {
 		state = "idle"
 	}
+	if screenState != "" {
+		state = screenState
+	}
 	var dialog *claudechat.Dialog
-	if parsed != nil && (state == "blocked" || chatDialogKind(parsed.Kind)) {
+	if parsed != nil && (state == "blocked" || chatDialogKind(parsed.Kind) || (h.agent == "codex" && parsed.Kind == "dialog")) {
 		dialog = parsed
 	}
 	live := &chatLive{

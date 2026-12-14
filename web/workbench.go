@@ -15,6 +15,8 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/ridhomujizat/lana-harness/core"
+	"github.com/ridhomujizat/lana-harness/internal/llmcall"
 	"github.com/ridhomujizat/lana-harness/internal/webfiles"
 	"github.com/ridhomujizat/lana-harness/internal/workbench"
 )
@@ -47,9 +49,10 @@ type WorkbenchBackend interface {
 	Create(ctx context.Context, opts workbench.CreateOptions) (workbench.Session, error)
 	Kill(ctx context.Context, id string) error
 	Restart(ctx context.Context, id string) (workbench.Session, error)
-	// SwitchAccount continues a pane's conversation of agent ("claude" or
-	// "agy") on the account of configDir (claude config dir or agy HOME), ""
-	// for the built-in one (spec 82 REQ-WAS-002, spec 83 REQ-WAG-003).
+	// SwitchAccount continues a pane's conversation of agent ("claude", "agy"
+	// or "codex") on the account of configDir (claude config dir, agy HOME or
+	// Codex CODEX_HOME), "" for the built-in one (spec 82 REQ-WAS-002, spec 83
+	// REQ-WAG-003, spec 88 REQ-WCX-004).
 	SwitchAccount(ctx context.Context, id, agent, configDir string) (workbench.Session, error)
 	Resize(ctx context.Context, id string, cols, rows int) error
 	Layout(ctx context.Context) (json.RawMessage, error)
@@ -249,8 +252,12 @@ type workbenchSwitchAccountBody struct {
 	ClaudeAccount string `json:"claude_account"`
 	// AgyAccount is the account an Antigravity conversation continues on
 	// (spec 83): "antigravity" for the built-in one or an Antigravity account
-	// of the config. Exactly one of the two is set.
+	// of the config. Exactly one of the three is set.
 	AgyAccount string `json:"agy_account"`
+	// CodexAccount is the account a Codex conversation continues on (spec 88
+	// REQ-WCX-004): "codex" for the built-in one or a Codex account of the
+	// Router.
+	CodexAccount string `json:"codex_account"`
 }
 
 // workbenchSwitchRefusals are the core's switch refusals, each answered 409
@@ -284,25 +291,34 @@ func (s *Server) handleWorkbenchSwitchAccount(w http.ResponseWriter, r *http.Req
 	if !decodeJSONObject(w, r, workbenchBodyLimit, &body) {
 		return
 	}
-	claudeName, agyName := strings.TrimSpace(body.ClaudeAccount), strings.TrimSpace(body.AgyAccount)
+	claudeName := strings.TrimSpace(body.ClaudeAccount)
+	agyName := strings.TrimSpace(body.AgyAccount)
+	codexName := strings.TrimSpace(body.CodexAccount)
 	var agent, name, dir string
 	switch {
-	case claudeName != "" && agyName == "":
+	case claudeName != "" && agyName == "" && codexName == "":
 		d, ok := s.claudeAccountDirs(r.Context())[claudeName]
 		if !ok {
 			writeAPIError(w, http.StatusBadRequest, "invalid_request", "claude_account must be claude-code or a Claude Code account of the Router")
 			return
 		}
 		agent, name, dir = "claude", claudeName, d
-	case agyName != "" && claudeName == "":
+	case agyName != "" && claudeName == "" && codexName == "":
 		d, ok := s.agyAccountHomes(r.Context())[agyName]
 		if !ok {
 			writeAPIError(w, http.StatusBadRequest, "invalid_request", "agy_account must be antigravity or an Antigravity account of the Router")
 			return
 		}
 		agent, name, dir = workbench.AgentAgy, agyName, d
+	case codexName != "" && claudeName == "" && agyName == "":
+		d, ok := s.codexAccountHomes(r.Context())[codexName]
+		if !ok {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", "codex_account must be codex or a Codex account of the Router")
+			return
+		}
+		agent, name, dir = workbench.AgentCodex, codexName, d
 	default:
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "set one of claude_account or agy_account")
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "set one of claude_account, agy_account or codex_account")
 		return
 	}
 	if dir != "" {
@@ -311,9 +327,13 @@ func (s *Server) handleWorkbenchSwitchAccount(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
-	if agent == workbench.AgentAgy {
+	switch agent {
+	case workbench.AgentAgy:
 		s.relinkAgyMCP(name, dir)
-	} else {
+	case workbench.AgentCodex:
+		// The core links a named Codex account's shared items before the resume
+		// (spec 88 REQ-WCX-002); the web layer passes the home only.
+	default:
 		s.mirrorClaudeMCP(r.Context(), name)
 	}
 	id := r.PathValue("id")
@@ -331,6 +351,33 @@ func (s *Server) handleWorkbenchSwitchAccount(w http.ResponseWriter, r *http.Req
 	browser, _ := sessionFromContext(r.Context())
 	s.auditWorkbench("switch-account", id, browser)
 	writeJSON(w, http.StatusOK, s.decorateWorkbenchSession(sess))
+}
+
+// codexAccountHomes maps every Codex account of the stored config to its
+// CODEX_HOME: the built-in "codex" to "", each kind=codex provider to
+// llmcall.CodexHomeDir (spec 88 REQ-WCX-004). A config that cannot be read
+// leaves only the built-in account.
+func (s *Server) codexAccountHomes(ctx context.Context) map[string]string {
+	out := map[string]string{core.CodexProvider: ""}
+	if s.configStore == nil {
+		return out
+	}
+	file, err := s.configStore.ConfigFile(ctx)
+	if err != nil || !file.Exists {
+		return out
+	}
+	document, err := parseProviderDocument(file.Raw)
+	if err != nil {
+		return out
+	}
+	for name, table := range document.Providers {
+		if name == core.CodexProvider || mapProviderString(table, "kind") != core.CodexKind {
+			continue
+		}
+		record := providerRecordFromMap(table)
+		out[name] = llmcall.CodexHomeDir(s.providerHome(), name, core.ProviderConfig{Home: record.Home})
+	}
+	return out
 }
 
 // handleWorkbenchKill serves the DELETE of REQ-WB-040 (REQ-WB-043 audit).
