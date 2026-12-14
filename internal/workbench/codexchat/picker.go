@@ -28,10 +28,12 @@ type ModelPicker struct {
 	Cursor int           `json:"cursor"`
 }
 
-// EffortLevel is one row of the "Select Reasoning Level" list.
+// EffortLevel is one row of the "Select Reasoning Level" or "Advanced
+// Reasoning" list. Current marks the row Codex reports as the session's level.
 type EffortLevel struct {
 	Label       string `json:"label"`
 	Default     bool   `json:"default"`
+	Current     bool   `json:"current,omitempty"`
 	More        bool   `json:"more,omitempty"`
 	Description string `json:"description,omitempty"`
 }
@@ -39,13 +41,16 @@ type EffortLevel struct {
 // EffortPicker is the state of an open Codex effort picker: the model it
 // belongs to, its levels and the row under the "›" cursor. Default is the
 // index of the row Codex marks "(default)", or -1 when none is marked.
+// Advanced marks the "Advanced Reasoning" submenu that holds Max and Ultra, so
+// Model is empty there.
 type EffortPicker struct {
-	Model   string        `json:"model"`
-	Levels  []EffortLevel `json:"levels"`
-	Start   int           `json:"start"`
-	Total   int           `json:"total"`
-	Cursor  int           `json:"cursor"`
-	Default int           `json:"default"`
+	Model    string        `json:"model"`
+	Advanced bool          `json:"advanced,omitempty"`
+	Levels   []EffortLevel `json:"levels"`
+	Start    int           `json:"start"`
+	Total    int           `json:"total"`
+	Cursor   int           `json:"cursor"`
+	Default  int           `json:"default"`
 }
 
 // ParseModelPicker reads the "Select Model and Effort" list off the visible
@@ -110,23 +115,31 @@ func parseModelRow(line string) (model PickerModel, selected, ok bool) {
 	return PickerModel{Label: name, Current: current, Description: description}, selected, true
 }
 
-// ParseEffortPicker reads the "Select Reasoning Level for <model>" list off the
-// visible screen rows. ok is false while the list is closed.
+// ParseEffortPicker reads the "Select Reasoning Level for <model>" list or the
+// "Advanced Reasoning" submenu off the visible screen rows. ok is false while
+// neither is open.
 func ParseEffortPicker(lines []string) (EffortPicker, bool) {
 	for i, line := range lines {
 		t := strings.TrimSpace(line)
-		if !strings.HasPrefix(t, effortPickerPrefix) {
+		var picker EffortPicker
+		switch {
+		case strings.HasPrefix(t, effortPickerPrefix):
+			picker.Model = strings.TrimSpace(strings.TrimPrefix(t, effortPickerPrefix))
+		case t == advancedReasoningTitle:
+			picker.Advanced = true
+		default:
 			continue
 		}
-		model := strings.TrimSpace(strings.TrimPrefix(t, effortPickerPrefix))
 		levels, cursor, def, ok := parseEffortRows(lines, i+1)
 		if !ok {
 			return EffortPicker{}, false
 		}
-		return EffortPicker{
-			Model: model, Levels: levels, Start: 0, Total: len(levels),
-			Cursor: cursor, Default: def,
-		}, true
+		picker.Levels = levels
+		picker.Start = 0
+		picker.Total = len(levels)
+		picker.Cursor = cursor
+		picker.Default = def
+		return picker, true
 	}
 	return EffortPicker{}, false
 }
@@ -159,16 +172,26 @@ func parseEffortRows(lines []string, from int) ([]EffortLevel, int, int, bool) {
 }
 
 // parseEffortRow reads one effort row, such as
-// "› 1. Low (default)    Fast responses with lighter reasoning".
+// "› 1. Low (default) (current)  Fast responses with lighter reasoning".
 func parseEffortRow(line string) (EffortLevel, bool, bool) {
 	_, text, selected, ok := parseNumberedRow(line)
 	if !ok {
 		return EffortLevel{}, false, false
 	}
 	name, description := splitNameDescription(text)
-	def := strings.HasSuffix(name, " (default)")
-	if def {
-		name = strings.TrimSpace(strings.TrimSuffix(name, " (default)"))
+	var current, def bool
+markers:
+	for {
+		switch {
+		case strings.HasSuffix(name, " (current)"):
+			current = true
+			name = strings.TrimSpace(strings.TrimSuffix(name, " (current)"))
+		case strings.HasSuffix(name, " (default)"):
+			def = true
+			name = strings.TrimSpace(strings.TrimSuffix(name, " (default)"))
+		default:
+			break markers
+		}
 	}
 	if name == "" {
 		return EffortLevel{}, false, false
@@ -176,6 +199,7 @@ func parseEffortRow(line string) (EffortLevel, bool, bool) {
 	return EffortLevel{
 		Label:       name,
 		Default:     def,
+		Current:     current,
 		More:        strings.HasPrefix(name, "More reasoning"),
 		Description: description,
 	}, selected, true
@@ -260,8 +284,24 @@ func EffortSelectKeys(p EffortPicker, target int) string {
 	if len(p.Levels) == 0 {
 		return ""
 	}
-	cur := clamp(p.Cursor, 0, len(p.Levels)-1)
-	target = clamp(target, 0, len(p.Levels)-1)
+	return effortMoveKeys(p.Cursor, target, len(p.Levels)) + "s"
+}
+
+// EffortMoreKeys returns the keys that move the effort picker's cursor to the
+// "More reasoning…" row target and open the "Advanced Reasoning" submenu with
+// Enter (spec 88 REQ-WCX-005).
+func EffortMoreKeys(p EffortPicker, target int) string {
+	if len(p.Levels) == 0 || target < 0 {
+		return ""
+	}
+	return effortMoveKeys(p.Cursor, target, len(p.Levels)) + keyEnter
+}
+
+// effortMoveKeys returns the arrow keys that move an effort picker's cursor
+// from its current row to target.
+func effortMoveKeys(cursor, target, total int) string {
+	cur := clamp(cursor, 0, total-1)
+	target = clamp(target, 0, total-1)
 	var b strings.Builder
 	for cur < target {
 		b.WriteString(keyDown)
@@ -271,7 +311,6 @@ func EffortSelectKeys(p EffortPicker, target int) string {
 		b.WriteString(keyUp)
 		cur--
 	}
-	b.WriteString("s")
 	return b.String()
 }
 

@@ -23,6 +23,8 @@ const (
 	modelPickerTitle = "Select Model and Effort"
 	// effortPickerPrefix heads the effort picker, followed by the model name.
 	effortPickerPrefix = "Select Reasoning Level for "
+	// advancedReasoningTitle heads the submenu that holds Max and Ultra.
+	advancedReasoningTitle = "Advanced Reasoning"
 	// shortcutHint appears in the footer while the chat input is live.
 	shortcutHint = "? for shortcuts"
 )
@@ -38,7 +40,7 @@ var (
 
 // effortNames are the effort labels the footer shows, longest first so
 // "extra high" wins over "high".
-var effortNames = []string{"extra high", "minimal", "low", "medium", "high", "xhigh"}
+var effortNames = []string{"extra high", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 
 // Screen is what a Codex pane's visible rows say about the conversation:
 // whether Codex is working or idle, its live status line, the footer's model,

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -66,6 +67,36 @@ func codexSettledScreen(model, effort string) []string {
 		"",
 		"  " + model + " " + effort + " · /work",
 		"  ← for agents · ? for shortcuts",
+	}
+}
+
+// writeCodexModelsCache writes a models_cache.json into a CODEX_HOME.
+func writeCodexModelsCache(t *testing.T, home, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(home, "models_cache.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// primeCodexScreen shows an idle recorded screen before a route reads the
+// footer, and waits for the hub's mirror to carry it.
+func primeCodexScreen(t *testing.T, s *Server, fake *fakeWorkbench, fixture string) {
+	t.Helper()
+	hub := s.getChatHub("abc")
+	hub.addView()
+	t.Cleanup(hub.removeView)
+	view := waitFakeStream(t, fake, "abc", "view")
+	raw := codexScreenFixture(t, fixture)
+	view.push([]byte(strings.ReplaceAll(string(raw), "\n", "\r\n")))
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if live := hub.currentLive(); live != nil && live.Effort != "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the idle screen did not reach the mirror")
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
 }
 
@@ -227,23 +258,25 @@ func TestWorkbenchChatCodexApprovalAnswer(t *testing.T) {
 // codexPickerScript feeds the recorded Codex screens to a fake pane in response
 // to the keys the model routes write.
 type codexPickerScript struct {
-	mu     sync.Mutex
-	fake   *fakeWorkbench
-	id     string
-	phase  string
-	model  []string
-	effort []string
-	settle []string
-	writes []string
+	mu       sync.Mutex
+	fake     *fakeWorkbench
+	id       string
+	phase    string
+	model    []string
+	effort   []string
+	advanced []string
+	settle   []string
+	writes   []string
 }
 
 func newCodexPickerScript(t *testing.T, fake *fakeWorkbench, id string) *codexPickerScript {
 	return &codexPickerScript{
-		fake:   fake,
-		id:     id,
-		model:  codexScreenLines(t, "model-picker.txt"),
-		effort: codexScreenLines(t, "effort-picker.txt"),
-		settle: codexSettledScreen("GPT-6.1 Terra", "high"),
+		fake:     fake,
+		id:       id,
+		model:    codexScreenLines(t, "v177-model-picker.txt"),
+		effort:   codexScreenLines(t, "v177-effort-picker.txt"),
+		advanced: codexScreenLines(t, "v177-effort-advanced.txt"),
+		settle:   codexSettledScreen("GPT-6.2-Sol", "low"),
 	}
 }
 
@@ -255,17 +288,37 @@ func (p *codexPickerScript) hook(b []byte) {
 	switch {
 	case p.phase == "" && text == "\r":
 		p.phase = "model"
-		p.fake.pushView(p.id, []byte(strings.Join(p.model, "\r\n")))
+		p.push(p.model)
 	case p.phase == "model" && strings.Contains(text, "\r"):
 		p.phase = "effort"
-		p.fake.pushView(p.id, []byte(strings.Join(p.effort, "\r\n")))
+		p.push(p.effort)
+	case p.phase == "effort" && strings.HasSuffix(text, "\r"):
+		p.phase = "advanced"
+		p.push(p.advanced)
 	case p.phase == "effort" && strings.HasSuffix(text, "s"):
 		p.phase = "done"
-		p.fake.pushView(p.id, []byte(strings.Join(p.settle, "\r\n")))
+		p.push(p.settle)
+	case p.phase == "advanced" && strings.HasSuffix(text, "s"):
+		p.phase = "done"
+		p.push(p.settle)
 	case text == "\x1b":
 		p.phase = "done"
-		p.fake.pushView(p.id, []byte(strings.Join(p.settle, "\r\n")))
+		p.push(p.settle)
 	}
+}
+
+// push shows rows on the fake pane. The caller holds p.mu.
+func (p *codexPickerScript) push(rows []string) {
+	if len(rows) == 0 {
+		return
+	}
+	p.fake.pushView(p.id, []byte(strings.Join(rows, "\r\n")))
+}
+
+func (p *codexPickerScript) setSettle(model, effort string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.settle = codexSettledScreen(model, effort)
 }
 
 func (p *codexPickerScript) snapshotWrites() []string {
@@ -292,10 +345,25 @@ func newCodexChatTestServer(t *testing.T) (*Server, *http.Cookie, string, *fakeW
 	return s, cookie, csrf, fake
 }
 
-// TestWorkbenchChatCodexModels reads the model list from the "/model" picker and
-// closes it with Esc.
+// TestWorkbenchChatCodexModels reads the model list from the "/model" picker,
+// fills each row from the pane's models_cache.json and marks the current effort
+// from the footer (spec 88 REQ-WCX-005).
 func TestWorkbenchChatCodexModels(t *testing.T) {
 	s, cookie, csrf, fake := newCodexChatTestServer(t)
+	codexHome := t.TempDir()
+	writeCodexModelsCache(t, codexHome, `{
+  "models": [
+    {"slug":"gpt-6.2-sol","display_name":"GPT-6.2-Sol","supported_reasoning_levels":[
+      {"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"},{"effort":"ultra"}
+    ],"default_reasoning_level":"low"},
+    {"slug":"gpt-6.1-terra","display_name":"GPT-6.1 Terra","supported_reasoning_levels":[
+      {"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"}
+    ],"default_reasoning_level":"low"}
+  ]
+}`)
+	fake.setSession("abc", func(sess *workbench.Session) { sess.AgentConfigDir = codexHome })
+	primeCodexScreen(t, s, fake, "v177-idle.txt")
+
 	script := newCodexPickerScript(t, fake, "abc")
 	fake.controlHook = script.hook
 
@@ -310,11 +378,23 @@ func TestWorkbenchChatCodexModels(t *testing.T) {
 	if len(body.Models) != 8 {
 		t.Fatalf("models = %+v, want 8", body.Models)
 	}
-	if body.Models[0].Label != "GPT-6.2-Sol" || body.Models[0].Current {
+	if body.Models[0].Label != "GPT-6.3-Astra" || body.Models[0].Current {
 		t.Fatalf("first model = %+v", body.Models[0])
 	}
-	if body.Models[1].Label != "GPT-6.2-Astra" || !body.Models[1].Current {
-		t.Fatalf("second model = %+v", body.Models[1])
+	current := body.Models[1]
+	if current.Label != "GPT-6.2-Sol" || !current.Current || current.Effort != "low" {
+		t.Fatalf("current model = %+v, want GPT-6.2-Sol low", current)
+	}
+	wantLevels := []string{"low", "medium", "high", "xhigh", "max", "ultra"}
+	if !reflect.DeepEqual(current.Efforts, wantLevels) {
+		t.Errorf("current efforts = %q, want %q", current.Efforts, wantLevels)
+	}
+	terra := body.Models[3]
+	if terra.Label != "GPT-6.1 Terra" || terra.Current || terra.Effort != "" {
+		t.Fatalf("terra model = %+v", terra)
+	}
+	if want := []string{"low", "medium", "high", "xhigh"}; !reflect.DeepEqual(terra.Efforts, want) {
+		t.Errorf("terra efforts = %q, want %q", terra.Efforts, want)
 	}
 	escaped := false
 	for _, w := range script.snapshotWrites() {
@@ -329,10 +409,11 @@ func TestWorkbenchChatCodexModels(t *testing.T) {
 
 // TestWorkbenchChatCodexModelSelect moves the model cursor, confirms it, moves
 // the effort cursor and presses "s" for the session only. It never presses
-// Enter in the effort picker, because Enter changes Codex's global default.
+// Enter on a level row, because Enter changes Codex's global default.
 func TestWorkbenchChatCodexModelSelect(t *testing.T) {
 	s, cookie, csrf, fake := newCodexChatTestServer(t)
 	script := newCodexPickerScript(t, fake, "abc")
+	script.setSettle("GPT-6.1 Terra", "high")
 	fake.controlHook = script.hook
 
 	rr := workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/model",
@@ -344,21 +425,83 @@ func TestWorkbenchChatCodexModelSelect(t *testing.T) {
 	writes := script.snapshotWrites()
 	var modelWrite, effortWrite string
 	for _, w := range writes {
-		if w == "\x1b[B\r" {
+		if w == "\x1b[B\x1b[B\r" {
 			modelWrite = w
 		}
 		if strings.HasSuffix(w, "s") && !strings.Contains(w, "\r") {
 			effortWrite = w
 		}
 	}
-	if modelWrite != "\x1b[B\r" {
-		t.Fatalf("model keys = %q, want one Down then Enter", modelWrite)
+	if modelWrite != "\x1b[B\x1b[B\r" {
+		t.Fatalf("model keys = %q, want two Downs then Enter", modelWrite)
 	}
 	if effortWrite != "\x1b[B\x1b[Bs" {
-		t.Fatalf("effort keys = %q, want two Downs then s", effortWrite)
+		t.Fatalf("effort keys = %q, want two Downs from Low then s", effortWrite)
 	}
 	if last := writes[len(writes)-1]; strings.Contains(last, "\r") {
 		t.Fatalf("last write = %q, want no Enter after the effort picker", last)
+	}
+}
+
+// TestWorkbenchChatCodexModelSelectUltra reaches Ultra through the
+// "More reasoning…" row and the "Advanced Reasoning" submenu, confirming the
+// level with "s" (spec 88 REQ-WCX-005).
+func TestWorkbenchChatCodexModelSelectUltra(t *testing.T) {
+	s, cookie, csrf, fake := newCodexChatTestServer(t)
+	script := newCodexPickerScript(t, fake, "abc")
+	script.setSettle("GPT-6.2-Sol", "ultra")
+	fake.controlHook = script.hook
+
+	rr := workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/model",
+		`{"model":"GPT-6.2-Sol","effort":"ultra"}`, cookie, csrf)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+
+	writes := script.snapshotWrites()
+	moreKeys := strings.Repeat("\x1b[B", 4) + "\r"
+	ultraKeys := "\x1b[Bs"
+	var moreWrite, levelWrite string
+	for _, w := range writes {
+		if w == moreKeys {
+			moreWrite = w
+		}
+		if w == ultraKeys {
+			levelWrite = w
+		}
+	}
+	if moreWrite != moreKeys {
+		t.Fatalf("More reasoning keys = %q, want four Downs then Enter", moreWrite)
+	}
+	if levelWrite != ultraKeys {
+		t.Fatalf("Ultra keys = %q, want one Down then s", levelWrite)
+	}
+	if strings.Contains(levelWrite, "\r") {
+		t.Fatalf("Ultra keys = %q, want no Enter on a level row", levelWrite)
+	}
+}
+
+// TestWorkbenchChatCodexModelKeepsCurrentEffort sends no effort and presses "s"
+// on the row Codex marks "(current)", so the level already in use stays.
+func TestWorkbenchChatCodexModelKeepsCurrentEffort(t *testing.T) {
+	s, cookie, csrf, fake := newCodexChatTestServer(t)
+	script := newCodexPickerScript(t, fake, "abc")
+	fake.controlHook = script.hook
+
+	rr := workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/model",
+		`{"model":"GPT-6.2-Sol"}`, cookie, csrf)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+
+	found := false
+	for _, w := range script.snapshotWrites() {
+		if w == "s" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the current effort row was not confirmed with s")
 	}
 }
 

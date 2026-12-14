@@ -61,6 +61,24 @@ func TestParseScreenFixtures(t *testing.T) {
 		"effort-picker.txt": {
 			kind: "effort", effortModel: "GPT-6.1 Terra", effortRows: 5, effortDefault: 0,
 		},
+		"v177-effort-advanced-down.txt": {
+			kind: "effort", effortRows: 2, effortDefault: -1,
+		},
+		"v177-effort-advanced.txt": {
+			kind: "effort", effortRows: 2, effortDefault: -1,
+		},
+		"v177-effort-more-selected.txt": {
+			kind: "effort", effortModel: "GPT-6.2-Sol", effortRows: 5, effortDefault: 0,
+		},
+		"v177-effort-picker.txt": {
+			kind: "effort", effortModel: "GPT-6.2-Sol", effortRows: 5, effortDefault: 0,
+		},
+		"v177-idle.txt": {
+			kind: "idle", model: "GPT-6.2-Sol", effort: "low", inputEmpty: true,
+		},
+		"v177-model-picker.txt": {
+			kind: "model", modelRows: 8, current: "GPT-6.2-Sol", selectedRow: 2,
+		},
 		"exited.txt": {
 			kind: "exited", exitID: "01a27527-72a1-7c42-a542-f5c0a8e961e5",
 		},
