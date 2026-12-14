@@ -153,6 +153,24 @@ describe("usage dashboard (REQ-USG-010)", () => {
     expect(getUsage).toHaveBeenCalledWith("30d", "all", "proxy", NO_DAYS);
   });
 
+  it("lists the Codex source with the OpenAI logo (spec 88 REQ-WCX-006)", async () => {
+    window.location.hash = "#/home?source=codex";
+    vi.mocked(getUsage).mockResolvedValue(
+      makeUsage({
+        sources: [
+          { source: "codex", sessions: 4, cost_usd: 12.5, tokens: 900000, cached_tokens: 700000, first_at: 1 },
+        ],
+      }),
+    );
+    const { container } = render(<HomePage />);
+    expect(await screen.findAllByText("Codex")).not.toHaveLength(0);
+    expect(container.querySelector('[data-agent="codex"]')).toBeTruthy();
+    expect(getUsage).toHaveBeenCalledWith("30d", "all", "codex", NO_DAYS);
+
+    fireEvent.click(screen.getByRole("button", { name: /Codex/ }));
+    expect(await screen.findByRole("menuitem", { name: /Codex/ })).toBeTruthy();
+  });
+
   it("picks a preset from the range picker", async () => {
     vi.mocked(getUsage).mockResolvedValue(makeUsage());
     render(<HomePage />);

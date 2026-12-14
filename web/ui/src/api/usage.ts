@@ -8,7 +8,7 @@ export type UsagePreset = "24h" | "7d" | "30d" | "90d";
 /* "custom" is a first-to-last-day window (REQ-USG-017). */
 export type UsageRange = UsagePreset | "custom";
 export type UsageEnv = "all" | "workbench" | "lana" | "terminal";
-export type UsageSource = "all" | "claude" | "lana" | "omp" | "agy" | "cmd" | "dsh" | "proxy";
+export type UsageSource = "all" | "claude" | "lana" | "omp" | "agy" | "codex" | "cmd" | "dsh" | "proxy";
 
 export interface UsageScan {
   running: boolean;

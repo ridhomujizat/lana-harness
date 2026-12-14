@@ -56,9 +56,9 @@ export function usePaneView(id: string, phone: boolean): PaneView {
 }
 
 /* Agents that have a chat adapter; spec 60 adapters without one show the
-   button disabled (D4). */
+   button disabled (D4). Codex has one too (spec 88 REQ-WCX-005). */
 export function chatSupport(agent?: string): "yes" | "no" | "none" {
-  if (agent === "claude" || agent === "agy") return "yes";
+  if (agent === "claude" || agent === "agy" || agent === "codex") return "yes";
   if (agent === "omp") return "no";
   return "none";
 }

@@ -1,11 +1,11 @@
 import { createContext, useContext } from "react";
 import type { ChatMode } from "../api/workbench-chat";
 
-/* The chat view serves two agents: Claude Code (spec 71) and the
-   Antigravity CLI (agy). Everything the view says or offers that depends on
-   the agent comes from here. */
+/* The chat view serves three agents: Claude Code (spec 71), the Antigravity
+   CLI (agy) and Codex (spec 88). Everything the view says or offers that
+   depends on the agent comes from here. */
 
-export type ChatAgentId = "claude" | "agy";
+export type ChatAgentId = "claude" | "agy" | "codex";
 
 export interface ChatModeInfo {
   id: ChatMode;
@@ -23,9 +23,10 @@ export interface ChatAgentInfo {
   product: string;
   /* The command typed in the pane, for "typed into the same … terminal". */
   command: string;
+  /* The Shift+Tab modes the agent offers; empty hides the mode control. */
   modes: ChatModeInfo[];
-  /* Whether the composer offers Claude's model list; agy's comes from its
-     /model picker instead. */
+  /* Whether the composer offers Claude's model list; agy's and Codex's come
+     from their /model picker instead. */
   pickModel: boolean;
 }
 
@@ -63,8 +64,21 @@ export const AGY_AGENT: ChatAgentInfo = {
   pickModel: false,
 };
 
+/* Codex has no Shift+Tab mode list; its model picker drives /model in the
+   pane, the way agy's does. */
+export const CODEX_AGENT: ChatAgentInfo = {
+  id: "codex",
+  name: "Codex",
+  product: "Codex",
+  command: "codex",
+  modes: [],
+  pickModel: false,
+};
+
 export function chatAgentInfo(agent?: string): ChatAgentInfo {
-  return agent === "agy" ? AGY_AGENT : CLAUDE_AGENT;
+  if (agent === "agy") return AGY_AGENT;
+  if (agent === "codex") return CODEX_AGENT;
+  return CLAUDE_AGENT;
 }
 
 export const ChatAgentContext = createContext<ChatAgentInfo>(CLAUDE_AGENT);

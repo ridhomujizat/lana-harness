@@ -14,11 +14,14 @@ import {
 import {
   createWorkbenchSession,
   getAgentHook,
+  getCodex,
   getWorkbenchClaudeAccount,
   setAgentHook,
   setWorkbenchClaudeAccount,
   switchWorkbenchAccount,
   type AgentHookState,
+  type CodexAccount,
+  type CodexStatus,
   type WorkbenchClaudeAccount,
   type WorkbenchSession,
 } from "../api/workbench";
@@ -42,7 +45,12 @@ import { SWITCH_CORE_OUTDATED } from "./workbench-core";
      the account (spec 83); sign-in is a link + code flow, so a signed-out
      account links to the Router's Antigravity page. There is no default:
      HOME for a whole shell would break it.
-   A search box filters both groups; each group collapses (remembered). */
+   - Codex (GET /v1/router/codex): New tab runs `codex` for the built-in
+     account and `env CODEX_HOME='<home>' codex` for a named one; Switch here
+     moves the focused pane's conversation to the account (spec 88). A
+     signed-out account links to the Router's ChatGPT page. There is no
+     Workbench default, like Antigravity.
+   A search box filters every group; each group collapses (remembered). */
 
 /* Kept here for the callers that import it with the popup. */
 export { agentHookCount } from "./agent-hook-settings";
@@ -66,26 +74,29 @@ export interface AccountActions {
   restartWorkbench?: () => void;
 }
 
-/* Spec 82 REQ-WAS-001 and spec 83 REQ-WAG-003: why Switch here is off. */
+/* Spec 82 REQ-WAS-001, spec 83 REQ-WAG-003 and spec 88 REQ-WCX-004: why
+   Switch here is off. */
 export const SWITCH_NO_CONVERSATION = "No Claude conversation in this pane";
 export const SWITCH_NO_AGY_CONVERSATION = "No Antigravity conversation in this pane";
+export const SWITCH_NO_CODEX_CONVERSATION = "No Codex conversation in this pane";
 export const SWITCH_NOT_SWITCHABLE = "This pane was opened before account switching; use New tab";
 export const SWITCH_SAME_ACCOUNT = "This pane already runs on this account";
 
-export type SwitchAgent = "claude" | "agy";
+export type SwitchAgent = "claude" | "agy" | "codex";
 
 /* Why Switch here is off for an account of `agent` (its folder: the Claude
-   config dir or the agy HOME, "" for none) on the focused pane, "" when it is
-   on. An older core reports nothing about switching: a pane running the
-   agent is then let through, and the daemon answers core_outdated, after
-   which the popup offers New tab. */
+   config dir, the agy HOME or the Codex CODEX_HOME, "" for none) on the
+   focused pane, "" when it is on. An older core reports nothing about
+   switching: a pane running the agent is then let through, and the daemon
+   answers core_outdated, after which the popup offers New tab. */
 export function paneSwitchBlocked(
   focused: WorkbenchSession | null | undefined,
   agent: SwitchAgent,
   builtin: boolean,
   folder: string,
 ): string {
-  const none = agent === "agy" ? SWITCH_NO_AGY_CONVERSATION : SWITCH_NO_CONVERSATION;
+  const none =
+    agent === "agy" ? SWITCH_NO_AGY_CONVERSATION : agent === "codex" ? SWITCH_NO_CODEX_CONVERSATION : SWITCH_NO_CONVERSATION;
   if (!focused) return none;
   if (focused.account_switch === undefined) {
     return focused.agent === agent || focused.resumed_agent === agent ? "" : none;
@@ -106,6 +117,11 @@ export function switchBlocked(focused: WorkbenchSession | null | undefined, a: C
 /* Switch here for an Antigravity account (spec 83). */
 export function agySwitchBlocked(focused: WorkbenchSession | null | undefined, a: AntigravityAccount): string {
   return paneSwitchBlocked(focused, "agy", a.builtin, a.home);
+}
+
+/* Switch here for a Codex account (spec 88). */
+export function codexSwitchBlocked(focused: WorkbenchSession | null | undefined, a: CodexAccount): string {
+  return paneSwitchBlocked(focused, "codex", a.builtin, a.home || "");
 }
 
 /* One Switch here target: the account and the line New tab would run. */
@@ -142,8 +158,9 @@ const REFRESH_MS = 120_000;
 
 export const CLAUDE_MANAGE_HREF = "#/router/providers/claude-code";
 export const AGY_MANAGE_HREF = "#/router/providers/antigravity";
+export const CODEX_MANAGE_HREF = "#/router/providers/codex";
 
-export type AccountGroup = "claude" | "agy";
+export type AccountGroup = "claude" | "agy" | "codex";
 
 export const COLLAPSE_STORAGE_KEY = "lana.workbench.accounts.collapsed";
 
@@ -153,7 +170,7 @@ function readCollapsed(): Partial<Record<AccountGroup, boolean>> {
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       const value = parsed as Record<string, unknown>;
-      return { claude: value.claude === true, agy: value.agy === true };
+      return { claude: value.claude === true, agy: value.agy === true, codex: value.codex === true };
     }
   } catch {
     /* storage blocked or bad JSON: every group starts expanded */
@@ -182,6 +199,15 @@ function claudeMatches(a: ClaudeAccount, query: string): boolean {
 
 function agyMatches(a: AntigravityAccount, query: string): boolean {
   return matchesQuery([a.display_name, a.name, a.email, a.tier, a.label], query);
+}
+
+/* The name a Codex row shows: its label, else its e-mail, else its name. */
+export function codexTitle(a: CodexAccount): string {
+  return a.label || a.email || a.name;
+}
+
+function codexMatches(a: CodexAccount, query: string): boolean {
+  return matchesQuery([a.label, a.email, a.name, a.plan], query);
 }
 
 function until(iso?: string): string {
@@ -267,6 +293,14 @@ export function agyLine(a: AntigravityAccount, statusBinary = ""): string {
   return "env HOME=" + shellQuote(a.home) + " " + envAssign(AGY_FILE_TOKEN_ENV) + " " + binary;
 }
 
+/* The line a pane's shell runs for a Codex account: the built-in CODEX_HOME
+   (the owner's ~/.codex) with plain codex, or the account's own CODEX_HOME. */
+export function codexLine(a: CodexAccount): string {
+  if (a.builtin) return "codex";
+  if (!a.home) return "";
+  return "env CODEX_HOME=" + shellQuote(a.home) + " codex";
+}
+
 function cooling(a: { cooling_until?: string | null }, now = Date.now()): boolean {
   return Boolean(a.cooling_until && Date.parse(a.cooling_until) > now);
 }
@@ -278,6 +312,16 @@ export function sortAccounts<T extends { builtin: boolean; priority?: number; di
       Number(y.builtin) - Number(x.builtin) ||
       (x.priority ?? 0) - (y.priority ?? 0) ||
       x.display_name.localeCompare(y.display_name),
+  );
+}
+
+/* Codex accounts: the built-in one first, then pool order, then its title. */
+export function sortCodexAccounts(accounts: CodexAccount[]): CodexAccount[] {
+  return [...accounts].sort(
+    (x, y) =>
+      Number(y.builtin) - Number(x.builtin) ||
+      (x.priority ?? 0) - (y.priority ?? 0) ||
+      codexTitle(x).localeCompare(codexTitle(y)),
   );
 }
 
@@ -405,6 +449,8 @@ export function AccountsPanel({
   const [error, setError] = useState("");
   const [agy, setAgy] = useState<AntigravityStatus | null>(null);
   const [agyError, setAgyError] = useState("");
+  const [codex, setCodex] = useState<CodexStatus | null>(null);
+  const [codexError, setCodexError] = useState("");
   const [current, setCurrent] = useState<WorkbenchClaudeAccount | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -419,7 +465,7 @@ export function AccountsPanel({
   const searchRef = useRef<HTMLInputElement>(null);
   const focused = actions.focused ?? null;
 
-  /* Both providers in parallel; a failure stays inside its own group. */
+  /* Every provider in parallel; a failure stays inside its own group. */
   const load = useCallback(() => {
     return Promise.all([
       getClaudeAgent()
@@ -434,6 +480,12 @@ export function AccountsPanel({
           setAgyError("");
         })
         .catch((err) => setAgyError(errorMessage(err))),
+      getCodex()
+        .then((status) => {
+          setCodex({ ...status, accounts: sortCodexAccounts(status.accounts || []) });
+          setCodexError("");
+        })
+        .catch((err) => setCodexError(errorMessage(err))),
     ]);
   }, []);
 
@@ -486,6 +538,7 @@ export function AccountsPanel({
 
   const list = useMemo(() => accounts ?? [], [accounts]);
   const agyList = useMemo(() => agy?.accounts ?? [], [agy]);
+  const codexList = useMemo(() => codex?.accounts ?? [], [codex]);
   const best = useMemo(() => mostRoom(list), [list]);
   const agyBest = useMemo(() => agyMostRoom(agyList), [agyList]);
   /* The Workbench default; a name no account has falls back to built-in. */
@@ -499,12 +552,15 @@ export function AccountsPanel({
   const searching = query.trim() !== "";
   const claudeShown = useMemo(() => list.filter((a) => claudeMatches(a, query)), [list, query]);
   const agyShown = useMemo(() => agyList.filter((a) => agyMatches(a, query)), [agyList, query]);
-  /* Antigravity hides while it is not installed and has no accounts; until
-     it is read, only an error shows it. */
+  const codexShown = useMemo(() => codexList.filter((a) => codexMatches(a, query)), [codexList, query]);
+  /* Antigravity and Codex hide while they are not installed and have no
+     accounts; until they are read, only an error shows them. */
   const agyAvailable = agy ? agy.installed || agy.accounts.length > 0 : Boolean(agyError);
+  const codexAvailable = codex ? codex.installed || codex.accounts.length > 0 : Boolean(codexError);
   const showClaude = !searching || claudeShown.length > 0;
   const showAgy = searching ? agyShown.length > 0 : agyAvailable;
-  const noMatch = searching && claudeShown.length === 0 && agyShown.length === 0;
+  const showCodex = searching ? codexShown.length > 0 : codexAvailable;
+  const noMatch = searching && claudeShown.length === 0 && agyShown.length === 0 && codexShown.length === 0;
   const isExpanded = (g: AccountGroup) => searching || !collapsed[g];
 
   const toggle = (g: AccountGroup) => {
@@ -553,6 +609,7 @@ export function AccountsPanel({
   };
   const openNewTab = (t: SwitchTarget) => {
     if (t.agent === "agy") actions.newTab(t.line, undefined, undefined, t.name);
+    else if (t.agent === "codex") actions.newTab(t.line);
     else actions.newTab(t.line, undefined, t.name);
     onClose();
   };
@@ -588,7 +645,8 @@ export function AccountsPanel({
       {confirmSwitch === keyOf(t) ? (
         <div className="wb-acc-confirm" role="group" aria-label={"Switch to " + t.label}>
           <p>
-            {t.agent === "agy" ? "Antigravity" : "Claude"} is working in this pane. Stop it and switch to {t.label}?
+            {t.agent === "agy" ? "Antigravity" : t.agent === "codex" ? "Codex" : "Claude"} is working in this pane. Stop it and
+            switch to {t.label}?
           </p>
           <div className="wb-acc-actions">
             <button type="button" className="wb-acc-act is-main" onClick={() => switchTo(t)}>
@@ -843,6 +901,62 @@ export function AccountsPanel({
                           <Ic name="square-terminal" size={13} /> New tab
                         </button>
                         {switchButton(target, line ? agySwitchBlocked(focused, a) : SWITCH_NO_AGY_CONVERSATION)}
+                      </div>
+                      {switchExtras(target)}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+          </Group>
+        ) : null}
+
+        {showCodex ? (
+          <Group
+            id="codex"
+            agent="codex"
+            title="Codex"
+            count={codex ? (searching ? codexShown.length : codexList.length) : null}
+            expanded={isExpanded("codex")}
+            manageHref={CODEX_MANAGE_HREF}
+            onToggle={() => toggle("codex")}
+            onClose={onClose}
+          >
+            {codexError ? <p className="wb-acc-error">{codexError}</p> : null}
+            {codex && codexList.length === 0 ? <p className="wb-acc-note">No Codex accounts in the Router yet.</p> : null}
+            {codexShown.length ? (
+              <ul className="wb-acc-list" aria-label="Codex accounts">
+                {codexShown.map((a) => {
+                  const line = codexLine(a);
+                  const title = codexTitle(a);
+                  const target: SwitchTarget = { agent: "codex", name: a.name, label: title, line };
+                  const sub = [a.email && a.email !== title ? a.email : "", a.name !== title && a.name !== a.email ? a.name : ""]
+                    .filter(Boolean)
+                    .join(" · ");
+                  return (
+                    <li key={a.name} className="wb-acc-item">
+                      <div className="wb-acc-top">
+                        <span className="wb-acc-num">{codexList.indexOf(a) + 1}</span>
+                        <span className="wb-acc-name" title={a.error || a.home || "~/.codex"}>
+                          <b>{title}</b>
+                          <span>{sub || (a.builtin ? "Built-in" : a.name)}</span>
+                        </span>
+                        <span className="wb-acc-tags">
+                          {a.plan ? <span className="wb-acc-tag">{a.plan}</span> : null}
+                          {!a.signed_in ? <span className="wb-acc-tag is-warn">signed out</span> : null}
+                          {a.disabled ? <span className="wb-acc-tag">disabled</span> : null}
+                        </span>
+                      </div>
+                      <div className="wb-acc-actions">
+                        {!a.signed_in ? (
+                          <a className="wb-acc-act is-main" href={CODEX_MANAGE_HREF} onClick={onClose}>
+                            <Ic name="log-in" size={13} /> Sign in on the Router page
+                          </a>
+                        ) : null}
+                        <button type="button" className="wb-acc-act" disabled={!line} onClick={() => openNewTab(target)}>
+                          <Ic name="square-terminal" size={13} /> New tab
+                        </button>
+                        {switchButton(target, line ? codexSwitchBlocked(focused, a) : SWITCH_NO_CODEX_CONVERSATION)}
                       </div>
                       {switchExtras(target)}
                     </li>

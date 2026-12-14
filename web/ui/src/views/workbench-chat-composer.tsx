@@ -403,7 +403,7 @@ export function Composer(props: ComposerProps) {
       void send();
       return;
     }
-    if (e.key === "Tab" && e.shiftKey) {
+    if (e.key === "Tab" && e.shiftKey && agent.modes.length > 0) {
       e.preventDefault();
       keys(["shift+tab"]);
       return;
@@ -414,7 +414,7 @@ export function Composer(props: ComposerProps) {
     }
   };
 
-  const modeInfo = agent.modes.find((m) => m.id === props.mode) ?? agent.modes[0]!;
+  const modeInfo = agent.modes.find((m) => m.id === props.mode) ?? agent.modes[0];
   const ctx = props.context;
   const pct = ctx && ctx.window ? Math.round((ctx.used / ctx.window) * 100) : 0;
   const menuOpen = !!trigger && caret >= 0 && !disabled;
@@ -619,19 +619,21 @@ export function Composer(props: ComposerProps) {
             if (list.length) void addFiles(list);
           }}
         />
-        <Anchor open={menu === "mode"}>
-          <button type="button" className={"wbc-tool wbc-mode tone-" + (modeInfo.tone || "plain") + (menu === "mode" ? " is-on" : "")} disabled={disabled} onClick={() => setMenu(menu === "mode" ? null : "mode")}>
-            <span>{modeInfo.short}</span>
-            {!compact ? <kbd>⇧⇥</kbd> : null}
-            <Ic name="chevron-down" size={12} />
-          </button>
-          <Pop className="wbc-pop-left" width={330}>
-            {agent.modes.map((m) => (
-              <PopRow key={m.id} label={m.label} desc={m.desc} tone={m.tone} checked={m.id === modeInfo.id} onClick={() => pickMode(m.id)} />
-            ))}
-            <div className="wbc-pop-foot">⇧⇥ to cycle · sent as Shift+Tab</div>
-          </Pop>
-        </Anchor>
+        {modeInfo ? (
+          <Anchor open={menu === "mode"}>
+            <button type="button" className={"wbc-tool wbc-mode tone-" + (modeInfo.tone || "plain") + (menu === "mode" ? " is-on" : "")} disabled={disabled} onClick={() => setMenu(menu === "mode" ? null : "mode")}>
+              <span>{modeInfo.short}</span>
+              {!compact ? <kbd>⇧⇥</kbd> : null}
+              <Ic name="chevron-down" size={12} />
+            </button>
+            <Pop className="wbc-pop-left" width={330}>
+              {agent.modes.map((m) => (
+                <PopRow key={m.id} label={m.label} desc={m.desc} tone={m.tone} checked={m.id === modeInfo.id} onClick={() => pickMode(m.id)} />
+              ))}
+              <div className="wbc-pop-foot">⇧⇥ to cycle · sent as Shift+Tab</div>
+            </Pop>
+          </Anchor>
+        ) : null}
         <span className="wb-spacer" />
         {/* Model and context show on the phone too (owner, 2026-11-23); the
             phone label drops the effort to fit the row. */}
@@ -675,7 +677,7 @@ export function Composer(props: ComposerProps) {
               <div className="wbc-pop-sec">Model</div>
               {!agyModels ? (
                 <div className="wbc-pop-wait">
-                  <Ic name="loader" size={13} className="wbc-spin" /> Reading the models from agy…
+                  <Ic name="loader" size={13} className="wbc-spin" /> Reading the models from {agent.name}…
                 </div>
               ) : (
                 <>
@@ -706,7 +708,9 @@ export function Composer(props: ComposerProps) {
                   })()}
                 </>
               )}
-              <div className="wbc-pop-foot">{working ? "Applies when Antigravity is idle" : "Set with /model in the pane · also agy's default"}</div>
+              <div className="wbc-pop-foot">
+                {working ? "Applies when " + agent.name + " is idle" : "Set with /model in the pane · also " + agent.name + "'s default"}
+              </div>
             </Pop>
           </Anchor>
         )}

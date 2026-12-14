@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { AGY_AGENT, CLAUDE_AGENT, agyModelLabel, chatAgentInfo } from "./workbench-chat-agent";
+import { AGY_AGENT, CLAUDE_AGENT, CODEX_AGENT, agyModelLabel, chatAgentInfo } from "./workbench-chat-agent";
 import { chatSupport } from "./workbench-chat-view";
 
 describe("chat agents", () => {
   it("picks the agent info from the chat's agent", () => {
     expect(chatAgentInfo("agy")).toBe(AGY_AGENT);
+    expect(chatAgentInfo("codex")).toBe(CODEX_AGENT);
     expect(chatAgentInfo("claude")).toBe(CLAUDE_AGENT);
     expect(chatAgentInfo(undefined)).toBe(CLAUDE_AGENT);
   });
@@ -15,6 +16,14 @@ describe("chat agents", () => {
     expect(CLAUDE_AGENT.modes.map((m) => m.id)).toContain("bypassPermissions");
   });
 
+  it("gives Codex no modes and its own /model picker", () => {
+    expect(CODEX_AGENT.name).toBe("Codex");
+    expect(CODEX_AGENT.product).toBe("Codex");
+    expect(CODEX_AGENT.command).toBe("codex");
+    expect(CODEX_AGENT.modes).toEqual([]);
+    expect(CODEX_AGENT.pickModel).toBe(false);
+  });
+
   it("names agy models without the effort suffix", () => {
     expect(agyModelLabel("gemini-4-neon-xhigh")).toBe("Gemini 4 Neon");
     expect(agyModelLabel("gemini-4-hydrogen-high")).toBe("Gemini 4 Hydrogen");
@@ -22,11 +31,11 @@ describe("chat agents", () => {
     expect(agyModelLabel("")).toBe("Model");
   });
 
-  it("opens the chat for Claude Code and Antigravity panes", () => {
+  it("opens the chat for Claude Code, Antigravity and Codex panes", () => {
     expect(chatSupport("claude")).toBe("yes");
     expect(chatSupport("agy")).toBe("yes");
+    expect(chatSupport("codex")).toBe("yes");
     expect(chatSupport("omp")).toBe("no");
-    expect(chatSupport("codex")).toBe("none");
   });
 });
 
