@@ -1032,7 +1032,17 @@ func (s *Server) handleWorkbenchChatCodexModels(w http.ResponseWriter, r *http.R
 		return
 	}
 	cache := readCodexModelsCache(codexSessionHome(sess, chatHomeDir()))
-	writeJSON(w, http.StatusOK, chatModelsBody{Models: codexModelRows(picker, cache, screen.Effort)})
+	effort := screen.Effort
+	if effort == "" {
+		// The footer can be off screen or wrapped; the transcript's turn
+		// context still names the session's effort (REQ-WCX-005).
+		hub.mu.Lock()
+		if meta := hub.metaLocked(); meta != nil {
+			effort = meta.Effort
+		}
+		hub.mu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, chatModelsBody{Models: codexModelRows(picker, cache, effort)})
 }
 
 // handleWorkbenchChatCodexModel answers POST …/chat/model for a Codex pane: it
