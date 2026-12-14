@@ -305,9 +305,9 @@ export function logoFor(provider: ProviderShape | undefined | null, name?: strin
     return "antigravity";
   }
   if (isCodex(key) || (provider && provider.kind === CODEX_KIND)) {
-    /* The Codex mark is a light tile (agent-logo, agent "codex"); a monogram
-       stands in where only ProviderLogo is drawn. */
-    return "";
+    /* The Codex mark: the OpenAI logo on a light grey tile, the same file as
+       the Workbench's agent logo. */
+    return "codex";
   }
   if (!provider) {
     return "";
