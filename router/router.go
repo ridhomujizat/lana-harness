@@ -282,6 +282,15 @@ func (r *Router) build(cfg Config, old *snapshot) (*snapshot, error) {
 		pc.Label = ""
 		next.agy[Antigravity] = pc
 	}
+	if pc, ok := cfg.Providers[Codex]; ok {
+		// REQ-CDX-001: the built-in account's settings, never its home. It is
+		// still an API connection, so the provider loop below builds it.
+		built, err := codexBuiltin(pc)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Providers[Codex] = built
+	}
 	for name, p := range r.opts.providers {
 		kind := "custom"
 		if pc, ok := cfg.Providers[name]; ok && pc.Kind != "" {
@@ -328,6 +337,28 @@ func (r *Router) build(cfg Config, old *snapshot) (*snapshot, error) {
 			return nil, err
 		}
 		next.providers[name] = entry
+	}
+	// REQ-CDX-001: the built-in codex account always exists when the Codex
+	// kind is registered; without a [providers.codex] table it is the bare
+	// account. A build without the Codex adapter skips it silently.
+	if _, ok := next.providers[Codex]; !ok {
+		if _, registered := kindFactory(core.CodexKind); registered {
+			pc := core.ProviderConfig{Kind: core.CodexKind}
+			var entry *providerEntry
+			if old != nil {
+				if prev, ok := old.providers[Codex]; ok && !prev.custom && reflect.DeepEqual(prev.cfg, pc) {
+					entry = prev
+				}
+			}
+			if entry == nil {
+				built, err := r.buildEntry(Codex, pc)
+				if err != nil {
+					return nil, err
+				}
+				entry = built
+			}
+			next.providers[Codex] = entry
+		}
 	}
 	for _, name := range sortedKeys(cfg.Combos) {
 		combo := cfg.Combos[name]

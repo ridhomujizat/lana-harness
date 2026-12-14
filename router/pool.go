@@ -11,7 +11,7 @@ import (
 // the others.
 const (
 	// BuiltinPoolPriority is the priority of a built-in account (claude-code,
-	// antigravity) whose table sets none.
+	// antigravity, codex) whose table sets none.
 	BuiltinPoolPriority = 0
 	// AccountPoolPriority is the priority of any other account that sets
 	// none.
@@ -132,8 +132,13 @@ func (s *snapshot) apiPool(name string) []string {
 			continue
 		}
 		priority := AccountPoolPriority
-		if e.cfg.Priority != nil {
+		switch {
+		case e.cfg.Priority != nil:
 			priority = *e.cfg.Priority
+		case other == Codex:
+			// REQ-CDX-001: the built-in codex account comes first like the
+			// other built-ins.
+			priority = BuiltinPoolPriority
 		}
 		list = append(list, member{name: other, priority: priority})
 	}

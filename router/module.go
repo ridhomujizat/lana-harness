@@ -107,10 +107,10 @@ func missingSecrets(config core.Config, secrets core.Secrets) []missingSecret {
 	used := usedProviders(config)
 	var out []missingSecret
 	for _, name := range sortedKeys(config.Providers) {
-		// A Claude Code or Antigravity account's key is checked by its
-		// runtime on its turn.
+		// A Claude Code or Antigravity account's key is checked by its runtime
+		// on its turn; a Codex account has no API key at all.
 		kind := config.Providers[name].Kind
-		if !used[name] || config.Providers[name].Disabled || kind == core.ClaudeCodeKind || kind == core.AntigravityKind {
+		if !used[name] || config.Providers[name].Disabled || kind == core.ClaudeCodeKind || kind == core.AntigravityKind || kind == core.CodexKind {
 			continue
 		}
 		// REQ-PAF-005: every key of a key pool is checked and each missing
