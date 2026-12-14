@@ -235,7 +235,8 @@ The router shall keep, per provider, the latest limits the provider reports:
 
 - request and token limits, remaining, and reset time from rate-limit response headers (OpenAI and
   OpenRouter `x-ratelimit-*`, Anthropic `anthropic-ratelimit-*`), updated on every response;
-- credit limit, usage, and remaining from OpenRouter's key endpoint;
+- credit limit, usage, and remaining from OpenRouter's key endpoint, or from its account credits
+  endpoint (`/credits`) when the key has no limit;
 - account balance from DeepSeek's balance endpoint.
 - account balance from new-api / one-api gateways (`GET /api/usage/token/`, quota converted to USD by `/api/status` `quota_per_unit`, default 500000) for kind `openai_compat`; a host without these endpoints reports nothing.
 

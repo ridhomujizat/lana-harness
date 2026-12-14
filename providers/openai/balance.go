@@ -159,8 +159,12 @@ func (a *Adapter) deepseekBalance(ctx context.Context) (router.LimitUpdate, erro
 	}}, nil
 }
 
-// openRouterCredit reads GET {base_url}/key. A key without a limit has nil
-// LimitUSD and RemainingUSD.
+// openRouterCredit reads GET {base_url}/key for the key's limit, usage, and
+// remaining. A key with a limit reports them from /key. A key without a limit
+// reports the owner's account credit from GET {base_url}/credits instead:
+// limit = total credits, used = total usage, remaining = total credits - total
+// usage. When /credits fails or reports no total credit, it falls back to the
+// key's usage with nil LimitUSD and RemainingUSD.
 func (a *Adapter) openRouterCredit(ctx context.Context) (router.LimitUpdate, error) {
 	data, err := a.get(ctx, strings.TrimRight(a.cfg.BaseURL, "/")+"/key")
 	if err != nil {
@@ -186,6 +190,25 @@ func (a *Adapter) openRouterCredit(ctx context.Context) (router.LimitUpdate, err
 		}
 		credit.LimitUSD = &limit
 		credit.RemainingUSD = &remaining
+		return router.LimitUpdate{Credit: credit}, nil
+	}
+	data, err = a.get(ctx, strings.TrimRight(a.cfg.BaseURL, "/")+"/credits")
+	if err == nil {
+		var account struct {
+			Data struct {
+				TotalCredits flexNumber `json:"total_credits"`
+				TotalUsage   flexNumber `json:"total_usage"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(data, &account) == nil && account.Data.TotalCredits.set {
+			total := account.Data.TotalCredits.value
+			remaining := max(total-account.Data.TotalUsage.value, 0)
+			return router.LimitUpdate{Credit: &router.Credit{
+				LimitUSD:     &total,
+				UsedUSD:      account.Data.TotalUsage.value,
+				RemainingUSD: &remaining,
+			}}, nil
+		}
 	}
 	return router.LimitUpdate{Credit: credit}, nil
 }
