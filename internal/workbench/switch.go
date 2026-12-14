@@ -57,8 +57,8 @@ func switchableCommand(argv []string) bool {
 }
 
 // switchAgents are the agents whose conversation can move to another account:
-// Claude Code (spec 82) and Antigravity (spec 83).
-var switchAgents = map[string]bool{"claude": true, AgentAgy: true}
+// Claude Code (spec 82), Antigravity (spec 83) and Codex (spec 88).
+var switchAgents = map[string]bool{"claude": true, AgentAgy: true, AgentCodex: true}
 
 // switchStateLocked reports what Session.AccountSwitch says for the session,
 // with the agent whose conversation a switch would resume, the conversation,
@@ -77,16 +77,22 @@ func (s *session) switchStateLocked() (state, agent, conversation, configDir str
 // noConversationError is the no_conversation refusal for agent, named in its
 // message.
 func noConversationError(agent string) error {
-	if agent == AgentAgy {
+	switch agent {
+	case AgentAgy:
 		return &codeError{msg: "No Antigravity conversation in this pane", kind: ErrNoConversation}
+	case AgentCodex:
+		return &codeError{msg: "No Codex conversation in this pane", kind: ErrNoConversation}
 	}
 	return ErrNoConversation
 }
 
 // stillRunningError is the still_running refusal for agent.
 func stillRunningError(agent string) error {
-	if agent == AgentAgy {
+	switch agent {
+	case AgentAgy:
 		return &codeError{msg: "Antigravity did not exit. Exit it in the pane and try again.", kind: ErrStillRunning}
+	case AgentCodex:
+		return &codeError{msg: "Codex did not exit. Exit it in the pane and try again.", kind: ErrStillRunning}
 	}
 	return ErrStillRunning
 }
@@ -100,6 +106,19 @@ func stillRunningError(agent string) error {
 func switchResumeLine(agent, id, configDir, home string, env []string, transcript bool) (string, error) {
 	if agent == AgentAgy {
 		line, ok := agyResumeLine(configDir, "--conversation "+id)
+		if !ok {
+			return "", errSwitchConfigDir
+		}
+		return line, nil
+	}
+	if agent == AgentCodex {
+		// Spec 88 REQ-WCX-004: the same id form as restore, with the named
+		// account's CODEX_HOME prefix.
+		tail := "resume --last"
+		if isCodexID(id) {
+			tail = "resume " + id
+		}
+		line, ok := codexResumeLine(configDir, tail)
 		if !ok {
 			return "", errSwitchConfigDir
 		}
@@ -169,6 +188,11 @@ func (s *session) switchAccount(o SwitchOptions) error {
 	if err != nil {
 		return err
 	}
+	if agent == AgentCodex {
+		// Spec 88 REQ-WCX-002: link the account's shared items before the new
+		// codex starts, under the agy share gate. Fail-open.
+		shareCodexAccount(coreHome(), o.ConfigDir)
+	}
 	since, err := s.stopForeground(p)
 	if errors.Is(err, ErrStillRunning) {
 		return stillRunningError(agent)
@@ -190,6 +214,11 @@ func (s *session) switchAccount(o SwitchOptions) error {
 	if agent == AgentAgy {
 		// The old agy's record must not be matched to the new one.
 		removeAgentRecord(coreHome(), s.id)
+	}
+	if agent == AgentCodex {
+		// Codex has no hook to rewrite the pane record, so the core records the
+		// conversation on its new account home (spec 88 REQ-WCX-003).
+		recordCodexFound(coreHome(), s.id, agentFound{ID: id, ConfigDir: o.ConfigDir})
 	}
 	if _, err := p.write([]byte(line + "\r")); err != nil {
 		return err

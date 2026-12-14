@@ -77,6 +77,15 @@ var agentAdapters = []agentAdapter{
 		resume:  "agy --conversation",
 		cont:    "agy --continue",
 	},
+	{
+		// Spec 88 REQ-WCX-003, REQ-WCX-004: Codex. The conversation comes from
+		// the open files of the pane's foreground codex process.
+		label:   AgentCodex,
+		lookup:  codexLookup,
+		validID: isCodexID,
+		resume:  "codex resume",
+		cont:    "codex resume --last",
+	},
 }
 
 // adapterFor returns the adapter for an agent label, or false for an agent that
@@ -132,6 +141,13 @@ func resumeLine(label, id, configDir, home string, env []string) (string, bool) 
 	if label == "agy" && configDir != "" {
 		// Spec 83 REQ-WAG-002: a named account runs under its HOME again.
 		if line, ok := agyResumeLine(configDir, tail); ok {
+			return line, true
+		}
+	}
+	if label == AgentCodex && configDir != "" {
+		// Spec 88 REQ-WCX-004: a named account runs under its CODEX_HOME
+		// again; a home that is gone or cannot be quoted types the plain form.
+		if line, ok := codexResumeLine(configDir, tail); ok {
 			return line, true
 		}
 	}

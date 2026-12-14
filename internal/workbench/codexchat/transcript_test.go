@@ -1,0 +1,369 @@
+package codexchat
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ridhomujizat/lana-harness/internal/workbench/claudechat"
+)
+
+// pollFixture opens a rollout fixture and returns the reader and its first poll.
+func pollFixture(t *testing.T, name string) (*Transcript, []claudechat.Item) {
+	t.Helper()
+	tr := Open(filepath.Join("testdata", "rollouts", name), "")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatalf("poll %s: %v", name, err)
+	}
+	return tr, items
+}
+
+func firstOfKind(items []claudechat.Item, kind string) (claudechat.Item, bool) {
+	for _, it := range items {
+		if it.Kind == kind {
+			return it, true
+		}
+	}
+	return claudechat.Item{}, false
+}
+
+func itemsOfKind(items []claudechat.Item, kind string) []claudechat.Item {
+	var out []claudechat.Item
+	for _, it := range items {
+		if it.Kind == kind {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// toolByTarget finds a tool item whose summary target contains sub.
+func toolByTarget(items []claudechat.Item, sub string) (claudechat.Item, bool) {
+	for _, it := range items {
+		if it.Kind == "tool" && it.Summary != nil && strings.Contains(it.Summary.Target, sub) {
+			return it, true
+		}
+	}
+	return claudechat.Item{}, false
+}
+
+func idsOf(items []claudechat.Item) []string {
+	ids := make([]string, len(items))
+	for i, it := range items {
+		ids[i] = it.ID
+	}
+	return ids
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// assertHiddenAbsent checks that harness-only lines never became chat items.
+func assertHiddenAbsent(t *testing.T, items []claudechat.Item) {
+	t.Helper()
+	for _, it := range items {
+		if strings.Contains(it.Text, "environment_context") {
+			t.Errorf("item %s leaked the environment context", it.ID)
+		}
+		if strings.Contains(it.Text, "developer instructions trimmed") {
+			t.Errorf("item %s leaked a developer message", it.ID)
+		}
+	}
+}
+
+func TestRolloutToolsEdit(t *testing.T) {
+	tr, items := pollFixture(t, "tools-edit.jsonl")
+
+	user, ok := firstOfKind(items, "user")
+	if !ok {
+		t.Fatal("no user item")
+	}
+	if !strings.HasPrefix(user.Text, "Create notes.md with a heading 'Notes'") {
+		t.Errorf("user text = %q", user.Text)
+	}
+	if user.At == "" {
+		t.Error("user item has no timestamp")
+	}
+
+	commentary, ok := firstOfKind(items, "commentary")
+	if !ok {
+		t.Fatal("no commentary item")
+	}
+	if !strings.Contains(commentary.Text, "caveman") {
+		t.Errorf("commentary text = %q", commentary.Text)
+	}
+
+	assistant, ok := firstOfKind(items, "assistant")
+	if !ok {
+		t.Fatal("no assistant item")
+	}
+	if !strings.HasPrefix(assistant.Text, "Created [notes.md]") {
+		t.Errorf("assistant text = %q", assistant.Text)
+	}
+
+	tools := itemsOfKind(items, "tool")
+	if len(tools) != 2 {
+		t.Fatalf("tools = %d, want 2", len(tools))
+	}
+
+	first, ok := toolByTarget(items, "ls -ld notes.md")
+	if !ok {
+		t.Fatal("the multi-command exec call is missing")
+	}
+	if first.Name != "exec" || first.Summary.Verb != "Bash" {
+		t.Errorf("first tool = %q verb = %q", first.Name, first.Summary.Verb)
+	}
+	if !strings.Contains(first.Summary.Target, "caveman/SKILL.md") {
+		t.Errorf("first target = %q, want both commands", first.Summary.Target)
+	}
+	if first.Status != "done" || first.Result == nil {
+		t.Fatalf("first tool status = %q result = %+v", first.Status, first.Result)
+	}
+	if !strings.HasPrefix(first.Result.Text, "Script completed") {
+		t.Errorf("first result = %q", first.Result.Text)
+	}
+
+	second, ok := toolByTarget(items, "printf")
+	if !ok {
+		t.Fatal("the notes.md exec call is missing")
+	}
+	if !strings.Contains(second.Summary.Target, "notes.md") {
+		t.Errorf("second target = %q", second.Summary.Target)
+	}
+	if second.Status != "done" || second.Result == nil || !strings.Contains(second.Result.Text, "notes.md") {
+		t.Errorf("second tool status = %q result = %+v", second.Status, second.Result)
+	}
+
+	end, ok := firstOfKind(items, "turn_end")
+	if !ok {
+		t.Fatal("no turn_end item")
+	}
+	if end.State != "completed" {
+		t.Errorf("turn_end state = %q, want completed", end.State)
+	}
+
+	ctx := tr.Meta().Context
+	if ctx.Used != 58724 || ctx.Input != 58529 || ctx.CacheRead != 51840 || ctx.Output != 195 || ctx.Window != 258400 {
+		t.Errorf("context = %+v", ctx)
+	}
+
+	session := tr.Session()
+	if session.ID != "01a27528-3c40-7690-b179-e996ec4cbdbb" {
+		t.Errorf("session id = %q", session.ID)
+	}
+	if session.CLIVersion != "0.172.0" {
+		t.Errorf("cli version = %q", session.CLIVersion)
+	}
+	if session.Model != "gpt-6.2-astra" {
+		t.Errorf("session model = %q", session.Model)
+	}
+	if session.CWD == "" {
+		t.Error("session cwd is empty")
+	}
+
+	limits := tr.Limits()
+	if limits.Primary == nil || limits.Primary.UsedPercent != 6.0 || limits.Primary.WindowMinutes != 300 || limits.Primary.ResetsAt == 0 {
+		t.Errorf("primary limit = %+v", limits.Primary)
+	}
+	if limits.Secondary == nil || limits.Secondary.UsedPercent != 1.0 || limits.Secondary.WindowMinutes != 10080 {
+		t.Errorf("secondary limit = %+v", limits.Secondary)
+	}
+
+	assertHiddenAbsent(t, items)
+}
+
+func TestRolloutApprovalCancelled(t *testing.T) {
+	tr, items := pollFixture(t, "approval-cancelled.jsonl")
+
+	user, ok := firstOfKind(items, "user")
+	if !ok {
+		t.Fatal("no user item")
+	}
+	if user.Text != "Run this shell command to create a file: echo hi > hello.txt" {
+		t.Errorf("user text = %q", user.Text)
+	}
+
+	tool, ok := toolByTarget(items, "echo hi > hello.txt")
+	if !ok {
+		t.Fatal("the exec call is missing")
+	}
+	if tool.Summary.Target != "echo hi > hello.txt" {
+		t.Errorf("target = %q, want the command", tool.Summary.Target)
+	}
+	if tool.Result == nil || tool.Result.Text != "aborted by user after 3.7s" {
+		t.Errorf("result = %+v", tool.Result)
+	}
+	if tool.Status != "error" || !tool.Result.IsError {
+		t.Errorf("status = %q is_error = %v, want an error", tool.Status, tool.Result.IsError)
+	}
+
+	end, ok := firstOfKind(items, "turn_end")
+	if !ok {
+		t.Fatal("no turn_end item")
+	}
+	if end.State != "aborted" || end.Text != "interrupted" {
+		t.Errorf("turn_end = state %q text %q, want aborted/interrupted", end.State, end.Text)
+	}
+
+	ctx := tr.Meta().Context
+	if ctx.Used != 18692 || ctx.Input != 18623 || ctx.CacheRead != 13568 || ctx.Output != 69 || ctx.Window != 258400 {
+		t.Errorf("context = %+v", ctx)
+	}
+	if limits := tr.Limits(); limits.Primary == nil || limits.Primary.UsedPercent != 4.0 {
+		t.Errorf("primary limit = %+v", limits.Primary)
+	}
+
+	assertHiddenAbsent(t, items)
+}
+
+func TestTranscriptIncrementalPartialLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rollout.jsonl")
+
+	l1 := `{"timestamp":"2026-12-14T00:00:00Z","ordinal":0,"type":"session_meta","payload":{"id":"01a27527-72a1-7c42-a542-f5c0a8e961e5","cwd":"/w","cli_version":"0.172.0"}}`
+	l2 := `{"timestamp":"2026-12-14T00:00:01Z","ordinal":1,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"one"}]}}`
+	l3 := `{"timestamp":"2026-12-14T00:00:02Z","ordinal":2,"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"two"}]}}`
+
+	first := l1 + "\n" + l2 + "\n" + l3[:30]
+	if err := os.WriteFile(path, []byte(first), 0o644); err != nil {
+		t.Fatalf("write first half: %v", err)
+	}
+
+	tr := Open(path, "")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatalf("first poll: %v", err)
+	}
+	if got := idsOf(items); !equalStrings(got, []string{"o1"}) {
+		t.Fatalf("first poll = %v, want [o1]", got)
+	}
+
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatalf("open for append: %v", err)
+	}
+	if _, err := f.WriteString(l3[30:] + "\n"); err != nil {
+		t.Fatalf("append second half: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	items, _, err = tr.Poll()
+	if err != nil {
+		t.Fatalf("second poll: %v", err)
+	}
+	if got := idsOf(items); !equalStrings(got, []string{"o2"}) {
+		t.Fatalf("second poll = %v, want [o2]", got)
+	}
+	assistant, ok := firstOfKind(items, "assistant")
+	if !ok || assistant.Text != "two" {
+		t.Fatalf("assistant = %+v", assistant)
+	}
+
+	if session := tr.Session(); session.ID != "01a27527-72a1-7c42-a542-f5c0a8e961e5" || session.CLIVersion != "0.172.0" {
+		t.Errorf("session = %+v", session)
+	}
+
+	items, metaChanged, err := tr.Poll()
+	if err != nil {
+		t.Fatalf("third poll: %v", err)
+	}
+	if len(items) != 0 || metaChanged {
+		t.Fatalf("third poll = %v metaChanged = %v, want none", idsOf(items), metaChanged)
+	}
+}
+
+func TestTranscriptMissingFileIsNotError(t *testing.T) {
+	tr := Open(filepath.Join(t.TempDir(), "nope.jsonl"), "")
+	items, metaChanged, err := tr.Poll()
+	if err != nil || items != nil || metaChanged {
+		t.Fatalf("items = %v metaChanged = %v err = %v", items, metaChanged, err)
+	}
+}
+
+func TestApplyPatchIsEdit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	patch := "*** Begin Patch\\n*** Update File: src/a.go\\n@@\\n-old\\n+new\\n*** Add File: b.txt\\n+hi\\n*** End Patch"
+	line := `{"timestamp":"2026-12-14T00:00:00Z","ordinal":0,"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"c1","input":"text(await tools.apply_patch(\"` + patch + `\"))"}}`
+	if err := os.WriteFile(path, []byte(line+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tr := Open(path, "")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, ok := firstOfKind(items, "tool")
+	if !ok {
+		t.Fatalf("tool missing: %v", idsOf(items))
+	}
+	if it.Summary == nil || it.Summary.Verb != "Edit" {
+		t.Fatalf("summary = %+v", it.Summary)
+	}
+	if !strings.Contains(it.Summary.Target, "src/a.go") || !strings.Contains(it.Summary.Target, "b.txt") {
+		t.Errorf("target = %q, want the patch paths", it.Summary.Target)
+	}
+}
+
+func TestExecCommandEscapedQuotes(t *testing.T) {
+	got := execCommands(`text(await tools.exec_command({cmd:"echo \"hi\" > hello.txt"}))`)
+	if len(got) != 1 || got[0] != `echo "hi" > hello.txt` {
+		t.Fatalf("execCommands = %q", got)
+	}
+}
+
+func TestReasoningSummary(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	line := `{"timestamp":"2026-12-14T00:00:00Z","ordinal":0,"type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"check the file first"}]}}`
+	if err := os.WriteFile(path, []byte(line+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tr := Open(path, "")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	thinking, ok := firstOfKind(items, "thinking")
+	if !ok || thinking.Text != "check the file first" {
+		t.Fatalf("thinking = %+v", thinking)
+	}
+}
+
+func TestFunctionCallAndOutput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	call := `{"timestamp":"2026-12-14T00:00:00Z","ordinal":0,"type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"c1","arguments":"{\"cmd\":\"ls\"}"}}`
+	out := `{"timestamp":"2026-12-14T00:00:01Z","ordinal":1,"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"a.txt"}}`
+	if err := os.WriteFile(path, []byte(call+"\n"+out+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tr := Open(path, "")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, ok := firstOfKind(items, "tool")
+	if !ok {
+		t.Fatalf("tool missing: %v", idsOf(items))
+	}
+	if tool.Name != "shell" || tool.ToolUseID != "c1" || tool.Summary == nil || tool.Summary.Verb != "shell" {
+		t.Errorf("tool = %+v summary = %+v", tool, tool.Summary)
+	}
+	if tool.Result == nil || tool.Result.Text != "a.txt" || tool.Status != "done" {
+		t.Errorf("result = %+v status = %q", tool.Result, tool.Status)
+	}
+}
