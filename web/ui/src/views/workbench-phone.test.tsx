@@ -232,16 +232,17 @@ describe("Workbench phone tab bar", () => {
     expect(state.close).toHaveBeenCalledTimes(1);
   });
 
-  it("Usage opens the usage sheet", async () => {
+  it("Usage in the space menu opens the usage sheet", async () => {
     setup([session("s1")]);
     render(<WorkbenchPage />);
     await flush();
+    await openSpace();
     const bar = screen.getByRole("navigation", { name: "Workbench sections" });
-    expect(screen.queryByTestId("usage-panel")).toBeNull();
-    fireEvent.click(within(bar).getByRole("button", { name: "Usage" }));
+    expect(within(bar).queryByRole("button", { name: "Usage" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Space actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Usage" }));
     expect(screen.getByRole("dialog", { name: "Usage" })).toBeTruthy();
     expect(screen.getByTestId("usage-panel")).toBeTruthy();
-    expect(state.toggle).not.toHaveBeenCalled();
   });
 
   it("drops Files and Changes from the space menu", async () => {

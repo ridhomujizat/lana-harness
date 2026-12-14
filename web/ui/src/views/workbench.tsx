@@ -844,9 +844,6 @@ interface PhoneProps {
   changeCount: number;
   /* When the shown pane started working, for its state pill. */
   workingSince: (id: string) => number | undefined;
-  /* The usage sheet: whether it is open, and opening it. */
-  usageOpen: boolean;
-  onUsage: () => void;
 }
 
 const PHONE_FONT_KEY = "lana.workbench.phoneFont";
@@ -886,7 +883,7 @@ function usePhoneFont(): number {
   return useSyncExternalStore(subscribePhoneFont, readPhoneFont, () => PHONE_FONT);
 }
 
-/* REQ-WG-090: the view switch, New terminal, Accounts and the Text size
+/* REQ-WG-090: the view switch, New terminal, Accounts, Usage and the Text size
    stepper, at the top of the phone's space menu. Files and Changes live in
    the bottom tab bar since Workbench UX r2. */
 function PhoneMenuExtra({
@@ -895,12 +892,15 @@ function PhoneMenuExtra({
   agent,
   onNewTerminal,
   onAccounts,
+  onUsage,
 }: {
   onDone: () => void;
   paneId?: string;
   agent?: string;
   onNewTerminal: () => void;
   onAccounts?: () => void;
+  /* The usage sheet (owner, 2026-12-15). */
+  onUsage?: () => void;
 }) {
   const size = usePhoneFont();
   const view = usePaneView(paneId || "", true);
@@ -927,6 +927,7 @@ function PhoneMenuExtra({
         : null}
       {item("plus", "New terminal", onNewTerminal)}
       {onAccounts ? item("users", "Accounts", onAccounts) : null}
+      {onUsage ? item("gauge", "Usage", onUsage) : null}
       <div className="msep" role="separator" />
       <div className="wbg-font-row">
         <span>Text size</span>
@@ -970,15 +971,14 @@ function useVisualViewport(): { top: number; height: number; keyboard: boolean }
 
 /* Workbench UX r2: the phone's bottom tab bar. Terminals is the Workbench
    itself (the home list or a pane); the other three open the git sheet on
-   that tab. Usage (owner, 2026-12-15) opens the usage sheet. */
-type PhoneBarTab = "terminals" | GitTab | "usage";
+   that tab. */
+type PhoneBarTab = "terminals" | GitTab;
 
 const PHONE_BAR: { id: PhoneBarTab; icon: string; label: string }[] = [
   { id: "terminals", icon: "square-terminal", label: "Terminals" },
   { id: "changes", icon: "git-compare", label: "Changes" },
   { id: "files", icon: "files", label: "Files" },
   { id: "worktrees", icon: "folder-git-2", label: "Worktrees" },
-  { id: "usage", icon: "gauge", label: "Usage" },
 ];
 
 function PhoneTabBar({ active, changeCount, onSelect }: { active: PhoneBarTab; changeCount: number; onSelect: (tab: PhoneBarTab) => void }) {
@@ -1104,12 +1104,9 @@ function PhoneWorkbench(props: PhoneProps) {
 
   /* Workbench UX r2: the bottom tab bar, hidden while the on-screen
      keyboard is up (the key bar rides on the keyboard then). */
-  const barTab: PhoneBarTab = props.usageOpen ? "usage" : props.gitTab ?? "terminals";
+  const barTab: PhoneBarTab = props.gitTab ?? "terminals";
   const selectBar = (t: PhoneBarTab) => {
-    if (t === "usage") {
-      if (props.gitTab) props.onTerminals();
-      props.onUsage();
-    } else if (t !== "terminals") props.onGitTab(t);
+    if (t !== "terminals") props.onGitTab(t);
     else if (props.gitTab) props.onTerminals();
     /* Terminals again on a pane goes back to the list, like a phone tab bar. */
     else if (view === "space") props.setView("home");
@@ -2460,6 +2457,7 @@ export function WorkbenchPage() {
                 agent={phonePane ? sessions[phonePane]?.agent : undefined}
                 onNewTerminal={() => setLauncherOpen(true)}
                 onAccounts={() => setAccountsSheet(true)}
+                onUsage={() => setUsageSheet(true)}
               />
             ) : undefined
           }
@@ -2895,8 +2893,6 @@ export function WorkbenchPage() {
           onMenu={setMenu}
           onCloseTab={closeTabNow}
           onAccounts={() => setAccountsSheet(true)}
-          usageOpen={usageSheet}
-          onUsage={() => setUsageSheet(true)}
           onSelectTab={(sid, tid) => update((l) => selectTab(l, sid, tid))}
           onFocus={(sid, tid, id) => update((l) => focusPane(l, sid, tid, id))}
           onRestart={actions.onRestart}
