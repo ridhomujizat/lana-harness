@@ -54,8 +54,13 @@ var (
 // REQ-WRA-009): session-start prints agy's injectSteps answer, and post-edit
 // reports the worktree of the file an edit tool wrote. Both always print a
 // JSON object agy accepts and exit 0.
+//
+// With `--agent codex` the hooks speak Codex's hook protocol (spec 90
+// REQ-WCH-003, REQ-WCH-004): session-start prints the Claude Code answer
+// shape, and post-edit reports the worktree of the file named by the
+// apply_patch text or the tool input path.
 func cmdWorkbenchHook(args []string) int {
-	const usage = "error: use lana workbench hook session-start|pre-edit, or session-start|post-edit --agent agy"
+	const usage = "error: use lana workbench hook session-start|pre-edit, session-start|post-edit --agent agy, or session-start|post-edit --agent codex"
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, usage)
 		return 2
@@ -87,6 +92,13 @@ func cmdWorkbenchHook(args []string) int {
 			return workbenchAgySessionStart(os.Stdin, os.Stdout)
 		case "post-edit":
 			return workbenchAgyPostEdit(os.Stdin, os.Stdout)
+		}
+	case "codex":
+		switch args[0] {
+		case "session-start":
+			return workbenchCodexSessionStart(os.Stdin, os.Stdout)
+		case "post-edit":
+			return workbenchCodexPostEdit(os.Stdin, os.Stdout)
 		}
 	}
 	fmt.Fprintln(os.Stderr, usage)

@@ -36,6 +36,8 @@ export const DEFAULT_AGENT_TAB = AGENT_TABS[0];
    #/settings/providers redirects to #/router/providers. */
 export const SETTINGS_TABS = [
   "general",
+  /* Spec 89 REQ-WLR-020. */
+  "workbench",
   "remote",
   "secrets",
   "config",

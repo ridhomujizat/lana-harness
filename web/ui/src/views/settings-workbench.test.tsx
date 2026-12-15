@@ -1,0 +1,186 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { ApiError } from "../api/client";
+import * as workbenchApi from "../api/workbench";
+import type { AgentHookState } from "../api/workbench";
+import { SettingsWorkbenchPage } from "./settings-workbench";
+
+/* Spec 89 REQ-WLR-020: Settings > Workbench holds the restore mode, the core
+   row with Restart Workbench (spec 84), and the agent hooks (spec 69 / 77).
+   Mocking the api module keeps the tests off the network. */
+
+vi.mock("../api/workbench", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/workbench")>();
+  return {
+    ...actual,
+    getAgentHook: vi.fn(),
+    setAgentHook: vi.fn(),
+    getWorkbenchCore: vi.fn(),
+    restartWorkbenchCore: vi.fn(),
+    getWorkbenchRestore: vi.fn(),
+    setWorkbenchRestore: vi.fn(),
+  };
+});
+
+const claudeDir = { dir: "/Users/me/.claude", account: "claude-code", kind: "claude" as const, installed: true };
+const agyDir = { dir: "/Users/me/.gemini/config", account: "antigravity", kind: "antigravity" as const, installed: true };
+
+function hookState(over: Partial<AgentHookState>): AgentHookState {
+  return { enabled: true, state: "on", needs_install: false, folders: [claudeDir, agyDir], ...over };
+}
+
+function renderPage() {
+  return render(<SettingsWorkbenchPage />);
+}
+
+function restoreSection(): HTMLElement {
+  return screen.getByRole("heading", { name: "Restore" }).closest("section") as HTMLElement;
+}
+
+function hooksSection(): HTMLElement {
+  return screen.getByRole("heading", { name: "Agent hooks" }).closest("section") as HTMLElement;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(workbenchApi.getAgentHook).mockResolvedValue(hookState({}));
+  vi.mocked(workbenchApi.getWorkbenchRestore).mockResolvedValue({ agents: "open" });
+  vi.mocked(workbenchApi.getWorkbenchCore).mockResolvedValue({
+    running: true,
+    version: "0.6.0-beta.13",
+    commit: "aaa1111",
+    daemon_version: "0.6.0-beta.14",
+    daemon_commit: "bbb2222",
+    outdated: true,
+    sessions: 2,
+  });
+});
+
+/* Spec 89 REQ-WLR-001, REQ-WLR-022: the restore mode, saved on change, with a
+   note that it applies at the next Workbench start. */
+describe("settings workbench restore", () => {
+  it("shows the saved mode and saves a new one", async () => {
+    vi.mocked(workbenchApi.setWorkbenchRestore).mockResolvedValue({ agents: "startup" });
+    renderPage();
+    const open = await screen.findByRole("tab", { name: "When opened" });
+    expect(open.getAttribute("aria-selected")).toBe("true");
+    expect(restoreSection().textContent).toContain("Applies the next time the Workbench starts");
+    fireEvent.click(screen.getByRole("tab", { name: "At startup" }));
+    expect(workbenchApi.setWorkbenchRestore).toHaveBeenCalledWith("startup");
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "At startup" }).getAttribute("aria-selected")).toBe("true"),
+    );
+  });
+
+  it("goes back to the old mode when the save fails", async () => {
+    vi.mocked(workbenchApi.setWorkbenchRestore).mockRejectedValue(new ApiError(500, "internal_error", "save failed"));
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Never" }));
+    expect(await screen.findByText("save failed")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "When opened" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("keeps Restart Workbench in the Restore section", async () => {
+    renderPage();
+    expect(await within(restoreSection()).findByRole("button", { name: "Restart Workbench" })).toBeTruthy();
+  });
+});
+
+/* Spec 84 REQ-WBR-005: the Workbench section has the core row with Restart
+   Workbench, which asks first. */
+describe("settings workbench core", () => {
+  it("shows the outdated core and restarts it after the confirm", async () => {
+    vi.mocked(workbenchApi.restartWorkbenchCore).mockResolvedValue({
+      running: true,
+      version: "0.6.0-beta.14",
+      commit: "bbb2222",
+      daemon_version: "0.6.0-beta.14",
+      daemon_commit: "bbb2222",
+      outdated: false,
+      sessions: 2,
+    });
+    renderPage();
+    await screen.findByRole("heading", { name: "Restore" });
+    const section = restoreSection();
+    expect(await within(section).findByText("Workbench core")).toBeTruthy();
+    expect(within(section).getByText("Outdated")).toBeTruthy();
+    expect(within(section).getByText(/Restart to use the new version \(0\.6\.0-beta\.14\)/)).toBeTruthy();
+
+    fireEvent.click(within(section).getByRole("button", { name: "Restart Workbench" }));
+    expect(
+      screen.getByText("All terminal panes close and reopen. Claude Code, Antigravity and Codex conversations resume; a running turn stops."),
+    ).toBeTruthy();
+    expect(workbenchApi.restartWorkbenchCore).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Restart" }));
+    expect(workbenchApi.restartWorkbenchCore).toHaveBeenCalledTimes(1);
+    expect((await screen.findAllByText("Restarted. 2 panes restored.")).length).toBeGreaterThan(0);
+    await waitFor(() => expect(within(restoreSection()).queryByText("Outdated")).toBeNull());
+  });
+});
+
+/* Spec 77 REQ-WRA-009: the Workbench hook switch lives in Settings > General. */
+describe("settings workbench hooks", () => {
+  it("shows the switch with the folder count and no Install when every folder has the hooks", async () => {
+    renderPage();
+    const toggle = (await screen.findByRole("checkbox", {
+      name: "Connect Claude Code, Antigravity and Codex to the Workbench",
+    })) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    const section = hooksSection();
+    expect(section.textContent).toContain("Installed in 2 of 2 folders (Claude 1, Antigravity 1).");
+    expect(within(section).queryByRole("button", { name: "Install" })).toBeNull();
+  });
+
+  it("turns the hooks off from the switch", async () => {
+    vi.mocked(workbenchApi.setAgentHook).mockResolvedValue(hookState({ enabled: false, state: "off" }));
+    renderPage();
+    const toggle = (await screen.findByRole("checkbox", {
+      name: "Connect Claude Code, Antigravity and Codex to the Workbench",
+    })) as HTMLInputElement;
+    fireEvent.click(toggle);
+    expect(workbenchApi.setAgentHook).toHaveBeenCalledWith(false);
+    await waitFor(() => expect(toggle.checked).toBe(false));
+    expect(hooksSection().textContent).not.toContain("Installed in");
+  });
+
+  it("offers Install while a folder lacks the hooks, even after the notice was dismissed", async () => {
+    vi.mocked(workbenchApi.getAgentHook).mockResolvedValue(
+      hookState({ enabled: false, state: "off", needs_install: true, folders: [{ ...claudeDir, installed: false }] }),
+    );
+    vi.mocked(workbenchApi.setAgentHook).mockResolvedValue(
+      hookState({ needs_install: true, folders: [{ ...claudeDir, installed: false, error: "permission denied" }] }),
+    );
+    renderPage();
+    await screen.findByRole("heading", { name: "Agent hooks" });
+    fireEvent.click(await within(hooksSection()).findByRole("button", { name: "Install" }));
+    expect(workbenchApi.setAgentHook).toHaveBeenCalledWith(true);
+    expect(await screen.findByText("Some agent folders could not be updated")).toBeTruthy();
+    expect(screen.getByText("/Users/me/.claude: permission denied")).toBeTruthy();
+  });
+
+  it("shows why the hooks could not be read", async () => {
+    vi.mocked(workbenchApi.getAgentHook).mockRejectedValue(new ApiError(503, "unavailable", "hooks unavailable"));
+    renderPage();
+    expect(await screen.findByText("hooks unavailable")).toBeTruthy();
+  });
+});
+
+/* Spec 90 REQ-WCH-005: with a Codex folder the row says how to trust the hooks. */
+describe("settings workbench codex hooks", () => {
+  it("counts the Codex folder and says to trust the hooks with /hooks", async () => {
+    vi.mocked(workbenchApi.getAgentHook).mockResolvedValue(
+      hookState({ folders: [claudeDir, agyDir, { dir: "/Users/me/.codex", account: "codex", kind: "codex", installed: true }] }),
+    );
+    renderPage();
+    await screen.findByRole("checkbox", { name: "Connect Claude Code, Antigravity and Codex to the Workbench" });
+    const text = hooksSection().textContent || "";
+    expect(text).toContain("Installed in 3 of 3 folders (Claude 1, Antigravity 1, Codex 1).");
+    expect(text).toContain("run /hooks in Codex");
+  });
+
+  it("says nothing about /hooks without a Codex folder", async () => {
+    renderPage();
+    await screen.findByRole("checkbox", { name: "Connect Claude Code, Antigravity and Codex to the Workbench" });
+    expect(hooksSection().textContent).not.toContain("/hooks");
+  });
+});

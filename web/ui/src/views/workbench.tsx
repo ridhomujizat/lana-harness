@@ -158,7 +158,11 @@ function LanaChip({ session, compact }: { session?: WorkbenchSession; compact?: 
 /* Spec 60 REQ-WR-041: the session came back after a restart. */
 function RestoredChip({ session }: { session?: WorkbenchSession }) {
   if (!session?.restored || session.state === "exited") return null;
-  const tip = session.resumed_agent ? "Restored after restart · resumed " + session.resumed_agent : "Restored after restart";
+  const tip = session.resume_pending && session.resumed_agent
+    ? "Restored after restart · " + session.resumed_agent + " resumes when you open this pane"
+    : session.resumed_agent
+      ? "Restored after restart · resumed " + session.resumed_agent
+      : "Restored after restart";
   return (
     <span className="wb-restored-chip" title={tip}>
       <Ic name="history" size={11} />

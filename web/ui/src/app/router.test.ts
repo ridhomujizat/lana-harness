@@ -224,3 +224,11 @@ describe("spec 57 remote access route", () => {
     expect(route.params.tab).toBe("remote");
   });
 });
+
+describe("spec 89 workbench settings route", () => {
+  it("opens Settings > Workbench", () => {
+    const route = parseRoute("#/settings/workbench");
+    expect(route.view).toBe("settings");
+    expect(route.params.tab).toBe("workbench");
+  });
+});

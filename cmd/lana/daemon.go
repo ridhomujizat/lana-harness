@@ -764,16 +764,17 @@ func agyShareAllowed(home string) bool {
 }
 
 // workbenchHookFolders returns every folder the Workbench hook switch manages
-// (spec 69, spec 77 REQ-WRA-009): the Claude Code folders, then, while
-// agyInstalled reports agy found, the agy config folders.
+// (spec 69, spec 77 REQ-WRA-009, spec 90 REQ-WCH-001): the Claude Code folders,
+// then, while agyInstalled reports agy found, the agy config folders, then the
+// Codex config folders.
 func workbenchHookFolders(home string, agyInstalled func() bool) func() []web.AgentHookFolder {
 	claude := claudeHookFolders(home)
 	return func() []web.AgentHookFolder {
 		folders := claude()
-		if agyInstalled == nil || !agyInstalled() {
-			return folders
+		if agyInstalled != nil && agyInstalled() {
+			folders = append(folders, agyHookFolders(home)...)
 		}
-		return append(folders, agyHookFolders(home)...)
+		return append(folders, codexHookFolders(home)...)
 	}
 }
 
@@ -823,6 +824,63 @@ func antigravityAccountHomes(home string) []web.AgentHookFolder {
 		}
 		if dir := llmcall.AntigravityHomeDir(home, name, cfg); dir != "" {
 			out = append(out, web.AgentHookFolder{Dir: dir, Account: name, Kind: web.AgentHookAntigravity})
+		}
+	}
+	return out
+}
+
+// codexHookFolders returns the Codex config folders (CODEX_HOME) the hook
+// switch manages (spec 90 REQ-WCH-001): the owner's CODEX_HOME, only on the main
+// daemon (the same gate as the owner's agy folder) and only when that folder
+// exists, then every added Codex account's CODEX_HOME.
+func codexHookFolders(home string) []web.AgentHookFolder {
+	var folders []web.AgentHookFolder
+	seen := map[string]bool{}
+	add := func(dir, account string) {
+		if dir == "" {
+			return
+		}
+		dir = filepath.Clean(dir)
+		if seen[dir] {
+			return
+		}
+		seen[dir] = true
+		folders = append(folders, web.AgentHookFolder{Dir: dir, Account: account, Kind: web.AgentHookCodex})
+	}
+	if isDefaultLanaHome(home) {
+		if ownerHome := claudeshare.CodexOwnerHome(); ownerHome != "" {
+			if info, err := os.Stat(ownerHome); err == nil && info.IsDir() {
+				add(ownerHome, core.CodexProvider)
+			}
+		}
+	}
+	for _, account := range codexAccountHomes(home) {
+		add(account.Dir, account.Account)
+	}
+	return folders
+}
+
+// codexAccountHomes returns the added Codex accounts (every provider of kind
+// codex but the built-in one, by name) with their CODEX_HOME in Dir. A config
+// that cannot be loaded has none.
+func codexAccountHomes(home string) []web.AgentHookFolder {
+	result, err := config.Load(context.Background(), config.Options{Home: home})
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(result.Config.Providers))
+	for name := range result.Config.Providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var out []web.AgentHookFolder
+	for _, name := range names {
+		cfg := result.Config.Providers[name]
+		if cfg.Kind != core.CodexKind || name == core.CodexProvider {
+			continue
+		}
+		if dir := llmcall.CodexHomeDir(home, name, cfg); dir != "" {
+			out = append(out, web.AgentHookFolder{Dir: dir, Account: name, Kind: web.AgentHookCodex})
 		}
 	}
 	return out

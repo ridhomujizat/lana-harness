@@ -31,6 +31,9 @@ export interface WorkbenchSession {
      agent whose resume command was typed into it. */
   restored?: string;
   resumed_agent?: string;
+  /* Spec 89 REQ-WLR-005: the agent comes back when the pane is first opened
+     (restore mode "open"); until then the pane runs only its shell. */
+  resume_pending?: boolean;
   /* Spec 69: the worktree the agent in this pane reported with
      `lana workbench use`, and when. The daemon adds them; the core never
      sends them. */
@@ -127,6 +130,24 @@ export function getWorkbenchCore(): Promise<WorkbenchCore> {
    come up. */
 export function restartWorkbenchCore(): Promise<WorkbenchCore> {
   return request("POST", "/v1/workbench/core/restart");
+}
+
+/* Spec 89 REQ-WLR-001: how the core brings agent conversations back after a
+   restart. "open" resumes an agent when its pane is first opened, "startup"
+   resumes every agent at once, "off" restores the shells only. */
+export type WorkbenchRestoreMode = "open" | "startup" | "off";
+
+export interface WorkbenchRestore {
+  agents: WorkbenchRestoreMode;
+}
+
+/* Spec 89 REQ-WLR-010. */
+export function getWorkbenchRestore(): Promise<WorkbenchRestore> {
+  return request("GET", "/v1/workbench/restore");
+}
+
+export function setWorkbenchRestore(agents: WorkbenchRestoreMode): Promise<WorkbenchRestore> {
+  return request("PUT", "/v1/workbench/restore", { agents });
 }
 
 export function resizeWorkbenchSession(id: string, cols: number, rows: number): Promise<unknown> {
@@ -249,11 +270,12 @@ export function clearWorktreeReport(id: string): Promise<void> {
    pre-edit). The hooks are installed only by the owner's action: "unset" means
    never asked, so the Workbench shows the install notice while needs_install.
    Spec 77 REQ-WRA-009: the same switch manages the Antigravity (agy) hooks.json
-   folders; kind tells them apart (missing from an older daemon = "claude"). */
+   folders, and spec 90 REQ-WCH-001 the Codex hooks.json folders; kind tells
+   them apart (missing from an older daemon = "claude"). */
 export interface AgentHookFolder {
   dir: string;
   account: string;
-  kind?: "claude" | "antigravity";
+  kind?: "claude" | "antigravity" | "codex";
   installed: boolean;
   error?: string;
 }
