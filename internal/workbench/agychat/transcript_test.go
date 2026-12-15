@@ -687,6 +687,12 @@ func backgroundStartContent(taskID, description string) string {
 		taskID, description)
 }
 
+func subagentStartContent(conversationID string) string {
+	return fmt.Sprintf(
+		"Created At: x\nCompleted At: y\nCreated the following subagent:\n{\n  \"conversationId\":  %q,\n  \"logAbsoluteUri\":  \"file:///x\",\n  \"workspaceUris\":  []\n}\nThe subagent will send you a message when it has completed its task or requires guidance.",
+		conversationID)
+}
+
 func TestBackgroundShellTask(t *testing.T) {
 	path := writeLines(t,
 		toolCallLine(t, 0, "2026-12-15T00:25:00Z", "run_command", map[string]any{
@@ -967,5 +973,212 @@ func TestUserTextWithoutRequestTag(t *testing.T) {
 	user, _ := itemByID(items, "s0")
 	if user.Text != "hello" {
 		t.Errorf("text = %q, want %q", user.Text, "hello")
+	}
+}
+
+func TestBackgroundTaskFinishedWithError(t *testing.T) {
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:00:00Z", "run_command", map[string]any{"CommandLine": "boom"}),
+		genericLine(t, 1, "2026-12-15T00:00:01Z", "RUNNING", backgroundStartContent("t-err", "boom")),
+	)
+	tr := Open(path, "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	appendLines(t, path, systemMessageLine(t, 2, "2026-12-15T00:00:05Z", "2026-12-15T00:00:05Z", "t-err",
+		"Task id \"t-err\" finished with error: command failed\nDetails: more"))
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	task := tr.Meta().Tasks[0]
+	if task.Status != "failed" || task.Summary != "command failed" || task.Ended != "2026-12-15T00:00:05Z" {
+		t.Errorf("task = %+v", task)
+	}
+}
+
+func TestBackgroundTaskCancelledDoubleL(t *testing.T) {
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:00:00Z", "run_command", map[string]any{"CommandLine": "sleep 100"}),
+		genericLine(t, 1, "2026-12-15T00:00:01Z", "RUNNING", backgroundStartContent("t-cancel2", "sleep 100")),
+	)
+	tr := Open(path, "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	appendLines(t, path, systemMessageLine(t, 2, "2026-12-15T00:00:05Z", "2026-12-15T00:00:05Z", "t-cancel2",
+		"Task id \"t-cancel2\" was cancelled with result:\nTool execution was cancelled\nLog: file:///tmp/task.log"))
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	task := tr.Meta().Tasks[0]
+	if task.Status != "killed" || task.Summary != "canceled" || task.Ended != "2026-12-15T00:00:05Z" {
+		t.Errorf("task = %+v", task)
+	}
+}
+
+func TestBackgroundTaskUnknownAction(t *testing.T) {
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:00:00Z", "run_command", map[string]any{"CommandLine": "sleep 100"}),
+		genericLine(t, 1, "2026-12-15T00:00:01Z", "RUNNING", backgroundStartContent("t-timeout", "sleep 100")),
+	)
+	tr := Open(path, "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	appendLines(t, path, systemMessageLine(t, 2, "2026-12-15T00:00:05Z", "2026-12-15T00:00:05Z", "t-timeout",
+		"Task id \"t-timeout\" timed out\nmore detail"))
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	task := tr.Meta().Tasks[0]
+	if task.Status != "failed" || task.Summary != "timed out" || task.Ended != "2026-12-15T00:00:05Z" {
+		t.Errorf("task = %+v", task)
+	}
+}
+
+func TestManageSubagentsKill(t *testing.T) {
+	const killedID = "373682ee-ee36-4179-bef1-289679aa741a"
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:00:00Z", "invoke_subagent", map[string]any{
+			"Prompt":   "research something",
+			"Role":     "researcher",
+			"TypeName": "research",
+		}),
+		genericLine(t, 1, "2026-12-15T00:00:01Z", "DONE", subagentStartContent(killedID)),
+		toolCallLine(t, 2, "2026-12-15T00:00:02Z", "run_command", map[string]any{"CommandLine": "sleep 100"}),
+		genericLine(t, 3, "2026-12-15T00:00:03Z", "RUNNING", backgroundStartContent("t-shell", "sleep 100")),
+		toolCallLine(t, 4, "2026-12-15T00:00:04Z", "manage_subagents", map[string]any{
+			"Action":          "kill",
+			"ConversationIds": []string{killedID},
+		}),
+		genericLine(t, 5, "2026-12-15T00:00:07Z", "DONE", "Created At: x\nCompleted At: y\nKilled subagent."),
+	)
+	tr := Open(path, "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	tasks := tr.Meta().Tasks
+	if len(tasks) != 2 {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+	if tasks[0].ID != killedID || tasks[0].Status != "killed" || tasks[0].Summary != "killed" || tasks[0].Ended != "2026-12-15T00:00:07Z" {
+		t.Errorf("killed task = %+v", tasks[0])
+	}
+	if tasks[1].ID != "t-shell" || tasks[1].Status != "running" || tasks[1].Summary != "" || tasks[1].Ended != "" {
+		t.Errorf("other task = %+v", tasks[1])
+	}
+}
+
+func TestManageSubagentsKillAll(t *testing.T) {
+	const (
+		runningID   = "373682ee-ee36-4179-bef1-289679aa741a"
+		completedID = "44444444-4444-4444-4444-444444444444"
+	)
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:00:00Z", "invoke_subagent", map[string]any{"Role": "running"}),
+		genericLine(t, 1, "2026-12-15T00:00:01Z", "DONE", subagentStartContent(runningID)),
+		toolCallLine(t, 2, "2026-12-15T00:00:02Z", "invoke_subagent", map[string]any{"Role": "finished"}),
+		genericLine(t, 3, "2026-12-15T00:00:03Z", "DONE", subagentStartContent(completedID)),
+		systemMessageLine(t, 4, "2026-12-15T00:00:04Z", "2026-12-15T00:00:04Z", completedID, "done report"),
+		toolCallLine(t, 5, "2026-12-15T00:00:05Z", "run_command", map[string]any{"CommandLine": "sleep 100"}),
+		genericLine(t, 6, "2026-12-15T00:00:06Z", "RUNNING", backgroundStartContent("t-shell", "sleep 100")),
+		toolCallLine(t, 7, "2026-12-15T00:00:07Z", "manage_subagents", map[string]any{"Action": "kill_all"}),
+		genericLine(t, 8, "2026-12-15T00:00:10Z", "DONE", "Created At: x\nCompleted At: y\nKilled all subagents."),
+	)
+	tr := Open(path, "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	tasks := tr.Meta().Tasks
+	if len(tasks) != 3 {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+	if tasks[0].ID != runningID || tasks[0].Status != "killed" || tasks[0].Summary != "killed" || tasks[0].Ended != "2026-12-15T00:00:10Z" {
+		t.Errorf("running agent = %+v", tasks[0])
+	}
+	if tasks[1].ID != completedID || tasks[1].Status != "completed" || tasks[1].Summary != "done report" {
+		t.Errorf("completed agent = %+v", tasks[1])
+	}
+	if tasks[2].ID != "t-shell" || tasks[2].Status != "running" || tasks[2].Summary != "" || tasks[2].Ended != "" {
+		t.Errorf("shell task = %+v", tasks[2])
+	}
+}
+
+func TestSendMessageRevivesCompletedSubagent(t *testing.T) {
+	const subagentID = "373682ee-ee36-4179-bef1-289679aa741a"
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:00:00Z", "invoke_subagent", map[string]any{"Role": "researcher"}),
+		genericLine(t, 1, "2026-12-15T00:00:01Z", "DONE", subagentStartContent(subagentID)),
+		systemMessageLine(t, 2, "2026-12-15T00:00:10Z", "2026-12-15T00:00:10Z", subagentID, "First line of report"),
+		toolCallLine(t, 3, "2026-12-15T00:00:11Z", "send_message", map[string]any{
+			"Message":   "keep going",
+			"Recipient": subagentID,
+		}),
+		genericLine(t, 4, "2026-12-15T00:00:12Z", "DONE", "Created At: x\nCompleted At: y\nMessage sent."),
+	)
+	tr := Open(path, "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	task := tr.Meta().Tasks[0]
+	if task.ID != subagentID || task.Status != "running" || task.Ended != "" || task.Summary != "" {
+		t.Errorf("task = %+v", task)
+	}
+}
+
+func TestSendMessageKilledSubagentUnchanged(t *testing.T) {
+	const subagentID = "373682ee-ee36-4179-bef1-289679aa741a"
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:00:00Z", "invoke_subagent", map[string]any{"Role": "researcher"}),
+		genericLine(t, 1, "2026-12-15T00:00:01Z", "DONE", subagentStartContent(subagentID)),
+		systemMessageLine(t, 2, "2026-12-15T00:00:10Z", "2026-12-15T00:00:10Z", subagentID,
+			fmt.Sprintf("Task id %q was cancelled with result:\nTool execution was cancelled\nLog: file:///tmp/task.log", subagentID)),
+		toolCallLine(t, 3, "2026-12-15T00:00:11Z", "send_message", map[string]any{
+			"Message":   "wake up",
+			"Recipient": subagentID,
+		}),
+		genericLine(t, 4, "2026-12-15T00:00:12Z", "DONE", "Created At: x\nCompleted At: y\nFailed to send."),
+	)
+	tr := Open(path, "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	task := tr.Meta().Tasks[0]
+	if task.ID != subagentID || task.Status != "killed" || task.Summary != "canceled" || task.Ended != "2026-12-15T00:00:10Z" {
+		t.Errorf("task = %+v", task)
+	}
+}
+
+func TestTrimKeepsOlderRunningTask(t *testing.T) {
+	tr := Open("", "/work")
+	tr.addTask(claudechat.Task{
+		ID:      "old-running",
+		Kind:    "shell",
+		Status:  "running",
+		Started: "2026-12-15T00:00:00Z",
+	})
+	for i := 0; i < maxTasks+5; i++ {
+		tr.addTask(claudechat.Task{
+			ID:      fmt.Sprintf("done-%d", i),
+			Kind:    "shell",
+			Status:  "completed",
+			Started: fmt.Sprintf("2026-12-15T00:%02d:00Z", i+1),
+		})
+	}
+	tasks := tr.Meta().Tasks
+	if len(tasks) != maxTasks {
+		t.Fatalf("len(tasks) = %d, want %d", len(tasks), maxTasks)
+	}
+	found := false
+	for _, task := range tasks {
+		if task.ID == "old-running" {
+			found = true
+		}
+		if task.ID == "done-0" {
+			t.Errorf("oldest finished task survived: %+v", tasks)
+		}
+	}
+	if !found {
+		t.Errorf("old-running task was dropped: %+v", tasks)
 	}
 }

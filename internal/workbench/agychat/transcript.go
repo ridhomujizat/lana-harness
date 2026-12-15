@@ -550,6 +550,18 @@ func (t *Transcript) recordTaskFromResult(ln rawLine, toolItemID string, it *cla
 			})
 		}
 	}
+
+	if isError {
+		return
+	}
+	var args toolArgs
+	_ = json.Unmarshal(it.Input, &args)
+	switch it.Name {
+	case "manage_subagents":
+		t.applyManageSubagents(args, ln.CreatedAt)
+	case "send_message":
+		t.reviveAgentTask(args.Recipient)
+	}
 }
 
 // lineWithPrefix returns the trimmed rest of the first content line that starts
@@ -631,33 +643,44 @@ func cutField(s, key string) (value, rest string, ok bool) {
 }
 
 func (t *Transcript) applySystemMessage(sender, content, ended string) {
-	if id, ok := taskIDWithAction(content, "finished with result:"); ok {
-		status := "completed"
-		var parts []string
-		for _, line := range strings.Split(content, "\n") {
-			trimmed := strings.TrimSpace(line)
-			if trimmed == "Command output:" {
-				break // the header ends here; output lines never set the status
-			}
-			if v, ok := strings.CutPrefix(trimmed, "Duration:"); ok {
-				if v = strings.TrimSpace(v); v != "" {
-					parts = append(parts, v)
+	if id, rest, ok := taskIDAndRest(content); ok {
+		switch {
+		case strings.HasPrefix(rest, "Background command is still running after"):
+			return
+		case strings.HasPrefix(rest, "finished with result:"):
+			status := "completed"
+			var parts []string
+			for _, line := range strings.Split(content, "\n") {
+				trimmed := strings.TrimSpace(line)
+				if trimmed == "Command output:" {
+					break // the header ends here; output lines never set the status
 				}
-				continue
-			}
-			if code, ok := parseExitCode(trimmed); ok {
-				if code != 0 {
-					status = "failed"
+				if v, ok := strings.CutPrefix(trimmed, "Duration:"); ok {
+					if v = strings.TrimSpace(v); v != "" {
+						parts = append(parts, v)
+					}
+					continue
 				}
-				parts = append(parts, fmt.Sprintf("exit code %d", code))
+				if code, ok := parseExitCode(trimmed); ok {
+					if code != 0 {
+						status = "failed"
+					}
+					parts = append(parts, fmt.Sprintf("exit code %d", code))
+				}
 			}
+			t.setTaskStatus(id, status, strings.Join(parts, " · "), ended)
+			return
+		case strings.HasPrefix(rest, "finished with error:"):
+			summary := firstNonEmptyLine(strings.TrimPrefix(rest, "finished with error:"), maxTaskSummary)
+			t.setTaskStatus(id, "failed", summary, ended)
+			return
+		case strings.HasPrefix(rest, "was canceled"), strings.HasPrefix(rest, "was cancelled"):
+			t.setTaskStatus(id, "killed", "canceled", ended)
+			return
+		default:
+			t.setTaskStatus(id, "failed", firstLine(rest, maxTaskSummary), ended)
+			return
 		}
-		t.setTaskStatus(id, status, strings.Join(parts, " · "), ended)
-		return
-	}
-	if id, ok := taskIDWithAction(content, "was canceled"); ok {
-		t.setTaskStatus(id, "killed", "canceled", ended)
-		return
 	}
 	if strings.Contains(content, "Background command is still running after") {
 		return
@@ -683,22 +706,25 @@ func (t *Transcript) applySystemMessage(sender, content, ended string) {
 	}
 }
 
-// taskIDWithAction finds `Task id "<id>" <action>` in content.
-func taskIDWithAction(content, action string) (string, bool) {
+// taskIDAndRest finds `Task id "<id>" <rest>` in content.
+func taskIDAndRest(content string) (string, string, bool) {
+	// Only a content that starts with the marker is a task notice; a subagent
+	// report that quotes one is not.
 	const prefix = `Task id "`
-	i := strings.Index(content, prefix)
-	if i < 0 {
-		return "", false
+	rest, ok := strings.CutPrefix(strings.TrimSpace(content), prefix)
+	if !ok {
+		return "", "", false
 	}
-	rest := content[i+len(prefix):]
 	q := strings.IndexByte(rest, '"')
 	if q < 0 {
-		return "", false
+		return "", "", false
 	}
-	if !strings.HasPrefix(rest[q+1:], " "+action) {
-		return "", false
+	id := rest[:q]
+	rest = rest[q+1:]
+	if !strings.HasPrefix(rest, " ") {
+		return id, "", false
 	}
-	return rest[:q], true
+	return id, strings.TrimPrefix(rest, " "), true
 }
 
 // firstNonEmptyLine returns the first non-empty line of s, cut to max runes.
@@ -761,18 +787,73 @@ func (t *Transcript) setTaskStatus(id, status, summary, at string) bool {
 	return false
 }
 
-// trimTasks drops the oldest tasks (by start time) until at most maxTasks
-// remain.
-func (t *Transcript) trimTasks() {
-	for len(t.meta.Tasks) > maxTasks {
-		oldest := 0
-		oldestAt := parseTime(t.meta.Tasks[0].Started)
-		for i := 1; i < len(t.meta.Tasks); i++ {
-			if at := parseTime(t.meta.Tasks[i].Started); at.Before(oldestAt) {
-				oldest, oldestAt = i, at
+// applyManageSubagents kills the subagents a manage_subagents result names.
+func (t *Transcript) applyManageSubagents(args toolArgs, at string) {
+	switch {
+	case strings.EqualFold(args.Action, "kill"):
+		for _, id := range args.ConversationIds {
+			t.setTaskStatus(id, "killed", "killed", at)
+		}
+	case strings.EqualFold(args.Action, "kill_all"):
+		var ids []string
+		for _, task := range t.meta.Tasks {
+			if task.Kind == "agent" && task.Status == "running" {
+				ids = append(ids, task.ID)
 			}
 		}
-		t.meta.Tasks = append(t.meta.Tasks[:oldest], t.meta.Tasks[oldest+1:]...)
+		for _, id := range ids {
+			t.setTaskStatus(id, "killed", "killed", at)
+		}
+	}
+}
+
+// reviveAgentTask marks a finished agent task running again after its parent
+// sends it a message.
+func (t *Transcript) reviveAgentTask(id string) {
+	if id == "" {
+		return
+	}
+	for i := range t.meta.Tasks {
+		task := &t.meta.Tasks[i]
+		if task.ID != id {
+			continue
+		}
+		if task.Kind != "agent" || (task.Status != "completed" && task.Status != "failed") {
+			return
+		}
+		task.Status = "running"
+		task.Ended = ""
+		task.Summary = ""
+		t.metaChanged = true
+		return
+	}
+}
+
+// trimTasks drops the oldest finished tasks (by start time) until at most
+// maxTasks remain, dropping running tasks only when all of them are running.
+func (t *Transcript) trimTasks() {
+	for len(t.meta.Tasks) > maxTasks {
+		drop := -1
+		var dropAt time.Time
+		for i, task := range t.meta.Tasks {
+			if task.Status == "running" {
+				continue
+			}
+			at := parseTime(task.Started)
+			if drop < 0 || at.Before(dropAt) {
+				drop, dropAt = i, at
+			}
+		}
+		if drop < 0 {
+			drop = 0
+			dropAt = parseTime(t.meta.Tasks[0].Started)
+			for i := 1; i < len(t.meta.Tasks); i++ {
+				if at := parseTime(t.meta.Tasks[i].Started); at.Before(dropAt) {
+					drop, dropAt = i, at
+				}
+			}
+		}
+		t.meta.Tasks = append(t.meta.Tasks[:drop], t.meta.Tasks[drop+1:]...)
 	}
 }
 
@@ -927,17 +1008,20 @@ func decodeToolArgs(rawArgs map[string]json.RawMessage) (map[string]any, toolArg
 
 // toolArgs is the decoded form of the tool arguments the item summary reads.
 type toolArgs struct {
-	CommandLine string    `json:"CommandLine"`
-	ToolSummary string    `json:"toolSummary"`
-	Path        string    `json:"Path"`
-	StartLine   int       `json:"StartLine"`
-	EndLine     int       `json:"EndLine"`
-	Content     string    `json:"Content"`
-	Target      string    `json:"Target"`
-	Replacement string    `json:"Replacement"`
-	Edits       []argEdit `json:"Edits"`
-	Role        string    `json:"Role"`
-	TypeName    string    `json:"TypeName"`
+	CommandLine     string    `json:"CommandLine"`
+	ToolSummary     string    `json:"toolSummary"`
+	Path            string    `json:"Path"`
+	StartLine       int       `json:"StartLine"`
+	EndLine         int       `json:"EndLine"`
+	Content         string    `json:"Content"`
+	Target          string    `json:"Target"`
+	Replacement     string    `json:"Replacement"`
+	Edits           []argEdit `json:"Edits"`
+	Role            string    `json:"Role"`
+	TypeName        string    `json:"TypeName"`
+	Action          string    `json:"Action"`
+	ConversationIds []string  `json:"ConversationIds"`
+	Recipient       string    `json:"Recipient"`
 }
 
 type argEdit struct {
