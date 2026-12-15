@@ -643,11 +643,14 @@ function LauncherDialog({
     const cap = view === "all" && !searching ? RECENT_MAX : recentRows.length;
     for (const r of recentRows.slice(0, cap)) rows.push({ key: "r:" + r.path, group: "recent", kind: "pick", path: r.path });
     const recentPaths = new Set((recent ?? []).map((r) => r.path));
+    const others = spaceFolders.filter((f) => !recentPaths.has(f.path) && matches([f.label, f.detail, f.path], query));
     if (view === "folders" || searching) {
-      for (const f of spaceFolders) {
-        if (recentPaths.has(f.path)) continue;
-        if (matches([f.label, f.detail, f.path], query)) rows.push({ key: "s:" + f.path, group: "spaces", kind: "pick", path: f.path });
-      }
+      for (const f of others) rows.push({ key: "s:" + f.path, group: "spaces", kind: "pick", path: f.path });
+    } else {
+      /* Few recent folders yet (a new install): fill the short list with the
+         folders of the open spaces, so the first New space has some. */
+      const room = Math.max(0, RECENT_MAX - Math.min(cap, recentRows.length));
+      for (const f of others.slice(0, room)) rows.push({ key: "s:" + f.path, group: "recent", kind: "pick", path: f.path });
     }
     const elsewhere: GroupId = view === "folders" ? "elsewhere" : "recent";
     if (matches(["Browse…", "Any folder on this Mac"], query)) rows.push({ key: "x:browse", group: elsewhere, kind: "browse" });
@@ -1240,7 +1243,7 @@ function LauncherDialog({
           {group("path", pathNow?.list ? "In " + pathNow.list.display : "Folders")}
           {group("start", "Start")}
           {group("folder", "Folder")}
-          {group("recent", "Recent folders")}
+          {group("recent", view === "all" && !(recent ?? []).length ? "Folders" : "Recent folders")}
           {group("spaces", "In your spaces")}
           {group("elsewhere", "Elsewhere")}
           {group("browse", browse ? "Folders in " + browse.display : "Folders")}

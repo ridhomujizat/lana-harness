@@ -546,6 +546,13 @@ describe("NewTerminalLauncher · New space mode", () => {
     expect(props.onLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ dir: "/repo/wt-login" }));
   });
 
+  it("with no recent folders yet, lists the folders of the open spaces", async () => {
+    setupSpace();
+    const list = await screen.findByRole("group", { name: "Folders" });
+    expect(within(list).getByText("wt-login")).toBeTruthy();
+    expect(within(list).getByText("Browse…")).toBeTruthy();
+  });
+
   it("Esc in the folder list goes back without closing", async () => {
     const props = setupSpace();
     fireEvent.click(screen.getByRole("button", { name: "Folder: ~" }));
@@ -611,7 +618,7 @@ describe("NewTerminalLauncher · New space mode", () => {
       throw new Error("unexpected " + path);
     });
     const props = setupSpace();
-    fireEvent.click(within(screen.getByRole("group", { name: "Recent folders" })).getByText("Browse…"));
+    fireEvent.click(within(screen.getByRole("group", { name: "Folders" })).getByText("Browse…"));
     await screen.findByRole("group", { name: "Folders in ~" });
     expect(within(selected()).getByText("code")).toBeTruthy();
     key("ArrowRight");
@@ -636,7 +643,7 @@ describe("NewTerminalLauncher · New space mode", () => {
       entries: [{ name: "code", path: "/Users/me/code", git: false }],
     });
     setupSpace();
-    fireEvent.click(within(screen.getByRole("group", { name: "Recent folders" })).getByText("Browse…"));
+    fireEvent.click(within(screen.getByRole("group", { name: "Folders" })).getByText("Browse…"));
     fireEvent.click(await screen.findByText("Use ~"));
     expect(screen.getByRole("button", { name: "Folder: me" })).toBeTruthy();
   });

@@ -2896,7 +2896,9 @@ export function WorkbenchPage() {
           const dir = sessionDirOf(sessions[id]);
           if (!dir || seen.has(dir)) continue;
           seen.add(dir);
-          out.push({ path: dir, label: folderName(dir) || dir, detail: "space " + sp.name, color: sp.color });
+          const shown = dir.replace(/^\/(Users|home)\/[^/]+/, "~");
+          const where = folderName(dir) === "~" ? "Home folder" : shown;
+          out.push({ path: dir, label: folderName(dir) || dir, detail: where + " · space " + spaceLabel(sp, sessions), color: sp.color });
         }
       }
     }
