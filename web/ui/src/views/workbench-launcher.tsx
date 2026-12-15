@@ -8,7 +8,21 @@ import {
   type AntigravityStatus,
   type ClaudeAccount,
 } from "../api/router";
-import { getCodex, type CodexAccount, type CodexStatus, type WorkbenchSession } from "../api/workbench";
+import { ApiError } from "../api/client";
+import {
+  getCodex,
+  getNewSpaceSettings,
+  getRecentFolders,
+  listWorkbenchFolders,
+  NEW_SPACE_DEFAULTS,
+  setNewSpaceSettings,
+  type CodexAccount,
+  type CodexStatus,
+  type NewSpaceSettings,
+  type WorkbenchFolderList,
+  type WorkbenchRecentFolder,
+  type WorkbenchSession,
+} from "../api/workbench";
 import { Ic } from "../ui/icons";
 import { AgentLogo } from "./agent-logo";
 import { agyMostRoom, agyUsed, codexTitle, mostRoom, sortAccounts, sortCodexAccounts } from "./workbench-accounts";
@@ -18,7 +32,12 @@ import { programName, sessionTitle, statusOf, tabSessions, type WbLayout } from 
    to start (a shell, Claude Code or Antigravity, optionally on a given
    account), the folder to start it in, or jumps to a terminal that is
    already open. The page creates the session (onLaunch) and focuses one
-   (onJump); this component only chooses. */
+   (onJump); this component only chooses.
+
+   Spec 91: the same dialog in New space mode (⇧⌘T) picks the folder of a
+   new space (recent folders, the folders of other spaces, Browse…, a typed
+   path) and what it starts with. Both modes select the last program first
+   and remember each launch. */
 
 export type LaunchProgram = "shell" | "claude" | "agy" | "codex";
 export interface LaunchRequest {
@@ -26,7 +45,9 @@ export interface LaunchRequest {
   dir: string; // folder to start in
   account?: string; // claude or agy account name; undefined = default
   split?: "row" | "col"; // Cmd+Enter = "row" (split right), Alt+Enter = "col" (split down); undefined = new tab
+  shellBeside?: boolean; // New space mode: a shell split right of the agent (REQ-WNS-003)
 }
+export type LauncherMode = "terminal" | "space";
 export interface LauncherFolder {
   path: string;
   label: string;
@@ -47,11 +68,19 @@ export interface NewTerminalLauncherProps {
   /* A phone: a bottom sheet, no split launches (⌘⏎/⌥⏎), and the filter is
      not focused on open, so the on-screen keyboard stays down. */
   phone?: boolean;
+  /* Spec 91: "space" makes a new space; "terminal" (default) a new tab. */
+  mode?: LauncherMode;
+  /* Spec 91 REQ-WNS-004: the folders of the open terminals in every space. */
+  spaceFolders?: LauncherFolder[];
 }
 
 const JUMP_MAX = 6;
 
-type GroupId = "start" | "folder" | "jump";
+type GroupId = "path" | "start" | "folder" | "recent" | "spaces" | "elsewhere" | "browse" | "jump";
+const GROUP_ORDER: GroupId[] = ["path", "start", "folder", "recent", "spaces", "elsewhere", "browse", "jump"];
+
+/* New space mode: everything, the folder list (chip), or Browse…. */
+type LauncherView = "all" | "folders" | "browse";
 
 type AccountProgram = "claude" | "agy" | "codex";
 
@@ -61,13 +90,23 @@ type Row =
   | { key: string; group: "folder"; kind: "folder"; path: string }
   | { key: string; group: "folder"; kind: "all-worktrees" }
   | { key: string; group: "folder"; kind: "new-worktree" }
-  | { key: string; group: "jump"; kind: "jump"; session: string };
+  | { key: string; group: "jump"; kind: "jump"; session: string }
+  | { key: string; group: "recent" | "spaces" | "path"; kind: "pick"; path: string }
+  | { key: string; group: "elsewhere"; kind: "browse" }
+  | { key: string; group: "path"; kind: "path-use" }
+  | { key: string; group: "elsewhere"; kind: "type-path" }
+  | { key: string; group: "browse"; kind: "browse-use" }
+  | { key: string; group: "browse"; kind: "browse-up" }
+  | { key: string; group: "browse"; kind: "browse-entry"; path: string };
 
 /* The last account lists read, so a reopened launcher shows them at once
    while it rereads. */
 let claudeCache: ClaudeAccount[] | null = null;
 let agyCache: AntigravityStatus | null = null;
 let codexCache: CodexStatus | null = null;
+/* Spec 91: the last settings and recent folders read. */
+let settingsCache: NewSpaceSettings | null = null;
+let recentCache: WorkbenchRecentFolder[] | null = null;
 
 /* Whether closing gives focus back to the element focused before opening. */
 let restoreFocus = true;
@@ -76,11 +115,20 @@ function skipFocusRestore(): void {
   restoreFocus = false;
 }
 
+/* Spec 91 REQ-WNS-032: the next launcher sees the last pick at once, before
+   the daemon answers. */
+function rememberLocally(patch: Partial<NewSpaceSettings>): void {
+  const base = settingsCache ?? NEW_SPACE_DEFAULTS;
+  settingsCache = { ...base, ...patch, last_accounts: { ...base.last_accounts, ...(patch.last_accounts ?? {}) } };
+}
+
 /* For tests: forget the cached account lists. */
 export function resetLauncherCache(): void {
   claudeCache = null;
   agyCache = null;
   codexCache = null;
+  settingsCache = null;
+  recentCache = null;
 }
 
 function past(iso?: string | null): boolean {
@@ -260,6 +308,60 @@ function firstFolder(folders: LauncherFolder[], defaultDir: string): string {
   return folders[0]?.path ?? defaultDir;
 }
 
+/* Spec 91: how long ago a recent folder was used. */
+export function ago(iso: string, now = Date.now()): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "";
+  const min = Math.max(0, Math.round((now - t) / 60_000));
+  if (min < 1) return "just now";
+  if (min < 60) return min + "m ago";
+  const h = Math.round(min / 60);
+  if (h < 24) return h + "h ago";
+  const d = Math.round(h / 24);
+  if (d === 1) return "yesterday";
+  if (d < 7) return d + "d ago";
+  const w = Math.round(d / 7);
+  if (w < 5) return w === 1 ? "last week" : w + " weeks ago";
+  const m = Math.round(d / 30);
+  return m <= 1 ? "last month" : m + " months ago";
+}
+
+/* Spec 91 REQ-WNS-006: a query starting with ~ or / is a path. */
+export function isPathQuery(query: string): boolean {
+  const q = query.trim();
+  return q.startsWith("~") || q.startsWith("/");
+}
+
+/* The folder a typed path lists, and the start of the name to match there. */
+export function splitPath(query: string): { parent: string; prefix: string } {
+  const q = query.trim();
+  if (q === "~") return { parent: "~", prefix: "" };
+  const i = q.lastIndexOf("/");
+  if (i < 0) return { parent: "~", prefix: q };
+  return { parent: q.slice(0, i + 1), prefix: q.slice(i + 1) };
+}
+
+/* Spec 91 REQ-WNS-031: the row the launcher selects first. */
+export function preferredProgram(s: NewSpaceSettings | null, mode: LauncherMode): LaunchProgram {
+  if (mode === "space" && s?.start === "shell") return "shell";
+  const pick = s ? (s.agent === "last" ? s.last_program : s.agent) : "";
+  if (pick) return pick;
+  return mode === "space" ? "claude" : "shell";
+}
+
+function childDisplay(list: WorkbenchFolderList, name: string): string {
+  return (list.display === "~" ? "~/" : list.display.replace(/\/$/, "") + "/") + name;
+}
+
+interface FolderInfo {
+  label: string;
+  detail?: string;
+  meta?: string;
+  git?: boolean;
+  color?: string;
+  display?: string;
+}
+
 export function NewTerminalLauncher(props: NewTerminalLauncherProps): JSX.Element | null {
   if (!props.open) return null;
   return <LauncherDialog {...props} />;
@@ -276,15 +378,27 @@ function LauncherDialog({
   onNewWorktree,
   onAllWorktrees,
   phone = false,
+  mode = "terminal",
+  spaceFolders = [],
 }: NewTerminalLauncherProps) {
+  const space = mode === "space";
   const [query, setQuery] = useState("");
-  const [dir, setDir] = useState(() => firstFolder(folders, defaultDir));
-  const [activeKey, setActiveKey] = useState<string>("p:shell");
-  const [lastStart, setLastStart] = useState<string>("p:shell");
+  const [dir, setDir] = useState(() => (space ? (recentCache?.[0]?.path ?? "") : firstFolder(folders, defaultDir)));
+  const [dirPicked, setDirPicked] = useState(false);
+  const [settings, setSettings] = useState<NewSpaceSettings | null>(settingsCache);
+  /* New space opens on the folder list (step 1); ⌘T on START. */
+  const [activeKey, setActiveKey] = useState<string>(() => (space ? "" : "p:" + preferredProgram(settingsCache, mode)));
+  const [lastStart, setLastStart] = useState<string>(() => "p:" + preferredProgram(settingsCache, mode));
+  const [moved, setMoved] = useState(false); // any row picked by the owner
+  const [startPicked, setStartPicked] = useState(false); // a START row picked
   const [expanded, setExpanded] = useState<Partial<Record<AccountProgram, boolean>>>({});
   const [claude, setClaude] = useState<ClaudeAccount[] | null>(claudeCache);
   const [agy, setAgy] = useState<AntigravityStatus | null>(agyCache);
   const [codex, setCodex] = useState<CodexStatus | null>(codexCache);
+  const [recent, setRecent] = useState<WorkbenchRecentFolder[] | null>(recentCache);
+  const [view, setView] = useState<LauncherView>(space ? "folders" : "all");
+  const [browse, setBrowse] = useState<WorkbenchFolderList | null>(null);
+  const [pathList, setPathList] = useState<{ parent: string; list: WorkbenchFolderList | null; error: string } | null>(null);
   const listId = "wbl-list";
 
   /* Focus the input, and give focus back to where it was when the launcher
@@ -323,10 +437,61 @@ function LauncherDialog({
         if (alive) setCodex(value);
       })
       .catch(() => {});
+    Promise.resolve()
+      .then(() => getNewSpaceSettings())
+      .then((st) => {
+        if (!st || typeof st !== "object") return;
+        const value: NewSpaceSettings = { ...NEW_SPACE_DEFAULTS, ...st, last_accounts: st.last_accounts || {} };
+        settingsCache = value;
+        if (alive) setSettings(value);
+      })
+      .catch(() => {});
+    if (space) {
+      Promise.resolve()
+        .then(() => getRecentFolders())
+        .then((st) => {
+          const list = Array.isArray(st?.folders) ? st.folders : [];
+          recentCache = list;
+          if (alive) setRecent(list);
+        })
+        .catch(() => {});
+    }
     return () => {
       alive = false;
     };
+    // Read once, on open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /* REQ-WNS-031: once the settings arrive, select the preferred row unless
+     the owner already moved. REQ-WNS-004: the newest recent folder is the
+     first folder of a new space unless one was picked. */
+  const preferredKey = "p:" + preferredProgram(settings, mode);
+  if (!startPicked && lastStart !== preferredKey) setLastStart(preferredKey);
+  if (!moved && view === "all" && activeKey !== preferredKey) setActiveKey(preferredKey);
+  const newestRecent = recent?.[0]?.path ?? "";
+  if (space && !dirPicked && newestRecent && dir !== newestRecent) setDir(newestRecent);
+
+  const pathMode = space && view !== "browse" && isPathQuery(query);
+  const pathParts = pathMode ? splitPath(query) : null;
+  const pathParent = pathParts?.parent ?? "";
+  useEffect(() => {
+    if (!pathParent) return;
+    let alive = true;
+    listWorkbenchFolders(pathParent)
+      .then((list) => {
+        if (alive) setPathList({ parent: pathParent, list, error: "" });
+      })
+      .catch((err: unknown) => {
+        const status = err instanceof ApiError ? err.status : 0;
+        const error = status === 403 ? "Only folders inside your home folder" : status === 404 ? "No such folder" : "Could not read this folder";
+        if (alive) setPathList({ parent: pathParent, list: null, error });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [pathParent]);
+  const pathNow = pathList && pathList.parent === pathParent ? pathList : null;
 
   const claudeList = useMemo(() => claude ?? [], [claude]);
   const agyList = useMemo(() => (agy?.accounts ?? []).filter(agyLaunchable), [agy]);
@@ -342,30 +507,86 @@ function LauncherDialog({
   const agyInstalled = Boolean(agy?.installed);
   const codexInstalled = Boolean(codex?.installed);
 
-  const folder = folders.find((f) => f.path === dir);
-  const folderLabel = folder?.label || baseName(dir);
-
-  const claudeDesc = claudeBest
-    ? "Account " + claudeBest.display_name + (claudeWeekUsed(claudeBest) !== null ? " · " + claudeWeekUsed(claudeBest) + "% used this week" : "")
-    : "Default account";
-  const agyBestNote = agyBest ? agyWeekUsed(agyBest) : null;
-  const agyDesc = agyBest
-    ? "Account " + agyBest.display_name + (agyBestNote ? " · " + agyBestNote.pct + (agyBestNote.weekly ? "% used this week" : "% used") : "")
-    : "Default account";
-  const codexBuiltin = codexList.find((a) => a.builtin) ?? null;
-  const codexDesc = codexBuiltin ? (codexBuiltin.signed_in ? "Built-in account" : "Sign in on the Router page") : "OpenAI Codex";
-
-  const searching = query.trim() !== "";
-
-  const programs: { program: LaunchProgram; label: string; desc: string; icon: string }[] = [
-    { program: "shell", label: "Shell", desc: "Shell in " + folderLabel, icon: "square-terminal" },
-    { program: "claude", label: "Claude Code", desc: claudeDesc, icon: "sparkles" },
-  ];
-  if (agyInstalled) programs.push({ program: "agy", label: "Antigravity", desc: agyDesc, icon: "zap" });
-  if (codexInstalled) programs.push({ program: "codex", label: "Codex", desc: codexDesc, icon: "sparkles" });
-
   const accountsOf = (program: LaunchProgram): LauncherAccount[] =>
     program === "claude" ? claudeList : program === "agy" ? agyList : program === "codex" ? codexList : [];
+
+  /* REQ-WNS-031: the account Enter on an agent row uses: the last one for
+     "last" when it is still offered and usable, else the one with the most
+     room (Codex: its built-in account). */
+  const lastAccount = (program: AccountProgram): LauncherAccount | null => {
+    if (settings?.account !== "last") return null;
+    const name = settings.last_accounts?.[program];
+    if (!name) return null;
+    const a = accountsOf(program).find((x) => x.name === name);
+    return a && !accountMuted(program, a) ? a : null;
+  };
+  const defaultAccount = (program: LaunchProgram): LauncherAccount | null => {
+    if (program === "shell") return null;
+    const last = lastAccount(program);
+    if (last) return last;
+    return program === "claude" ? claudeBest : program === "agy" ? agyBest : null;
+  };
+
+  /* Folder labels for every folder the launcher can show. */
+  const info = new Map<string, FolderInfo>();
+  for (const f of folders) info.set(f.path, { label: f.label, detail: f.detail, color: f.color, git: true });
+  for (const f of spaceFolders) if (!info.has(f.path)) info.set(f.path, { label: f.label, detail: f.detail, color: f.color, git: true });
+  for (const r of recent ?? []) {
+    info.set(r.path, {
+      label: baseName(r.path),
+      detail: [r.display, r.branch].filter(Boolean).join(" · "),
+      meta: ago(r.used_at),
+      git: r.git,
+      display: r.display,
+    });
+  }
+  for (const list of [pathNow?.list, browse]) {
+    if (!list) continue;
+    for (const e of list.entries) {
+      if (info.has(e.path) && !info.get(e.path)?.display) continue;
+      info.set(e.path, { label: e.name, detail: e.git ? ["git", e.branch].filter(Boolean).join(" · ") : "", git: e.git, display: childDisplay(list, e.name) });
+    }
+  }
+  const folderLabel = dir ? (info.get(dir)?.label ?? baseName(dir)) : "~";
+  const folder = folders.find((f) => f.path === dir);
+
+  const descOf = (program: AccountProgram): string => {
+    const a = defaultAccount(program);
+    if (program === "codex") {
+      if (a) return "Account " + accountLabel(a) + (codexNote(a as CodexAccount) ? " · " + codexNote(a as CodexAccount) : "");
+      const builtin = codexList.find((x) => x.builtin) ?? null;
+      return builtin ? (builtin.signed_in ? "Built-in account" : "Sign in on the Router page") : "OpenAI Codex";
+    }
+    if (!a) return "Default account";
+    const note = program === "claude" ? claudeWeekUsed(a as ClaudeAccount) : null;
+    if (program === "claude") return "Account " + accountLabel(a) + (note !== null ? " · " + note + "% used this week" : "");
+    const used = agyWeekUsed(a as AntigravityAccount);
+    return "Account " + accountLabel(a) + (used ? " · " + used.pct + (used.weekly ? "% used this week" : "% used") : "");
+  };
+
+  /* REQ-WNS-006: with a typed path, START launches in that folder when it
+     exists. */
+  const typedTarget = (() => {
+    if (!pathMode || !pathNow?.list) return "";
+    const q = query.trim();
+    if (q === "~" || q.endsWith("/")) return pathNow.list.path;
+    const name = pathParts?.prefix ?? "";
+    return pathNow.list.entries.find((e) => e.name === name)?.path ?? "";
+  })();
+  const launchDir = typedTarget || dir;
+  const launchLabel = typedTarget ? (info.get(typedTarget)?.label ?? baseName(typedTarget)) : folderLabel;
+
+  const searching = query.trim() !== "";
+  /* In path mode START stays unfiltered (REQ-WNS-006). */
+  const startQuery = pathMode ? "" : query;
+  const startSearching = startQuery.trim() !== "";
+
+  const programs: { program: LaunchProgram; label: string; desc: string; icon: string }[] = [
+    { program: "shell", label: "Shell", desc: "Shell in " + launchLabel, icon: "square-terminal" },
+    { program: "claude", label: "Claude Code", desc: descOf("claude"), icon: "sparkles" },
+  ];
+  if (agyInstalled) programs.push({ program: "agy", label: "Antigravity", desc: descOf("agy"), icon: "zap" });
+  if (codexInstalled) programs.push({ program: "codex", label: "Codex", desc: descOf("codex"), icon: "sparkles" });
 
   const jumpRows = useMemo(() => {
     const all = layoutSessions(layout).filter((x) => sessions[x.id]);
@@ -380,24 +601,57 @@ function LauncherDialog({
 
   /* The rows on screen, in order. */
   const rows: Row[] = [];
-  for (const p of programs) {
-    const accounts = accountsOf(p.program).filter((a) => matches(accountFields(a), query));
-    const own = matches([p.label, p.desc, p.program], query);
-    if (!own && !(searching && accounts.length)) continue;
-    rows.push({ key: "p:" + p.program, group: "start", kind: "program", program: p.program });
-    if (p.program === "shell") continue;
-    const showAll = expanded[p.program];
-    const list = showAll ? accountsOf(p.program) : searching && !own ? accounts : [];
-    for (const a of list) {
-      rows.push({ key: "a:" + p.program + ":" + a.name, group: "start", kind: "account", program: p.program, account: a.name });
+  if (view === "all") {
+    for (const p of programs) {
+      const accounts = accountsOf(p.program).filter((a) => matches(accountFields(a), startQuery));
+      const own = matches([p.label, p.desc, p.program], startQuery);
+      if (!own && !(startSearching && accounts.length)) continue;
+      rows.push({ key: "p:" + p.program, group: "start", kind: "program", program: p.program });
+      if (p.program === "shell") continue;
+      const showAll = expanded[p.program];
+      const list = showAll ? accountsOf(p.program) : startSearching && !own ? accounts : [];
+      for (const a of list) {
+        rows.push({ key: "a:" + p.program + ":" + a.name, group: "start", kind: "account", program: p.program, account: a.name });
+      }
     }
   }
-  for (const f of folders) {
-    if (matches([f.label, f.detail, f.path], query)) rows.push({ key: "f:" + f.path, group: "folder", kind: "folder", path: f.path });
+  if (!space) {
+    for (const f of folders) {
+      if (matches([f.label, f.detail, f.path], query)) rows.push({ key: "f:" + f.path, group: "folder", kind: "folder", path: f.path });
+    }
+    if (matches(["All worktrees…"], query)) rows.push({ key: "x:all", group: "folder", kind: "all-worktrees" });
+    if (matches(["New worktree…", "Branch from the base branch"], query)) rows.push({ key: "x:new", group: "folder", kind: "new-worktree" });
+    for (const j of jumpRows) rows.push({ key: "j:" + j.id, group: "jump", kind: "jump", session: j.id });
+  } else if (pathMode) {
+    if (typedTarget) rows.push({ key: "t:use", group: "path", kind: "path-use" });
+    const prefix = (pathParts?.prefix ?? "").toLowerCase();
+    for (const e of pathNow?.list?.entries ?? []) {
+      if (e.name.toLowerCase().startsWith(prefix)) rows.push({ key: "t:" + e.path, group: "path", kind: "pick", path: e.path });
+    }
+  } else if (view === "browse") {
+    if (browse) {
+      if (!searching) {
+        rows.push({ key: "b:use", group: "browse", kind: "browse-use" });
+        if (browse.parent) rows.push({ key: "b:up", group: "browse", kind: "browse-up" });
+      }
+      for (const e of browse.entries) {
+        if (matches([e.name], query)) rows.push({ key: "e:" + e.path, group: "browse", kind: "browse-entry", path: e.path });
+      }
+    }
+  } else if (view === "folders") {
+    /* Step 1 of New space (REQ-WNS-004/005): recent folders, the folders of
+       the open spaces, Browse… and Type a path. */
+    for (const r of recent ?? []) {
+      if (matches([baseName(r.path), r.display, r.branch], query)) rows.push({ key: "r:" + r.path, group: "recent", kind: "pick", path: r.path });
+    }
+    const recentPaths = new Set((recent ?? []).map((r) => r.path));
+    for (const f of spaceFolders) {
+      if (recentPaths.has(f.path) || !matches([f.label, f.detail, f.path], query)) continue;
+      rows.push({ key: "s:" + f.path, group: "spaces", kind: "pick", path: f.path });
+    }
+    if (matches(["Browse…", "Any folder on this Mac"], query)) rows.push({ key: "x:browse", group: "elsewhere", kind: "browse" });
+    if (matches(["Type a path"], query)) rows.push({ key: "x:path", group: "elsewhere", kind: "type-path" });
   }
-  if (matches(["All worktrees…"], query)) rows.push({ key: "x:all", group: "folder", kind: "all-worktrees" });
-  if (matches(["New worktree…", "Branch from the base branch"], query)) rows.push({ key: "x:new", group: "folder", kind: "new-worktree" });
-  for (const j of jumpRows) rows.push({ key: "j:" + j.id, group: "jump", kind: "jump", session: j.id });
 
   const active = rows.find((r) => r.key === activeKey) ?? rows[0];
   const activeIndex = active ? rows.indexOf(active) : -1;
@@ -410,48 +664,118 @@ function LauncherDialog({
 
   const select = (row: Row | undefined) => {
     if (!row) return;
+    setMoved(true);
     setActiveKey(row.key);
-    if (row.group === "start") setLastStart(row.key);
+    if (row.group === "start") {
+      setStartPicked(true);
+      setLastStart(row.key);
+    }
+  };
+
+  /* REQ-WNS-032: remember what was launched, for the next launcher. */
+  const remember = (req: LaunchRequest) => {
+    const patch: Partial<NewSpaceSettings> = { last_program: req.program };
+    if (req.program !== "shell" && req.account) patch.last_accounts = { [req.program]: req.account };
+    rememberLocally(patch);
+    Promise.resolve()
+      .then(() => setNewSpaceSettings(patch))
+      .catch(() => {});
   };
 
   const launch = (req: LaunchRequest) => {
     skipFocusRestore();
+    remember(req);
     onLaunch(req);
     onClose();
   };
 
   const splitOf = (e: { metaKey: boolean; ctrlKey: boolean; altKey: boolean }): LaunchRequest["split"] =>
-    phone ? undefined : e.metaKey || e.ctrlKey ? "row" : e.altKey ? "col" : undefined;
+    phone || space ? undefined : e.metaKey || e.ctrlKey ? "row" : e.altKey ? "col" : undefined;
+  /* REQ-WNS-003: Agent + shell adds a shell beside the agent; ⌘⏎ flips it
+     for one launch. */
+  const besideOf = (program: LaunchProgram, e: { metaKey: boolean; ctrlKey: boolean }): boolean => {
+    if (!space || program === "shell") return false;
+    const setting = settings?.start === "agent_shell";
+    return phone ? setting : setting !== (e.metaKey || e.ctrlKey);
+  };
   /* The filter takes the focus back after a pick, except on a phone, where
      that would raise the on-screen keyboard over the sheet. */
   const refocus = () => {
     if (!phone) focusInput();
   };
 
+  const backToStart = () => {
+    const back = rows.find((r) => r.key === lastStart) ?? rows.find((r) => r.group === "start");
+    setActiveKey(back ? back.key : lastStart);
+  };
+
+  /* Sets the space's folder and goes back to START (REQ-WNS-004). */
+  const choose = (path: string) => {
+    setDir(path);
+    setDirPicked(true);
+    setView("all");
+    setQuery("");
+    setActiveKey(lastStart);
+    refocus();
+  };
+
+  const openBrowse = (path: string) => {
+    listWorkbenchFolders(path || "~")
+      .then((list) => {
+        setBrowse(list);
+        setView("browse");
+        setQuery("");
+        setActiveKey(list.entries[0] ? "e:" + list.entries[0].path : "b:use");
+        refocus();
+      })
+      .catch(() => {});
+  };
+
   const activate = (row: Row, mods: { metaKey: boolean; ctrlKey: boolean; altKey: boolean }) => {
     const split = splitOf(mods);
     switch (row.kind) {
       case "program": {
-        const best = row.program === "claude" ? claudeBest?.name : row.program === "agy" ? agyBest?.name : undefined;
-        const req: LaunchRequest = { program: row.program, dir };
-        if (best) req.account = best;
+        const req: LaunchRequest = { program: row.program, dir: launchDir };
+        const acc = defaultAccount(row.program);
+        if (acc) req.account = acc.name;
         if (split) req.split = split;
+        if (besideOf(row.program, mods)) req.shellBeside = true;
         launch(req);
         return;
       }
       case "account": {
-        const req: LaunchRequest = { program: row.program, dir, account: row.account };
+        const req: LaunchRequest = { program: row.program, dir: launchDir, account: row.account };
         if (split) req.split = split;
+        if (besideOf(row.program, mods)) req.shellBeside = true;
         launch(req);
         return;
       }
       case "folder": {
         setDir(row.path);
-        const back = rows.find((r) => r.key === lastStart) ?? rows.find((r) => r.group === "start");
-        if (back) setActiveKey(back.key);
+        backToStart();
         refocus();
         return;
       }
+      case "pick":
+      case "browse-entry":
+        choose(row.path);
+        return;
+      case "browse-use":
+        if (browse) choose(browse.path);
+        return;
+      case "path-use":
+        if (typedTarget) choose(typedTarget);
+        return;
+      case "browse-up":
+        if (browse?.parent) openBrowse(browse.parent);
+        return;
+      case "browse":
+        openBrowse(dir || "~");
+        return;
+      case "type-path":
+        setQuery("~/");
+        refocus();
+        return;
       case "all-worktrees":
         skipFocusRestore();
         onAllWorktrees();
@@ -470,7 +794,7 @@ function LauncherDialog({
     }
   };
 
-  const groupOrder: GroupId[] = (["start", "folder", "jump"] as GroupId[]).filter((g) => rows.some((r) => r.group === g));
+  const groupOrder: GroupId[] = GROUP_ORDER.filter((g) => rows.some((r) => r.group === g));
 
   const moveGroup = (step: 1 | -1) => {
     if (!groupOrder.length) return;
@@ -478,6 +802,8 @@ function LauncherDialog({
     const next = groupOrder[(at + step + groupOrder.length) % groupOrder.length];
     if (next === "folder") {
       select(rows.find((r) => r.kind === "folder" && r.path === dir) ?? rows.find((r) => r.group === "folder"));
+    } else if (next === "recent") {
+      select(rows.find((r) => r.kind === "pick" && r.path === dir) ?? rows.find((r) => r.group === "recent"));
     } else {
       select(rows.find((r) => r.group === next));
     }
@@ -487,10 +813,24 @@ function LauncherDialog({
     setExpanded((e) => ({ ...e, [program]: open ?? !e[program] }));
   };
 
+  const showView = (next: LauncherView) => {
+    setView(next);
+    setQuery("");
+    if (next === "all") setActiveKey(lastStart);
+    else setActiveKey("");
+    refocus();
+  };
+
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
+      /* New space: esc steps back (START → folders, Browse → folders, a
+         query → none) before it closes. */
+      if (space && (view !== "folders" || query)) {
+        showView("folders");
+        return;
+      }
       onClose();
       return;
     }
@@ -503,12 +843,30 @@ function LauncherDialog({
     }
     if (e.key === "Tab") {
       e.preventDefault();
+      /* REQ-WNS-006: Tab completes a typed path. */
+      if (pathMode && active?.kind === "pick") {
+        const shown = info.get(active.path)?.display;
+        if (shown) setQuery(shown + "/");
+        return;
+      }
       moveGroup(e.shiftKey ? -1 : 1);
       return;
     }
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
       const input = inputEl();
       const atEnd = !input || document.activeElement !== input || input.selectionStart === input.value.length;
+      const atStart = !input || document.activeElement !== input || input.selectionStart === 0;
+      /* REQ-WNS-007: → opens a folder, ← goes up. */
+      if (view === "browse") {
+        if (e.key === "ArrowRight" && atEnd && active?.kind === "browse-entry") {
+          e.preventDefault();
+          openBrowse(active.path);
+        } else if (e.key === "ArrowLeft" && atStart && browse?.parent) {
+          e.preventDefault();
+          openBrowse(browse.parent);
+        }
+        return;
+      }
       if (!active || !atEnd) return;
       if (e.key === "ArrowRight" && active.kind === "program" && active.program !== "shell") {
         e.preventDefault();
@@ -544,6 +902,11 @@ function LauncherDialog({
   });
 
   const enterKbd = <kbd className="wbl-kbd wbl-enter">⏎</kbd>;
+  const checkMark = (
+    <span className="wbl-check" aria-label="Chosen folder">
+      <Ic name="check" size={14} />
+    </span>
+  );
 
   const renderRow = (row: Row) => {
     const on = row === active;
@@ -551,6 +914,7 @@ function LauncherDialog({
       const p = programs.find((x) => x.program === row.program)!;
       const expandable = row.program !== "shell" && accountsOf(row.program).length > 0;
       const open = row.program !== "shell" && expanded[row.program];
+      const last = settings?.last_program === row.program;
       return (
         <div key={row.key} {...rowProps(row)}>
           <span className={"wbl-tile wbl-tile-" + row.program}>
@@ -560,6 +924,7 @@ function LauncherDialog({
             <span className="wbl-label">{p.label}</span>
             <span className="wbl-desc">{p.desc}</span>
           </span>
+          {last ? <span className="wbl-tag">Last used</span> : null}
           {on ? enterKbd : null}
           {expandable ? (
             <button
@@ -587,11 +952,13 @@ function LauncherDialog({
       const parentLabel = row.program === "claude" ? "Claude Code" : row.program === "agy" ? "Antigravity" : "Codex";
       const muted = accountMuted(row.program, a);
       const note = accountOfKind(row.program, a);
+      const best = (row.program === "claude" ? claudeBest : row.program === "agy" ? agyBest : null)?.name === a.name;
       const props = rowProps(row);
       return (
         <div key={row.key} {...props} className={props.className + " wbl-sub" + (muted ? " is-muted" : "")}>
           <span className="wbl-sub-label">{accountLabel(a)}</span>
           <span className="wbl-desc">{[parentLabel, note].filter(Boolean).join(" · ")}</span>
+          {best && !muted ? <span className="wbl-tag wbl-tag-room">Most room</span> : null}
           {on ? enterKbd : null}
         </div>
       );
@@ -607,11 +974,80 @@ function LauncherDialog({
             <span className="wbl-label">{f.label}</span>
             {f.detail ? <span className="wbl-desc">{f.detail}</span> : null}
           </span>
-          {row.path === dir ? (
-            <span className="wbl-check" aria-label="Chosen folder">
-              <Ic name="check" size={14} />
+          {row.path === dir ? checkMark : null}
+          {on ? enterKbd : null}
+        </div>
+      );
+    }
+    if (row.kind === "pick" || row.kind === "browse-entry") {
+      const f = info.get(row.path) ?? { label: baseName(row.path) };
+      const entry = row.kind === "browse-entry";
+      const typed = row.group === "path";
+      const props = rowProps(row);
+      return (
+        <div
+          key={row.key}
+          {...props}
+          className={props.className + (typed ? " wbl-mono" : "")}
+          onClick={entry ? () => openBrowse(row.path) : props.onClick}
+        >
+          <span className="wbl-tile wbl-tile-folder" style={f.color ? { color: f.color } : undefined}>
+            {f.git ? <Ic name="folder-git-2" size={15} /> : <Ic name="folder" size={15} />}
+          </span>
+          <span className="wbl-text">
+            <span className="wbl-label">{typed ? f.label + "/" : f.label}</span>
+            {f.detail ? <span className="wbl-desc">{f.detail}</span> : null}
+          </span>
+          {f.meta ? <span className="wbl-meta">{f.meta}</span> : null}
+          {!entry && !typed && row.path === dir ? checkMark : null}
+          {entry && on ? (
+            <span className="wbl-meta">
+              <kbd className="wbl-kbd">→</kbd> open <kbd className="wbl-kbd">⏎</kbd> use
             </span>
           ) : null}
+          {entry && !on ? <Ic name="chevron-right" size={14} className="wbl-faint" /> : null}
+          {typed && on ? <kbd className="wbl-kbd">⇥</kbd> : null}
+          {!entry && on ? enterKbd : null}
+        </div>
+      );
+    }
+    if (row.kind === "browse-use" || row.kind === "path-use" || row.kind === "browse-up" || row.kind === "browse" || row.kind === "type-path") {
+      const usePath = row.kind === "path-use" ? (info.get(typedTarget)?.display ?? (pathNow?.list?.path === typedTarget ? pathNow.list.display : baseName(typedTarget))) : "";
+      const label =
+        row.kind === "path-use"
+          ? "Use " + usePath
+          : row.kind === "browse-use"
+          ? "Use " + (browse?.display ?? "this folder")
+          : row.kind === "browse-up"
+            ? ".."
+            : row.kind === "browse"
+              ? "Browse…"
+              : "Type a path";
+      const desc =
+        row.kind === "browse-use" || row.kind === "path-use"
+          ? "Start the space in this folder"
+          : row.kind === "browse-up"
+            ? (browse?.display.replace(/\/[^/]+$/, "") || "~")
+            : row.kind === "browse"
+              ? "Any folder on this Mac"
+              : "Starts with ~ or /, Tab completes";
+      return (
+        <div key={row.key} {...rowProps(row)}>
+          <span className={"wbl-tile" + (row.kind === "browse-use" || row.kind === "path-use" ? " wbl-tile-use" : "")}>
+            {row.kind === "browse-use" || row.kind === "path-use" ? (
+              <Ic name="check" size={15} />
+            ) : row.kind === "browse-up" ? (
+              <Ic name="corner-left-up" size={15} />
+            ) : row.kind === "browse" ? (
+              <Ic name="folder-search" size={15} />
+            ) : (
+              <Ic name="text-cursor-input" size={15} />
+            )}
+          </span>
+          <span className="wbl-text">
+            <span className="wbl-label">{label}</span>
+            {desc ? <span className="wbl-desc">{desc}</span> : null}
+          </span>
           {on ? enterKbd : null}
         </div>
       );
@@ -633,7 +1069,7 @@ function LauncherDialog({
     }
     const s = sessions[row.session] as WorkbenchSession | undefined;
     const folderOf = s ? sessionFolder(s) : "";
-    const space = layoutSessions(layout).find((x) => x.id === row.session)?.space;
+    const spaceName = layoutSessions(layout).find((x) => x.id === row.session)?.space;
     const blocked = statusOf(s) === "blocked";
     return (
       <div key={row.key} {...rowProps(row)}>
@@ -642,7 +1078,7 @@ function LauncherDialog({
         </span>
         <span className="wbl-text">
           <span className="wbl-label">{sessionTitle(s)}</span>
-          <span className="wbl-desc">{[programName(s), folderOf ? baseName(folderOf) : "", space].filter(Boolean).join(" · ")}</span>
+          <span className="wbl-desc">{[programName(s), folderOf ? baseName(folderOf) : "", spaceName].filter(Boolean).join(" · ")}</span>
         </span>
         {blocked ? <span className="wbl-dot" aria-label="Needs you" /> : null}
         {on ? enterKbd : null}
@@ -655,7 +1091,7 @@ function LauncherDialog({
     if (!list.length) return null;
     return (
       <div className="wbl-group" role="group" aria-label={title}>
-        <div className="wbl-group-h">{title}</div>
+        {title ? <div className="wbl-group-h">{title}</div> : null}
         {list.map(renderRow)}
       </div>
     );
@@ -666,6 +1102,117 @@ function LauncherDialog({
     refocus();
   };
 
+  const crumbs = browse ? browse.display.split("/").filter(Boolean) : [];
+  const header = !space ? (
+    <>
+      <Ic name="terminal" size={16} className="wbl-input-ic" />
+      <span className="wbl-in">New terminal in</span>
+      <button type="button" className="wbl-folder-chip" onClick={focusFolders} aria-label={"Folder: " + folderLabel}>
+        <span style={folder?.color ? { color: folder.color } : undefined}>
+          <Ic name="folder-git-2" size={13} />
+        </span>
+        <span className="wbl-chip-label">{folderLabel}</span>
+        <Ic name="chevron-down" size={12} />
+      </button>
+    </>
+  ) : view === "browse" ? (
+    <>
+      <Ic name="folder-search" size={16} className="wbl-input-ic" />
+      <span className="wbl-in">Browse</span>
+      <span className="wbl-crumbs" aria-label={"Folder: " + (browse?.display ?? "~")}>
+        {crumbs.map((c, i) => (
+          <span key={i} className={"wbl-crumb" + (i === crumbs.length - 1 ? " is-last" : "")}>
+            {i ? <Ic name="chevron-right" size={11} /> : null}
+            {c}
+          </span>
+        ))}
+      </span>
+    </>
+  ) : (
+    <>
+      <Ic name="folder-plus" size={16} className="wbl-input-ic" />
+      <span className="wbl-in">New space in</span>
+      <button
+        type="button"
+        className={"wbl-folder-chip" + (view === "folders" ? " is-open" : "")}
+        onClick={() => showView(view === "folders" ? "all" : "folders")}
+        aria-label={"Folder: " + folderLabel}
+        aria-expanded={view === "folders"}
+      >
+        <Ic name="folder-git-2" size={13} />
+        <span className="wbl-chip-label">{folderLabel}</span>
+        <Ic name={view === "folders" ? "chevron-up" : "chevron-down"} size={12} />
+      </button>
+    </>
+  );
+
+  const placeholder = !space
+    ? "Search programs, folders, terminals"
+    : view === "browse"
+      ? "Filter folders"
+      : view === "folders"
+        ? "Find a folder or type a path"
+        : "Search agents and accounts";
+
+  const beside = settings?.start === "agent_shell";
+  const foot = !space ? (
+    <>
+      <span className="wbl-hint">
+        <kbd className="wbl-kbd">↑↓</kbd> move
+      </span>
+      <span className="wbl-hint">
+        <kbd className="wbl-kbd">⏎</kbd> open
+      </span>
+      <span className="wbl-hint">
+        <kbd className="wbl-kbd">⌘⏎</kbd> split right
+      </span>
+      <span className="wbl-hint">
+        <kbd className="wbl-kbd">⌥⏎</kbd> split down
+      </span>
+      <span className="wbl-spacer" />
+      <span className="wbl-hint wbl-muted">Tab: next group</span>
+    </>
+  ) : view === "browse" ? (
+    <>
+      <span className="wbl-hint">
+        <kbd className="wbl-kbd">→</kbd> open
+      </span>
+      <span className="wbl-hint">
+        <kbd className="wbl-kbd">←</kbd> up
+      </span>
+      <span className="wbl-hint">
+        <kbd className="wbl-kbd">⏎</kbd> use folder
+      </span>
+      <span className="wbl-spacer" />
+      <span className="wbl-hint wbl-muted">esc: back</span>
+    </>
+  ) : (
+    <>
+      <span className="wbl-hint">
+        <kbd className="wbl-kbd">↑↓</kbd> move
+      </span>
+      <span className="wbl-hint">
+        <kbd className="wbl-kbd">⏎</kbd> {view === "folders" ? "choose folder" : "create space"}
+      </span>
+      {view === "all" && !phone ? (
+        <span className="wbl-hint">
+          <kbd className="wbl-kbd">⌘⏎</kbd> {beside ? "agent only" : "+ shell beside"}
+        </span>
+      ) : null}
+      {pathMode ? (
+        <span className="wbl-hint">
+          <kbd className="wbl-kbd">⇥</kbd> complete
+        </span>
+      ) : view === "all" ? (
+        <span className="wbl-hint">
+          <kbd className="wbl-kbd">→</kbd> accounts
+        </span>
+      ) : null}
+      <span className="wbl-spacer" />
+      <span className="wbl-hint wbl-muted">{view === "folders" ? "esc: close" : "esc: folder"}</span>
+    </>
+  );
+
   return createPortal(
     <>
       <div className="wbl-scrim" onClick={onClose} />
@@ -673,56 +1220,45 @@ function LauncherDialog({
         className={"wbl-dialog" + (phone ? " is-phone" : "")}
         role="dialog"
         aria-modal="true"
-        aria-label="New terminal"
+        aria-label={space ? "New space" : "New terminal"}
         onKeyDown={onKeyDown}
       >
         <div className="wbl-input-row">
-          <Ic name="terminal" size={16} className="wbl-input-ic" />
-          <span className="wbl-in">New terminal in</span>
-          <button type="button" className="wbl-folder-chip" onClick={focusFolders} aria-label={"Folder: " + folderLabel}>
-            <span style={folder?.color ? { color: folder.color } : undefined}>
-              <Ic name="folder-git-2" size={13} />
-            </span>
-            <span className="wbl-chip-label">{folderLabel}</span>
-            <Ic name="chevron-down" size={12} />
-          </button>
+          {header}
           <input
             id={INPUT_ID}
-            className="wbl-input"
+            className={"wbl-input" + (pathMode ? " wbl-mono" : "")}
             type="text"
             value={query}
-            placeholder="Search programs, folders, terminals"
+            placeholder={placeholder}
             aria-label="Filter"
             aria-controls={listId}
             aria-activedescendant={active ? rowId(active.key) : undefined}
             autoComplete="off"
             spellCheck={false}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              /* A typed path in START goes to the folder step. */
+              if (space && view === "all" && isPathQuery(e.target.value)) setView("folders");
+            }}
           />
           <kbd className="wbl-kbd">esc</kbd>
         </div>
-        <div className="wbl-list" id={listId} role="listbox" aria-label="New terminal">
+        <div className="wbl-list" id={listId} role="listbox" aria-label={space ? "New space" : "New terminal"}>
+          {group("path", pathNow?.list ? "In " + pathNow.list.display : "Folders")}
           {group("start", "Start")}
           {group("folder", "Folder")}
+          {group("recent", "Recent folders")}
+          {group("spaces", "In your spaces")}
+          {group("elsewhere", "Elsewhere")}
+          {group("browse", browse ? "Folders in " + browse.display : "Folders")}
           {group("jump", searching ? "Jump to" : "Needs you")}
-          {rows.length ? null : <div className="wbl-empty">Nothing matches “{query.trim()}”</div>}
+          {pathMode && pathNow?.error ? <div className="wbl-empty">{pathNow.error}</div> : null}
+          {rows.length || (pathMode && pathNow?.error) ? null : (
+            <div className="wbl-empty">{searching ? "Nothing matches “" + query.trim() + "”" : "No folders here"}</div>
+          )}
         </div>
-        <div className="wbl-foot">
-          <span className="wbl-hint">
-            <kbd className="wbl-kbd">↑↓</kbd> move
-          </span>
-          <span className="wbl-hint">
-            <kbd className="wbl-kbd">⏎</kbd> open
-          </span>
-          <span className="wbl-hint">
-            <kbd className="wbl-kbd">⌘⏎</kbd> split right
-          </span>
-          <span className="wbl-hint">
-            <kbd className="wbl-kbd">⌥⏎</kbd> split down
-          </span>
-          <span className="wbl-spacer" />
-          <span className="wbl-hint wbl-muted">Tab: next group</span>
-        </div>
+        <div className="wbl-foot">{foot}</div>
       </div>
     </>,
     document.body,

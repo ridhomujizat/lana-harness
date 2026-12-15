@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import { errorMessage, ApiError } from "../api/client";
 import {
+  addRecentFolder,
   createWorkbenchSession,
   getCodex,
   getWorkbenchLayout,
@@ -85,7 +86,7 @@ import { FREE_TEXT_OPTION, WorkbenchPanel, cleanDialogText, useLiveDialog } from
 import type { GitTab } from "./workbench-git-panel";
 import { chatKeys, chatOption } from "../api/workbench-chat";
 import { pickKeys } from "./workbench-chat-cards";
-import { NewTerminalLauncher, type LaunchRequest, type LauncherFolder } from "./workbench-launcher";
+import { NewTerminalLauncher, type LaunchRequest, type LauncherFolder, type LauncherMode } from "./workbench-launcher";
 import { getAntigravity, getClaudeAgent, type AntigravityAccount, type ClaudeAccount } from "../api/router";
 import { useWorkbenchRestart } from "./workbench-core";
 import { chime, setSoundEnabled, soundEnabled, unlockAudio } from "./workbench-sound";
@@ -2087,21 +2088,21 @@ export function WorkbenchPage() {
     [create, placeNew]
   );
 
-  /* "+" in Spaces: a new space with one terminal in the home folder, named
-     after its folder as the terminal moves. */
-  const newSpace = useCallback(async () => {
-    try {
-      const s = await create("");
-      markEntering(s.id);
-      update((l) => {
-        const next = addSpace(l, "~", "");
-        return addTab(next, next.activeSpace || "", s.id);
-      });
-      setPhoneView("space");
-    } catch (err) {
-      setError(errorMessage(err));
-    }
-  }, [create, update, markEntering]);
+  /* Workbench UX r2: "+" and ⌘T open the New terminal launcher; spec 91:
+     New space opens it in New space mode. */
+  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [launcherMode, setLauncherMode] = useState<LauncherMode>("terminal");
+  const openTerminalLauncher = () => {
+    setLauncherMode("terminal");
+    setLauncherOpen(true);
+  };
+
+  /* Spec 91 REQ-WNS-001: "+ New space", ⇧⌘T and the phone's New space open
+     the launcher in New space mode (the folder and what to start). */
+  const newSpace = useCallback(() => {
+    setLauncherMode("space");
+    setLauncherOpen(true);
+  }, []);
 
   /* Spec 66: Files, Changes and Worktrees. A session started from the panel
      opens as a new tab of the active space (model A). */
@@ -2156,7 +2157,6 @@ export function WorkbenchPage() {
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
   /* Workbench UX r2: "+" and ⌘T open the New terminal launcher (it holds
      what the old "⌄" menu had); ⇧-click on "+" still opens a shell at once. */
-  const [launcherOpen, setLauncherOpen] = useState(false);
   const [accountsAnchor, setAccountsAnchor] = useState<HTMLElement | null>(null);
   /* The pane header's account chip (claude, agy and codex panes). */
   const accountWant = useMemo(() => {
@@ -2420,7 +2420,7 @@ export function WorkbenchPage() {
             onClick={() => {
               setMenu(null);
               if (!active) update((l) => selectSpace(l, sp.id));
-              setLauncherOpen(true);
+              openTerminalLauncher();
             }}
           >
             New terminal here
@@ -2470,7 +2470,7 @@ export function WorkbenchPage() {
                 onDone={() => setMenu(null)}
                 paneId={phonePane}
                 agent={phonePane ? sessions[phonePane]?.agent : undefined}
-                onNewTerminal={() => setLauncherOpen(true)}
+                onNewTerminal={() => openTerminalLauncher()}
                 onAccounts={() => setAccountsSheet(true)}
                 onUsage={() => setUsageSheet(true)}
               />
@@ -2530,7 +2530,7 @@ export function WorkbenchPage() {
     switch (sc.kind) {
       case "new-tab":
         /* Workbench UX r2: ⌘T opens the New terminal launcher. */
-        setLauncherOpen(true);
+        openTerminalLauncher();
         break;
       case "new-space":
         void newSpace();
@@ -2643,42 +2643,78 @@ export function WorkbenchPage() {
   /* Workbench UX r2: shell, claude or agy from the launcher, in its folder,
      as a new tab or a split of the focused pane. An account launch types the
      account's line into a shell, like the Accounts popup's New tab. */
+  /* Starts what the launcher chose, in its folder, on its account. An
+     account launch types the account's line into a shell, like the Accounts
+     popup's New tab. */
+  const startProgram = async (req: LaunchRequest): Promise<WorkbenchSession> => {
+    if (req.program === "shell") return create(req.dir);
+    let line = "";
+    let claudeAccount: string | undefined;
+    let agyAccount: string | undefined;
+    if (req.account) {
+      const acc = routerAccounts ?? (await reloadAccounts().catch(() => NO_ACCOUNTS));
+      if (req.program === "claude") {
+        const a = findAccount(acc.claude, req.account);
+        if (a) {
+          line = accountLine(a);
+          claudeAccount = a.name;
+        }
+      } else if (req.program === "agy") {
+        const a = findAccount(acc.agy, req.account);
+        line = a ? agyLine(a, acc.agyBinary) : "";
+        if (line && a) agyAccount = a.name;
+      } else {
+        const a = findAccount(acc.codex, req.account);
+        line = a ? codexLine(a) : "";
+      }
+    }
+    const programTitle = req.program === "claude" ? "Claude Code" : req.program === "agy" ? "Antigravity" : "Codex";
+    return line ? createAccount(req.dir, line, undefined, claudeAccount, agyAccount) : create(req.dir, [req.program], programTitle);
+  };
+
+  /* Spec 91 REQ-WNS-003: a new space named after its folder, the chosen
+     program as its first tab and, with shellBeside, a shell split right of
+     it (the agent keeps the focus). */
+  const launchSpace = async (req: LaunchRequest) => {
+    const s = await startProgram(req);
+    markEntering(s.id);
+    let spaceId = "";
+    update((l) => {
+      const next = addSpace(l, folderName(req.dir) || "~", req.dir);
+      spaceId = next.activeSpace || "";
+      return addTab(next, spaceId, s.id);
+    });
+    setPhoneView("space");
+    if (!req.shellBeside) return;
+    const sh = await create(req.dir);
+    markEntering(sh.id);
+    update((l) => {
+      const sp = l.spaces.find((x) => x.id === spaceId);
+      const t = sp?.tabs.find((x) => tabSessions(x).includes(s.id));
+      if (!sp || !t) return addTab(l, spaceId, sh.id);
+      return focusPane(splitPane(l, sp.id, t.id, s.id, sh.id, "row"), sp.id, t.id, s.id);
+    });
+  };
+
+  /* Workbench UX r2: shell, claude, agy or codex from the launcher, in its
+     folder, as a new tab or a split of the focused pane; spec 91: or as a
+     new space. Either way the folder becomes a recent one (REQ-WNS-020). */
   const launch = (req: LaunchRequest) => {
     setLauncherOpen(false);
+    addRecentFolder(req.dir || "~").catch(() => {});
+    if (launcherMode === "space") {
+      launchSpace(req).catch((err) => setError(errorMessage(err)));
+      return;
+    }
     if (req.program === "shell") {
       void newTerminal({ dir: req.dir, split: req.split });
       return;
     }
     const sp = pickSpace(layoutRef.current);
     if (!sp) return;
-    const run = async () => {
-      let line = "";
-      let claudeAccount: string | undefined;
-      let agyAccount: string | undefined;
-      if (req.account) {
-        const acc = routerAccounts ?? (await reloadAccounts().catch(() => NO_ACCOUNTS));
-        if (req.program === "claude") {
-          const a = findAccount(acc.claude, req.account);
-          if (a) {
-            line = accountLine(a);
-            claudeAccount = a.name;
-          }
-        } else if (req.program === "agy") {
-          const a = findAccount(acc.agy, req.account);
-          line = a ? agyLine(a, acc.agyBinary) : "";
-          if (line && a) agyAccount = a.name;
-        } else {
-          const a = findAccount(acc.codex, req.account);
-          line = a ? codexLine(a) : "";
-        }
-      }
-      const programTitle = req.program === "claude" ? "Claude Code" : req.program === "agy" ? "Antigravity" : "Codex";
-      const s = line
-        ? await createAccount(req.dir, line, undefined, claudeAccount, agyAccount)
-        : await create(req.dir, [req.program], programTitle);
-      placeNew(sp.id, s.id, req.split);
-    };
-    run().catch((err) => setError(errorMessage(err)));
+    startProgram(req)
+      .then((s) => placeNew(sp.id, s.id, req.split))
+      .catch((err) => setError(errorMessage(err)));
   };
 
   /* Sessions in no space. Workbench UX r2 replaces the "N unplaced terminals
@@ -2849,6 +2885,26 @@ export function WorkbenchPage() {
     return [{ path: launcherDir, label: folderName(launcherDir), detail: owner?.detail, color: owner?.color }, ...trees];
   })();
 
+  /* Spec 91 REQ-WNS-004: the folders of the open terminals in every space,
+     for New space mode. */
+  const spaceFolders: LauncherFolder[] = (() => {
+    const out: LauncherFolder[] = [];
+    const seen = new Set<string>();
+    for (const sp of layout.spaces) {
+      for (const t of sp.tabs) {
+        for (const id of tabSessions(t)) {
+          const dir = sessionDirOf(sessions[id]);
+          if (!dir || seen.has(dir)) continue;
+          seen.add(dir);
+          const shown = dir.replace(/^\/(Users|home)\/[^/]+/, "~");
+          const where = folderName(dir) === "~" ? "Home folder" : shown;
+          out.push({ path: dir, label: folderName(dir) || dir, detail: where + " · space " + spaceLabel(sp, sessions), color: sp.color });
+        }
+      }
+    }
+    return out;
+  })();
+
   const banner = error ? (
     <div className="wb-error" role="alert">
       {error}
@@ -2876,6 +2932,8 @@ export function WorkbenchPage() {
       sessions={sessions}
       layout={layout}
       phone={phone}
+      mode={launcherMode}
+      spaceFolders={spaceFolders}
       onLaunch={launch}
       onJump={(id) => {
         setLauncherOpen(false);
@@ -2909,7 +2967,7 @@ export function WorkbenchPage() {
           panel={panel}
           view={phoneView}
           setView={setPhoneView}
-          onNewTerminal={() => setLauncherOpen(true)}
+          onNewTerminal={() => openTerminalLauncher()}
           onMenu={setMenu}
           onCloseTab={closeTabNow}
           onAccounts={() => setAccountsSheet(true)}
@@ -3087,7 +3145,7 @@ export function WorkbenchPage() {
             aria-label="New terminal"
             data-tip="New terminal ⌘T · ⇧-click for a shell"
             aria-haspopup="dialog"
-            onClick={(e) => (e.shiftKey ? void newTerminal() : setLauncherOpen(true))}
+            onClick={(e) => (e.shiftKey ? void newTerminal() : openTerminalLauncher())}
           >
             <Ic name="plus" size={15} />
           </button>
@@ -3147,7 +3205,7 @@ export function WorkbenchPage() {
             <div className="wb-empty">
               <Ic name="terminal" size={28} />
               <p>{space ? "No terminals in " + spaceLabel(space, sessions) + " yet." : "No space yet."}</p>
-              <button type="button" className="btn btn-primary" onClick={() => setLauncherOpen(true)}>
+              <button type="button" className="btn btn-primary" onClick={() => openTerminalLauncher()}>
                 New terminal
               </button>
             </div>

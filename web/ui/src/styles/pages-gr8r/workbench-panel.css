@@ -547,6 +547,16 @@
   color: var(--text);
 }
 
+/* "New space" opens to the button's left, inside the panel: below the
+   button it ran past the panel edge and was cut. */
+.wbp-sec-add[data-tip]:hover::after,
+.wbp-sec-add[data-tip]:focus-visible::after {
+  left: auto;
+  right: calc(100% + 6px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+
 .wbp-space-row {
   display: flex;
   align-items: center;
