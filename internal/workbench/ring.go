@@ -20,16 +20,17 @@ type ring struct {
 	baseCols int
 	baseRows int
 	marks    []ringMark
+	images   imageFilter
 }
 
 func newRing(max int) *ring { return &ring{max: max} }
 
-// write appends p and drops what falls off the front, along with the marks the
-// dropped bytes carried.
+// write appends p, minus inline image sequences, and drops what falls off the
+// front, along with the marks the dropped bytes carried.
 func (r *ring) write(p []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.buf = append(r.buf, p...)
+	r.buf = r.images.filter(r.buf, p)
 	if len(r.buf) <= r.max {
 		return
 	}

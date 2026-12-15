@@ -101,6 +101,7 @@ const fake = vi.hoisted(() => {
 
 vi.mock("@xterm/xterm", () => ({ Terminal: fake.FakeTerminal }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: fake.FakeFitAddon }));
+vi.mock("@xterm/addon-image", () => ({ ImageAddon: fake.FakeAddon }));
 vi.mock("@xterm/addon-unicode11", () => ({ Unicode11Addon: fake.FakeAddon }));
 vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: fake.FakeAddon }));
 vi.mock("@xterm/addon-webgl", () => ({ WebglAddon: fake.FakeWebglAddon }));

@@ -306,8 +306,8 @@ func (c *Client) SwitchAccount(ctx context.Context, id, agent, configDir string)
 }
 
 // Resize sets a session's window size.
-func (c *Client) Resize(ctx context.Context, id string, cols, rows int) error {
-	return c.call(ctx, Request{Op: "resize", SID: id, Cols: cols, Rows: rows}, nil)
+func (c *Client) Resize(ctx context.Context, id string, cols, rows, width, height int) error {
+	return c.call(ctx, Request{Op: "resize", SID: id, Cols: cols, Rows: rows, Width: width, Height: height}, nil)
 }
 
 // Layout returns the layout document, or "{}" when there is none.

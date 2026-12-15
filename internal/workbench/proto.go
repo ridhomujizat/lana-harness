@@ -294,12 +294,15 @@ func isLegacyInputCommand(argv []string) bool {
 
 // Request is a line of the control connection, from the client.
 type Request struct {
-	ID     int64           `json:"id"`
-	Op     string          `json:"op"`
-	SID    string          `json:"sid,omitempty"`
-	Mode   string          `json:"mode,omitempty"`
-	Cols   int             `json:"cols,omitempty"`
-	Rows   int             `json:"rows,omitempty"`
+	ID   int64  `json:"id"`
+	Op   string `json:"op"`
+	SID  string `json:"sid,omitempty"`
+	Mode string `json:"mode,omitempty"`
+	Cols int    `json:"cols,omitempty"`
+	Rows int    `json:"rows,omitempty"`
+	// Width and Height are the terminal area in CSS pixels, 0 when unknown.
+	Width  int             `json:"width,omitempty"`
+	Height int             `json:"height,omitempty"`
 	Create *CreateOptions  `json:"create,omitempty"`
 	Layout json.RawMessage `json:"layout,omitempty"`
 	Switch *SwitchOptions  `json:"switch,omitempty"`

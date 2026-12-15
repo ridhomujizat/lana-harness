@@ -45,6 +45,8 @@ type session struct {
 	exitCode    int
 	cols        int
 	rows        int
+	pixelWidth  int
+	pixelHeight int
 	cwd         string
 	oscTitle    string
 	oscProgress string
@@ -154,7 +156,7 @@ func newSession(id string, o CreateOptions, notify func()) (*session, error) {
 		dir, _ = os.UserHomeDir()
 	}
 	env := sessionEnv(id, o.Env)
-	p, err := startPTY(path, argv, dir, env, cols, rows)
+	p, err := startPTY(path, argv, dir, env, cols, rows, 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -317,6 +319,9 @@ func sessionEnv(id string, extra []string) []string {
 	env = append(env,
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
+		// omp only reads this variable, and it makes omp send iTerm2 inline
+		// images, which the pane's image addon draws.
+		"PI_FORCE_IMAGE_PROTOCOL=iterm2",
 		"LANA_WORKBENCH_SESSION="+id,
 	)
 	// Spec 83 REQ-WAG-001: a hook running under an account HOME finds the
@@ -549,6 +554,7 @@ func (s *session) attach(conn net.Conn, mode string, cols, rows int, initial []b
 		s.clients[a] = struct{}{}
 	}
 	width, height := s.cols, s.rows
+	pixelWidth, pixelHeight := s.pixelWidth, s.pixelHeight
 	s.mu.Unlock()
 
 	// Spec 89 REQ-WLR-004: the first attach of any mode runs the pending
@@ -561,7 +567,7 @@ func (s *session) attach(conn net.Conn, mode string, cols, rows int, initial []b
 		return
 	}
 	if cols > 0 && rows > 0 {
-		_ = p.resize(cols, rows)
+		_ = p.resize(cols, rows, pixelWidth, pixelHeight)
 	}
 	if mode == modeControl {
 		// REQ-WB-022: force a full-screen program to redraw for this client.
@@ -571,20 +577,20 @@ func (s *session) attach(conn net.Conn, mode string, cols, rows int, initial []b
 		// back-to-back resizes, since it reads the same size again by the time
 		// it runs.
 		if height > 1 {
-			_ = p.resize(width, height-1)
+			_ = p.resize(width, height-1, pixelWidth, pixelHeight)
 			s.mu.Lock()
 			s.ring.mark(width, height-1)
 			s.mu.Unlock()
 			time.AfterFunc(redrawNudgeDelay, func() {
 				s.mu.Lock()
-				cols, rows, exited, cur := s.cols, s.rows, s.exited, s.p
+				cols, rows, pixelWidth, pixelHeight, exited, cur := s.cols, s.rows, s.pixelWidth, s.pixelHeight, s.exited, s.p
 				s.mu.Unlock()
 				// Restore to whatever the session size is now, so a resize
 				// another client made in the meantime wins; skip it when the
 				// session ended or the program restarted on a new pty, whose
 				// size is already the session size.
 				if !exited && cur == p {
-					_ = cur.resize(cols, rows)
+					_ = cur.resize(cols, rows, pixelWidth, pixelHeight)
 					s.mu.Lock()
 					s.ring.mark(cols, rows)
 					s.mu.Unlock()
@@ -648,12 +654,19 @@ func (s *session) dropClientLocked(a *attached) {
 }
 
 // resize sets the window size, which the core keeps per session.
-func (s *session) resize(cols, rows int) {
+func (s *session) resize(cols, rows, width, height int) {
 	if cols <= 0 || rows <= 0 {
 		return
 	}
+	if width <= 0 {
+		width = 0
+	}
+	if height <= 0 {
+		height = 0
+	}
 	s.mu.Lock()
 	s.cols, s.rows = cols, rows
+	s.pixelWidth, s.pixelHeight = width, height
 	s.ring.mark(cols, rows)
 	if s.emu != nil {
 		s.emu.resize(cols, rows)
@@ -661,7 +674,7 @@ func (s *session) resize(cols, rows int) {
 	p, exited := s.p, s.exited
 	s.mu.Unlock()
 	if !exited {
-		_ = p.resize(cols, rows)
+		_ = p.resize(cols, rows, width, height)
 	}
 }
 
@@ -695,9 +708,9 @@ func (s *session) restart() error {
 		s.kill()
 	}
 	s.mu.Lock()
-	path, argv, dir, env, cols, rows := s.path, s.command, s.dir, s.env, s.cols, s.rows
+	path, argv, dir, env, cols, rows, pixelWidth, pixelHeight := s.path, s.command, s.dir, s.env, s.cols, s.rows, s.pixelWidth, s.pixelHeight
 	s.mu.Unlock()
-	p, err := startPTY(path, argv, dir, env, cols, rows)
+	p, err := startPTY(path, argv, dir, env, cols, rows, pixelWidth, pixelHeight)
 	if err != nil {
 		return err
 	}
