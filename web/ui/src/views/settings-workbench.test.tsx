@@ -108,7 +108,7 @@ describe("settings workbench core", () => {
 
     fireEvent.click(within(section).getByRole("button", { name: "Restart Workbench" }));
     expect(
-      screen.getByText("All terminal panes close and reopen. Claude Code and Antigravity conversations resume; a running turn stops."),
+      screen.getByText("All terminal panes close and reopen. Claude Code, Antigravity and Codex conversations resume; a running turn stops."),
     ).toBeTruthy();
     expect(workbenchApi.restartWorkbenchCore).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Restart" }));
@@ -123,7 +123,7 @@ describe("settings workbench hooks", () => {
   it("shows the switch with the folder count and no Install when every folder has the hooks", async () => {
     renderPage();
     const toggle = (await screen.findByRole("checkbox", {
-      name: "Connect Claude Code and Antigravity to the Workbench",
+      name: "Connect Claude Code, Antigravity and Codex to the Workbench",
     })) as HTMLInputElement;
     expect(toggle.checked).toBe(true);
     const section = hooksSection();
@@ -135,7 +135,7 @@ describe("settings workbench hooks", () => {
     vi.mocked(workbenchApi.setAgentHook).mockResolvedValue(hookState({ enabled: false, state: "off" }));
     renderPage();
     const toggle = (await screen.findByRole("checkbox", {
-      name: "Connect Claude Code and Antigravity to the Workbench",
+      name: "Connect Claude Code, Antigravity and Codex to the Workbench",
     })) as HTMLInputElement;
     fireEvent.click(toggle);
     expect(workbenchApi.setAgentHook).toHaveBeenCalledWith(false);
@@ -162,5 +162,25 @@ describe("settings workbench hooks", () => {
     vi.mocked(workbenchApi.getAgentHook).mockRejectedValue(new ApiError(503, "unavailable", "hooks unavailable"));
     renderPage();
     expect(await screen.findByText("hooks unavailable")).toBeTruthy();
+  });
+});
+
+/* Spec 90 REQ-WCH-005: with a Codex folder the row says how to trust the hooks. */
+describe("settings workbench codex hooks", () => {
+  it("counts the Codex folder and says to trust the hooks with /hooks", async () => {
+    vi.mocked(workbenchApi.getAgentHook).mockResolvedValue(
+      hookState({ folders: [claudeDir, agyDir, { dir: "/Users/me/.codex", account: "codex", kind: "codex", installed: true }] }),
+    );
+    renderPage();
+    await screen.findByRole("checkbox", { name: "Connect Claude Code, Antigravity and Codex to the Workbench" });
+    const text = hooksSection().textContent || "";
+    expect(text).toContain("Installed in 3 of 3 folders (Claude 1, Antigravity 1, Codex 1).");
+    expect(text).toContain("run /hooks in Codex");
+  });
+
+  it("says nothing about /hooks without a Codex folder", async () => {
+    renderPage();
+    await screen.findByRole("checkbox", { name: "Connect Claude Code, Antigravity and Codex to the Workbench" });
+    expect(hooksSection().textContent).not.toContain("/hooks");
   });
 });

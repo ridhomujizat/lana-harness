@@ -10,18 +10,26 @@ import { Button, Skeleton, Toggle } from "../ui/gr8r";
    switch lives in Settings > Workbench (spec 89); the Workbench keeps its install notice
    and the Accounts popup a one-line summary that links here. */
 
-export const AGENT_HOOK_TITLE = "Connect Claude Code and Antigravity to the Workbench";
-export const AGENT_HOOK_TEXT = "Lana's hooks in Claude Code and Antigravity, so the Workbench can follow what they work on.";
+export const AGENT_HOOK_TITLE = "Connect Claude Code, Antigravity and Codex to the Workbench";
+export const AGENT_HOOK_TEXT =
+  "Lana's hooks in Claude Code, Antigravity and Codex, so the Workbench can follow what they work on.";
+/* Spec 90 REQ-WCH-005: Codex runs a new or changed hook only after it is
+   trusted once in Codex. */
+export const CODEX_HOOK_TRUST = "Codex asks you to trust new hooks once: run /hooks in Codex and trust Lana's.";
 export const AGENT_HOOK_SETTINGS_HREF = "#/settings/workbench";
 
-/* Spec 77 REQ-WRA-009: "Installed in 3 of 3 folders (Claude 2, Antigravity 1)".
-   A kind with no folder is left out of the brackets. */
+/* Spec 77 REQ-WRA-009, spec 90 REQ-WCH-005: "Installed in 4 of 4 folders
+   (Claude 2, Antigravity 1, Codex 1)". A kind with no folder is left out of
+   the brackets. */
 export function agentHookCount(folders: AgentHookFolder[]): string {
   const installed = folders.filter((f) => f.installed).length;
   const agy = folders.filter((f) => f.kind === "antigravity").length;
+  const codex = folders.filter((f) => f.kind === "codex").length;
+  const claude = folders.length - agy - codex;
   const parts: string[] = [];
-  if (folders.length - agy > 0) parts.push("Claude " + (folders.length - agy));
+  if (claude > 0) parts.push("Claude " + claude);
   if (agy > 0) parts.push("Antigravity " + agy);
+  if (codex > 0) parts.push("Codex " + codex);
   return (
     "Installed in " + installed + " of " + folders.length + " folders" + (parts.length ? " (" + parts.join(", ") + ")" : "") + "."
   );
@@ -84,6 +92,7 @@ export function AgentHookSection() {
             <div className="d">
               {AGENT_HOOK_TEXT}
               {state.enabled ? " " + agentHookCount(state.folders) : ""}
+              {state.enabled && state.folders.some((f) => f.kind === "codex") ? " " + CODEX_HOOK_TRUST : ""}
             </div>
           </div>
           <div className="settings-update-control">

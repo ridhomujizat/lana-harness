@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/web"
 )
 
@@ -135,5 +136,76 @@ kind = "antigravity"
 	}
 	if _, err := os.Stat(filepath.Join(home, "antigravity", "agy-gone")); !os.IsNotExist(err) {
 		t.Fatalf("missing account HOME was created: %v", err)
+	}
+}
+
+// Spec 90 REQ-WCH-001: the hook switch lists the owner's Codex folder only on
+// the main daemon and only when the folder exists, then every added Codex
+// account sorted by name; the built-in account is not listed twice.
+func TestCodexHookFolders(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("CODEX_HOME", "")
+	owner := filepath.Join(root, ".codex")
+	if err := os.MkdirAll(owner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", owner)
+
+	home := filepath.Join(root, ".lana")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(t.TempDir(), "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeLiveConfig(t, home, routerWebConfig+`
+[providers.codex]
+kind = "codex"
+
+[providers.codex-work]
+kind = "codex"
+home = "`+work+`"
+
+[providers.codex-gone]
+kind = "codex"
+`)
+	countCodex := func(folders []web.AgentHookFolder) []web.AgentHookFolder {
+		var out []web.AgentHookFolder
+		for _, f := range folders {
+			if f.Kind == web.AgentHookCodex {
+				out = append(out, f)
+			}
+		}
+		return out
+	}
+	got := countCodex(workbenchHookFolders(home, func() bool { return false })())
+	gone := filepath.Join(home, "codex", "codex-gone")
+	if len(got) != 3 || got[0].Account != core.CodexProvider || got[0].Dir != owner ||
+		got[1].Account != "codex-gone" || got[1].Dir != gone ||
+		got[2].Account != "codex-work" || got[2].Dir != work {
+		t.Fatalf("codex folders = %+v", got)
+	}
+
+	// A scratch daemon lists only the configured accounts, never the owner's.
+	scratch := t.TempDir()
+	writeLiveConfig(t, scratch, routerWebConfig+`
+[providers.codex-work]
+kind = "codex"
+home = "`+work+`"
+`)
+	if got := codexHookFolders(scratch); len(got) != 1 || got[0].Account != "codex-work" {
+		t.Fatalf("scratch codex folders = %+v", got)
+	}
+
+	// A missing owner folder is skipped.
+	if err := os.RemoveAll(owner); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range codexHookFolders(home) {
+		if f.Account == core.CodexProvider {
+			t.Fatalf("missing owner CODEX_HOME was listed: %+v", f)
+		}
 	}
 }

@@ -270,11 +270,12 @@ export function clearWorktreeReport(id: string): Promise<void> {
    pre-edit). The hooks are installed only by the owner's action: "unset" means
    never asked, so the Workbench shows the install notice while needs_install.
    Spec 77 REQ-WRA-009: the same switch manages the Antigravity (agy) hooks.json
-   folders; kind tells them apart (missing from an older daemon = "claude"). */
+   folders, and spec 90 REQ-WCH-001 the Codex hooks.json folders; kind tells
+   them apart (missing from an older daemon = "claude"). */
 export interface AgentHookFolder {
   dir: string;
   account: string;
-  kind?: "claude" | "antigravity";
+  kind?: "claude" | "antigravity" | "codex";
   installed: boolean;
   error?: string;
 }

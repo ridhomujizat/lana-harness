@@ -24,33 +24,39 @@ const (
 	agentHookOff agentHookState = "off"
 )
 
-// Agent hook folder kinds (spec 77 REQ-WRA-009).
+// Agent hook folder kinds (spec 77 REQ-WRA-009, spec 90 REQ-WCH-001).
 const (
 	// AgentHookClaude is a Claude Code config folder (settings.json).
 	AgentHookClaude = "claude"
 	// AgentHookAntigravity is an agy config folder, <HOME>/.gemini/config
 	// (hooks.json).
 	AgentHookAntigravity = "antigravity"
+	// AgentHookCodex is a Codex config folder (<CODEX_HOME>, hooks.json).
+	AgentHookCodex = "codex"
 )
 
 // AgentHookFolder is one config folder the daemon installs the Workbench hooks
-// into (spec 69 REQ-WA-013, REQ-WA-014; spec 77 REQ-WRA-009 for agy). The
-// hooks are installed only by the owner's action.
+// into (spec 69 REQ-WA-013, REQ-WA-014; spec 77 REQ-WRA-009 for agy; spec 90
+// REQ-WCH-001 for codex). The hooks are installed only by the owner's action.
 type AgentHookFolder struct {
 	// Dir is the folder that holds settings.json (Claude Code) or hooks.json
-	// (Antigravity).
+	// (Antigravity, Codex).
 	Dir string
 	// Account is the account the folder belongs to; "claude-code" is the
-	// daemon's own Claude Code folder and "antigravity" the owner's agy one.
+	// daemon's own Claude Code folder, "antigravity" the owner's agy one, and
+	// "codex" the owner's Codex one.
 	Account string
-	// Kind is AgentHookClaude ("" too) or AgentHookAntigravity.
+	// Kind is AgentHookClaude ("" too), AgentHookAntigravity or AgentHookCodex.
 	Kind string
 }
 
 // kind is the folder's kind, AgentHookClaude when unset.
 func (f AgentHookFolder) kind() string {
-	if f.Kind == AgentHookAntigravity {
+	switch f.Kind {
+	case AgentHookAntigravity:
 		return AgentHookAntigravity
+	case AgentHookCodex:
+		return AgentHookCodex
 	}
 	return AgentHookClaude
 }
@@ -58,9 +64,12 @@ func (f AgentHookFolder) kind() string {
 // install adds Lana's hooks to the folder's file.
 func (f AgentHookFolder) install(binary string) error {
 	var err error
-	if f.kind() == AgentHookAntigravity {
+	switch f.kind() {
+	case AgentHookAntigravity:
 		_, err = agenthook.InstallAgy(f.path(), binary)
-	} else {
+	case AgentHookCodex:
+		_, err = agenthook.InstallCodex(f.path(), binary)
+	default:
 		_, err = agenthook.Install(f.path(), binary)
 	}
 	return err
@@ -69,9 +78,12 @@ func (f AgentHookFolder) install(binary string) error {
 // remove takes Lana's hooks out of the folder's file.
 func (f AgentHookFolder) remove() error {
 	var err error
-	if f.kind() == AgentHookAntigravity {
+	switch f.kind() {
+	case AgentHookAntigravity:
 		_, err = agenthook.RemoveAgy(f.path())
-	} else {
+	case AgentHookCodex:
+		_, err = agenthook.RemoveCodex(f.path())
+	default:
 		_, err = agenthook.Remove(f.path())
 	}
 	return err
@@ -79,16 +91,22 @@ func (f AgentHookFolder) remove() error {
 
 // installed reports whether the folder's file holds Lana's hooks for binary.
 func (f AgentHookFolder) installed(binary string) (bool, error) {
-	if f.kind() == AgentHookAntigravity {
+	switch f.kind() {
+	case AgentHookAntigravity:
 		return agenthook.InstalledAgy(f.path(), binary)
+	case AgentHookCodex:
+		return agenthook.InstalledCodex(f.path(), binary)
 	}
 	return agenthook.Installed(f.path(), binary)
 }
 
 // path is the hook file of the folder.
 func (f AgentHookFolder) path() string {
-	if f.kind() == AgentHookAntigravity {
+	switch f.kind() {
+	case AgentHookAntigravity:
 		return filepath.Join(f.Dir, agenthook.AgyHooksFile)
+	case AgentHookCodex:
+		return filepath.Join(f.Dir, agenthook.CodexHooksFile)
 	}
 	return agentHookSettingsPath(f.Dir)
 }
@@ -184,7 +202,8 @@ func (s *Server) registerWorkbenchAgentHookRoutes() {
 type agentHookFolderView struct {
 	Dir     string `json:"dir"`
 	Account string `json:"account"`
-	// Kind is "claude" or "antigravity" (spec 77 REQ-WRA-009).
+	// Kind is "claude", "antigravity" or "codex" (spec 77 REQ-WRA-009,
+	// spec 90 REQ-WCH-001).
 	Kind      string `json:"kind"`
 	Installed bool   `json:"installed"`
 	Error     string `json:"error,omitempty"`
