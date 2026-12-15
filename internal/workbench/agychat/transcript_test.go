@@ -610,6 +610,351 @@ func TestMissingFileIsNotError(t *testing.T) {
 	}
 }
 
+func appendLines(t *testing.T, path string, lines ...string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatalf("open transcript: %v", err)
+	}
+	defer func() { _ = f.Close() }()
+	for _, line := range lines {
+		if _, err := f.WriteString(line + "\n"); err != nil {
+			t.Fatalf("append transcript: %v", err)
+		}
+	}
+}
+
+func jsonObj(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	return string(b)
+}
+
+func toolCallLine(t *testing.T, step int, createdAt, name string, args map[string]any) string {
+	t.Helper()
+	encoded := make(map[string]string, len(args))
+	for k, v := range args {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded[k] = string(b)
+	}
+	return jsonObj(t, map[string]any{
+		"step_index": step,
+		"source":     "MODEL",
+		"type":       "PLANNER_RESPONSE",
+		"status":     "DONE",
+		"created_at": createdAt,
+		"model":      "m",
+		"tool_calls": []map[string]any{{"name": name, "args": encoded}},
+	})
+}
+
+func genericLine(t *testing.T, step int, createdAt, status, content string) string {
+	t.Helper()
+	return jsonObj(t, map[string]any{
+		"step_index": step,
+		"source":     "MODEL",
+		"type":       "GENERIC",
+		"status":     status,
+		"created_at": createdAt,
+		"content":    content,
+	})
+}
+
+func systemMessageLine(t *testing.T, step int, createdAt, ts, sender, body string) string {
+	t.Helper()
+	content := fmt.Sprintf(
+		"The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=%s sender=%s priority=MESSAGE_PRIORITY_HIGH content=%s\n</SYSTEM_MESSAGE>",
+		ts, sender, body)
+	return jsonObj(t, map[string]any{
+		"step_index": step,
+		"source":     "SYSTEM",
+		"type":       "SYSTEM_MESSAGE",
+		"status":     "DONE",
+		"created_at": createdAt,
+		"content":    content,
+	})
+}
+
+func backgroundStartContent(taskID, description string) string {
+	return fmt.Sprintf(
+		"Created At: 2026-12-15T07:25:08+07:00\nTool is running as a background task with task id: %s\nTask Description: %s\nTask logs are available at: file:///tmp/task.log",
+		taskID, description)
+}
+
+func TestBackgroundShellTask(t *testing.T) {
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:25:00Z", "run_command", map[string]any{
+			"CommandLine": `grep -rn "codexModelEfforts" web/`,
+			"toolSummary": "grep codexModelEfforts",
+		}),
+		genericLine(t, 1, "2026-12-15T00:25:08Z", "RUNNING",
+			backgroundStartContent("84cae33e/task-106", `grep -rn "codexModelEfforts" web/`)),
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, ok := itemByID(items, "s0-t0")
+	if !ok {
+		t.Fatalf("tool missing: %v", idsOf(items))
+	}
+	if tool.ToolUseID != "s0-t0" {
+		t.Errorf("tool ToolUseID = %q, want s0-t0", tool.ToolUseID)
+	}
+	if tool.Status != "done" || tool.Summary == nil || tool.Summary.Meta != "background" {
+		t.Errorf("tool = %+v", tool)
+	}
+
+	meta := tr.Meta()
+	if len(meta.Tasks) != 1 {
+		t.Fatalf("tasks = %+v", meta.Tasks)
+	}
+	task := meta.Tasks[0]
+	if task.ID != "84cae33e/task-106" || task.Kind != "shell" || task.ToolUseID != "s0-t0" {
+		t.Errorf("task = %+v", task)
+	}
+	if task.Title != "grep codexModelEfforts" || task.Status != "running" || task.Started != "2026-12-15T00:25:08Z" || task.Ended != "" {
+		t.Errorf("task = %+v", task)
+	}
+
+	appendLines(t, path, systemMessageLine(t, 2, "2026-12-15T00:25:15Z", "2026-12-15T00:25:15Z", "84cae33e/task-106",
+		"Task id \"84cae33e/task-106\" finished with result:\nDuration: 5s\nCommand exited with code 0.\n\nCommand output:\nweb/x.go:1: foo\n\nLog: file:///tmp/task.log"))
+	items, metaChanged, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 {
+		t.Errorf("system message produced items: %v", idsOf(items))
+	}
+	if !metaChanged {
+		t.Errorf("metaChanged = false, want true")
+	}
+	task = tr.Meta().Tasks[0]
+	if task.Status != "completed" || task.Summary != "5s · exit code 0" || task.Ended != "2026-12-15T00:25:15Z" {
+		t.Errorf("task = %+v", task)
+	}
+}
+
+func TestBackgroundTaskFailed(t *testing.T) {
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:00:00Z", "run_command", map[string]any{"CommandLine": "false"}),
+		genericLine(t, 1, "2026-12-15T00:00:01Z", "RUNNING", backgroundStartContent("t-fail", "false")),
+	)
+	tr := Open(path, "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	appendLines(t, path, systemMessageLine(t, 2, "2026-12-15T00:00:05Z", "2026-12-15T00:00:05Z", "t-fail",
+		"Task id \"t-fail\" finished with result:\nDuration: 4m8s\nCommand exited with code 1.\n\nCommand output:\nboom\n\nLog: file:///tmp/task.log"))
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	task := tr.Meta().Tasks[0]
+	if task.Status != "failed" || task.Summary != "4m8s · exit code 1" {
+		t.Errorf("task = %+v", task)
+	}
+}
+
+func TestBackgroundTaskCanceled(t *testing.T) {
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:00:00Z", "run_command", map[string]any{"CommandLine": "sleep 100"}),
+		genericLine(t, 1, "2026-12-15T00:00:01Z", "RUNNING", backgroundStartContent("t-cancel", "sleep 100")),
+	)
+	tr := Open(path, "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	appendLines(t, path, systemMessageLine(t, 2, "2026-12-15T00:00:05Z", "2026-12-15T00:00:05Z", "t-cancel",
+		"Task id \"t-cancel\" was canceled with result:\nTool execution was canceled\nLog: file:///tmp/task.log"))
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	task := tr.Meta().Tasks[0]
+	if task.Status != "killed" || task.Summary != "canceled" || task.Ended != "2026-12-15T00:00:05Z" {
+		t.Errorf("task = %+v", task)
+	}
+}
+
+func TestBackgroundTaskStillRunning(t *testing.T) {
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:00:00Z", "run_command", map[string]any{"CommandLine": "sleep 100"}),
+		genericLine(t, 1, "2026-12-15T00:00:01Z", "RUNNING", backgroundStartContent("t-run", "sleep 100")),
+	)
+	tr := Open(path, "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	appendLines(t, path, systemMessageLine(t, 2, "2026-12-15T00:01:01Z", "2026-12-15T00:01:01Z", "t-run",
+		"Background command is still running after 60s: sleep 100"))
+	_, metaChanged, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metaChanged {
+		t.Errorf("metaChanged = true, want false")
+	}
+	task := tr.Meta().Tasks[0]
+	if task.Status != "running" || task.Summary != "" || task.Ended != "" {
+		t.Errorf("task = %+v", task)
+	}
+}
+
+func TestBackgroundTasksServerRestart(t *testing.T) {
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:00:00Z", "run_command", map[string]any{"CommandLine": "sleep 100", "toolSummary": "sleep"}),
+		genericLine(t, 1, "2026-12-15T00:00:01Z", "RUNNING", backgroundStartContent("t-shell", "sleep 100")),
+		toolCallLine(t, 2, "2026-12-15T00:00:02Z", "schedule", map[string]any{"DurationSeconds": 12, "Prompt": "check sessions"}),
+		genericLine(t, 3, "2026-12-15T00:00:03Z", "RUNNING", backgroundStartContent("t-timer", "Timer: 12s, Prompt: check sessions")),
+	)
+	tr := Open(path, "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	appendLines(t, path,
+		systemMessageLine(t, 4, "2026-12-15T00:00:10Z", "2026-12-15T00:00:10Z", "t-shell",
+			"Task id \"t-shell\" finished with result:\nDuration: 5s\nCommand exited with code 0.\n\nLog: file:///tmp/task.log"),
+		systemMessageLine(t, 5, "2026-12-15T00:00:20Z", "2026-12-15T00:00:20Z", "system",
+			"[Notice] All your subagents and background tasks have been stopped due to server restart. Please re-run them."),
+	)
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	tasks := tr.Meta().Tasks
+	if len(tasks) != 2 {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+	if tasks[0].ID != "t-shell" || tasks[0].Status != "completed" || tasks[0].Summary != "5s · exit code 0" || tasks[0].Ended != "2026-12-15T00:00:10Z" {
+		t.Errorf("finished task = %+v", tasks[0])
+	}
+	if tasks[1].ID != "t-timer" || tasks[1].Status != "killed" || tasks[1].Summary != "stopped by server restart" || tasks[1].Ended != "2026-12-15T00:00:20Z" {
+		t.Errorf("running task = %+v", tasks[1])
+	}
+}
+
+func TestScheduleTimerTask(t *testing.T) {
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:00:00Z", "schedule", map[string]any{
+			"DurationSeconds": 12,
+			"Prompt":          "Check sessions.json after restore",
+		}),
+		genericLine(t, 1, "2026-12-15T00:00:01Z", "RUNNING",
+			backgroundStartContent("timer-1", "Timer: 12s, Prompt: Check sessions.json after restore")),
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, ok := itemByID(items, "s0-t0")
+	if !ok {
+		t.Fatalf("tool missing: %v", idsOf(items))
+	}
+	if tool.ToolUseID != "s0-t0" || tool.Name != "schedule" {
+		t.Errorf("tool = %+v", tool)
+	}
+	task := tr.Meta().Tasks[0]
+	if task.ID != "timer-1" || task.Kind != "other" || task.Title != "Timer: 12s, Prompt: Check sessions.json after restore" ||
+		task.ToolUseID != "s0-t0" || task.Status != "running" {
+		t.Errorf("task = %+v", task)
+	}
+
+	appendLines(t, path, systemMessageLine(t, 2, "2026-12-15T00:00:13Z", "2026-12-15T00:00:13Z", "timer-1",
+		"Check sessions.json after restore"))
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	task = tr.Meta().Tasks[0]
+	if task.Status != "completed" || task.Summary != "Check sessions.json after restore" || task.Ended != "2026-12-15T00:00:13Z" {
+		t.Errorf("task = %+v", task)
+	}
+}
+
+func TestInvokeSubagentTask(t *testing.T) {
+	subagentResult := "Created At: x\nCompleted At: y\nCreated the following subagent:\n{\n  \"conversationId\":  \"373682ee-ee36-4179-bef1-289679aa741a\",\n  \"logAbsoluteUri\":  \"file:///x\",\n  \"workspaceUris\":  [\n    \"file:///Users/x/sxored\"\n  ]\n}\nThe subagent will send you a message when it has completed its task or requires guidance."
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:00:00Z", "invoke_subagent", map[string]any{
+			"Prompt":   "research something",
+			"Role":     "researcher",
+			"TypeName": "research",
+		}),
+		genericLine(t, 1, "2026-12-15T00:00:01Z", "DONE", subagentResult),
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, ok := itemByID(items, "s0-t0")
+	if !ok {
+		t.Fatalf("tool missing: %v", idsOf(items))
+	}
+	if tool.ToolUseID != "s0-t0" || tool.Name != "invoke_subagent" {
+		t.Errorf("tool = %+v", tool)
+	}
+	task := tr.Meta().Tasks[0]
+	if task.ID != "373682ee-ee36-4179-bef1-289679aa741a" || task.Kind != "agent" ||
+		task.Title != "researcher" || task.AgentType != "research" ||
+		task.ToolUseID != "s0-t0" || task.Status != "running" {
+		t.Errorf("task = %+v", task)
+	}
+
+	appendLines(t, path, systemMessageLine(t, 2, "2026-12-15T00:00:10Z", "2026-12-15T00:00:10Z",
+		"373682ee-ee36-4179-bef1-289679aa741a", "First line of report\n\nSecond line"))
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	task = tr.Meta().Tasks[0]
+	if task.Status != "completed" || task.Summary != "First line of report" || task.Ended != "2026-12-15T00:00:10Z" {
+		t.Errorf("task = %+v", task)
+	}
+}
+
+func TestMetaTasksDoesNotAliasReader(t *testing.T) {
+	path := writeLines(t,
+		toolCallLine(t, 0, "2026-12-15T00:00:00Z", "run_command", map[string]any{"CommandLine": "sleep 100"}),
+		genericLine(t, 1, "2026-12-15T00:00:01Z", "RUNNING", backgroundStartContent("t-copy", "sleep 100")),
+	)
+	tr := Open(path, "/work")
+	if _, _, err := tr.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	meta := tr.Meta()
+	meta.Tasks[0].Status = "mutated"
+	meta.Tasks[0].Title = "mutated"
+	again := tr.Meta()
+	if again.Tasks[0].Status != "running" || again.Tasks[0].Title != "sleep 100" {
+		t.Errorf("reader state was mutated through Meta: %+v", again.Tasks[0])
+	}
+}
+
+func TestSystemMessageIgnoredWithoutHeaders(t *testing.T) {
+	path := writeLines(t,
+		jsonObj(t, map[string]any{
+			"step_index": 0,
+			"source":     "SYSTEM",
+			"type":       "SYSTEM_MESSAGE",
+			"status":     "DONE",
+			"created_at": "2026-12-15T00:00:00Z",
+			"content":    "The following system message was injected by a SessionStart hook.",
+		}),
+	)
+	tr := Open(path, "/work")
+	items, metaChanged, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 || metaChanged || tr.Meta().UnknownLines != 0 {
+		t.Errorf("items = %v metaChanged = %v unknown = %d", idsOf(items), metaChanged, tr.Meta().UnknownLines)
+	}
+}
+
 func TestUserTextWithoutRequestTag(t *testing.T) {
 	path := writeLines(t,
 		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T00:00:00Z","content":"hello\n<ADDITIONAL_METADATA>\nmeta\n</ADDITIONAL_METADATA>"}`,

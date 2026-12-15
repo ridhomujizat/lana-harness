@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ridhomujizat/lana-harness/internal/workbench/claudechat"
@@ -34,6 +35,12 @@ const (
 	maxResultLines    = 60      // tool result lines cut
 	maxDiffLines      = 200     // diff lines cut
 	maxImageBytes     = 20 << 20
+
+	maxTasks       = 50  // newest tasks kept
+	maxTaskTitle   = 120 // task title cut
+	maxTaskSummary = 200 // task summary cut
+
+	backgroundTaskPrefix = "Tool is running as a background task with task id: "
 )
 
 // Transcript reads one agy transcript file incrementally. Only the methods are
@@ -219,7 +226,11 @@ func (t *Transcript) Before(id string, n int) ([]claudechat.Item, bool) {
 func (t *Transcript) Meta() claudechat.Meta {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.meta
+	m := t.meta
+	if len(t.meta.Tasks) > 0 {
+		m.Tasks = append([]claudechat.Task(nil), t.meta.Tasks...)
+	}
+	return m
 }
 
 // ImageBytes returns the bytes and media type of the media entry a ref points
@@ -327,7 +338,7 @@ func (t *Transcript) processLine(raw []byte) {
 	case "GENERIC":
 		t.processResult(ln)
 	case "SYSTEM_MESSAGE":
-		// Session bookkeeping, not a chat item.
+		t.processSystemMessage(ln)
 	default:
 		t.bumpUnknown()
 	}
@@ -416,12 +427,13 @@ func (t *Transcript) addToolCall(base string, i int, at string, call rawToolCall
 	}
 
 	it := claudechat.Item{
-		ID:     id,
-		Kind:   "tool",
-		At:     at,
-		Name:   call.Name,
-		Status: "running",
-		Input:  input,
+		ID:        id,
+		Kind:      "tool",
+		At:        at,
+		Name:      call.Name,
+		ToolUseID: id,
+		Status:    "running",
+		Input:     input,
 	}
 	applyToolSummary(&it, call.Name, args, t.cwd)
 	t.addItem(it)
@@ -478,6 +490,302 @@ func (t *Transcript) processResult(ln rawLine) {
 		}
 	}
 	t.changed[idx] = true
+	t.recordTaskFromResult(ln, id, it, isError)
+}
+
+// recordTaskFromResult adds a background task when a tool result announces a
+// running background command, timer or subagent.
+func (t *Transcript) recordTaskFromResult(ln rawLine, toolItemID string, it *claudechat.Item, isError bool) {
+	started := ln.CreatedAt
+	if started == "" {
+		started = it.At
+	}
+
+	if ln.Status == "RUNNING" {
+		if taskID, ok := lineWithPrefix(ln.Content, backgroundTaskPrefix); ok && taskID != "" {
+			var args toolArgs
+			_ = json.Unmarshal(it.Input, &args)
+			kind := "other"
+			var title string
+			if it.Name == "Bash" {
+				kind = "shell"
+				title = args.ToolSummary
+			}
+			if title == "" {
+				title, _ = lineWithPrefix(ln.Content, "Task Description: ")
+			}
+			if title == "" && kind == "shell" && it.Summary != nil {
+				title = it.Summary.Target
+			}
+			t.addTask(claudechat.Task{
+				ID:        taskID,
+				Kind:      kind,
+				ToolUseID: toolItemID,
+				Title:     firstLine(title, maxTaskTitle),
+				Status:    "running",
+				Started:   started,
+			})
+		}
+	}
+
+	if it.Name == "invoke_subagent" && !isError {
+		if conversationID, ok := subagentConversationID(ln.Content); ok {
+			var args toolArgs
+			_ = json.Unmarshal(it.Input, &args)
+			title := args.Role
+			if title == "" {
+				title = args.TypeName
+			}
+			if title == "" {
+				title = "Subagent"
+			}
+			t.addTask(claudechat.Task{
+				ID:        conversationID,
+				Kind:      "agent",
+				ToolUseID: toolItemID,
+				Title:     firstLine(title, maxTaskTitle),
+				AgentType: args.TypeName,
+				Status:    "running",
+				Started:   started,
+			})
+		}
+	}
+}
+
+// lineWithPrefix returns the trimmed rest of the first content line that starts
+// with prefix.
+func lineWithPrefix(content, prefix string) (string, bool) {
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(trimmed, prefix)), true
+		}
+	}
+	return "", false
+}
+
+// subagentConversationID reads the conversationId of the JSON object that
+// follows the "Created the following subagent:" marker.
+func subagentConversationID(content string) (string, bool) {
+	const marker = "Created the following subagent:"
+	i := strings.Index(content, marker)
+	if i < 0 {
+		return "", false
+	}
+	var sub struct {
+		ConversationID string `json:"conversationId"`
+	}
+	dec := json.NewDecoder(strings.NewReader(content[i+len(marker):]))
+	if err := dec.Decode(&sub); err != nil || sub.ConversationID == "" {
+		return "", false
+	}
+	return sub.ConversationID, true
+}
+
+// processSystemMessage applies a SYSTEM_MESSAGE line that carries a [Message]
+// header: a background task or subagent notification, or a server notice. Lines
+// without a [Message] header are bookkeeping and are ignored.
+func (t *Transcript) processSystemMessage(ln rawLine) {
+	i := strings.Index(ln.Content, "[Message] ")
+	if i < 0 {
+		return
+	}
+	s := ln.Content[i+len("[Message] "):]
+	ts, s, ok := cutField(s, "timestamp=")
+	if !ok {
+		return
+	}
+	sender, s, ok := cutField(s, "sender=")
+	if !ok {
+		return
+	}
+	if _, s, ok = cutField(s, "priority="); !ok {
+		return
+	}
+	content, ok := strings.CutPrefix(s, "content=")
+	if !ok {
+		return
+	}
+	if j := strings.Index(content, "</SYSTEM_MESSAGE>"); j >= 0 {
+		content = content[:j]
+	}
+	ended := ts
+	if ended == "" {
+		ended = ln.CreatedAt
+	}
+	t.applySystemMessage(sender, content, ended)
+}
+
+// cutField reads a "key=value" field from s and returns its value and the rest
+// of s after the following whitespace.
+func cutField(s, key string) (value, rest string, ok bool) {
+	if !strings.HasPrefix(s, key) {
+		return "", s, false
+	}
+	s = s[len(key):]
+	j := strings.IndexAny(s, " \t\r\n")
+	if j < 0 {
+		return "", s, false
+	}
+	return s[:j], strings.TrimLeft(s[j:], " \t"), true
+}
+
+func (t *Transcript) applySystemMessage(sender, content, ended string) {
+	if id, ok := taskIDWithAction(content, "finished with result:"); ok {
+		status := "completed"
+		var parts []string
+		for _, line := range strings.Split(content, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "Command output:" {
+				break // the header ends here; output lines never set the status
+			}
+			if v, ok := strings.CutPrefix(trimmed, "Duration:"); ok {
+				if v = strings.TrimSpace(v); v != "" {
+					parts = append(parts, v)
+				}
+				continue
+			}
+			if code, ok := parseExitCode(trimmed); ok {
+				if code != 0 {
+					status = "failed"
+				}
+				parts = append(parts, fmt.Sprintf("exit code %d", code))
+			}
+		}
+		t.setTaskStatus(id, status, strings.Join(parts, " · "), ended)
+		return
+	}
+	if id, ok := taskIDWithAction(content, "was canceled"); ok {
+		t.setTaskStatus(id, "killed", "canceled", ended)
+		return
+	}
+	if strings.Contains(content, "Background command is still running after") {
+		return
+	}
+	if sender == "system" && strings.Contains(content, "background tasks have been stopped") {
+		const summary = "stopped by server restart"
+		var ids []string
+		for _, task := range t.meta.Tasks {
+			if task.Status == "running" {
+				ids = append(ids, task.ID)
+			}
+		}
+		for _, id := range ids {
+			t.setTaskStatus(id, "killed", summary, ended)
+		}
+		return
+	}
+	for _, task := range t.meta.Tasks {
+		if task.ID == sender && task.Status == "running" {
+			t.setTaskStatus(sender, "completed", firstNonEmptyLine(content, maxTaskSummary), ended)
+			return
+		}
+	}
+}
+
+// taskIDWithAction finds `Task id "<id>" <action>` in content.
+func taskIDWithAction(content, action string) (string, bool) {
+	const prefix = `Task id "`
+	i := strings.Index(content, prefix)
+	if i < 0 {
+		return "", false
+	}
+	rest := content[i+len(prefix):]
+	q := strings.IndexByte(rest, '"')
+	if q < 0 {
+		return "", false
+	}
+	if !strings.HasPrefix(rest[q+1:], " "+action) {
+		return "", false
+	}
+	return rest[:q], true
+}
+
+// firstNonEmptyLine returns the first non-empty line of s, cut to max runes.
+func firstNonEmptyLine(s string, max int) string {
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		return firstLine(line, max)
+	}
+	return ""
+}
+
+// addTask adds or replaces a task by id and trims the list to the newest
+// maxTasks by start time.
+func (t *Transcript) addTask(task claudechat.Task) {
+	if task.ID != "" {
+		for i := range t.meta.Tasks {
+			if t.meta.Tasks[i].ID == task.ID {
+				if t.meta.Tasks[i] == task {
+					return
+				}
+				t.meta.Tasks[i] = task
+				t.metaChanged = true
+				return
+			}
+		}
+	}
+	t.meta.Tasks = append(t.meta.Tasks, task)
+	t.trimTasks()
+	t.metaChanged = true
+}
+
+// setTaskStatus updates a task the id names, reporting whether it was found.
+// An empty summary keeps the current one.
+func (t *Transcript) setTaskStatus(id, status, summary, at string) bool {
+	if id == "" {
+		return false
+	}
+	for i := range t.meta.Tasks {
+		if t.meta.Tasks[i].ID != id {
+			continue
+		}
+		task := &t.meta.Tasks[i]
+		if summary != "" && task.Summary != summary {
+			task.Summary = summary
+			t.metaChanged = true
+		}
+		if task.Status != status {
+			task.Status = status
+			t.metaChanged = true
+		}
+		if task.Ended != at {
+			task.Ended = at
+			t.metaChanged = true
+		}
+		return true
+	}
+	return false
+}
+
+// trimTasks drops the oldest tasks (by start time) until at most maxTasks
+// remain.
+func (t *Transcript) trimTasks() {
+	for len(t.meta.Tasks) > maxTasks {
+		oldest := 0
+		oldestAt := parseTime(t.meta.Tasks[0].Started)
+		for i := 1; i < len(t.meta.Tasks); i++ {
+			if at := parseTime(t.meta.Tasks[i].Started); at.Before(oldestAt) {
+				oldest, oldestAt = i, at
+			}
+		}
+		t.meta.Tasks = append(t.meta.Tasks[:oldest], t.meta.Tasks[oldest+1:]...)
+	}
+}
+
+// parseTime parses an RFC3339 timestamp, returning the zero time on error.
+func parseTime(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	ts, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}
+	}
+	return ts
 }
 
 // cleanResult removes the header agy puts in front of a tool result and keeps

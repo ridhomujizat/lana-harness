@@ -391,7 +391,11 @@ function PlainToolRow({ item: raw }: { item: ChatItem }) {
   const [open, setOpen] = useState(false);
   /* A background shell's row follows its task, not the launch result. */
   const { tasks } = useContext(TasksContext);
-  const bg = raw.input?.run_in_background === true ? tasks.find((t) => t.tool_use_id === raw.tool_use_id) : undefined;
+  /* Claude marks it in the input; agy only learns it from the result, so a
+     shell task linked to this row by tool_use_id counts too. */
+  const bg = raw.tool_use_id
+    ? tasks.find((t) => t.tool_use_id === raw.tool_use_id && (raw.input?.run_in_background === true || t.kind === "shell"))
+    : undefined;
   const item: ChatItem = bg
     ? {
         ...raw,
