@@ -1,13 +1,15 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import * as chat from "../api/workbench-chat";
 import { CODEX_AGENT, ChatAgentContext } from "./workbench-chat-agent";
 import { Composer } from "./workbench-chat-composer";
 
 vi.mock("../api/workbench-chat", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/workbench-chat")>();
-  return { ...actual, chatModels: vi.fn(), chatModel: vi.fn() };
+  return { ...actual, chatModels: vi.fn(), chatModel: vi.fn(), chatMode: vi.fn() };
 });
+
+afterEach(cleanup);
 
 describe("Composer (Codex model picker)", () => {
   beforeEach(() => {
@@ -18,6 +20,7 @@ describe("Composer (Codex model picker)", () => {
       ],
     });
     vi.mocked(chat.chatModel).mockReset().mockResolvedValue(undefined);
+    vi.mocked(chat.chatMode).mockReset().mockResolvedValue({ mode: "auto" });
   });
 
   it("keeps Codex model hyphens, highlights xhigh for 'extra high', and leaves the menu open on effort pick", async () => {
@@ -56,5 +59,38 @@ describe("Composer (Codex model picker)", () => {
     /* Picking an effort for the active model keeps the menu open even when
        props.model is a lowercase rollout slug. */
     expect(container.querySelector(".wbc-anchor.is-open")).toBeTruthy();
+  });
+
+  it("shows Codex mode menu (Plan, Approve for me, Read only, Full access) and switches mode", () => {
+    render(
+      <ChatAgentContext.Provider value={CODEX_AGENT}>
+        <Composer
+          sessionId="s1"
+          cwd="/work"
+          locked=""
+          working={false}
+          readOnly={false}
+          compact={false}
+          mode="default"
+          model="gpt-6.2-sol"
+          effort="low"
+          onSent={vi.fn()}
+          onError={vi.fn()}
+          dropFiles={null}
+          onDropsTaken={vi.fn()}
+        />
+      </ChatAgentContext.Provider>,
+    );
+
+    const modeBtn = screen.getByRole("button", { name: /⏸ ask/ });
+    fireEvent.click(modeBtn);
+    expect(screen.getByText("⏸ Plan mode")).toBeTruthy();
+    expect(screen.getByText("⏵⏵ Approve for me")).toBeTruthy();
+    expect(screen.getByText("⏸ Read only")).toBeTruthy();
+    expect(screen.getByText("⏵⏵ Full access")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("⏵⏵ Approve for me"));
+    expect(chat.chatMode).toHaveBeenCalledWith("s1", "auto");
+    expect(screen.getByRole("button", { name: /⏵⏵ auto/ })).toBeTruthy();
   });
 });

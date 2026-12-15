@@ -7,6 +7,7 @@ import { previewWorkbenchFile, type WorkbenchSession } from "../api/workbench";
 import {
   chatImageURL,
   chatKeys,
+  chatOption,
   getChat,
   mergeItems,
   subscribeChat,
@@ -758,6 +759,7 @@ export function ChatPane(props: ChatPaneProps) {
   const [toast, setToast] = useState("");
   const [drops, setDrops] = useState<File[] | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [keyBusy, setKeyBusy] = useState(false);
   const [versionAck, setVersionAck] = useState(ackedVersion);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -828,12 +830,19 @@ export function ChatPane(props: ChatPaneProps) {
     }
   };
 
+  const runKey = (fn: () => Promise<void>) => {
+    if (keyBusy) return;
+    setKeyBusy(true);
+    fn()
+      .catch((err) => setToast(errorMessage(err)))
+      .finally(() => setKeyBusy(false));
+  };
+
   const actions: CardActions = {
-    keys: (k) => {
-      chatKeys(sessionId, k).catch((err) => setToast(errorMessage(err)));
-    },
+    keys: (k) => runKey(() => chatKeys(sessionId, k)),
+    option: (index) => runKey(() => chatOption(sessionId, index)),
     openTerminal: props.onOpenTerminal,
-    disabled: readOnly,
+    disabled: readOnly || keyBusy,
   };
 
   const working = live?.state === "working" || session?.agent_state === "working";

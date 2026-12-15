@@ -1,0 +1,11 @@
+
+  >_ OpenAI Codex (v0.177.4)
+     ~/coding/project/self-tool/lana-harness
+
+  Exercise caution when enabling full access. This significantly
+  increases the risk of data loss, leaks, or unexpected behavior.
+
+› 1. Yes, continue anyway  Apply full access for this session
+  2. Cancel                Go back without enabling full access
+
+  enter select · esc back

@@ -64,14 +64,23 @@ export const AGY_AGENT: ChatAgentInfo = {
   pickModel: false,
 };
 
-/* Codex has no Shift+Tab mode list; its model picker drives /model in the
-   pane, the way agy's does. */
+/* Codex's modes: Plan mode toggles via Shift+Tab (or /plan), and permission
+   presets run through /permissions (Ask for approval, Approve for me, Read
+   Only, Full Access). */
+const CODEX_MODES: ChatModeInfo[] = [
+  { id: "default", label: "⏸ Ask for approval", short: "⏸ ask", desc: "Read and edit workspace files; ask for outside edits or internet", tone: "" },
+  { id: "plan", label: "⏸ Plan mode", short: "⏸ plan mode", desc: "Plan first, never changes files", tone: "blue" },
+  { id: "auto", label: "⏵⏵ Approve for me", short: "⏵⏵ auto", desc: "Only ask for actions detected as potentially unsafe", tone: "green" },
+  { id: "readOnly", label: "⏸ Read only", short: "⏸ read only", desc: "Read workspace files, ask before edits or internet access", tone: "amber" },
+  { id: "bypassPermissions", label: "⏵⏵ Full access", short: "⏵⏵ full access", desc: "Edit outside workspace and access internet without approval", tone: "red" },
+];
+
 export const CODEX_AGENT: ChatAgentInfo = {
   id: "codex",
   name: "Codex",
   product: "Codex",
   command: "codex",
-  modes: [],
+  modes: CODEX_MODES,
   pickModel: false,
 };
 

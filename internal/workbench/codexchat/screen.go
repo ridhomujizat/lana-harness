@@ -47,22 +47,25 @@ var effortNames = []string{"extra high", "minimal", "low", "medium", "high", "xh
 // effort, folder and title, the chat input, an open dialog or picker, and
 // whether the pane exited (spec 88 REQ-WCX-005).
 type Screen struct {
-	Working      bool               // the screen shows "… esc to interrupt"
-	Idle         bool               // the chat input is live and no dialog is open
-	Status       string             // working line, e.g. "Working (2s • esc to interrupt)"
-	Model        string             // model display name from the footer
-	Effort       string             // effort named in the footer
-	CWD          string             // conversation folder from the footer
-	Title        string             // thread title from the footer, when shown
-	InputEmpty   bool               // the chat input holds no typed text
-	Input        string             // typed input text ("" when empty or a placeholder)
-	Command      string             // command of an open approval dialog, after "$ "
-	Dialog       *claudechat.Dialog // open approval or numbered dialog, or nil
-	Question     *Question          // question tool prompt (pending or open), or nil
-	Picker       *ModelPicker       // open "/model" model picker, or nil
-	EffortPicker *EffortPicker      // open "/model" effort picker, or nil
-	Exited       bool               // the pane printed its resume command
-	ExitID       string             // conversation id from "codex resume <id>"
+	Working           bool               // the screen shows "… esc to interrupt"
+	Idle              bool               // the chat input is live and no dialog is open
+	Status            string             // working line, e.g. "Working (2s • esc to interrupt)"
+	Mode              string             // active mode from footer ("plan") or permission confirmation
+	Model             string             // model display name from the footer
+	Effort            string             // effort named in the footer
+	CWD               string             // conversation folder from the footer
+	Title             string             // thread title from the footer, when shown
+	InputEmpty        bool               // the chat input holds no typed text
+	Input             string             // typed input text ("" when empty or a placeholder)
+	Command           string             // command of an open approval dialog, after "$ "
+	Dialog            *claudechat.Dialog // open approval or numbered dialog, or nil
+	Question          *Question          // question tool prompt (pending or open), or nil
+	Picker            *ModelPicker       // open "/model" model picker, or nil
+	EffortPicker      *EffortPicker      // open "/model" effort picker, or nil
+	PermissionsPicker *PermissionsPicker // open "/permissions" picker, or nil
+	FullAccessConfirm bool               // open Full Access confirmation modal
+	Exited            bool               // the pane printed its resume command
+	ExitID            string             // conversation id from "codex resume <id>"
 }
 
 // ParseScreen reads the visible screen rows into the live state the chat shows.
@@ -79,12 +82,17 @@ func ParseScreen(lines []string) Screen {
 
 	var footerOK bool
 	s.Model, s.Effort, s.CWD, s.Title, footerOK = parseStatusFooter(lines)
+	s.Mode = parseScreenMode(lines)
 	s.Working, s.Status = parseWorking(lines)
 
 	if p, ok := ParseModelPicker(lines); ok {
 		s.Picker = &p
 	} else if p, ok := ParseEffortPicker(lines); ok {
 		s.EffortPicker = &p
+	} else if p, ok := ParsePermissionsPicker(lines); ok {
+		s.PermissionsPicker = &p
+	} else if ParseFullAccessConfirm(lines) {
+		s.FullAccessConfirm = true
 	} else if q, ok := parseQuestion(lines); ok {
 		s.Question = &q
 		s.Dialog = q.Dialog()
@@ -92,7 +100,7 @@ func ParseScreen(lines []string) Screen {
 		s.Dialog, s.Command = parseDialog(lines)
 	}
 
-	if !s.Working && s.Dialog == nil && s.Picker == nil && s.EffortPicker == nil {
+	if !s.Working && s.Dialog == nil && s.Picker == nil && s.EffortPicker == nil && s.PermissionsPicker == nil && !s.FullAccessConfirm {
 		input, empty, found := parseTextInput(lines)
 		s.Input, s.InputEmpty = input, empty
 		s.Idle = found && (footerOK || hasShortcutHint(lines))
@@ -369,8 +377,23 @@ func isBoxRune(r rune) bool {
 // target (0-based). Codex accepts the letter shortcut in the option label;
 // without one it moves the cursor with the arrow keys and presses Enter.
 func AnswerKeys(d *claudechat.Dialog, target int) string {
-	if d == nil || len(d.Options) == 0 {
+	seqs := AnswerKeySeqs(d, target)
+	if len(seqs) == 0 {
 		return ""
+	}
+	var b strings.Builder
+	for _, seq := range seqs {
+		b.Write(seq)
+	}
+	return b.String()
+}
+
+// AnswerKeySeqs returns the individual key sequences that answer the open
+// dialog by choosing option target (0-based), so callers can pace multi-key
+// arrow movements with a short gap while keeping single-key shortcuts atomic.
+func AnswerKeySeqs(d *claudechat.Dialog, target int) [][]byte {
+	if d == nil || len(d.Options) == 0 {
+		return nil
 	}
 	if target < 0 {
 		target = 0
@@ -379,7 +402,7 @@ func AnswerKeys(d *claudechat.Dialog, target int) string {
 		target = len(d.Options) - 1
 	}
 	if key, ok := optionShortcut(d.Options[target].Label); ok {
-		return key
+		return [][]byte{[]byte(key)}
 	}
 	selected := 0
 	for i, opt := range d.Options {
@@ -388,17 +411,24 @@ func AnswerKeys(d *claudechat.Dialog, target int) string {
 			break
 		}
 	}
-	var b strings.Builder
+	seqs := make([][]byte, 0, absInt(target-selected)+1)
 	for selected < target {
-		b.WriteString(keyDown)
+		seqs = append(seqs, []byte(keyDown))
 		selected++
 	}
 	for selected > target {
-		b.WriteString(keyUp)
+		seqs = append(seqs, []byte(keyUp))
 		selected--
 	}
-	b.WriteString(keyEnter)
-	return b.String()
+	seqs = append(seqs, []byte(keyEnter))
+	return seqs
+}
+
+func absInt(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 // optionShortcut reads the answer key in an option label: "(y)" is y, "(p)" is

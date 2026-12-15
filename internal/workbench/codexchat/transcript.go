@@ -96,9 +96,17 @@ type sessionMetaPayload struct {
 
 // turnContextPayload is the part of a turn_context line the reader uses.
 type turnContextPayload struct {
-	CWD    string `json:"cwd"`
-	Model  string `json:"model"`
-	Effort string `json:"effort"`
+	CWD               string          `json:"cwd"`
+	Model             string          `json:"model"`
+	Effort            string          `json:"effort"`
+	ApprovalsReviewer string          `json:"approvals_reviewer"`
+	ApprovalPolicy    json.RawMessage `json:"approval_policy"`
+	CollaborationMode *struct {
+		Mode string `json:"mode"`
+	} `json:"collaboration_mode"`
+	SandboxPolicy *struct {
+		Type string `json:"type"`
+	} `json:"sandbox_policy"`
 }
 
 // eventPayload is the payload of an event_msg line.
@@ -413,7 +421,8 @@ func (t *Transcript) processSessionMeta(ln rawLine) {
 	}
 }
 
-// processTurnContext reads the model and effort Codex applied to a turn.
+// processTurnContext reads the model, effort and permission mode Codex applied
+// to a turn.
 func (t *Transcript) processTurnContext(ln rawLine) {
 	var p turnContextPayload
 	if err := json.Unmarshal(ln.Payload, &p); err != nil {
@@ -421,6 +430,37 @@ func (t *Transcript) processTurnContext(ln rawLine) {
 		return
 	}
 	t.applySettings(p.CWD, p.Model, p.Effort)
+	if mode := turnContextMode(p); mode != "" && mode != t.meta.Mode {
+		t.meta.Mode = mode
+		t.metaChanged = true
+	}
+}
+
+func turnContextMode(p turnContextPayload) string {
+	if p.CollaborationMode != nil && strings.EqualFold(strings.TrimSpace(p.CollaborationMode.Mode), "plan") {
+		return ModePlan
+	}
+	if p.SandboxPolicy != nil {
+		switch strings.ToLower(strings.TrimSpace(p.SandboxPolicy.Type)) {
+		case "danger-full-access":
+			return ModeFullAccess
+		case "read-only":
+			return ModeReadOnly
+		}
+	}
+	if rev := strings.ToLower(strings.TrimSpace(p.ApprovalsReviewer)); rev != "" && rev != "user" {
+		return ModeAuto
+	}
+	var ap string
+	if len(p.ApprovalPolicy) > 0 && json.Unmarshal(p.ApprovalPolicy, &ap) == nil {
+		if strings.EqualFold(strings.TrimSpace(ap), "never") {
+			return ModeAuto
+		}
+	}
+	if p.SandboxPolicy != nil || len(p.ApprovalPolicy) > 0 || p.CollaborationMode != nil {
+		return ModeDefault
+	}
+	return ""
 }
 
 // applySettings updates the session folder, model and effort when a line names

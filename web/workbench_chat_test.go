@@ -799,7 +799,7 @@ func TestWorkbenchChatKeysReopensBrokenControl(t *testing.T) {
 		t.Fatalf("broken streams = %d, want 1", len(broken))
 	}
 	waitStreamClosed(t, broken[0].fakeWorkbenchStream, "broken control stream was not closed")
-	ctrl := backend.fakeWorkbench.streamFor("abc", "control")
+	ctrl := backend.streamFor("abc", "control")
 	if ctrl == nil {
 		t.Fatal("no new control stream")
 	}
@@ -828,7 +828,7 @@ func TestWorkbenchChatSayReopensBrokenControl(t *testing.T) {
 	for _, b := range backend.brokenStreams() {
 		waitStreamClosed(t, b.fakeWorkbenchStream, "broken control stream was not closed")
 	}
-	ctrl := backend.fakeWorkbench.streamFor("abc", "control")
+	ctrl := backend.streamFor("abc", "control")
 	if ctrl == nil {
 		t.Fatal("no new control stream")
 	}
@@ -870,7 +870,7 @@ func TestChatHubControlStreamDrained(t *testing.T) {
 	// hub's drain keeps the pipe moving.
 	done := make(chan struct{})
 	go func() {
-		_, _ = stream.fakeWorkbenchStream.outW.Write([]byte("output"))
+		_, _ = stream.outW.Write([]byte("output"))
 		close(done)
 	}()
 	select {
@@ -912,6 +912,45 @@ func TestChatHubControlRetryFails(t *testing.T) {
 	hub.writeMu.Unlock()
 	if ctrl != nil {
 		t.Fatal("hub kept a control stream after the retry failed")
+	}
+}
+
+func TestChatHubControlClearedOnDrainEOF(t *testing.T) {
+	shortenChatTimers(t)
+	chatIdleStop = time.Minute
+	stubChatLocate(t, claudechat.Conversation{}, false)
+	s, _, _ := newWorkbenchServer(t)
+
+	stopHubsAfter(t, s)
+	backend := &observingControlBackend{fakeWorkbench: newFakeWorkbench()}
+	backend.sessions = []workbench.Session{{ID: "abc", Agent: "codex"}}
+	s.SetWorkbench(backend)
+
+	hub := s.getChatHub("abc")
+	stopHubAfter(t, hub)
+
+	if err := hub.write([]byte("y")); err != nil {
+		t.Fatalf("first write: %v", err)
+	}
+	stream := backend.controlStream()
+	if stream == nil {
+		t.Fatal("no control stream")
+	}
+	// Simulate the core closing the stream from its side; the drain goroutine
+	// must proactively drop the cached reference before the next write.
+	_ = stream.outW.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		hub.writeMu.Lock()
+		ctrl := hub.control
+		hub.writeMu.Unlock()
+		if ctrl == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("hub kept control stream after drain reached EOF")
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
 }
 

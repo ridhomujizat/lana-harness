@@ -83,7 +83,7 @@ import { WorkbenchUsageButton, WorkbenchUsagePanel } from "./workbench-usage";
 import { AccountsPanel, AccountsPopover, AgentHookNotice, accountLine, agyLine, codexLine, createAccountSession, type AccountActions } from "./workbench-accounts";
 import { FREE_TEXT_OPTION, WorkbenchPanel, cleanDialogText, useLiveDialog } from "./workbench-panel";
 import type { GitTab } from "./workbench-git-panel";
-import { chatKeys } from "../api/workbench-chat";
+import { chatKeys, chatOption } from "../api/workbench-chat";
 import { pickKeys } from "./workbench-chat-cards";
 import { NewTerminalLauncher, type LaunchRequest, type LauncherFolder } from "./workbench-launcher";
 import { getAntigravity, getClaudeAgent, type AntigravityAccount, type ClaudeAccount } from "../api/router";
@@ -1024,7 +1024,8 @@ function PhoneAnswerCard({ id, session, onOpenChat }: { id: string; session: Wor
   const pick = (index: number) => {
     if (readOnly || sending) return;
     setSending(true);
-    chatKeys(id, pickKeys(dialog, index))
+    const req = session.agent === "codex" ? chatOption(id, index) : chatKeys(id, pickKeys(dialog, index));
+    req
       .catch(() => {
         /* The card stays; the terminal shows what happened. */
       })

@@ -110,7 +110,7 @@ export interface ChatContext {
   output: number;
 }
 
-export type ChatMode = "default" | "acceptEdits" | "plan" | "auto" | "bypassPermissions";
+export type ChatMode = "default" | "acceptEdits" | "plan" | "auto" | "bypassPermissions" | "readOnly";
 
 export interface ChatMeta {
   model: string;
@@ -212,6 +212,12 @@ export function chatSay(id: string, text: string, paths?: string[], force?: bool
 
 export function chatKeys(id: string, keys: string[]): Promise<void> {
   return request("POST", base(id) + "/keys", { keys });
+}
+
+/* Spec 88 REQ-WCX-005: answer a Codex dialog by 0-based option index so the
+   daemon can send Codex's direct shortcut key (y, p, esc) instead of arrows. */
+export function chatOption(id: string, option: number): Promise<void> {
+  return request("POST", base(id) + "/keys", { option });
 }
 
 export function chatMode(id: string, mode: ChatMode): Promise<{ mode: string }> {

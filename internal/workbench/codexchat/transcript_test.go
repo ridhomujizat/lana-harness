@@ -432,3 +432,34 @@ func TestTranscriptBookkeepingLinesAreKnown(t *testing.T) {
 		t.Fatalf("unknown lines = %d, want 0", got)
 	}
 }
+
+func TestTranscriptTurnContextMode(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload string
+		want    string
+	}{
+		{"default", `{"cwd":"/w","model":"gpt-6.2-sol","approval_policy":"on-request","approvals_reviewer":"user","sandbox_policy":{"type":"workspace-write"}}`, ModeDefault},
+		{"plan", `{"cwd":"/w","collaboration_mode":{"mode":"plan"},"approval_policy":"on-request","sandbox_policy":{"type":"workspace-write"}}`, ModePlan},
+		{"auto_reviewer", `{"cwd":"/w","approval_policy":"on-request","approvals_reviewer":"guardian_subagent","sandbox_policy":{"type":"workspace-write"}}`, ModeAuto},
+		{"auto_never", `{"cwd":"/w","approval_policy":"never","sandbox_policy":{"type":"workspace-write"}}`, ModeAuto},
+		{"read_only", `{"cwd":"/w","approval_policy":"on-request","sandbox_policy":{"type":"read-only"}}`, ModeReadOnly},
+		{"full_access", `{"cwd":"/w","approval_policy":"never","sandbox_policy":{"type":"danger-full-access"}}`, ModeFullAccess},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rollout.jsonl")
+			line := `{"timestamp":"2026-12-15T00:00:00Z","type":"turn_context","payload":` + tc.payload + "}\n"
+			if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			tr := Open(path, "")
+			if _, _, err := tr.Poll(); err != nil {
+				t.Fatal(err)
+			}
+			if got := tr.Meta().Mode; got != tc.want {
+				t.Fatalf("Meta().Mode = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

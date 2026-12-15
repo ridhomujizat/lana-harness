@@ -200,6 +200,14 @@ func TestWorkbenchChatCodexLive(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "plan", state: "idle", screen: "v177-plan-mode.txt",
+			check: func(t *testing.T, live *chatLive) {
+				if live.State != "idle" || live.Mode != codexchat.ModePlan {
+					t.Fatalf("live = %+v, want idle + plan mode", live)
+				}
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -218,8 +226,12 @@ func TestWorkbenchChatCodexLive(t *testing.T) {
 			if live == nil {
 				t.Fatal("live = nil")
 			}
-			if live.Mode != "" {
-				t.Fatalf("mode = %q, want none for Codex", live.Mode)
+			wantMode := codexchat.ModeDefault
+			if tc.name == "plan" {
+				wantMode = codexchat.ModePlan
+			}
+			if live.Mode != wantMode {
+				t.Fatalf("mode = %q, want %q", live.Mode, wantMode)
 			}
 			tc.check(t, live)
 		})
@@ -523,27 +535,111 @@ func TestWorkbenchChatCodexModelBadEffort(t *testing.T) {
 	}
 }
 
-// TestWorkbenchChatCodexModeOffersNone checks the mode route never sends
-// Shift+Tab for a Codex pane.
-func TestWorkbenchChatCodexModeOffersNone(t *testing.T) {
+// TestWorkbenchChatCodexMode tests Codex mode switching: Shift+Tab for Plan
+// mode, /permissions for permission presets (including Full Access confirm),
+// invalid mode rejection, and busy refusal.
+func TestWorkbenchChatCodexMode(t *testing.T) {
 	s, cookie, csrf, fake := newCodexChatTestServer(t)
+	fake.sessions[0].Cols = 120
 
+	idle := codexScreenLines(t, "v177-idle.txt")
+	plan := codexScreenLines(t, "v177-plan-mode.txt")
+	perms := codexScreenLines(t, "v177-permissions-picker.txt")
+	confirm := codexScreenLines(t, "v177-full-access-confirm.txt")
+
+	var (
+		mu       sync.Mutex
+		inPlan   bool
+		inPerms  bool
+		inConf   bool
+		cursor   int
+		wantCmd  bool
+	)
+	push := func(lines []string) {
+		if view := fake.streamFor("abc", "view"); view != nil {
+			view.push([]byte("\x1b[2J\x1b[H" + strings.Join(lines, "\r\n")))
+		}
+	}
+	fake.controlHook = func(b []byte) {
+		mu.Lock()
+		defer mu.Unlock()
+		text := string(b)
+		switch {
+		case text == "\x1b[Z":
+			inPlan = !inPlan
+			if inPlan {
+				push(plan)
+			} else {
+				push(idle)
+			}
+		case strings.Contains(text, "/permissions"):
+			wantCmd = true
+		case wantCmd && text == "\r":
+			wantCmd = false
+			inPerms = true
+			cursor = 1 // v177-permissions-picker.txt cursor starts on Approve for me (index 1)
+			push(perms)
+		case inPerms && text == "\x1b[B":
+			if cursor < 3 {
+				cursor++
+			}
+		case inPerms && text == "\x1b[A":
+			if cursor > 0 {
+				cursor--
+			}
+		case inPerms && text == "\x1b":
+			inPerms = false
+			push(idle)
+		case inPerms && text == "\r":
+			inPerms = false
+			if cursor == 2 {
+				inConf = true
+				push(confirm)
+			} else {
+				push(idle)
+			}
+		case inConf && text == "\r":
+			inConf = false
+			push(idle)
+		}
+	}
+
+	// Start with idle Codex screen on the hub.
+	hub := s.getChatHub("abc")
+	stopHubAfter(t, hub)
+	hub.addView()
+	defer hub.removeView()
+	view := waitFakeStream(t, fake, "abc", "view")
+	view.push([]byte("\x1b[2J\x1b[H" + strings.Join(idle, "\r\n")))
+
+	// 1. Switch to Plan mode via Shift+Tab.
 	rr := workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/mode", `{"mode":"plan"}`, cookie, csrf)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %q", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"plan"`) {
+		t.Fatalf("plan status = %d, body = %q", rr.Code, rr.Body.String())
 	}
-	var body struct {
-		Modes []string `json:"modes"`
+
+	// 2. Switch from Plan mode to Approve for me ("auto"): exits Plan mode,
+	// opens /permissions (where Approve for me is already current) and closes it.
+	rr = workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/mode", `{"mode":"auto"}`, cookie, csrf)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"auto"`) {
+		t.Fatalf("auto status = %d, body = %q", rr.Code, rr.Body.String())
 	}
-	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
+
+	// 3. Switch to Full Access ("bypassPermissions"): moves down from cursor 1
+	// to index 2, confirms "Yes, continue anyway", and closes.
+	rr = workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/mode", `{"mode":"bypassPermissions"}`, cookie, csrf)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"bypassPermissions"`) {
+		t.Fatalf("full access status = %d, body = %q", rr.Code, rr.Body.String())
 	}
-	if body.Modes == nil || len(body.Modes) != 0 {
-		t.Fatalf("modes = %#v, want an empty list", body.Modes)
-	}
-	if ctrl := fake.streamFor("abc", "control"); ctrl != nil && bytes.Contains(ctrl.input(), []byte("\x1b[Z")) {
-		t.Fatal("Shift+Tab was sent to a Codex pane")
-	}
+
+	// 4. Reject unknown mode.
+	rr = workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/mode", `{"mode":"acceptEdits"}`, cookie, csrf)
+	assertAuthError(t, rr, http.StatusBadRequest, "invalid_request")
+
+	// 5. Refuse while Codex is working.
+	fake.sessions[0].AgentState = "working"
+	rr = workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/mode", `{"mode":"plan"}`, cookie, csrf)
+	assertAuthError(t, rr, http.StatusConflict, "busy")
 }
 
 // waitCodexQuestion waits for the hub's live state to report the question tool's
