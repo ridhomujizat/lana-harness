@@ -76,7 +76,7 @@ function RestoreRow() {
             {mode ? choice?.text + " " + RESTORE_APPLIES : loadError || "Reading the restore setting…"}
           </div>
         </div>
-        <div className="settings-update-control">
+        <div className="settings-update-control settings-restore-control">
           {mode ? (
             <Seg
               aria-label={RESTORE_TITLE}
