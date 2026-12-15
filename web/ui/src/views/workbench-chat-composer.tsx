@@ -16,7 +16,7 @@ import {
   type ChatContext,
   type ChatMode,
 } from "../api/workbench-chat";
-import { CLAUDE_AGENT, agyModelLabel, useChatAgent, type ChatModeInfo } from "./workbench-chat-agent";
+import { CLAUDE_AGENT, pickerModelLabel, sameEffort, samePickerModel, useChatAgent, type ChatModeInfo } from "./workbench-chat-agent";
 
 /* Spec 71 REQ-WC-055 … 057: the chat composer. An outer shell with 6 px of
    padding around the field, the round send button inside the field, and the
@@ -334,7 +334,7 @@ export function Composer(props: ComposerProps) {
       .finally(() => setAgyLoading(false));
   };
   const pickAgy = (model: string, effort?: string) => {
-    if (model !== props.model) {
+    if (!samePickerModel(agent.id, model, props.model)) {
       setPendingModel({ value: model, base: props.model });
       setMenu(null);
     }
@@ -345,7 +345,11 @@ export function Composer(props: ComposerProps) {
       .then(() =>
         setAgyModels((list) =>
           list
-            ? list.map((m) => (m.label === model ? { ...m, current: true, effort: effort ?? m.effort } : { ...m, current: false, effort: "" }))
+            ? list.map((m) =>
+                samePickerModel(agent.id, m.label, model)
+                  ? { ...m, current: true, effort: effort ?? m.effort }
+                  : { ...m, current: false, effort: "" },
+              )
             : list,
         ),
       )
@@ -671,12 +675,12 @@ export function Composer(props: ComposerProps) {
             </Pop>
           </Anchor>
         ) : (
-          /* agy: the models and effort levels of its /model picker, which
-             the daemon drives in the pane. */
+          /* agy and Codex: the models and effort levels of their /model picker,
+             which the daemon drives in the pane. */
           <Anchor open={menu === "model"}>
             <button type="button" className={"wbc-tool" + (menu === "model" ? " is-on" : "")} disabled={disabled} onClick={openAgyModels}>
               <span>
-                {agyModelLabel(shownModel)}
+                {pickerModelLabel(agent.id, shownModel)}
                 {shownEffort && !compact ? " · " + shownEffort : ""}
               </span>
               <Ic name="chevron-down" size={12} />
@@ -688,33 +692,34 @@ export function Composer(props: ComposerProps) {
                   <Ic name="loader" size={13} className="wbc-spin" /> Reading the models from {agent.name}…
                 </div>
               ) : (
-                <>
-                  {agyModels.map((m) => (
-                    <PopRow
-                      key={m.label}
-                      label={m.label}
-                      desc={m.efforts?.length ? m.efforts.join(" · ") : undefined}
-                      checked={m.label === agyModelLabel(shownModel) || (m.current && !pendingModel)}
-                      onClick={() => pickAgy(m.label)}
-                    />
-                  ))}
-                  {(() => {
-                    const cur = agyModels.find((m) => m.label === agyModelLabel(shownModel)) ?? agyModels.find((m) => m.current);
-                    if (!cur?.efforts?.length) return null;
-                    return (
-                      <>
-                        <div className="wbc-pop-sec">Effort</div>
-                        <div className="wbc-seg">
-                          {cur.efforts.map((e) => (
-                            <button key={e} type="button" className={e === shownEffort ? "is-on" : ""} onClick={() => pickAgy(cur.label, e)}>
-                              {e}
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    );
-                  })()}
-                </>
+                (() => {
+                  const active = agyModels.find((m) => samePickerModel(agent.id, m.label, shownModel)) ?? agyModels.find((m) => m.current);
+                  return (
+                    <>
+                      {agyModels.map((m) => (
+                        <PopRow
+                          key={m.label}
+                          label={m.label}
+                          desc={m.efforts?.length ? m.efforts.join(" · ") : undefined}
+                          checked={active ? m.label === active.label : m.current}
+                          onClick={() => pickAgy(m.label)}
+                        />
+                      ))}
+                      {active?.efforts?.length ? (
+                        <>
+                          <div className="wbc-pop-sec">Effort</div>
+                          <div className="wbc-seg">
+                            {active.efforts.map((e) => (
+                              <button key={e} type="button" className={sameEffort(e, shownEffort) ? "is-on" : ""} onClick={() => pickAgy(active.label, e)}>
+                                {e}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      ) : null}
+                    </>
+                  );
+                })()
               )}
               <div className="wbc-pop-foot">
                 {working

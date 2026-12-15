@@ -99,3 +99,47 @@ export function agyModelLabel(model: string): string {
     .map((w) => (/^\d/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)));
   return words.join(" ") || model;
 }
+
+/* Codex display names ("GPT-6.2-Sol", "GPT-6.1 Terra") stay verbatim; a
+   lowercase rollout slug ("gpt-6.2-sol") becomes "GPT-6.2-Sol". */
+export function codexModelLabel(model: string): string {
+  const trimmed = (model || "").trim();
+  if (!trimmed) return "Model";
+  if (/[A-Z]/.test(trimmed)) return trimmed;
+  const parts = trimmed
+    .split("-")
+    .filter(Boolean)
+    .map((w) => {
+      if (w === "gpt") return "GPT";
+      if (/^\d/.test(w) || /^o\d/i.test(w)) return w;
+      return w.charAt(0).toUpperCase() + w.slice(1);
+    });
+  return parts.join("-") || trimmed;
+}
+
+export function pickerModelLabel(agent: ChatAgentId, model: string): string {
+  return agent === "codex" ? codexModelLabel(model) : agyModelLabel(model);
+}
+
+/* Matches a picker model label against the session's live or transcript model.
+   Codex display names ("GPT-6.1 Terra") and rollout slugs ("gpt-6.1-terra")
+   differ in casing and hyphen vs. space. */
+export function samePickerModel(agent: ChatAgentId, a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (agent === "codex") {
+    const norm = (s: string) => s.trim().toLowerCase().replace(/[\s-]+/g, "-");
+    return norm(a) === norm(b);
+  }
+  return agyModelLabel(a) === agyModelLabel(b);
+}
+
+/* Matches two reasoning effort names; Codex's footer writes "extra high" for
+   the "xhigh" level in models_cache.json. */
+export function sameEffort(a: string, b: string): boolean {
+  const norm = (s: string) => {
+    const t = s.trim().toLowerCase();
+    return t === "extra high" ? "xhigh" : t;
+  };
+  const na = norm(a);
+  return !!na && na === norm(b);
+}

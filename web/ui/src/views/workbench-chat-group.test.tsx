@@ -23,4 +23,15 @@ describe("ToolGroup", () => {
     fireEvent.click(row.querySelector(".wbc-tool-line")!);
     expect(container.querySelector(".wbc-think-text")!.textContent).toBe("Check the tree first.\nThen list files.");
   });
+
+  it("summarizes Codex exec and apply_patch tools by summary verb", () => {
+    const items: ChatItem[] = [
+      { id: "c1", kind: "tool", name: "exec", status: "done", summary: { verb: "Bash", target: "ls -la" } },
+      { id: "c2", kind: "tool", name: "exec", status: "done", summary: { verb: "Edit", target: "a.go" } },
+      { id: "c3", kind: "tool", name: "apply_patch", status: "done", summary: { verb: "Edit", target: "b.go" } },
+    ];
+    render(<ToolGroup items={items} />);
+    expect(screen.getByText("3 steps")).toBeTruthy();
+    expect(screen.getByText("2 edited · 1 command")).toBeTruthy();
+  });
 });

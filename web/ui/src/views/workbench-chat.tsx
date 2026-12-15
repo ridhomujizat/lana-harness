@@ -20,7 +20,7 @@ import { AgentLogo } from "./agent-logo";
 import { FallbackCard, PermissionCard, PlanCard, QuestionCard, ScreenQuestionCard, type CardActions } from "./workbench-chat-cards";
 import { BackgroundTray, SubagentRow, TasksContext } from "./workbench-chat-tasks";
 import { CLAUDE_TESTED_VERSION, ackVersion, ackedVersion, isUntestedClaude } from "./workbench-chat-version";
-import { ChatAgentContext, agyModelLabel, chatAgentInfo, useChatAgent } from "./workbench-chat-agent";
+import { ChatAgentContext, agyModelLabel, chatAgentInfo, codexModelLabel, useChatAgent } from "./workbench-chat-agent";
 
 /* Spec 71: the Claude Code chat view of a Workbench pane. It reads the
    daemon's chat stream (the transcript plus a mirror of the screen) and is
@@ -193,6 +193,10 @@ export function toBlocks(items: ChatItem[]): Block[] {
         out.push({ type: "divider", item });
         needHead = true;
         break;
+      case "turn_start":
+        /* Codex writes task_started before the user message; it is not a
+           visible block and must not emit an empty assistant header. */
+        break;
       case "turn_end": {
         const parts = [];
         if (item.duration_ms) parts.push(duration(item.duration_ms));
@@ -204,11 +208,21 @@ export function toBlocks(items: ChatItem[]): Block[] {
         break;
       }
       default: {
+        if (
+          item.kind !== "assistant" &&
+          item.kind !== "commentary" &&
+          item.kind !== "thinking" &&
+          item.kind !== "question" &&
+          item.kind !== "plan" &&
+          item.kind !== "tool"
+        ) {
+          break;
+        }
         if (needHead) {
           out.push({ type: "head", key: "h:" + item.id, model: item.model || "", at: item.at || "" });
           needHead = false;
         }
-        if (item.kind === "assistant") {
+        if (item.kind === "assistant" || item.kind === "commentary") {
           texts.push(item.text || "");
           out.push({ type: "text", item });
         } else if (item.kind === "thinking") {
@@ -237,7 +251,7 @@ export function toBlocks(items: ChatItem[]): Block[] {
     if (b.type === "head" && !b.model) {
       for (let j = i + 1; j < out.length; j++) {
         const n = out[j]!;
-        if (n.type === "head") break;
+        if (n.type === "head" || n.type === "user" || n.type === "command" || n.type === "divider" || n.type === "turn_end") break;
         if (n.type === "text" && n.item.model) {
           b.model = n.item.model;
           break;
@@ -248,7 +262,7 @@ export function toBlocks(items: ChatItem[]): Block[] {
   return out;
 }
 
-const VERB_TONE: Record<string, string> = { Write: "green", Edit: "amber", MultiEdit: "amber", Bash: "blue", Read: "", Grep: "", Glob: "" };
+const VERB_TONE: Record<string, string> = { Write: "green", Edit: "amber", MultiEdit: "amber", Bash: "blue", Exec: "blue", Read: "", Grep: "", Glob: "" };
 
 function groupSummary(items: ChatItem[]): string {
   let created = 0;
@@ -257,10 +271,11 @@ function groupSummary(items: ChatItem[]): string {
   let agents = 0;
   let running = 0;
   for (const t of items) {
+    const verb = t.summary?.verb;
     if (isAgentTool(t)) agents++;
-    else if (t.name === "Write") created++;
-    else if (t.name === "Edit" || t.name === "MultiEdit" || t.name === "NotebookEdit") edited++;
-    else if (t.name === "Bash") commands++;
+    else if (t.name === "Write" || verb === "Write") created++;
+    else if (t.name === "Edit" || t.name === "MultiEdit" || t.name === "NotebookEdit" || verb === "Edit") edited++;
+    else if (t.name === "Bash" || verb === "Bash" || verb === "Exec") commands++;
     if (t.status === "running") running++;
   }
   if (running) return "running…";
@@ -685,7 +700,12 @@ const BlockView = memo(function BlockView({ block, sessionId, replyText }: { blo
           </span>
           <span className="wbc-head-name">{agent.name}</span>
           <span className="wbc-head-meta">
-            {[block.model ? (agent.id === "agy" ? agyModelLabel(block.model) : modelLabel(block.model)) : "", hhmm(block.at)].filter(Boolean).join(" · ")}
+            {[
+              block.model ? (agent.id === "agy" ? agyModelLabel(block.model) : agent.id === "codex" ? codexModelLabel(block.model) : modelLabel(block.model)) : "",
+              hhmm(block.at),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
         </div>
       );

@@ -1251,7 +1251,9 @@ func codexModelRows(picker codexchat.ModelPicker, cache []codexCachedModel, effo
 }
 
 // codexModelEfforts returns the reasoning levels the cache lists for label,
-// matching display_name first and the slug second, both case-insensitively.
+// matching display_name first, slug second, and a space/hyphen-normalized form
+// third, all case-insensitively. A model missing from the cache falls back to
+// codexFallbackEfforts so the chat still offers an effort picker.
 func codexModelEfforts(cache []codexCachedModel, label string) []string {
 	if len(cache) == 0 {
 		return append([]string(nil), codexFallbackEfforts...)
@@ -1267,7 +1269,19 @@ func codexModelEfforts(cache []codexCachedModel, label string) []string {
 			return codexCacheEfforts(model)
 		}
 	}
-	return nil
+	normWant := normalizeCodexModelKey(label)
+	for _, model := range cache {
+		if normalizeCodexModelKey(model.DisplayName) == normWant || normalizeCodexModelKey(model.Slug) == normWant {
+			return codexCacheEfforts(model)
+		}
+	}
+	return append([]string(nil), codexFallbackEfforts...)
+}
+
+// normalizeCodexModelKey folds case, hyphens and whitespace so a display name
+// like "GPT-6.1 Terra" and a slug like "gpt-6.1-terra" match.
+func normalizeCodexModelKey(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(strings.ToLower(s), "-", " ")), "-")
 }
 
 // codexCacheEfforts returns one model's reasoning levels in the cache's order.
@@ -1311,10 +1325,20 @@ func codexSessionHome(sess workbench.Session, home string) string {
 	return codexOwnerHome(home)
 }
 
-// codexModelTarget returns the picker row of label, or -1.
+// codexModelTarget returns the picker row of label, or -1. Exact label match
+// wins; a normalized fallback lets a transcript slug match its display name.
 func codexModelTarget(picker codexchat.ModelPicker, label string) int {
 	for i, row := range picker.Models {
 		if row.Label == label {
+			return i
+		}
+	}
+	want := normalizeCodexModelKey(label)
+	if want == "" {
+		return -1
+	}
+	for i, row := range picker.Models {
+		if normalizeCodexModelKey(row.Label) == want {
 			return i
 		}
 	}

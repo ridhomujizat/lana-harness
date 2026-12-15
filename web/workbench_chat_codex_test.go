@@ -381,6 +381,9 @@ func TestWorkbenchChatCodexModels(t *testing.T) {
 	if body.Models[0].Label != "GPT-6.3-Astra" || body.Models[0].Current {
 		t.Fatalf("first model = %+v", body.Models[0])
 	}
+	if !reflect.DeepEqual(body.Models[0].Efforts, codexFallbackEfforts) {
+		t.Errorf("uncached model efforts = %q, want fallback %q", body.Models[0].Efforts, codexFallbackEfforts)
+	}
 	current := body.Models[1]
 	if current.Label != "GPT-6.2-Sol" || !current.Current || current.Effort != "low" {
 		t.Fatalf("current model = %+v, want GPT-6.2-Sol low", current)

@@ -108,6 +108,7 @@ export function FallbackCard({ actions }: { actions: CardActions }) {
    from the transcript, an Other row. A choice sends the option's number;
    Next / Submit sends Enter, Skip sends Esc. */
 export function QuestionCard({ item, dialog, actions }: { item: ChatItem; dialog?: ChatDialog | null; actions: CardActions }) {
+  const agent = useChatAgent();
   const questions = item.questions ?? [];
   const [tab, setTab] = useState(0);
   const [picked, setPicked] = useState<Record<number, number[]>>({});
@@ -135,10 +136,10 @@ export function QuestionCard({ item, dialog, actions }: { item: ChatItem; dialog
     setOther("");
   };
   return (
-    <div className="wbc-card wbc-card-ask" role="group" aria-label="Claude asks">
+    <div className="wbc-card wbc-card-ask" role="group" aria-label={agent.name + " asks"}>
       <div className="wbc-card-head">
         <Ic name="message-square" size={15} />
-        <div className="wbc-card-title">Claude asks</div>
+        <div className="wbc-card-title">{agent.name} asks</div>
         <span className="wb-spacer" />
         {questions.length > 1 ? (
           <div className="wbc-tabs" role="tablist">
