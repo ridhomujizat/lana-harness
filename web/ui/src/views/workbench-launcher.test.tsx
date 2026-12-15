@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import * as router from "../api/router";
+import { ApiError } from "../api/client";
 import * as workbench from "../api/workbench";
 import type { WorkbenchSession } from "../api/workbench";
 import { NewTerminalLauncher, resetLauncherCache, type NewTerminalLauncherProps } from "./workbench-launcher";
@@ -15,7 +16,14 @@ vi.mock("../api/router", async (importOriginal) => {
 });
 vi.mock("../api/workbench", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/workbench")>();
-  return { ...actual, getCodex: vi.fn() };
+  return {
+    ...actual,
+    getCodex: vi.fn(),
+    getNewSpaceSettings: vi.fn(),
+    setNewSpaceSettings: vi.fn(),
+    getRecentFolders: vi.fn(),
+    listWorkbenchFolders: vi.fn(),
+  };
 });
 
 const hour = 3_600_000;
@@ -204,6 +212,10 @@ beforeEach(() => {
   vi.mocked(router.getClaudeAgent).mockResolvedValue(claudeStatus([work, spare, builtin]));
   vi.mocked(router.getAntigravity).mockResolvedValue(agyStatus(false));
   vi.mocked(workbench.getCodex).mockResolvedValue({ installed: false, accounts: [] });
+  vi.mocked(workbench.getNewSpaceSettings).mockResolvedValue({ ...workbench.NEW_SPACE_DEFAULTS });
+  vi.mocked(workbench.setNewSpaceSettings).mockResolvedValue({ ...workbench.NEW_SPACE_DEFAULTS });
+  vi.mocked(workbench.getRecentFolders).mockResolvedValue({ folders: [] });
+  vi.mocked(workbench.listWorkbenchFolders).mockRejectedValue(new Error("not mocked"));
 });
 
 afterEach(() => {
@@ -445,11 +457,187 @@ describe("NewTerminalLauncher", () => {
     expect(props.onLaunch).toHaveBeenLastCalledWith({ program: "codex", dir: "/repo", account: "codex-work" });
     cleanup();
 
+    /* Spec 91 REQ-WNS-031: the reopened launcher selects Codex, the last
+       program; with Account = Most room Enter runs the built-in account. */
+    vi.mocked(workbench.getNewSpaceSettings).mockResolvedValue({
+      ...workbench.NEW_SPACE_DEFAULTS,
+      last_program: "codex",
+      last_accounts: { codex: "codex-work" },
+    });
     const again = setup();
-    await screen.findByText("Codex");
-    key("ArrowDown");
-    key("ArrowDown");
+    await screen.findByText("Last used");
+    expect(within(selected()).getByText("Codex")).toBeTruthy();
     key("Enter");
     expect(again.onLaunch).toHaveBeenLastCalledWith({ program: "codex", dir: "/repo" });
+  });
+});
+
+/* Spec 91: the same launcher in New space mode. */
+describe("NewTerminalLauncher · New space mode", () => {
+  const recentFolders: workbench.WorkbenchRecentFolder[] = [
+    { path: "/Users/me/code/lana", display: "~/code/lana", used_at: new Date(Date.now() - 2 * hour).toISOString(), git: true, branch: "development" },
+    { path: "/Users/me/work/hub", display: "~/work/hub", used_at: new Date(Date.now() - 30 * hour).toISOString(), git: true, branch: "main" },
+  ];
+  const spaceFolders = [{ path: "/repo/wt-login", label: "wt-login", detail: "space lana" }];
+
+  function setupSpace(over: Partial<NewTerminalLauncherProps> = {}) {
+    return setup({ mode: "space", defaultDir: "", folders: [], spaceFolders, ...over });
+  }
+
+  it("opens on Claude Code in the newest recent folder and launches there on the account with most room", async () => {
+    vi.mocked(workbench.getRecentFolders).mockResolvedValue({ folders: recentFolders });
+    const props = setupSpace();
+    expect(screen.getByRole("dialog", { name: "New space" })).toBeTruthy();
+    expect(screen.getByText("New space in")).toBeTruthy();
+    await screen.findByRole("button", { name: "Folder: lana" });
+    await screen.findByText("Account Work · 20% used this week");
+    expect(within(selected()).getByText("Claude Code")).toBeTruthy();
+    const recent = screen.getByRole("group", { name: "Recent folders" });
+    expect(within(recent).getByText("lana")).toBeTruthy();
+    expect(within(recent).getByText("2h ago")).toBeTruthy();
+    expect(within(recent).getByText("Browse…")).toBeTruthy();
+    key("Enter");
+    expect(props.onLaunch).toHaveBeenCalledWith({ program: "claude", dir: "/Users/me/code/lana", account: "claude-work" });
+    await waitFor(() =>
+      expect(workbench.setNewSpaceSettings).toHaveBeenCalledWith({ last_program: "claude", last_accounts: { claude: "claude-work" } }),
+    );
+  });
+
+  it("Agent + shell adds a shell beside the agent; Cmd+Enter flips it", async () => {
+    vi.mocked(workbench.getNewSpaceSettings).mockResolvedValue({ ...workbench.NEW_SPACE_DEFAULTS, start: "agent_shell", agent: "claude" });
+    const props = setupSpace();
+    await screen.findByText("agent only");
+    key("Enter");
+    expect(props.onLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ program: "claude", shellBeside: true }));
+    cleanup();
+    const again = setupSpace();
+    await screen.findByText("agent only");
+    key("Enter", { metaKey: true });
+    expect(again.onLaunch).toHaveBeenLastCalledWith(expect.not.objectContaining({ shellBeside: true }));
+  });
+
+  it("Account = Last used starts on the account picked last", async () => {
+    vi.mocked(workbench.getNewSpaceSettings).mockResolvedValue({
+      ...workbench.NEW_SPACE_DEFAULTS,
+      account: "last",
+      last_program: "claude",
+      last_accounts: { claude: "claude-code" },
+    });
+    const props = setupSpace();
+    await screen.findByText("Account Home · 50% used this week");
+    expect(within(selected()).getByText("Last used")).toBeTruthy();
+    key("Enter");
+    expect(props.onLaunch).toHaveBeenCalledWith({ program: "claude", dir: "", account: "claude-code" });
+  });
+
+  it("the folder chip lists only folders; picking one sets the chip and goes back to START", async () => {
+    vi.mocked(workbench.getRecentFolders).mockResolvedValue({ folders: recentFolders });
+    const props = setupSpace();
+    fireEvent.click(await screen.findByRole("button", { name: "Folder: lana" }));
+    expect(screen.queryByRole("group", { name: "Start" })).toBeNull();
+    expect(screen.getByRole("group", { name: "In your spaces" })).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Elsewhere" })).getByText("Type a path")).toBeTruthy();
+    fireEvent.change(input(), { target: { value: "wt" } });
+    expect(within(selected()).getByText("wt-login")).toBeTruthy();
+    key("Enter");
+    expect(screen.getByRole("button", { name: "Folder: wt-login" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Start" })).toBeTruthy();
+    key("Enter");
+    expect(props.onLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ dir: "/repo/wt-login" }));
+  });
+
+  it("Esc in the folder list goes back without closing", async () => {
+    const props = setupSpace();
+    fireEvent.click(screen.getByRole("button", { name: "Folder: ~" }));
+    key("Escape");
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("group", { name: "Start" })).toBeTruthy();
+  });
+
+  it("a typed path lists the folders under it, Tab completes, and START launches there", async () => {
+    vi.mocked(workbench.listWorkbenchFolders).mockImplementation(async (path: string) => {
+      if (path === "~/")
+        return {
+          path: "/Users/me",
+          display: "~",
+          parent: "",
+          entries: [
+            { name: "code", path: "/Users/me/code", git: false },
+            { name: "Downloads", path: "/Users/me/Downloads", git: false },
+          ],
+        };
+      if (path === "~/code/")
+        return { path: "/Users/me/code", display: "~/code", parent: "/Users/me", entries: [{ name: "lana", path: "/Users/me/code/lana", git: true, branch: "main" }] };
+      throw new Error("unexpected " + path);
+    });
+    const props = setupSpace();
+    fireEvent.change(input(), { target: { value: "~/co" } });
+    const typed = await screen.findByRole("group", { name: "In ~" });
+    expect(within(typed).getByText("code/")).toBeTruthy();
+    expect(within(typed).queryByText("Downloads/")).toBeNull();
+    expect(screen.getByRole("group", { name: "Start" })).toBeTruthy();
+    /* The typed folders come first, above START (Claude Code selected). */
+    key("ArrowUp");
+    key("ArrowUp");
+    expect(within(selected()).getByText("code/")).toBeTruthy();
+    key("Tab");
+    expect(input().value).toBe("~/code/");
+    await screen.findByRole("group", { name: "In ~/code" });
+    const start = screen.getByRole("group", { name: "Start" });
+    fireEvent.click(within(start).getByText("Shell"));
+    expect(props.onLaunch).toHaveBeenLastCalledWith({ program: "shell", dir: "/Users/me/code" });
+  });
+
+  it("a path outside home says so", async () => {
+    vi.mocked(workbench.listWorkbenchFolders).mockRejectedValue(new ApiError(403, "forbidden", "outside home"));
+    setupSpace();
+    fireEvent.change(input(), { target: { value: "/etc/" } });
+    expect(await screen.findByText("Only folders inside your home folder")).toBeTruthy();
+  });
+
+  it("Browse… steps through folders: → opens, ← goes up, Enter uses one", async () => {
+    vi.mocked(workbench.listWorkbenchFolders).mockImplementation(async (path: string) => {
+      if (path === "~")
+        return { path: "/Users/me", display: "~", parent: "", entries: [{ name: "code", path: "/Users/me/code", git: false }] };
+      if (path === "/Users/me/code")
+        return {
+          path: "/Users/me/code",
+          display: "~/code",
+          parent: "/Users/me",
+          entries: [{ name: "lana", path: "/Users/me/code/lana", git: true, branch: "main" }],
+        };
+      if (path === "/Users/me")
+        return { path: "/Users/me", display: "~", parent: "", entries: [{ name: "code", path: "/Users/me/code", git: false }] };
+      throw new Error("unexpected " + path);
+    });
+    const props = setupSpace();
+    fireEvent.click(within(screen.getByRole("group", { name: "Recent folders" })).getByText("Browse…"));
+    await screen.findByRole("group", { name: "Folders in ~" });
+    expect(within(selected()).getByText("code")).toBeTruthy();
+    key("ArrowRight");
+    await screen.findByRole("group", { name: "Folders in ~/code" });
+    expect(within(selected()).getByText("lana")).toBeTruthy();
+    expect(screen.getByText("git · main")).toBeTruthy();
+    key("ArrowLeft");
+    await screen.findByRole("group", { name: "Folders in ~" });
+    key("ArrowRight");
+    await screen.findByRole("group", { name: "Folders in ~/code" });
+    key("Enter");
+    expect(screen.getByRole("button", { name: "Folder: lana" })).toBeTruthy();
+    key("Enter");
+    expect(props.onLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ program: "claude", dir: "/Users/me/code/lana" }));
+  });
+
+  it("Use <folder> takes the folder being shown", async () => {
+    vi.mocked(workbench.listWorkbenchFolders).mockResolvedValue({
+      path: "/Users/me",
+      display: "~",
+      parent: "",
+      entries: [{ name: "code", path: "/Users/me/code", git: false }],
+    });
+    setupSpace();
+    fireEvent.click(within(screen.getByRole("group", { name: "Recent folders" })).getByText("Browse…"));
+    fireEvent.click(await screen.findByText("Use ~"));
+    expect(screen.getByRole("button", { name: "Folder: me" })).toBeTruthy();
   });
 });

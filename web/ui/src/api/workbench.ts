@@ -150,6 +150,78 @@ export function setWorkbenchRestore(agents: WorkbenchRestoreMode): Promise<Workb
   return request("PUT", "/v1/workbench/restore", { agents });
 }
 
+/* Spec 91 REQ-WNS-010: the folders inside a folder of the home tree. */
+export interface WorkbenchFolderEntry {
+  name: string;
+  path: string;
+  git: boolean;
+  branch?: string;
+}
+export interface WorkbenchFolderList {
+  path: string;
+  display: string;
+  parent: string; // "" at the home folder
+  branch?: string;
+  entries: WorkbenchFolderEntry[];
+  truncated?: boolean;
+}
+
+export function listWorkbenchFolders(path: string): Promise<WorkbenchFolderList> {
+  return request("GET", "/v1/workbench/folders?path=" + encodeURIComponent(path || "~"));
+}
+
+/* Spec 91 REQ-WNS-020: the folders new spaces were made in, newest first. */
+export interface WorkbenchRecentFolder {
+  path: string;
+  display: string;
+  used_at: string;
+  git: boolean;
+  branch?: string;
+}
+export interface WorkbenchRecentFolders {
+  folders: WorkbenchRecentFolder[];
+}
+
+export function getRecentFolders(): Promise<WorkbenchRecentFolders> {
+  return request("GET", "/v1/workbench/folders/recent");
+}
+
+export function addRecentFolder(path: string): Promise<WorkbenchRecentFolders> {
+  return request("POST", "/v1/workbench/folders/recent", { path });
+}
+
+export function clearRecentFolders(): Promise<WorkbenchRecentFolders> {
+  return request("DELETE", "/v1/workbench/folders/recent");
+}
+
+/* Spec 91 REQ-WNS-030: what New space and ⌘T select first, and the last pick. */
+export type NewSpaceStart = "agent" | "agent_shell" | "shell";
+export type NewSpaceProgram = "shell" | "claude" | "agy" | "codex";
+export type NewSpaceAgent = "last" | NewSpaceProgram;
+export type NewSpaceAccount = "auto" | "last";
+export interface NewSpaceSettings {
+  start: NewSpaceStart;
+  agent: NewSpaceAgent;
+  account: NewSpaceAccount;
+  last_program: "" | NewSpaceProgram;
+  last_accounts: Partial<Record<"claude" | "agy" | "codex", string>>;
+}
+export const NEW_SPACE_DEFAULTS: NewSpaceSettings = {
+  start: "agent",
+  agent: "last",
+  account: "auto",
+  last_program: "",
+  last_accounts: {},
+};
+
+export function getNewSpaceSettings(): Promise<NewSpaceSettings> {
+  return request("GET", "/v1/workbench/newspace");
+}
+
+export function setNewSpaceSettings(patch: Partial<NewSpaceSettings>): Promise<NewSpaceSettings> {
+  return request("PUT", "/v1/workbench/newspace", patch);
+}
+
 export function resizeWorkbenchSession(id: string, cols: number, rows: number): Promise<unknown> {
   return request("POST", "/v1/workbench/sessions/" + encodeURIComponent(id) + "/resize", { cols, rows });
 }

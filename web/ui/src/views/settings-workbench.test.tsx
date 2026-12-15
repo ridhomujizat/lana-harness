@@ -19,6 +19,10 @@ vi.mock("../api/workbench", async (importOriginal) => {
     restartWorkbenchCore: vi.fn(),
     getWorkbenchRestore: vi.fn(),
     setWorkbenchRestore: vi.fn(),
+    getNewSpaceSettings: vi.fn(),
+    setNewSpaceSettings: vi.fn(),
+    getRecentFolders: vi.fn(),
+    clearRecentFolders: vi.fn(),
   };
 });
 
@@ -45,6 +49,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(workbenchApi.getAgentHook).mockResolvedValue(hookState({}));
   vi.mocked(workbenchApi.getWorkbenchRestore).mockResolvedValue({ agents: "open" });
+  vi.mocked(workbenchApi.getNewSpaceSettings).mockResolvedValue({ ...workbenchApi.NEW_SPACE_DEFAULTS });
+  vi.mocked(workbenchApi.getRecentFolders).mockResolvedValue({
+    folders: [
+      { path: "/Users/me/a", display: "~/a", used_at: "2026-12-15T00:00:00Z", git: false },
+      { path: "/Users/me/b", display: "~/b", used_at: "2026-12-14T00:00:00Z", git: false },
+    ],
+  });
   vi.mocked(workbenchApi.getWorkbenchCore).mockResolvedValue({
     running: true,
     version: "0.6.0-beta.13",
@@ -182,5 +193,45 @@ describe("settings workbench codex hooks", () => {
     renderPage();
     await screen.findByRole("checkbox", { name: "Connect Claude Code, Antigravity and Codex to the Workbench" });
     expect(hooksSection().textContent).not.toContain("/hooks");
+  });
+});
+
+/* Spec 91 REQ-WNS-033: Settings > Workbench > New spaces. */
+describe("settings workbench new spaces", () => {
+  function section(): HTMLElement {
+    return screen.getByRole("heading", { name: "New spaces" }).closest("section") as HTMLElement;
+  }
+
+  it("comes first and shows the saved choices", async () => {
+    renderPage();
+    const agent = await screen.findByRole("tab", { name: "Agent" });
+    expect(agent.getAttribute("aria-selected")).toBe("true");
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(headings.slice(0, 2)).toEqual(["New spaces", "Restore"]);
+    expect(within(section()).getByText("Last used")).toBeTruthy();
+    expect(within(section()).getByText("Most room")).toBeTruthy();
+    expect(await within(section()).findByText(/2 folders remembered/)).toBeTruthy();
+  });
+
+  it("saves Start a new space with, and goes back when the save fails", async () => {
+    vi.mocked(workbenchApi.setNewSpaceSettings).mockResolvedValueOnce({ ...workbenchApi.NEW_SPACE_DEFAULTS, start: "agent_shell" });
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Agent + shell" }));
+    expect(workbenchApi.setNewSpaceSettings).toHaveBeenCalledWith({ start: "agent_shell" });
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Agent + shell" }).getAttribute("aria-selected")).toBe("true"));
+
+    vi.mocked(workbenchApi.setNewSpaceSettings).mockRejectedValueOnce(new ApiError(500, "internal_error", "newspace failed"));
+    fireEvent.click(screen.getByRole("tab", { name: "Shell" }));
+    expect(await screen.findByText("newspace failed")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Agent + shell" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("clears the recent folders", async () => {
+    vi.mocked(workbenchApi.clearRecentFolders).mockResolvedValue({ folders: [] });
+    renderPage();
+    await within(section()).findByText(/2 folders remembered/);
+    fireEvent.click(within(section()).getByRole("button", { name: "Clear list" }));
+    expect(workbenchApi.clearRecentFolders).toHaveBeenCalled();
+    expect(await within(section()).findByText(/0 folders remembered/)).toBeTruthy();
   });
 });

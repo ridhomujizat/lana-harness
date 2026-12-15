@@ -1051,3 +1051,8 @@
 .settings-restore-control .seg button {
   white-space: nowrap;
 }
+
+/* Spec 91: the New spaces selects show their whole label. */
+.settings-newspace-select {
+  min-width: 168px;
+}

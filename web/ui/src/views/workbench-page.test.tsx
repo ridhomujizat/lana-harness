@@ -20,6 +20,7 @@ vi.mock("../api/workbench", async (orig) => ({
   killWorkbenchSession: vi.fn(() => Promise.resolve()),
   restartWorkbenchSession: vi.fn(),
   previewWorkbenchFile: vi.fn(),
+  addRecentFolder: vi.fn(() => Promise.resolve({ folders: [] })),
   subscribeWorkbench: vi.fn((onEvent: (event: unknown) => void) => {
     emit = onEvent;
     return () => {};
@@ -85,11 +86,18 @@ vi.mock("./workbench-accounts", async (orig) => ({
 }));
 vi.mock("./workbench-panel", () => ({ WorkbenchPanel: () => <aside data-testid="panel" />, useLiveDialog: () => null }));
 vi.mock("./workbench-launcher", () => ({
-  NewTerminalLauncher: (props: { open: boolean; onLaunch: (req: { program: "shell"; dir: string }) => void }) =>
+  NewTerminalLauncher: (props: {
+    open: boolean;
+    mode?: string;
+    onLaunch: (req: { program: "shell" | "claude"; dir: string; shellBeside?: boolean }) => void;
+  }) =>
     props.open ? (
-      <div role="dialog" aria-label="New terminal launcher">
+      <div role="dialog" aria-label="New terminal launcher" data-mode={props.mode}>
         <button type="button" onClick={() => props.onLaunch({ program: "shell", dir: "/tmp/launched" })}>
           launch shell
+        </button>
+        <button type="button" onClick={() => props.onLaunch({ program: "claude", dir: "/Users/me/code/lana", shellBeside: true })}>
+          launch claude space
         </button>
       </div>
     ) : null,
@@ -276,6 +284,38 @@ describe("Workbench new terminal", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
     expect(screen.getByRole("dialog", { name: "New terminal launcher" })).toBeTruthy();
+  });
+
+  it("⇧⌘T opens the launcher in New space mode; a launch makes a space named after the folder, the agent beside a shell", async () => {
+    setup([session("s1")], [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1")], activeTab: "t1" }], "sp1");
+    vi.mocked(api.createWorkbenchSession)
+      .mockResolvedValueOnce(session("s8", { program: "claude", agent: "claude", dir: "/Users/me/code/lana" }))
+      .mockResolvedValueOnce(session("s9", { dir: "/Users/me/code/lana" }));
+    render(<WorkbenchPage />);
+    await flush();
+    fireEvent.keyDown(window, { key: "T", code: "KeyT", metaKey: true, shiftKey: true });
+    expect(screen.getByRole("dialog", { name: "New terminal launcher" }).getAttribute("data-mode")).toBe("space");
+    expect(api.createWorkbenchSession).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "launch claude space" }));
+    await flush();
+    expect(api.createWorkbenchSession).toHaveBeenNthCalledWith(1, expect.objectContaining({ dir: "/Users/me/code/lana", command: ["claude"] }));
+    expect(api.createWorkbenchSession).toHaveBeenNthCalledWith(2, expect.objectContaining({ dir: "/Users/me/code/lana" }));
+    expect(api.addRecentFolder).toHaveBeenCalledWith("/Users/me/code/lana");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    const saved = vi.mocked(api.putWorkbenchLayout).mock.calls.at(-1)?.[0] as {
+      activeSpace: string;
+      spaces: { id: string; name: string; dir: string; tabs: { root: { type: string; children?: { session: string }[] }; focus: string }[] }[];
+    };
+    const made = saved.spaces.find((x) => x.id === saved.activeSpace);
+    expect(made?.name).toBe("lana");
+    expect(made?.dir).toBe("/Users/me/code/lana");
+    expect(made?.tabs).toHaveLength(1);
+    expect(made?.tabs[0]?.root.type).toBe("split");
+    expect(made?.tabs[0]?.root.children?.map((c) => c.session)).toEqual(["s8", "s9"]);
+    expect(made?.tabs[0]?.focus).toBe("s8");
   });
 
   it("⇧-click on + skips the launcher", async () => {
