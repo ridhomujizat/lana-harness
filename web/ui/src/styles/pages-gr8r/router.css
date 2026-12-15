@@ -805,6 +805,10 @@
 @media (max-width: 760px) {
   .rt-section-h .rt-refresh { margin-left: auto; }
   .rt-toolbar .rt-refresh { justify-content: flex-end; }
+  /* The email masking switch keeps beside Refresh, as an icon. */
+  .rt-section-h .rt-mask-btn { margin-left: auto; }
+  .rt-section-h .rt-mask-btn + .rt-refresh { margin-left: 0; }
+  .rt-mask-label { display: none; }
 }
 
 /* Spec 75 (REQ-PAF-006): the account order of a subscription pool and the

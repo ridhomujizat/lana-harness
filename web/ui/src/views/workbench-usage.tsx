@@ -23,6 +23,7 @@ import { PlanWindows, accountWindows, balanceText, creditText, planLabel, planLi
 import { ProviderMark, providerIndex } from "./router/provider-logo";
 import { useTick } from "./router/limits-refresh";
 import { UsageChart } from "./usage-chart";
+import { EmailText, MaskEmailsToggle } from "./mask-emails-toggle";
 
 /* Workbench usage (owner, 2026-12-15): a button beside Files and Changes
    that opens the plan limits of every coding-agent account and a chart of
@@ -250,6 +251,7 @@ export function WorkbenchUsagePanel() {
             </button>
           ))}
         </span>
+        <MaskEmailsToggle compact />
         <button
           type="button"
           className="wb-icon-btn"
@@ -322,9 +324,9 @@ export function WorkbenchUsagePanel() {
               <div className="wbu-acc-top">
                 {"agent" in r.mark ? <AgentLogo agent={r.mark.agent} size={16} /> : <ProviderMark provider={r.mark.provider} size={16} />}
                 <b className="trunc" title={r.name}>
-                  {r.name}
+                  <EmailText text={r.name} />
                 </b>
-                {r.sub ? <span className="wbu-acc-sub trunc">{r.sub}</span> : null}
+                {r.sub ? <span className="wbu-acc-sub trunc"><EmailText text={r.sub} /></span> : null}
               </div>
               {r.windows.length ? <PlanWindows windows={r.windows} /> : null}
               {r.note ? <p className="wbu-note">{r.note}</p> : null}

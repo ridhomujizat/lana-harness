@@ -411,7 +411,7 @@ describe("Claude Code account order", () => {
     /* Spec 77 revision 4: the order lives in the accounts list. */
     expect(screen.queryByRole("heading", { name: "Account order" })).toBeNull();
     expect(screen.getByText(POOL_TERMS_NOTE)).toBeTruthy();
-    fireEvent.keyDown(within(list).getByRole("button", { name: "Move me@work.dev" }), { key: "ArrowUp" });
+    fireEvent.keyDown(within(list).getByRole("button", { name: "Move me•••@w•••.dev" }), { key: "ArrowUp" });
     await waitFor(() =>
       expect(vi.mocked(api.savePoolOrder)).toHaveBeenCalledWith("claude-code", ["claude-work", "claude-code"], [], "v1")
     );

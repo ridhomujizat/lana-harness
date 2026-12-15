@@ -777,3 +777,8 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wb-phone .wb-phone-he
 html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wb-phone .wb-phone-top {
   padding-left: var(--shell-lights-w, 78px);
 }
+
+/* EmailText (owner, 2026-12-15): a masked email shows itself on hover. */
+.email-mask-real { display: none; }
+.email-mask:hover .email-mask-hid { display: none; }
+.email-mask:hover .email-mask-real { display: inline; }

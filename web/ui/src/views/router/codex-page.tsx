@@ -11,6 +11,8 @@ import { AccountOrderList } from "./account-order";
 import type { OrderItem } from "./account-order";
 import { planLabel } from "./limits";
 import { RefreshControl } from "./limits-refresh";
+import { useEmailText } from "../../lib/mask-email";
+import { EmailText, MaskEmailsToggle } from "../mask-emails-toggle";
 import { CopyButton, failureOf, inUseText, isStale } from "./router-common";
 import { rememberCodexAccounts } from "./presets";
 
@@ -252,6 +254,8 @@ function LabelForm({
 
 interface CodexRowProps {
   account: CodexAccount;
+  /* Masks the emails in a text while email masking is on. */
+  emailText: (text: string) => string;
   busy: boolean;
   flow: CodexFlow | undefined;
   highlighted: boolean;
@@ -271,14 +275,14 @@ interface CodexRowProps {
    errors show under the row; the folder, Disable, and Remove open with the
    details chevron. */
 export function codexAccountItem(props: CodexRowProps): OrderItem {
-  const { account, busy, flow, highlighted, renaming } = props;
+  const { account, busy, flow, highlighted, renaming, emailText } = props;
   const display = account.label || account.email || account.name;
   const windows = codexWindows(account);
   const active = Boolean(flow && flow.name === account.name && isActive(flow.signIn, flow.starting));
   return {
     id: account.name,
-    label: display,
-    rowLabel: "Account " + account.name,
+    label: emailText(display),
+    rowLabel: "Account " + emailText(account.name),
     rowClass: (account.disabled ? "is-off" : "") + (highlighted ? " is-new" : ""),
     windows,
     pool: account.pool,
@@ -289,7 +293,7 @@ export function codexAccountItem(props: CodexRowProps): OrderItem {
     ) : (
       <span className="rt-acct-name">
         <span className="trunc" title={display}>
-          {display}
+          <EmailText text={display} />
         </span>
         {account.builtin ? <Badge>Built in</Badge> : null}
         {account.builtin ? null : (
@@ -301,7 +305,7 @@ export function codexAccountItem(props: CodexRowProps): OrderItem {
       <>
         <span className="rt-acct-sub">
           <span className="mono">{account.name}</span>
-          {account.email && display !== account.email ? <span className="trunc"> · {account.email}</span> : null}
+          {account.email && display !== account.email ? <span className="trunc"> · <EmailText text={account.email} /></span> : null}
         </span>
         {account.plan ? <Badge tone="violet">{planLabel(account.plan)}</Badge> : null}
         {account.disabled ? <Badge tone="gray">Off</Badge> : null}
@@ -350,7 +354,7 @@ export function codexAccountItem(props: CodexRowProps): OrderItem {
             {account.email ? (
               <>
                 <dt>Email</dt>
-                <dd className="trunc">{account.email}</dd>
+                <dd className="trunc"><EmailText text={account.email} /></dd>
               </>
             ) : null}
             {!account.signed_in ? (
@@ -438,6 +442,7 @@ function RemoveDialog({
 /* ------------------------------------------------------------------ */
 
 export function CodexDetail() {
+  const emailText = useEmailText();
   const [status, setStatus] = useState<CodexStatus | null>(null);
   const [failed, setFailed] = useState(false);
   const [version, setVersion] = useState("");
@@ -777,7 +782,12 @@ export function CodexDetail() {
       <Panel
         title="Accounts"
         className="rt-conns-panel rt-accts-panel"
-        actions={<RefreshControl refreshing={refreshing} updatedAt={updatedAt} onRefresh={() => void refresh()} />}
+        actions={
+          <>
+            <MaskEmailsToggle />
+            <RefreshControl refreshing={refreshing} updatedAt={updatedAt} onRefresh={() => void refresh()} />
+          </>
+        }
       >
         {failed && !status ? <p className="rt-limit-err">Could not read the ChatGPT status.</p> : null}
         {!status && !failed ? <div className="home-empty">Checking ChatGPT…</div> : null}
@@ -792,6 +802,7 @@ export function CodexDetail() {
             items={accounts.map((account) =>
               codexAccountItem({
                 account,
+                emailText,
                 busy: busyRow === account.name,
                 flow: flow && flow.name === account.name ? flow : undefined,
                 highlighted: highlight === account.name,

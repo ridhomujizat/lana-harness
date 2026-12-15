@@ -16,6 +16,7 @@ import { ANTIGRAVITY_KIND, rememberClaudeAccounts } from "./presets";
 import { providerIndex } from "./provider-logo";
 import { failureOf } from "./router-common";
 import { useAntigravityAccounts } from "../model-accounts";
+import { MaskEmailsToggle } from "../mask-emails-toggle";
 
 /* Router → Quota (REQ-RTR-012, REQ-CCR-008, REQ-CCT-011), like 9router's
    Quota Tracker: one Claude Code card per account with its email, plan, and
@@ -137,6 +138,7 @@ export function RouterQuota() {
         <h2>Limits</h2>
         <p className="muted">What each provider reported with its last answer.</p>
         <span className="sp" />
+        <MaskEmailsToggle />
         <RefreshControl refreshing={refreshing} updatedAt={updatedAt} onRefresh={() => void refresh()} />
       </div>
       {error ? (
