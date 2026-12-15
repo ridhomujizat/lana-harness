@@ -2,7 +2,11 @@
 
 package workbench
 
-import "github.com/ridhomujizat/lana-harness/internal/workbench/agentdetect"
+import (
+	"time"
+
+	"github.com/ridhomujizat/lana-harness/internal/workbench/agentdetect"
+)
 
 // foreground is unavailable off macOS and Linux, so the started program's
 // name is kept (REQ-WB-013).
@@ -16,3 +20,9 @@ func openFiles(pid int) []string { return nil }
 
 // processEnv is unavailable off macOS and Linux (spec 60 addendum).
 func processEnv(pid int) []string { return nil }
+
+// processArgv is unavailable off macOS and Linux.
+func processArgv(pid int) []string { return nil }
+
+// processStartTime is unavailable off macOS and Linux.
+func processStartTime(pid int) time.Time { return time.Time{} }

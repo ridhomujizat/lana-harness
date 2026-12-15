@@ -23,8 +23,8 @@ type agentAdapter struct {
 	resume  string // e.g. "claude --resume"
 	cont    string // e.g. "claude --continue"
 	// refresh re-runs the lookup while the agent stays in the foreground, so a
-	// conversation id the agent rewrote (/clear, /resume) is picked up. Only
-	// the cheap claude lookup sets it (spec 82).
+	// conversation id the agent rewrote (/clear, /new, /resume) is picked up.
+	// Only cheap lookups (claude and codex) set it (spec 82, spec 88).
 	refresh bool
 }
 
@@ -85,6 +85,7 @@ var agentAdapters = []agentAdapter{
 		validID: isCodexID,
 		resume:  "codex resume",
 		cont:    "codex resume --last",
+		refresh: true,
 	},
 }
 

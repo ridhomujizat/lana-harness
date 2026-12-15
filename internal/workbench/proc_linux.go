@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ridhomujizat/lana-harness/internal/workbench/agentdetect"
 	"golang.org/x/sys/unix"
@@ -170,4 +171,26 @@ func linuxArgv(pid int) []string {
 		argv = append(argv, string(part))
 	}
 	return argv
+}
+
+// processArgv returns pid's argv from /proc/<pid>/cmdline, or nil when
+// unavailable.
+func processArgv(pid int) []string {
+	if pid <= 0 {
+		return nil
+	}
+	return linuxArgv(pid)
+}
+
+// processStartTime returns pid's start time from /proc/<pid>'s modification
+// time, or the zero time when unavailable.
+func processStartTime(pid int) time.Time {
+	if pid <= 0 {
+		return time.Time{}
+	}
+	st, err := os.Stat("/proc/" + strconv.Itoa(pid))
+	if err != nil {
+		return time.Time{}
+	}
+	return st.ModTime()
 }

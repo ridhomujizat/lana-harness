@@ -154,7 +154,7 @@ func TestRolloutToolsEdit(t *testing.T) {
 	}
 
 	ctx := tr.Meta().Context
-	if ctx.Used != 58724 || ctx.Input != 58529 || ctx.CacheRead != 51840 || ctx.Output != 195 || ctx.Window != 258400 {
+	if ctx.Used != 20290 || ctx.Input != 134 || ctx.CacheRead != 20096 || ctx.Output != 60 || ctx.Window != 258400 {
 		t.Errorf("context = %+v", ctx)
 	}
 
@@ -217,7 +217,7 @@ func TestRolloutApprovalCancelled(t *testing.T) {
 	}
 
 	ctx := tr.Meta().Context
-	if ctx.Used != 18692 || ctx.Input != 18623 || ctx.CacheRead != 13568 || ctx.Output != 69 || ctx.Window != 258400 {
+	if ctx.Used != 18692 || ctx.Input != 5055 || ctx.CacheRead != 13568 || ctx.Output != 69 || ctx.Window != 258400 {
 		t.Errorf("context = %+v", ctx)
 	}
 	if limits := tr.Limits(); limits.Primary == nil || limits.Primary.UsedPercent != 4.0 {

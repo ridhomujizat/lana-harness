@@ -478,24 +478,35 @@ func (t *Transcript) processEvent(ln rawLine) {
 	}
 }
 
-// applyTokenCount stores the cumulative token usage and newest rate limits.
+// applyTokenCount stores the last call's context usage and newest rate limits.
+// total_token_usage accumulates every model call across the thread, so the
+// context meter reads last_token_usage first and falls back to
+// total_token_usage only when a rollout omits it.
 func (t *Transcript) applyTokenCount(p eventPayload) {
-	if p.Info != nil && p.Info.TotalTokenUsage != nil {
-		u := p.Info.TotalTokenUsage
-		used := u.TotalTokens
-		if used == 0 {
-			used = u.InputTokens + u.OutputTokens
+	if p.Info != nil {
+		u := p.Info.LastTokenUsage
+		if u == nil {
+			u = p.Info.TotalTokenUsage
 		}
-		ctx := claudechat.Context{
-			Used:      used,
-			Window:    p.Info.ModelContextWindow,
-			Input:     u.InputTokens,
-			CacheRead: u.CachedInputTokens,
-			Output:    u.OutputTokens,
-		}
-		if ctx != t.meta.Context {
-			t.meta.Context = ctx
-			t.metaChanged = true
+		if u != nil {
+			used := u.TotalTokens
+			if used == 0 {
+				used = u.InputTokens + u.OutputTokens
+			}
+			// Codex's input_tokens includes cached_input_tokens; subtract them
+			// so Input reports new (uncached) input like Claude and agy.
+			input := max(u.InputTokens-u.CachedInputTokens, 0)
+			ctx := claudechat.Context{
+				Used:      used,
+				Window:    p.Info.ModelContextWindow,
+				Input:     input,
+				CacheRead: u.CachedInputTokens,
+				Output:    u.OutputTokens,
+			}
+			if ctx != t.meta.Context {
+				t.meta.Context = ctx
+				t.metaChanged = true
+			}
 		}
 	}
 	if p.RateLimits != nil {
