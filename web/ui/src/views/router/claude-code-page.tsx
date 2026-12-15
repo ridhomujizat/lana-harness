@@ -19,6 +19,8 @@ import { LoginCommand, PlanWindows, UsageProbeError, accountWindows, planLabel }
 import { AccountOrderList, POOL_TERMS_NOTE } from "./account-order";
 import type { OrderItem } from "./account-order";
 import { RefreshControl, claudeLimitsStale, claudeUpdatedAt } from "./limits-refresh";
+import { useEmailText } from "../../lib/mask-email";
+import { MaskEmailsToggle } from "../mask-emails-toggle";
 import { TestResult, usedByList, usedByText } from "./models";
 import type { TestState } from "./models";
 import { CLAUDE_AGENT_PROVIDER_NAME, CLAUDE_CODE_KIND } from "./presets";
@@ -219,6 +221,8 @@ function LabelEditor({
 
 interface AccountRowProps {
   account: ClaudeAccount;
+  /* Masks the emails in a text while email masking is on. */
+  emailText: (text: string) => string;
   row: ProviderRow | undefined;
   windows: routerApi.PlanWindow[];
   /* The account's limit snapshot: its usage probe error shows inline. */
@@ -247,7 +251,7 @@ interface AccountRowProps {
    sign-in progress shows under it; the windows, facts, switches, Sign out,
    and Remove open under the row. */
 function accountItem(props: AccountRowProps): OrderItem {
-  const { account, row, windows, limit, usage, busy, flow, highlighted, renaming } = props;
+  const { account, row, windows, limit, usage, busy, flow, highlighted, renaming, emailText } = props;
   const enabled = !(row && row.disabled);
   const users = account.agents.map((name) => "agents." + name).concat(account.combos.map((name) => "combos." + name));
   const folder = account.config_dir || (row ? row.config_dir || "" : "");
@@ -255,8 +259,8 @@ function accountItem(props: AccountRowProps): OrderItem {
   const running = Boolean(flow && flow.phase === "running");
   return {
     id: account.name,
-    label: display,
-    rowLabel: "Account " + account.name,
+    label: emailText(display),
+    rowLabel: "Account " + emailText(account.name),
     rowClass: (enabled ? "" : "is-off") + (highlighted ? " is-new" : ""),
     windows,
     coolingUntil: account.cooling_until || null,
@@ -267,8 +271,8 @@ function accountItem(props: AccountRowProps): OrderItem {
       <LabelEditor account={account} busy={busy} onSave={props.onSaveLabel} onCancel={props.onCancelRename} />
     ) : (
       <span className="rt-acct-name">
-        <span className="trunc" title={display}>
-          {display}
+        <span className="trunc" title={emailText(display)}>
+          {emailText(display)}
         </span>
         {account.builtin ? <Badge>Built in</Badge> : null}
         {account.builtin ? null : (
@@ -280,7 +284,7 @@ function accountItem(props: AccountRowProps): OrderItem {
       <>
         <span className="rt-acct-sub">
           <span className="mono">{account.name}</span>
-          {account.email && display !== account.email ? <span className="trunc"> · {account.email}</span> : null}
+          {account.email && display !== account.email ? <span className="trunc"> · {emailText(account.email)}</span> : null}
           {!account.email && !account.logged_in ? <span> · Not signed in yet</span> : null}
           {!account.email && account.logged_in ? <span> · Email not reported</span> : null}
         </span>
@@ -716,6 +720,7 @@ function ClaudeModelsPanel({
 /* ------------------------------------------------------------------ */
 
 export function ClaudeCodeDetail() {
+  const emailText = useEmailText();
   const { status, accounts, failed, reload: reloadStatus } = useClaudeAccounts();
   const [data, setData] = useState<ListProvidersResponse | null>(null);
   const [version, setVersion] = useState("");
@@ -1052,6 +1057,7 @@ export function ClaudeCodeDetail() {
   const orderItems: OrderItem[] = accounts.map((account) =>
     accountItem({
       account,
+      emailText,
       row: rowOf(account.name),
       windows: accountWindows(account, limitOf(account.name)),
       limit: limitOf(account.name),
@@ -1151,6 +1157,8 @@ export function ClaudeCodeDetail() {
         title="Accounts"
         className="rt-conns-panel rt-accts-panel"
         actions={
+          <>
+          <MaskEmailsToggle />
           <RefreshControl
             refreshing={refreshing}
             updatedAt={claudeUpdatedAt(
@@ -1159,6 +1167,7 @@ export function ClaudeCodeDetail() {
             )}
             onRefresh={() => void refreshUsage()}
           />
+          </>
         }
       >
         <p className="hint rt-signin-help">

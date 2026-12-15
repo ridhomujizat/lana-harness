@@ -10,6 +10,8 @@ import { AccountOrderList, POOL_TERMS_NOTE } from "./account-order";
 import type { OrderItem } from "./account-order";
 import { PlanWindows } from "./limits";
 import { RefreshControl, newestUpdatedAt } from "./limits-refresh";
+import { useEmailText } from "../../lib/mask-email";
+import { MaskEmailsToggle } from "../mask-emails-toggle";
 import { rememberAntigravityAccounts } from "./presets";
 import { ProviderLogo } from "./provider-logo";
 import { UsedBy, antigravityStatus } from "./providers";
@@ -268,6 +270,8 @@ function LabelForm({
 
 interface AgyRowProps {
   account: AntigravityAccount;
+  /* Masks the emails in a text while email masking is on. */
+  emailText: (text: string) => string;
   busy: boolean;
   flow: AgyFlow | undefined;
   highlighted: boolean;
@@ -290,15 +294,15 @@ interface AgyRowProps {
    the sign-in panel shows under it; the windows, facts, and Remove open
    under the row. */
 export function agyAccountItem(props: AgyRowProps): OrderItem {
-  const { account, busy, flow, highlighted, renaming } = props;
+  const { account, busy, flow, highlighted, renaming, emailText } = props;
   const users = account.agents.map((name) => "agents." + name).concat(account.combos.map((name) => "combos." + name));
   const display = account.display_name || account.label || account.name;
   const windows = antigravityWindows(account);
   const active = isActive(flow);
   return {
     id: account.name,
-    label: display,
-    rowLabel: "Account " + account.name,
+    label: emailText(display),
+    rowLabel: "Account " + emailText(account.name),
     rowClass: (account.disabled ? "is-off" : "") + (highlighted ? " is-new" : ""),
     windows,
     coolingUntil: account.cooling_until,
@@ -309,8 +313,8 @@ export function agyAccountItem(props: AgyRowProps): OrderItem {
       <LabelForm account={account} busy={busy} onSave={props.onSaveLabel} onCancel={props.onCancelRename} />
     ) : (
       <span className="rt-acct-name">
-        <span className="trunc" title={display}>
-          {display}
+        <span className="trunc" title={emailText(display)}>
+          {emailText(display)}
         </span>
         {account.builtin ? <Badge>Built in</Badge> : null}
         {account.builtin ? null : (
@@ -322,7 +326,7 @@ export function agyAccountItem(props: AgyRowProps): OrderItem {
       <>
         <span className="rt-acct-sub">
           <span className="mono">{account.name}</span>
-          {account.email && display !== account.email ? <span className="trunc"> · {account.email}</span> : null}
+          {account.email && display !== account.email ? <span className="trunc"> · {emailText(account.email)}</span> : null}
         </span>
         {account.tier ? <Badge tone="violet">{account.tier}</Badge> : null}
         {account.disabled ? <Badge tone="gray">Off</Badge> : null}
@@ -492,6 +496,7 @@ function RemoveDialog({
 /* ------------------------------------------------------------------ */
 
 export function AntigravityDetail() {
+  const emailText = useEmailText();
   const [status, setStatus] = useState<AntigravityStatus | null>(null);
   const [failed, setFailed] = useState(false);
   const [version, setVersion] = useState("");
@@ -922,7 +927,12 @@ export function AntigravityDetail() {
       <Panel
         title="Accounts"
         className="rt-conns-panel rt-accts-panel"
-        actions={<RefreshControl refreshing={refreshing} updatedAt={updatedAt} onRefresh={() => void refresh()} />}
+        actions={
+          <>
+            <MaskEmailsToggle />
+            <RefreshControl refreshing={refreshing} updatedAt={updatedAt} onRefresh={() => void refresh()} />
+          </>
+        }
       >
         {pending.map((flow) => (
           <AgySignInPanel key={flow.name} flow={flow} {...panelHandlers(flow.name)} />
@@ -940,6 +950,7 @@ export function AntigravityDetail() {
             items={accounts.map((account) =>
               agyAccountItem({
                 account,
+                emailText,
                 busy: busyRow === account.name,
                 flow: flows[account.name],
                 highlighted: highlight === account.name,
