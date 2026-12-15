@@ -23,8 +23,7 @@ import { PlanWindows, accountWindows, balanceText, creditText, planLabel, planLi
 import { ProviderMark, providerIndex } from "./router/provider-logo";
 import { useTick } from "./router/limits-refresh";
 import { UsageChart } from "./usage-chart";
-import { MaskEmailsToggle } from "./mask-emails-toggle";
-import { useEmailText } from "../lib/mask-email";
+import { EmailText, MaskEmailsToggle } from "./mask-emails-toggle";
 
 /* Workbench usage (owner, 2026-12-15): a button beside Files and Changes
    that opens the plan limits of every coding-agent account and a chart of
@@ -159,7 +158,6 @@ export function WorkbenchUsagePanel() {
   const [providers, setProviders] = useState<Record<string, ProviderShape>>({});
   const [limitError, setLimitError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
-  const emailText = useEmailText();
   useTick();
 
   const loadUsage = useCallback((r: Range) => {
@@ -325,10 +323,10 @@ export function WorkbenchUsagePanel() {
             <div key={r.key} className="wbu-acc">
               <div className="wbu-acc-top">
                 {"agent" in r.mark ? <AgentLogo agent={r.mark.agent} size={16} /> : <ProviderMark provider={r.mark.provider} size={16} />}
-                <b className="trunc" title={emailText(r.name)}>
-                  {emailText(r.name)}
+                <b className="trunc" title={r.name}>
+                  <EmailText text={r.name} />
                 </b>
-                {r.sub ? <span className="wbu-acc-sub trunc">{emailText(r.sub)}</span> : null}
+                {r.sub ? <span className="wbu-acc-sub trunc"><EmailText text={r.sub} /></span> : null}
               </div>
               {r.windows.length ? <PlanWindows windows={r.windows} /> : null}
               {r.note ? <p className="wbu-note">{r.note}</p> : null}

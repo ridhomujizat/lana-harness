@@ -1,4 +1,4 @@
-import { setMaskEmails, useMaskEmails } from "../lib/mask-email";
+import { maskEmails, setMaskEmails, useMaskEmails } from "../lib/mask-email";
 import { Button } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 
@@ -33,5 +33,21 @@ export function MaskEmailsToggle({ compact = false }: { compact?: boolean }) {
     >
       <span className="rt-mask-label">{tip}</span>
     </Button>
+  );
+}
+
+/* A text with its emails masked while masking is on; hovering it shows the
+   emails. Screen readers read the masked text. */
+export function EmailText({ text }: { text: string }) {
+  const on = useMaskEmails();
+  const masked = on ? maskEmails(text) : text;
+  if (masked === text) return <>{text}</>;
+  return (
+    <span className="email-mask">
+      <span className="email-mask-hid">{masked}</span>
+      <span className="email-mask-real" aria-hidden="true">
+        {text}
+      </span>
+    </span>
   );
 }

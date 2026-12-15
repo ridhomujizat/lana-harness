@@ -2,8 +2,9 @@ import { useCallback, useSyncExternalStore } from "react";
 
 /* Email masking (owner, 2026-12-15): the usage, quota, and limit views show
    account emails; with masking on, each email reads "ri•••@g•••.com" so a
-   screen share or a screenshot does not show it. One setting for the whole
-   UI, kept in localStorage and shared by every view that is open. */
+   screen share or a screenshot does not show it, and hovering it shows the
+   email. Masking is on by default. One setting for the whole UI, kept in
+   localStorage ("0" when turned off) and shared by every view that is open. */
 
 const KEY = "lana.maskEmails";
 const EVENT = "lana:mask-emails";
@@ -23,11 +24,11 @@ export function maskEmails(text: string): string {
 }
 
 /* The value in memory, for when localStorage is not available. */
-let fallback = false;
+let fallback = true;
 
 function read(): boolean {
   try {
-    return localStorage.getItem(KEY) === "1";
+    return localStorage.getItem(KEY) !== "0";
   } catch {
     return fallback;
   }
@@ -48,8 +49,8 @@ function subscribe(onChange: () => void): () => void {
 export function setMaskEmails(on: boolean): void {
   fallback = on;
   try {
-    if (on) localStorage.setItem(KEY, "1");
-    else localStorage.removeItem(KEY);
+    if (on) localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, "0");
   } catch {
     /* private mode: the setting lasts until the page reloads */
   }
@@ -58,7 +59,7 @@ export function setMaskEmails(on: boolean): void {
 
 /* Whether masking is on, re-rendering when any view turns it on or off. */
 export function useMaskEmails(): boolean {
-  return useSyncExternalStore(subscribe, read, () => false);
+  return useSyncExternalStore(subscribe, read, () => true);
 }
 
 /* A function that masks the emails in a text while masking is on. */

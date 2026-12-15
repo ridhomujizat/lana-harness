@@ -966,7 +966,7 @@ describe("Claude Code page", () => {
       "Account claude-work",
     ]);
     expect(screen.queryByRole("heading", { name: "Account order" })).toBeNull();
-    expect(within(work).getByRole("button", { name: "Move me@work.dev" })).toBeTruthy();
+    expect(within(work).getByRole("button", { name: "Move me•••@w•••.dev" })).toBeTruthy();
     expect(within(work).queryByRole("checkbox", { name: "Allow scheduled runs for claude-work" })).toBeNull();
     openRow(home);
     openRow(work);

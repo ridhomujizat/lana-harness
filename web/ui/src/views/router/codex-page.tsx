@@ -12,7 +12,7 @@ import type { OrderItem } from "./account-order";
 import { planLabel } from "./limits";
 import { RefreshControl } from "./limits-refresh";
 import { useEmailText } from "../../lib/mask-email";
-import { MaskEmailsToggle } from "../mask-emails-toggle";
+import { EmailText, MaskEmailsToggle } from "../mask-emails-toggle";
 import { CopyButton, failureOf, inUseText, isStale } from "./router-common";
 import { rememberCodexAccounts } from "./presets";
 
@@ -292,8 +292,8 @@ export function codexAccountItem(props: CodexRowProps): OrderItem {
       <LabelForm account={account} busy={busy} onSave={props.onSaveLabel} onCancel={props.onCancelRename} />
     ) : (
       <span className="rt-acct-name">
-        <span className="trunc" title={emailText(display)}>
-          {emailText(display)}
+        <span className="trunc" title={display}>
+          <EmailText text={display} />
         </span>
         {account.builtin ? <Badge>Built in</Badge> : null}
         {account.builtin ? null : (
@@ -305,7 +305,7 @@ export function codexAccountItem(props: CodexRowProps): OrderItem {
       <>
         <span className="rt-acct-sub">
           <span className="mono">{account.name}</span>
-          {account.email && display !== account.email ? <span className="trunc"> · {emailText(account.email)}</span> : null}
+          {account.email && display !== account.email ? <span className="trunc"> · <EmailText text={account.email} /></span> : null}
         </span>
         {account.plan ? <Badge tone="violet">{planLabel(account.plan)}</Badge> : null}
         {account.disabled ? <Badge tone="gray">Off</Badge> : null}
@@ -354,7 +354,7 @@ export function codexAccountItem(props: CodexRowProps): OrderItem {
             {account.email ? (
               <>
                 <dt>Email</dt>
-                <dd className="trunc">{emailText(account.email)}</dd>
+                <dd className="trunc"><EmailText text={account.email} /></dd>
               </>
             ) : null}
             {!account.signed_in ? (

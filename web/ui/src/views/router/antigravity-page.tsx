@@ -11,7 +11,7 @@ import type { OrderItem } from "./account-order";
 import { PlanWindows } from "./limits";
 import { RefreshControl, newestUpdatedAt } from "./limits-refresh";
 import { useEmailText } from "../../lib/mask-email";
-import { MaskEmailsToggle } from "../mask-emails-toggle";
+import { EmailText, MaskEmailsToggle } from "../mask-emails-toggle";
 import { rememberAntigravityAccounts } from "./presets";
 import { ProviderLogo } from "./provider-logo";
 import { UsedBy, antigravityStatus } from "./providers";
@@ -313,8 +313,8 @@ export function agyAccountItem(props: AgyRowProps): OrderItem {
       <LabelForm account={account} busy={busy} onSave={props.onSaveLabel} onCancel={props.onCancelRename} />
     ) : (
       <span className="rt-acct-name">
-        <span className="trunc" title={emailText(display)}>
-          {emailText(display)}
+        <span className="trunc" title={display}>
+          <EmailText text={display} />
         </span>
         {account.builtin ? <Badge>Built in</Badge> : null}
         {account.builtin ? null : (
@@ -326,7 +326,7 @@ export function agyAccountItem(props: AgyRowProps): OrderItem {
       <>
         <span className="rt-acct-sub">
           <span className="mono">{account.name}</span>
-          {account.email && display !== account.email ? <span className="trunc"> · {emailText(account.email)}</span> : null}
+          {account.email && display !== account.email ? <span className="trunc"> · <EmailText text={account.email} /></span> : null}
         </span>
         {account.tier ? <Badge tone="violet">{account.tier}</Badge> : null}
         {account.disabled ? <Badge tone="gray">Off</Badge> : null}

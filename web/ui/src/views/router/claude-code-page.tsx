@@ -20,7 +20,7 @@ import { AccountOrderList, POOL_TERMS_NOTE } from "./account-order";
 import type { OrderItem } from "./account-order";
 import { RefreshControl, claudeLimitsStale, claudeUpdatedAt } from "./limits-refresh";
 import { useEmailText } from "../../lib/mask-email";
-import { MaskEmailsToggle } from "../mask-emails-toggle";
+import { EmailText, MaskEmailsToggle } from "../mask-emails-toggle";
 import { TestResult, usedByList, usedByText } from "./models";
 import type { TestState } from "./models";
 import { CLAUDE_AGENT_PROVIDER_NAME, CLAUDE_CODE_KIND } from "./presets";
@@ -271,8 +271,8 @@ function accountItem(props: AccountRowProps): OrderItem {
       <LabelEditor account={account} busy={busy} onSave={props.onSaveLabel} onCancel={props.onCancelRename} />
     ) : (
       <span className="rt-acct-name">
-        <span className="trunc" title={emailText(display)}>
-          {emailText(display)}
+        <span className="trunc" title={display}>
+          <EmailText text={display} />
         </span>
         {account.builtin ? <Badge>Built in</Badge> : null}
         {account.builtin ? null : (
@@ -284,7 +284,7 @@ function accountItem(props: AccountRowProps): OrderItem {
       <>
         <span className="rt-acct-sub">
           <span className="mono">{account.name}</span>
-          {account.email && display !== account.email ? <span className="trunc"> · {emailText(account.email)}</span> : null}
+          {account.email && display !== account.email ? <span className="trunc"> · <EmailText text={account.email} /></span> : null}
           {!account.email && !account.logged_in ? <span> · Not signed in yet</span> : null}
           {!account.email && account.logged_in ? <span> · Email not reported</span> : null}
         </span>

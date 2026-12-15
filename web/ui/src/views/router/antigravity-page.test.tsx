@@ -223,8 +223,8 @@ describe("Antigravity page", () => {
     );
     renderPage();
     const work = await screen.findByRole("listitem", { name: "Account agy-2" });
-    expect(within(work).getByText(/· work@gmail\.com/)).toBeTruthy();
-    expect(within(screen.getByRole("listitem", { name: "Account antigravity" })).getByText(/· me@gmail\.com/)).toBeTruthy();
+    expect(within(work).getByText("wo•••@g•••.com")).toBeTruthy();
+    expect(within(screen.getByRole("listitem", { name: "Account antigravity" })).getByText("me•••@g•••.com")).toBeTruthy();
     /* The email is the name already: not repeated. */
     const lab = screen.getByRole("listitem", { name: "Account agy-3" });
     expect(within(lab).getAllByText(/lab@gmail\.com/)).toHaveLength(1);

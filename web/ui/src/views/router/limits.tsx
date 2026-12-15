@@ -12,6 +12,7 @@ import { Badge, Progress } from "../../ui/gr8r";
 import type { ProgressTone } from "../../ui/gr8r";
 import { Ic } from "../../ui/icons";
 import { useEmailText } from "../../lib/mask-email";
+import { EmailText } from "../mask-emails-toggle";
 import {
   CopyButton,
   agoText,
@@ -176,7 +177,6 @@ function CardFoot({ limit }: { limit: LimitSnapshot }) {
 }
 
 export function LimitCard({ limit, provider }: { limit: LimitSnapshot; provider?: ProviderShape | null }) {
-  const emailText = useEmailText();
   const rate = limit.rate || {};
   const rows = RATE_ROWS.filter((row) => {
     const value = rate[row.key];
@@ -191,7 +191,7 @@ export function LimitCard({ limit, provider }: { limit: LimitSnapshot; provider?
           <span className="rt-limit-name trunc">
             {familyLabel(provider || { name: limit.provider, kind: limit.kind || "" })}
           </span>
-          <span className="rt-limit-sub mono trunc">{emailText(limit.provider)}</span>
+          <span className="rt-limit-sub mono trunc"><EmailText text={limit.provider} /></span>
         </span>
         {limit.kind ? <Badge>{kindLabel(limit.kind)}</Badge> : null}
       </header>
@@ -385,10 +385,10 @@ export function ClaudeAccountCard({
       <header className="rt-limit-h">
         <ProviderLogo logo="claude" name="Claude Code" size={28} />
         <span className="rt-limit-title">
-          <span className="rt-limit-name trunc" title={emailText(shown)}>
-            {emailText(shown)}
+          <span className="rt-limit-name trunc" title={shown}>
+            <EmailText text={shown} />
           </span>
-          <span className="rt-limit-sub trunc">{emailText(accountSub(shown, account.email, account.name))}</span>
+          <span className="rt-limit-sub trunc"><EmailText text={accountSub(shown, account.email, account.name)} /></span>
         </span>
         {account.plan ? <Badge tone="violet">{planLabel(account.plan)}</Badge> : null}
         {account.logged_in ? (
@@ -438,10 +438,10 @@ export function AntigravityLimitCard({
       <header className="rt-limit-h">
         <ProviderLogo logo="antigravity" name="Antigravity" size={28} />
         <span className="rt-limit-title">
-          <span className="rt-limit-name trunc" title={emailText(shown)}>
-            {emailText(shown)}
+          <span className="rt-limit-name trunc" title={shown}>
+            <EmailText text={shown} />
           </span>
-          <span className="rt-limit-sub trunc">{emailText(accountSub(shown, email || "", limit.provider))}</span>
+          <span className="rt-limit-sub trunc"><EmailText text={accountSub(shown, email || "", limit.provider)} /></span>
         </span>
       </header>
       <div className="rt-limit-b">
