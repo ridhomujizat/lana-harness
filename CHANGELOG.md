@@ -7,6 +7,15 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.23] - 2026-12-15
+
+### Fixed
+
+- Workbench terminal: in light mode, text an agent draws in dark-theme colours (such as Claude Code's lavender inline code) is darkened until it is readable.
+- Workbench terminal: selected text is visible in dark mode.
+- Workbench terminal and chat view: the drop highlight goes away when a drag ends, also when it is cancelled or ends outside the window.
+- Workbench panel: hovering an Other spaces row no longer makes the list grow scrollbars and jump.
+
 ## [0.6.0-beta.22] - 2026-12-15
 
 ### Added

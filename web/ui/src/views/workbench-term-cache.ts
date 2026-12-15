@@ -9,6 +9,7 @@ import { LAYOUT_SETTLED, layoutAnimating } from "../app/layout-motion";
 import { attachURL, uploadWorkbenchDrops, type AttachMode } from "../api/workbench";
 import { dropText, openTerminalLink, takeNativeDragPaths, terminalKey, type NativeDrag } from "./workbench-model";
 import { splitReplay, startsWithSizeMarker } from "./workbench-replay";
+import { createDragHover } from "./drag-hover";
 import { activationAllowed, matchLinksInLine, wrappedLink, type TermLine } from "./workbench-links";
 
 /* The Workbench terminal cache (owner report 2026-11-19: switching tabs or
@@ -48,6 +49,18 @@ const TERM_FONT_ALT = "\"Geist Mono\", ui-monospace, SFMono-Regular, Menlo, mono
 /* How many sessions keep a live terminal. Beyond this the least recently shown
    entry is dropped (WebGL contexts are the scarce resource). */
 export const MAX_CACHED_TERMS = 16;
+
+/* Agent TUIs (Claude Code, Codex, agy) often draw with dark-theme truecolor,
+   e.g. Claude Code's lavender inline code, which is unreadable on the light
+   terminal. On a light background xterm darkens any colour below WCAG AA;
+   the dark terminal keeps colours as they are. */
+export function minimumContrastFor(theme: ITheme): number {
+  const hex = /^#([0-9a-f]{6})$/i.exec(theme.background ?? "")?.[1];
+  if (!hex) return 1;
+  const n = parseInt(hex, 16);
+  const luma = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  return luma > 0.5 ? 4.5 : 1;
+}
 
 function dragHasFiles(dt: DataTransfer | null): boolean {
   return !!dt && Array.from(dt.types).includes("Files");
@@ -152,6 +165,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
     lineHeight: 1.15,
     allowTransparency: true,
     theme,
+    minimumContrastRatio: minimumContrastFor(theme),
     cursorBlink: mode === "control",
     disableStdin: mode !== "control",
     scrollback: 5000,
@@ -638,24 +652,21 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
      daemon, which returns where it saved them. Text is typed as is. The paste
      goes through xterm, so a program that asked for bracketed paste (Claude Code)
      sees one paste and can attach an image path. */
-  let dragDepth = 0;
+  const dragHover = createDragHover(setDropping);
   const acceptsDrop = (dt: DataTransfer | null) =>
     mode === "control" && !!dt && (dragHasFiles(dt) || Array.from(dt.types).includes("text/plain"));
   const dragEnter = (e: DragEvent) => {
     if (!acceptsDrop(e.dataTransfer)) return;
     e.preventDefault();
-    dragDepth++;
-    setDropping(true);
+    dragHover.over();
   };
   const dragOver = (e: DragEvent) => {
     if (!acceptsDrop(e.dataTransfer)) return;
     e.preventDefault();
     e.dataTransfer!.dropEffect = "copy";
+    dragHover.over();
   };
-  const dragLeave = () => {
-    dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) setDropping(false);
-  };
+  const dragLeave = (e: DragEvent) => dragHover.leave(e.currentTarget, e.relatedTarget);
   const typeDrop = (text: string) => {
     if (disposed || text === "") return;
     onFocus?.();
@@ -665,8 +676,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
   };
   const drop = (e: DragEvent) => {
     const dt = e.dataTransfer;
-    dragDepth = 0;
-    setDropping(false);
+    dragHover.end();
     if (!acceptsDrop(dt)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -750,6 +760,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
     if (props.theme !== theme) {
       theme = props.theme;
       term.options.theme = props.theme;
+      term.options.minimumContrastRatio = minimumContrastFor(props.theme);
     }
     if (!!props.focused !== focused) {
       focused = !!props.focused;
@@ -766,6 +777,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    dragHover.end();
     clearTimeout(retryTimer);
     clearTimeout(resizeTimer);
     clearTimeout(replayTimer);
