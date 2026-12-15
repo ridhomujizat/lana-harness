@@ -49,6 +49,18 @@ const TERM_FONT_ALT = "\"Geist Mono\", ui-monospace, SFMono-Regular, Menlo, mono
    entry is dropped (WebGL contexts are the scarce resource). */
 export const MAX_CACHED_TERMS = 16;
 
+/* Agent TUIs (Claude Code, Codex, agy) often draw with dark-theme truecolor,
+   e.g. Claude Code's lavender inline code, which is unreadable on the light
+   terminal. On a light background xterm darkens any colour below WCAG AA;
+   the dark terminal keeps colours as they are. */
+export function minimumContrastFor(theme: ITheme): number {
+  const hex = /^#([0-9a-f]{6})$/i.exec(theme.background ?? "")?.[1];
+  if (!hex) return 1;
+  const n = parseInt(hex, 16);
+  const luma = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  return luma > 0.5 ? 4.5 : 1;
+}
+
 function dragHasFiles(dt: DataTransfer | null): boolean {
   return !!dt && Array.from(dt.types).includes("Files");
 }
@@ -152,6 +164,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
     lineHeight: 1.15,
     allowTransparency: true,
     theme,
+    minimumContrastRatio: minimumContrastFor(theme),
     cursorBlink: mode === "control",
     disableStdin: mode !== "control",
     scrollback: 5000,
@@ -750,6 +763,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
     if (props.theme !== theme) {
       theme = props.theme;
       term.options.theme = props.theme;
+      term.options.minimumContrastRatio = minimumContrastFor(props.theme);
     }
     if (!!props.focused !== focused) {
       focused = !!props.focused;

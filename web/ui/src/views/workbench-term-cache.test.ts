@@ -117,6 +117,7 @@ import {
   clearCache,
   evict,
   getOrCreate,
+  minimumContrastFor,
   type TermCacheEntry,
   type TermCacheInit,
 } from "./workbench-term-cache";
@@ -178,5 +179,13 @@ describe("terminal cache eviction", () => {
     expect(cacheSize()).toBe(MAX_CACHED_TERMS);
     expect(cachedSessions()).not.toContain("lru-0");
     expect(cachedSessions()).toContain("lru-" + MAX_CACHED_TERMS);
+  });
+});
+
+describe("minimumContrastFor", () => {
+  it("raises low-contrast colours on a light terminal only", () => {
+    expect(minimumContrastFor({ background: "#FDFCFA" })).toBe(4.5);
+    expect(minimumContrastFor({ background: "#151413" })).toBe(1);
+    expect(minimumContrastFor({})).toBe(1);
   });
 });
