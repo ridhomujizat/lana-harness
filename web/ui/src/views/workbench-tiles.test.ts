@@ -28,12 +28,12 @@ describe("program tile table", () => {
     expect(tile.logo).toBe("claude");
   });
 
-  it("gives codex a near-white tile with a dark mono logo", () => {
+  it("gives codex a light grey tile with the dark OpenAI logo", () => {
     const tile = tileFor("codex");
-    expect(tile.bg).toBe("#F7F7F7");
+    expect(tile.bg).toBe("#EDEDED");
     expect(tile.fg).toBe("#1A1A1A");
     expect(tile.glyph).toBe("mono");
-    expect(tile.logo).toBe("codex");
+    expect(tile.logo).toBe("openai");
     expect(tile.border).toBe("rgba(26, 26, 26, 0.16)");
   });
 

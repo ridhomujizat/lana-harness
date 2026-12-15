@@ -39,11 +39,13 @@ export type ChatItemKind =
   | "command"
   | "output"
   | "assistant"
+  | "commentary"
   | "thinking"
   | "tool"
   | "question"
   | "plan"
   | "divider"
+  | "turn_start"
   | "turn_end";
 
 export interface ChatAgentRef {

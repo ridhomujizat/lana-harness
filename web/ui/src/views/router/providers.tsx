@@ -5,12 +5,14 @@ import * as routerApi from "../../api/router";
 import type {
   AntigravityStatus,
   ClaudeAgentStatus,
+  CodexStatus,
   ListProvidersResponse,
   ProviderRow,
   RouterChoice,
 } from "../../api/router";
 import { Badge, Button, Skeleton } from "../../ui/gr8r";
 import { AgentAvatarStack, agentFallbackColor } from "../agent-avatar";
+import { AgentLogo } from "../agent-logo";
 import type { BadgeTone } from "../../ui/gr8r";
 import { Ic } from "../../ui/icons";
 import { Alert, SettingsRestartBanner, StatusLine } from "../settings-pages";
@@ -18,6 +20,7 @@ import { ConnectionDialog } from "./connection-dialog";
 import {
   ANTIGRAVITY_ID,
   CLAUDE_CODE_ID,
+  CODEX_ID,
   PROVIDER_PRESETS,
   cardIdFor,
   isSubscriptionKind,
@@ -25,8 +28,10 @@ import {
   providerHref,
   rememberAntigravityAccounts,
   rememberClaudeAccounts,
+  rememberCodexAccounts,
 } from "./presets";
 import type { ProviderPreset } from "./presets";
+import { codexStatus } from "./codex-page";
 import { ProviderLogo } from "./provider-logo";
 import { failureOf, ms } from "./router-common";
 
@@ -179,13 +184,15 @@ function ProviderCard({
   id,
   label,
   logo,
+  mark,
   status,
   test,
   extra,
 }: {
   id: string;
   label: string;
-  logo: string;
+  logo?: string;
+  mark?: ReactNode;
   status: ReactNode;
   test?: CardTest;
   extra?: string;
@@ -193,7 +200,7 @@ function ProviderCard({
   return (
     <article className="rt-pc" aria-label={label}>
       <a className="rt-pc-link" href={providerHref(id)}>
-        <ProviderLogo logo={logo} name={label} size={38} />
+        {mark || <ProviderLogo logo={logo} name={label} size={38} />}
         <span className="rt-pc-text">
           <span className="rt-pc-name trunc">{label}</span>
           <span className="rt-pc-status">{status}</span>
@@ -298,6 +305,8 @@ export function RouterProviders() {
   const [claudeFailed, setClaudeFailed] = useState(false);
   const [agy, setAgy] = useState<AntigravityStatus | null>(null);
   const [agyFailed, setAgyFailed] = useState(false);
+  const [codex, setCodex] = useState<CodexStatus | null>(null);
+  const [codexFailed, setCodexFailed] = useState(false);
   const [adding, setAdding] = useState(false);
   const [tests, setTests] = useState<Record<string, CardTest>>({});
   const [testing, setTesting] = useState("");
@@ -357,6 +366,19 @@ export function RouterProviders() {
       .catch(() => {
         if (alive) {
           setAgyFailed(true);
+        }
+      });
+    Promise.resolve()
+      .then(() => routerApi.getCodex())
+      .then((value) => {
+        if (alive && value) {
+          rememberCodexAccounts(value.accounts.map((account) => account.name));
+          setCodex(value);
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          setCodexFailed(true);
         }
       });
     return () => {
@@ -437,6 +459,8 @@ export function RouterProviders() {
   const claudeState = claudeStatus(claude, claudeFailed);
   const claudeEmail = claude ? (claude.accounts.find((account) => account.email) || { email: "" }).email : "";
   const agyState = antigravityStatus(agy, agyFailed);
+  const codexState = codexStatus(codex, codexFailed);
+  const codexEmail = codex ? (codex.accounts.find((account) => account.email) || { email: "" }).email : "";
   const canAdd = Boolean(data && data.version);
 
   return (
@@ -475,6 +499,17 @@ export function RouterProviders() {
                 {agyState.label}
               </Badge>
             }
+          />
+          <ProviderCard
+            id={CODEX_ID}
+            label="ChatGPT"
+            mark={<AgentLogo agent="codex" size={38} />}
+            status={
+              <Badge tone={codexState.tone} dot={codexState.tone !== "gray"}>
+                {codexState.label}
+              </Badge>
+            }
+            extra={codexEmail}
           />
         </div>
       </section>

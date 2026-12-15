@@ -184,9 +184,11 @@ type ProviderConfig struct {
 	// at most 60 characters. "" shows the account's e-mail, else its name.
 	Label string `toml:"label"`
 
-	// Home is the account's own HOME, the agy account folder (REQ-AGY-001).
-	// "" means $LANA_HOME/antigravity/<name>. It applies to kind
-	// "antigravity" only.
+	// Home is the account's own HOME, the agy account folder (REQ-AGY-001), or
+	// the account's CODEX_HOME (REQ-CDX-001). "" means
+	// $LANA_HOME/antigravity/<name> for kind "antigravity" and
+	// $LANA_HOME/codex/<name> for kind "codex". It applies to kinds
+	// "antigravity" and "codex" only.
 	Home string `toml:"home" json:"home"`
 
 	// The keys below belong to spec 75 (account failover inside a provider).
@@ -218,6 +220,15 @@ const ClaudeCodeKind = "claude-code"
 // (REQ-AGY-001): [providers.<name>] kind = "antigravity". Its targets run in
 // the Antigravity runtime, never through the router.
 const AntigravityKind = "antigravity"
+
+// CodexKind is the provider kind of a ChatGPT (Codex) account (REQ-CDX-001):
+// [providers.<name>] kind = "codex". Its targets are API connections called
+// through the Codex backend adapter, unlike claude-code and antigravity.
+const CodexKind = "codex"
+
+// CodexProvider is the built-in Codex account name (REQ-CDX-001). It always
+// exists and reads $CODEX_HOME, else ~/.codex.
+const CodexProvider = "codex"
 
 type AgentConfig struct {
 	Provider   string   `toml:"provider"`

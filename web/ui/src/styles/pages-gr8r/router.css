@@ -539,6 +539,13 @@
 .pl-mono[data-tone='amber'] { --pl-tone: var(--amber); }
 .pl-mono[data-tone='rose'] { --pl-tone: var(--rose); }
 .pl-mono[data-tone='orange'] { --pl-tone: var(--orange); }
+/* Spec 87: the Codex (ChatGPT) tile matches the Workbench's Codex logo, a
+   dark OpenAI mark on light grey, in both themes. */
+.pl[data-logo='codex'] {
+  background: #EDEDED;
+  border-color: rgba(26, 26, 26, 0.16);
+  color: #1A1A1A;
+}
 /* Inline marks in rows and menus drop the frame below 20 px. */
 .pl.pl-sm { border: 0; }
 .pl-mono.pl-sm { font-size: calc(var(--pl-size) * 0.42); }

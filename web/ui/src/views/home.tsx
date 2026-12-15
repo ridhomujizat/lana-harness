@@ -5,6 +5,7 @@ import { getUsage } from "../api/usage";
 import type { Usage, UsageEnv, UsageRange, UsageSource } from "../api/usage";
 import { ErrorState, IconButton, Menu, MenuItem, MenuSeparator, Seg, Stackbar } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
+import { AgentLogo } from "./agent-logo";
 import { RouterQuota } from "./router/quota";
 import { UsageChart, bucketTick } from "./usage-chart";
 import { RangePicker, validDayRange } from "./usage-range";
@@ -31,6 +32,7 @@ export const SOURCES: Record<string, { label: string; color: string }> = {
   lana: { label: "Lana agents", color: "#9A93E6" },
   omp: { label: "OMP", color: "#5FB8A8" },
   agy: { label: "Antigravity", color: "#6FA8E8" },
+  codex: { label: "Codex", color: "#10A37F" },
   cmd: { label: "Command Code", color: "#E5B567" },
   dsh: { label: "DeepSeek Harness", color: "#D46FA0" },
   proxy: { label: "Router proxy", color: "#8FBF6A" },
@@ -44,7 +46,7 @@ export const ENVIRONMENTS: Record<EnvId, { label: string; detail: string; color:
   terminal: { label: "Terminal", detail: "Coding agents outside Lana", color: "#B5B2AB" },
 };
 
-const SOURCE_ORDER: UsageSource[] = ["claude", "lana", "omp", "agy", "cmd", "dsh", "proxy"];
+const SOURCE_ORDER: UsageSource[] = ["claude", "lana", "omp", "agy", "codex", "cmd", "dsh", "proxy"];
 const ENV_ORDER: EnvId[] = ["workbench", "lana", "terminal"];
 
 const TYPE_PARTS: Array<{ key: "input" | "cache_read" | "cache_write" | "output" | "other"; label: string; color: string }> = [
@@ -60,6 +62,13 @@ const SCAN_REFRESH_MS = 3000;
 
 function sourceMeta(id: string) {
   return SOURCES[id] || { label: id, color: "#9A968F" };
+}
+
+/* A source's mark: the OpenAI logo for Codex (spec 88 REQ-WCX-006), the
+   coloured dot for every other source. */
+function SourceMark({ source, size = 12 }: { source: string; size?: number }) {
+  if (source === "codex") return <AgentLogo agent="codex" size={size} />;
+  return <i className="usage-dot" style={{ background: sourceMeta(source).color }} />;
 }
 
 /* $1,302.80; small amounts keep two significant digits. */
@@ -160,7 +169,7 @@ function readView(): ViewState {
     from: custom ? from : "",
     to: custom ? to : "",
     env: pick("env", ["all", "workbench", "lana", "terminal"] as const, DEFAULT_VIEW.env),
-    source: pick("source", ["all", "claude", "lana", "omp", "agy", "cmd", "dsh", "proxy"] as const, DEFAULT_VIEW.source),
+    source: pick("source", ["all", "claude", "lana", "omp", "agy", "codex", "cmd", "dsh", "proxy"] as const, DEFAULT_VIEW.source),
     mode: pick("mode", ["cost", "tokens", "limits"] as const, DEFAULT_VIEW.mode),
     breakdown: pick("by", ["model", "project", "day"] as const, DEFAULT_VIEW.breakdown),
   };
@@ -408,7 +417,7 @@ function SourceMenu({ value, data, onChange }: { value: UsageSource; data: Usage
             onClick={() => choose(source)}
           >
             <span className="usage-menu-t">
-              <i className="usage-dot" style={{ background: sourceMeta(source).color }} />
+              <SourceMark source={source} />
               {sourceMeta(source).label}
             </span>
           </MenuItem>
@@ -481,7 +490,7 @@ function UsageView({
             {data.sources.map((row) => (
               <li key={row.source}>
                 <div className="usage-source-h">
-                  <i className="usage-dot" style={{ background: sourceMeta(row.source).color }} />
+                  <SourceMark source={row.source} />
                   <span className="usage-source-name">{sourceMeta(row.source).label}</span>
                   <span className="usage-source-n">{plural(row.sessions, "session")}</span>
                   <span className="usage-sp" />

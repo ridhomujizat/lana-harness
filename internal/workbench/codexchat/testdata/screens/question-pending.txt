@@ -1,0 +1,40 @@
+│ https://github.com/openai/codex/releases/latest               │
+╰───────────────────────────────────────────────────────────────╯
+
+
+  >_ OpenAI Codex (v0.172.0)
+     /private/tmp/claude-501/s/933896999155/scratchpad/codexwork
+
+  To get started, describe a task or try one of these commands:
+
+  /init - create an AGENTS.md file with instructions for Codex
+  /status - show current session configuration
+  /permissions - choose what Codex is allowed to do
+  /model - choose what model and reasoning effort to use
+  /review - review any changes and find issues
+
+
+› Ask me one question using your question tool, with three options: Red, Green, Blue. After I answer, reply with my
+  choice.
+
+
+• I’ll open the color picker and wait for your selection.
+
+? Which color do you choose?
+
+  • Red
+  • Green
+  • Blue
+
+• Working (2s • esc to interrupt)
+
+• Queued follow-up inputs
+  ? 1 question
+    ⇧← to answer
+
+
+› Ask Codex to do anything
+
+  GPT-6.2-Sol low · /private/tmp/claude-501/s/933896999155/scratchpad/codexwork · Ask me one question using your
+  question tool, with three op…
+  ← for agents · ? for shortcuts

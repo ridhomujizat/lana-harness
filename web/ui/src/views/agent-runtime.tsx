@@ -9,7 +9,8 @@ import {
   groupClaudeChoices,
   isClaudeChoice,
 } from "./router/claude-code";
-import { isAntigravityGroup } from "./router/presets";
+import { isAntigravityGroup, isCodexGroup } from "./router/presets";
+import { AgentLogo } from "./agent-logo";
 import { effortHint } from "./model-picker";
 import type { ModelOption } from "./model-picker";
 
@@ -44,6 +45,7 @@ export function choiceOptions(
   const models = groups.flatMap((group) => grouped.filter((choice) => choice.group === group));
   return combos.concat(models).map((choice) => {
     const claude = isClaudeChoice(choice, names);
+    const codex = isCodexGroup(choice.group) || /^ChatGPT · /.test(choice.label || "");
     return {
       value: choice.value,
       label: choice.label || choice.value,
@@ -53,6 +55,8 @@ export function choiceOptions(
         <ProviderLogo logo="claude" name="Claude Code" size={16} />
       ) : isAntigravityGroup(choice.group) ? (
         <ProviderLogo logo="antigravity" name="Antigravity" size={16} />
+      ) : codex ? (
+        <AgentLogo agent="codex" size={16} />
       ) : index && choice.group !== COMBOS_GROUP ? (
         <ProviderMark provider={index[choice.group]} name={choice.group} size={16} />
       ) : undefined,

@@ -1,0 +1,4 @@
+Token usage: total=5.124 input=5.055 (+ 13.568 cached) output=69
+To continue this session, run:
+  codex resume 01a27527-72a1-7c42-a542-f5c0a8e961e5
+Or run codex resume and select Create hello.txt.

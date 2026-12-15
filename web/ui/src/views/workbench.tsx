@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { errorMessage, ApiError } from "../api/client";
 import {
   createWorkbenchSession,
+  getCodex,
   getWorkbenchLayout,
   killWorkbenchSession,
   listWorkbenchSessions,
@@ -10,6 +11,7 @@ import {
   putWorkbenchLayout,
   restartWorkbenchSession,
   subscribeWorkbench,
+  type CodexAccount,
   type WorkbenchPreview,
   type WorkbenchSession,
 } from "../api/workbench";
@@ -78,7 +80,7 @@ import { emitGitRootEvent } from "../api/workbench-git";
 import { baseName, isUnder, repoDisplay } from "./workbench-git-model";
 import { ProgramTile, TabTiles, programKey } from "./workbench-tile";
 import { WorkbenchUsageButton, WorkbenchUsagePanel } from "./workbench-usage";
-import { AccountsPanel, AccountsPopover, AgentHookNotice, accountLine, agyLine, createAccountSession, type AccountActions } from "./workbench-accounts";
+import { AccountsPanel, AccountsPopover, AgentHookNotice, accountLine, agyLine, codexLine, createAccountSession, type AccountActions } from "./workbench-accounts";
 import { FREE_TEXT_OPTION, WorkbenchPanel, cleanDialogText, useLiveDialog } from "./workbench-panel";
 import type { GitTab } from "./workbench-git-panel";
 import { chatKeys } from "../api/workbench-chat";
@@ -1587,27 +1589,33 @@ function saveUndone(ids: string[]): void {
   }
 }
 
-/* Workbench UX r2: the Router's Claude Code and Antigravity accounts, for
-   the pane header's account chip and the launcher's account launches. Read
-   once a claude or agy pane is on screen, again when a pane runs under a
-   folder no account matches, and on demand (`reload`). A failed read leaves
-   that provider empty: the chip then says "Account". */
+/* Workbench UX r2: the Router's Claude Code, Antigravity and Codex accounts,
+   for the pane header's account chip and the launcher's account launches.
+   Read once a claude, agy or codex pane is on screen, again when a pane runs
+   under a folder no account matches, and on demand (`reload`). A failed read
+   leaves that provider empty: the chip then says "Account". */
 interface RouterAccounts {
   claude: ClaudeAccount[];
   agy: AntigravityAccount[];
   agyBinary: string;
+  codex: CodexAccount[];
 }
 
-const NO_ACCOUNTS: RouterAccounts = { claude: [], agy: [], agyBinary: "" };
+const NO_ACCOUNTS: RouterAccounts = { claude: [], agy: [], agyBinary: "", codex: [] };
 
 function useRouterAccounts(enabled: boolean, wantKey: string): { accounts: RouterAccounts | null; reload: () => Promise<RouterAccounts> } {
   const [accounts, setAccounts] = useState<RouterAccounts | null>(null);
   const reload = useCallback(async () => {
-    const [claude, agy] = await Promise.all([getClaudeAgent().catch(() => null), getAntigravity().catch(() => null)]);
+    const [claude, agy, codex] = await Promise.all([
+      getClaudeAgent().catch(() => null),
+      getAntigravity().catch(() => null),
+      getCodex().catch(() => null),
+    ]);
     const next: RouterAccounts = {
       claude: claude?.accounts ?? [],
       agy: agy?.accounts ?? [],
       agyBinary: agy?.binary ?? "",
+      codex: codex?.accounts ?? [],
     };
     setAccounts(next);
     return next;
@@ -1622,15 +1630,15 @@ function useRouterAccounts(enabled: boolean, wantKey: string): { accounts: Route
 }
 
 /* Finds a launcher account by its Router name, else its label or shown name. */
-function findAccount<T extends { name: string; label: string; display_name: string }>(list: T[], key: string): T | undefined {
+function findAccount<T extends { name: string; label?: string; display_name?: string }>(list: T[], key: string): T | undefined {
   return list.find((a) => a.name === key) ?? list.find((a) => a.label === key || a.display_name === key);
 }
 
 /* The agent whose account a pane runs on: the conversation's agent, else the
    detected one, else the one resumed into it; undefined for other programs. */
-function accountAgent(s: WorkbenchSession | undefined): "claude" | "agy" | undefined {
+function accountAgent(s: WorkbenchSession | undefined): "claude" | "agy" | "codex" | undefined {
   const agent = s?.conversation_agent || s?.agent || s?.resumed_agent;
-  return agent === "claude" || agent === "agy" ? agent : undefined;
+  return agent === "claude" || agent === "agy" || agent === "codex" ? agent : undefined;
 }
 
 /* The folder a pane's account is known by: only when the core reports a
@@ -1649,7 +1657,9 @@ function paneAccount(s: WorkbenchSession | undefined, accounts: RouterAccounts |
   const list: { builtin: boolean; name: string; display_name: string; dir: string }[] =
     agent === "agy"
       ? (accounts?.agy ?? []).map((a) => ({ builtin: a.builtin, name: a.name, display_name: a.display_name, dir: a.home }))
-      : (accounts?.claude ?? []).map((a) => ({ builtin: a.builtin, name: a.name, display_name: a.display_name, dir: a.config_dir }));
+      : agent === "codex"
+        ? (accounts?.codex ?? []).map((a) => ({ builtin: a.builtin, name: a.name, display_name: a.label || a.email || a.name, dir: a.home || "" }))
+        : (accounts?.claude ?? []).map((a) => ({ builtin: a.builtin, name: a.name, display_name: a.display_name, dir: a.config_dir }));
   const found = dir === "" ? list.find((a) => a.builtin) : list.find((a) => a.dir === dir);
   const where = dir ? "\n" + dir.replace(/^\/Users\/[^/]+/, "~") : "";
   if (found) {
@@ -2143,7 +2153,7 @@ export function WorkbenchPage() {
      what the old "⌄" menu had); ⇧-click on "+" still opens a shell at once. */
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [accountsAnchor, setAccountsAnchor] = useState<HTMLElement | null>(null);
-  /* The pane header's account chip (claude and agy panes). */
+  /* The pane header's account chip (claude, agy and codex panes). */
   const accountWant = useMemo(() => {
     const dirs = new Set<string>();
     let any = false;
@@ -2648,15 +2658,19 @@ export function WorkbenchPage() {
             line = accountLine(a);
             claudeAccount = a.name;
           }
-        } else {
+        } else if (req.program === "agy") {
           const a = findAccount(acc.agy, req.account);
           line = a ? agyLine(a, acc.agyBinary) : "";
           if (line && a) agyAccount = a.name;
+        } else {
+          const a = findAccount(acc.codex, req.account);
+          line = a ? codexLine(a) : "";
         }
       }
+      const programTitle = req.program === "claude" ? "Claude Code" : req.program === "agy" ? "Antigravity" : "Codex";
       const s = line
         ? await createAccount(req.dir, line, undefined, claudeAccount, agyAccount)
-        : await create(req.dir, [req.program], req.program === "claude" ? "Claude Code" : "Antigravity");
+        : await create(req.dir, [req.program], programTitle);
       placeNew(sp.id, s.id, req.split);
     };
     run().catch((err) => setError(errorMessage(err)));

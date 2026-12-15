@@ -2,15 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import * as router from "../api/router";
+import * as workbench from "../api/workbench";
 import type { WorkbenchSession } from "../api/workbench";
 import { NewTerminalLauncher, resetLauncherCache, type NewTerminalLauncherProps } from "./workbench-launcher";
 import type { WbLayout } from "./workbench-model";
 
-/* Workbench UX r2: the new terminal launcher reads the Router's Claude Code
-   and Antigravity accounts; the page creates the session. */
+/* Workbench UX r2: the new terminal launcher reads the Router's Claude Code,
+   Antigravity and Codex accounts; the page creates the session. */
 vi.mock("../api/router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/router")>();
   return { ...actual, getClaudeAgent: vi.fn(), getAntigravity: vi.fn() };
+});
+vi.mock("../api/workbench", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/workbench")>();
+  return { ...actual, getCodex: vi.fn() };
 });
 
 const hour = 3_600_000;
@@ -198,6 +203,7 @@ beforeEach(() => {
   resetLauncherCache();
   vi.mocked(router.getClaudeAgent).mockResolvedValue(claudeStatus([work, spare, builtin]));
   vi.mocked(router.getAntigravity).mockResolvedValue(agyStatus(false));
+  vi.mocked(workbench.getCodex).mockResolvedValue({ installed: false, accounts: [] });
 });
 
 afterEach(() => {
@@ -395,5 +401,55 @@ describe("NewTerminalLauncher", () => {
     key("ArrowDown");
     key("Enter", { altKey: true });
     expect(props.onLaunch).toHaveBeenCalledWith({ program: "agy", dir: "/repo", account: "antigravity", split: "col" });
+  });
+
+  it("offers Codex when installed, from the built-in or a named account", async () => {
+    vi.mocked(workbench.getCodex).mockResolvedValue({
+      installed: true,
+      accounts: [
+        {
+          name: "codex",
+          builtin: true,
+          label: "",
+          home: "",
+          signed_in: true,
+          plan: "plus",
+          windows: [
+            { label: "5h", used_percent: 10, resets_at: "2026-12-14T19:52:30Z" },
+            { label: "weekly", used_percent: 2, resets_at: "2026-12-19T09:37:39Z" },
+          ],
+        },
+        { name: "codex-work", builtin: false, label: "Work Codex", email: "me@work.dev", home: "/Users/me/.lana/codex/work", signed_in: true },
+      ],
+    });
+    const props = setup();
+    await screen.findByText("Codex");
+    expect(screen.getByText("Built-in account")).toBeTruthy();
+
+    /* Programs: Shell, Claude Code, Codex (Antigravity is not installed). */
+    key("ArrowDown");
+    key("ArrowDown");
+    expect(within(selected()).getByText("Codex")).toBeTruthy();
+    key("ArrowRight");
+    const subs = within(screen.getByRole("group", { name: "Start" }))
+      .getAllByRole("option")
+      .filter((el) => el.className.includes("wbl-sub"));
+    expect(subs.map((el) => el.querySelector(".wbl-sub-label")?.textContent)).toEqual(["codex", "Work Codex"]);
+    /* Spec 87 REQ-CDX-007: the plan and the weekly window, like Antigravity's note. */
+    expect(subs[0]?.querySelector(".wbl-desc")?.textContent).toContain("plus · 2% used this week");
+
+    key("ArrowDown");
+    key("ArrowDown");
+    expect(within(selected()).getByText("Work Codex")).toBeTruthy();
+    key("Enter");
+    expect(props.onLaunch).toHaveBeenLastCalledWith({ program: "codex", dir: "/repo", account: "codex-work" });
+    cleanup();
+
+    const again = setup();
+    await screen.findByText("Codex");
+    key("ArrowDown");
+    key("ArrowDown");
+    key("Enter");
+    expect(again.onLaunch).toHaveBeenLastCalledWith({ program: "codex", dir: "/repo" });
   });
 });

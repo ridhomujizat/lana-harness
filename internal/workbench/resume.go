@@ -23,8 +23,8 @@ type agentAdapter struct {
 	resume  string // e.g. "claude --resume"
 	cont    string // e.g. "claude --continue"
 	// refresh re-runs the lookup while the agent stays in the foreground, so a
-	// conversation id the agent rewrote (/clear, /resume) is picked up. Only
-	// the cheap claude lookup sets it (spec 82).
+	// conversation id the agent rewrote (/clear, /new, /resume) is picked up.
+	// Only cheap lookups (claude and codex) set it (spec 82, spec 88).
 	refresh bool
 }
 
@@ -76,6 +76,16 @@ var agentAdapters = []agentAdapter{
 		validID: isAgyID,
 		resume:  "agy --conversation",
 		cont:    "agy --continue",
+	},
+	{
+		// Spec 88 REQ-WCX-003, REQ-WCX-004: Codex. The conversation comes from
+		// the open files of the pane's foreground codex process.
+		label:   AgentCodex,
+		lookup:  codexLookup,
+		validID: isCodexID,
+		resume:  "codex resume",
+		cont:    "codex resume --last",
+		refresh: true,
 	},
 }
 
@@ -132,6 +142,13 @@ func resumeLine(label, id, configDir, home string, env []string) (string, bool) 
 	if label == "agy" && configDir != "" {
 		// Spec 83 REQ-WAG-002: a named account runs under its HOME again.
 		if line, ok := agyResumeLine(configDir, tail); ok {
+			return line, true
+		}
+	}
+	if label == AgentCodex && configDir != "" {
+		// Spec 88 REQ-WCX-004: a named account runs under its CODEX_HOME
+		// again; a home that is gone or cannot be quoted types the plain form.
+		if line, ok := codexResumeLine(configDir, tail); ok {
 			return line, true
 		}
 	}

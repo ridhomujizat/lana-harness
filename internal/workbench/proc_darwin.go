@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/ridhomujizat/lana-harness/internal/workbench/agentdetect"
@@ -221,6 +222,32 @@ func processEnv(pid int) []string {
 		return nil
 	}
 	return splitNul(rest[pos:])
+}
+
+// processArgv returns pid's argv as KERN_PROCARGS2 reports it, or nil when
+// unavailable.
+func processArgv(pid int) []string {
+	if pid <= 0 {
+		return nil
+	}
+	return darwinArgv(pid)
+}
+
+// processStartTime returns pid's start time from kern.proc.pid, or the zero
+// time when unavailable.
+func processStartTime(pid int) time.Time {
+	if pid <= 0 {
+		return time.Time{}
+	}
+	proc, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return time.Time{}
+	}
+	tv := proc.Proc.P_starttime
+	if tv.Sec <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(int64(tv.Sec), int64(tv.Usec)*1000)
 }
 
 // darwinArgv0 returns the basename of argv[0] with a leading dash removed, or

@@ -36,7 +36,7 @@ export const SHELL_TILE: TileSpec = {
    shell or, failing that, a monogram. */
 export const PROGRAM_TILES: Record<string, TileSpec> = {
   claude: { bg: "#D97757", fg: "#FFFFFF", glyph: "mono", logo: "claude" },
-  codex: { bg: "#F7F7F7", fg: "#1A1A1A", border: "rgba(26, 26, 26, 0.16)", glyph: "mono", logo: "codex" },
+  codex: { bg: "#EDEDED", fg: "#1A1A1A", border: "rgba(26, 26, 26, 0.16)", glyph: "mono", logo: "openai" },
   cursor: { bg: "#1A1A1A", fg: "#FFFFFF", glyph: "mono", logo: "cursor" },
   grok: { bg: "#1A1A1A", fg: "#FFFFFF", glyph: "mono", logo: "grok" },
   opencode: { bg: "#1A1A1A", fg: "#FFFFFF", glyph: "mono", logo: "opencode" },

@@ -28,6 +28,10 @@ var claudeAccountKeys = []string{"allow_scheduled", "api_key_env", "auth", "bina
 // "antigravity", an Antigravity account (API-AGY-002).
 var antigravityAccountKeys = []string{"allow_scheduled", "binary", "disabled", "home", "kind", "label", "pool", "priority"}
 
+// codexAccountKeys are the keys of a [providers.<name>] table of kind
+// "codex", a ChatGPT (Codex) account (REQ-CDX-001).
+var codexAccountKeys = []string{"disabled", "home", "kind", "label", "pool", "priority", "stream_idle_timeout", "timeout"}
+
 // poolAccountKeys are the pool keys of spec 75 (REQ-PAF-001): allowed for
 // every kind, API connections included (spec 80 REQ-ACP-002).
 var poolAccountKeys = []string{"pool", "priority"}
@@ -51,6 +55,10 @@ var antigravityBuiltinRejectedKeys = []string{"home", "label"}
 // antigravityProvider is the built-in account name of Antigravity
 // (API-AGY-003): [providers.antigravity] never defines it.
 const antigravityProvider = core.AntigravityKind
+
+// codexProvider is the built-in account name of Codex (REQ-CDX-001): the
+// account always exists and reads $CODEX_HOME, else ~/.codex.
+const codexProvider = core.CodexProvider
 
 var knowledgeKeys = []string{"agent", "auto_recall", "consolidate_at", "embedding_model", "embedding_provider", "journal", "path"}
 var agentKeys = []string{"allow_scheduled", "api_key_env", "auth", "binary", "color", "compaction_headroom", "compaction_retain", "compaction_threshold", "context_files", "context_window", "defer_tools", "description", "disabled_tools", "display_name", "fallback", "max_steps", "max_tokens", "mcp", "memory_capture", "model", "permission", "prompt_file", "provider", "reasoning_effort", "rules", "runtime", "skill_write", "skills", "subagents", "title", "tools", "toolset", "vision", "workspace", "workspace_only"}
@@ -103,7 +111,7 @@ var webRemoteTerminals = []string{core.WebRemoteTerminalView, core.WebRemoteTerm
 var webRemoteConfirms = []string{core.WebRemoteConfirmPassword, core.WebRemoteConfirmPasswordOrTelegram}
 
 // providerKinds are the accepted providers.<name>.kind values (API-RTR-001).
-var providerKinds = []string{"anthropic", core.AntigravityKind, core.ClaudeCodeKind, "commandcode", "deepseek", "openai", "openai_compat", "openrouter"}
+var providerKinds = []string{"anthropic", core.AntigravityKind, core.ClaudeCodeKind, core.CodexKind, "commandcode", "deepseek", "openai", "openai_compat", "openrouter"}
 
 // embeddingKinds are the provider kinds that can serve knowledge embeddings
 // (REQ-RTR-007).
@@ -428,6 +436,9 @@ func validateProvider(v map[string]any, path string, add func(string, string)) {
 	kindValue, _ := v["kind"].(string)
 	claude := kindValue == core.ClaudeCodeKind
 	antigravity := kindValue == core.AntigravityKind
+	// REQ-CDX-001: the built-in [providers.codex] table may leave kind empty;
+	// its name then means codex.
+	codex := kindValue == core.CodexKind || (kindValue == "" && path == "providers."+codexProvider)
 	for _, key := range sortedKeys(v) {
 		switch {
 		case !contains(providerKeys, key):
@@ -436,11 +447,13 @@ func validateProvider(v map[string]any, path string, add func(string, string)) {
 			add(path+"."+key, "not allowed for kind claude-code")
 		case antigravity && !contains(antigravityAccountKeys, key):
 			add(path+"."+key, "not allowed for kind antigravity")
+		case codex && !contains(codexAccountKeys, key):
+			add(path+"."+key, "not allowed for kind codex")
 		case key == "api_key_envs" && kindValue != "" && !contains(apiKeyPoolKinds, kindValue):
 			add(path+"."+key, "allowed only for API kinds ("+strings.Join(apiKeyPoolKinds, ", ")+")")
-		case !claude && !antigravity && kindValue != "" && contains(claudeAccountKeys, key) && !contains([]string{"api_key_env", "disabled", "kind"}, key) && !contains(poolAccountKeys, key):
+		case !claude && !antigravity && !codex && kindValue != "" && contains(claudeAccountKeys, key) && !contains([]string{"api_key_env", "disabled", "kind"}, key) && !contains(poolAccountKeys, key):
 			add(path+"."+key, "allowed only for kind claude-code")
-		case !claude && !antigravity && kindValue != "" && contains(antigravityAccountKeys, key) && !contains(claudeAccountKeys, key):
+		case !claude && !antigravity && !codex && kindValue != "" && contains(antigravityAccountKeys, key) && !contains(claudeAccountKeys, key):
 			add(path+"."+key, "allowed only for kind antigravity")
 		}
 	}
@@ -450,18 +463,30 @@ func validateProvider(v map[string]any, path string, add func(string, string)) {
 	if antigravity {
 		validateAntigravityAccount(v, path, add)
 	}
+	if codex {
+		validateCodexAccount(v, path, add)
+	}
 	// Spec 80 (REQ-ACP-002): API connections take priority and pool too.
 	validatePoolKeys(v, path, add)
 	if contains(apiKeyPoolKinds, kindValue) {
 		validateAPIKeyEnvs(v, path, add)
 	}
 	kind, ok := v["kind"]
-	if !ok {
+	switch {
+	case !ok && codex:
+		// REQ-CDX-001: the built-in table may omit kind.
+	case !ok:
 		add(path+".kind", "is required")
-	} else if s, ok := kind.(string); !ok {
-		add(path+".kind", typeMsg("string", kind))
-	} else if !contains(providerKinds, s) {
-		add(path+".kind", enumMsg(s, providerKinds))
+	default:
+		s, isString := kind.(string)
+		switch {
+		case !isString:
+			add(path+".kind", typeMsg("string", kind))
+		case s == "" && codex:
+			// REQ-CDX-001: an empty kind on the built-in table means codex.
+		case !contains(providerKinds, s):
+			add(path+".kind", enumMsg(s, providerKinds))
+		}
 	}
 	for _, key := range []string{"base_url", "api_key_env"} {
 		if val, ok := v[key]; ok {
@@ -644,6 +669,35 @@ func validateAntigravityAccount(v map[string]any, path string, add func(string, 
 		label, ok := val.(string)
 		switch {
 		case !ok:
+			add(path+".label", typeMsg("string", val))
+		case strings.ContainsAny(label, "\x00\r\n"):
+			add(path+".label", "must be one line")
+		case utf8.RuneCountInString(label) > MaxClaudeAccountLabel:
+			add(path+".label", fmt.Sprintf("must be at most %d characters (got %d)", MaxClaudeAccountLabel, utf8.RuneCountInString(label)))
+		}
+	}
+}
+
+// validateCodexAccount checks the Codex keys of a provider of kind "codex"
+// (REQ-CDX-001): home is one line and an absolute path, ~, or a $LANA_HOME
+// path, and label is one line of at most 60 characters.
+func validateCodexAccount(v map[string]any, path string, add func(string, string)) {
+	if val, ok := v["home"]; ok {
+		home, isString := val.(string)
+		switch {
+		case !isString:
+			add(path+".home", typeMsg("string", val))
+		case strings.ContainsAny(home, "\x00\r\n"):
+			add(path+".home", "must be one line")
+		case home != "" && !strings.HasPrefix(home, "/") && home != "~" && !strings.HasPrefix(home, "~/") &&
+			!strings.HasPrefix(home, "$LANA_HOME") && !strings.HasPrefix(home, "${LANA_HOME}"):
+			add(path+".home", "must be an absolute path, or start with ~/ or $LANA_HOME")
+		}
+	}
+	if val, ok := v["label"]; ok {
+		label, isString := val.(string)
+		switch {
+		case !isString:
 			add(path+".label", typeMsg("string", val))
 		case strings.ContainsAny(label, "\x00\r\n"):
 			add(path+".label", "must be one line")
@@ -1302,9 +1356,17 @@ func validateEffective(m map[string]any, positions map[string]pos, add func(stri
 	mcps, _ := asMap(m["mcp"])
 	combos, _ := asMap(m["combos"])
 	comboNames := sortedKeys(combos)
-	// The built-in accounts' optional tables (API-CCT-027, API-AGY-003) are no
-	// configured provider: their addresses are checked as runtime accounts.
+	// The built-in claude-code and antigravity tables (API-CCT-027,
+	// API-AGY-003) are no configured provider: their addresses are checked as
+	// runtime accounts. The built-in codex account is an API connection, so
+	// its name is always a provider (REQ-CDX-001).
 	providerNames := withoutString(withoutString(sortedKeys(providers), core.ClaudeCodeProvider), antigravityProvider)
+	// REQ-CDX-001: the built-in codex account always exists, so its name is a
+	// provider even without a [providers.codex] table.
+	if !contains(providerNames, codexProvider) {
+		providerNames = append(providerNames, codexProvider)
+		sort.Strings(providerNames)
+	}
 	agentNames := sortedKeys(agents)
 	teamNames := sortedKeys(teams)
 	mcpNames := sortedKeys(mcps)
@@ -1361,6 +1423,18 @@ func validateEffective(m map[string]any, positions map[string]pos, add func(stri
 					add(path+"."+key, "antigravity is built in")
 				}
 			}
+		}
+	}
+	// REQ-CDX-001: codex is a built-in provider. An optional
+	// [providers.codex] table of kind "codex" (or an empty kind, meaning codex)
+	// holds the built-in account's settings only; it never takes a home.
+	if raw, ok := providers[codexProvider]; ok {
+		table, _ := asMap(raw)
+		path := "providers." + codexProvider
+		if kind, _ := table["kind"].(string); kind != "" && kind != core.CodexKind {
+			add(path, "codex is built in")
+		} else if _, ok := table["home"]; ok {
+			add(path+".home", "not allowed for the built-in account")
 		}
 	}
 	// REQ-CCT-010: the Claude Code accounts are the built-in claude-code and

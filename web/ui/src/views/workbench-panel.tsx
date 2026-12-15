@@ -199,11 +199,11 @@ interface SpaceTag {
 
 /* Agents whose screen dialogs the daemon mirrors as a chat. */
 function hasChatDialog(s: WorkbenchSession): boolean {
-  return s.agent === "claude" || s.agent === "agy";
+  return s.agent === "claude" || s.agent === "agy" || s.agent === "codex";
 }
 
 /* Options that ask for typed text, which a card button cannot give. */
-export const FREE_TEXT_OPTION = /^(type something|write-in|other\b|chat about this|tell (claude|antigravity|it) what)/i;
+export const FREE_TEXT_OPTION = /^(type something|write-in|other\b|chat about this|tell (claude|antigravity|codex|it) what)/i;
 
 /* Dialog text read from the screen can keep the box's left border ("│ ")
    or a quote bar; the card shows the words only. */

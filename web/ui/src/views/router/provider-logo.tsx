@@ -59,6 +59,11 @@ const ANTIGRAVITY_RAW = AGENT_FILES["../../assets/agents/antigravity-color.svg"]
 if (ANTIGRAVITY_RAW) {
   LOGOS.antigravity = inlineSvg(ANTIGRAVITY_RAW);
 }
+/* Spec 87: Codex (ChatGPT) is the OpenAI mark on a light grey tile, like the
+   Workbench's agent logo; router.css colors the tile. */
+if (LOGOS.openai) {
+  LOGOS.codex = LOGOS.openai;
+}
 
 export function hasLogo(logo: string | undefined | null): boolean {
   return Boolean(logo && LOGOS[logo]);

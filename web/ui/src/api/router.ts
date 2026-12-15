@@ -1087,11 +1087,168 @@ export function setAntigravityAccountLabel(
 }
 
 /* ------------------------------------------------------------------ */
+/* Codex / ChatGPT (spec 87 REQ-CDX-006..009)                        */
+/* ------------------------------------------------------------------ */
+
+/* The built-in Codex account and address prefix (REQ-CDX-001). */
+export const CODEX_PROVIDER = "codex";
+
+/* One quota window of a Codex account: "5h" or "Weekly", the share used as
+   a percentage (42 is 42 %), and its reset time (REQ-CDX-007). */
+export interface CodexWindow {
+  label: string;
+  used_percent: number | null;
+  resets_at: string;
+}
+
+/* One Codex account (API GET /v1/router/codex). Tokens never show here;
+   email and plan come from the id_token claims. */
+export interface CodexAccount {
+  name: string;
+  label: string;
+  home: string;
+  builtin: boolean;
+  signed_in: boolean;
+  email: string;
+  plan: string;
+  priority: number;
+  disabled: boolean;
+  pool: boolean;
+  windows: CodexWindow[];
+  error: string;
+}
+
+export interface CodexStatus {
+  installed: boolean;
+  accounts: CodexAccount[];
+}
+
+/* The device sign-in Codex runs (REQ-CDX-008): running holds the link and
+   the one-time code; done and failed end it. */
+export type CodexSignInState = "idle" | "running" | "done" | "failed";
+
+export interface CodexSignIn {
+  state: CodexSignInState;
+  url: string;
+  code: string;
+  error: string;
+}
+
+const CODEX_SIGN_IN_STATES: CodexSignInState[] = ["idle", "running", "done", "failed"];
+
+export function normalizeCodexSignIn(value: Partial<CodexSignIn> | null | undefined): CodexSignIn {
+  const entry = value || {};
+  const state = CODEX_SIGN_IN_STATES.includes(entry.state as CodexSignInState)
+    ? (entry.state as CodexSignInState)
+    : "idle";
+  return {
+    state,
+    url: String(entry.url || ""),
+    code: String(entry.code || ""),
+    error: String(entry.error || ""),
+  };
+}
+
+function normalizeCodexWindow(value: Partial<CodexWindow> | null | undefined): CodexWindow {
+  const entry = value || {};
+  const used =
+    entry.used_percent === null || entry.used_percent === undefined ? null : Number(entry.used_percent);
+  return {
+    label: String(entry.label || ""),
+    used_percent: used === null || !Number.isFinite(used) ? null : used,
+    resets_at: String(entry.resets_at || ""),
+  };
+}
+
+export function normalizeCodexAccount(value: Partial<CodexAccount> | null | undefined): CodexAccount {
+  const entry = value || {};
+  return {
+    name: String(entry.name || CODEX_PROVIDER),
+    label: String(entry.label || ""),
+    home: String(entry.home || ""),
+    builtin: entry.builtin === true,
+    signed_in: entry.signed_in === true,
+    email: String(entry.email || ""),
+    plan: String(entry.plan || ""),
+    priority: Number(entry.priority) || 0,
+    disabled: entry.disabled === true,
+    pool: entry.pool !== false,
+    windows: Array.isArray(entry.windows) ? entry.windows.map((window) => normalizeCodexWindow(window)) : [],
+    error: String(entry.error || ""),
+  };
+}
+
+export async function getCodex(): Promise<CodexStatus> {
+  const data = await request<Partial<CodexStatus> | null>("GET", "/v1/router/codex");
+  const value = data || {};
+  return {
+    installed: value.installed === true,
+    accounts: Array.isArray(value.accounts) ? value.accounts.map((entry) => normalizeCodexAccount(entry)) : [],
+  };
+}
+
+const CODEX_ACCOUNTS_PATH = "/v1/router/codex/accounts";
+
+function codexAccountPath(name: string, rest: string): string {
+  return CODEX_ACCOUNTS_PATH + "/" + encodeURIComponent(name) + rest;
+}
+
+/* Adds an account (name default codex-2, codex-3, …) and its folder; the
+   daemon answers 202 with the account. */
+export async function createCodexAccount(options: { label?: string } = {}): Promise<CodexAccount> {
+  const body: { label?: string } = {};
+  if (options.label) {
+    body.label = options.label;
+  }
+  return normalizeCodexAccount(await request<Partial<CodexAccount> | null>("POST", CODEX_ACCOUNTS_PATH, body));
+}
+
+/* Starts `codex login --device-auth` for the account; 409 sign_in_running
+   while one runs. */
+export async function startCodexSignIn(name: string): Promise<CodexSignIn> {
+  return normalizeCodexSignIn(
+    await request<Partial<CodexSignIn> | null>("POST", codexAccountPath(name, "/sign-in"), {})
+  );
+}
+
+export async function getCodexSignIn(name: string): Promise<CodexSignIn> {
+  return normalizeCodexSignIn(
+    await request<Partial<CodexSignIn> | null>("GET", codexAccountPath(name, "/sign-in"))
+  );
+}
+
+export async function cancelCodexSignIn(name: string): Promise<CodexSignIn> {
+  return normalizeCodexSignIn(
+    await request<Partial<CodexSignIn> | null>("DELETE", codexAccountPath(name, "/sign-in"))
+  );
+}
+
+/* Sets the display label of an added account; "" removes it. */
+export interface CodexLabelResponse {
+  name: string;
+  label: string;
+  version: string;
+  restart_required: boolean;
+}
+
+export function setCodexAccountLabel(name: string, label: string): Promise<CodexLabelResponse> {
+  return request<CodexLabelResponse>("PUT", codexAccountPath(name, "/label"), { label });
+}
+
+/* REQ-CDX-007: probes wham/usage for an account that has made no call yet
+   and answers its refreshed row. */
+export async function refreshCodexUsage(name: string): Promise<CodexAccount> {
+  return normalizeCodexAccount(
+    await request<Partial<CodexAccount> | null>("POST", codexAccountPath(name, "/usage"), {})
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Account order and key pools (spec 75)                              */
 /* ------------------------------------------------------------------ */
 
 /* "api" orders the connections of one API connection pool (spec 80). */
-export type PoolRuntime = "claude-code" | "antigravity" | "api";
+export type PoolRuntime = "claude-code" | "antigravity" | "codex" | "api";
 
 export interface PoolOrderResponse {
   version: string;
