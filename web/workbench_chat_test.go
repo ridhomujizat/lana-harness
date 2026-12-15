@@ -78,6 +78,7 @@ func shortenChatTimers(t *testing.T) {
 	t.Helper()
 	poll, idle, writer, enter, gap := chatPollInterval, chatIdleStop, chatWriterIdle, chatEnterDelay, chatKeyGap
 	live, modeWait, modePoll, cmdGap := chatLiveInterval, chatModeWait, chatModePoll, chatCmdGap
+	questionWait, questionPoll := chatQuestionOpenWait, chatQuestionPoll
 	chatPollInterval = 5 * time.Millisecond
 	chatIdleStop = 60 * time.Millisecond
 	chatWriterIdle = 60 * time.Millisecond
@@ -87,9 +88,12 @@ func shortenChatTimers(t *testing.T) {
 	chatModeWait = 25 * time.Millisecond
 	chatModePoll = 2 * time.Millisecond
 	chatCmdGap = time.Millisecond
+	chatQuestionOpenWait = time.Second
+	chatQuestionPoll = 2 * time.Millisecond
 	t.Cleanup(func() {
 		chatPollInterval, chatIdleStop, chatWriterIdle, chatEnterDelay, chatKeyGap = poll, idle, writer, enter, gap
 		chatLiveInterval, chatModeWait, chatModePoll, chatCmdGap = live, modeWait, modePoll, cmdGap
+		chatQuestionOpenWait, chatQuestionPoll = questionWait, questionPoll
 	})
 }
 

@@ -8,10 +8,10 @@ import {
   type AntigravityStatus,
   type ClaudeAccount,
 } from "../api/router";
-import type { WorkbenchSession } from "../api/workbench";
+import { getCodex, type CodexAccount, type CodexStatus, type WorkbenchSession } from "../api/workbench";
 import { Ic } from "../ui/icons";
 import { AgentLogo } from "./agent-logo";
-import { agyMostRoom, agyUsed, mostRoom, sortAccounts } from "./workbench-accounts";
+import { agyMostRoom, agyUsed, codexTitle, mostRoom, sortAccounts, sortCodexAccounts } from "./workbench-accounts";
 import { programName, sessionTitle, statusOf, tabSessions, type WbLayout } from "./workbench-model";
 
 /* Workbench UX r2: the new terminal launcher (Cmd+T). One dialog picks what
@@ -20,7 +20,7 @@ import { programName, sessionTitle, statusOf, tabSessions, type WbLayout } from 
    already open. The page creates the session (onLaunch) and focuses one
    (onJump); this component only chooses. */
 
-export type LaunchProgram = "shell" | "claude" | "agy";
+export type LaunchProgram = "shell" | "claude" | "agy" | "codex";
 export interface LaunchRequest {
   program: LaunchProgram;
   dir: string; // folder to start in
@@ -53,9 +53,11 @@ const JUMP_MAX = 6;
 
 type GroupId = "start" | "folder" | "jump";
 
+type AccountProgram = "claude" | "agy" | "codex";
+
 type Row =
   | { key: string; group: "start"; kind: "program"; program: LaunchProgram }
-  | { key: string; group: "start"; kind: "account"; program: "claude" | "agy"; account: string }
+  | { key: string; group: "start"; kind: "account"; program: AccountProgram; account: string }
   | { key: string; group: "folder"; kind: "folder"; path: string }
   | { key: string; group: "folder"; kind: "all-worktrees" }
   | { key: string; group: "folder"; kind: "new-worktree" }
@@ -65,6 +67,7 @@ type Row =
    while it rereads. */
 let claudeCache: ClaudeAccount[] | null = null;
 let agyCache: AntigravityStatus | null = null;
+let codexCache: CodexStatus | null = null;
 
 /* Whether closing gives focus back to the element focused before opening. */
 let restoreFocus = true;
@@ -77,6 +80,7 @@ function skipFocusRestore(): void {
 export function resetLauncherCache(): void {
   claudeCache = null;
   agyCache = null;
+  codexCache = null;
 }
 
 function past(iso?: string | null): boolean {
@@ -146,10 +150,66 @@ function agyNote(a: AntigravityAccount): string {
   return used.pct + (used.weekly ? "% used this week" : "% used");
 }
 
+/* Spec 87 REQ-CDX-007: the weekly window of a Codex account, else its first
+   window; null before any usage was read. */
+function codexWeekUsed(a: CodexAccount): { pct: number; weekly: boolean } | null {
+  const windows = (a.windows || []).filter((w) => typeof w.used_percent === "number");
+  const weekly = windows.find((w) => (w.label || "").toLowerCase() === "weekly");
+  const w = weekly || windows[0];
+  if (!w || typeof w.used_percent !== "number") return null;
+  return { pct: Math.round(w.used_percent), weekly: Boolean(weekly) };
+}
+
+function codexLimited(a: CodexAccount): boolean {
+  return (a.windows || []).some((w) => typeof w.used_percent === "number" && w.used_percent >= 100);
+}
+
+function codexMuted(a: CodexAccount): boolean {
+  return !a.signed_in || Boolean(a.disabled) || codexLimited(a);
+}
+
+function codexNote(a: CodexAccount): string {
+  if (!a.signed_in) return "Signed out";
+  if (a.disabled) return "Disabled";
+  if (codexLimited(a)) return "Limit reached";
+  const used = codexWeekUsed(a);
+  const usage = used ? used.pct + (used.weekly ? "% used this week" : "% used") : "";
+  return [a.plan || "", usage].filter(Boolean).join(" · ");
+}
+
+/* A named Codex account without its own CODEX_HOME cannot start, so it is not
+   offered (the built-in one runs plain codex). */
+function codexLaunchable(a: CodexAccount): boolean {
+  return a.builtin || Boolean(a.home);
+}
+
 function baseName(path: string): string {
   if (!path) return "~";
   const parts = path.replace(/\/+$/, "").split("/");
   return parts[parts.length - 1] || path;
+}
+
+/* The three account kinds the launcher lists, read through one shape. */
+type LauncherAccount = ClaudeAccount | AntigravityAccount | CodexAccount;
+
+function accountLabel(a: LauncherAccount): string {
+  return "display_name" in a ? a.display_name : codexTitle(a);
+}
+
+function accountFields(a: LauncherAccount): (string | undefined)[] {
+  return [accountLabel(a), a.name, a.email, a.label, "plan" in a ? a.plan : "", "tier" in a ? a.tier : ""];
+}
+
+function accountOfKind(program: AccountProgram, a: LauncherAccount): string {
+  if (program === "claude") return claudeNote(a as ClaudeAccount);
+  if (program === "agy") return agyNote(a as AntigravityAccount);
+  return codexNote(a as CodexAccount);
+}
+
+function accountMuted(program: AccountProgram, a: LauncherAccount): boolean {
+  if (program === "claude") return claudeMuted(a as ClaudeAccount);
+  if (program === "agy") return agyMuted(a as AntigravityAccount);
+  return codexMuted(a as CodexAccount);
 }
 
 function matches(fields: (string | undefined | null)[], query: string): boolean {
@@ -221,9 +281,10 @@ function LauncherDialog({
   const [dir, setDir] = useState(() => firstFolder(folders, defaultDir));
   const [activeKey, setActiveKey] = useState<string>("p:shell");
   const [lastStart, setLastStart] = useState<string>("p:shell");
-  const [expanded, setExpanded] = useState<Partial<Record<"claude" | "agy", boolean>>>({});
+  const [expanded, setExpanded] = useState<Partial<Record<AccountProgram, boolean>>>({});
   const [claude, setClaude] = useState<ClaudeAccount[] | null>(claudeCache);
   const [agy, setAgy] = useState<AntigravityStatus | null>(agyCache);
+  const [codex, setCodex] = useState<CodexStatus | null>(codexCache);
   const listId = "wbl-list";
 
   /* Focus the input, and give focus back to where it was when the launcher
@@ -255,6 +316,13 @@ function LauncherDialog({
         if (alive) setAgy(value);
       })
       .catch(() => {});
+    getCodex()
+      .then((st) => {
+        const value = { ...st, accounts: sortCodexAccounts(st.accounts || []) };
+        codexCache = value;
+        if (alive) setCodex(value);
+      })
+      .catch(() => {});
     return () => {
       alive = false;
     };
@@ -262,6 +330,7 @@ function LauncherDialog({
 
   const claudeList = useMemo(() => claude ?? [], [claude]);
   const agyList = useMemo(() => (agy?.accounts ?? []).filter(agyLaunchable), [agy]);
+  const codexList = useMemo(() => (codex?.accounts ?? []).filter(codexLaunchable), [codex]);
   const claudeBest = useMemo(() => {
     const name = mostRoom(claudeList);
     return claudeList.find((a) => a.name === name) ?? null;
@@ -271,6 +340,7 @@ function LauncherDialog({
     return agyList.find((a) => a.name === name) ?? null;
   }, [agyList]);
   const agyInstalled = Boolean(agy?.installed);
+  const codexInstalled = Boolean(codex?.installed);
 
   const folder = folders.find((f) => f.path === dir);
   const folderLabel = folder?.label || baseName(dir);
@@ -282,6 +352,8 @@ function LauncherDialog({
   const agyDesc = agyBest
     ? "Account " + agyBest.display_name + (agyBestNote ? " · " + agyBestNote.pct + (agyBestNote.weekly ? "% used this week" : "% used") : "")
     : "Default account";
+  const codexBuiltin = codexList.find((a) => a.builtin) ?? null;
+  const codexDesc = codexBuiltin ? (codexBuiltin.signed_in ? "Built-in account" : "Sign in on the Router page") : "OpenAI Codex";
 
   const searching = query.trim() !== "";
 
@@ -290,9 +362,10 @@ function LauncherDialog({
     { program: "claude", label: "Claude Code", desc: claudeDesc, icon: "sparkles" },
   ];
   if (agyInstalled) programs.push({ program: "agy", label: "Antigravity", desc: agyDesc, icon: "zap" });
+  if (codexInstalled) programs.push({ program: "codex", label: "Codex", desc: codexDesc, icon: "sparkles" });
 
-  const accountsOf = (program: LaunchProgram): (ClaudeAccount | AntigravityAccount)[] =>
-    program === "claude" ? claudeList : program === "agy" ? agyList : [];
+  const accountsOf = (program: LaunchProgram): LauncherAccount[] =>
+    program === "claude" ? claudeList : program === "agy" ? agyList : program === "codex" ? codexList : [];
 
   const jumpRows = useMemo(() => {
     const all = layoutSessions(layout).filter((x) => sessions[x.id]);
@@ -308,7 +381,7 @@ function LauncherDialog({
   /* The rows on screen, in order. */
   const rows: Row[] = [];
   for (const p of programs) {
-    const accounts = accountsOf(p.program).filter((a) => matches([a.display_name, a.name, a.email], query));
+    const accounts = accountsOf(p.program).filter((a) => matches(accountFields(a), query));
     const own = matches([p.label, p.desc, p.program], query);
     if (!own && !(searching && accounts.length)) continue;
     rows.push({ key: "p:" + p.program, group: "start", kind: "program", program: p.program });
@@ -410,7 +483,7 @@ function LauncherDialog({
     }
   };
 
-  const toggleAccounts = (program: "claude" | "agy", open?: boolean) => {
+  const toggleAccounts = (program: AccountProgram, open?: boolean) => {
     setExpanded((e) => ({ ...e, [program]: open ?? !e[program] }));
   };
 
@@ -443,9 +516,9 @@ function LauncherDialog({
         return;
       }
       if (e.key === "ArrowLeft" && (active.kind === "account" || (active.kind === "program" && active.program !== "shell"))) {
-        if (active.kind === "program" && !expanded[active.program as "claude" | "agy"]) return;
+        if (active.kind === "program" && !expanded[active.program as AccountProgram]) return;
         e.preventDefault();
-        const program = active.program as "claude" | "agy";
+        const program = active.program as AccountProgram;
         toggleAccounts(program, false);
         select(rows.find((r) => r.key === "p:" + program));
       }
@@ -478,7 +551,6 @@ function LauncherDialog({
       const p = programs.find((x) => x.program === row.program)!;
       const expandable = row.program !== "shell" && accountsOf(row.program).length > 0;
       const open = row.program !== "shell" && expanded[row.program];
-      const showPill = row.program === "claude" ? Boolean(claudeBest) : row.program === "agy" ? Boolean(agyBest) : false;
       return (
         <div key={row.key} {...rowProps(row)}>
           <span className={"wbl-tile wbl-tile-" + row.program}>
@@ -488,7 +560,6 @@ function LauncherDialog({
             <span className="wbl-label">{p.label}</span>
             <span className="wbl-desc">{p.desc}</span>
           </span>
-          {showPill ? <span className="wbl-pill">Most room</span> : null}
           {on ? enterKbd : null}
           {expandable ? (
             <button
@@ -499,7 +570,7 @@ function LauncherDialog({
               tabIndex={-1}
               onClick={(e) => {
                 e.stopPropagation();
-                toggleAccounts(row.program as "claude" | "agy");
+                toggleAccounts(row.program as AccountProgram);
                 select(row);
                 refocus();
               }}
@@ -511,18 +582,16 @@ function LauncherDialog({
       );
     }
     if (row.kind === "account") {
-      const isClaude = row.program === "claude";
       const a = accountsOf(row.program).find((x) => x.name === row.account);
       if (!a) return null;
-      const muted = isClaude ? claudeMuted(a as ClaudeAccount) : agyMuted(a as AntigravityAccount);
-      const note = isClaude ? claudeNote(a as ClaudeAccount) : agyNote(a as AntigravityAccount);
-      const best = isClaude ? claudeBest?.name === a.name : agyBest?.name === a.name;
+      const parentLabel = row.program === "claude" ? "Claude Code" : row.program === "agy" ? "Antigravity" : "Codex";
+      const muted = accountMuted(row.program, a);
+      const note = accountOfKind(row.program, a);
       const props = rowProps(row);
       return (
         <div key={row.key} {...props} className={props.className + " wbl-sub" + (muted ? " is-muted" : "")}>
-          <span className="wbl-sub-label">{a.display_name}</span>
-          <span className="wbl-desc">{[isClaude ? "Claude Code" : "Antigravity", note].filter(Boolean).join(" · ")}</span>
-          {best ? <span className="wbl-pill">Most room</span> : null}
+          <span className="wbl-sub-label">{accountLabel(a)}</span>
+          <span className="wbl-desc">{[parentLabel, note].filter(Boolean).join(" · ")}</span>
           {on ? enterKbd : null}
         </div>
       );

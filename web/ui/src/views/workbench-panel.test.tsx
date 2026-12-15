@@ -6,11 +6,13 @@ import * as chat from "../api/workbench-chat";
 import type { WbLayout, WbSpace } from "./workbench-model";
 import {
   ActivityClock,
+  FREE_TEXT_OPTION,
   WorkbenchPanel,
   readPanelGrouping,
   readPanelScope,
   savePanelGrouping,
   savePanelScope,
+  useLiveDialog,
   type WorkbenchPanelProps,
 } from "./workbench-panel";
 
@@ -118,6 +120,26 @@ describe("ActivityClock", () => {
 });
 
 describe("WorkbenchPanel", () => {
+  it("closes a working row from its hover button on the second click", () => {
+    const onCloseSession = vi.fn();
+    render(<WorkbenchPanel {...props({ onCloseSession })} />);
+    const closeOf = (id: string) => rowIn(document.body, id)!.parentElement!.querySelector<HTMLButtonElement>(".wbp-row-x")!;
+    const working = closeOf("c1");
+    expect(working.getAttribute("aria-label")).toBe("Close Fix login");
+    fireEvent.click(working);
+    expect(onCloseSession).not.toHaveBeenCalled();
+    expect(working.getAttribute("aria-label")).toBe("Click again to close Fix login");
+    fireEvent.click(working);
+    expect(onCloseSession).toHaveBeenCalledWith("c1");
+    /* The close button never opens the session. */
+    expect(props().onOpenSession).not.toHaveBeenCalled();
+  });
+
+  it("has no close button without onCloseSession", () => {
+    render(<WorkbenchPanel {...props()} />);
+    expect(document.querySelector(".wbp-row-x")).toBeNull();
+  });
+
   it("groups the active space's terminals by status", () => {
     render(<WorkbenchPanel {...props()} />);
     const needs = section("Needs you");
@@ -323,6 +345,39 @@ describe("WorkbenchPanel", () => {
   it("shows an empty note with no terminals", () => {
     render(<WorkbenchPanel {...props({ sessions: {}, layout: { spaces: [], activeSpace: undefined } as unknown as WbLayout })} />);
     expect(screen.getByText("No agents running. Press ⌘T to start one.")).toBeTruthy();
+  });
+});
+
+describe("useLiveDialog", () => {
+  function Probe({ s }: { s: WorkbenchSession }) {
+    const d = useLiveDialog(s);
+    return <div>{d ? d.title : "none"}</div>;
+  }
+
+  it("fetches live dialogs for blocked Codex sessions and filters free-text options", async () => {
+    vi.mocked(chat.getChat).mockResolvedValue({
+      available: true,
+      live: {
+        state: "blocked",
+        status: "",
+        mode: "",
+        input_empty: true,
+        dialog: {
+          kind: "permission",
+          title: "Would you like to run the following command?",
+          lines: ["$ echo hi"],
+          options: [
+            { key: "1", label: "Yes, proceed (y)", selected: true },
+            { key: "3", label: "No, and tell Codex what to do differently (esc)", selected: false },
+          ],
+        },
+      },
+    });
+    const blockedCodex = session({ id: "cx1", agent: "codex", program: "codex", needs_you: true });
+    render(<Probe s={blockedCodex} />);
+    expect(await screen.findByText("Would you like to run the following command?")).toBeTruthy();
+    expect(FREE_TEXT_OPTION.test("Tell Codex what to do")).toBe(true);
+    expect(FREE_TEXT_OPTION.test("No, and tell Codex what to do differently (esc)")).toBe(false);
   });
 });
 

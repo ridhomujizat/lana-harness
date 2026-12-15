@@ -124,7 +124,7 @@ func TestUsageAcceptableParams(t *testing.T) {
 		"range=7d&from=bad&to=bad",
 		"env=all", "env=workbench", "env=lana", "env=terminal",
 		"source=all", "source=claude", "source=lana", "source=omp", "source=agy",
-		"source=cmd", "source=dsh", "source=proxy",
+		"source=cmd", "source=dsh", "source=proxy", "source=codex",
 	} {
 		backend := &fakeUsageBackend{fakeWebBackend: newFakeWebBackend(), payload: sampleUsage()}
 		s, cookie, _ := newLoggedInSessionServer(t, backend)

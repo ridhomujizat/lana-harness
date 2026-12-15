@@ -50,6 +50,20 @@ describe("toBlocks", () => {
     const blocks = toBlocks([u("1", "go"), t("2", "Bash"), { id: "3", kind: "thinking", text: "hmm" }]);
     expect(blocks.map((b) => b.type)).toEqual(["user", "head", "tools", "thinking"]);
   });
+
+  it("ignores turn_start and renders Codex commentary without an empty pre-user head", () => {
+    const blocks = toBlocks([
+      { id: "o1", kind: "turn_start", at: "2026-12-14T15:25:04Z" },
+      u("o11", "Create notes.md"),
+      { id: "o14", kind: "commentary", text: "I'll create notes.md.", model: "gpt-6.2-astra", at: "2026-12-14T15:25:09Z" },
+      { id: "o15", kind: "tool", name: "exec", status: "done", summary: { verb: "Bash", target: "ls" } },
+      { id: "o27", kind: "assistant", text: "Created notes.md.", model: "gpt-6.2-astra", at: "2026-12-14T15:25:15Z" },
+      { id: "o30", kind: "turn_end", duration_ms: 11000 },
+    ]);
+    expect(blocks.map((b) => b.type)).toEqual(["user", "head", "text", "tools", "text", "turn_end"]);
+    expect((blocks[1] as { model: string }).model).toBe("gpt-6.2-astra");
+    expect((blocks[2] as { item: ChatItem }).item.text).toBe("I'll create notes.md.");
+  });
 });
 
 describe("modelLabel", () => {

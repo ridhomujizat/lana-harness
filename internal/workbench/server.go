@@ -166,6 +166,7 @@ func (s *server) restoreOne(rec sessionRecord) (*session, string, error) {
 			if line != "" {
 				mirrorRestoredClaude(rec.Agent, rec.AgentConfigDir, s.home, home)
 				relinkRestoredAgy(rec.Agent, rec.AgentConfigDir, s.home, home)
+				shareRestoredCodex(rec.Agent, rec.AgentConfigDir, s.home)
 			}
 			ss.typeResume(line)
 		}()

@@ -235,6 +235,13 @@ Series buckets: 1 hour for 24h, 1 day otherwise.
 
 `refresh=1` fetches balances/credits now (still at most once per 5 minutes per provider).
 
+For OpenRouter, a key without a limit reports the account credit from `/credits` (limit = total
+credits, used = total usage), falling back to the key's usage when `/credits` is unavailable.
+
+An `openai_compat` host running new-api or one-api reports the account balance from
+`GET /api/usage/token/`, with the quota converted to USD by `/api/status` `quota_per_unit`
+(default 500000); other hosts report nothing.
+
 ### API-RTR-014: proxy switch and keys
 
 - `PUT /v1/router/proxy` body `{"enabled":true,"expected_version"}` → writes `[router] proxy`, applies live.

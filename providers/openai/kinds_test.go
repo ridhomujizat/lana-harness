@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -584,15 +585,108 @@ func TestOpenRouterCredit(t *testing.T) {
 	}
 }
 
-// Kinds without a balance API are not balance fetchers.
-func TestBalanceOnlyForDeepSeekAndOpenRouter(t *testing.T) {
+// AC-RTR-017 data: a key without a limit reports the account credit from
+// /credits, falling back to the key's usage when /credits is unavailable.
+func TestOpenRouterAccountCredit(t *testing.T) {
+	ptr := func(v float64) *float64 { return &v }
+	ptrEqual := func(got, want *float64) bool {
+		if (got == nil) != (want == nil) {
+			return false
+		}
+		return got == nil || math.Abs(*got-*want) <= 1e-9
+	}
+	cases := []struct {
+		name          string
+		key           string
+		credits       string
+		creditsStatus int
+		limit         *float64
+		used          float64
+		remaining     *float64
+		wantCredits   int
+	}{
+		{
+			name:        "no key limit reports account credit",
+			key:         `{"data":{"limit":null,"limit_remaining":null,"usage":1.75e-06}}`,
+			credits:     `{"data":{"total_credits":15,"total_usage":5.748050651}}`,
+			limit:       ptr(15),
+			used:        5.748050651,
+			remaining:   ptr(9.251949349),
+			wantCredits: 1,
+		},
+		{
+			name:        "key limit skips credits",
+			key:         `{"data":{"limit":10,"usage":2,"limit_remaining":null}}`,
+			credits:     `{"data":{"total_credits":15,"total_usage":5}}`,
+			limit:       ptr(10),
+			used:        2,
+			remaining:   ptr(8),
+			wantCredits: 0,
+		},
+		{
+			name:          "credits forbidden falls back to key usage",
+			key:           `{"data":{"limit":null,"limit_remaining":null,"usage":1.25}}`,
+			creditsStatus: http.StatusForbidden,
+			used:          1.25,
+			wantCredits:   1,
+		},
+		{
+			name:        "usage above credits floors remaining at zero",
+			key:         `{"data":{"limit":null,"limit_remaining":null,"usage":0}}`,
+			credits:     `{"data":{"total_credits":5,"total_usage":7}}`,
+			limit:       ptr(5),
+			used:        7,
+			remaining:   ptr(0),
+			wantCredits: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var keyHits, creditHits int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/key":
+					keyHits++
+					_, _ = w.Write([]byte(tc.key))
+				case "/api/v1/credits":
+					creditHits++
+					if tc.creditsStatus != 0 {
+						w.WriteHeader(tc.creditsStatus)
+						return
+					}
+					_, _ = w.Write([]byte(tc.credits))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			r := newRouter(t, map[string]core.ProviderConfig{"openrouter": {Kind: "openrouter", BaseURL: srv.URL + "/api/v1"}},
+				router.WithSecrets(mapSecrets{"OPENROUTER_API_KEY": "sk-or"}))
+			snaps := r.Limits(context.Background(), true)
+			if keyHits != 1 || creditHits != tc.wantCredits {
+				t.Fatalf("key hits=%d credits hits=%d want %d", keyHits, creditHits, tc.wantCredits)
+			}
+			if len(snaps) != 1 || snaps[0].Error != "" {
+				t.Fatalf("snaps=%+v", snaps)
+			}
+			c := snaps[0].Credit
+			if c == nil || !ptrEqual(c.LimitUSD, tc.limit) || math.Abs(c.UsedUSD-tc.used) > 1e-9 || !ptrEqual(c.RemainingUSD, tc.remaining) {
+				t.Fatalf("credit=%+v", c)
+			}
+		})
+	}
+}
+
+// Kinds without a balance API are not balance fetchers; openai_compat hosts
+// may be new-api or one-api gateways.
+func TestBalanceOnlyForSupportedKinds(t *testing.T) {
 	r := newRouter(t, map[string]core.ProviderConfig{
 		"oa":     {Kind: "openai"},
 		"compat": {Kind: "openai_compat", BaseURL: "http://localhost:1"},
 		"ds":     {Kind: "deepseek"},
 		"or":     {Kind: "openrouter"},
 	})
-	for name, want := range map[string]bool{"oa": false, "compat": false, "ds": true, "or": true} {
+	for name, want := range map[string]bool{"oa": false, "compat": true, "ds": true, "or": true} {
 		p, _ := r.Provider(name)
 		if _, ok := p.(router.BalanceFetcher); ok != want {
 			t.Fatalf("%s balance fetcher=%v want %v", name, ok, want)

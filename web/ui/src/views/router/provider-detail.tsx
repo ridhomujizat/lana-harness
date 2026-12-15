@@ -13,11 +13,12 @@ import { Ic } from "../../ui/icons";
 import { Alert, SettingsRestartBanner, StatusLine, markSettingsSaved } from "../settings-pages";
 import { ClaudeCodeDetail } from "./claude-code-page";
 import { AntigravityDetail } from "./antigravity-page";
+import { CodexDetail } from "./codex-page";
 import { ConnectionDialog } from "./connection-dialog";
 import { AccountOrderList, POOL_TERMS_NOTE } from "./account-order";
 import { LimitCard } from "./limits";
 import { ProviderModelsPanel } from "./models";
-import { ANTIGRAVITY_ID, CLAUDE_CODE_ID, cardIdFor, presetById } from "./presets";
+import { ANTIGRAVITY_ID, CLAUDE_CODE_ID, CODEX_ID, cardIdFor, presetById } from "./presets";
 import { ProviderLogo } from "./provider-logo";
 import { StatusPills, UsedBy, cardStatus, keyMissing, keyState } from "./providers";
 import { compact, count, failureOf, inUseText, isStale, ms, percent, statsCostText } from "./router-common";
@@ -33,6 +34,9 @@ export function ProviderDetail({ id }: { id: string }) {
   }
   if (id === ANTIGRAVITY_ID) {
     return <AntigravityDetail />;
+  }
+  if (id === CODEX_ID) {
+    return <CodexDetail />;
   }
   return <ApiProviderDetail id={id} />;
 }

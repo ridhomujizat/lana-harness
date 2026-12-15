@@ -341,6 +341,7 @@ func (s *Server) registerRouterRoutes() {
 	s.Handle("PUT /v1/router/claude-code/models", http.HandlerFunc(s.handlePutClaudeCodeModels))
 	s.registerClaudeSignInRoutes()
 	s.registerAntigravityRoutes()
+	s.registerCodexRoutes()
 	s.Handle("PUT /v1/router/pool-order", http.HandlerFunc(s.handlePutPoolOrder))
 	s.mux.Handle(RouterProxyPrefix+"/", s.checkHost(http.HandlerFunc(s.serveRouterProxy)))
 }
@@ -510,7 +511,7 @@ func (s *Server) handleRouterOverview(w http.ResponseWriter, r *http.Request) {
 	// Claude Code and Antigravity accounts are listed with their own groups
 	// below.
 	enabled := make([]string, 0, len(providers))
-	var accounts, agyAccounts []string
+	var accounts, agyAccounts, codexAccounts []string
 	for _, name := range providers {
 		record := providerRecordFromMap(document.Providers[name])
 		switch {
@@ -519,6 +520,8 @@ func (s *Server) handleRouterOverview(w http.ResponseWriter, r *http.Request) {
 			accounts = append(accounts, name)
 		case record.Kind == core.AntigravityKind:
 			agyAccounts = append(agyAccounts, name)
+		case record.Kind == core.CodexKind:
+			codexAccounts = append(codexAccounts, name)
 		default:
 			enabled = append(enabled, name)
 		}
@@ -539,6 +542,9 @@ func (s *Server) handleRouterOverview(w http.ResponseWriter, r *http.Request) {
 	response.Choices = append(response.Choices, s.claudeCodeChoices(r.Context(), accounts)...)
 	// API-AGY-026: Antigravity models of each enabled account.
 	response.Choices = append(response.Choices, s.antigravityChoices(r.Context(), document, agyAccounts)...)
+	// REQ-CDX-009: Codex models of the built-in account and of each signed-in
+	// named account.
+	response.Choices = append(response.Choices, s.codexChoices(r.Context(), document, codexAccounts)...)
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -653,8 +659,17 @@ func (s *Server) handleRouterModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	names := sortedMapKeys(document.Providers)
+	// REQ-CDX-009: the built-in codex account's models, and a named Codex
+	// account only when it is signed in. The built-in account has no table.
+	codexListable := s.codexListable(r.Context(), document)
+	if _, stored := document.Providers[core.CodexProvider]; !stored && codexListable[core.CodexProvider] {
+		names = append(names, core.CodexProvider)
+	}
 	response := routerModelsAllResponse{Providers: make([]RouterModelList, 0, len(names))}
 	for _, name := range names {
+		if record := providerRecordFromMap(document.Providers[name]); record.Kind == core.CodexKind && !codexListable[name] {
+			continue
+		}
 		list, err := port.RouterModels(r.Context(), name, refresh)
 		if errors.Is(err, ErrRouterUnknownProvider) {
 			continue

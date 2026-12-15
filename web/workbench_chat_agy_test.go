@@ -207,7 +207,7 @@ func TestWorkbenchChatAgyUnsupportedAgent(t *testing.T) {
 	s, cookie, csrf := newWorkbenchServer(t)
 	stopHubsAfter(t, s)
 	fake := newFakeWorkbench()
-	fake.sessions = []workbench.Session{{ID: "abc", Agent: "codex"}}
+	fake.sessions = []workbench.Session{{ID: "abc", Agent: "aider"}}
 	s.SetWorkbench(fake)
 
 	rr := workbenchRequest(s, http.MethodGet, "/v1/workbench/sessions/abc/chat", "", cookie, csrf)
@@ -218,7 +218,7 @@ func TestWorkbenchChatAgyUnsupportedAgent(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &up); err != nil {
 		t.Fatal(err)
 	}
-	if up.Available || up.Reason != "unsupported_agent" || up.Agent != "codex" {
+	if up.Available || up.Reason != "unsupported_agent" || up.Agent != "aider" {
 		t.Fatalf("update = %+v, want unsupported_agent", up)
 	}
 

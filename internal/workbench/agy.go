@@ -85,8 +85,19 @@ func WriteAgentRecord(lanaHome, pane string, rec AgentRecord) error {
 	if lanaHome == "" || !paneIDPattern.MatchString(pane) {
 		return errors.New("workbench: no pane to record")
 	}
-	if rec.Agent != AgentAgy || !isAgyID(rec.ConversationID) {
-		return errors.New("workbench: not an agy conversation id")
+	switch rec.Agent {
+	case AgentAgy:
+		if !isAgyID(rec.ConversationID) {
+			return errors.New("workbench: not an agy conversation id")
+		}
+	case AgentCodex:
+		// Spec 88 REQ-WCX-003: the core records a codex pane's conversation
+		// like the agy one.
+		if !isCodexID(rec.ConversationID) {
+			return errors.New("workbench: not a codex conversation id")
+		}
+	default:
+		return errors.New("workbench: not an agent conversation id")
 	}
 	path := agentRecordPath(lanaHome, pane)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

@@ -6,6 +6,7 @@ import {
   render,
   renderHook,
   screen,
+  within,
 } from "@testing-library/react";
 
 import type { GitInfo, GitStatus } from "../api/workbench-git";
@@ -239,12 +240,13 @@ describe("Files and Changes toggle", () => {
       }),
     );
 
-  it("is a labelled pair", () => {
+  it("is a pair of icon buttons named by aria-label", () => {
     const { result } = setup();
     render(<>{result.current.toggleButton}</>);
     const group = screen.getByRole("group", { name: "Files and changes" });
-    expect(group.textContent).toContain("Files");
-    expect(group.textContent).toContain("Changes");
+    expect(within(group).getByRole("button", { name: "Files" })).toBeTruthy();
+    expect(within(group).getByRole("button", { name: "Changes" })).toBeTruthy();
+    expect(group.textContent).toBe("");
   });
 
   it("opens the panel on the clicked tab", () => {

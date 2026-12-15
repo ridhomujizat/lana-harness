@@ -312,6 +312,73 @@
   outline-offset: -2px;
 }
 
+/* A row with a close button (owner, 2026-12-15): the button shows on hover
+   or keyboard focus, in place of the state glyph. Touch screens have no
+   hover; there the pane's own close stays the way to close. */
+.wbp-row-wrap {
+  position: relative;
+}
+
+.wbp-row-x {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.wbp-row-x:hover {
+  background: var(--wbp-active);
+  color: var(--text);
+}
+
+.wbp-row-x:focus-visible {
+  display: grid;
+  outline: 2px solid var(--accent-line, var(--accent));
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .wbp-row-wrap:hover .wbp-row-x,
+  .wbp-row-wrap.is-armed .wbp-row-x {
+    display: grid;
+  }
+
+  .wbp-row-wrap:hover .wbp-row,
+  .wbp-row-wrap.is-armed .wbp-row {
+    padding-right: 32px;
+    background: var(--wbp-hover);
+  }
+
+  .wbp-row-wrap:hover .wbp-row.is-active,
+  .wbp-row-wrap.is-armed .wbp-row.is-active {
+    background: var(--wbp-active);
+  }
+
+  .wbp-row-wrap:hover .wbp-glyph,
+  .wbp-row-wrap.is-armed .wbp-glyph {
+    display: none;
+  }
+}
+
+.wbp-row-wrap:has(:focus-visible) .wbp-row-x {
+  display: grid;
+}
+
+.wbp-row-wrap.is-armed .wbp-row-x {
+  background: var(--red-soft, rgba(229, 72, 77, 0.14));
+  color: var(--red);
+}
+
 .wbp-row-text {
   display: flex;
   flex: 1;

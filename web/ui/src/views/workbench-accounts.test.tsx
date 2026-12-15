@@ -9,6 +9,7 @@ import {
   AGY_MANAGE_HREF,
   AccountsPanel,
   CLAUDE_MANAGE_HREF,
+  CODEX_MANAGE_HREF,
   COLLAPSE_STORAGE_KEY,
   createAccountSession,
   accountLine,
@@ -16,12 +17,17 @@ import {
   agyMostRoom,
   agyWindowLabel,
   agentHookCount,
+  codexLine,
+  codexSwitchBlocked,
+  codexTitle,
   mostRoom,
   shellQuote,
   sortAccounts,
+  sortCodexAccounts,
   switchBlocked,
   agySwitchBlocked,
   SWITCH_NO_AGY_CONVERSATION,
+  SWITCH_NO_CODEX_CONVERSATION,
   SWITCH_NO_CONVERSATION,
   SWITCH_NOT_SWITCHABLE,
   SWITCH_SAME_ACCOUNT,
@@ -45,6 +51,7 @@ vi.mock("../api/workbench", async (importOriginal) => {
     getWorkbenchClaudeAccount: vi.fn(),
     setWorkbenchClaudeAccount: vi.fn(),
     switchWorkbenchAccount: vi.fn(),
+    getCodex: vi.fn(),
   };
 });
 
@@ -198,6 +205,44 @@ function agyStatus(accounts: router.AntigravityAccount[], installed = true): rou
   };
 }
 
+function codexAccount(over: Partial<workbench.CodexAccount> & { name: string }): workbench.CodexAccount {
+  return {
+    builtin: false,
+    label: "",
+    home: "",
+    signed_in: true,
+    email: "",
+    plan: "",
+    priority: 0,
+    disabled: false,
+    pool: true,
+    windows: [],
+    error: "",
+    ...over,
+  };
+}
+
+const codexMain = codexAccount({ name: "codex", builtin: true, plan: "plus" });
+const codexWork = codexAccount({
+  name: "codex-work",
+  label: "Work Codex",
+  email: "me@work.dev",
+  home: "/Users/me/.lana/codex/work",
+  plan: "pro",
+  priority: 10,
+});
+const codexOff = codexAccount({
+  name: "codex-3",
+  label: "Off Codex",
+  home: "/Users/me/.lana/codex/off",
+  signed_in: false,
+  priority: 20,
+});
+
+function codexStatus(accounts: workbench.CodexAccount[], installed = true): workbench.CodexStatus {
+  return { installed, accounts };
+}
+
 function actions(focused?: workbench.WorkbenchSession | null) {
   return { newTab: vi.fn<AccountActions["newTab"]>(), focused };
 }
@@ -236,6 +281,7 @@ beforeEach(() => {
   vi.mocked(router.getClaudeAgent).mockResolvedValue(status([work, spare, builtin]));
   vi.mocked(router.refreshRouterLimits).mockResolvedValue([]);
   vi.mocked(router.getAntigravity).mockResolvedValue(agyStatus([agyLab, agyOff, agyMain]));
+  vi.mocked(workbench.getCodex).mockResolvedValue(codexStatus([], false));
   window.localStorage.clear();
   vi.mocked(workbench.getAgentHook).mockRejectedValue(new Error("no hooks in this test"));
   vi.mocked(workbench.getWorkbenchClaudeAccount).mockResolvedValue({ account: "claude-code", config_dir: "", supported: true });
@@ -750,6 +796,177 @@ describe("AccountsPanel: groups, search, Antigravity", () => {
     await screen.findByText("Home");
     expect(await within(group("Antigravity")).findByText("agy down")).toBeTruthy();
     expect(within(group("Claude Code")).queryByText("agy down")).toBeNull();
+  });
+});
+
+describe("AccountsPanel: Codex", () => {
+  const codexPane = (over: Partial<workbench.WorkbenchSession> = {}) =>
+    pane({ agent: "codex", conversation_agent: "codex", conversation_id: "9d0c2b6e-0a1b-4c2d-8e3f-123456789abc", ...over });
+
+  it("renders the Codex group after Antigravity, with the OpenAI logo, title precedence and plan tags", async () => {
+    vi.mocked(workbench.getCodex).mockResolvedValue(codexStatus([codexWork, codexOff, codexMain]));
+    const { container } = render(<AccountsPanel actions={actions()} onClose={() => {}} />);
+    await screen.findByText("Work Codex");
+
+    const sections = [...container.querySelectorAll(".wb-acc-scroll > .wb-acc-group")];
+    expect(sections.map((el) => el.getAttribute("aria-label"))).toEqual(["Claude Code", "Antigravity", "Codex"]);
+    const logos = [...container.querySelectorAll(".wb-acc-gh [data-agent]")].map((l) => l.getAttribute("data-agent"));
+    expect(logos).toEqual(["claude", "agy", "codex"]);
+    expect(screen.getByRole("button", { name: "Codex, 3 accounts" })).toBeTruthy();
+
+    const names = [...group("Codex").querySelectorAll(".wb-acc-name b")].map((b) => b.textContent);
+    expect(names).toEqual(["codex", "Work Codex", "Off Codex"]);
+    /* The label comes first, then the e-mail, then the name. */
+    expect(within(row("codex")).getByText("Built-in")).toBeTruthy();
+    expect(within(row("Work Codex")).getByText("me@work.dev · codex-work")).toBeTruthy();
+    expect(within(row("Work Codex")).getByText("pro")).toBeTruthy();
+    expect(within(row("codex")).getByText("plus")).toBeTruthy();
+    expect(within(row("Off Codex")).getByText("signed out")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Manage Codex in Router" }).getAttribute("href")).toBe(CODEX_MANAGE_HREF);
+    expect(CODEX_MANAGE_HREF).toBe("#/router/providers/codex");
+  });
+
+  it("opens plain codex for the built-in account and CODEX_HOME for a named one", async () => {
+    vi.mocked(workbench.getCodex).mockResolvedValue(codexStatus([codexWork, codexMain]));
+    const a = actions();
+    const onClose = vi.fn();
+    render(<AccountsPanel actions={a} onClose={onClose} />);
+    await screen.findByText("Work Codex");
+
+    fireEvent.click(within(row("codex")).getByRole("button", { name: /New tab/ }));
+    expect(a.newTab).toHaveBeenLastCalledWith("codex");
+
+    fireEvent.click(within(row("Work Codex")).getByRole("button", { name: /New tab/ }));
+    expect(a.newTab).toHaveBeenLastCalledWith("env CODEX_HOME='/Users/me/.lana/codex/work' codex");
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("switches a Codex pane to an account and sends codex_account", async () => {
+    vi.mocked(workbench.getCodex).mockResolvedValue(codexStatus([codexWork, codexMain]));
+    vi.mocked(workbench.switchWorkbenchAccount).mockResolvedValue(pane());
+    const onClose = vi.fn();
+    render(<AccountsPanel actions={actions(codexPane())} onClose={onClose} />);
+    await screen.findByText("Work Codex");
+
+    // The pane already runs on the built-in account.
+    const main = within(row("codex")).getByRole("button", { name: /Switch here/ }) as HTMLButtonElement;
+    expect(main.disabled).toBe(true);
+    expect(main.title).toBe(SWITCH_SAME_ACCOUNT);
+
+    const work = within(row("Work Codex")).getByRole("button", { name: /Switch here/ }) as HTMLButtonElement;
+    expect(work.disabled).toBe(false);
+    expect(work.title).toBe("Continue this pane's conversation on Work Codex");
+    fireEvent.click(work);
+    expect(workbench.switchWorkbenchAccount).toHaveBeenCalledWith("p1", "codex-work", "codex");
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("off is off with the reason when the focused pane has no Codex conversation", async () => {
+    vi.mocked(workbench.getCodex).mockResolvedValue(codexStatus([codexWork]));
+    render(<AccountsPanel actions={actions(pane())} onClose={() => {}} />);
+    await screen.findByText("Work Codex");
+    const button = within(row("Work Codex")).getByRole("button", { name: /Switch here/ }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toBe(SWITCH_NO_CODEX_CONVERSATION);
+    fireEvent.click(button);
+    expect(workbench.switchWorkbenchAccount).not.toHaveBeenCalled();
+
+    cleanup();
+    render(
+      <AccountsPanel
+        actions={actions(codexPane({ account_switch: "not_switchable" }))}
+        onClose={() => {}}
+      />,
+    );
+    await screen.findByText("Work Codex");
+    expect(
+      (within(row("Work Codex")).getByRole("button", { name: /Switch here/ }) as HTMLButtonElement).title,
+    ).toBe(SWITCH_NOT_SWITCHABLE);
+  });
+
+  it("asks first when Codex is working in the pane", async () => {
+    vi.mocked(workbench.getCodex).mockResolvedValue(codexStatus([codexWork]));
+    vi.mocked(workbench.switchWorkbenchAccount).mockResolvedValue(pane());
+    render(<AccountsPanel actions={actions(codexPane({ state: "working" }))} onClose={() => {}} />);
+    await screen.findByText("Work Codex");
+    fireEvent.click(within(row("Work Codex")).getByRole("button", { name: /Switch here/ }));
+    expect(workbench.switchWorkbenchAccount).not.toHaveBeenCalled();
+    expect(within(row("Work Codex")).getByText("Codex is working in this pane. Stop it and switch to Work Codex?")).toBeTruthy();
+
+    fireEvent.click(within(row("Work Codex")).getByRole("button", { name: "Switch" }));
+    expect(workbench.switchWorkbenchAccount).toHaveBeenCalledWith("p1", "codex-work", "codex");
+  });
+
+  it("a signed-out account links to the Router's Codex page", async () => {
+    vi.mocked(workbench.getCodex).mockResolvedValue(codexStatus([codexOff]));
+    const onClose = vi.fn();
+    render(<AccountsPanel actions={actions()} onClose={onClose} />);
+    await screen.findByText("Off Codex");
+    const link = within(row("Off Codex")).getByRole("link", { name: /Sign in on the Router page/ });
+    expect(link.getAttribute("href")).toBe(CODEX_MANAGE_HREF);
+    fireEvent.click(link);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(within(row("Off Codex")).queryByRole("button", { name: /^Sign in/ })).toBeNull();
+  });
+
+  it("finds an account by label, e-mail or plan, and collapses the group", async () => {
+    vi.mocked(workbench.getCodex).mockResolvedValue(codexStatus([codexMain, codexWork]));
+    render(<AccountsPanel actions={actions()} onClose={() => {}} />);
+    await screen.findByText("Work Codex");
+    const box = screen.getByRole("searchbox", { name: "Search accounts" });
+
+    fireEvent.change(box, { target: { value: "work.dev" } });
+    expect(screen.getByText("Work Codex")).toBeTruthy();
+    expect(screen.queryByText("codex")).toBeNull();
+    expect(screen.getByRole("button", { name: "Codex, 1 account" })).toBeTruthy();
+
+    fireEvent.change(box, { target: { value: "pro" } });
+    expect(screen.getByText("Work Codex")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "plus" } });
+    expect(screen.getByText("codex")).toBeTruthy();
+
+    fireEvent.change(box, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Codex,/ }));
+    expect(screen.queryByText("Work Codex")).toBeNull();
+    expect(JSON.parse(window.localStorage.getItem(COLLAPSE_STORAGE_KEY) || "{}")).toMatchObject({ codex: true });
+  });
+
+  it("hides Codex when it is not installed and has no accounts", async () => {
+    render(<AccountsPanel actions={actions()} onClose={() => {}} />);
+    await screen.findByText("Home");
+    await waitFor(() => expect(workbench.getCodex).toHaveBeenCalled());
+    expect(screen.queryByRole("group", { name: "Codex" })).toBeNull();
+    cleanup();
+
+    vi.mocked(workbench.getCodex).mockResolvedValue(codexStatus([codexWork], false));
+    render(<AccountsPanel actions={actions()} onClose={() => {}} />);
+    expect(await screen.findByRole("group", { name: "Codex" })).toBeTruthy();
+  });
+
+  it("codexLine, codexTitle, sort and Switch here helpers", () => {
+    expect(codexTitle(codexMain)).toBe("codex");
+    expect(codexTitle(codexWork)).toBe("Work Codex");
+    expect(codexTitle(codexAccount({ name: "codex-9", email: "me@x.dev" }))).toBe("me@x.dev");
+    expect(codexLine(codexMain)).toBe("codex");
+    expect(codexLine(codexWork)).toBe("env CODEX_HOME='/Users/me/.lana/codex/work' codex");
+    expect(codexLine(codexAccount({ name: "no-home", home: "" }))).toBe("");
+    expect(codexLine(codexAccount({ name: "odd", home: "/Users/me/My Codex/it's" }))).toBe(
+      "env CODEX_HOME='/Users/me/My Codex/it'\\''s' codex",
+    );
+    expect(sortCodexAccounts([codexWork, codexMain, codexOff]).map((a) => a.name)).toEqual([
+      "codex",
+      "codex-work",
+      "codex-3",
+    ]);
+
+    expect(codexSwitchBlocked(null, codexWork)).toBe(SWITCH_NO_CODEX_CONVERSATION);
+    expect(codexSwitchBlocked(pane(), codexWork)).toBe(SWITCH_NO_CODEX_CONVERSATION);
+    expect(codexSwitchBlocked(codexPane({ account_switch: "not_switchable" }), codexWork)).toBe(SWITCH_NOT_SWITCHABLE);
+    expect(codexSwitchBlocked(codexPane(), codexWork)).toBe("");
+    expect(codexSwitchBlocked(codexPane(), codexMain)).toBe(SWITCH_SAME_ACCOUNT);
+    expect(codexSwitchBlocked(codexPane({ agent_config_dir: codexWork.home }), codexWork)).toBe(SWITCH_SAME_ACCOUNT);
+    /* An older core sends no switch fields: a codex pane is let through. */
+    expect(codexSwitchBlocked(pane({ agent: "codex", account_switch: undefined }), codexWork)).toBe("");
   });
 });
 

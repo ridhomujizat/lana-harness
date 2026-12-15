@@ -7,6 +7,28 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.21] - 2026-12-15
+
+### Added
+
+- ChatGPT subscriptions through Codex (specs 87 and 88):
+  - a native `codex` provider for agents and the Router, using the Codex CLI login in `CODEX_HOME/auth.json` and refreshing it in place;
+  - Codex accounts on the Router page, with device sign-in, plan limits and usage refresh;
+  - Codex panes in the Workbench: the launcher, the accounts popup, account switching, restore after a restart, and the chat view with its model, reasoning effort and question tool;
+  - Codex tokens counted on the Usage dashboard.
+- Workbench: a Usage button beside Files and Changes. It opens usage limits (Claude Code, Codex, Antigravity, Command Code, then the rest) and a token chart for the last 24 hours or 7 days. On a phone, Usage is in the space menu at the top right.
+- Workbench: hover over a session row in the panel to show a close button. A working or waiting session needs a second click within 3 seconds.
+- Router: an `openai_compat` provider reads its balance from a new-api or one-api gateway.
+
+### Changed
+
+- Workbench: Files, Changes and Usage are icon buttons, with the change count as a badge.
+- Workbench: the New tab launcher no longer shows the "Most room" pill. It still picks the account with the most room.
+
+### Fixed
+
+- Router: an OpenRouter key without a limit shows the account credit too.
+
 ## [0.6.0-beta.20] - 2026-12-10
 
 ### Changed

@@ -41,9 +41,9 @@ export interface WorkbenchSession {
      would resume and the claude config dir it runs under ("" or absent for
      the built-in account). An older core sends none of them. */
   account_switch?: "ready" | "no_conversation" | "not_switchable";
-  /* Spec 83: the agent of that conversation; agent_config_dir is then an
-     Antigravity pane's account HOME. */
-  conversation_agent?: "claude" | "agy";
+  /* Spec 83, spec 88: the agent of that conversation; agent_config_dir is
+     then an Antigravity pane's account HOME or a Codex pane's CODEX_HOME. */
+  conversation_agent?: "claude" | "agy" | "codex";
   conversation_id?: string;
   agent_config_dir?: string;
   /* Client only, never sent by the core: the agent finished while its pane
@@ -88,20 +88,20 @@ export function restartWorkbenchSession(id: string): Promise<WorkbenchSession> {
   return request("POST", "/v1/workbench/sessions/" + encodeURIComponent(id) + "/restart");
 }
 
-/* Spec 82 REQ-WAS-002, spec 83 REQ-WAG-003: stops the pane's agent and
-   resumes its conversation on another account: a Claude Code account
-   ("claude-code" for the built-in one) or an Antigravity account
-   ("antigravity"). A refusal is a 409 ApiError with code no_conversation,
-   not_switchable, still_running or core_outdated. */
+/* Spec 82 REQ-WAS-002, spec 83 REQ-WAG-003, spec 88 REQ-WCX-004: stops the
+   pane's agent and resumes its conversation on another account: a Claude
+   Code account ("claude-code" for the built-in one), an Antigravity account
+   ("antigravity") or a Codex account ("codex"). A refusal is a 409 ApiError
+   with code no_conversation, not_switchable, still_running or core_outdated. */
 export function switchWorkbenchAccount(
   id: string,
   account: string,
-  agent: "claude" | "agy" = "claude",
+  agent: "claude" | "agy" | "codex" = "claude",
 ): Promise<WorkbenchSession> {
   return request(
     "POST",
     "/v1/workbench/sessions/" + encodeURIComponent(id) + "/switch-account",
-    agent === "agy" ? { agy_account: account } : { claude_account: account },
+    agent === "agy" ? { agy_account: account } : agent === "codex" ? { codex_account: account } : { claude_account: account },
   );
 }
 
@@ -310,4 +310,38 @@ export async function setWorkbenchClaudeAccount(account: string): Promise<Workbe
   return claudeAccountValue(
     await request<Partial<WorkbenchClaudeAccount> | null>("PUT", "/v1/workbench/claude-account", { account }),
   );
+}
+
+/* Spec 88 REQ-WCX-001, REQ-WCX-004: the Router's Codex accounts (CODEX_HOME
+   folders), read by the Accounts popup and the launcher. The built-in account
+   is named "codex" and has home "". A plan window is whatever the Router
+   reports; the popup only shows the plan as a tag. */
+export interface CodexWindow {
+  label?: string;
+  used_percent?: number | null;
+  resets_at?: string | null;
+}
+
+export interface CodexAccount {
+  name: string;
+  label?: string;
+  home?: string;
+  builtin: boolean;
+  signed_in: boolean;
+  email?: string;
+  plan?: string;
+  priority?: number;
+  disabled?: boolean;
+  pool?: boolean;
+  windows?: CodexWindow[];
+  error?: string;
+}
+
+export interface CodexStatus {
+  installed: boolean;
+  accounts: CodexAccount[];
+}
+
+export function getCodex(): Promise<CodexStatus> {
+  return request<CodexStatus>("GET", "/v1/router/codex");
 }

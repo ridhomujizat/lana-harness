@@ -52,6 +52,10 @@ const ClaudeCode = core.ClaudeCodeProvider
 // account runs agy with the daemon's own HOME and login.
 const Antigravity = core.AntigravityKind
 
+// CodexProvider is the built-in provider of ChatGPT (Codex) targets
+// (REQ-CDX-001). It always exists and reads $CODEX_HOME, else ~/.codex.
+const CodexProvider = core.CodexProvider
+
 // ClaudeCodeAliases are the model aliases of Claude Code targets, in picker
 // order (API-CCT-004).
 var ClaudeCodeAliases = []string{"opus", "sonnet", "haiku"}
@@ -286,14 +290,31 @@ func expandAccountDir(home, dir string) string {
 		}
 	}
 	if dir == "~" || strings.HasPrefix(dir, "~/") {
-		if userHome, err := os.UserHomeDir(); err == nil {
-			dir = userHome + dir[1:]
-		}
+		dir = expandTilde(dir)
 	}
 	if !filepath.IsAbs(dir) && home != "" {
 		dir = filepath.Join(home, dir)
 	}
 	return filepath.Clean(dir)
+}
+
+// expandTilde expands a leading ~ of p to the operating system's home
+// directory; another path is returned as it is.
+func expandTilde(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if userHome, err := os.UserHomeDir(); err == nil {
+			return userHome + p[1:]
+		}
+	}
+	return p
+}
+
+// userHomeDir is the operating system's home directory, or "".
+func userHomeDir() string {
+	if home, err := os.UserHomeDir(); err == nil {
+		return home
+	}
+	return ""
 }
 
 // AntigravityHomeDir returns the HOME of the Antigravity account name for a
@@ -311,6 +332,28 @@ func AntigravityHomeDir(lanaHome, name string, cfg core.ProviderConfig) string {
 	dir := strings.TrimSpace(cfg.Home)
 	if dir == "" {
 		return filepath.Clean(filepath.Join(lanaHome, "antigravity", name))
+	}
+	return expandAccountDir(lanaHome, dir)
+}
+
+// CodexHomeDir returns the CODEX_HOME of the Codex account name (REQ-CDX-001):
+// for the built-in account (or an empty name), $CODEX_HOME when set with a
+// leading ~ expanded, else ~/.codex; for any other account, home with a
+// leading ~ or $LANA_HOME expanded, else <lanaHome>/codex/<name> when home is
+// empty. An empty lanaHome is $LANA_HOME, else ~/.lana.
+func CodexHomeDir(lanaHome, name string, cfg core.ProviderConfig) string {
+	if name == CodexProvider || name == "" {
+		if dir := strings.TrimSpace(os.Getenv("CODEX_HOME")); dir != "" {
+			return filepath.Clean(expandTilde(dir))
+		}
+		return filepath.Clean(filepath.Join(userHomeDir(), ".codex"))
+	}
+	if lanaHome == "" {
+		lanaHome = defaultHome()
+	}
+	dir := strings.TrimSpace(cfg.Home)
+	if dir == "" {
+		return filepath.Clean(filepath.Join(lanaHome, "codex", name))
 	}
 	return expandAccountDir(lanaHome, dir)
 }

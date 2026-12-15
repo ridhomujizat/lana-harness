@@ -31,6 +31,7 @@ var usageSources = map[string]bool{
 	usage.SourceLana:   true,
 	usage.SourceOMP:    true,
 	usage.SourceAgy:    true,
+	usage.SourceCodex:  true,
 	usage.SourceCmd:    true,
 	usage.SourceDsh:    true,
 	usage.SourceProxy:  true,
@@ -91,7 +92,7 @@ func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 		source = defaultUsageSource
 	}
 	if !usageSources[source] {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "source must be one of all, claude, lana, omp, agy, cmd, dsh, proxy")
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "source must be one of all, claude, lana, omp, agy, cmd, dsh, proxy, codex")
 		return
 	}
 	payload, err := s.usageBackend.Usage(r.Context(), usage.Query{

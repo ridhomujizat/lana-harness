@@ -38,10 +38,11 @@ var providerKinds = map[string]bool{
 	"commandcode":        true,
 	core.ClaudeCodeKind:  true,
 	core.AntigravityKind: true,
+	core.CodexKind:       true,
 }
 
 // providerKindsMessage is the error text for a kind outside providerKinds.
-const providerKindsMessage = "kind must be one of openai, deepseek, openrouter, anthropic, commandcode, openai_compat, claude-code, antigravity"
+const providerKindsMessage = "kind must be one of openai, deepseek, openrouter, anthropic, commandcode, openai_compat, claude-code, antigravity, codex"
 
 // claudeTestModel is the model of a Claude Code account test without one: the
 // cheapest alias.
@@ -334,6 +335,10 @@ func (s *Server) handleListProviders(w http.ResponseWriter, r *http.Request) {
 			row.Home = s.antigravityHome(name, record)
 			row.AllowScheduled = record.AllowScheduled
 			row.Label = record.Label
+		case core.CodexKind:
+			row.APIKeyEnv, row.KeyState = "", "unset"
+			row.Home = s.codexHome(name, record)
+			row.Label = record.Label
 		default:
 			// Spec 75: the key pool in use order, secret names only.
 			row.Keys = s.providerKeys(name, record, secretValues)
@@ -484,12 +489,20 @@ func (s *Server) handlePutProvider(w http.ResponseWriter, r *http.Request) {
 		writeProviderIssue(w, "providers."+name, "antigravity is built in")
 		return
 	}
+	if name == core.CodexProvider && kind != core.CodexKind {
+		writeProviderIssue(w, "providers."+name, "codex is built in")
+		return
+	}
 	if kind == core.ClaudeCodeKind {
 		s.putClaudeAccount(w, r, store, name, body)
 		return
 	}
 	if kind == core.AntigravityKind {
 		s.putAntigravityAccount(w, r, store, name, body)
+		return
+	}
+	if kind == core.CodexKind {
+		s.putCodexAccount(w, r, store, name, body)
 		return
 	}
 	if issues := claudeOnlyProviderKeys(body); len(issues) > 0 {
@@ -716,6 +729,10 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusConflict, "builtin", "antigravity is built in and cannot be deleted")
 		return
 	}
+	if name == core.CodexProvider {
+		writeAPIError(w, http.StatusConflict, "builtin", "codex is built in and cannot be deleted")
+		return
+	}
 	// REQ-CCT-012: ?remove_folder=1 on a Claude Code account signs it out
 	// and deletes its folder before the table goes.
 	removeFolder := false
@@ -736,6 +753,10 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
 		// API-AGY-025: the in-use and folder checks of an Antigravity
 		// account come before anything changes.
 		if !s.checkAntigravityRemoval(w, r, store, name, body.ExpectedVersion) {
+			return
+		}
+		// REQ-CDX-001: the same checks for a Codex account.
+		if !s.checkCodexRemoval(w, r, store, name, body.ExpectedVersion) {
 			return
 		}
 	}
@@ -815,6 +836,25 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
 			folderRemoved = true
 		}
 	}
+	if record.Kind == core.CodexKind {
+		// REQ-CDX-008: a running sign-in is cancelled before the folder goes.
+		if auth := s.codexPort(); auth != nil {
+			auth.ForgetCodexAccount(name)
+		}
+		if removeFolder {
+			home := s.codexHome(name, record)
+			if !s.codexFolderRemovable(home) {
+				writeCodexFolderOutside(w, home)
+				return
+			}
+			if err := os.RemoveAll(home); err != nil {
+				s.logger.Error("web: remove codex account folder", "error", err)
+				writeAPIError(w, http.StatusInternalServerError, "internal_error", "cannot delete the account folder")
+				return
+			}
+			folderRemoved = true
+		}
+	}
 	if err := store.ConfigWrite(r.Context(), candidate); err != nil {
 		s.logger.Error("web: write config for provider delete", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
@@ -843,6 +883,15 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	if record.Kind == core.AntigravityKind {
 		response.Home = s.antigravityHome(name, record)
+		if folderRemoved {
+			response.FolderRemoved = true
+			response.Message = "The account folder " + response.Home + " was deleted."
+		} else {
+			response.Message = "The account folder " + response.Home + " was kept; delete it yourself to remove its login."
+		}
+	}
+	if record.Kind == core.CodexKind {
+		response.Home = s.codexHome(name, record)
 		if folderRemoved {
 			response.FolderRemoved = true
 			response.Message = "The account folder " + response.Home + " was deleted."
@@ -1165,9 +1214,11 @@ func unknownProviderKeys(body map[string]json.RawMessage) []ConfigIssue {
 		"binary":          true,
 		"auth":            true,
 		"allow_scheduled": true,
-		// Antigravity account keys (API-AGY-002).
-		"home":  true,
-		"label": true,
+		// Antigravity and Codex account keys (API-AGY-002, REQ-CDX-001).
+		"home":     true,
+		"label":    true,
+		"priority": true,
+		"pool":     true,
 	}
 	keys := make([]string, 0, len(body))
 	for key := range body {

@@ -19,6 +19,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/internal/workbench"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/agychat"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/claudechat"
+	"github.com/ridhomujizat/lana-harness/internal/workbench/codexchat"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/gitinfo"
 )
 
@@ -76,6 +77,13 @@ var (
 	chatPickerLockWait  = time.Second
 )
 
+// chatQuestionOpenWait and chatQuestionPoll bound how long answering a Codex
+// question waits for its answer picker to open (spec 88 REQ-WCX-005).
+var (
+	chatQuestionOpenWait = 2 * time.Second
+	chatQuestionPoll     = 50 * time.Millisecond
+)
+
 // chatModelsTTL is how long the model list probed from an agy pane is reused
 // before the picker is walked again. It is a variable so tests can shorten it.
 var chatModelsTTL = 10 * time.Minute
@@ -109,12 +117,16 @@ var chatLocate = claudechat.Locate
 // is a package var so tests can stub it.
 var chatLocateAgy = locateAgyChat
 
+// chatLocateCodex finds the Codex conversation of a Workbench session. It is a
+// package var so tests can stub it.
+var chatLocateCodex = locateCodexChat
+
 // chatHome returns the home directory the transcript lookup and the command
 // scan read. It is a package var so tests can point it at a temp dir.
 var chatHome = os.UserHomeDir
 
-// chatReader is the transcript surface the hub and the handlers use. Both
-// claudechat.Transcript and agychat.Transcript implement it.
+// chatReader is the transcript surface the hub and the handlers use.
+// claudechat.Transcript, agychat.Transcript and codexReader implement it.
 type chatReader interface {
 	Poll() ([]claudechat.Item, bool, error)
 	Snapshot(int) ([]claudechat.Item, bool)
@@ -123,28 +135,42 @@ type chatReader interface {
 	ImageBytes(string) (string, []byte, bool)
 }
 
+// codexReader adapts a codexchat.Transcript to chatReader. A Codex rollout
+// carries no images, so ImageBytes reports none (spec 88 REQ-WCX-005).
+type codexReader struct{ *codexchat.Transcript }
+
+// ImageBytes reports that a Codex rollout holds no images.
+func (codexReader) ImageBytes(string) (string, []byte, bool) { return "", nil, false }
+
 var (
 	_ chatReader = (*claudechat.Transcript)(nil)
 	_ chatReader = (*agychat.Transcript)(nil)
+	_ chatReader = (*codexReader)(nil)
 )
 
 // chatAgentSupported reports whether the chat view serves an agent.
 func chatAgentSupported(agent string) bool {
-	return agent == "claude" || agent == "agy"
+	return agent == "claude" || agent == "agy" || agent == "codex"
 }
 
 // locateChat finds the conversation of a session's agent.
 func locateChat(agent string, sess workbench.Session, home string) (claudechat.Conversation, bool) {
-	if agent == "agy" {
+	switch agent {
+	case "agy":
 		return chatLocateAgy(sess, home)
+	case "codex":
+		return chatLocateCodex(sess, home)
 	}
 	return chatLocate(sess.PID, home)
 }
 
 // openChatTranscript opens the transcript of a session's agent.
 func openChatTranscript(agent, path, cwd string) chatReader {
-	if agent == "agy" {
+	switch agent {
+	case "agy":
 		return agychat.Open(path, cwd)
+	case "codex":
+		return codexReader{codexchat.Open(path, cwd)}
 	}
 	return claudechat.Open(path, cwd)
 }
@@ -221,6 +247,46 @@ func agyTranscriptStarted(path string) time.Time {
 		return time.Time{}
 	}
 	return at
+}
+
+// locateCodexChat finds the Codex conversation of a Workbench session (spec 88
+// REQ-WCX-005): the id and CODEX_HOME the core recorded for the pane. An empty
+// home is the owner's CODEX_HOME, else ~/.codex. A known id whose rollout does
+// not exist yet is reported with an empty Path, which the caller shows as
+// waiting.
+func locateCodexChat(sess workbench.Session, home string) (claudechat.Conversation, bool) {
+	if sess.ConversationAgent != "codex" || !codexchat.ValidID(sess.ConversationID) {
+		return claudechat.Conversation{}, false
+	}
+	cwd := sess.Cwd
+	if cwd == "" {
+		cwd = sess.Dir
+	}
+	codexHome := sess.AgentConfigDir
+	if codexHome == "" {
+		codexHome = codexOwnerHome(home)
+	}
+	conv := claudechat.Conversation{
+		SessionID: sess.ConversationID,
+		Cwd:       cwd,
+		ConfigDir: codexHome,
+	}
+	if path, found := codexchat.Locate(codexHome, sess.ConversationID); found {
+		conv.Path = path
+	}
+	return conv, true
+}
+
+// codexOwnerHome is the built-in Codex account's home: $CODEX_HOME when set,
+// else the owner's ~/.codex (spec 88 REQ-WCX-005).
+func codexOwnerHome(home string) string {
+	if dir := strings.TrimSpace(os.Getenv("CODEX_HOME")); dir != "" {
+		return filepath.Clean(dir)
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".codex")
 }
 
 // ChatUpdate is the GET /chat body and the first SSE event of a stream
@@ -493,15 +559,37 @@ func (s *Server) handleWorkbenchChatSay(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleWorkbenchChatKeys answers POST …/chat/keys (REQ-WC-032).
+// handleWorkbenchChatKeys answers POST …/chat/keys (REQ-WC-032). An option
+// answers a Codex dialog by index; the keys that select it come from
+// codexchat.AnswerKeys (spec 88 REQ-WCX-005).
 func (s *Server) handleWorkbenchChatKeys(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.chatWritable(w, r); !ok {
+	sess, ok := s.chatWritable(w, r)
+	if !ok {
 		return
 	}
 	var body struct {
-		Keys []string `json:"keys"`
+		Keys   []string `json:"keys"`
+		Option *int     `json:"option"`
 	}
 	if !decodeJSONObject(w, r, workbenchBodyLimit, &body) {
+		return
+	}
+	if body.Option != nil {
+		if sess.Agent != "codex" {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", "option answers a Codex dialog only")
+			return
+		}
+		hub := s.getChatHub(r.PathValue("id"))
+		live := hub.currentLive()
+		if live == nil || live.Dialog == nil {
+			writeAPIError(w, http.StatusConflict, "no_dialog", "no dialog is open")
+			return
+		}
+		if err := hub.write([]byte(codexchat.AnswerKeys(live.Dialog, *body.Option))); err != nil {
+			s.writeWorkbenchError(w, "workbench chat keys", err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	seqs := make([][]byte, 0, len(body.Keys))
@@ -514,6 +602,11 @@ func (s *Server) handleWorkbenchChatKeys(w http.ResponseWriter, r *http.Request)
 		seqs = append(seqs, b)
 	}
 	hub := s.getChatHub(r.PathValue("id"))
+	if sess.Agent == "codex" {
+		// A pending Codex question opens its answer picker on the first answer
+		// key (spec 88 REQ-WCX-005).
+		s.openCodexQuestion(hub)
+	}
 	for i, b := range seqs {
 		if i > 0 {
 			time.Sleep(chatKeyGap)
@@ -524,6 +617,42 @@ func (s *Server) handleWorkbenchChatKeys(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// openCodexQuestion opens Codex's question answer picker when the question is
+// still pending on screen, then waits for it, so the answer keys that follow
+// land on the picker instead of the main prompt. It is a no-op while the picker
+// is already open or no question is pending (spec 88 REQ-WCX-005).
+func (s *Server) openCodexQuestion(hub *chatHub) {
+	hub.mu.Lock()
+	live, agent := hub.live, hub.agent
+	hub.mu.Unlock()
+	if agent != "codex" || live == nil || live.Dialog == nil || live.Dialog.Kind != "question" {
+		return
+	}
+
+	hub.addView()
+	defer hub.removeView()
+	mirror := hub.waitMirror(chatMirrorWait)
+	if mirror == nil {
+		return
+	}
+	if q := codexchat.ParseScreen(mirror.Lines()).Question; q == nil || q.Open {
+		return
+	}
+	if err := hub.write([]byte(codexchat.QuestionOpenKey)); err != nil {
+		return
+	}
+	deadline := time.Now().Add(chatQuestionOpenWait)
+	for {
+		if q := codexchat.ParseScreen(mirror.Lines()).Question; q != nil && q.Open {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			return
+		}
+		time.Sleep(chatQuestionPoll)
+	}
 }
 
 // handleWorkbenchChatMode answers POST …/chat/mode (REQ-WC-033): it presses
@@ -537,6 +666,14 @@ func (s *Server) handleWorkbenchChatMode(w http.ResponseWriter, r *http.Request)
 		Mode string `json:"mode"`
 	}
 	if !decodeJSONObject(w, r, workbenchBodyLimit, &body) {
+		return
+	}
+	if sess.Agent == "codex" {
+		// Codex has no Shift+Tab permission cycle in this design (spec 88
+		// REQ-WCX-005): offer no modes and never press Shift+Tab.
+		writeJSON(w, http.StatusOK, struct {
+			Modes []string `json:"modes"`
+		}{Modes: []string{}})
 		return
 	}
 	validMode, parseMode, presses := claudechat.ValidMode, claudeScreenMode, 6
@@ -599,6 +736,10 @@ func (s *Server) handleWorkbenchChatModel(w http.ResponseWriter, r *http.Request
 	}
 	if sess.Agent == "agy" {
 		s.handleWorkbenchChatAgyModel(w, r, sess)
+		return
+	}
+	if sess.Agent == "codex" {
+		s.handleWorkbenchChatCodexModel(w, r, sess)
 		return
 	}
 	if sess.AgentState == "working" {
@@ -689,6 +830,10 @@ func (s *Server) handleWorkbenchChatModels(w http.ResponseWriter, r *http.Reques
 	}
 	sess, ok := s.chatSession(w, r)
 	if !ok {
+		return
+	}
+	if sess.Agent == "codex" {
+		s.handleWorkbenchChatCodexModels(w, r, sess)
 		return
 	}
 	if sess.Agent != "agy" {
@@ -837,6 +982,526 @@ func (s *Server) handleWorkbenchChatAgyModel(w http.ResponseWriter, r *http.Requ
 	}
 	hub.dropModels()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeCodexBusy answers the Codex model routes' busy guard.
+func writeCodexBusy(w http.ResponseWriter) {
+	writeAPIError(w, http.StatusConflict, "busy", "Codex is working; try again when it is idle")
+}
+
+// handleWorkbenchChatCodexModels answers GET …/chat/models for a Codex pane: it
+// reads the footer before opening the "/model" picker, then reports each picker
+// row with the reasoning levels of the pane's models_cache.json and the current
+// effort on the current model (spec 88 REQ-WCX-005).
+func (s *Server) handleWorkbenchChatCodexModels(w http.ResponseWriter, r *http.Request, sess workbench.Session) {
+	if sess.AgentState == "working" || sess.AgentState == "blocked" {
+		writeCodexBusy(w)
+		return
+	}
+	hub := s.getChatHub(r.PathValue("id"))
+	if hub.hasDialog() {
+		writeCodexBusy(w)
+		return
+	}
+	if !hub.lockPicker(chatPickerLockWait) {
+		writeAPIError(w, http.StatusConflict, "busy", "another model request is in progress")
+		return
+	}
+	defer hub.unlockPicker()
+
+	hub.addView()
+	defer hub.removeView()
+
+	mirror := hub.waitMirror(chatMirrorWait)
+	if mirror == nil {
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "no screen to read the model picker from")
+		return
+	}
+	read, write, press := hub.pickerIO(mirror)
+	screen := codexchat.ParseScreen(read())
+	if !openCodexModelPicker(read, write) {
+		closeCodexModelPicker(read, press)
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "the model picker did not open")
+		return
+	}
+	defer closeCodexModelPicker(read, press)
+
+	picker, ok := codexchat.ParseModelPicker(read())
+	if !ok {
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "could not read the model picker")
+		return
+	}
+	cache := readCodexModelsCache(codexSessionHome(sess, chatHomeDir()))
+	effort := screen.Effort
+	if effort == "" {
+		// The footer can be off screen or wrapped; the transcript's turn
+		// context still names the session's effort (REQ-WCX-005).
+		hub.mu.Lock()
+		if meta := hub.metaLocked(); meta != nil {
+			effort = meta.Effort
+		}
+		hub.mu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, chatModelsBody{Models: codexModelRows(picker, cache, effort)})
+}
+
+// handleWorkbenchChatCodexModel answers POST …/chat/model for a Codex pane: it
+// opens the "/model" picker, moves to the model, confirms it, and then picks the
+// effort for this session only (spec 88 REQ-WCX-005). It never presses Enter in
+// the effort picker: Enter changes Codex's global default, while "s" applies the
+// level to this session.
+func (s *Server) handleWorkbenchChatCodexModel(w http.ResponseWriter, r *http.Request, sess workbench.Session) {
+	if sess.AgentState == "working" || sess.AgentState == "blocked" {
+		writeCodexBusy(w)
+		return
+	}
+	var body struct {
+		Model  string `json:"model"`
+		Effort string `json:"effort"`
+	}
+	if !decodeJSONObject(w, r, workbenchBodyLimit, &body) {
+		return
+	}
+	model := strings.TrimSpace(body.Model)
+	effort := strings.TrimSpace(body.Effort)
+	if model == "" {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "model is required")
+		return
+	}
+	hub := s.getChatHub(r.PathValue("id"))
+	if hub.hasDialog() {
+		writeCodexBusy(w)
+		return
+	}
+	if !hub.lockPicker(chatPickerLockWait) {
+		writeAPIError(w, http.StatusConflict, "busy", "another model request is in progress")
+		return
+	}
+	defer hub.unlockPicker()
+
+	hub.addView()
+	defer hub.removeView()
+
+	mirror := hub.waitMirror(chatMirrorWait)
+	if mirror == nil {
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "no screen to read the model picker from")
+		return
+	}
+	read, write, press := hub.pickerIO(mirror)
+	if !openCodexModelPicker(read, write) {
+		closeCodexModelPicker(read, press)
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "the model picker did not open")
+		return
+	}
+	picker, ok := codexchat.ParseModelPicker(read())
+	if !ok {
+		closeCodexModelPicker(read, press)
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "the model picker did not stay open")
+		return
+	}
+	target := codexModelTarget(picker, model)
+	if target < 0 {
+		closeCodexModelPicker(read, press)
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "unknown model")
+		return
+	}
+	// Enter on the model row opens the effort picker (spec 88 REQ-WCX-005).
+	if err := write([]byte(codexchat.ModelSelectKeys(picker, target))); err != nil {
+		closeCodexModelPicker(read, press)
+		s.writeWorkbenchError(w, "workbench chat model", err)
+		return
+	}
+	effortPicker, ok := waitCodexEffortPicker(read)
+	if !ok {
+		closeCodexModelPicker(read, press)
+		writeAPIError(w, http.StatusConflict, "model_unavailable", "the effort picker did not open")
+		return
+	}
+	wantEffort, err := applyCodexEffort(read, write, effortPicker, effort)
+	if err != nil {
+		closeCodexModelPicker(read, press)
+		switch {
+		case errors.Is(err, errCodexUnknownEffort):
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", "unknown effort")
+		case errors.Is(err, errCodexNoAdvancedPicker):
+			writeAPIError(w, http.StatusConflict, "model_unavailable", "the advanced reasoning picker did not open")
+		default:
+			s.writeWorkbenchError(w, "workbench chat model", err)
+		}
+		return
+	}
+	if !waitCodexModelEffort(read, model, wantEffort) {
+		screen := codexchat.ParseScreen(read())
+		closeCodexModelPicker(read, press)
+		writeAPIError(w, http.StatusConflict, "model_unavailable",
+			fmt.Sprintf("could not switch to model %q effort %q; screen shows model %q effort %q",
+				model, effort, screen.Model, screen.Effort))
+		return
+	}
+	hub.dropModels()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// openCodexModelPicker types Codex's "/model" command and waits for the picker
+// to appear (spec 88 REQ-WCX-005).
+func openCodexModelPicker(read func() []string, write func([]byte) error) bool {
+	ctrlU, _ := claudechat.KeyBytes("ctrl+u")
+	if err := write(ctrlU); err != nil {
+		return false
+	}
+	if err := write(claudechat.PasteBytes("/model", nil)); err != nil {
+		return false
+	}
+	time.Sleep(chatEnterDelay)
+	if err := write([]byte("\r")); err != nil {
+		return false
+	}
+	deadline := time.Now().Add(chatPickerOpenWait)
+	for {
+		if _, ok := codexchat.ParseModelPicker(read()); ok {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+// closeCodexModelPicker presses Esc while a model, effort or advanced picker is
+// still up, so a failed request leaves the pane in its normal state. Each
+// submenu goes back one screen first, so it may take three presses.
+func closeCodexModelPicker(read func() []string, press func(string) error) {
+	for i := 0; i < 3; i++ {
+		_, modelOpen := codexchat.ParseModelPicker(read())
+		_, effortOpen := codexchat.ParseEffortPicker(read())
+		if !modelOpen && !effortOpen {
+			return
+		}
+		_ = press("esc")
+		deadline := time.Now().Add(chatPickerCloseWait)
+		for {
+			_, m := codexchat.ParseModelPicker(read())
+			_, e := codexchat.ParseEffortPicker(read())
+			if !m && !e {
+				return
+			}
+			if !time.Now().Before(deadline) {
+				break
+			}
+			time.Sleep(chatModePoll)
+		}
+	}
+}
+
+// waitCodexEffortPicker waits for the effort picker the model Enter opened, or
+// reports false after chatPickerOpenWait.
+func waitCodexEffortPicker(read func() []string) (codexchat.EffortPicker, bool) {
+	deadline := time.Now().Add(chatPickerOpenWait)
+	for {
+		if picker, ok := codexchat.ParseEffortPicker(read()); ok {
+			return picker, true
+		}
+		if !time.Now().Before(deadline) {
+			return codexchat.EffortPicker{}, false
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+// codexModelsCacheFile is the models cache Codex writes under CODEX_HOME
+// (spec 88 REQ-WCX-005).
+const codexModelsCacheFile = "models_cache.json"
+
+// codexModelsCache is the part of <CODEX_HOME>/models_cache.json the chat reads:
+// each model's names and reasoning levels.
+type codexModelsCache struct {
+	Models []codexCachedModel `json:"models"`
+}
+
+// codexCachedModel is one model of Codex's models cache.
+type codexCachedModel struct {
+	Slug                     string `json:"slug"`
+	DisplayName              string `json:"display_name"`
+	SupportedReasoningLevels []struct {
+		Effort string `json:"effort"`
+	} `json:"supported_reasoning_levels"`
+	DefaultReasoningLevel string `json:"default_reasoning_level"`
+}
+
+// codexFallbackEfforts are the levels used when the pane has no models cache.
+var codexFallbackEfforts = []string{"low", "medium", "high", "xhigh"}
+
+// codexModelRows converts the model picker's rows to the model route's answer,
+// filling each with the levels of the pane's models cache and the current effort
+// on the current model (spec 88 REQ-WCX-005).
+func codexModelRows(picker codexchat.ModelPicker, cache []codexCachedModel, effort string) []chatModel {
+	models := make([]chatModel, len(picker.Models))
+	for i, row := range picker.Models {
+		models[i] = chatModel{
+			Label:   row.Label,
+			Current: row.Current,
+			Efforts: codexModelEfforts(cache, row.Label),
+		}
+		if row.Current {
+			models[i].Effort = effort
+		}
+	}
+	return models
+}
+
+// codexModelEfforts returns the reasoning levels the cache lists for label,
+// matching display_name first, slug second, and a space/hyphen-normalized form
+// third, all case-insensitively. A model missing from the cache falls back to
+// codexFallbackEfforts so the chat still offers an effort picker.
+func codexModelEfforts(cache []codexCachedModel, label string) []string {
+	if len(cache) == 0 {
+		return append([]string(nil), codexFallbackEfforts...)
+	}
+	want := strings.ToLower(strings.TrimSpace(label))
+	for _, model := range cache {
+		if strings.ToLower(strings.TrimSpace(model.DisplayName)) == want {
+			return codexCacheEfforts(model)
+		}
+	}
+	for _, model := range cache {
+		if strings.ToLower(strings.TrimSpace(model.Slug)) == want {
+			return codexCacheEfforts(model)
+		}
+	}
+	normWant := normalizeCodexModelKey(label)
+	for _, model := range cache {
+		if normalizeCodexModelKey(model.DisplayName) == normWant || normalizeCodexModelKey(model.Slug) == normWant {
+			return codexCacheEfforts(model)
+		}
+	}
+	return append([]string(nil), codexFallbackEfforts...)
+}
+
+// normalizeCodexModelKey folds case, hyphens and whitespace so a display name
+// like "GPT-6.1 Terra" and a slug like "gpt-6.1-terra" match.
+func normalizeCodexModelKey(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(strings.ToLower(s), "-", " ")), "-")
+}
+
+// codexCacheEfforts returns one model's reasoning levels in the cache's order.
+func codexCacheEfforts(model codexCachedModel) []string {
+	var efforts []string
+	seen := make(map[string]bool, len(model.SupportedReasoningLevels))
+	for _, level := range model.SupportedReasoningLevels {
+		effort := strings.ToLower(strings.TrimSpace(level.Effort))
+		if effort == "" || seen[effort] {
+			continue
+		}
+		seen[effort] = true
+		efforts = append(efforts, effort)
+	}
+	return efforts
+}
+
+// readCodexModelsCache reads <CODEX_HOME>/models_cache.json. A missing or
+// unreadable cache reads as no models.
+func readCodexModelsCache(home string) []codexCachedModel {
+	if home == "" {
+		return nil
+	}
+	body, err := os.ReadFile(filepath.Join(home, codexModelsCacheFile))
+	if err != nil {
+		return nil
+	}
+	var cache codexModelsCache
+	if json.Unmarshal(body, &cache) != nil {
+		return nil
+	}
+	return cache.Models
+}
+
+// codexSessionHome is the CODEX_HOME the session's pane runs with: the recorded
+// home, else the owner's (spec 88 REQ-WCX-005).
+func codexSessionHome(sess workbench.Session, home string) string {
+	if dir := strings.TrimSpace(sess.AgentConfigDir); dir != "" {
+		return dir
+	}
+	return codexOwnerHome(home)
+}
+
+// codexModelTarget returns the picker row of label, or -1. Exact label match
+// wins; a normalized fallback lets a transcript slug match its display name.
+func codexModelTarget(picker codexchat.ModelPicker, label string) int {
+	for i, row := range picker.Models {
+		if row.Label == label {
+			return i
+		}
+	}
+	want := normalizeCodexModelKey(label)
+	if want == "" {
+		return -1
+	}
+	for i, row := range picker.Models {
+		if normalizeCodexModelKey(row.Label) == want {
+			return i
+		}
+	}
+	return -1
+}
+
+var (
+	errCodexUnknownEffort    = errors.New("unknown effort")
+	errCodexNoAdvancedPicker = errors.New("the advanced reasoning picker did not open")
+)
+
+// applyCodexEffort drives the open effort picker to effort, confirms it with
+// "s" for this session only and returns the level the footer should name
+// (spec 88 REQ-WCX-005). An empty effort keeps the row Codex marks "(current)",
+// else its "(default)" row. Max and Ultra sit behind the "More reasoning…"
+// row's "Advanced Reasoning" submenu.
+func applyCodexEffort(read func() []string, write func([]byte) error, picker codexchat.EffortPicker, effort string) (string, error) {
+	if len(picker.Levels) == 0 {
+		return "", errCodexUnknownEffort
+	}
+	if effort == "" {
+		target := codexCurrentOrDefault(picker)
+		if target < 0 {
+			target = picker.Cursor
+		}
+		if err := write([]byte(codexchat.EffortSelectKeys(picker, target))); err != nil {
+			return "", err
+		}
+		return strings.ToLower(strings.TrimSpace(picker.Levels[target].Label)), nil
+	}
+	if target := codexEffortRow(picker, effort); target >= 0 {
+		if err := write([]byte(codexchat.EffortSelectKeys(picker, target))); err != nil {
+			return "", err
+		}
+		return effort, nil
+	}
+	if !codexAdvancedEffort(effort) {
+		return "", errCodexUnknownEffort
+	}
+	more := codexMoreRow(picker)
+	if more < 0 {
+		return "", errCodexUnknownEffort
+	}
+	if err := write([]byte(codexchat.EffortMoreKeys(picker, more))); err != nil {
+		return "", err
+	}
+	advanced, ok := waitCodexAdvancedPicker(read)
+	if !ok {
+		return "", errCodexNoAdvancedPicker
+	}
+	target := codexEffortRow(advanced, effort)
+	if target < 0 {
+		return "", errCodexUnknownEffort
+	}
+	if err := write([]byte(codexchat.EffortSelectKeys(advanced, target))); err != nil {
+		return "", err
+	}
+	return effort, nil
+}
+
+// codexCurrentOrDefault returns the row Codex marks "(current)", else the row
+// it marks "(default)", or -1 when neither exists.
+func codexCurrentOrDefault(picker codexchat.EffortPicker) int {
+	for i, level := range picker.Levels {
+		if level.Current {
+			return i
+		}
+	}
+	for i, level := range picker.Levels {
+		if level.Default {
+			return i
+		}
+	}
+	return -1
+}
+
+// codexEffortRow returns the row whose label names effort, or -1. Codex calls
+// the xhigh level "Extra high", and labels compare case-insensitively.
+func codexEffortRow(picker codexchat.EffortPicker, effort string) int {
+	want := codexEffortLabel(effort)
+	for i, level := range picker.Levels {
+		if strings.ToLower(strings.TrimSpace(level.Label)) == want {
+			return i
+		}
+	}
+	return -1
+}
+
+// codexEffortLabel is the picker label of an effort id.
+func codexEffortLabel(effort string) string {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "xhigh", "extra high":
+		return "extra high"
+	default:
+		return strings.ToLower(strings.TrimSpace(effort))
+	}
+}
+
+// codexMoreRow returns the "More reasoning…" row, or -1 when the model has no
+// advanced submenu.
+func codexMoreRow(picker codexchat.EffortPicker) int {
+	for i, level := range picker.Levels {
+		if level.More {
+			return i
+		}
+	}
+	return -1
+}
+
+// codexAdvancedEffort reports whether effort lives in the "Advanced Reasoning"
+// submenu.
+func codexAdvancedEffort(effort string) bool {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "max", "ultra":
+		return true
+	}
+	return false
+}
+
+// waitCodexAdvancedPicker waits for the "Advanced Reasoning" submenu the
+// "More reasoning…" Enter opened, or reports false after chatPickerOpenWait.
+func waitCodexAdvancedPicker(read func() []string) (codexchat.EffortPicker, bool) {
+	deadline := time.Now().Add(chatPickerOpenWait)
+	for {
+		if picker, ok := codexchat.ParseEffortPicker(read()); ok && picker.Advanced {
+			return picker, true
+		}
+		if !time.Now().Before(deadline) {
+			return codexchat.EffortPicker{}, false
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+// waitCodexModelEffort waits until the footer names model and effort, or reports
+// false after chatPickerOpenWait.
+func waitCodexModelEffort(read func() []string, model, effort string) bool {
+	deadline := time.Now().Add(chatPickerOpenWait)
+	for {
+		screen := codexchat.ParseScreen(read())
+		if strings.EqualFold(strings.TrimSpace(screen.Model), strings.TrimSpace(model)) &&
+			codexEffortMatch(screen.Effort, effort) {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+// codexEffortMatch reports whether the footer's effort names want. An empty want
+// matches anything; xhigh and "extra high" are the same level.
+func codexEffortMatch(seen, want string) bool {
+	want = strings.ToLower(strings.TrimSpace(want))
+	if want == "" {
+		return true
+	}
+	seen = strings.ToLower(strings.TrimSpace(seen))
+	if want == "xhigh" || want == "extra high" {
+		return seen == "xhigh" || seen == "extra high"
+	}
+	return seen == want
 }
 
 // pickerIO returns the screen reader, raw writer and named-key presser that
@@ -1157,7 +1822,7 @@ func (s *Server) handleWorkbenchChatCommands(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	if sess.Agent == "agy" {
+	if sess.Agent == "agy" || sess.Agent == "codex" {
 		writeJSON(w, http.StatusOK, struct {
 			Commands []claudechat.Command `json:"commands"`
 		}{Commands: []claudechat.Command{}})
@@ -1465,7 +2130,7 @@ func (s *Server) handleWorkbenchChatAgent(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if sess.Agent == "agy" {
+	if sess.Agent == "agy" || sess.Agent == "codex" {
 		writeAPIError(w, http.StatusNotFound, "not_found", "the agent was not found")
 		return
 	}
@@ -1771,7 +2436,11 @@ type chatHub struct {
 	liveSentAt    time.Time
 	screenEffort  string
 	screenVersion string
-	models        *chatModelsCache
+	// pendingQuestion is true while a Codex question waits for its answer
+	// picker to open: the card shows but the main prompt still takes input
+	// (spec 88 REQ-WCX-005).
+	pendingQuestion bool
+	models          *chatModelsCache
 
 	writeMu      sync.Mutex
 	pickerMu     sync.Mutex
@@ -2010,19 +2679,35 @@ func (h *chatHub) updateLive(sess workbench.Session) {
 		lines, marked = h.mirror.Snapshot()
 	}
 	var (
-		status     string
-		mode       string
-		effort     string
-		model      string
-		version    string
-		inputEmpty bool
-		parsed     *claudechat.Dialog
+		status          string
+		mode            string
+		effort          string
+		model           string
+		version         string
+		inputEmpty      bool
+		screenState     string
+		questionPending bool
+		parsed          *claudechat.Dialog
 	)
-	if h.agent == "agy" {
+	switch h.agent {
+	case "agy":
 		screen := agychat.ParseScreen(lines)
 		status, mode, effort, model = screen.Status, screen.Mode, screen.Effort, screen.Model
 		version, inputEmpty, parsed = screen.Version, screen.InputEmpty, screen.Dialog
-	} else {
+	case "codex":
+		screen := codexchat.ParseScreen(lines)
+		status, effort, model = screen.Status, screen.Effort, screen.Model
+		inputEmpty, parsed = screen.InputEmpty, screen.Dialog
+		questionPending = screen.Question != nil && !screen.Question.Open
+		switch {
+		case screen.Exited:
+			screenState = "exited"
+		case screen.Working:
+			screenState = "working"
+		case screen.Idle:
+			screenState = "idle"
+		}
+	default:
 		screen := claudechat.ParseScreenMarked(lines, marked)
 		status, mode, effort = screen.Status, screen.Mode, screen.Effort
 		inputEmpty, parsed = screen.InputEmpty, screen.Dialog
@@ -2031,8 +2716,11 @@ func (h *chatHub) updateLive(sess workbench.Session) {
 	if state == "" {
 		state = "idle"
 	}
+	if screenState != "" {
+		state = screenState
+	}
 	var dialog *claudechat.Dialog
-	if parsed != nil && (state == "blocked" || chatDialogKind(parsed.Kind)) {
+	if parsed != nil && (state == "blocked" || chatDialogKind(parsed.Kind) || (h.agent == "codex" && parsed.Kind == "dialog")) {
 		dialog = parsed
 	}
 	live := &chatLive{
@@ -2048,6 +2736,7 @@ func (h *chatHub) updateLive(sess workbench.Session) {
 	if b, err := json.Marshal(live); err == nil {
 		h.liveJSON = string(b)
 	}
+	h.pendingQuestion = questionPending
 	h.screenEffort = effort
 	h.screenVersion = version
 }
@@ -2273,11 +2962,13 @@ func (h *chatHub) dropModels() {
 // hasDialog reports whether the hub's live state holds an open dialog, the same
 // state the stream publishes (REQ-WC-031). Reading h.live keeps `say` in step
 // with the updateLive gating, which hides a parsed dialog the chat does not
-// show.
+// show. A Codex question that has not opened its answer picker is not modal:
+// the main prompt still takes input, so it does not block say (spec 88
+// REQ-WCX-005).
 func (h *chatHub) hasDialog() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.live != nil && h.live.Dialog != nil
+	return h.live != nil && h.live.Dialog != nil && !h.pendingQuestion
 }
 
 // currentLive returns the hub's last live state, or nil.

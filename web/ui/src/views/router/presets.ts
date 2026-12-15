@@ -227,9 +227,36 @@ export function isAntigravity(name: string): boolean {
   return antigravityAccounts.has(name) || isAntigravityGroup(name);
 }
 
-/* The subscription runtimes' kinds (spec 39, spec 74). */
+/* The Codex subscription card (spec 87): the built-in account codex and
+   every [providers.<name>] kind = "codex" account. Its picker groups are
+   "ChatGPT" or "ChatGPT · <account>". */
+export const CODEX_ID = "codex";
+export const CODEX_KIND = "codex";
+export const CODEX_GROUP = "ChatGPT";
+
+const codexAccounts = new Set<string>([CODEX_ID]);
+
+export function rememberCodexAccounts(names: string[]): void {
+  for (const name of names) {
+    if (name) {
+      codexAccounts.add(name);
+    }
+  }
+}
+
+/* Whether a picker group is a Codex one. */
+export function isCodexGroup(group: string): boolean {
+  return group === CODEX_GROUP || group.startsWith(CODEX_GROUP + " · ");
+}
+
+/* Codex's names: an account name or a model-picker group. */
+export function isCodex(name: string): boolean {
+  return codexAccounts.has(name) || isCodexGroup(name);
+}
+
+/* The subscription runtimes' kinds (spec 39, spec 74, spec 87). */
 export function isSubscriptionKind(kind: string | undefined): boolean {
-  return kind === CLAUDE_CODE_KIND || kind === ANTIGRAVITY_KIND;
+  return kind === CLAUDE_CODE_KIND || kind === ANTIGRAVITY_KIND || kind === CODEX_KIND;
 }
 
 export function presetById(id: string): ProviderPreset | undefined {
@@ -277,6 +304,11 @@ export function logoFor(provider: ProviderShape | undefined | null, name?: strin
   if (isAntigravity(key) || (provider && provider.kind === ANTIGRAVITY_KIND)) {
     return "antigravity";
   }
+  if (isCodex(key) || (provider && provider.kind === CODEX_KIND)) {
+    /* The Codex mark: the OpenAI logo on a light grey tile, the same file as
+       the Workbench's agent logo. */
+    return "codex";
+  }
   if (!provider) {
     return "";
   }
@@ -293,6 +325,9 @@ export function familyLabel(provider: ProviderShape | undefined | null, name?: s
   if (isAntigravity(key) || (provider && provider.kind === ANTIGRAVITY_KIND)) {
     return "Antigravity";
   }
+  if (isCodex(key) || (provider && provider.kind === CODEX_KIND)) {
+    return "ChatGPT";
+  }
   const preset = provider ? presetFor(provider) : undefined;
   return preset ? preset.label : key;
 }
@@ -304,6 +339,9 @@ export function cardIdFor(provider: ProviderShape): string {
   }
   if (provider.kind === ANTIGRAVITY_KIND) {
     return ANTIGRAVITY_ID;
+  }
+  if (provider.kind === CODEX_KIND) {
+    return CODEX_ID;
   }
   const preset = presetFor(provider);
   return preset ? preset.id : provider.name;

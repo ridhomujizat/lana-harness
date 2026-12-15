@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ridhomujizat/lana-harness/core"
@@ -53,6 +54,10 @@ type Adapter struct {
 	thinkingFormat string
 	kind           string
 	limits         func(router.LimitUpdate)
+	// quotaMu guards quotaPerUnit, the new-api quota units per USD cached
+	// from GET /api/status. Zero means not read yet.
+	quotaMu      sync.Mutex
+	quotaPerUnit float64
 }
 
 // NewAdapter creates an adapter.

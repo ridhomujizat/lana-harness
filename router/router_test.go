@@ -573,6 +573,25 @@ func TestLimits(t *testing.T) {
 
 type providerFunc func(context.Context, core.ChatRequest) (core.ChatStream, error)
 
+// A provider without a balance API (ErrNotSupported) records nothing: no
+// error and no snapshot.
+func TestLimitsUnsupportedBalance(t *testing.T) {
+	bal := &fakeBehavior{balErr: ErrNotSupported}
+	h := newHarness(t, Config{Providers: map[string]core.ProviderConfig{
+		"compat": fakeProvider(t, "compat", bal),
+	}})
+	got := h.r.Limits(context.Background(), true)
+	if bal.balances != 1 {
+		t.Fatalf("balances=%d", bal.balances)
+	}
+	if len(got) != 1 || got[0].Balance != nil || got[0].Error != "" {
+		t.Fatalf("limits=%+v", got)
+	}
+	if _, ok := h.r.limits.snaps["compat"]; ok {
+		t.Fatalf("snapshot recorded: %+v", h.r.limits.snaps["compat"])
+	}
+}
+
 func (f providerFunc) Stream(ctx context.Context, req core.ChatRequest) (core.ChatStream, error) {
 	return f(ctx, req)
 }

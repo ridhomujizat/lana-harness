@@ -140,6 +140,10 @@ func (d providerDocument) poolAccounts(runtime string) map[string]map[string]any
 		out[core.ClaudeCodeProvider] = d.Builtin
 	case core.AntigravityKind:
 		out[core.AntigravityProvider] = d.AgyBuiltin
+	case core.CodexKind:
+		// The built-in Codex account is an ordinary provider entry, and it
+		// exists even without a [providers.codex] table (REQ-CDX-001).
+		out[core.CodexProvider] = d.Providers[core.CodexProvider]
 	default:
 		return nil
 	}
@@ -167,8 +171,9 @@ func (s *Server) handlePutPoolOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	api := body.Runtime == poolRuntimeAPI
-	if body.Runtime != core.ClaudeCodeKind && body.Runtime != core.AntigravityKind && !api {
-		writeRouterInvalid(w, []ConfigIssue{{Key: "runtime", Message: "runtime must be claude-code, antigravity, or api"}})
+	if body.Runtime != core.ClaudeCodeKind && body.Runtime != core.AntigravityKind &&
+		body.Runtime != core.CodexKind && !api {
+		writeRouterInvalid(w, []ConfigIssue{{Key: "runtime", Message: "runtime must be claude-code, antigravity, codex, or api"}})
 		return
 	}
 	if len(body.Order)+len(body.Unpooled) == 0 {
@@ -271,6 +276,8 @@ func (s *Server) handlePutPoolOrder(w http.ResponseWriter, r *http.Request) {
 			table = renderClaudeAccountTable(name, record)
 		case core.AntigravityKind:
 			table = renderAntigravityAccountTable(name, record)
+		case core.CodexKind:
+			table = renderCodexAccountTable(name, record)
 		default:
 			table = renderProviderTable(name, record)
 		}

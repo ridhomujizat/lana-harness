@@ -39,6 +39,9 @@ export interface WorkbenchPanelProps {
   onMenu: (target: MenuTarget) => void;
   onRenameSpace: (spaceId: string) => void;
   onOpenSession: (id: string) => void;
+  /* Closes a session from its row: a close button shows on hover (owner,
+     2026-12-15). */
+  onCloseSession?: (id: string) => void;
   soundOn: boolean;
   onToggleSound: () => void;
   /* Opens the Manage spaces dialog (rename, colour, close several). */
@@ -199,11 +202,11 @@ interface SpaceTag {
 
 /* Agents whose screen dialogs the daemon mirrors as a chat. */
 function hasChatDialog(s: WorkbenchSession): boolean {
-  return s.agent === "claude" || s.agent === "agy";
+  return s.agent === "claude" || s.agent === "agy" || s.agent === "codex";
 }
 
 /* Options that ask for typed text, which a card button cannot give. */
-export const FREE_TEXT_OPTION = /^(type something|write-in|other\b|chat about this|tell (claude|antigravity|it) what)/i;
+export const FREE_TEXT_OPTION = /^(type something|write-in|other\b|chat about this|tell (claude|antigravity|codex|it) what)/i;
 
 /* Dialog text read from the screen can keep the box's left border ("│ ")
    or a quote bar; the card shows the words only. */
@@ -252,6 +255,7 @@ function SessionRow({
   tag,
   showStatus,
   onOpen,
+  onClose,
 }: {
   session: WorkbenchSession;
   active: boolean;
@@ -260,6 +264,7 @@ function SessionRow({
      would repeat the heading (owner, 2026-12-10). */
   showStatus?: boolean;
   onOpen: () => void;
+  onClose?: () => void;
 }) {
   const status = statusOf(session);
   /* Owner, 2026-12-10: one line, the logo and a name, like a plain list.
@@ -269,7 +274,25 @@ function SessionRow({
   const folder = folderOf(session);
   const name = task || (session.agent ? programName(session) : programName(session) + " " + folder);
   const state = status === "blocked" ? "Needs you" : STATUS_LABEL[status];
-  return (
+  /* A working or waiting agent closes on a second click, so a stray click
+     on the hover button never kills a running turn. */
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const timer = setTimeout(() => setArmed(false), 3000);
+    return () => clearTimeout(timer);
+  }, [armed]);
+  const busy = status === "working" || status === "blocked";
+  const close = () => {
+    if (!onClose) return;
+    if (busy && !armed) {
+      setArmed(true);
+      return;
+    }
+    setArmed(false);
+    onClose();
+  };
+  const button = (
     <button
       type="button"
       className={"wbp-row" + (active ? " is-active" : "")}
@@ -293,6 +316,24 @@ function SessionRow({
       <LanaAvatar session={session} />
       {showStatus || status === "working" ? <StateGlyph status={status} /> : null}
     </button>
+  );
+  if (!onClose) return button;
+  return (
+    <div className={"wbp-row-wrap" + (armed ? " is-armed" : "")}>
+      {button}
+      <button
+        type="button"
+        className="wbp-row-x"
+        aria-label={armed ? "Click again to close " + name : "Close " + name}
+        data-tip={armed ? "Click again to close" : busy ? "Close (agent is " + state.toLowerCase() + ")" : "Close"}
+        onClick={(e) => {
+          e.stopPropagation();
+          close();
+        }}
+      >
+        <Ic name="x" size={14} />
+      </button>
+    </div>
   );
 }
 
@@ -416,6 +457,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
       tag={withTag ? tagOf(s) : undefined}
       showStatus={bySpace}
       onOpen={() => props.onOpenSession(s.id)}
+      onClose={props.onCloseSession ? () => props.onCloseSession?.(s.id) : undefined}
     />
   );
 
@@ -477,6 +519,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
                 active={s.id === focusSession}
                 tag={cardTag ? tagOf(s) : undefined}
                 onOpen={() => props.onOpenSession(s.id)}
+                onClose={props.onCloseSession ? () => props.onCloseSession?.(s.id) : undefined}
               />
             ))}
           </Section>
