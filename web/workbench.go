@@ -54,7 +54,7 @@ type WorkbenchBackend interface {
 	// Codex CODEX_HOME), "" for the built-in one (spec 82 REQ-WAS-002, spec 83
 	// REQ-WAG-003, spec 88 REQ-WCX-004).
 	SwitchAccount(ctx context.Context, id, agent, configDir string) (workbench.Session, error)
-	Resize(ctx context.Context, id string, cols, rows int) error
+	Resize(ctx context.Context, id string, cols, rows, width, height int) error
 	Layout(ctx context.Context) (json.RawMessage, error)
 	SetLayout(ctx context.Context, layout json.RawMessage) error
 	Attach(ctx context.Context, id, mode string) (io.ReadWriteCloser, error)
@@ -432,8 +432,10 @@ func (s *Server) handleWorkbenchResize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Cols int `json:"cols"`
-		Rows int `json:"rows"`
+		Cols   int `json:"cols"`
+		Rows   int `json:"rows"`
+		Width  int `json:"width"`
+		Height int `json:"height"`
 	}
 	if !decodeJSONObject(w, r, workbenchBodyLimit, &body) {
 		return
@@ -442,7 +444,7 @@ func (s *Server) handleWorkbenchResize(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "cols and rows must be positive")
 		return
 	}
-	if err := backend.Resize(r.Context(), r.PathValue("id"), body.Cols, body.Rows); err != nil {
+	if err := backend.Resize(r.Context(), r.PathValue("id"), body.Cols, body.Rows, body.Width, body.Height); err != nil {
 		s.writeWorkbenchError(w, "workbench resize", err)
 		return
 	}
@@ -684,9 +686,11 @@ func pumpWorkbenchInput(ctx context.Context, conn *websocket.Conn, backend Workb
 			}
 		case websocket.MessageText:
 			var message struct {
-				Type string `json:"type"`
-				Cols int    `json:"cols"`
-				Rows int    `json:"rows"`
+				Type   string `json:"type"`
+				Cols   int    `json:"cols"`
+				Rows   int    `json:"rows"`
+				Width  int    `json:"width"`
+				Height int    `json:"height"`
 			}
 			if json.Unmarshal(data, &message) != nil || message.Type != "resize" {
 				continue
@@ -694,7 +698,7 @@ func pumpWorkbenchInput(ctx context.Context, conn *websocket.Conn, backend Workb
 			if message.Cols <= 0 || message.Rows <= 0 {
 				continue
 			}
-			if err := backend.Resize(ctx, id, message.Cols, message.Rows); err != nil {
+			if err := backend.Resize(ctx, id, message.Cols, message.Rows, message.Width, message.Height); err != nil {
 				if errors.Is(err, workbench.ErrNotFound) {
 					return
 				}

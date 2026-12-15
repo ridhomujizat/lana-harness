@@ -143,8 +143,12 @@ func (s *server) restoreOne(rec sessionRecord, mode string) (*session, string, e
 		// A session that ran an agent comes back as a login shell in the
 		// agent's directory, with the conversation resumed (REQ-WR-022).
 		dir := firstDir(rec.AgentCwd, rec.LastDir, rec.Dir, home)
+		env := rec.Env
+		if rec.Agent == AgentCodex {
+			env = codexTermEnv(s.home, env)
+		}
 		ss, err := newSession(rec.ID, CreateOptions{
-			Dir: dir, Env: rec.Env, Cols: rec.Cols, Rows: rec.Rows,
+			Dir: dir, Env: env, Cols: rec.Cols, Rows: rec.Rows,
 			Title: rec.Title, Labels: rec.Labels,
 		}, notify)
 		if err != nil {
@@ -446,6 +450,9 @@ func (s *server) do(req Request) (any, error) {
 		if err := ValidateCreateInput(o.Input); err != nil {
 			return nil, err
 		}
+		if launchesCodex(o.Command, o.Input) {
+			o.Env = codexTermEnv(s.home, o.Env)
+		}
 		id := newID()
 		ss, err := newSession(id, o, func() { s.hub.markDirty(id) })
 		if err != nil {
@@ -507,7 +514,7 @@ func (s *server) do(req Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		ss.resize(req.Cols, req.Rows)
+		ss.resize(req.Cols, req.Rows, req.Width, req.Height)
 		return nil, nil
 	case "layout.get":
 		s.mu.Lock()

@@ -1,5 +1,6 @@
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { ImageAddon } from "@xterm/addon-image";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -9,6 +10,7 @@ import { LAYOUT_SETTLED, layoutAnimating } from "../app/layout-motion";
 import { attachURL, uploadWorkbenchDrops, type AttachMode } from "../api/workbench";
 import { dropText, openTerminalLink, takeNativeDragPaths, terminalKey, type NativeDrag } from "./workbench-model";
 import { splitReplay, startsWithSizeMarker } from "./workbench-replay";
+import { createIIPSizer } from "./workbench-iip";
 import { createDragHover } from "./drag-hover";
 import { activationAllowed, matchLinksInLine, wrappedLink, type TermLine } from "./workbench-links";
 
@@ -189,6 +191,12 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
   term.loadAddon(new Unicode11Addon());
   term.unicode.activeVersion = "11";
   term.loadAddon(new WebLinksAddon((_e, uri) => openTerminalLink(uri)));
+  /* Inline images: SIXEL (Codex) and iTerm's inline image protocol (omp, with
+     PI_FORCE_IMAGE_PROTOCOL=iterm2 from the core). The addon also answers the
+     DA1 and CSI 14/16 t pixel-size queries the programs send to pick a size.
+     The cache can hold many terminals, so each keeps at most 32 MB of image
+     data; older images give way to a placeholder. */
+  term.loadAddon(new ImageAddon({ storageLimit: 32 }));
   /* term.open() runs on the first attach, when the host is in the pane box, so
      xterm measures the web font against a real layout (as the effect used to). */
   /* Spec 61 REQ-WP-010: offer the file paths on a line to the preview. The
@@ -316,9 +324,19 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
     }
   };
 
+  /* The terminal's size in CSS pixels, which the core sets as the pty's pixel
+     size: Codex reads it (TIOCGWINSZ) to size its sixel images. xterm keeps
+     the cell size private; null until the renderer has measured it. */
+  const pixelSize = (): { width: number; height: number } | null => {
+    const core = (term as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { width: number; height: number } } } } } })._core;
+    const cell = core?._renderService?.dimensions?.css?.cell;
+    if (!cell || !(cell.width > 0) || !(cell.height > 0)) return null;
+    return { width: Math.round(cell.width * term.cols), height: Math.round(cell.height * term.rows) };
+  };
+
   const sendResize = () => {
     if (!shown || !owner || mode !== "control" || !open()) return;
-    socket!.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+    socket!.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows, ...pixelSize() }));
   };
 
   const setOwner = (value: boolean) => {
@@ -433,6 +451,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
       host.style.visibility = "";
     });
   };
+  const iip = createIIPSizer();
   const receive = (bytes: Uint8Array) => {
     if (expectFirst) {
       expectFirst = false;
@@ -493,6 +512,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
       }
       gen++;
       carry = new Uint8Array(0);
+      iip.reset();
       expectFirst = true;
       parsing = false;
       replaying = true;
@@ -506,7 +526,10 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
       }, 8000);
     };
     ws.onmessage = (event) => {
-      if (event.data instanceof ArrayBuffer) receive(new Uint8Array(event.data));
+      if (!(event.data instanceof ArrayBuffer)) return;
+      /* omp's inline images need a size= the image addon insists on. */
+      const bytes = iip.feed(new Uint8Array(event.data));
+      if (bytes.length > 0) receive(bytes);
     };
     ws.onclose = (event) => {
       if (disposed || socket !== ws) return;

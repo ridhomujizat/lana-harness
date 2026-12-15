@@ -86,7 +86,7 @@ func TestAttachRedrawNudgeKeepsLaterResize(t *testing.T) {
 	// Observe the nudge, then resize from another client inside the window.
 	waitPtySize(t, s, 39, 100, 2*time.Second)
 	start := time.Now()
-	s.resize(120, 50)
+	s.resize(120, 50, 0, 0)
 	waitPtySize(t, s, 50, 120, time.Second)
 
 	// Keep watching past the moment the delayed restore fires; a restore that

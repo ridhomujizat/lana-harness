@@ -45,8 +45,9 @@ type fakeWorkbench struct {
 }
 
 type workbenchResizeCall struct {
-	id         string
-	cols, rows int
+	id            string
+	cols, rows    int
+	width, height int
 }
 
 func newFakeWorkbench() *fakeWorkbench {
@@ -142,13 +143,13 @@ func (f *fakeWorkbench) SwitchAccount(_ context.Context, id, agent, configDir st
 	return workbench.Session{}, workbench.ErrNotFound
 }
 
-func (f *fakeWorkbench) Resize(_ context.Context, id string, cols, rows int) error {
+func (f *fakeWorkbench) Resize(_ context.Context, id string, cols, rows, width, height int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.has(id) {
 		return workbench.ErrNotFound
 	}
-	f.resizes = append(f.resizes, workbenchResizeCall{id: id, cols: cols, rows: rows})
+	f.resizes = append(f.resizes, workbenchResizeCall{id: id, cols: cols, rows: rows, width: width, height: height})
 	return nil
 }
 
