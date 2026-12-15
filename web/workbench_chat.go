@@ -3080,17 +3080,35 @@ func (h *chatHub) stop() {
 		h.mu.Unlock()
 
 		h.writeMu.Lock()
-		h.controlGen++
-		if h.controlTimer != nil {
-			h.controlTimer.Stop()
-			h.controlTimer = nil
-		}
-		if h.control != nil {
-			_ = h.control.Close()
-			h.control = nil
-		}
+		h.closeControl()
 		h.writeMu.Unlock()
 	})
+}
+
+// openControl opens a control attachment and drains its output, so an unread
+// stream never fills the core's send queue and gets dropped.
+func (h *chatHub) openControl() (io.ReadWriteCloser, error) {
+	stream, err := h.srv.workbenchBackend().Attach(h.ctx, h.id, workbenchModeControl)
+	if err != nil {
+		return nil, err
+	}
+	go func() { _, _ = io.Copy(io.Discard, stream) }()
+	return stream, nil
+}
+
+// closeControl closes the cached control attachment and its idle timer. The
+// caller holds h.writeMu. controlGen advances so a stale expireWriter cannot
+// close a replacement stream.
+func (h *chatHub) closeControl() {
+	h.controlGen++
+	if h.controlTimer != nil {
+		h.controlTimer.Stop()
+		h.controlTimer = nil
+	}
+	if h.control != nil {
+		_ = h.control.Close()
+		h.control = nil
+	}
 }
 
 // write sends bytes to the pane through the hub's control attachment, opening
@@ -3099,14 +3117,23 @@ func (h *chatHub) write(b []byte) error {
 	h.writeMu.Lock()
 	defer h.writeMu.Unlock()
 	if h.control == nil {
-		stream, err := h.srv.workbenchBackend().Attach(h.ctx, h.id, workbenchModeControl)
+		stream, err := h.openControl()
 		if err != nil {
 			return err
 		}
 		h.control = stream
 	}
 	if _, err := h.control.Write(b); err != nil {
-		return err
+		h.closeControl()
+		stream, aerr := h.openControl()
+		if aerr != nil {
+			return aerr
+		}
+		h.control = stream
+		if _, werr := h.control.Write(b); werr != nil {
+			h.closeControl()
+			return werr
+		}
 	}
 	h.controlGen++
 	gen := h.controlGen
