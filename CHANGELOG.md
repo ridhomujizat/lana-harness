@@ -7,6 +7,17 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.25] - 2026-12-16
+
+### Added
+
+- Workbench terminals show inline images. omp draws them in every pane (iTerm2 images). Codex draws them over sixel in panes started as Codex (New space, an account's New tab, or a restored Codex pane). A Codex typed by hand into a shell pane still shows no images.
+- The terminal's pixel size reaches the pane, so programs can size their images to the cells.
+
+### Changed
+
+- Replay after reattach or reload leaves images out, so a long image can never come back as a block of text.
+
 ## [0.6.0-beta.24] - 2026-12-15
 
 ### Added
