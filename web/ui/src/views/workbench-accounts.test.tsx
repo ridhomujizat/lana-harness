@@ -1088,7 +1088,7 @@ describe("Agent hook switch", () => {
     expect(agentHookCount([])).toBe("Installed in 0 of 0 folders.");
   });
 
-  it("the popup has no switch, only a line that links to Settings > General", async () => {
+  it("the popup has no switch, only a line that links to Settings > Workbench", async () => {
     vi.mocked(workbench.getAgentHook).mockResolvedValue({
       enabled: true,
       state: "on",
@@ -1098,7 +1098,7 @@ describe("Agent hook switch", () => {
     const onClose = vi.fn();
     render(<AccountsPanel actions={actions()} onClose={onClose} />);
     const link = await screen.findByRole("link", { name: "Hooks: 1/2 folders" });
-    expect(link.getAttribute("href")).toBe("#/settings/general");
+    expect(link.getAttribute("href")).toBe("#/settings/workbench");
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();
     fireEvent.click(link);

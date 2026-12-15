@@ -81,6 +81,12 @@ type session struct {
 	// restart (spec 60 REQ-WR-024); both clear when it exits or restarts.
 	restored     time.Time
 	resumedAgent string
+	// pendingLine and pendingResume hold the resume a mode-open restore leaves
+	// for the pane's first attach (spec 89 REQ-WLR-001, REQ-WLR-004). They
+	// clear when the resume runs, when the session exits, is killed or
+	// restarts.
+	pendingLine   string
+	pendingResume func()
 	// switching is set while an account switch runs in the session (spec 82
 	// REQ-WAS-002), so a second one is refused.
 	switching bool
@@ -266,6 +272,25 @@ func (s *session) typeResume(line string) {
 	_, _ = p.write([]byte(line + "\r"))
 }
 
+// takePendingResumeLocked takes the lazy resume a mode-open restore left for
+// the session and clears it, so only the first attach runs it (spec 89
+// REQ-WLR-004). The session lock is held.
+func (s *session) takePendingResumeLocked() func() {
+	resume := s.pendingResume
+	s.pendingLine, s.pendingResume = "", nil
+	return resume
+}
+
+// clearPendingResumeLocked drops a pending lazy resume (spec 89 REQ-WLR-004).
+// The session lock is held.
+func (s *session) clearPendingResumeLocked() {
+	s.pendingLine, s.pendingResume = "", nil
+}
+
+// resumePendingLocked reports whether a lazy resume waits for the pane's first
+// attach (spec 89 REQ-WLR-005). The session lock is held.
+func (s *session) resumePendingLocked() bool { return s.pendingResume != nil }
+
 // onProgress records the OSC 9;4 progress report, e.g. "4;0;100". It is called
 // from the emulator while the session lock is held.
 func (s *session) onProgress(progress string) { s.oscProgress = progress }
@@ -350,6 +375,7 @@ func (s *session) run(p *pty) {
 		}
 		s.mu.Lock()
 		s.exited, s.exitCode = true, code
+		s.clearPendingResumeLocked()
 		s.emu.close()
 		if s.controls == 0 {
 			s.bellNeeds = true
@@ -500,6 +526,7 @@ var redrawNudgeDelay = 150 * time.Millisecond
 func (s *session) attach(conn net.Conn, mode string, cols, rows int, initial []byte) {
 	a := &attached{conn: conn, out: make(chan []byte, attachQueue), mode: mode}
 	s.mu.Lock()
+	resume := s.takePendingResumeLocked()
 	p := s.p
 	if cols > 0 && rows > 0 {
 		s.cols, s.rows = cols, rows
@@ -524,6 +551,11 @@ func (s *session) attach(conn net.Conn, mode string, cols, rows int, initial []b
 	width, height := s.cols, s.rows
 	s.mu.Unlock()
 
+	// Spec 89 REQ-WLR-004: the first attach of any mode runs the pending
+	// resume once; later attaches find it cleared.
+	if resume != nil {
+		go resume()
+	}
 	go a.writer()
 	if exited {
 		return
@@ -636,6 +668,7 @@ func (s *session) resize(cols, rows int) {
 // kill hangs up a running session and waits for it to end.
 func (s *session) kill() {
 	s.mu.Lock()
+	s.clearPendingResumeLocked()
 	exited, done, p := s.exited, s.done, s.p
 	s.mu.Unlock()
 	if exited {
@@ -685,6 +718,7 @@ func (s *session) restart() error {
 	// A restart is a fresh run, not a restore, so the restored markers go away
 	// (spec 60 REQ-WR-024, REQ-WR-025).
 	s.restored, s.resumedAgent = time.Time{}, ""
+	s.clearPendingResumeLocked()
 	s.bellOsc, s.bellEsc = false, false
 	s.done = make(chan struct{})
 	notify := s.notify
@@ -828,7 +862,9 @@ func (s *session) applyAgentFoundLocked(label string, pid int, found agentFound)
 // reboot is offered back but an old one is not (spec 60 REQ-WR-005). The
 // session lock is held.
 func (s *session) expireAgentLocked(now time.Time) {
-	if s.rAgent == "" || now.Sub(s.agentSeen) <= agentPersistTTL {
+	// Spec 89 REQ-WLR-003: a pending pane keeps its persisted agent fields
+	// however long it waits for its first attach.
+	if s.rAgent == "" || s.resumePendingLocked() || now.Sub(s.agentSeen) <= agentPersistTTL {
 		return
 	}
 	s.rAgent, s.agentSession, s.agentCwd, s.agentConfigDir = "", "", "", ""
@@ -931,6 +967,8 @@ func (s *session) info() Session {
 			out.Restored = &restored
 		}
 		out.ResumedAgent = s.resumedAgent
+		// Spec 89 REQ-WLR-005: the UI can say why the agent is not running.
+		out.ResumePending = s.resumePendingLocked()
 	}
 	out.AccountSwitch, out.ConversationAgent, out.ConversationID, out.AgentConfigDir = s.switchStateLocked()
 	return out

@@ -104,8 +104,10 @@ func (s *server) restore() {
 		logf("%v", err)
 		return
 	}
+	// Spec 89 REQ-WLR-002: the restore mode is read once, at restore.
+	mode := readRestoreMode(s.home)
 	for _, rec := range recs {
-		ss, line, err := s.restoreOne(rec)
+		ss, line, err := s.restoreOne(rec, mode)
 		if err != nil {
 			logf("restore %s: %v", rec.ID, err)
 			rec.Exited, rec.ExitCode = true, -1
@@ -126,10 +128,11 @@ func (s *server) restore() {
 }
 
 // restoreOne builds the session a record comes back as. The second return is
-// the resume line typed into it, "" when nothing was typed. A running record
-// that cannot be started returns no session and the error, so the caller
+// the resume line typed into it, "" when nothing was typed; a mode-open lazy
+// restore reports it as "pending: <line>" (spec 89 REQ-WLR-001). A running
+// record that cannot be started returns no session and the error, so the caller
 // downgrades it to an exited session (spec 60 REQ-WR-021, REQ-WR-022).
-func (s *server) restoreOne(rec sessionRecord) (*session, string, error) {
+func (s *server) restoreOne(rec sessionRecord, mode string) (*session, string, error) {
 	notify := func() { s.hub.markDirty(rec.ID) }
 	home, _ := os.UserHomeDir()
 	switch {
@@ -156,20 +159,37 @@ func (s *server) restoreOne(rec sessionRecord) (*session, string, error) {
 			return ss, "", nil
 		}
 		line, _ := resumeLine(rec.Agent, rec.AgentSession, rec.AgentConfigDir, home, sessionEnv(rec.ID, rec.Env))
-		ss.mu.Lock()
-		ss.resumedAgent = rec.Agent
-		ss.mu.Unlock()
-		go func() {
-			// Spec 81 REQ-SMC-005: a named account's claude gets the built-in
-			// account's MCP servers before it is resumed. The mirror may wait
-			// on the account's lock, so it runs here, off the restore path.
+		if mode == RestoreOff {
+			// Spec 89 REQ-WLR-001: nothing is typed and no pending resume is
+			// kept.
+			return ss, "", nil
+		}
+		// Spec 81 REQ-SMC-005: a named account's claude gets the built-in
+		// account's MCP servers before it is resumed. The mirror may wait on
+		// the account's lock, so it runs here, off the restore path.
+		resume := func() {
 			if line != "" {
 				mirrorRestoredClaude(rec.Agent, rec.AgentConfigDir, s.home, home)
 				relinkRestoredAgy(rec.Agent, rec.AgentConfigDir, s.home, home)
 				shareRestoredCodex(rec.Agent, rec.AgentConfigDir, s.home)
 			}
 			ss.typeResume(line)
-		}()
+		}
+		if mode == RestoreOpen && line != "" {
+			// Spec 89 REQ-WLR-001, REQ-WLR-004: the pane waits as its login
+			// shell until its first attach, which runs the same prep and resume
+			// line as startup.
+			ss.mu.Lock()
+			ss.resumedAgent = rec.Agent
+			ss.pendingLine = line
+			ss.pendingResume = resume
+			ss.mu.Unlock()
+			return ss, "pending: " + line, nil
+		}
+		ss.mu.Lock()
+		ss.resumedAgent = rec.Agent
+		ss.mu.Unlock()
+		go resume()
 		return ss, line, nil
 	case len(rec.Command) == 0 || isShellCommand(rec.Command[0]):
 		// A shell comes back as itself in its last directory; what ran inside
