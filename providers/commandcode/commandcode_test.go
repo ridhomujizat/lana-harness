@@ -102,8 +102,11 @@ func TestStreamRequestAndEvents(t *testing.T) {
 	if got := gotHeader.Get("Authorization"); got != "Bearer "+testKey {
 		t.Errorf("Authorization = %q", got)
 	}
-	if gotHeader.Get("x-command-code-version") == "" || gotHeader.Get("x-project-slug") == "" {
-		t.Errorf("identity headers missing: %v", gotHeader)
+	if got := gotHeader.Get("x-command-code-version"); got != "1.96.2" {
+		t.Errorf("x-command-code-version = %q, want 1.96.2", got)
+	}
+	if gotHeader.Get("x-project-slug") == "" {
+		t.Error("x-project-slug header missing")
 	}
 	if gotHeader.Get("x-session-id") != gotBody["threadId"] {
 		t.Errorf("x-session-id %q != threadId %v", gotHeader.Get("x-session-id"), gotBody["threadId"])
