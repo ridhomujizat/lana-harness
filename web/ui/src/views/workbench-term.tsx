@@ -26,7 +26,10 @@ export const TERMINAL_THEME: ITheme = {
   foreground: "#E8E6E1",
   cursor: "#E8E6E1",
   cursorAccent: "#2A2826",
-  selectionBackground: "#4A4845",
+  /* xterm shows an opaque selection colour at 30%, which vanished on the dark
+     pane; a colour with its own alpha is used as is. */
+  selectionBackground: "#E8E6E159",
+  selectionInactiveBackground: "#E8E6E133",
   black: "#2A2927",
   red: "#F08A80",
   green: "#7FD39A",

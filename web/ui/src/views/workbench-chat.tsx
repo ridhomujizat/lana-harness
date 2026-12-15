@@ -18,6 +18,7 @@ import {
 } from "../api/workbench-chat";
 import { Composer, modelLabel } from "./workbench-chat-composer";
 import { AgentLogo } from "./agent-logo";
+import { createDragHover } from "./drag-hover";
 import { FallbackCard, PermissionCard, PlanCard, QuestionCard, ScreenQuestionCard, type CardActions } from "./workbench-chat-cards";
 import { BackgroundTray, SubagentRow, TasksContext } from "./workbench-chat-tasks";
 import { CLAUDE_TESTED_VERSION, ackVersion, ackedVersion, isUntestedClaude } from "./workbench-chat-version";
@@ -763,6 +764,8 @@ export function ChatPane(props: ChatPaneProps) {
   const [toast, setToast] = useState("");
   const [drops, setDrops] = useState<File[] | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [dragHover] = useState(() => createDragHover(setDragging));
+  useEffect(() => dragHover.end, [dragHover]);
   const [keyBusy, setKeyBusy] = useState(false);
   const [versionAck, setVersionAck] = useState(ackedVersion);
   const scroller = useRef<HTMLDivElement>(null);
@@ -965,15 +968,13 @@ export function ChatPane(props: ChatPaneProps) {
       onDragOver={(e) => {
         if (readOnly || !Array.from(e.dataTransfer.types).includes("Files")) return;
         e.preventDefault();
-        setDragging(true);
+        dragHover.over();
       }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDragging(false);
-      }}
+      onDragLeave={(e) => dragHover.leave(e.currentTarget, e.relatedTarget)}
       onDrop={(e) => {
         if (readOnly) return;
         e.preventDefault();
-        setDragging(false);
+        dragHover.end();
         const list = Array.from(e.dataTransfer.files || []);
         if (list.length) setDrops(list);
       }}

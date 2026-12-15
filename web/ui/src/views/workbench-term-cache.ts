@@ -9,6 +9,7 @@ import { LAYOUT_SETTLED, layoutAnimating } from "../app/layout-motion";
 import { attachURL, uploadWorkbenchDrops, type AttachMode } from "../api/workbench";
 import { dropText, openTerminalLink, takeNativeDragPaths, terminalKey, type NativeDrag } from "./workbench-model";
 import { splitReplay, startsWithSizeMarker } from "./workbench-replay";
+import { createDragHover } from "./drag-hover";
 import { activationAllowed, matchLinksInLine, wrappedLink, type TermLine } from "./workbench-links";
 
 /* The Workbench terminal cache (owner report 2026-11-19: switching tabs or
@@ -651,24 +652,21 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
      daemon, which returns where it saved them. Text is typed as is. The paste
      goes through xterm, so a program that asked for bracketed paste (Claude Code)
      sees one paste and can attach an image path. */
-  let dragDepth = 0;
+  const dragHover = createDragHover(setDropping);
   const acceptsDrop = (dt: DataTransfer | null) =>
     mode === "control" && !!dt && (dragHasFiles(dt) || Array.from(dt.types).includes("text/plain"));
   const dragEnter = (e: DragEvent) => {
     if (!acceptsDrop(e.dataTransfer)) return;
     e.preventDefault();
-    dragDepth++;
-    setDropping(true);
+    dragHover.over();
   };
   const dragOver = (e: DragEvent) => {
     if (!acceptsDrop(e.dataTransfer)) return;
     e.preventDefault();
     e.dataTransfer!.dropEffect = "copy";
+    dragHover.over();
   };
-  const dragLeave = () => {
-    dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) setDropping(false);
-  };
+  const dragLeave = (e: DragEvent) => dragHover.leave(e.currentTarget, e.relatedTarget);
   const typeDrop = (text: string) => {
     if (disposed || text === "") return;
     onFocus?.();
@@ -678,8 +676,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
   };
   const drop = (e: DragEvent) => {
     const dt = e.dataTransfer;
-    dragDepth = 0;
-    setDropping(false);
+    dragHover.end();
     if (!acceptsDrop(dt)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -780,6 +777,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    dragHover.end();
     clearTimeout(retryTimer);
     clearTimeout(resizeTimer);
     clearTimeout(replayTimer);
