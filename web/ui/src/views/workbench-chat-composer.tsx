@@ -340,7 +340,15 @@ export function Composer(props: ComposerProps) {
     }
     if (effort) setPendingEffort({ value: effort, base: props.effort });
     chatModel(sessionId, effort ? { model, effort } : { model })
-      .then(() => setAgyModels(null))
+      /* Keep the list: the menu can still be open (an effort pick leaves it
+         open), and the list is only read when the menu opens. */
+      .then(() =>
+        setAgyModels((list) =>
+          list
+            ? list.map((m) => (m.label === model ? { ...m, current: true, effort: effort ?? m.effort } : { ...m, current: false, effort: "" }))
+            : list,
+        ),
+      )
       .catch((err) => {
         setPendingModel(null);
         setPendingEffort(null);
@@ -709,7 +717,11 @@ export function Composer(props: ComposerProps) {
                 </>
               )}
               <div className="wbc-pop-foot">
-                {working ? "Applies when " + agent.name + " is idle" : "Set with /model in the pane · also " + agent.name + "'s default"}
+                {working
+                  ? "Applies when " + agent.name + " is idle"
+                  : agent.id === "codex"
+                    ? "Set with /model in the pane · this session only"
+                    : "Set with /model in the pane · also " + agent.name + "'s default"}
               </div>
             </Pop>
           </Anchor>
