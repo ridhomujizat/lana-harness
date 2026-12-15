@@ -382,3 +382,189 @@ func TestParseScreenQuestionRecommendedOption(t *testing.T) {
 		t.Errorf("Options[1].Label = %q, want %q", d.Options[1].Label, "GraphQL")
 	}
 }
+
+func TestParseScreenPermissionDialogWrappedOptions(t *testing.T) {
+	lines := []string{
+		"Command",
+		strings.Repeat("─", 80),
+		"Reason: Pushing to `origin development` updates the remote `development` branch on GitHub, landing work on a shared/publicly hosted",
+		"branch that cannot be guaranteed to be private or unseen by others.",
+		"Requesting permission for:",
+		"  git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development commit -m \"feat(workbench): add Codex chat modes",
+		"and direct option shortcuts\" && git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development push origin",
+		"development && git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development log -n 3 --oneline",
+		"",
+		"Run this command?",
+		"> 1. Yes, run command",
+		"  2. Yes, and always allow in this conversation for commands that start with 'git -C /Users/ridho/coding/project/self-tool/lana-harness-",
+		"worktree/development c...'",
+		"  3. Yes, and always allow for commands that start with 'git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development",
+		"c...' (Persist to settings.json)",
+		"  4. No, cancel",
+		"",
+		"  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command",
+		"esc to cancel                                                                  Gemini 4 Neon · xhigh",
+	}
+
+	s := ParseScreen(lines)
+	d := s.Dialog
+	if d == nil {
+		t.Fatal("Dialog = nil")
+	}
+	if d.Kind != "permission" {
+		t.Errorf("Kind = %q, want permission", d.Kind)
+	}
+	if d.Title != "Run this command?" {
+		t.Errorf("Title = %q, want %q", d.Title, "Run this command?")
+	}
+	wantOptions := []claudechat.DialogOption{
+		{Key: "1", Label: "Yes, run command", Selected: true},
+		{Key: "2", Label: "Yes, and always allow in this conversation for commands that start with 'git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development c...'"},
+		{Key: "3", Label: "Yes, and always allow for commands that start with 'git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development c...' (Persist to settings.json)"},
+		{Key: "4", Label: "No, cancel"},
+	}
+	if !slices.Equal(d.Options, wantOptions) {
+		t.Fatalf("Options =\n%+v\nwant:\n%+v", d.Options, wantOptions)
+	}
+	for _, line := range d.Lines {
+		if strings.Contains(line, "Yes, run command") || strings.Contains(line, "Persist to settings.json") {
+			t.Errorf("option leaked into Lines: %q", line)
+		}
+	}
+}
+
+func TestParseScreenWrappedLastOption(t *testing.T) {
+	lines := []string{
+		strings.Repeat("─", 40),
+		"Run this command?",
+		"  1. Yes, run command",
+		"  2. Yes, and always allow in",
+		"     this conversation",
+		"> 3. No, cancel and explain what to do",
+		"instead on a narrow screen",
+		"",
+		"  ↑/↓ Navigate · tab Amend",
+	}
+	d := ParseScreen(lines).Dialog
+	if d == nil {
+		t.Fatal("Dialog = nil")
+	}
+	want := []claudechat.DialogOption{
+		{Key: "1", Label: "Yes, run command"},
+		{Key: "2", Label: "Yes, and always allow in this conversation"},
+		{Key: "3", Label: "No, cancel and explain what to do instead on a narrow screen", Selected: true},
+	}
+	if !slices.Equal(d.Options, want) {
+		t.Fatalf("Options = %+v, want %+v", d.Options, want)
+	}
+}
+
+func TestParseScreenWrappedOptionNumberLikeContinuation(t *testing.T) {
+	lines := []string{
+		strings.Repeat("─", 40),
+		"Run this command?",
+		"> 1. Yes, run command",
+		"  2. Yes, and always allow for commands that start with 'echo",
+		"1. hello'",
+		"  3. No, cancel",
+		"",
+		"  ↑/↓ Navigate",
+	}
+	d := ParseScreen(lines).Dialog
+	if d == nil {
+		t.Fatal("Dialog = nil")
+	}
+	want := []claudechat.DialogOption{
+		{Key: "1", Label: "Yes, run command", Selected: true},
+		{Key: "2", Label: "Yes, and always allow for commands that start with 'echo 1. hello'"},
+		{Key: "3", Label: "No, cancel"},
+	}
+	if !slices.Equal(d.Options, want) {
+		t.Fatalf("Options = %+v, want %+v", d.Options, want)
+	}
+}
+
+func TestParseScreenNumberedBodyBeforeOptions(t *testing.T) {
+	lines := []string{
+		strings.Repeat("─", 40),
+		"Reason:",
+		"  1. Commits changes",
+		"  2. Pushes to remote",
+		"Run this command?",
+		"> 1. Yes, run command",
+		"  2. No, cancel",
+		"",
+		"  ↑/↓ Navigate",
+	}
+	d := ParseScreen(lines).Dialog
+	if d == nil {
+		t.Fatal("Dialog = nil")
+	}
+	if d.Title != "Run this command?" {
+		t.Errorf("Title = %q, want %q", d.Title, "Run this command?")
+	}
+	want := []claudechat.DialogOption{
+		{Key: "1", Label: "Yes, run command", Selected: true},
+		{Key: "2", Label: "No, cancel"},
+	}
+	if !slices.Equal(d.Options, want) {
+		t.Fatalf("Options = %+v, want %+v", d.Options, want)
+	}
+}
+
+func TestParseScreenQuestionWrappedOption(t *testing.T) {
+	lines := []string{
+		strings.Repeat("─", 40),
+		"",
+		"Question 1/2: Which approach should we take?",
+		"",
+		"> 1. (Recommended) Keep parsing inside /internal/workbench/",
+		"agychat/screen.go",
+		"  2. Rewrite every screen parser at once",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · → Next · enter Select · esc Skip",
+	}
+	d := ParseScreen(lines).Dialog
+	if d == nil || d.Kind != "question" {
+		t.Fatalf("Dialog = %+v, want question", d)
+	}
+	want := []claudechat.DialogOption{
+		{Key: "1", Label: "Keep parsing inside /internal/workbench/agychat/screen.go (Recommended)", Selected: true},
+		{Key: "2", Label: "Rewrite every screen parser at once"},
+		{Key: "3", Label: "Write-in..."},
+	}
+	if !slices.Equal(d.Options, want) {
+		t.Fatalf("Options = %+v, want %+v", d.Options, want)
+	}
+}
+
+func TestParseScreenTrustDialogWrapped(t *testing.T) {
+	lines := []string{
+		strings.Repeat("─", 40),
+		"Do you trust the contents of this project?",
+		"",
+		"> Yes, I trust this",
+		"folder",
+		"  No, exit",
+		"",
+		"  ↑/↓ Navigate · enter Confirm",
+	}
+	d := ParseScreen(lines).Dialog
+	if d == nil {
+		t.Fatal("Dialog = nil")
+	}
+	want := []claudechat.DialogOption{
+		{Key: "1", Label: "Yes, I trust this folder", Selected: true},
+		{Key: "2", Label: "No, exit"},
+	}
+	if !slices.Equal(d.Options, want) {
+		t.Fatalf("Options = %+v, want %+v", d.Options, want)
+	}
+}
+
+func TestParseScreenModelPickerNotDialog(t *testing.T) {
+	if d := ParseScreen(loadScreen(t, "model-picker-neon.txt")).Dialog; d != nil {
+		t.Errorf("Dialog = %+v, want nil while model picker is open", d)
+	}
+}
