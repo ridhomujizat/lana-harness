@@ -405,3 +405,64 @@ func TestWorkbenchAgentHookAntigravityFolders(t *testing.T) {
 		t.Fatal("the Claude folder must still install")
 	}
 }
+
+// Spec 90 REQ-WCH-001: the switch manages the Codex hooks.json of a Codex
+// folder kind next to the Claude Code settings.json, and the folder view carries
+// its kind.
+func TestWorkbenchAgentHookCodexFolder(t *testing.T) {
+	s, cookie, csrf := newWorkbenchServer(t)
+	writeAgentHookFlag(t, s, false)
+	claude := t.TempDir()
+	codex := t.TempDir()
+	const bin = "/opt/lana/lana"
+	s.SetAgentHook(AgentHookConfig{
+		Binary: bin,
+		Folders: func() []AgentHookFolder {
+			return []AgentHookFolder{
+				{Dir: claude, Account: "claude-code"},
+				{Dir: codex, Account: "codex-work", Kind: AgentHookCodex},
+			}
+		},
+		Allowed: true,
+	})
+	hooksPath := filepath.Join(codex, agenthook.CodexHooksFile)
+
+	body := decodeAgentHook(t, workbenchRequest(s, http.MethodGet, "/v1/workbench/agent-hook", "", cookie, ""))
+	if len(body.Folders) != 2 || folderView(t, body, claude).Kind != "claude" {
+		t.Fatalf("GET answer = %+v", body)
+	}
+	if view := folderView(t, body, codex); view.Kind != "codex" || view.Account != "codex-work" || view.Installed {
+		t.Fatalf("codex folder = %+v", view)
+	}
+
+	body = decodeAgentHook(t, workbenchRequest(s, http.MethodPut, "/v1/workbench/agent-hook", `{"enabled":true}`, cookie, csrf))
+	if body.NeedsInstall || !folderView(t, body, codex).Installed {
+		t.Fatalf("PUT true answer = %+v", body)
+	}
+	if ok, err := agenthook.InstalledCodex(hooksPath, bin); err != nil || !ok {
+		t.Fatalf("hooks.json not installed: %v %v", ok, err)
+	}
+	if _, err := os.Stat(filepath.Join(codex, "settings.json")); !os.IsNotExist(err) {
+		t.Fatalf("a codex folder must not get a settings.json: %v", err)
+	}
+
+	body = decodeAgentHook(t, workbenchRequest(s, http.MethodPut, "/v1/workbench/agent-hook", `{"enabled":false}`, cookie, csrf))
+	if folderView(t, body, codex).Installed {
+		t.Fatalf("PUT false answer = %+v", body)
+	}
+	if ok, _ := agenthook.InstalledCodex(hooksPath, bin); ok {
+		t.Fatal("PUT false left the codex hooks")
+	}
+
+	// An unusable hooks.json is reported on its folder only.
+	if err := os.WriteFile(hooksPath, []byte("nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body = decodeAgentHook(t, workbenchRequest(s, http.MethodPut, "/v1/workbench/agent-hook", `{"enabled":true}`, cookie, csrf))
+	if view := folderView(t, body, codex); view.Error != "hooks.json is not valid JSON" {
+		t.Fatalf("codex folder = %+v", view)
+	}
+	if !folderView(t, body, claude).Installed {
+		t.Fatal("the Claude folder must still install")
+	}
+}

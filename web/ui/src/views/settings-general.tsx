@@ -22,7 +22,6 @@ import {
   markSettingsSaved,
 } from "./settings-pages";
 import { SettingsUpdatesSection } from "./settings-updates";
-import { SettingsWorkbenchSection } from "./agent-hook-settings";
 
 /* Settings > General (REQ-WEB-054). The theme choice of REQ-WEB-031 stays here;
    the daemon, web dashboard, and about sections come from API-WEB-022,
@@ -363,7 +362,7 @@ export function SettingsGeneralPage({
       <SettingsPanel
         active="general"
         title="General"
-        description="The daemon, the dashboard, your password, the Workbench, and this browser."
+        description="The daemon, the dashboard, your password, and this browser."
       >
         <SettingsRestartBanner
           restartRequired={Boolean(config && config.restart_required)}
@@ -536,8 +535,6 @@ export function SettingsGeneralPage({
             </div>
           </form>
         </section>
-
-        <SettingsWorkbenchSection />
 
         <section className="sblock" aria-labelledby="settings-appearance-title">
           <h2 id="settings-appearance-title">Appearance</h2>

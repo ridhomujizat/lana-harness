@@ -121,6 +121,9 @@ type Session struct {
 	// REQ-WR-040). Both are additive to protocol version 1.
 	Restored     *time.Time `json:"restored,omitempty"`
 	ResumedAgent string     `json:"resumed_agent,omitempty"`
+	// ResumePending is true while a lazy restore waits for the pane's first
+	// attach (spec 89 REQ-WLR-005). It is additive to protocol version 1.
+	ResumePending bool `json:"resume_pending,omitempty"`
 	// WorkDir is the worktree an agent reported for this session and
 	// WorkDirAt is when it reported it (spec 69 REQ-WA-030). They are
 	// daemon-only: the core never sets them, the daemon fills them in from its

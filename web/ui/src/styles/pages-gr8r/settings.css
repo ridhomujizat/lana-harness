@@ -1042,3 +1042,17 @@
     flex-wrap: wrap;
   }
 }
+
+/* Spec 89: Settings > Workbench > Restore agents. The three-way switch keeps
+   its labels on one line; the description beside it wraps instead. */
+.settings-restore-control {
+  flex-shrink: 0;
+}
+.settings-restore-control .seg button {
+  white-space: nowrap;
+}
+
+/* Spec 91: the New spaces selects show their whole label. */
+.settings-newspace-select {
+  min-width: 168px;
+}

@@ -71,8 +71,15 @@ func quoteBinary(lanaBinary string) string {
 // ErrInvalidSettings. Before the first change it writes a copy next to the file
 // as settings.json.lana-bak, once.
 func Install(settingsPath, lanaBinary string) (bool, error) {
-	settingsPath = resolveLink(settingsPath)
-	top, existed, err := load(settingsPath)
+	return installTargets(settingsPath, lanaTargets(lanaBinary))
+}
+
+// installTargets merges Lana's hook entries into the hooks object of the JSON
+// file at path. It is the shared body of Install and InstallCodex, so both
+// keep every other key and entry.
+func installTargets(path string, targets []hookTarget) (bool, error) {
+	path = resolveLink(path)
+	top, existed, err := load(path)
 	if err != nil {
 		return false, err
 	}
@@ -81,7 +88,7 @@ func Install(settingsPath, lanaBinary string) (bool, error) {
 		return false, err
 	}
 	changed := false
-	for _, target := range lanaTargets(lanaBinary) {
+	for _, target := range targets {
 		entryChanged, err := installEntry(hooks, target)
 		if err != nil {
 			return false, err
@@ -92,7 +99,7 @@ func Install(settingsPath, lanaBinary string) (bool, error) {
 		return false, nil
 	}
 	top.set("hooks", marshalValue(hooks))
-	if err := writeSettings(settingsPath, existed, top); err != nil {
+	if err := writeSettings(path, existed, top); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -180,8 +187,22 @@ func installEntry(hooks *orderedObject, target hookTarget) (bool, error) {
 // file without the hooks is no change. A file that is not a JSON object is left
 // alone with ErrInvalidSettings.
 func Remove(settingsPath string) (bool, error) {
-	settingsPath = resolveLink(settingsPath)
-	top, existed, err := load(settingsPath)
+	return removeTargets(settingsPath, lanaRemoveTargets())
+}
+
+// lanaRemoveTargets is the event and needle pairs Remove takes out.
+func lanaRemoveTargets() []hookTarget {
+	return []hookTarget{
+		{event: "SessionStart", needle: hookNeedle},
+		{event: "PreToolUse", needle: preEditNeedle},
+	}
+}
+
+// removeTargets takes the hooks named by targets out of the JSON file at path.
+// It is the shared body of Remove and RemoveCodex.
+func removeTargets(path string, targets []hookTarget) (bool, error) {
+	path = resolveLink(path)
+	top, existed, err := load(path)
 	if err != nil {
 		return false, err
 	}
@@ -194,11 +215,8 @@ func Remove(settingsPath string) (bool, error) {
 		return false, fmt.Errorf("agenthook: %q is not a JSON object", "hooks")
 	}
 	changed := false
-	for _, event := range []struct{ event, needle string }{
-		{"SessionStart", hookNeedle},
-		{"PreToolUse", preEditNeedle},
-	} {
-		eventChanged, err := removeEntry(hooks, event.event, event.needle)
+	for _, target := range targets {
+		eventChanged, err := removeEntry(hooks, target.event, target.needle)
 		if err != nil {
 			return false, err
 		}
@@ -212,7 +230,7 @@ func Remove(settingsPath string) (bool, error) {
 	} else {
 		top.set("hooks", marshalValue(hooks))
 	}
-	if err := writeSettings(settingsPath, existed, top); err != nil {
+	if err := writeSettings(path, existed, top); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -282,7 +300,13 @@ func removeEntry(hooks *orderedObject, event, needle string) (bool, error) {
 // hook of another binary (one that moved before the daemon fixed it), is not
 // installed; a file that is not a JSON object is ErrInvalidSettings.
 func Installed(settingsPath, lanaBinary string) (bool, error) {
-	top, _, err := load(settingsPath)
+	return installedTargets(settingsPath, lanaTargets(lanaBinary))
+}
+
+// installedTargets reports whether every target's command is present in the
+// JSON file at path. It is the shared body of Installed and InstalledCodex.
+func installedTargets(path string, targets []hookTarget) (bool, error) {
+	top, _, err := load(path)
 	if err != nil {
 		return false, err
 	}
@@ -294,8 +318,12 @@ func Installed(settingsPath, lanaBinary string) (bool, error) {
 	if !ok {
 		return false, fmt.Errorf("agenthook: %q is not a JSON object", "hooks")
 	}
-	return hasCommand(hooks, "SessionStart", Command(lanaBinary)) &&
-		hasCommand(hooks, "PreToolUse", PreEditCommand(lanaBinary)), nil
+	for _, target := range targets {
+		if !hasCommand(hooks, target.event, target.command) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // hasCommand reports whether the event holds an entry with a hook whose command

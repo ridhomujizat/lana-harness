@@ -125,6 +125,18 @@
   font-size: 14px;
 }
 
+/* The app's input rules (app.css) give every input a border and a focus
+   ring; the launcher's filter is part of the header row instead. */
+.wbl-input,
+.wbl-input:hover,
+.wbl-input:focus {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+  background: transparent;
+}
+
 .wbl-input::placeholder {
   color: var(--wbl-faint);
 }
@@ -322,6 +334,90 @@
   color: var(--wbl-faint);
 }
 
+/* Spec 91: New space mode. Tags on a row ("Last used", "Most room"), a
+   recent folder's age, the Browse breadcrumb and typed paths. */
+.wbl-tag {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent, #6d67e4) 14%, transparent);
+  color: var(--accent, #6d67e4);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+:root[data-theme="dark"] .wbl-tag {
+  background: rgba(139, 134, 242, 0.16);
+  color: #a9a5f7;
+}
+
+.wbl-tag-room {
+  background: rgba(91, 192, 138, 0.14);
+  color: #2f9a63;
+}
+
+:root[data-theme="dark"] .wbl-tag-room {
+  background: rgba(91, 192, 138, 0.14);
+  color: #6fcf97;
+}
+
+.wbl-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--wbl-faint);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.wbl-faint {
+  flex: none;
+  color: var(--wbl-faint);
+}
+
+.wbl-mono .wbl-label,
+.wbl-input.wbl-mono {
+  font-family: var(--font-mono, "Geist Mono", ui-monospace, monospace);
+}
+
+.wbl-folder-chip.is-open {
+  border-color: color-mix(in srgb, var(--accent, #6d67e4) 55%, transparent);
+  background: color-mix(in srgb, var(--accent, #6d67e4) 12%, transparent);
+}
+
+.wbl-crumbs {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  max-width: 55%;
+  height: 26px;
+  overflow: hidden;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--wbl-tile);
+  white-space: nowrap;
+}
+
+.wbl-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--wbl-dim);
+  font-size: 12.5px;
+}
+
+.wbl-crumb.is-last {
+  color: var(--wbl-text);
+  font-weight: 600;
+}
+
+.wbl-tile-use {
+  color: var(--accent, #6d67e4);
+}
+
 /* Phone: a bottom sheet over the Workbench tab bar. Full width, rounded top,
    bigger rows for a thumb, no key hints (no keyboard to press them on). */
 @media (max-width: 640px) {
@@ -357,6 +453,7 @@
   .wbl-in,
   .wbl-input-row > .wbl-kbd,
   .wbl-kbd.wbl-enter,
+  .wbl-row .wbl-kbd,
   .wbl-foot {
     display: none;
   }

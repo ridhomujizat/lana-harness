@@ -31,6 +31,9 @@ export interface WorkbenchSession {
      agent whose resume command was typed into it. */
   restored?: string;
   resumed_agent?: string;
+  /* Spec 89 REQ-WLR-005: the agent comes back when the pane is first opened
+     (restore mode "open"); until then the pane runs only its shell. */
+  resume_pending?: boolean;
   /* Spec 69: the worktree the agent in this pane reported with
      `lana workbench use`, and when. The daemon adds them; the core never
      sends them. */
@@ -127,6 +130,96 @@ export function getWorkbenchCore(): Promise<WorkbenchCore> {
    come up. */
 export function restartWorkbenchCore(): Promise<WorkbenchCore> {
   return request("POST", "/v1/workbench/core/restart");
+}
+
+/* Spec 89 REQ-WLR-001: how the core brings agent conversations back after a
+   restart. "open" resumes an agent when its pane is first opened, "startup"
+   resumes every agent at once, "off" restores the shells only. */
+export type WorkbenchRestoreMode = "open" | "startup" | "off";
+
+export interface WorkbenchRestore {
+  agents: WorkbenchRestoreMode;
+}
+
+/* Spec 89 REQ-WLR-010. */
+export function getWorkbenchRestore(): Promise<WorkbenchRestore> {
+  return request("GET", "/v1/workbench/restore");
+}
+
+export function setWorkbenchRestore(agents: WorkbenchRestoreMode): Promise<WorkbenchRestore> {
+  return request("PUT", "/v1/workbench/restore", { agents });
+}
+
+/* Spec 91 REQ-WNS-010: the folders inside a folder of the home tree. */
+export interface WorkbenchFolderEntry {
+  name: string;
+  path: string;
+  git: boolean;
+  branch?: string;
+}
+export interface WorkbenchFolderList {
+  path: string;
+  display: string;
+  parent: string; // "" at the home folder
+  branch?: string;
+  entries: WorkbenchFolderEntry[];
+  truncated?: boolean;
+}
+
+export function listWorkbenchFolders(path: string): Promise<WorkbenchFolderList> {
+  return request("GET", "/v1/workbench/folders?path=" + encodeURIComponent(path || "~"));
+}
+
+/* Spec 91 REQ-WNS-020: the folders new spaces were made in, newest first. */
+export interface WorkbenchRecentFolder {
+  path: string;
+  display: string;
+  used_at: string;
+  git: boolean;
+  branch?: string;
+}
+export interface WorkbenchRecentFolders {
+  folders: WorkbenchRecentFolder[];
+}
+
+export function getRecentFolders(): Promise<WorkbenchRecentFolders> {
+  return request("GET", "/v1/workbench/folders/recent");
+}
+
+export function addRecentFolder(path: string): Promise<WorkbenchRecentFolders> {
+  return request("POST", "/v1/workbench/folders/recent", { path });
+}
+
+export function clearRecentFolders(): Promise<WorkbenchRecentFolders> {
+  return request("DELETE", "/v1/workbench/folders/recent");
+}
+
+/* Spec 91 REQ-WNS-030: what New space and ⌘T select first, and the last pick. */
+export type NewSpaceStart = "agent" | "agent_shell" | "shell";
+export type NewSpaceProgram = "shell" | "claude" | "agy" | "codex";
+export type NewSpaceAgent = "last" | NewSpaceProgram;
+export type NewSpaceAccount = "auto" | "last";
+export interface NewSpaceSettings {
+  start: NewSpaceStart;
+  agent: NewSpaceAgent;
+  account: NewSpaceAccount;
+  last_program: "" | NewSpaceProgram;
+  last_accounts: Partial<Record<"claude" | "agy" | "codex", string>>;
+}
+export const NEW_SPACE_DEFAULTS: NewSpaceSettings = {
+  start: "agent",
+  agent: "last",
+  account: "auto",
+  last_program: "",
+  last_accounts: {},
+};
+
+export function getNewSpaceSettings(): Promise<NewSpaceSettings> {
+  return request("GET", "/v1/workbench/newspace");
+}
+
+export function setNewSpaceSettings(patch: Partial<NewSpaceSettings>): Promise<NewSpaceSettings> {
+  return request("PUT", "/v1/workbench/newspace", patch);
 }
 
 export function resizeWorkbenchSession(id: string, cols: number, rows: number): Promise<unknown> {
@@ -249,11 +342,12 @@ export function clearWorktreeReport(id: string): Promise<void> {
    pre-edit). The hooks are installed only by the owner's action: "unset" means
    never asked, so the Workbench shows the install notice while needs_install.
    Spec 77 REQ-WRA-009: the same switch manages the Antigravity (agy) hooks.json
-   folders; kind tells them apart (missing from an older daemon = "claude"). */
+   folders, and spec 90 REQ-WCH-001 the Codex hooks.json folders; kind tells
+   them apart (missing from an older daemon = "claude"). */
 export interface AgentHookFolder {
   dir: string;
   account: string;
-  kind?: "claude" | "antigravity";
+  kind?: "claude" | "antigravity" | "codex";
   installed: boolean;
   error?: string;
 }

@@ -7,6 +7,23 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.24] - 2026-12-15
+
+### Added
+
+- Workbench New space (⇧⌘T, "+ New space", the phone's New space) opens a dialog instead of a shell in `~`. Pick the folder first, then the agent:
+  - the folder step lists recent folders, the folders of your other spaces, Browse… (steps through folders inside the dialog, also on a phone) and a typed path (`~/…`, Tab completes);
+  - the next step is the ⌘T list: Shell, Claude Code, Antigravity and Codex with their accounts. Enter makes a space named after the folder; ⌘⏎ adds a shell beside the agent.
+- New space and ⌘T select the agent you started last and remember its account.
+- Settings → Workbench, a new tab: New spaces (what a new space starts with, the agent, the account, clear the recent folders), Restore, the Workbench core with Restart Workbench, and the agent hooks (moved from General).
+- Restore agents: Claude Code, Antigravity and Codex panes resume when you first open them after a restart (default), at startup as before, or never. Many restored agents no longer start all at once after a login.
+- Workbench agent hooks cover Codex too. Run `/hooks` in Codex once and trust Lana's hooks.
+
+### Fixed
+
+- The ⌘T launcher's filter no longer shows the app's input border and focus ring.
+- The panel's New space tooltip opens inside the panel instead of being cut at its edge.
+
 ## [0.6.0-beta.23] - 2026-12-15
 
 ### Fixed

@@ -1085,10 +1085,14 @@ describe("Agent hook switch", () => {
       "Installed in 1 of 2 folders (Claude 1, Antigravity 1).",
     );
     expect(agentHookCount([claudeDir])).toBe("Installed in 1 of 1 folders (Claude 1).");
+    /* Spec 90 REQ-WCH-005: Codex folders are counted on their own. */
+    expect(
+      agentHookCount([claudeDir, { dir: "/Users/me/.codex", account: "codex", kind: "codex", installed: false }]),
+    ).toBe("Installed in 1 of 2 folders (Claude 1, Codex 1).");
     expect(agentHookCount([])).toBe("Installed in 0 of 0 folders.");
   });
 
-  it("the popup has no switch, only a line that links to Settings > General", async () => {
+  it("the popup has no switch, only a line that links to Settings > Workbench", async () => {
     vi.mocked(workbench.getAgentHook).mockResolvedValue({
       enabled: true,
       state: "on",
@@ -1098,7 +1102,7 @@ describe("Agent hook switch", () => {
     const onClose = vi.fn();
     render(<AccountsPanel actions={actions()} onClose={onClose} />);
     const link = await screen.findByRole("link", { name: "Hooks: 1/2 folders" });
-    expect(link.getAttribute("href")).toBe("#/settings/general");
+    expect(link.getAttribute("href")).toBe("#/settings/workbench");
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();
     fireEvent.click(link);

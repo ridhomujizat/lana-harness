@@ -14,7 +14,7 @@ import { Ic } from "../ui/icons";
 
 export const RESTART_TITLE = "Restart Workbench";
 export const RESTART_CONFIRM =
-  "All terminal panes close and reopen. Claude Code and Antigravity conversations resume; a running turn stops.";
+  "All terminal panes close and reopen. Claude Code, Antigravity and Codex conversations resume; a running turn stops.";
 export const CORE_OUTDATED_NOTICE = "The Workbench is running an older version. Restart it to use the new features.";
 export const SWITCH_CORE_OUTDATED = "Restart the Workbench to switch accounts in place";
 
