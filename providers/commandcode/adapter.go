@@ -34,7 +34,7 @@ const (
 	DefaultAPIKeyEnv = "COMMANDCODE_API_KEY"
 	// cliVersion is the command-code CLI version the identity headers
 	// present (x-command-code-version). A provider header overrides it.
-	cliVersion = "1.88.0"
+	cliVersion = "1.96.2"
 )
 
 // defaultResponseHeaderTimeout is the provider [timeout] default: the wait

@@ -879,3 +879,45 @@ func TestChatLiveAgyParser(t *testing.T) {
 		t.Fatalf("meta = %+v, want version 1.5.27", meta)
 	}
 }
+
+func TestChatLiveAgyWrappedPermissionDialog(t *testing.T) {
+	hub := newChatHub(nil, "abc")
+	hub.agent = "agy"
+	mirror := claudechat.NewMirror(136, 30)
+	defer mirror.Close()
+
+	screen := strings.Join([]string{
+		"Command",
+		strings.Repeat("─", 100),
+		"Requesting permission for:",
+		"  git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development commit -m \"feat\"",
+		"",
+		"Run this command?",
+		"> 1. Yes, run command",
+		"  2. Yes, and always allow in this conversation for commands that start with 'git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development c...'",
+		"  3. Yes, and always allow for commands that start with 'git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development c...' (Persist to settings.json)",
+		"  4. No, cancel",
+		"",
+		"  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command",
+		"esc to cancel                                                                  Gemini 4 Neon · xhigh",
+	}, "\r\n")
+	if _, err := mirror.Write([]byte(screen)); err != nil {
+		t.Fatal(err)
+	}
+	hub.mirror = mirror
+
+	hub.updateLive(workbench.Session{ID: "abc", AgentState: "blocked"})
+	live := hub.currentLive()
+	if live == nil || live.Dialog == nil {
+		t.Fatalf("live = %+v, want permission dialog", live)
+	}
+	want := []claudechat.DialogOption{
+		{Key: "1", Label: "Yes, run command", Selected: true},
+		{Key: "2", Label: "Yes, and always allow in this conversation for commands that start with 'git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development c...'"},
+		{Key: "3", Label: "Yes, and always allow for commands that start with 'git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development c...' (Persist to settings.json)"},
+		{Key: "4", Label: "No, cancel"},
+	}
+	if !reflect.DeepEqual(live.Dialog.Options, want) {
+		t.Fatalf("Options =\n%+v\nwant:\n%+v", live.Dialog.Options, want)
+	}
+}

@@ -7,6 +7,7 @@ import { previewWorkbenchFile, type WorkbenchSession } from "../api/workbench";
 import {
   chatImageURL,
   chatKeys,
+  chatOption,
   getChat,
   mergeItems,
   subscribeChat,
@@ -390,7 +391,11 @@ function PlainToolRow({ item: raw }: { item: ChatItem }) {
   const [open, setOpen] = useState(false);
   /* A background shell's row follows its task, not the launch result. */
   const { tasks } = useContext(TasksContext);
-  const bg = raw.input?.run_in_background === true ? tasks.find((t) => t.tool_use_id === raw.tool_use_id) : undefined;
+  /* Claude marks it in the input; agy only learns it from the result, so a
+     shell task linked to this row by tool_use_id counts too. */
+  const bg = raw.tool_use_id
+    ? tasks.find((t) => t.tool_use_id === raw.tool_use_id && (raw.input?.run_in_background === true || t.kind === "shell"))
+    : undefined;
   const item: ChatItem = bg
     ? {
         ...raw,
@@ -758,6 +763,7 @@ export function ChatPane(props: ChatPaneProps) {
   const [toast, setToast] = useState("");
   const [drops, setDrops] = useState<File[] | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [keyBusy, setKeyBusy] = useState(false);
   const [versionAck, setVersionAck] = useState(ackedVersion);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -828,12 +834,19 @@ export function ChatPane(props: ChatPaneProps) {
     }
   };
 
+  const runKey = (fn: () => Promise<void>) => {
+    if (keyBusy) return;
+    setKeyBusy(true);
+    fn()
+      .catch((err) => setToast(errorMessage(err)))
+      .finally(() => setKeyBusy(false));
+  };
+
   const actions: CardActions = {
-    keys: (k) => {
-      chatKeys(sessionId, k).catch((err) => setToast(errorMessage(err)));
-    },
+    keys: (k) => runKey(() => chatKeys(sessionId, k)),
+    option: (index) => runKey(() => chatOption(sessionId, index)),
     openTerminal: props.onOpenTerminal,
-    disabled: readOnly,
+    disabled: readOnly || keyBusy,
   };
 
   const working = live?.state === "working" || session?.agent_state === "working";

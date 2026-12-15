@@ -11,6 +11,8 @@ import type {
 import { Badge, Progress } from "../../ui/gr8r";
 import type { ProgressTone } from "../../ui/gr8r";
 import { Ic } from "../../ui/icons";
+import { useEmailText } from "../../lib/mask-email";
+import { EmailText } from "../mask-emails-toggle";
 import {
   CopyButton,
   agoText,
@@ -189,7 +191,7 @@ export function LimitCard({ limit, provider }: { limit: LimitSnapshot; provider?
           <span className="rt-limit-name trunc">
             {familyLabel(provider || { name: limit.provider, kind: limit.kind || "" })}
           </span>
-          <span className="rt-limit-sub mono trunc">{limit.provider}</span>
+          <span className="rt-limit-sub mono trunc"><EmailText text={limit.provider} /></span>
         </span>
         {limit.kind ? <Badge>{kindLabel(limit.kind)}</Badge> : null}
       </header>
@@ -376,16 +378,17 @@ export function ClaudeAccountCard({
   limit: LimitSnapshot | null;
 }) {
   const windows = accountWindows(account, limit);
+  const emailText = useEmailText();
   const shown = account.label || account.email || account.name;
   return (
-    <article className="rt-limit rt-claude" aria-label={"Claude Code plan of " + account.name}>
+    <article className="rt-limit rt-claude" aria-label={"Claude Code plan of " + emailText(account.name)}>
       <header className="rt-limit-h">
         <ProviderLogo logo="claude" name="Claude Code" size={28} />
         <span className="rt-limit-title">
           <span className="rt-limit-name trunc" title={shown}>
-            {shown}
+            <EmailText text={shown} />
           </span>
-          <span className="rt-limit-sub trunc">{accountSub(shown, account.email, account.name)}</span>
+          <span className="rt-limit-sub trunc"><EmailText text={accountSub(shown, account.email, account.name)} /></span>
         </span>
         {account.plan ? <Badge tone="violet">{planLabel(account.plan)}</Badge> : null}
         {account.logged_in ? (
@@ -428,16 +431,17 @@ export function AntigravityLimitCard({
   email?: string;
 }) {
   const windows = Array.isArray(limit.windows) ? limit.windows : [];
+  const emailText = useEmailText();
   const shown = title || email || limit.provider;
   return (
-    <article className="rt-limit rt-claude" aria-label={"Antigravity quota of " + limit.provider}>
+    <article className="rt-limit rt-claude" aria-label={"Antigravity quota of " + emailText(limit.provider)}>
       <header className="rt-limit-h">
         <ProviderLogo logo="antigravity" name="Antigravity" size={28} />
         <span className="rt-limit-title">
           <span className="rt-limit-name trunc" title={shown}>
-            {shown}
+            <EmailText text={shown} />
           </span>
-          <span className="rt-limit-sub trunc">{accountSub(shown, email || "", limit.provider)}</span>
+          <span className="rt-limit-sub trunc"><EmailText text={accountSub(shown, email || "", limit.provider)} /></span>
         </span>
       </header>
       <div className="rt-limit-b">

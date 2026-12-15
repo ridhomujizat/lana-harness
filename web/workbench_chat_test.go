@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +14,8 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -353,6 +356,92 @@ func waitStreamClosed(t *testing.T, stream *fakeWorkbenchStream, what string) {
 	}
 }
 
+// brokenControlStream is a control attachment whose Write fails with EPIPE, as
+// the core's dropped connection does.
+type brokenControlStream struct {
+	*fakeWorkbenchStream
+}
+
+func (s *brokenControlStream) Write([]byte) (int, error) { return 0, syscall.EPIPE }
+
+// brokenControlBackend wraps fakeWorkbench so control attaches answer with
+// broken streams: only the first one by default, or every one when failAll is
+// set. View attaches and everything else go to the embedded fake.
+type brokenControlBackend struct {
+	*fakeWorkbench
+	failAll bool
+
+	mu       sync.Mutex
+	attaches int
+	broken   []*brokenControlStream
+}
+
+func (b *brokenControlBackend) Attach(ctx context.Context, id, mode string) (io.ReadWriteCloser, error) {
+	if mode == workbenchModeControl {
+		b.mu.Lock()
+		b.attaches++
+		if b.failAll || b.attaches == 1 {
+			stream := &brokenControlStream{fakeWorkbenchStream: newFakeWorkbenchStream()}
+			b.broken = append(b.broken, stream)
+			b.mu.Unlock()
+			return stream, nil
+		}
+		b.mu.Unlock()
+	}
+	return b.fakeWorkbench.Attach(ctx, id, mode)
+}
+
+func (b *brokenControlBackend) controlAttaches() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.attaches
+}
+
+func (b *brokenControlBackend) brokenStreams() []*brokenControlStream {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]*brokenControlStream(nil), b.broken...)
+}
+
+// observeControlStream is a control attachment that counts the hub's reads.
+type observeControlStream struct {
+	*fakeWorkbenchStream
+	reads atomic.Int32
+}
+
+func (s *observeControlStream) Read(p []byte) (int, error) {
+	s.reads.Add(1)
+	return s.fakeWorkbenchStream.Read(p)
+}
+
+// observingControlBackend wraps fakeWorkbench and answers control attaches
+// with an observeControlStream.
+type observingControlBackend struct {
+	*fakeWorkbench
+
+	mu     sync.Mutex
+	stream *observeControlStream
+}
+
+func (b *observingControlBackend) Attach(ctx context.Context, id, mode string) (io.ReadWriteCloser, error) {
+	if mode == workbenchModeControl {
+		b.mu.Lock()
+		if b.stream == nil {
+			b.stream = &observeControlStream{fakeWorkbenchStream: newFakeWorkbenchStream()}
+		}
+		stream := b.stream
+		b.mu.Unlock()
+		return stream, nil
+	}
+	return b.fakeWorkbench.Attach(ctx, id, mode)
+}
+
+func (b *observingControlBackend) controlStream() *observeControlStream {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.stream
+}
+
 // waitChatHubGone waits for the server to drop a session's chat hub.
 func waitChatHubGone(t *testing.T, s *Server, id string) {
 	t.Helper()
@@ -685,6 +774,183 @@ func TestWorkbenchChatKeys(t *testing.T) {
 	assertAuthError(t, rr, http.StatusBadRequest, "invalid_key")
 	if got := string(ctrl.input()); got != "1\r" {
 		t.Fatalf("invalid keys wrote %q, want nothing new", got)
+	}
+}
+
+func TestWorkbenchChatKeysReopensBrokenControl(t *testing.T) {
+	shortenChatTimers(t)
+	stubChatLocate(t, claudechat.Conversation{}, false)
+	s, cookie, csrf := newWorkbenchServer(t)
+
+	stopHubsAfter(t, s)
+	backend := &brokenControlBackend{fakeWorkbench: newFakeWorkbench()}
+	backend.sessions = []workbench.Session{{ID: "abc", Agent: "claude"}}
+	s.SetWorkbench(backend)
+
+	rr := workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/keys", `{"keys":["1","enter"]}`, cookie, csrf)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("keys status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	if got := backend.controlAttaches(); got != 2 {
+		t.Fatalf("control attaches = %d, want 2", got)
+	}
+	broken := backend.brokenStreams()
+	if len(broken) != 1 {
+		t.Fatalf("broken streams = %d, want 1", len(broken))
+	}
+	waitStreamClosed(t, broken[0].fakeWorkbenchStream, "broken control stream was not closed")
+	ctrl := backend.streamFor("abc", "control")
+	if ctrl == nil {
+		t.Fatal("no new control stream")
+	}
+	if got := string(ctrl.input()); got != "1\r" {
+		t.Fatalf("new control input = %q, want %q", got, "1\r")
+	}
+}
+
+func TestWorkbenchChatSayReopensBrokenControl(t *testing.T) {
+	shortenChatTimers(t)
+	stubChatLocate(t, claudechat.Conversation{}, false)
+	s, cookie, csrf := newWorkbenchServer(t)
+
+	stopHubsAfter(t, s)
+	backend := &brokenControlBackend{fakeWorkbench: newFakeWorkbench()}
+	backend.sessions = []workbench.Session{{ID: "abc", Agent: "claude"}}
+	s.SetWorkbench(backend)
+
+	rr := workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/say", `{"text":"hi"}`, cookie, csrf)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("say status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	if got := backend.controlAttaches(); got != 2 {
+		t.Fatalf("control attaches = %d, want 2", got)
+	}
+	for _, b := range backend.brokenStreams() {
+		waitStreamClosed(t, b.fakeWorkbenchStream, "broken control stream was not closed")
+	}
+	ctrl := backend.streamFor("abc", "control")
+	if ctrl == nil {
+		t.Fatal("no new control stream")
+	}
+	if got, want := string(ctrl.input()), "\x15\x1b[200~hi\x1b[201~\r"; got != want {
+		t.Fatalf("new control input = %q, want %q", got, want)
+	}
+}
+
+func TestChatHubControlStreamDrained(t *testing.T) {
+	shortenChatTimers(t)
+	chatIdleStop = time.Minute
+	stubChatLocate(t, claudechat.Conversation{}, false)
+	s, _, _ := newWorkbenchServer(t)
+
+	stopHubsAfter(t, s)
+	backend := &observingControlBackend{fakeWorkbench: newFakeWorkbench()}
+	backend.sessions = []workbench.Session{{ID: "abc", Agent: "claude"}}
+	s.SetWorkbench(backend)
+
+	hub := s.getChatHub("abc")
+	stopHubAfter(t, hub)
+
+	if err := hub.write([]byte("x")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	stream := backend.controlStream()
+	if stream == nil {
+		t.Fatal("no control stream")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for stream.reads.Load() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("hub did not read its control stream")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	// A write into the stream must not block while nobody else reads it: the
+	// hub's drain keeps the pipe moving.
+	done := make(chan struct{})
+	go func() {
+		_, _ = stream.outW.Write([]byte("output"))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("control stream write blocked; the hub is not draining it")
+	}
+}
+
+func TestChatHubControlRetryFails(t *testing.T) {
+	shortenChatTimers(t)
+	chatIdleStop = time.Minute
+	stubChatLocate(t, claudechat.Conversation{}, false)
+	s, _, _ := newWorkbenchServer(t)
+
+	stopHubsAfter(t, s)
+	backend := &brokenControlBackend{fakeWorkbench: newFakeWorkbench(), failAll: true}
+	backend.sessions = []workbench.Session{{ID: "abc", Agent: "claude"}}
+	s.SetWorkbench(backend)
+
+	hub := s.getChatHub("abc")
+	stopHubAfter(t, hub)
+
+	if err := hub.write([]byte("x")); err == nil {
+		t.Fatal("write succeeded with a failing control stream")
+	}
+	if got := backend.controlAttaches(); got != 2 {
+		t.Fatalf("control attaches = %d, want 2", got)
+	}
+	broken := backend.brokenStreams()
+	if len(broken) != 2 {
+		t.Fatalf("broken streams = %d, want 2", len(broken))
+	}
+	for _, b := range broken {
+		waitStreamClosed(t, b.fakeWorkbenchStream, "failed control stream was not closed")
+	}
+	hub.writeMu.Lock()
+	ctrl := hub.control
+	hub.writeMu.Unlock()
+	if ctrl != nil {
+		t.Fatal("hub kept a control stream after the retry failed")
+	}
+}
+
+func TestChatHubControlClearedOnDrainEOF(t *testing.T) {
+	shortenChatTimers(t)
+	chatIdleStop = time.Minute
+	stubChatLocate(t, claudechat.Conversation{}, false)
+	s, _, _ := newWorkbenchServer(t)
+
+	stopHubsAfter(t, s)
+	backend := &observingControlBackend{fakeWorkbench: newFakeWorkbench()}
+	backend.sessions = []workbench.Session{{ID: "abc", Agent: "codex"}}
+	s.SetWorkbench(backend)
+
+	hub := s.getChatHub("abc")
+	stopHubAfter(t, hub)
+
+	if err := hub.write([]byte("y")); err != nil {
+		t.Fatalf("first write: %v", err)
+	}
+	stream := backend.controlStream()
+	if stream == nil {
+		t.Fatal("no control stream")
+	}
+	// Simulate the core closing the stream from its side; the drain goroutine
+	// must proactively drop the cached reference before the next write.
+	_ = stream.outW.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		hub.writeMu.Lock()
+		ctrl := hub.control
+		hub.writeMu.Unlock()
+		if ctrl == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("hub kept control stream after drain reached EOF")
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
 }
 

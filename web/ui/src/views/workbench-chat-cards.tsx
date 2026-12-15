@@ -11,6 +11,7 @@ import { useChatAgent } from "./workbench-chat-agent";
 
 export interface CardActions {
   keys: (keys: string[]) => void;
+  option?: (index: number) => void;
   openTerminal: () => void;
   disabled?: boolean;
 }
@@ -33,6 +34,7 @@ function OpenTerminal({ onClick }: { onClick: () => void }) {
 }
 
 function OptionList({ dialog, actions, tone }: { dialog: ChatDialog; actions: CardActions; tone: "amber" | "blue" }) {
+  const agent = useChatAgent();
   return (
     <div className="wbc-options">
       {dialog.options.map((o, i) => (
@@ -41,7 +43,7 @@ function OptionList({ dialog, actions, tone }: { dialog: ChatDialog; actions: Ca
           type="button"
           className={"wbc-option wbc-option-" + tone + (o.selected ? " is-selected" : "")}
           disabled={actions.disabled}
-          onClick={() => actions.keys(pickKeys(dialog, i))}
+          onClick={() => (agent.id === "codex" && actions.option ? actions.option(i) : actions.keys(pickKeys(dialog, i)))}
         >
           <kbd>{o.key}</kbd>
           <span>{o.label}</span>

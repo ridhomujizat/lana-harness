@@ -23,6 +23,7 @@ func loadScreen(t *testing.T, name string) []string {
 // screenWant is the expected classification of one screen fixture.
 type screenWant struct {
 	kind          string
+	mode          string
 	model         string
 	effort        string
 	input         string
@@ -81,6 +82,15 @@ func TestParseScreenFixtures(t *testing.T) {
 		},
 		"v177-model-picker.txt": {
 			kind: "model", modelRows: 8, current: "GPT-6.2-Sol", selectedRow: 2,
+		},
+		"v177-plan-mode.txt": {
+			kind: "idle", mode: ModePlan, model: "GPT-6.3-Astra", effort: "medium", inputEmpty: true,
+		},
+		"v177-permissions-picker.txt": {
+			kind: "permissions", options: 4, current: "Approve for me", selected: 2,
+		},
+		"v177-full-access-confirm.txt": {
+			kind: "full-access-confirm",
 		},
 		"exited.txt": {
 			kind: "exited", exitID: "01a27527-72a1-7c42-a542-f5c0a8e961e5",
@@ -155,6 +165,38 @@ func TestParseScreenFixtures(t *testing.T) {
 				}
 				if s.Input != want.input || s.InputEmpty != want.inputEmpty {
 					t.Errorf("Input = %q empty = %v, want %q empty = %v", s.Input, s.InputEmpty, want.input, want.inputEmpty)
+				}
+				if s.Mode != want.mode {
+					t.Errorf("Mode = %q, want %q", s.Mode, want.mode)
+				}
+			case "permissions":
+				if s.PermissionsPicker == nil {
+					t.Fatal("PermissionsPicker = nil")
+				}
+				if s.Working || s.Idle || s.Exited || s.Dialog != nil {
+					t.Errorf("permissions picker also classified as working=%v idle=%v exited=%v dialog=%+v", s.Working, s.Idle, s.Exited, s.Dialog)
+				}
+				if len(s.PermissionsPicker.Options) != want.options {
+					t.Fatalf("Options = %d, want %d", len(s.PermissionsPicker.Options), want.options)
+				}
+				if got := s.PermissionsPicker.Cursor + 1; got != want.selected {
+					t.Errorf("Cursor = %d, want %d", got, want.selected)
+				}
+				cur := ""
+				for _, opt := range s.PermissionsPicker.Options {
+					if opt.Current {
+						cur = opt.Label
+					}
+				}
+				if cur != want.current {
+					t.Errorf("current = %q, want %q", cur, want.current)
+				}
+			case "full-access-confirm":
+				if !s.FullAccessConfirm {
+					t.Fatal("FullAccessConfirm = false")
+				}
+				if s.Working || s.Idle || s.Exited || s.Dialog != nil {
+					t.Errorf("full-access-confirm also classified as working=%v idle=%v exited=%v dialog=%+v", s.Working, s.Idle, s.Exited, s.Dialog)
 				}
 			case "approval":
 				if s.Dialog == nil {
@@ -328,6 +370,10 @@ func TestParseScreenApprovalKeys(t *testing.T) {
 		if got := AnswerKeys(s.Dialog, tc.target); got != tc.want {
 			t.Errorf("AnswerKeys(%d) = %q, want %q", tc.target, got, tc.want)
 		}
+		seqs := AnswerKeySeqs(s.Dialog, tc.target)
+		if len(seqs) != 1 || string(seqs[0]) != tc.want {
+			t.Errorf("AnswerKeySeqs(%d) = %q, want [%q]", tc.target, seqs, tc.want)
+		}
 	}
 
 	down := ParseScreen(loadScreen(t, "approval-down.txt"))
@@ -370,6 +416,10 @@ func TestParseScreenGenericDialog(t *testing.T) {
 	if got, want := AnswerKeys(s.Dialog, 2), keyDown+keyDown+keyEnter; got != want {
 		t.Errorf("AnswerKeys(2) = %q, want %q", got, want)
 	}
+	seqs := AnswerKeySeqs(s.Dialog, 2)
+	if len(seqs) != 3 || string(seqs[0]) != keyDown || string(seqs[1]) != keyDown || string(seqs[2]) != keyEnter {
+		t.Errorf("AnswerKeySeqs(2) = %q, want [down down enter]", seqs)
+	}
 	if got, want := AnswerKeys(s.Dialog, 0), keyEnter; got != want {
 		t.Errorf("AnswerKeys(0) = %q, want %q", got, want)
 	}
@@ -381,5 +431,49 @@ func TestParseScreenEmpty(t *testing.T) {
 		if s.Working || s.Idle || s.Exited || s.Dialog != nil || s.Picker != nil || s.EffortPicker != nil {
 			t.Errorf("ParseScreen(%v) = %+v", lines, s)
 		}
+	}
+}
+
+func TestParsePermissionsPickerAndMode(t *testing.T) {
+	picker, ok := ParsePermissionsPicker(loadScreen(t, "v177-permissions-picker.txt"))
+	if !ok {
+		t.Fatal("ParsePermissionsPicker = false")
+	}
+	wantModes := []string{ModeDefault, ModeAuto, ModeFullAccess, ModeReadOnly}
+	for i, want := range wantModes {
+		if picker.Options[i].Mode != want {
+			t.Errorf("option %d mode = %q, want %q", i, picker.Options[i].Mode, want)
+		}
+	}
+	// Cursor is on index 1 (Approve for me); selecting index 2 (Full Access) sends Down + Enter.
+	if got, want := PermissionsSelectKeys(picker, 2), keyDown+keyEnter; got != want {
+		t.Errorf("PermissionsSelectKeys(2) = %q, want %q", got, want)
+	}
+	// Selecting index 0 (Ask for approval) sends Up + Enter.
+	if got, want := PermissionsSelectKeys(picker, 0), keyUp+keyEnter; got != want {
+		t.Errorf("PermissionsSelectKeys(0) = %q, want %q", got, want)
+	}
+	seqs := PermissionsSelectKeySeqs(picker, 3)
+	if len(seqs) != 3 || string(seqs[0]) != keyDown || string(seqs[1]) != keyDown || string(seqs[2]) != keyEnter {
+		t.Errorf("PermissionsSelectKeySeqs(3) = %q, want [down down enter]", seqs)
+	}
+
+	// Screen mode reads the newest permission confirmation when not in Plan mode.
+	lines := []string{
+		"• Permission selection requested: Approve for me",
+		"• Permission selection requested: Full Access",
+		"› Ask Codex to do anything",
+		"  GPT-6.3-Astra high · ~/repo",
+		"  ← for agents · ? for shortcuts",
+	}
+	if got := ParseScreen(lines).Mode; got != ModeFullAccess {
+		t.Errorf("Mode = %q, want %q", got, ModeFullAccess)
+	}
+	// Plan mode in the footer overrides an earlier permission confirmation,
+	// including when the footer wraps onto a second line in a narrow pane.
+	lines[4] = "  ← for agents · ? for shortcuts"
+	lines = append(lines, "  Plan mode (⇧tab to cycle)")
+	if got := ParseScreen(lines).Mode; got != ModePlan {
+		t.Errorf("Plan wrapped footer Mode = %q, want %q", got, ModePlan)
 	}
 }

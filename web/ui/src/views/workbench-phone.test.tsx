@@ -34,6 +34,7 @@ vi.mock("../api/workbench-chat", async (orig) => ({
   ...(await orig<typeof import("../api/workbench-chat")>()),
   getChat: vi.fn(),
   chatKeys: vi.fn(() => Promise.resolve()),
+  chatOption: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock("../api/router", async (orig) => ({
@@ -305,6 +306,32 @@ describe("Workbench phone pane", () => {
     fireEvent.click(within(card).getByRole("button", { name: "No" }));
     expect(chatApi.chatKeys).toHaveBeenCalledWith("s1", ["down", "down", "enter"]);
     expect(within(card).queryByText("Take over to answer")).toBeNull();
+  });
+
+  it("answers a blocked codex pane via chatOption so the daemon sends its shortcut key", async () => {
+    setPaneView("s1", "terminal");
+    vi.mocked(chatApi.getChat).mockResolvedValue({
+      live: {
+        dialog: {
+          kind: "permission",
+          title: "Would you like to run the following command?",
+          lines: ["$ npm install -g command-code@latest"],
+          options: [
+            { key: "1", label: "Yes, proceed (y)", selected: true },
+            { key: "2", label: "Yes, and don't ask again (p)", selected: false },
+            { key: "3", label: "No, and tell Codex what to do differently (esc)", selected: false },
+          ],
+        },
+      },
+    } as never);
+    setup([session("s1", { agent: "codex", program: "codex", agent_state: "blocked", needs_you: true })]);
+    render(<WorkbenchPage />);
+    await flush();
+    await openSpace();
+    const card = screen.getByRole("group", { name: "Answer: Would you like to run the following command?" });
+    fireEvent.click(within(card).getByRole("button", { name: /Yes, and don't ask again/ }));
+    expect(chatApi.chatOption).toHaveBeenCalledWith("s1", 1);
+    expect(chatApi.chatKeys).not.toHaveBeenCalled();
   });
 
   it("disables the answers while the phone is read-only", async () => {

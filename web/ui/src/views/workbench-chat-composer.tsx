@@ -127,10 +127,12 @@ export function Composer(props: ComposerProps) {
   const [hl, setHl] = useState(0);
   const [caret, setCaret] = useState(0);
   const [busy, setBusy] = useState(false);
-  /* A model or effort just picked shows at once and stays until the daemon
-     reports a change (the transcript only has it after Claude's next reply). */
+  /* A mode, model or effort just picked shows at once and stays until the
+     daemon reports a change. */
+  const [pendingMode, setPendingMode] = useState<{ value: string; base: string } | null>(null);
   const [pendingModel, setPendingModel] = useState<{ value: string; base: string } | null>(null);
   const [pendingEffort, setPendingEffort] = useState<{ value: string; base: string } | null>(null);
+  const shownMode = pendingMode && pendingMode.base === props.mode ? pendingMode.value : props.mode;
   const shownModel = pendingModel && pendingModel.base === props.model ? pendingModel.value : props.model;
   const shownEffort = pendingEffort && pendingEffort.base === props.effort ? pendingEffort.value : props.effort;
   const field = useRef<HTMLTextAreaElement>(null);
@@ -315,7 +317,11 @@ export function Composer(props: ComposerProps) {
 
   const pickMode = (m: ChatMode) => {
     setMenu(null);
-    chatMode(sessionId, m).catch((err) => props.onError(errorMessage(err)));
+    setPendingMode({ value: m, base: props.mode });
+    chatMode(sessionId, m).catch((err) => {
+      setPendingMode(null);
+      props.onError(errorMessage(err));
+    });
   };
   /* agy: its /model picker's models, read when the model menu opens. */
   const [agyModels, setAgyModels] = useState<ChatPickerModel[] | null>(null);
@@ -426,7 +432,7 @@ export function Composer(props: ComposerProps) {
     }
   };
 
-  const modeInfo = agent.modes.find((m) => m.id === props.mode) ?? agent.modes[0];
+  const modeInfo = agent.modes.find((m) => m.id === shownMode) ?? agent.modes[0];
   const ctx = props.context;
   const pct = ctx && ctx.window ? Math.round((ctx.used / ctx.window) * 100) : 0;
   const menuOpen = !!trigger && caret >= 0 && !disabled;
@@ -642,7 +648,9 @@ export function Composer(props: ComposerProps) {
               {agent.modes.map((m) => (
                 <PopRow key={m.id} label={m.label} desc={m.desc} tone={m.tone} checked={m.id === modeInfo.id} onClick={() => pickMode(m.id)} />
               ))}
-              <div className="wbc-pop-foot">⇧⇥ to cycle · sent as Shift+Tab</div>
+              <div className="wbc-pop-foot">
+                {agent.id === "codex" ? "⇧⇥ toggles Plan mode · presets use /permissions" : "⇧⇥ to cycle · sent as Shift+Tab"}
+              </div>
             </Pop>
           </Anchor>
         ) : null}

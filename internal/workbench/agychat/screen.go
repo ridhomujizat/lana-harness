@@ -259,6 +259,9 @@ func parseStatus(lines []string, limit int) string {
 // hint is "↑/↓ Navigate"; the question tool's write-in input state has its own
 // hint and a "Your answer:" line above it.
 func parseDialog(lines []string) *claudechat.Dialog {
+	if _, open := ParseModelPicker(lines); open {
+		return nil
+	}
 	hint := findDialogHint(lines)
 	if hint < 0 {
 		return nil
@@ -273,47 +276,35 @@ func parseDialog(lines []string) *claudechat.Dialog {
 		}
 	}
 
-	i := hint - 1
+	end := hint - 1
 	if writein {
-		i = answer - 1
+		end = answer - 1
 	}
-	for i >= 0 && strings.TrimSpace(lines[i]) == "" {
-		i--
+	for end >= 0 && strings.TrimSpace(lines[end]) == "" {
+		end--
 	}
-	if i < 0 {
+	if end < 0 {
 		return nil
 	}
 
-	numbered := isNumberedOption(lines[i])
-	var opts []claudechat.DialogOption
-	first := i
-	for i >= 0 {
-		var (
-			opt claudechat.DialogOption
-			ok  bool
-		)
-		if numbered {
-			opt, ok = parseNumberedOption(lines[i])
-		} else {
-			opt, ok = parseUnnumberedOption(lines[i])
-		}
-		if !ok {
+	blockStart := 0
+	for j := end; j >= 0; j-- {
+		if isScreenRule(lines[j]) {
+			blockStart = j + 1
 			break
 		}
-		opts = append(opts, opt)
-		first = i
-		i--
 	}
-	if len(opts) == 0 {
+	if blockStart > end {
 		return nil
 	}
-	for l, r := 0, len(opts)-1; l < r; l, r = l+1, r-1 {
-		opts[l], opts[r] = opts[r], opts[l]
+	paraStart := end
+	for paraStart > blockStart && strings.TrimSpace(lines[paraStart-1]) != "" {
+		paraStart--
 	}
-	if !numbered {
-		for k := range opts {
-			opts[k].Key = strconv.Itoa(k + 1)
-		}
+
+	opts, first := parseDialogOptions(lines, paraStart, end)
+	if len(opts) == 0 {
+		return nil
 	}
 
 	text := dialogText(lines, first)
@@ -474,24 +465,195 @@ func dialogText(lines []string, firstOpt int) []string {
 	return out
 }
 
-// isNumberedOption reports whether a line is a numbered dialog option.
-func isNumberedOption(line string) bool {
-	_, ok := parseNumberedOption(line)
-	return ok
+// parsedOption is a numbered option start row found inside a dialog paragraph
+// before any wrapped continuation lines are joined into its label.
+type parsedOption struct {
+	idx    int
+	num    int
+	cursor bool
+	indent int
+	opt    claudechat.DialogOption
 }
 
-// parseNumberedOption reads a numbered option line, such as "> 1. Yes, run
-// command", and its cursor.
-func parseNumberedOption(line string) (claudechat.DialogOption, bool) {
+// parseDialogOptions extracts the dialog's options from lines[start..end],
+// joining any wrapped continuation lines onto the option above them.
+func parseDialogOptions(lines []string, start, end int) ([]claudechat.DialogOption, int) {
+	if opts, first := parseNumberedOptions(lines, start, end); len(opts) > 0 {
+		return opts, first
+	}
+	return parseUnnumberedOptions(lines, start, end)
+}
+
+// parseNumberedOptions reads a numbered option list from lines[start..end].
+// Antigravity reserves a two-column cursor gutter ("> " or "  ") before each
+// option, while long option labels wrap to column 0; scanning forward and
+// joining non-option lines between consecutive option numbers preserves options
+// that wrap across multiple terminal rows.
+func parseNumberedOptions(lines []string, start, end int) ([]claudechat.DialogOption, int) {
+	cands := collectNumberedCandidates(lines, start, end, true)
+	if len(cands) == 0 {
+		cands = collectNumberedCandidates(lines, start, end, false)
+	}
+	if len(cands) == 0 {
+		return nil, -1
+	}
+
+	// Keep the trailing sequential run (..., k-1, k) ending at the last
+	// candidate, stopping at option 1 so any numbered list in dialog text above
+	// the options stays in the body.
+	run := []parsedOption{cands[len(cands)-1]}
+	want := run[0].num - 1
+	for k := len(cands) - 2; k >= 0 && want >= 1; k-- {
+		if cands[k].num == want {
+			run = append(run, cands[k])
+			want--
+		}
+	}
+	for l, r := 0, len(run)-1; l < r; l, r = l+1, r-1 {
+		run[l], run[r] = run[r], run[l]
+	}
+
+	hasCursor := false
+	for _, item := range run {
+		if item.cursor {
+			hasCursor = true
+			break
+		}
+	}
+	if !hasCursor {
+		for j := run[0].idx + 1; j <= end; j++ {
+			if _, cursor, ok := optionBody(lines[j]); ok && cursor {
+				return nil, -1
+			}
+		}
+	}
+	if len(run) == 1 {
+		if run[0].num != 1 && !run[0].cursor {
+			return nil, -1
+		}
+		for j := run[0].idx + 1; j <= end; j++ {
+			if _, ok := parseUnnumberedOption(lines[j]); ok {
+				return nil, -1
+			}
+		}
+	}
+
+	opts := make([]claudechat.DialogOption, 0, len(run))
+	for rIdx, item := range run {
+		nextLine := end + 1
+		if rIdx+1 < len(run) {
+			nextLine = run[rIdx+1].idx
+		}
+		opt := item.opt
+		for j := item.idx + 1; j < nextLine; j++ {
+			opt.Label = joinOptionLine(opt.Label, lines[j])
+		}
+		opts = append(opts, opt)
+	}
+	return opts, run[0].idx
+}
+
+// collectNumberedCandidates returns the numbered option start rows in
+// lines[start..end]. When requireGutter is true, unindented column-0 rows
+// without a cursor are ignored so wrapped text that happens to begin with
+// "<n>. " is treated as a continuation line rather than a new option.
+func collectNumberedCandidates(lines []string, start, end int, requireGutter bool) []parsedOption {
+	var cands []parsedOption
+	for i := start; i <= end; i++ {
+		opt, cursor, indent, num, ok := parseNumberedOptionRow(lines[i])
+		if !ok {
+			continue
+		}
+		if requireGutter && !cursor && indent == 0 {
+			continue
+		}
+		cands = append(cands, parsedOption{
+			idx:    i,
+			num:    num,
+			cursor: cursor,
+			indent: indent,
+			opt:    opt,
+		})
+	}
+	return cands
+}
+
+// parseUnnumberedOptions reads an unnumbered option list (such as the folder
+// trust prompt) from lines[start..end], joining any column-0 wrapped lines onto
+// the option above them.
+func parseUnnumberedOptions(lines []string, start, end int) ([]claudechat.DialogOption, int) {
+	optStart := start
+	for i := end; i >= start; i-- {
+		if _, ok := parseUnnumberedOption(lines[i]); !ok && strings.HasSuffix(strings.TrimSpace(lines[i]), "?") {
+			optStart = i + 1
+			break
+		}
+	}
+	var (
+		opts        []claudechat.DialogOption
+		first       = -1
+		anySelected bool
+		hadWrap     bool
+	)
+	for i := optStart; i <= end; i++ {
+		if opt, ok := parseUnnumberedOption(lines[i]); ok {
+			if first < 0 {
+				first = i
+			}
+			if opt.Selected {
+				anySelected = true
+			}
+			opts = append(opts, opt)
+			continue
+		}
+		if len(opts) > 0 {
+			opts[len(opts)-1].Label = joinOptionLine(opts[len(opts)-1].Label, lines[i])
+			hadWrap = true
+		}
+	}
+	if len(opts) == 0 || (hadWrap && !anySelected) {
+		return nil, -1
+	}
+	for k := range opts {
+		opts[k].Key = strconv.Itoa(k + 1)
+	}
+	return opts, first
+}
+
+// joinOptionLine appends a wrapped continuation line to base. Hard-wrapped path
+// breaks right after "/" or a non-spaced "-" join without adding a space;
+// word-wrapped lines join with a single space.
+func joinOptionLine(base, cont string) string {
+	cont = strings.TrimSpace(cont)
+	if cont == "" {
+		return base
+	}
+	if base == "" {
+		return cont
+	}
+	if strings.HasSuffix(base, "/") || (strings.HasSuffix(base, "-") && !strings.HasSuffix(base, " -")) {
+		return base + cont
+	}
+	return base + " " + cont
+}
+
+// parseNumberedOptionRow reads a numbered option line, such as "> 1. Yes, run
+// command", along with whether it carries the cursor, its leading indent and
+// its 1-based number.
+func parseNumberedOptionRow(line string) (opt claudechat.DialogOption, cursor bool, indent int, num int, ok bool) {
 	body, cursor, ok := optionBody(line)
 	if !ok {
-		return claudechat.DialogOption{}, false
+		return claudechat.DialogOption{}, false, 0, 0, false
 	}
 	m := numberedOptionRE.FindStringSubmatch(body)
 	if m == nil {
-		return claudechat.DialogOption{}, false
+		return claudechat.DialogOption{}, false, 0, 0, false
 	}
-	return claudechat.DialogOption{Key: m[1], Label: strings.TrimSpace(m[2]), Selected: cursor}, true
+	n, err := strconv.Atoi(m[1])
+	if err != nil || n < 1 {
+		return claudechat.DialogOption{}, false, 0, 0, false
+	}
+	return claudechat.DialogOption{Key: m[1], Label: strings.TrimSpace(m[2]), Selected: cursor}, cursor, leadingIndent(line), n, true
 }
 
 // parseUnnumberedOption reads an unnumbered option line that carries the cursor

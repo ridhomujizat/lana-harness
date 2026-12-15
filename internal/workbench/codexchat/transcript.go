@@ -70,6 +70,12 @@ type Transcript struct {
 	skippedCalls  map[string]bool   // call ids whose output the chat hides
 	changed       map[int]bool      // positions changed by the current Poll
 
+	execCalls      map[string]execCall // call id -> exec call commands
+	waitCells      map[string]string   // wait call id -> cell id
+	cells          map[string]execCall // cell id -> exec call that yielded it
+	completedTasks map[string]bool     // task ids ended before seen running
+	completedOrder []string            // completedTasks ids oldest first
+
 	meta        claudechat.Meta
 	session     SessionMeta
 	limits      RateLimits
@@ -96,9 +102,17 @@ type sessionMetaPayload struct {
 
 // turnContextPayload is the part of a turn_context line the reader uses.
 type turnContextPayload struct {
-	CWD    string `json:"cwd"`
-	Model  string `json:"model"`
-	Effort string `json:"effort"`
+	CWD               string          `json:"cwd"`
+	Model             string          `json:"model"`
+	Effort            string          `json:"effort"`
+	ApprovalsReviewer string          `json:"approvals_reviewer"`
+	ApprovalPolicy    json.RawMessage `json:"approval_policy"`
+	CollaborationMode *struct {
+		Mode string `json:"mode"`
+	} `json:"collaboration_mode"`
+	SandboxPolicy *struct {
+		Type string `json:"type"`
+	} `json:"sandbox_policy"`
 }
 
 // eventPayload is the payload of an event_msg line.
@@ -109,6 +123,7 @@ type eventPayload struct {
 	Info           *tokenInfo      `json:"info"`
 	RateLimits     *rawRateLimits  `json:"rate_limits"`
 	ThreadSettings *threadSettings `json:"thread_settings"`
+	Item           *eventItem      `json:"item"`
 }
 
 // tokenInfo is an event_msg token_count line's info.
@@ -173,12 +188,16 @@ type contentPart struct {
 // working directory; session_meta overrides it once read.
 func Open(path, cwd string) *Transcript {
 	return &Transcript{
-		path:          path,
-		cwd:           cwd,
-		index:         map[string]int{},
-		calls:         map[string]string{},
-		questionCalls: map[string]string{},
-		skippedCalls:  map[string]bool{},
+		path:           path,
+		cwd:            cwd,
+		index:          map[string]int{},
+		calls:          map[string]string{},
+		questionCalls:  map[string]string{},
+		skippedCalls:   map[string]bool{},
+		execCalls:      map[string]execCall{},
+		waitCells:      map[string]string{},
+		cells:          map[string]execCall{},
+		completedTasks: map[string]bool{},
 	}
 }
 
@@ -292,7 +311,11 @@ func (t *Transcript) Before(id string, n int) ([]claudechat.Item, bool) {
 func (t *Transcript) Meta() claudechat.Meta {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.meta
+	m := t.meta
+	if len(t.meta.Tasks) > 0 {
+		m.Tasks = append([]claudechat.Task(nil), t.meta.Tasks...)
+	}
+	return m
 }
 
 // Session returns the conversation identity and settings read so far. Before
@@ -339,6 +362,11 @@ func (t *Transcript) resetState() {
 	t.calls = map[string]string{}
 	t.questionCalls = map[string]string{}
 	t.skippedCalls = map[string]bool{}
+	t.execCalls = map[string]execCall{}
+	t.waitCells = map[string]string{}
+	t.cells = map[string]execCall{}
+	t.completedTasks = map[string]bool{}
+	t.completedOrder = nil
 	t.meta = claudechat.Meta{}
 	t.session = SessionMeta{}
 	t.limits = RateLimits{}
@@ -413,7 +441,8 @@ func (t *Transcript) processSessionMeta(ln rawLine) {
 	}
 }
 
-// processTurnContext reads the model and effort Codex applied to a turn.
+// processTurnContext reads the model, effort and permission mode Codex applied
+// to a turn.
 func (t *Transcript) processTurnContext(ln rawLine) {
 	var p turnContextPayload
 	if err := json.Unmarshal(ln.Payload, &p); err != nil {
@@ -421,6 +450,37 @@ func (t *Transcript) processTurnContext(ln rawLine) {
 		return
 	}
 	t.applySettings(p.CWD, p.Model, p.Effort)
+	if mode := turnContextMode(p); mode != "" && mode != t.meta.Mode {
+		t.meta.Mode = mode
+		t.metaChanged = true
+	}
+}
+
+func turnContextMode(p turnContextPayload) string {
+	if p.CollaborationMode != nil && strings.EqualFold(strings.TrimSpace(p.CollaborationMode.Mode), "plan") {
+		return ModePlan
+	}
+	if p.SandboxPolicy != nil {
+		switch strings.ToLower(strings.TrimSpace(p.SandboxPolicy.Type)) {
+		case "danger-full-access":
+			return ModeFullAccess
+		case "read-only":
+			return ModeReadOnly
+		}
+	}
+	if rev := strings.ToLower(strings.TrimSpace(p.ApprovalsReviewer)); rev != "" && rev != "user" {
+		return ModeAuto
+	}
+	var ap string
+	if len(p.ApprovalPolicy) > 0 && json.Unmarshal(p.ApprovalPolicy, &ap) == nil {
+		if strings.EqualFold(strings.TrimSpace(ap), "never") {
+			return ModeAuto
+		}
+	}
+	if p.SandboxPolicy != nil || len(p.ApprovalPolicy) > 0 || p.CollaborationMode != nil {
+		return ModeDefault
+	}
+	return ""
 }
 
 // applySettings updates the session folder, model and effort when a line names
@@ -472,7 +532,11 @@ func (t *Transcript) processEvent(ln rawLine) {
 		}
 	case "item_completed":
 		// The rollout repeats each message as an event; the response_item line
-		// is the one the reader maps, so this line is known and skipped.
+		// is the one the reader maps, so this line is known and skipped. A
+		// CommandExecution item reports a background shell ending.
+		if p.Item != nil && p.Item.Type == "CommandExecution" {
+			t.applyCommandCompleted(ln, p.Item)
+		}
 	default:
 		t.bumpUnknown()
 	}
@@ -689,6 +753,13 @@ func (t *Transcript) processToolCall(ln rawLine, p responsePayload, function boo
 	} else {
 		inputText = p.Input
 		inputRaw = objectJSON("input", p.Input)
+	}
+
+	switch p.Name {
+	case "exec":
+		t.rememberExecCall(callID, inputText)
+	case "wait":
+		t.rememberWaitCall(callID, inputText)
 	}
 
 	it := claudechat.Item{
@@ -1038,6 +1109,7 @@ func (t *Transcript) processToolOutput(ln rawLine, p responsePayload) {
 	if callID == "" {
 		callID = p.ID
 	}
+	defer t.recordChunks(ln, callID, p.Output)
 	if _, ok := t.questionCalls[callID]; ok {
 		// The {"accepted":true} output only says the question tool took the
 		// prompt; the answer comes later in the reply message, so keep the call

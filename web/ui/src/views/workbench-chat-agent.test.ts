@@ -26,11 +26,11 @@ describe("chat agents", () => {
     expect(CLAUDE_AGENT.modes.map((m) => m.id)).toContain("bypassPermissions");
   });
 
-  it("gives Codex no modes and its own /model picker", () => {
+  it("gives Codex its Plan and /permissions modes and its own /model picker", () => {
     expect(CODEX_AGENT.name).toBe("Codex");
     expect(CODEX_AGENT.product).toBe("Codex");
     expect(CODEX_AGENT.command).toBe("codex");
-    expect(CODEX_AGENT.modes).toEqual([]);
+    expect(CODEX_AGENT.modes.map((m) => m.id)).toEqual(["default", "plan", "auto", "readOnly", "bypassPermissions"]);
     expect(CODEX_AGENT.pickModel).toBe(false);
   });
 

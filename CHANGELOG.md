@@ -7,6 +7,22 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.22] - 2026-12-15
+
+### Added
+
+- Workbench chat view: background work shows in the background tray for Antigravity and Codex panes, as it already did for Claude Code:
+  - Antigravity: background commands, timers and subagents, ended as completed, failed or canceled from agy's task notices, a server restart, `manage_subagents` kills and `send_message` revivals;
+  - Codex: background terminals (what `/ps` lists), named from the command and ended with their duration and exit code.
+- Workbench chat view: Codex panes get a mode menu (Ask for approval, Plan mode, Approve for me, Read only, Full access), and number shortcuts answer a Codex option card in one click.
+- Usage, quota and limit views mask account emails by default. Hover over an email to show it, or turn masking off.
+
+### Fixed
+
+- Workbench chat view: a "write: broken pipe" on core.sock no longer breaks the chat; it drains its control stream and reopens it.
+- Workbench chat view: Antigravity option dialogs whose long options wrap to the next line are read completely.
+- Router: Command Code requests send protocol version 1.96.2.
+
 ## [0.6.0-beta.21] - 2026-12-15
 
 ### Added

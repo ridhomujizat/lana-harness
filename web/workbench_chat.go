@@ -585,9 +585,15 @@ func (s *Server) handleWorkbenchChatKeys(w http.ResponseWriter, r *http.Request)
 			writeAPIError(w, http.StatusConflict, "no_dialog", "no dialog is open")
 			return
 		}
-		if err := hub.write([]byte(codexchat.AnswerKeys(live.Dialog, *body.Option))); err != nil {
-			s.writeWorkbenchError(w, "workbench chat keys", err)
-			return
+		seqs := codexchat.AnswerKeySeqs(live.Dialog, *body.Option)
+		for i, b := range seqs {
+			if i > 0 {
+				time.Sleep(chatKeyGap)
+			}
+			if err := hub.write(b); err != nil {
+				s.writeWorkbenchError(w, "workbench chat keys", err)
+				return
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -669,11 +675,7 @@ func (s *Server) handleWorkbenchChatMode(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if sess.Agent == "codex" {
-		// Codex has no Shift+Tab permission cycle in this design (spec 88
-		// REQ-WCX-005): offer no modes and never press Shift+Tab.
-		writeJSON(w, http.StatusOK, struct {
-			Modes []string `json:"modes"`
-		}{Modes: []string{}})
+		s.handleWorkbenchChatCodexMode(w, r, sess, body.Mode)
 		return
 	}
 	validMode, parseMode, presses := claudechat.ValidMode, claudeScreenMode, 6
@@ -726,6 +728,234 @@ func (s *Server) handleWorkbenchChatMode(w http.ResponseWriter, r *http.Request)
 	record(final)
 	writeAPIError(w, http.StatusConflict, "mode_unavailable",
 		"could not switch to mode "+body.Mode+"; modes seen: "+strings.Join(sortedKeys(seen), ", "))
+}
+
+// handleWorkbenchChatCodexMode answers POST …/chat/mode for a Codex pane: Plan
+// mode toggles via Shift+Tab (falling back to /plan), and the permission
+// presets (Ask for approval, Approve for me, Read Only, Full Access) run
+// through Codex's "/permissions" picker (and confirm Full Access).
+func (s *Server) handleWorkbenchChatCodexMode(w http.ResponseWriter, r *http.Request, sess workbench.Session, target string) {
+	if !codexchat.ValidMode(target) {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "unknown permission mode")
+		return
+	}
+	if sess.AgentState == "working" || sess.AgentState == "blocked" {
+		writeCodexBusy(w)
+		return
+	}
+	hub := s.getChatHub(r.PathValue("id"))
+	if hub.hasDialog() {
+		writeCodexBusy(w)
+		return
+	}
+	if !hub.lockPicker(chatPickerLockWait) {
+		writeAPIError(w, http.StatusConflict, "busy", "another mode or model request is in progress")
+		return
+	}
+	defer hub.unlockPicker()
+
+	hub.addView()
+	defer hub.removeView()
+
+	mirror := hub.waitMirror(chatMirrorWait)
+	if mirror == nil {
+		writeAPIError(w, http.StatusConflict, "mode_unavailable", "no screen to read the permission mode from")
+		return
+	}
+	read, write, press := hub.pickerIO(mirror)
+	shiftTab, _ := claudechat.KeyBytes("shift+tab")
+
+	if target == codexchat.ModePlan {
+		if codexchat.ParseScreen(read()).Mode != codexchat.ModePlan {
+			if err := write(shiftTab); err != nil {
+				s.writeWorkbenchError(w, "workbench chat mode", err)
+				return
+			}
+			if !waitCodexPlanState(read, true, chatPickerStepWait) {
+				if err := sendCodexSlashCommand(write, "/plan"); err != nil {
+					s.writeWorkbenchError(w, "workbench chat mode", err)
+					return
+				}
+				if !waitCodexPlanState(read, true, chatPickerOpenWait) {
+					writeAPIError(w, http.StatusConflict, "mode_unavailable", "could not switch Codex to Plan mode")
+					return
+				}
+			}
+		}
+		hub.setCodexMode(codexchat.ModePlan)
+		writeJSON(w, http.StatusOK, struct {
+			Mode string `json:"mode"`
+		}{Mode: codexchat.ModePlan})
+		return
+	}
+
+	if codexchat.ParseScreen(read()).Mode == codexchat.ModePlan {
+		if err := write(shiftTab); err != nil {
+			s.writeWorkbenchError(w, "workbench chat mode", err)
+			return
+		}
+		if !waitCodexPlanState(read, false, chatPickerStepWait) {
+			writeAPIError(w, http.StatusConflict, "mode_unavailable", "could not leave Codex Plan mode")
+			return
+		}
+	}
+
+	if !openCodexPermissionsPicker(read, write) {
+		closeCodexPermissionsPicker(read, press)
+		writeAPIError(w, http.StatusConflict, "mode_unavailable", "the permissions picker did not open")
+		return
+	}
+	picker, ok := codexchat.ParsePermissionsPicker(read())
+	if !ok {
+		closeCodexPermissionsPicker(read, press)
+		writeAPIError(w, http.StatusConflict, "mode_unavailable", "the permissions picker did not stay open")
+		return
+	}
+	targetIdx := -1
+	for i, opt := range picker.Options {
+		if opt.Mode == target {
+			targetIdx = i
+			break
+		}
+	}
+	if targetIdx < 0 {
+		closeCodexPermissionsPicker(read, press)
+		writeAPIError(w, http.StatusConflict, "mode_unavailable", "permissions preset "+target+" is not listed")
+		return
+	}
+	if picker.Options[targetIdx].Current {
+		closeCodexPermissionsPicker(read, press)
+	} else {
+		seqs := codexchat.PermissionsSelectKeySeqs(picker, targetIdx)
+		for i, seq := range seqs {
+			if i > 0 {
+				time.Sleep(chatKeyGap)
+			}
+			if err := write(seq); err != nil {
+				closeCodexPermissionsPicker(read, press)
+				s.writeWorkbenchError(w, "workbench chat mode", err)
+				return
+			}
+		}
+		if target == codexchat.ModeFullAccess && waitCodexFullAccessConfirm(read, chatPickerStepWait) {
+			if err := write([]byte("\r")); err != nil {
+				closeCodexPermissionsPicker(read, press)
+				s.writeWorkbenchError(w, "workbench chat mode", err)
+				return
+			}
+		}
+		if !waitCodexPermissionsClosed(read, chatPickerCloseWait) {
+			closeCodexPermissionsPicker(read, press)
+			writeAPIError(w, http.StatusConflict, "mode_unavailable", "the permissions picker did not close")
+			return
+		}
+	}
+	hub.setCodexMode(target)
+	writeJSON(w, http.StatusOK, struct {
+		Mode string `json:"mode"`
+	}{Mode: target})
+}
+
+func sendCodexSlashCommand(write func([]byte) error, cmd string) error {
+	ctrlU, _ := claudechat.KeyBytes("ctrl+u")
+	if err := write(ctrlU); err != nil {
+		return err
+	}
+	if err := write(claudechat.PasteBytes(cmd, nil)); err != nil {
+		return err
+	}
+	time.Sleep(chatEnterDelay)
+	return write([]byte("\r"))
+}
+
+func waitCodexPlanState(read func() []string, wantPlan bool, wait time.Duration) bool {
+	deadline := time.Now().Add(wait)
+	for {
+		isPlan := codexchat.ParseScreen(read()).Mode == codexchat.ModePlan
+		if isPlan == wantPlan {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+func openCodexPermissionsPicker(read func() []string, write func([]byte) error) bool {
+	if err := sendCodexSlashCommand(write, "/permissions"); err != nil {
+		return false
+	}
+	deadline := time.Now().Add(chatPickerOpenWait)
+	for {
+		if _, ok := codexchat.ParsePermissionsPicker(read()); ok {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+func waitCodexFullAccessConfirm(read func() []string, wait time.Duration) bool {
+	deadline := time.Now().Add(wait)
+	for {
+		lines := read()
+		if codexchat.ParseFullAccessConfirm(lines) {
+			return true
+		}
+		if _, open := codexchat.ParsePermissionsPicker(lines); !open {
+			return false
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+func waitCodexPermissionsClosed(read func() []string, wait time.Duration) bool {
+	deadline := time.Now().Add(wait)
+	for {
+		lines := read()
+		_, pickerOpen := codexchat.ParsePermissionsPicker(lines)
+		if !pickerOpen && !codexchat.ParseFullAccessConfirm(lines) {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(chatModePoll)
+	}
+}
+
+func closeCodexPermissionsPicker(read func() []string, press func(string) error) {
+	for i := 0; i < 3; i++ {
+		lines := read()
+		_, pickerOpen := codexchat.ParsePermissionsPicker(lines)
+		if !pickerOpen && !codexchat.ParseFullAccessConfirm(lines) {
+			return
+		}
+		_ = press("esc")
+		time.Sleep(chatModePoll)
+	}
+}
+
+func (h *chatHub) setCodexMode(mode string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if mode != codexchat.ModePlan {
+		h.codexPermMode = mode
+	}
+	if h.live != nil {
+		live := *h.live
+		live.Mode = mode
+		h.live = &live
+		if b, err := json.Marshal(&live); err == nil {
+			h.liveJSON = string(b)
+		}
+	}
 }
 
 // handleWorkbenchChatModel answers POST …/chat/model (REQ-WC-034).
@@ -2440,7 +2670,11 @@ type chatHub struct {
 	// picker to open: the card shows but the main prompt still takes input
 	// (spec 88 REQ-WCX-005).
 	pendingQuestion bool
-	models          *chatModelsCache
+	// codexPermMode remembers the last non-plan permission preset applied to or
+	// observed on a Codex pane (Ask for approval / Approve for me / Read Only /
+	// Full Access) so toggling Plan mode off restores the active preset label.
+	codexPermMode string
+	models        *chatModelsCache
 
 	writeMu      sync.Mutex
 	pickerMu     sync.Mutex
@@ -2699,6 +2933,21 @@ func (h *chatHub) updateLive(sess workbench.Session) {
 		status, effort, model = screen.Status, screen.Effort, screen.Model
 		inputEmpty, parsed = screen.InputEmpty, screen.Dialog
 		questionPending = screen.Question != nil && !screen.Question.Open
+		if screen.Mode == codexchat.ModePlan {
+			mode = codexchat.ModePlan
+		} else {
+			if screen.Mode != "" {
+				h.codexPermMode = screen.Mode
+			}
+			switch {
+			case h.codexPermMode != "":
+				mode = h.codexPermMode
+			case h.transcript != nil && h.transcript.Meta().Mode != "" && h.transcript.Meta().Mode != codexchat.ModePlan:
+				mode = h.transcript.Meta().Mode
+			default:
+				mode = codexchat.ModeDefault
+			}
+		}
 		switch {
 		case screen.Exited:
 			screenState = "exited"
@@ -3080,17 +3329,44 @@ func (h *chatHub) stop() {
 		h.mu.Unlock()
 
 		h.writeMu.Lock()
-		h.controlGen++
-		if h.controlTimer != nil {
-			h.controlTimer.Stop()
-			h.controlTimer = nil
-		}
-		if h.control != nil {
-			_ = h.control.Close()
-			h.control = nil
-		}
+		h.closeControl()
 		h.writeMu.Unlock()
 	})
+}
+
+// openControl opens a control attachment and drains its output, so an unread
+// stream never fills the core's send queue and gets dropped. When the drain
+// ends (the core closed the stream), any still-cached reference is cleared so
+// the next write opens a fresh stream immediately.
+func (h *chatHub) openControl() (io.ReadWriteCloser, error) {
+	stream, err := h.srv.workbenchBackend().Attach(h.ctx, h.id, workbenchModeControl)
+	if err != nil {
+		return nil, err
+	}
+	go func() {
+		_, _ = io.Copy(io.Discard, stream)
+		h.writeMu.Lock()
+		if h.control == stream {
+			h.closeControl()
+		}
+		h.writeMu.Unlock()
+	}()
+	return stream, nil
+}
+
+// closeControl closes the cached control attachment and its idle timer. The
+// caller holds h.writeMu. controlGen advances so a stale expireWriter cannot
+// close a replacement stream.
+func (h *chatHub) closeControl() {
+	h.controlGen++
+	if h.controlTimer != nil {
+		h.controlTimer.Stop()
+		h.controlTimer = nil
+	}
+	if h.control != nil {
+		_ = h.control.Close()
+		h.control = nil
+	}
 }
 
 // write sends bytes to the pane through the hub's control attachment, opening
@@ -3099,14 +3375,23 @@ func (h *chatHub) write(b []byte) error {
 	h.writeMu.Lock()
 	defer h.writeMu.Unlock()
 	if h.control == nil {
-		stream, err := h.srv.workbenchBackend().Attach(h.ctx, h.id, workbenchModeControl)
+		stream, err := h.openControl()
 		if err != nil {
 			return err
 		}
 		h.control = stream
 	}
 	if _, err := h.control.Write(b); err != nil {
-		return err
+		h.closeControl()
+		stream, aerr := h.openControl()
+		if aerr != nil {
+			return aerr
+		}
+		h.control = stream
+		if _, werr := h.control.Write(b); werr != nil {
+			h.closeControl()
+			return werr
+		}
 	}
 	h.controlGen++
 	gen := h.controlGen
