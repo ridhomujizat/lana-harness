@@ -548,12 +548,12 @@ func TestWorkbenchChatCodexMode(t *testing.T) {
 	confirm := codexScreenLines(t, "v177-full-access-confirm.txt")
 
 	var (
-		mu       sync.Mutex
-		inPlan   bool
-		inPerms  bool
-		inConf   bool
-		cursor   int
-		wantCmd  bool
+		mu      sync.Mutex
+		inPlan  bool
+		inPerms bool
+		inConf  bool
+		cursor  int
+		wantCmd bool
 	)
 	push := func(lines []string) {
 		if view := fake.streamFor("abc", "view"); view != nil {
