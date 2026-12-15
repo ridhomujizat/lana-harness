@@ -120,6 +120,26 @@ describe("ActivityClock", () => {
 });
 
 describe("WorkbenchPanel", () => {
+  it("closes a working row from its hover button on the second click", () => {
+    const onCloseSession = vi.fn();
+    render(<WorkbenchPanel {...props({ onCloseSession })} />);
+    const closeOf = (id: string) => rowIn(document.body, id)!.parentElement!.querySelector<HTMLButtonElement>(".wbp-row-x")!;
+    const working = closeOf("c1");
+    expect(working.getAttribute("aria-label")).toBe("Close Fix login");
+    fireEvent.click(working);
+    expect(onCloseSession).not.toHaveBeenCalled();
+    expect(working.getAttribute("aria-label")).toBe("Click again to close Fix login");
+    fireEvent.click(working);
+    expect(onCloseSession).toHaveBeenCalledWith("c1");
+    /* The close button never opens the session. */
+    expect(props().onOpenSession).not.toHaveBeenCalled();
+  });
+
+  it("has no close button without onCloseSession", () => {
+    render(<WorkbenchPanel {...props()} />);
+    expect(document.querySelector(".wbp-row-x")).toBeNull();
+  });
+
   it("groups the active space's terminals by status", () => {
     render(<WorkbenchPanel {...props()} />);
     const needs = section("Needs you");
