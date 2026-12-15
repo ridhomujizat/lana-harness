@@ -125,6 +125,18 @@
   font-size: 14px;
 }
 
+/* The app's input rules (app.css) give every input a border and a focus
+   ring; the launcher's filter is part of the header row instead. */
+.wbl-input,
+.wbl-input:hover,
+.wbl-input:focus {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+  background: transparent;
+}
+
 .wbl-input::placeholder {
   color: var(--wbl-faint);
 }
