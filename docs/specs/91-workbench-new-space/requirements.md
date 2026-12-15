@@ -23,20 +23,21 @@ and its account, like a new tab. Three steps for one intent.
   records its folder as recent (REQ-WNS-020). With "Start with" = Agent + shell (REQ-WNS-030) an agent
   launch also opens a shell split right in the same folder; ⌘⏎ does the
   opposite of the setting for that launch. A Shell launch is one shell.
-- REQ-WNS-004: The folder groups in New space mode are RECENT FOLDERS (from
-  REQ-WNS-020, newest first), IN YOUR SPACES (the folders of the open
-  terminals in every space, not already recent) and Browse…. The chosen
-  folder carries a check. Picking a folder sets the chip and moves the
-  selection back to START. The first folder chosen when the dialog opens is
-  the newest recent folder, else the home folder.
-- REQ-WNS-005: Clicking the chip shows the folder groups only (Tab still
-  moves between the groups of the full list); typing filters them by name and path. Esc goes back to
-  the full list without a change.
+- REQ-WNS-004: New space opens on the folder step (owner, 2026-12-15: "default
+  ketika klik new space itu pilih folder"). The filter searches folders. The
+  groups are RECENT FOLDERS (from REQ-WNS-020, newest first), IN YOUR SPACES
+  (the folders of the open terminals in every space, not already recent, with
+  their path and space) and ELSEWHERE (Browse…, Type a path). The newest
+  recent folder is selected, else the first row. Enter on a folder sets the
+  chip and goes to START (step 2), which lists only the programs and their
+  accounts.
+- REQ-WNS-005: In START the chip goes back to the folder step, and so does
+  Esc. Esc in the folder step clears a query first, then closes the dialog.
+  A path typed in START moves to the folder step.
 - REQ-WNS-006: A query starting with `~` or `/` is a path. The list shows the
   folders inside its parent folder whose names start with its last part
-  (REQ-WNS-010), Tab completes the selected one (adding `/`), and START stays
-  unfiltered so Enter starts the selected program in the typed folder when it
-  exists.
+  (REQ-WNS-010), led by "Use <folder>" when the typed folder exists. Tab
+  completes the selected one (adding `/`).
 - REQ-WNS-007: Browse… steps through folders inside the dialog (works on a
   phone): the header shows the folder as `~ › a › b`, → or a click opens a
   folder, ← or `..` goes up (not above the home folder), Enter on a row uses
