@@ -7,6 +7,22 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.27] - 2026-12-16
+
+### Changed
+
+- Workbench panes that wait to be opened after a restart are named by the conversation they will resume, in the panel, the tab and the launcher: the Claude Code task title (or its `/rename` name), the Codex thread name or the Antigravity conversation title. The core reads only the end of a Claude Code transcript, once, and caches it.
+- A narrow Workbench pane keeps its header tidy: under 680 px the state is its dot, Restored an icon and the account an icon button, so the folder and the branch keep their room.
+- The branch, shared warning, Restored, account and (when compact) state in a pane header show the app's tooltip instead of the slow browser one, and the tooltip always stays inside the pane.
+
+### Fixed
+
+- Restored reads well in the light theme, the pane tool buttons lose a stray shadow, and the Accounts search box has one border.
+
+### Upgrade notes
+
+- The conversation names of waiting panes need the new Workbench core: use Settings → Workbench → Restart Workbench once after updating.
+
 ## [0.6.0-beta.26] - 2026-12-16
 
 ### Added
