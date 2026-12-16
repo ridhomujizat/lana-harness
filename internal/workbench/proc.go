@@ -15,6 +15,14 @@ var agentNames = map[string]bool{
 // so its command line is consulted as well.
 func genericProgram(name string) bool { return name == "node" }
 
+// openFiles returns the absolute paths of the regular files pid has open. It is
+// a variable so tests can inject a pid's open files.
+var openFiles = func(pid int) []string { return openPathsImpl(pid, false) }
+
+// openPaths returns the absolute paths of the regular files and directories pid
+// has open. It is a variable so tests can inject a pid's open paths.
+var openPaths = openPathsImpl
+
 // agentArg returns the agent among the NUL-separated command-line arguments,
 // or "" when there is none.
 func agentArg(args []byte) string {

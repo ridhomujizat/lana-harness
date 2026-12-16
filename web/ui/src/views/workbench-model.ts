@@ -594,17 +594,21 @@ export function taskTitle(session: WorkbenchSession | undefined): string {
   /* A pending pane's title is its shell's, not the agent's task. */
   if (!session.agent && shownAgent(session)) return "";
   const title = (session.title || "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
-  if (!title) return "";
   const lower = title.toLowerCase();
   const program = (session.program || "").toLowerCase().replace(/^-/, "");
-  if (GENERIC_TITLES.includes(lower) || lower === program || lower === programName(session).toLowerCase()) return "";
-  if (SHELL_PROGRAMS.includes(lower)) return "";
-  return title;
+  const generic =
+    !title || GENERIC_TITLES.includes(lower) || lower === program || lower === programName(session).toLowerCase() || SHELL_PROGRAMS.includes(lower);
+  if (!generic) return title;
+  /* Codex and Antigravity write no task title to the terminal; the core
+     reads the name they gave the conversation instead. */
+  return session.agent ? (session.agent_title || "").trim() : "";
 }
 
 export function sessionTitle(session: WorkbenchSession | undefined, fallback = "Terminal"): string {
   if (!session) return fallback;
   if (!session.agent && shownAgent(session)) return agentName(shownAgent(session));
+  const task = taskTitle(session);
+  if (task) return task;
   /* Agents set the window title to a spinner or mark plus the task; drop
      the leading glyph so the label reads as text. */
   const title = (session.title || "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
