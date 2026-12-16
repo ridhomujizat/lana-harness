@@ -13,7 +13,7 @@ Delegate all code writing to the `dsh-coder` subagent. It runs the implementer t
 
 Tooltips that spill out of their box are a recurring bug: they add scrollbars to scrolling lists and dialogs, and they get cut off at the window edge.
 
-- Give an element a tooltip with the `data-tip` attribute only (optional `data-tip-pos="top" | "right"`). One global tooltip layer renders it in a fixed-position portal on `document.body`, flips it, and keeps it inside the viewport.
+- Give an element a tooltip with the `data-tip` attribute only (optional `data-tip-pos="top" | "right"`); the exception is `data-tip-compact`, shown only when the element's own text is hidden or clipped. One global tooltip layer renders it in a fixed-position portal on `document.body`, flips it, and keeps it inside the viewport.
 - Never write CSS tooltips (`::before`/`::after` with `content: attr(...)`), and never position a tooltip, menu, or popover with `position: absolute` inside a container that scrolls or has `overflow` set. Use the tooltip layer, or a portal like the Gr8r overlays (`web/ui/src/ui/gr8r/overlays.tsx`).
 - Check a new tooltip at the window edges and inside scrolling lists, at narrow widths too.
 

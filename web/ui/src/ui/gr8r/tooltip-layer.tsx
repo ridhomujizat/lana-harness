@@ -74,19 +74,48 @@ function isTouch(event: Event): boolean {
   return (event as PointerEvent).pointerType === "touch";
 }
 
+function showsNoText(el: Element): boolean {
+  if (
+    typeof getComputedStyle === "function" &&
+    parseFloat(getComputedStyle(el).fontSize) === 0
+  ) {
+    return true;
+  }
+  const inner = (el as HTMLElement).innerText;
+  const text = typeof inner === "string" ? inner : el.textContent ?? "";
+  if (text.trim() === "") {
+    return true;
+  }
+  if (!(el instanceof HTMLElement)) {
+    return false;
+  }
+  const scroll = typeof el.scrollWidth === "number" ? el.scrollWidth : 0;
+  const client = typeof el.clientWidth === "number" ? el.clientWidth : 0;
+  return scroll > client;
+}
+
+function resolveTip(el: Element): string | null {
+  const tip = el.getAttribute("data-tip");
+  if (tip && tip.trim()) {
+    return tip;
+  }
+  const compact = el.getAttribute("data-tip-compact");
+  if (compact && compact.trim() && showsNoText(el)) {
+    return compact;
+  }
+  return null;
+}
+
 function tipOf(target: EventTarget | null): HTMLElement | null {
   if (!(target instanceof Element)) {
     return null;
   }
-  const el = target.closest<HTMLElement>("[data-tip]");
-  if (!el) {
-    return null;
+  for (let el: Element | null = target; el; el = el.parentElement) {
+    if (el instanceof HTMLElement && resolveTip(el)) {
+      return el;
+    }
   }
-  const text = el.getAttribute("data-tip");
-  if (!text || !text.trim()) {
-    return null;
-  }
-  return el;
+  return null;
 }
 
 function focusedByKeyboard(el: HTMLElement): boolean {
@@ -155,8 +184,8 @@ export function TooltipLayer(): ReactElement | null {
   }, [clearTimer]);
 
   const show = useCallback((el: HTMLElement) => {
-    const text = el.getAttribute("data-tip");
-    if (!text || !text.trim() || !el.isConnected) {
+    const text = resolveTip(el);
+    if (!text || !el.isConnected) {
       return;
     }
     const next: TooltipState = {
@@ -348,8 +377,8 @@ export function TooltipLayer(): ReactElement | null {
         hide();
         return;
       }
-      const text = trigger.getAttribute("data-tip");
-      if (!text || !text.trim()) {
+      const text = resolveTip(trigger);
+      if (!text) {
         hide();
         return;
       }
@@ -364,7 +393,7 @@ export function TooltipLayer(): ReactElement | null {
     });
     observer.observe(trigger, {
       attributes: true,
-      attributeFilter: ["data-tip", "data-tip-pos"],
+      attributeFilter: ["data-tip", "data-tip-compact", "data-tip-pos"],
     });
     return () => observer.disconnect();
   }, [trigger, hide]);

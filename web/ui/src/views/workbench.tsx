@@ -175,7 +175,7 @@ function RestoredChip({ session }: { session?: WorkbenchSession }) {
       ? "Restored after restart · resumed " + session.resumed_agent
       : "Restored after restart";
   return (
-    <span className="wb-restored-chip" data-hint={tip} aria-label={tip}>
+    <span className="wb-restored-chip" data-tip={tip} aria-label={tip}>
       <Ic name="history" size={11} />
       <span className="wb-restored-text">Restored</span>
     </span>
@@ -515,7 +515,7 @@ function PaneView({
         {info ? (
           <span
             className={"wbg-pane-chip" + (shared?.length ? " is-shared" : "") + (session?.work_dir ? " is-reported" : "")}
-            data-hint={info.branch + " · " + info.worktree + (session?.work_dir ? "\n" + reportedTip(session) : "")}
+            data-tip={info.branch + " · " + info.worktree + (session?.work_dir ? "\n" + reportedTip(session) : "")}
           >
             {root && isUnder(info.worktree, root.path) ? (
               <>
@@ -533,7 +533,7 @@ function PaneView({
             {session?.work_dir ? <i className="wbg-reported" aria-label="reported by the agent" /> : null}
           </span>
         ) : root ? (
-          <span className="wbg-pane-chip is-root" data-hint={root.path + " · " + root.repos + " repos"}>
+          <span className="wbg-pane-chip is-root" data-tip={root.path + " · " + root.repos + " repos"}>
             <Ic name="folders" size={12} />
             <span className="wbg-pane-chip-label">
               {root.name}
@@ -545,7 +545,7 @@ function PaneView({
           <button
             type="button"
             className="wbg-shared"
-            data-hint={"Two agents are editing this worktree: shared with " + git.describe(shared[0] ?? "")}
+            data-tip={"Two agents are editing this worktree: shared with " + git.describe(shared[0] ?? "")}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => git.onShared(id)}
           >
@@ -553,7 +553,7 @@ function PaneView({
             <span>shared with {git.describe(shared[0] ?? "")}</span>
           </button>
         ) : null}
-        <span className={"wb-pane-state wb-pane-state-" + status} data-hint-compact={paneStateText(status, session, actions.workingSince(id))}>
+        <span className={"wb-pane-state wb-pane-state-" + status} data-tip-compact={paneStateText(status, session, actions.workingSince(id))}>
           <StatusDot status={status} quiet />
           {paneStateText(status, session, actions.workingSince(id))}
         </span>
@@ -577,7 +577,7 @@ function PaneView({
           <button
             type="button"
             className="wb-pane-account"
-            data-hint={account.tip}
+            data-tip={account.tip}
             aria-label={"Account: " + account.name}
             aria-haspopup="dialog"
             onClick={(e) => actions.onAccounts(id, e.currentTarget)}
@@ -592,7 +592,7 @@ function PaneView({
           <button
             type="button"
             className="wb-pane-account"
-            data-hint="Start an agent in this terminal: pick the account"
+            data-tip="Start an agent in this terminal: pick the account"
             aria-label="Run an agent here"
             aria-haspopup="dialog"
             onClick={(e) => actions.onAccounts(id, e.currentTarget)}

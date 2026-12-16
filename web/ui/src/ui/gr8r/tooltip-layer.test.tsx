@@ -325,6 +325,87 @@ describe("TooltipLayer", () => {
     trigger.remove();
   });
 
+  it("shows data-tip-compact when the element has no visible text", () => {
+    installGeometry(domRect(100, 100, 80, 20));
+    const trigger = document.createElement("span");
+    trigger.setAttribute("data-tip-compact", "Idle");
+    Object.defineProperty(trigger, "innerText", {
+      configurable: true,
+      get: () => "",
+    });
+    document.body.appendChild(trigger);
+    renderLayer(trigger);
+
+    hover(trigger);
+    act(() => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(screen.getByRole("tooltip").textContent).toBe("Idle");
+    trigger.remove();
+  });
+
+  it("shows data-tip-compact when the element has font-size 0", () => {
+    installGeometry(domRect(100, 100, 80, 20));
+    const trigger = document.createElement("span");
+    trigger.setAttribute("data-tip-compact", "Working");
+    trigger.textContent = "Working";
+    trigger.style.fontSize = "0px";
+    document.body.appendChild(trigger);
+    renderLayer(trigger);
+
+    hover(trigger);
+    act(() => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(screen.getByRole("tooltip").textContent).toBe("Working");
+    trigger.remove();
+  });
+
+  it("does not show data-tip-compact when its text fits", () => {
+    installGeometry(domRect(100, 100, 80, 20));
+    const trigger = document.createElement("span");
+    trigger.setAttribute("data-tip-compact", "Idle");
+    Object.defineProperty(trigger, "innerText", {
+      configurable: true,
+      get: () => "Idle",
+    });
+    Object.defineProperty(trigger, "scrollWidth", {
+      configurable: true,
+      get: () => 20,
+    });
+    Object.defineProperty(trigger, "clientWidth", {
+      configurable: true,
+      get: () => 20,
+    });
+    document.body.appendChild(trigger);
+    renderLayer(trigger);
+
+    hover(trigger);
+    act(() => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    trigger.remove();
+  });
+
+  it("keeps a newline in the rendered tooltip text", () => {
+    installGeometry(domRect(100, 100, 80, 20));
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.setAttribute("data-tip", "main · worktree\nReported by claude");
+    document.body.appendChild(trigger);
+    renderLayer(trigger);
+
+    hover(trigger);
+    act(() => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(screen.getByRole("tooltip").textContent).toBe(
+      "main · worktree\nReported by claude"
+    );
+    trigger.remove();
+  });
+
   it("shows and hides the tooltip with the popover API", () => {
     const stubs = installPopoverStubs();
     try {
