@@ -500,13 +500,6 @@ html[data-shell="macos-app"] .wb-page:not(.wb-phone) .wb-tabs {
   padding-bottom: 0;
 }
 
-/* The strip scrolls sideways, so it clips a tooltip below its buttons; in the
-   taller row a sliver of it showed as a light line under a hovered button.
-   No tooltips in the strip, as before (they were clipped away entirely). */
-html[data-shell="macos-app"] .wb-page:not(.wb-phone) .wb-tabs [data-tip]::after {
-  display: none;
-}
-
 /* With the Spaces panel hidden the strip starts at the rail: it clears the
    traffic lights and the sidebar toggle. */
 html[data-shell="macos-app"] .shell.collapsed .wb-page:not(.wb-phone):not(:has(> .wb-panel)) .wb-tabs {
