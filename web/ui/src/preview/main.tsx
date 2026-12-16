@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import "../styles/index.css";
 import { ToastProvider } from "../ui/gr8r";
 import { AnnouncerProvider } from "../ui/ui";
+import { TooltipLayer } from "../ui/gr8r/tooltip-layer";
 import { applyTheme, isThemeChoice, saveTheme } from "../app/theme";
 import { mockApi } from "./fixtures";
 import { notify, resetFloating } from "../app/floating-agent-store";
@@ -156,10 +157,11 @@ if (mount) {
   void import("../app/App").then(({ App }) => {
     createRoot(mount).render(
       <AnnouncerProvider>
-<ToastProvider>
-        <App />
-  </ToastProvider>
-    </AnnouncerProvider>
+        <ToastProvider>
+          <TooltipLayer />
+          <App />
+        </ToastProvider>
+      </AnnouncerProvider>
     );
   });
 }

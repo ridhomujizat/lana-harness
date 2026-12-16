@@ -607,6 +607,135 @@ describe("NewTerminalLauncher · New space mode", () => {
     expect(await screen.findByText("Only folders inside your home folder")).toBeTruthy();
   });
 
+  function mockPathTree() {
+    vi.mocked(workbench.listWorkbenchFolders).mockImplementation(async (path: string) => {
+      if (path === "~/")
+        return {
+          path: "/Users/me",
+          display: "~",
+          parent: "",
+          entries: [
+            { name: "code", path: "/Users/me/code", git: false },
+            { name: "Downloads", path: "/Users/me/Downloads", git: false },
+          ],
+        };
+      if (path === "~/code/")
+        return {
+          path: "/Users/me/code",
+          display: "~/code",
+          parent: "/Users/me",
+          entries: [{ name: "infomedia", path: "/Users/me/code/infomedia", git: false }],
+        };
+      if (path === "~/code/infomedia/")
+        return {
+          path: "/Users/me/code/infomedia",
+          display: "~/code/infomedia",
+          parent: "/Users/me/code",
+          entries: [{ name: "sub", path: "/Users/me/code/infomedia/sub", git: false }],
+        };
+      throw new Error("unexpected " + path);
+    });
+  }
+
+  it("clicking a subfolder row opens that folder instead of picking it", async () => {
+    mockPathTree();
+    const props = setupSpace();
+    fireEvent.change(input(), { target: { value: "~/code/" } });
+    const group = await screen.findByRole("group", { name: "In ~/code" });
+    expect(within(selected()).getByText("Use ~/code")).toBeTruthy();
+    fireEvent.click(within(group).getByText("infomedia/"));
+    expect(input().value).toBe("~/code/infomedia/");
+    await screen.findByRole("group", { name: "In ~/code/infomedia" });
+    expect(within(selected()).getByText("Use ~/code/infomedia")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Folder: ~" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Start" })).toBeNull();
+    expect(props.onLaunch).not.toHaveBeenCalled();
+  });
+
+  it("Enter on a subfolder row opens that folder instead of picking it", async () => {
+    mockPathTree();
+    const props = setupSpace();
+    fireEvent.change(input(), { target: { value: "~/code/" } });
+    await screen.findByRole("group", { name: "In ~/code" });
+    key("ArrowDown");
+    expect(within(selected()).getByText("infomedia/")).toBeTruthy();
+    key("Enter");
+    expect(input().value).toBe("~/code/infomedia/");
+    await screen.findByRole("group", { name: "In ~/code/infomedia" });
+    expect(within(selected()).getByText("Use ~/code/infomedia")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Folder: ~" })).toBeTruthy();
+    expect(props.onLaunch).not.toHaveBeenCalled();
+  });
+
+  it("the group heading back button goes up to the parent folder", async () => {
+    mockPathTree();
+    setupSpace();
+    fireEvent.change(input(), { target: { value: "~/code/infomedia/" } });
+    await screen.findByRole("group", { name: "In ~/code/infomedia" });
+    const back = screen.getByRole("button", { name: "Up to ~/code" });
+    expect(within(back).getByText("In ~/code/infomedia")).toBeTruthy();
+    fireEvent.click(back);
+    expect(input().value).toBe("~/code/");
+    await screen.findByRole("group", { name: "In ~/code" });
+    expect(within(selected()).getByText("Use ~/code")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Up to ~" }));
+    expect(input().value).toBe("~/");
+    const home = await screen.findByRole("group", { name: "In ~" });
+    expect(within(home).queryByRole("button")).toBeNull();
+  });
+
+  it("ArrowLeft at the caret start goes up one folder", async () => {
+    mockPathTree();
+    setupSpace();
+    fireEvent.change(input(), { target: { value: "~/code/infomedia/" } });
+    await screen.findByRole("group", { name: "In ~/code/infomedia" });
+    input().setSelectionRange(1, 1);
+    key("ArrowLeft");
+    expect(input().value).toBe("~/code/infomedia/");
+    input().setSelectionRange(0, 0);
+    key("ArrowLeft");
+    expect(input().value).toBe("~/code/");
+    await screen.findByRole("group", { name: "In ~/code" });
+    expect(within(selected()).getByText("Use ~/code")).toBeTruthy();
+  });
+
+  it("the Use row still picks the folder", async () => {
+    mockPathTree();
+    const props = setupSpace();
+    fireEvent.change(input(), { target: { value: "~/code/" } });
+    await screen.findByRole("group", { name: "In ~/code" });
+    expect(within(selected()).getByText("Use ~/code")).toBeTruthy();
+    key("Enter");
+    expect(screen.getByRole("button", { name: "Folder: code" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Start" })).toBeTruthy();
+    expect(input().value).toBe("");
+    expect(props.onLaunch).not.toHaveBeenCalled();
+    cleanup();
+    mockPathTree();
+    setupSpace();
+    fireEvent.change(input(), { target: { value: "~/code/" } });
+    const group = await screen.findByRole("group", { name: "In ~/code" });
+    fireEvent.click(within(group).getByText("Use ~/code"));
+    expect(screen.getByRole("button", { name: "Folder: code" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Start" })).toBeTruthy();
+  });
+
+  it("the footer hint says open folder on a subfolder and choose folder on Use", async () => {
+    mockPathTree();
+    setupSpace();
+    fireEvent.change(input(), { target: { value: "~/code/" } });
+    await screen.findByRole("group", { name: "In ~/code" });
+    expect(within(selected()).getByText("Use ~/code")).toBeTruthy();
+    expect(screen.getByText("choose folder")).toBeTruthy();
+    key("ArrowDown");
+    expect(within(selected()).getByText("infomedia/")).toBeTruthy();
+    expect(screen.getByText("open folder")).toBeTruthy();
+    expect(screen.queryByText("choose folder")).toBeNull();
+    key("ArrowUp");
+    expect(within(selected()).getByText("Use ~/code")).toBeTruthy();
+    expect(screen.getByText("choose folder")).toBeTruthy();
+  });
+
   it("Browse… steps through folders: → opens, ← goes up, Enter uses one", async () => {
     vi.mocked(workbench.listWorkbenchFolders).mockImplementation(async (path: string) => {
       if (path === "~" || path === "/Users/me")

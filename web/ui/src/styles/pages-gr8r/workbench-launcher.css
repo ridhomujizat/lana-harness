@@ -163,6 +163,24 @@
   text-transform: uppercase;
 }
 
+.wbl-group-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.wbl-group-back:hover {
+  color: var(--wbl-dim);
+}
+
 .wbl-row {
   display: flex;
   align-items: center;

@@ -517,17 +517,6 @@
   scrollbar-width: thin;
 }
 
-/* The "..." tooltip opens to the button's left, inside its row: below the
-   button it overflowed the scrolling list, which then grew scrollbars on every
-   hover and shifted the rows. */
-.wbp-others-list [data-tip]:hover::after,
-.wbp-others-list [data-tip]:focus-visible::after {
-  left: auto;
-  right: calc(100% + 6px);
-  top: 50%;
-  transform: translateY(-50%);
-}
-
 .wbp-sec-add {
   display: inline-grid;
   place-items: center;
@@ -545,16 +534,6 @@
 .wbp-sec-add:hover {
   background: var(--wbp-hover);
   color: var(--text);
-}
-
-/* "New space" opens to the button's left, inside the panel: below the
-   button it ran past the panel edge and was cut. */
-.wbp-sec-add[data-tip]:hover::after,
-.wbp-sec-add[data-tip]:focus-visible::after {
-  left: auto;
-  right: calc(100% + 6px);
-  top: 50%;
-  transform: translateY(-50%);
 }
 
 .wbp-space-row {

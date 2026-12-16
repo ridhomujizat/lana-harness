@@ -1960,21 +1960,6 @@ tr.is-target > .wbg-ln {
   }
 }
 
-/* Tooltips inside the panel open toward its inside: right-aligned under the
-   button, and above it in the footer, so the panel edge never cuts them. */
-.wbg-panel [data-tip]:hover::after,
-.wbg-panel [data-tip]:focus-visible::after {
-  right: 0;
-  left: auto;
-  transform: none;
-}
-
-.wbg-viewer-foot [data-tip]:hover::after,
-.wbg-viewer-foot [data-tip]:focus-visible::after {
-  top: auto;
-  bottom: calc(100% + 6px);
-}
-
 .wbg-space-meta {
   flex: none;
 }
@@ -2511,17 +2496,6 @@ body.wb-resizing-col * {
   }
 }
 
-/* Pane tools sit at the right edge: their tooltips open toward the left so
-   the pane does not cut them. */
-.wb-pane-tools [data-tip]:hover::after,
-.wb-pane-tools [data-tip]:focus-visible::after,
-.wbg-cycle [data-tip]:hover::after,
-.wbg-cycle [data-tip]:focus-visible::after {
-  right: 0;
-  left: auto;
-  transform: none;
-}
-
 /* Focus mode is on: its unexpand button wears the accent, like the panel's
    focus button. */
 .wb-pane-tools .wbg-focus-exit {
@@ -2718,18 +2692,6 @@ body.wb-pane-dragging iframe {
   .wb-drop-marker {
     transition: none;
   }
-}
-
-/* The grip's tooltip opens to the right (the pane's left edge clips a
-   centred one) and stays away while dragging. */
-.wb-pane-grip[data-tip]:hover::after {
-  right: auto;
-  left: 0;
-  transform: none;
-}
-
-body.wb-pane-dragging [data-tip]::after {
-  display: none !important;
 }
 
 .wb-drag-ghost[hidden] {

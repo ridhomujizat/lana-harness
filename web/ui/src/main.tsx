@@ -3,6 +3,7 @@ import "./styles/index.css";
 import { App } from "./app/App";
 import { ToastProvider } from "./ui/gr8r";
 import { AnnouncerProvider } from "./ui/ui";
+import { TooltipLayer } from "./ui/gr8r/tooltip-layer";
 import { installViewportFit } from "./lib/viewport";
 
 installViewportFit();
@@ -14,9 +15,10 @@ if (mount) {
   mount.textContent = "";
   createRoot(mount).render(
     <AnnouncerProvider>
-<ToastProvider>
-      <App />
-</ToastProvider>
+      <ToastProvider>
+        <TooltipLayer />
+        <App />
+      </ToastProvider>
     </AnnouncerProvider>
   );
 }
