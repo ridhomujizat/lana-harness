@@ -83,3 +83,13 @@ func TestMergeCwd(t *testing.T) {
 		t.Fatalf("newer osc: cwd = %q, want /osc", s.cwd)
 	}
 }
+
+// A Codex or agy rename changes only the conversation title, which must still
+// reach the browser.
+func TestSameTrackedIncludesAgentTitle(t *testing.T) {
+	a := Session{Agent: "agy", AgentTitle: "deploy smbc"}
+	b := Session{Agent: "agy", AgentTitle: "tests"}
+	if sameTracked(a, b) {
+		t.Fatal("a conversation title change was not tracked")
+	}
+}
