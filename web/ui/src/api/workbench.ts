@@ -34,6 +34,10 @@ export interface WorkbenchSession {
   /* Spec 89 REQ-WLR-005: the agent comes back when the pane is first opened
      (restore mode "open"); until then the pane runs only its shell. */
   resume_pending?: boolean;
+  /* The name the agent gave its conversation (Codex thread name, Antigravity
+     conversation title), for agents that write no task title to the
+     terminal. Set only while the agent runs. */
+  agent_title?: string;
   /* Spec 69: the worktree the agent in this pane reported with
      `lana workbench use`, and when. The daemon adds them; the core never
      sends them. */

@@ -115,6 +115,10 @@ type Session struct {
 	// and AgentState is its screen-derived state (spec 55 A3).
 	Agent      string `json:"agent"`
 	AgentState string `json:"agent_state"`
+	// AgentTitle is the name the agent gave the running conversation (Codex
+	// thread_name, agy conversation title), for agents that do not set a
+	// terminal title.
+	AgentTitle string `json:"agent_title,omitempty"`
 	// Restored is when the session was brought back after a core restart,
 	// omitted when it was not; ResumedAgent is the agent whose conversation was
 	// typed into it at restore, omitted when nothing was typed (spec 60

@@ -209,6 +209,17 @@ describe("workbench sessions", () => {
     expect(programName({ ...pending, resume_pending: false })).toBe("zsh");
   });
 
+  it("names a Codex or Antigravity pane by its conversation title", () => {
+    const codex = session({ program: "codex", agent: "codex", title: "Codex", agent_title: "new design" });
+    expect(taskTitle(codex)).toBe("new design");
+    expect(sessionTitle(codex)).toBe("new design");
+    /* A real task title from the terminal still wins. */
+    expect(taskTitle({ ...codex, title: "\u2733 Fix login" })).toBe("Fix login");
+    /* No running agent, no conversation title. */
+    expect(taskTitle({ ...codex, agent: "" })).toBe("");
+    expect(sessionTitle(session({ program: "agy", agent: "agy" }))).toBe("Antigravity");
+  });
+
   it("does not spin for a shell at its prompt", () => {
     expect(statusOf(session({ state: "working", program: "zsh" }))).toBe("idle");
     expect(statusOf(session({ state: "working", program: "-bash" }))).toBe("idle");
