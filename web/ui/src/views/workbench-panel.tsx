@@ -314,7 +314,8 @@ function SessionRow({
         </span>
       ) : null}
       <LanaAvatar session={session} />
-      {showStatus || status === "working" ? <StateGlyph status={status} /> : null}
+      {/* Idle says nothing, as in one space's list (owner, 2026-12-16). */}
+      {(showStatus && status !== "idle") || status === "working" ? <StateGlyph status={status} /> : null}
     </button>
   );
   if (!onClose) return button;
