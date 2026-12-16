@@ -19,6 +19,9 @@ var (
 	// journalCooldown is how long a session waits after a background journal
 	// pass before it is eligible again.
 	journalCooldown = 30 * time.Minute
+	// journalAgentMaxCooldown caps per-agent backoff when an agent's provider
+	// is unreachable (for example a stopped local model server).
+	journalAgentMaxCooldown = 6 * time.Hour
 	// journalMaxFailures stops retrying a session after this many failures in a
 	// row; it then waits for the nightly run (REQ-KBG-022).
 	journalMaxFailures = 3

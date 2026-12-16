@@ -197,3 +197,83 @@ func TestAgySkipsMalformedRootAndUsage(t *testing.T) {
 		t.Fatalf("rows = %+v, want none", rows)
 	}
 }
+
+// TestAgySymlinkedAccountCountsOnce verifies that a named Antigravity account
+// whose conversations directory symlinks to the built-in ~/.gemini directory
+// is counted once, attributed to the real owner directory, and that any stale
+// duplicate symlink entry already saved in the index is pruned on rescan.
+func TestAgySymlinkedAccountCountsOnce(t *testing.T) {
+	dir := t.TempDir()
+	ownerDir := filepath.Join(dir, "gemini", "antigravity-cli", "conversations")
+	stepTime := time.Now().Add(-3 * time.Hour).UTC().Truncate(time.Minute)
+	dbPath := filepath.Join(ownerDir, "conv-1.db")
+
+	db := agyTestDB(t, dbPath,
+		"CREATE TABLE gen_metadata (idx integer primary key, data blob, size integer)",
+		"CREATE TABLE steps (idx integer primary key, metadata blob)",
+	)
+	if _, err := db.Exec("INSERT INTO steps(idx, metadata) VALUES(1, ?)", agyTestStepMetadata(stepTime)); err != nil {
+		t.Fatalf("insert step: %v", err)
+	}
+	if _, err := db.Exec("INSERT INTO gen_metadata(idx, data, size) VALUES(1, ?, 1)",
+		agyTestRoot(agyTestChat("gemini-test", agyTestUsage(100, 50, 0, 10)), agyTestPackedSteps(1))); err != nil {
+		t.Fatalf("insert gen_metadata: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+
+	accountParent := filepath.Join(dir, "lana", "antigravity", "agy-2", ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(accountParent, 0o700); err != nil {
+		t.Fatalf("mkdir account: %v", err)
+	}
+	linkedDir := filepath.Join(accountParent, "conversations")
+	if err := os.Symlink(ownerDir, linkedDir); err != nil {
+		t.Fatalf("symlink conversations: %v", err)
+	}
+
+	store := openTestStore(t, dir)
+	// Seed a stale symlinked entry to simulate an index built before dedupe.
+	linkedDB := filepath.Join(linkedDir, "conv-1.db")
+	store.mu.Lock()
+	store.files[linkedDB] = &fileState{
+		Path: linkedDB,
+		Kind: kindAgy,
+		Lana: true,
+		Rows: []Row{{
+			Hour:      stepTime.UTC().Truncate(time.Hour).UnixMilli(),
+			Source:    SourceAgy,
+			Session:   "conv-1",
+			Model:     "gemini-test",
+			LanaHome:  true,
+			Calls:     1,
+			Input:     100,
+			CacheRead: 50,
+			Output:    10,
+		}},
+	}
+	store.mu.Unlock()
+
+	// Listed with the symlinked account first: the real owner directory must win
+	// and the stale symlink entry must be removed.
+	scanTestRoots(t, store, Roots{Agy: []AgyRoot{
+		{Dir: linkedDir, Lana: true},
+		{Dir: ownerDir, Lana: false},
+	}})
+
+	rows := store.rowsSnapshot()
+	if calls := totalCalls(rows); calls != 1 {
+		t.Fatalf("calls = %d, want 1 (symlink duplicate counted): %+v", calls, rows)
+	}
+	for _, row := range rows {
+		if row.LanaHome {
+			t.Fatalf("conversation attributed to symlinked account: %+v", row)
+		}
+	}
+	store.mu.Lock()
+	_, staleKept := store.files[linkedDB]
+	store.mu.Unlock()
+	if staleKept {
+		t.Fatalf("stale symlink entry %s was not pruned from index", linkedDB)
+	}
+}

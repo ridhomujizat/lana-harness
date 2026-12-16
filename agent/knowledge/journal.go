@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ridhomujizat/lana-harness/core"
@@ -58,6 +59,16 @@ const (
 type journalFailMemory struct {
 	err      string
 	at       time.Time
+	failures int
+}
+
+// journalAgentFailMemory tracks exponential backoff for an agent whose provider
+// is unreachable (for example a stopped local LLM server), so background and
+// nightly passes do not hammer the offline provider for every unjournaled
+// session of that agent.
+type journalAgentFailMemory struct {
+	until    time.Time
+	lastAt   time.Time
 	failures int
 }
 
@@ -118,7 +129,11 @@ func (s *Service) journalSession(ctx context.Context, info core.SessionInfo) (ou
 
 	reply, err := s.journalRequest(ctx, info, agentCfg, rows)
 	if err != nil {
-		return s.logJournalFailure(ctx, info.ID, "knowledge journal: request failed", err)
+		outcome, errText = s.logJournalFailure(ctx, info.ID, "knowledge journal: request failed", err)
+		if outcome == journalFailed && isProviderUnavailable(err) {
+			s.recordJournalAgentUnavailable(info.Agent)
+		}
+		return outcome, errText
 	}
 	notes, err := parseJournalNotes(reply)
 	if err != nil {
@@ -146,6 +161,7 @@ func (s *Service) journalSession(ctx context.Context, info core.SessionInfo) (ou
 		wrote = true
 	}
 	s.setJournalMark(idx, info.ID, last.Seq)
+	s.clearJournalAgentUnavailable(info.Agent)
 	if wrote {
 		return journalWritten, ""
 	}
@@ -191,6 +207,89 @@ func (s *Service) recordJournalOutcome(sessionID string, outcome journalOutcome,
 	case journalWritten, journalEmpty:
 		delete(s.journalFail, sessionID)
 	}
+}
+
+// isProviderUnavailable reports whether err indicates the agent's provider is
+// unreachable or unusable across all sessions (network down, connection
+// refused, auth failure, missing secret, or exhausted quota).
+func isProviderUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return true
+	}
+	var pe *core.ProviderError
+	if errors.As(err, &pe) && pe != nil {
+		switch pe.Class {
+		case "network", "auth", "missing_secret", core.ErrorClassQuota:
+			return true
+		}
+	}
+	return false
+}
+
+// recordJournalAgentUnavailable advances the exponential cooldown for agent so
+// remaining sessions of an offline provider are skipped until the cooldown
+// expires.
+func (s *Service) recordJournalAgentUnavailable(agent string) {
+	if agent == "" {
+		return
+	}
+	now := s.now()
+	s.journalFailMu.Lock()
+	defer s.journalFailMu.Unlock()
+	if s.journalAgentFail == nil {
+		s.journalAgentFail = map[string]journalAgentFailMemory{}
+	}
+	prev := s.journalAgentFail[agent]
+	failures := prev.failures + 1
+	shift := min(failures-1, 4)
+	backoff := journalCooldown << shift
+	if backoff > journalAgentMaxCooldown {
+		backoff = journalAgentMaxCooldown
+	}
+	s.journalAgentFail[agent] = journalAgentFailMemory{
+		until:    now.Add(backoff),
+		lastAt:   now,
+		failures: failures,
+	}
+}
+
+// clearJournalAgentUnavailable removes any active provider-unavailable cooldown
+// for agent after a successful journal pass.
+func (s *Service) clearJournalAgentUnavailable(agent string) {
+	if agent == "" {
+		return
+	}
+	s.journalFailMu.Lock()
+	delete(s.journalAgentFail, agent)
+	s.journalFailMu.Unlock()
+}
+
+// journalAgentCooling reports whether agent is currently in a
+// provider-unavailable cooldown window.
+func (s *Service) journalAgentCooling(agent string) bool {
+	if agent == "" {
+		return false
+	}
+	now := s.now()
+	s.journalFailMu.Lock()
+	f, ok := s.journalAgentFail[agent]
+	s.journalFailMu.Unlock()
+	return ok && now.Before(f.until)
+}
+
+// journalAgentUnavailableSince reports whether agent recorded a
+// provider-unavailable failure at or after since.
+func (s *Service) journalAgentUnavailableSince(agent string, since time.Time) bool {
+	if agent == "" {
+		return false
+	}
+	s.journalFailMu.Lock()
+	f, ok := s.journalAgentFail[agent]
+	s.journalFailMu.Unlock()
+	return ok && !f.lastAt.Before(since)
 }
 
 // journalFailureStatus returns the sessions whose most recent pass failed,
@@ -272,10 +371,15 @@ func (s *Service) JournalAll(ctx context.Context) error {
 		return err
 	}
 	var errs []error
+	unavailableAgents := map[string]bool{}
+	passStart := s.now()
 	for _, head := range heads {
 		if err := ctx.Err(); err != nil {
 			errs = append(errs, err)
 			break
+		}
+		if unavailableAgents[head.Session.Agent] {
+			continue
 		}
 		_, idx, err := s.open()
 		if err != nil {
@@ -290,7 +394,10 @@ func (s *Service) JournalAll(ctx context.Context) error {
 		if head.MaxSeq <= mark {
 			continue
 		}
-		s.journalSession(ctx, head.Session)
+		outcome, _ := s.journalSession(ctx, head.Session)
+		if outcome == journalFailed && s.journalAgentUnavailableSince(head.Session.Agent, passStart) {
+			unavailableAgents[head.Session.Agent] = true
+		}
 	}
 	return errors.Join(errs...)
 }
