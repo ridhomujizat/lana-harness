@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import {
@@ -353,6 +353,21 @@ function childDisplay(list: WorkbenchFolderList, name: string): string {
   return (list.display === "~" ? "~/" : list.display.replace(/\/$/, "") + "/") + name;
 }
 
+/* The display path of the folder above a listed folder; "" when there is no
+   parent (home or root). */
+function parentDisplay(list: WorkbenchFolderList): string {
+  if (!list.parent) return "";
+  const display = list.display.replace(/\/+$/, "");
+  if (!display || display === "~") return "";
+  const i = display.lastIndexOf("/");
+  if (i < 0) return "";
+  return i === 0 ? "/" : display.slice(0, i);
+}
+
+function parentQuery(display: string): string {
+  return display === "/" ? "/" : display + "/";
+}
+
 interface FolderInfo {
   label: string;
   detail?: string;
@@ -492,6 +507,8 @@ function LauncherDialog({
     };
   }, [pathParent]);
   const pathNow = pathList && pathList.parent === pathParent ? pathList : null;
+  const pathTitle = pathNow?.list ? "In " + pathNow.list.display : "Folders";
+  const pathUpDisplay = pathNow?.list ? parentDisplay(pathNow.list) : "";
 
   const claudeList = useMemo(() => claude ?? [], [claude]);
   const agyList = useMemo(() => (agy?.accounts ?? []).filter(agyLaunchable), [agy]);
@@ -731,6 +748,25 @@ function LauncherDialog({
       .catch(() => {});
   };
 
+  /* Opens a listed folder in path mode: its subfolders are listed and the
+     "Use" row of that folder is selected. */
+  const openPathFolder = (path: string) => {
+    const shown = info.get(path)?.display;
+    if (!shown) return;
+    setMoved(true);
+    setQuery(shown + "/");
+    setActiveKey("t:use");
+    refocus();
+  };
+
+  const goUpPath = () => {
+    if (!pathUpDisplay) return;
+    setMoved(true);
+    setQuery(parentQuery(pathUpDisplay));
+    setActiveKey("t:use");
+    refocus();
+  };
+
   const activate = (row: Row, mods: { metaKey: boolean; ctrlKey: boolean; altKey: boolean }) => {
     const split = splitOf(mods);
     switch (row.kind) {
@@ -757,6 +793,12 @@ function LauncherDialog({
         return;
       }
       case "pick":
+        if (row.group === "path") {
+          openPathFolder(row.path);
+          return;
+        }
+        choose(row.path);
+        return;
       case "browse-entry":
         choose(row.path);
         return;
@@ -865,6 +907,12 @@ function LauncherDialog({
           e.preventDefault();
           openBrowse(browse.parent);
         }
+        return;
+      }
+      /* Path mode: ← at the start of the input goes up one folder. */
+      if (pathMode && e.key === "ArrowLeft" && atStart && pathUpDisplay) {
+        e.preventDefault();
+        goUpPath();
         return;
       }
       if (!active || !atEnd) return;
@@ -1086,12 +1134,12 @@ function LauncherDialog({
     );
   };
 
-  const group = (id: GroupId, title: string) => {
+  const group = (id: GroupId, title: string, heading?: ReactNode) => {
     const list = rows.filter((r) => r.group === id);
     if (!list.length) return null;
     return (
       <div className="wbl-group" role="group" aria-label={title}>
-        {title ? <div className="wbl-group-h">{title}</div> : null}
+        {heading !== undefined ? heading : title ? <div className="wbl-group-h">{title}</div> : null}
         {list.map(renderRow)}
       </div>
     );
@@ -1155,6 +1203,7 @@ function LauncherDialog({
         : "Search agents and accounts";
 
   const beside = settings?.start === "agent_shell";
+  const enterHint = pathMode && active?.kind === "pick" && active.group === "path" ? "open folder" : view === "folders" ? "choose folder" : "create space";
   const foot = !space ? (
     <>
       <span className="wbl-hint">
@@ -1192,7 +1241,7 @@ function LauncherDialog({
         <kbd className="wbl-kbd">↑↓</kbd> move
       </span>
       <span className="wbl-hint">
-        <kbd className="wbl-kbd">⏎</kbd> {view === "folders" ? "choose folder" : "create space"}
+        <kbd className="wbl-kbd">⏎</kbd> {enterHint}
       </span>
       {view === "all" && !phone ? (
         <span className="wbl-hint">
@@ -1245,7 +1294,18 @@ function LauncherDialog({
           <kbd className="wbl-kbd">esc</kbd>
         </div>
         <div className="wbl-list" id={listId} role="listbox" aria-label={space ? "New space" : "New terminal"}>
-          {group("path", pathNow?.list ? "In " + pathNow.list.display : "Folders")}
+          {group(
+            "path",
+            pathTitle,
+            pathNow?.list && pathUpDisplay ? (
+              <div className="wbl-group-h">
+                <button type="button" className="wbl-group-back" aria-label={"Up to " + pathUpDisplay} onClick={goUpPath}>
+                  <Ic name="chevron-left" size={12} />
+                  {pathTitle}
+                </button>
+              </div>
+            ) : undefined,
+          )}
           {group("start", "Start")}
           {group("folder", "Folder")}
           {group("recent", "Recent folders")}
