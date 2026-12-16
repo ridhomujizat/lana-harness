@@ -171,6 +171,42 @@ export function duplicateAgent(
   );
 }
 
+/* What DELETE /v1/agents/{name} detaches from the agent before it goes:
+   routes, rooms, subagent lists, the knowledge agent and workflow
+   guardians (reassigned to lana). */
+export interface AgentDetached {
+  routes: number;
+  teams_updated: string[];
+  teams_deleted: string[];
+  subagent_of: string[];
+  knowledge_agent: boolean;
+  workflows: { id: string; name: string }[];
+}
+
+export interface AgentDeletedResponse {
+  name: string;
+  deleted: boolean;
+  version: string;
+  restart_required: boolean;
+  detached: AgentDetached;
+}
+
+/* Deletes an agent and its folder; chat history stays. A dry run only
+   reports what would be detached and needs no expected_version. */
+export function deleteAgent(
+  name: string,
+  options: { expectedVersion?: string; dryRun?: boolean } = {}
+): Promise<AgentDeletedResponse> {
+  const query = new URLSearchParams();
+  if (options.dryRun) query.set("dry_run", "1");
+  if (options.expectedVersion) query.set("expected_version", options.expectedVersion);
+  const qs = query.toString();
+  return request<AgentDeletedResponse>(
+    "DELETE",
+    "/v1/agents/" + encodeURIComponent(name) + (qs ? "?" + qs : "")
+  );
+}
+
 export function getAgentFile(
   agent: string,
   file: string
