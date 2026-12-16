@@ -243,7 +243,7 @@ describe("Workbench pane header", () => {
     expect(screen.getByTestId("accounts-popover")).toBeTruthy();
   });
 
-  it("says Account when the pane's account is unknown, and has no chip for a shell", async () => {
+  it("says Account when the pane's account is unknown, and offers Run agent for a shell", async () => {
     setup(
       [session("s1", { agent: "claude", program: "claude" }), session("s2")],
       [
@@ -261,7 +261,9 @@ describe("Workbench pane header", () => {
     const { container } = render(<WorkbenchPage />);
     await flush();
     expect(screen.getByRole("button", { name: "Account: Account" })).toBeTruthy();
-    expect(container.querySelectorAll(".wb-pane-account")).toHaveLength(1);
+    /* The shell at its prompt gets Run agent instead of an account chip. */
+    expect(screen.getByRole("button", { name: "Run an agent here" })).toBeTruthy();
+    expect(container.querySelectorAll(".wb-pane-account")).toHaveLength(2);
   });
 });
 

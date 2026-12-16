@@ -18,6 +18,7 @@ import {
   getWorkbenchClaudeAccount,
   setAgentHook,
   setWorkbenchClaudeAccount,
+  runInWorkbenchSession,
   switchWorkbenchAccount,
   type AgentHookState,
   type CodexAccount,
@@ -31,6 +32,7 @@ import { AGENT_HOOK_SETTINGS_HREF, AGENT_HOOK_TITLE, agentHookSummary } from "./
 import { AgentLogo } from "./agent-logo";
 import { planLabel } from "./router/limits";
 import { SWITCH_CORE_OUTDATED } from "./workbench-core";
+import { canRunHere } from "./workbench-model";
 
 /* Spec 77: the Workbench "Accounts" popup. It lists the Router's accounts
    grouped by provider, each account in its own folder, so no login is ever
@@ -626,7 +628,35 @@ export function AccountsPanel({
       <Ic name="refresh-cw" size={13} /> Restart Workbench
     </button>
   ) : null;
+  /* Run here: the focused pane is a shell at its prompt, so the account's
+     line is typed into it instead of a new tab (owner, 2026-12-16). */
+  const runHere = canRunHere(focused);
+  const runIn = (t: SwitchTarget) => {
+    if (!focused) return;
+    setSwitchNote(null);
+    setSwitching(keyOf(t));
+    const prep = t.agent === "claude" ? { claude_account: t.name } : t.agent === "agy" ? { agy_account: t.name } : {};
+    runInWorkbenchSession(focused.id, t.line, prep)
+      .then(() => onClose())
+      .catch((err) =>
+        setSwitchNote({ key: keyOf(t), message: errorMessage(err), outdated: err instanceof ApiError && err.code === "core_outdated" }),
+      )
+      .finally(() => setSwitching(null));
+  };
   const switchButton = (t: SwitchTarget, reason: string) => {
+    if (runHere) {
+      return (
+        <button
+          type="button"
+          className="wb-acc-act"
+          disabled={switching !== null}
+          title={"Start " + t.label + " in this terminal"}
+          onClick={() => runIn(t)}
+        >
+          <Ic name="play" size={13} /> {switching === keyOf(t) ? "Starting…" : "Run here"}
+        </button>
+      );
+    }
     const blocked = coreOutdated ? SWITCH_CORE_OUTDATED : reason;
     return (
       <button

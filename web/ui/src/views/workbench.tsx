@@ -45,6 +45,7 @@ import {
   selectTab,
   sessionTitle,
   programName,
+  canRunHere,
   spaceSessions,
   renameTab,
   renameSpace,
@@ -574,6 +575,21 @@ function PaneView({
           >
             <Ic name="users" size={13} />
             <span className="wb-pane-account-name">{account.name}</span>
+            <Ic name="chevron-down" size={12} />
+          </button>
+        ) : canRunHere(session) ? (
+          /* A shell at its prompt: pick an agent and account to start here
+             (owner, 2026-12-16). */
+          <button
+            type="button"
+            className="wb-pane-account"
+            title="Start an agent in this terminal: pick the account"
+            aria-label="Run an agent here"
+            aria-haspopup="dialog"
+            onClick={(e) => actions.onAccounts(id, e.currentTarget)}
+          >
+            <Ic name="play" size={13} />
+            <span className="wb-pane-account-name">Run agent</span>
             <Ic name="chevron-down" size={12} />
           </button>
         ) : null}
