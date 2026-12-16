@@ -1960,21 +1960,6 @@ tr.is-target > .wbg-ln {
   }
 }
 
-/* Tooltips inside the panel open toward its inside: right-aligned under the
-   button, and above it in the footer, so the panel edge never cuts them. */
-.wbg-panel [data-tip]:hover::after,
-.wbg-panel [data-tip]:focus-visible::after {
-  right: 0;
-  left: auto;
-  transform: none;
-}
-
-.wbg-viewer-foot [data-tip]:hover::after,
-.wbg-viewer-foot [data-tip]:focus-visible::after {
-  top: auto;
-  bottom: calc(100% + 6px);
-}
-
 .wbg-space-meta {
   flex: none;
 }
@@ -2440,86 +2425,8 @@ body.wb-resizing-col * {
   }
 }
 
-/* Header tooltips (owner, 2026-12-16): the app's tooltip look instead of the
-   slow native title. The pane clips what spills out of it, so they hang from
-   the header, not the item: from its left edge, or its right edge for the
-   account, and wrap within the pane. The state's shows only once its text is
-   hidden. */
-.wb-pane-head {
-  position: relative;
-}
-
-.wb-pane .wb-pane-head > [data-hint],
-.wb-pane .wb-pane-head > [data-hint-compact] {
-  position: static;
-}
-
 .wb-pane-head > .wbg-shared > span {
   min-width: 0;
-}
-
-.wb-pane-head > [data-hint]:hover::after,
-.wb-pane-head > [data-hint]:focus-visible::after {
-  content: attr(data-hint);
-  position: absolute;
-  top: calc(100% - 2px);
-  left: 8px;
-  z-index: 200;
-  width: max-content;
-  max-width: min(320px, calc(100% - 16px));
-  padding: 5px 7px;
-  border-radius: 5px;
-  background: var(--text);
-  color: var(--text-inv);
-  font-family: var(--font);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.35;
-  letter-spacing: normal;
-  text-align: left;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-  animation: tipIn 0.12s 0.35s both;
-}
-
-.wb-pane-head > .wb-pane-account[data-hint]:hover::after,
-.wb-pane-head > .wb-pane-account[data-hint]:focus-visible::after {
-  right: 8px;
-  left: auto;
-}
-
-@container wb-pane (max-width: 680px) {
-  .wb-pane-head > [data-hint-compact]:hover::after {
-    content: attr(data-hint-compact);
-    position: absolute;
-    top: calc(100% - 2px);
-    left: 8px;
-    z-index: 200;
-    width: max-content;
-    padding: 5px 7px;
-    border-radius: 5px;
-    background: var(--text);
-    color: var(--text-inv);
-    font-family: var(--font);
-    font-size: 11px;
-    font-weight: 500;
-    line-height: 1.35;
-    white-space: nowrap;
-    pointer-events: none;
-    animation: tipIn 0.12s 0.35s both;
-  }
-}
-
-/* Pane tools sit at the right edge: their tooltips open toward the left so
-   the pane does not cut them. */
-.wb-pane-tools [data-tip]:hover::after,
-.wb-pane-tools [data-tip]:focus-visible::after,
-.wbg-cycle [data-tip]:hover::after,
-.wbg-cycle [data-tip]:focus-visible::after {
-  right: 0;
-  left: auto;
-  transform: none;
 }
 
 /* Focus mode is on: its unexpand button wears the accent, like the panel's
@@ -2718,18 +2625,6 @@ body.wb-pane-dragging iframe {
   .wb-drop-marker {
     transition: none;
   }
-}
-
-/* The grip's tooltip opens to the right (the pane's left edge clips a
-   centred one) and stays away while dragging. */
-.wb-pane-grip[data-tip]:hover::after {
-  right: auto;
-  left: 0;
-  transform: none;
-}
-
-body.wb-pane-dragging [data-tip]::after {
-  display: none !important;
 }
 
 .wb-drag-ghost[hidden] {

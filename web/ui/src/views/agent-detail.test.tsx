@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 /* The network calls of the General tab are mocked so the model picker, the
@@ -10,6 +10,7 @@ vi.mock("../api/agents", async (importOriginal) => {
     ...actual,
     listAgents: vi.fn(),
     duplicateAgent: vi.fn(),
+    deleteAgent: vi.fn(),
     updateAgent: vi.fn(),
   };
 });
@@ -29,6 +30,10 @@ vi.mock("../api/sessions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/sessions")>();
   return { ...actual, createSession: vi.fn() };
 });
+vi.mock("../api/teams", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/teams")>();
+  return { ...actual, configVersion: vi.fn() };
+});
 vi.mock("../api/rooms", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/rooms")>();
   return {
@@ -39,7 +44,8 @@ vi.mock("../api/rooms", async (importOriginal) => {
   };
 });
 
-import { listAgents, updateAgent } from "../api/agents";
+import { deleteAgent, listAgents, updateAgent } from "../api/agents";
+import { configVersion } from "../api/teams";
 import type { Agent } from "../api/agents";
 import { getModels } from "../api/models";
 import type { ModelsResponse } from "../api/models";
@@ -742,5 +748,65 @@ describe("model and effort as two choices (spec 76)", () => {
     expect(screen.queryByLabelText("Custom model id")).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Reasoning effort" })).toBeNull();
     expect(screen.getByText(/This id fixes the effort at High\. Pick Gemini 4 Neon/)).toBeTruthy();
+  });
+});
+
+/* Owner, 2026-12-16: an agent can be deleted from its header; the dialog
+   lists what the delete detaches, and the lana agent has no Delete. */
+describe("delete agent", () => {
+  const detached = {
+    routes: 1,
+    teams_updated: ["studio"],
+    teams_deleted: [],
+    subagent_of: ["lana"],
+    knowledge_agent: false,
+    workflows: [{ id: "wf1", name: "Daily digest" }],
+  };
+
+  beforeEach(() => {
+    /* jsdom has no modal dialog; showModal only needs to set open here. */
+    const proto = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+    if (typeof proto.showModal !== "function") proto.showModal = () => {};
+    if (typeof proto.close !== "function") proto.close = () => {};
+    vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (this: HTMLDialogElement) {
+      this.open = true;
+    });
+    vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) {
+      this.open = false;
+    });
+  });
+
+  it("lists what is detached and deletes with the config version", async () => {
+    load("deepseek-flash");
+    vi.mocked(deleteAgent).mockResolvedValue({
+      name: "coder",
+      deleted: false,
+      version: "v1",
+      restart_required: false,
+      detached,
+    });
+    vi.mocked(configVersion).mockResolvedValue("v1");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("1 chat route stops pointing at it.")).toBeTruthy();
+    expect(screen.getByText("It leaves the rooms studio.")).toBeTruthy();
+    expect(screen.getByText("Lana guards the workflows Daily digest.")).toBeTruthy();
+    expect(deleteAgent).toHaveBeenCalledWith("coder", { dryRun: true });
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete agent" }));
+    await waitFor(() =>
+      expect(deleteAgent).toHaveBeenLastCalledWith("coder", { expectedVersion: "v1" })
+    );
+    await waitFor(() => expect(window.location.hash).toBe("#/agents"));
+  });
+
+  it("has no Delete for the lana agent", async () => {
+    mockAgent("deepseek-flash");
+    vi.mocked(listAgents).mockResolvedValue({
+      agents: [baseAgent({ name: "lana", model: "deepseek-flash" })],
+    });
+    render(<AgentDetailPage name="lana" tab="general" />);
+    await screen.findByRole("button", { name: "Duplicate" });
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 });
