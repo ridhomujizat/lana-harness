@@ -599,8 +599,9 @@ export function programName(session: WorkbenchSession | undefined): string {
 const GENERIC_TITLES = ["claude code", "claude", "antigravity", "antigravity cli", "agy", "lana", "terminal", "codex", "gemini", "opencode"];
 export function taskTitle(session: WorkbenchSession | undefined): string {
   if (!session) return "";
-  /* A pending pane's title is its shell's, not the agent's task. */
-  if (!session.agent && shownAgent(session)) return "";
+  /* A pending pane's terminal title is its shell's, not the agent's task;
+     the core reads the name of the conversation it will resume instead. */
+  if (!session.agent && shownAgent(session)) return (session.agent_title || "").trim();
   const title = (session.title || "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
   const lower = title.toLowerCase();
   const program = (session.program || "").toLowerCase().replace(/^-/, "");
@@ -614,7 +615,7 @@ export function taskTitle(session: WorkbenchSession | undefined): string {
 
 export function sessionTitle(session: WorkbenchSession | undefined, fallback = "Terminal"): string {
   if (!session) return fallback;
-  if (!session.agent && shownAgent(session)) return agentName(shownAgent(session));
+  if (!session.agent && shownAgent(session)) return taskTitle(session) || agentName(shownAgent(session));
   const task = taskTitle(session);
   if (task) return task;
   /* Agents set the window title to a spinner or mark plus the task; drop
