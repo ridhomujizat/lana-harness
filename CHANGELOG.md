@@ -7,6 +7,18 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.28] - 2026-12-16
+
+### Added
+
+- An agent can be deleted from its page (Delete, beside Duplicate). The dialog lists what the delete detaches first: its chat routes, its rooms (a room left without a lead or members is deleted; a leaving lead hands over to the first member), other agents' subagent lists and the knowledge agent; workflows it guarded move to lana. The agent's folder is removed for good; its chats stay in History. The lana agent cannot be deleted. API: `DELETE /v1/agents/{name}?expected_version=…`, with `dry_run=1` to preview.
+
+### Changed
+
+- New space: when you type a path, clicking a folder (or Enter on it) opens it and lists its subfolders; "Use …" picks the folder. The "In …" heading goes up one folder, and so does ← at the start of the input.
+- Tooltips are drawn in one layer above the page and above dialogs: they sit next to their item, flip when there is no room and stay inside the window. They no longer add a scrollbar to a list (Manage spaces) or get cut off at a narrow pane's edge, and the pane header's tooltips hang from their item instead of the header's left edge.
+- All spaces in the Workbench panel shows no ring for idle rows, as in one space's list.
+
 ## [0.6.0-beta.27] - 2026-12-16
 
 ### Changed
