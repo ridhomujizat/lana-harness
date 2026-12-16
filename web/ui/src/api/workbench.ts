@@ -112,6 +112,18 @@ export function switchWorkbenchAccount(
   );
 }
 
+/* Run here: types an account's launch line into a pane that sits at its
+   shell prompt, after the same account prep as a New tab (claude_account
+   mirrors MCP servers, agy_account relinks mcp_config.json). A pane that is
+   not at its prompt is a 409 ApiError with code pane_busy. */
+export function runInWorkbenchSession(
+  id: string,
+  input: string,
+  accounts: { claude_account?: string; agy_account?: string } = {},
+): Promise<WorkbenchSession> {
+  return request("POST", "/v1/workbench/sessions/" + encodeURIComponent(id) + "/run", { input, ...accounts });
+}
+
 /* Spec 84 REQ-WBR-002: the Workbench core process and whether it is older
    than the daemon (a core keeps running across updates). */
 export interface WorkbenchCore {

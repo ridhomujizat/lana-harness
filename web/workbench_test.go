@@ -37,9 +37,14 @@ type fakeWorkbench struct {
 	onCreate    func(workbench.CreateOptions)
 	// switches records each SwitchAccount call; switchErr, when set, is its
 	// answer, and onSwitch runs before it.
-	switches   []workbenchSwitchCall
-	switchErr  error
-	onSwitch   func(id, configDir string)
+	switches  []workbenchSwitchCall
+	switchErr error
+	onSwitch  func(id, configDir string)
+	// typed records each TypeInput call; typeErr, when set, is its answer, and
+	// onType runs before it.
+	typed      []workbenchTypeCall
+	typeErr    error
+	onType     func(id, text string)
 	attachSeen []string
 	subscribe  chan workbench.Event
 }
@@ -141,6 +146,26 @@ func (f *fakeWorkbench) SwitchAccount(_ context.Context, id, agent, configDir st
 		}
 	}
 	return workbench.Session{}, workbench.ErrNotFound
+}
+
+type workbenchTypeCall struct {
+	id, text string
+}
+
+func (f *fakeWorkbench) TypeInput(_ context.Context, id, text string) error {
+	f.mu.Lock()
+	hook := f.onType
+	f.mu.Unlock()
+	if hook != nil {
+		hook(id, text)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.has(id) {
+		return workbench.ErrNotFound
+	}
+	f.typed = append(f.typed, workbenchTypeCall{id: id, text: text})
+	return f.typeErr
 }
 
 func (f *fakeWorkbench) Resize(_ context.Context, id string, cols, rows, width, height int) error {

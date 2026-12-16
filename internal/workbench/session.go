@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -279,6 +280,19 @@ func (s *session) typeResume(line string) {
 		return
 	}
 	_, _ = p.write([]byte(line + "\r"))
+}
+
+// typeInput writes text to the session's pty, the bytes a create-time input is
+// typed as. It refuses an exited session.
+func (s *session) typeInput(text string) error {
+	s.mu.Lock()
+	p, exited := s.p, s.exited
+	s.mu.Unlock()
+	if exited || p == nil {
+		return errors.New("workbench: session has exited")
+	}
+	_, err := p.write([]byte(text))
+	return err
 }
 
 // takePendingResumeLocked takes the lazy resume a mode-open restore left for

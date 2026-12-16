@@ -515,6 +515,14 @@ export function shellAtPrompt(session: WorkbenchSession): boolean {
   return SHELL_PROGRAMS.includes(program);
 }
 
+/* A pane that can start an agent in place: a plain shell at its prompt, with
+   no agent running, none waiting for its lazy restore and no Lana agent. */
+export function canRunHere(session: WorkbenchSession | null | undefined): boolean {
+  if (!session || session.state === "exited") return false;
+  if (shownAgent(session)) return false;
+  return shellAtPrompt(session);
+}
+
 export function statusOf(session: WorkbenchSession | undefined): Status {
   if (!session) return "idle";
   if (session.needs_you) return "blocked";
