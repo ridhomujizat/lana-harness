@@ -223,3 +223,81 @@ func TestJournalFailureMemory(t *testing.T) {
 		t.Fatalf("journal_failed after success = %+v, want empty", status.JournalFailed)
 	}
 }
+
+// A provider-unavailable (network/connection refused) error puts the agent on
+// cooldown so pickBackgroundSession does not hammer the offline provider for
+// every remaining unjournaled session of that agent.
+func TestBackgroundJournalSkipsAgentAfterNetworkFailure(t *testing.T) {
+	provider := &fakeProvider{err: &core.ProviderError{Class: "network", Message: "dial tcp 127.0.0.1:8091: connect: connection refused"}}
+	env := newJournalEnv(t, provider, core.KnowledgeConfig{})
+	clock := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	env.svc.now = func() time.Time { return clock }
+
+	s1 := newExtraSession(t, env, "assistant")
+	s2 := newExtraSession(t, env, "assistant")
+	s3 := newExtraSession(t, env, "assistant")
+	var rows []core.TextRow
+	rows = append(rows, journalRows(s1.ID, "one", clock)...)
+	rows = append(rows, journalRows(s2.ID, "two", clock)...)
+	rows = append(rows, journalRows(s3.ID, "three", clock)...)
+	env.store.setRows(rows)
+
+	first, ok := env.svc.pickBackgroundSession(context.Background())
+	if !ok {
+		t.Fatal("pickBackgroundSession = false, want first session")
+	}
+	outcome, _ := env.svc.journalSession(context.Background(), first)
+	if outcome != journalFailed {
+		t.Fatalf("outcome = %v, want journalFailed", outcome)
+	}
+
+	// Remaining sessions of the same offline agent must be skipped during cooldown.
+	if next, ok := env.svc.pickBackgroundSession(context.Background()); ok {
+		t.Fatalf("pickBackgroundSession picked %s while agent is cooling down", next.ID)
+	}
+
+	// After the first cooldown expires, the agent becomes eligible again.
+	clock = clock.Add(journalCooldown + time.Second)
+	second, ok := env.svc.pickBackgroundSession(context.Background())
+	if !ok {
+		t.Fatal("pickBackgroundSession = false after cooldown expired")
+	}
+	// A second consecutive failure doubles the cooldown window.
+	env.svc.journalSession(context.Background(), second)
+	clock = clock.Add(journalCooldown + time.Second)
+	if next, ok := env.svc.pickBackgroundSession(context.Background()); ok {
+		t.Fatalf("pickBackgroundSession picked %s during doubled backoff", next.ID)
+	}
+	clock = clock.Add(journalCooldown)
+	if _, ok := env.svc.pickBackgroundSession(context.Background()); !ok {
+		t.Fatal("pickBackgroundSession = false after doubled backoff expired")
+	}
+}
+
+// During nightly consolidation, a provider-unavailable failure for an agent
+// short-circuits the remaining sessions of that same agent in the same pass.
+func TestJournalPassesSkipsRemainingSessionsOfUnavailableAgent(t *testing.T) {
+	provider := &fakeProvider{err: &core.ProviderError{Class: "network", Message: "connection refused"}}
+	env := newJournalEnv(t, provider, core.KnowledgeConfig{})
+	at := time.Now()
+
+	s1 := newExtraSession(t, env, "assistant")
+	s2 := newExtraSession(t, env, "assistant")
+	s3 := newExtraSession(t, env, "assistant")
+	var rows []core.TextRow
+	rows = append(rows, journalRows(s1.ID, "one", at)...)
+	rows = append(rows, journalRows(s2.ID, "two", at)...)
+	rows = append(rows, journalRows(s3.ID, "three", at)...)
+	env.store.setRows(rows)
+
+	counts, err := env.svc.journalPasses(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provider.calls != 1 {
+		t.Fatalf("provider calls = %d, want 1 (remaining sessions of offline agent should be skipped)", provider.calls)
+	}
+	if counts.failed != 1 || counts.skipped != 2 {
+		t.Fatalf("counts = %+v, want failed=1 skipped=2", counts)
+	}
+}

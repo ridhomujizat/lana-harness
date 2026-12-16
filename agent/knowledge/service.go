@@ -86,10 +86,12 @@ type Service struct {
 	// upkeep is the state of the background upkeep loop (design §5).
 	upkeep upkeepState
 
-	// journalFailMu guards journalFail, the in-memory record of the most recent
-	// failed journal pass per session (REQ-KBG-012).
-	journalFailMu sync.Mutex
-	journalFail   map[string]journalFailMemory
+	// journalFailMu guards journalFail and journalAgentFail, the in-memory
+	// records of failed journal passes per session (REQ-KBG-012) and
+	// provider-unavailable backoff per agent.
+	journalFailMu    sync.Mutex
+	journalFail      map[string]journalFailMemory
+	journalAgentFail map[string]journalAgentFailMemory
 
 	// journalDoneMu guards journalDone, the in-memory time of the last
 	// successful background journal pass per session (REQ-KBG-021).

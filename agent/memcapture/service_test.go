@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -313,35 +312,61 @@ func TestCaptureSecondPassIgnoredWhileInFlight(t *testing.T) {
 func TestCaptureRequestShape(t *testing.T) {
 	provider := &fakeProvider{text: "[]"}
 	store, svc, id, home := newTestService(t, provider)
-	seedHistory(t, store, id)
-	before, err := store.DeriveMessages(context.Background(), id)
-	if err != nil {
+	// Seed an earlier turn plus the latest turn with a huge tool result to
+	// prove capture only sends the latest turn with bounded tool outputs and no
+	// tool schemas.
+	if _, err := store.Append(context.Background(), id, []core.EventDraft{
+		{Kind: core.KindTurnStart, TurnID: "t1", Payload: core.TurnStart{V: 1, TurnID: "t1"}},
+		{Kind: core.KindUserMessage, TurnID: "t1", Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "old turn secret marker"}}}},
+		{Kind: core.KindAssistantMessage, TurnID: "t1", Payload: core.AssistantMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "old reply"}}}},
+		{Kind: core.KindTurnEnd, TurnID: "t1", Payload: core.TurnEnd{V: 1, TurnID: "t1", Reason: "end_turn"}},
+		{Kind: core.KindTurnStart, TurnID: "t2", Payload: core.TurnStart{V: 1, TurnID: "t2"}},
+		{Kind: core.KindUserMessage, TurnID: "t2", Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "latest owner message"}}}},
+		{Kind: core.KindAssistantMessage, TurnID: "t2", Payload: core.AssistantMessage{V: 1, Content: []core.ContentBlock{
+			{Kind: core.BlockText, Text: "fetching"},
+			{Kind: core.BlockToolUse, ID: "c1", Name: "web_fetch", Input: json.RawMessage(`{"url":"https://example.com"}`)},
+		}}},
+		{Kind: core.KindToolResult, TurnID: "t2", Payload: core.ToolResultPayload{
+			V: 1, CallID: "c1", Status: core.ToolStatusSuccess, Output: strings.Repeat("w", 16000),
+		}},
+		{Kind: core.KindAssistantMessage, TurnID: "t2", Payload: core.AssistantMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "latest reply"}}}},
+		{Kind: core.KindTurnEnd, TurnID: "t2", Payload: core.TurnEnd{V: 1, TurnID: "t2", Reason: "end_turn"}},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	tools := []core.ToolSpec{{Name: "memory_write", Description: "d", InputSchema: json.RawMessage(`{"type":"object"}`)}}
 
-	svc.Capture(core.CaptureRequest{SessionID: id, TurnID: "t", AgentName: "assistant", Home: home, Provider: "mock", Model: "m", System: "the head", Tools: tools})
+	svc.Capture(core.CaptureRequest{SessionID: id, TurnID: "t2", AgentName: "assistant", Home: home, Provider: "mock", Model: "m", System: "the huge agent system prompt", Tools: tools})
 	waitIdle(t, svc, id)
 
 	req := provider.lastRequest()
-	if req.System != "the head" || !reflect.DeepEqual(req.Tools, tools) {
-		t.Fatalf("request prefix changed: system=%q tools=%v", req.System, req.Tools)
+	if req.System != captureSystem {
+		t.Fatalf("system = %q, want %q", req.System, captureSystem)
+	}
+	if len(req.Tools) != 0 {
+		t.Fatalf("tools = %v, want nil (capture must not send tool schemas)", req.Tools)
 	}
 	if req.MaxTokens != captureMaxTokens {
 		t.Fatalf("MaxTokens = %d", req.MaxTokens)
 	}
-	if len(req.Messages) != len(before)+1 {
-		t.Fatalf("messages = %d, want %d", len(req.Messages), len(before)+1)
+	if req.ReasoningEffort != "off" {
+		t.Fatalf("ReasoningEffort = %q, want off", req.ReasoningEffort)
 	}
-	if !reflect.DeepEqual(req.Messages[:len(before)], before) {
-		t.Fatalf("messages do not start with the derived history: %+v", req.Messages)
+	if len(req.Messages) != 1 || req.Messages[0].Role != core.RoleUser || len(req.Messages[0].Content) != 1 {
+		t.Fatalf("messages = %+v, want one user transcript message", req.Messages)
 	}
-	last := req.Messages[len(req.Messages)-1]
-	if last.Role != core.RoleUser || !strings.HasPrefix(last.Content[0].Text, "<memory-capture>") {
-		t.Fatalf("final message = %+v", last)
+	body := req.Messages[0].Content[0].Text
+	if strings.Contains(body, "old turn secret marker") {
+		t.Fatalf("capture resent previous turn:\n%s", body)
 	}
-	if !strings.Contains(last.Content[0].Text, "Current owner file (target=user):") {
-		t.Fatalf("instruction is missing the owner file list")
+	if !strings.Contains(body, "latest owner message") || !strings.Contains(body, "latest reply") {
+		t.Fatalf("capture missing latest turn content:\n%s", body)
+	}
+	if !strings.Contains(body, "truncated") || len(body) > 6000 {
+		t.Fatalf("capture did not truncate large tool output (len=%d)", len(body))
+	}
+	if !strings.Contains(body, "<memory-capture>") || !strings.Contains(body, "Current owner file (target=user):") {
+		t.Fatalf("capture missing memory-capture instruction")
 	}
 }
 

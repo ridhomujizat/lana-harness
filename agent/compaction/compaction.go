@@ -32,6 +32,14 @@ const (
 	defaultHeadroom  = 16384
 	defaultThreshold = 0.8
 	defaultRetain    = 0.16
+	// defaultMaxTrigger caps the default pressure trigger on large-window models
+	// (e.g. 1M context) when the agent did not explicitly set context_window or
+	// compaction_threshold, so tool-heavy chats prune and compact before
+	// ballooning to 200K+ tokens per step.
+	defaultMaxTrigger = 102400
+	// defaultMaxRetain caps the default retained tail budget on large-window
+	// models so pruning and compaction actually reclaim context.
+	defaultMaxRetain = 20000
 )
 
 // Prune budgets (REQ-LTC-012).
@@ -254,26 +262,37 @@ func (s *Service) CompactIfNeeded(ctx context.Context, req core.CompactRequest) 
 
 // policy is the resolved pressure policy of one request.
 type policy struct {
-	window    int64
-	output    int64
-	headroom  int64
-	threshold float64
-	retain    float64
+	window     int64
+	output     int64
+	headroom   int64
+	threshold  float64
+	retain     float64
+	maxTrigger int64
+	maxRetain  int64
 }
 
-// trigger is T = floor(min(W*threshold, W - O - headroom)) (REQ-LTC-011).
+// trigger is T = floor(min(W*threshold, W - O - headroom)), capped by
+// maxTrigger when the agent uses default large-window settings (REQ-LTC-011).
 func (p policy) trigger() int64 {
 	a := int64(float64(p.window) * p.threshold)
 	b := p.window - p.output - p.headroom
 	if b < a {
-		return b
+		a = b
+	}
+	if p.maxTrigger > 0 && a > p.maxTrigger {
+		return p.maxTrigger
 	}
 	return a
 }
 
-// retained is R = floor(retain * (W - O)) (REQ-LTC-011).
+// retained is R = floor(retain * (W - O)), capped by maxRetain when the agent
+// uses default large-window settings (REQ-LTC-011).
 func (p policy) retained() int64 {
-	return int64(p.retain * float64(p.window-p.output))
+	r := int64(p.retain * float64(p.window-p.output))
+	if p.maxRetain > 0 && r > p.maxRetain {
+		return p.maxRetain
+	}
+	return r
 }
 
 // agentConfig returns the live config of one agent, falling back to the boot
@@ -287,18 +306,32 @@ func (s *Service) agentConfig(name string) (core.AgentConfig, bool) {
 }
 
 func (s *Service) resolvePolicy(agentName string, chain []core.LLMTarget, maxTokens int, effort string) policy {
-	p := policy{window: defaultContextWindow, output: defaultMaxTokens, headroom: defaultHeadroom, threshold: defaultThreshold, retain: defaultRetain}
+	p := policy{
+		window:     defaultContextWindow,
+		output:     defaultMaxTokens,
+		headroom:   defaultHeadroom,
+		threshold:  defaultThreshold,
+		retain:     defaultRetain,
+		maxTrigger: defaultMaxTrigger,
+		maxRetain:  defaultMaxRetain,
+	}
 	agentWindow := 0
 	if agent, ok := s.agentConfig(agentName); ok {
 		agentWindow = agent.ContextWindow
+		if agent.ContextWindow > 0 {
+			p.maxTrigger = 0
+			p.maxRetain = 0
+		}
 		if agent.CompactionHeadroom > 0 {
 			p.headroom = int64(agent.CompactionHeadroom)
 		}
 		if agent.CompactionThreshold > 0 {
 			p.threshold = agent.CompactionThreshold
+			p.maxTrigger = 0
 		}
 		if agent.CompactionRetain > 0 {
 			p.retain = agent.CompactionRetain
+			p.maxRetain = 0
 		}
 		if effort == "" {
 			effort = agent.ReasoningEffort
