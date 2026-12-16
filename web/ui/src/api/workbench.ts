@@ -34,6 +34,10 @@ export interface WorkbenchSession {
   /* Spec 89 REQ-WLR-005: the agent comes back when the pane is first opened
      (restore mode "open"); until then the pane runs only its shell. */
   resume_pending?: boolean;
+  /* The name the agent gave its conversation (Codex thread name, Antigravity
+     conversation title), for agents that write no task title to the
+     terminal. Set only while the agent runs. */
+  agent_title?: string;
   /* Spec 69: the worktree the agent in this pane reported with
      `lana workbench use`, and when. The daemon adds them; the core never
      sends them. */
@@ -106,6 +110,18 @@ export function switchWorkbenchAccount(
     "/v1/workbench/sessions/" + encodeURIComponent(id) + "/switch-account",
     agent === "agy" ? { agy_account: account } : agent === "codex" ? { codex_account: account } : { claude_account: account },
   );
+}
+
+/* Run here: types an account's launch line into a pane that sits at its
+   shell prompt, after the same account prep as a New tab (claude_account
+   mirrors MCP servers, agy_account relinks mcp_config.json). A pane that is
+   not at its prompt is a 409 ApiError with code pane_busy. */
+export function runInWorkbenchSession(
+  id: string,
+  input: string,
+  accounts: { claude_account?: string; agy_account?: string } = {},
+): Promise<WorkbenchSession> {
+  return request("POST", "/v1/workbench/sessions/" + encodeURIComponent(id) + "/run", { input, ...accounts });
 }
 
 /* Spec 84 REQ-WBR-002: the Workbench core process and whether it is older

@@ -7,6 +7,22 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.26] - 2026-12-16
+
+### Added
+
+- Run here: a Workbench terminal sitting at its shell prompt has a "Run agent" button in its header. It opens the Accounts list, where Run here starts Claude Code, Antigravity or Codex on the chosen account in that terminal. Quitting the agent returns to the prompt.
+- Codex and Antigravity panes are named by their conversation in the panel and the tab tooltip, as Claude Code panes are by their task. The name follows `/rename`.
+
+### Fixed
+
+- Agent panes that wait to be opened after a restart (restore mode "when opened") stay in the panel as Claude Code, Codex or Antigravity instead of disappearing as a shell.
+- An Antigravity pane restored with `agy --continue` finds its conversation again, so its name, its chat view and Switch here work.
+
+### Upgrade notes
+
+- Run here and the Codex and Antigravity pane names need the new Workbench core: use Settings → Workbench → Restart Workbench once after updating. Until then Run here offers the restart or a new tab.
+
 ## [0.6.0-beta.25] - 2026-12-16
 
 ### Added

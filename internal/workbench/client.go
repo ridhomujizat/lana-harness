@@ -305,6 +305,20 @@ func (c *Client) SwitchAccount(ctx context.Context, id, agent, configDir string)
 	return
 }
 
+// TypeInput writes text to an open session's pty unchanged: one line and its
+// trailing carriage return, the bytes a create-time input is typed as. A core
+// without FeatureTypeInput gets no request: the answer is ErrCoreOutdated.
+func (c *Client) TypeInput(ctx context.Context, id, text string) error {
+	ok, err := c.HasFeature(ctx, FeatureTypeInput)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrCoreOutdated
+	}
+	return c.call(ctx, Request{Op: "type_input", SID: id, Input: text}, nil)
+}
+
 // Resize sets a session's window size.
 func (c *Client) Resize(ctx context.Context, id string, cols, rows, width, height int) error {
 	return c.call(ctx, Request{Op: "resize", SID: id, Cols: cols, Rows: rows, Width: width, Height: height}, nil)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -158,21 +159,71 @@ func removeAgentRecord(lanaHome, pane string) {
 }
 
 // agyLookup is the agy adapter's lookup: the pane's record, when it is newer
-// than the moment the core first saw this agy. Its HOME is the account the
-// conversation runs on; the owner's HOME is the built-in account ("").
+// than the moment the core first saw this agy, else the conversation whose
+// brain folder the agy process has open (a restored `agy --continue` fires no
+// new hook record). Its HOME is the account the conversation runs on; the
+// owner's HOME is the built-in account ("").
 func agyLookup(q agentQuery) (agentFound, bool) {
-	rec, ok := readAgentRecord(q.LanaHome, q.SessionID)
-	if !ok || rec.Agent != AgentAgy || !isAgyID(rec.ConversationID) {
+	rec, recOK := readAgentRecord(q.LanaHome, q.SessionID)
+	if recOK && rec.Agent == AgentAgy && isAgyID(rec.ConversationID) &&
+		(q.Started.IsZero() || !rec.At.Before(q.Started)) {
+		found := agentFound{ID: rec.ConversationID}
+		if rec.Home != "" && filepath.IsAbs(rec.Home) && !sameDir(rec.Home, q.Home) {
+			found.ConfigDir = filepath.Clean(rec.Home)
+		}
+		return found, true
+	}
+	id, ok := agyFromOpenFiles(openPaths(q.PID, true))
+	if !ok {
 		return agentFound{}, false
 	}
-	if !q.Started.IsZero() && rec.At.Before(q.Started) {
-		return agentFound{}, false
-	}
-	found := agentFound{ID: rec.ConversationID}
-	if rec.Home != "" && filepath.IsAbs(rec.Home) && !sameDir(rec.Home, q.Home) {
-		found.ConfigDir = filepath.Clean(rec.Home)
+	found := agentFound{ID: id}
+	switch {
+	case recOK && rec.Agent == AgentAgy && rec.ConversationID == id:
+		if rec.Home != "" && filepath.IsAbs(rec.Home) && !sameDir(rec.Home, q.Home) {
+			found.ConfigDir = filepath.Clean(rec.Home)
+		}
+	default:
+		if home := envValueLast(q.ProcEnv, "HOME"); home != "" && filepath.IsAbs(home) && !sameDir(home, q.Home) {
+			found.ConfigDir = filepath.Clean(home)
+		}
 	}
 	return found, true
+}
+
+// agyFromOpenFiles returns the single agy conversation id whose brain folder
+// appears in the open file paths of an agy process. Several distinct ids give
+// not found.
+func agyFromOpenFiles(paths []string) (string, bool) {
+	id := ""
+	for _, path := range paths {
+		got := agyBrainID(path)
+		if got == "" {
+			continue
+		}
+		if id == "" {
+			id = got
+			continue
+		}
+		if got != id {
+			return "", false
+		}
+	}
+	return id, id != ""
+}
+
+// agyBrainID returns the conversation id from a path under
+// .gemini/antigravity-cli/brain/<id>, with or without further subpaths, or ""
+// when the path is not an agy brain path or the id is not valid.
+func agyBrainID(path string) string {
+	parts := strings.Split(filepath.Clean(path), string(filepath.Separator))
+	for i := 0; i+3 < len(parts); i++ {
+		if parts[i] == ".gemini" && parts[i+1] == "antigravity-cli" &&
+			parts[i+2] == "brain" && isAgyID(parts[i+3]) {
+			return parts[i+3]
+		}
+	}
+	return ""
 }
 
 // sameDir reports whether two paths name the same folder.

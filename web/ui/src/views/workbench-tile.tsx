@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 import type { WorkbenchSession } from "../api/workbench";
 import { agentLogoSvg } from "./agent-logo";
 import { monogram, tileFor, tileWidth, type TileSpec } from "./workbench-tiles";
+import { shownAgent } from "./workbench-model";
 
 /* Spec 61 REQ-WP-030..REQ-WP-033: the program and agent tiles. One tile is a
    landscape face (a little wider than tall, a top sheen and a soft shadow)
@@ -25,7 +26,7 @@ function tileHeight(size: "tab" | "pane"): number {
 
 /* The program a session runs: the agent the core detected, else its program. */
 export function programKey(session?: WorkbenchSession): string {
-  const agent = (session?.agent || "").trim();
+  const agent = shownAgent(session).trim();
   if (agent) return agent;
   return session?.program || session?.command?.[0] || "";
 }

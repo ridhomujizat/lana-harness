@@ -26,7 +26,7 @@ import {
 import { Ic } from "../ui/icons";
 import { AgentLogo } from "./agent-logo";
 import { agyMostRoom, agyUsed, codexTitle, mostRoom, sortAccounts, sortCodexAccounts } from "./workbench-accounts";
-import { programName, sessionTitle, statusOf, tabSessions, type WbLayout } from "./workbench-model";
+import { programName, sessionTitle, shownAgent, statusOf, tabSessions, type WbLayout } from "./workbench-model";
 
 /* Workbench UX r2: the new terminal launcher (Cmd+T). One dialog picks what
    to start (a shell, Claude Code or Antigravity, optionally on a given
@@ -1074,7 +1074,7 @@ function LauncherDialog({
     return (
       <div key={row.key} {...rowProps(row)}>
         <span className="wbl-tile">
-          {s?.agent ? <AgentLogo agent={s.agent} size={17} /> : <Ic name="terminal" size={15} />}
+          {shownAgent(s) ? <AgentLogo agent={shownAgent(s)} size={17} /> : <Ic name="terminal" size={15} />}
         </span>
         <span className="wbl-text">
           <span className="wbl-label">{sessionTitle(s)}</span>

@@ -112,10 +112,10 @@ func processGroupAndComm(stat string) (pgrp int, comm string, ok bool) {
 	return pgrp, stat[open+1 : close], true
 }
 
-// openFiles returns the absolute paths of the regular files pid has open, read
-// from /proc/<pid>/fd. It returns nil when the pid is gone or the read is
-// denied (spec 60 REQ-WR-010).
-func openFiles(pid int) []string {
+// openPathsImpl returns the absolute paths of the regular files pid has open
+// and, when dirs is true, also the directories, read from /proc/<pid>/fd. It
+// returns nil when the pid is gone or the read is denied (spec 60 REQ-WR-010).
+func openPathsImpl(pid int, dirs bool) []string {
 	if pid <= 0 {
 		return nil
 	}
@@ -132,7 +132,7 @@ func openFiles(pid int) []string {
 			continue
 		}
 		st, err := os.Stat(target)
-		if err != nil || !st.Mode().IsRegular() {
+		if err != nil || (!st.Mode().IsRegular() && (!dirs || !st.IsDir())) {
 			continue
 		}
 		seen[target] = true
