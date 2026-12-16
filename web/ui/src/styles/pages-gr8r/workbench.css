@@ -258,6 +258,11 @@
   white-space: nowrap;
 }
 
+:root:not([data-theme="dark"]) .wb-restored-chip {
+  background: #e4eef2;
+  color: #31657a;
+}
+
 /* ---------------------------------------------------------------- */
 /* Main: tabs + workspace                                           */
 /* ---------------------------------------------------------------- */
@@ -1198,6 +1203,7 @@
 }
 
 .wb-pane-tools button {
+  box-shadow: none;
   color: var(--wb-term-dim);
 }
 
@@ -1541,6 +1547,18 @@ body.wb-resizing {
   color: var(--text);
   font: inherit;
   font-size: 13px;
+}
+
+/* The app's input rules (app.css) give every input a border and a focus
+   ring; the search box draws them on its wrapper instead. */
+.wb-acc-search input[type="search"],
+.wb-acc-search input[type="search"]:hover,
+.wb-acc-search input[type="search"]:focus {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+  background: transparent;
 }
 
 .wb-acc-search input::placeholder {

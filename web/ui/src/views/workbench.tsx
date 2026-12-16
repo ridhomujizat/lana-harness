@@ -166,9 +166,9 @@ function RestoredChip({ session }: { session?: WorkbenchSession }) {
       ? "Restored after restart · resumed " + session.resumed_agent
       : "Restored after restart";
   return (
-    <span className="wb-restored-chip" title={tip}>
+    <span className="wb-restored-chip" title={tip} aria-label={tip}>
       <Ic name="history" size={11} />
-      Restored
+      <span className="wb-restored-text">Restored</span>
     </span>
   );
 }

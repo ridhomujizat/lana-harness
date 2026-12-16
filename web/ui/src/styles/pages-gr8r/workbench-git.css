@@ -2385,6 +2385,61 @@ body.wb-resizing-col * {
   }
 }
 
+/* Many panes side by side (owner, 2026-12-16): the header gives its room to
+   the folder and the branch. Under 680 px the state is its bare dot, Restored
+   a round icon and the account a quiet icon button like the pane tools; each
+   keeps its text in the tooltip. Under 420 px the account loses its chevron. */
+.wb-pane-head > .wb-pane-account {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+@container wb-pane (max-width: 680px) {
+  .wb-pane .wb-pane-head > .wb-pane-state {
+    gap: 0;
+    padding: 0 2px;
+    background: transparent;
+    font-size: 0;
+  }
+
+  .wb-pane-head > .wb-restored-chip {
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+  }
+
+  .wb-pane-head > .wb-restored-chip > .wb-restored-text,
+  .wb-pane-head > .wb-pane-account > .wb-pane-account-name {
+    display: none;
+  }
+
+  .wb-pane-head > .wb-pane-account {
+    gap: 2px;
+    height: 24px;
+    padding: 0 4px 0 5px;
+    border-color: transparent;
+    border-radius: 6px;
+  }
+
+  .wb-pane-head > .wb-pane-title {
+    min-width: 40px;
+  }
+}
+
+@container wb-pane (max-width: 420px) {
+  .wb-pane-head > .wb-pane-account > .i:last-child {
+    display: none;
+  }
+
+  .wb-pane-head > .wb-pane-account {
+    width: 24px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
 /* Pane tools sit at the right edge: their tooltips open toward the left so
    the pane does not cut them. */
 .wb-pane-tools [data-tip]:hover::after,
