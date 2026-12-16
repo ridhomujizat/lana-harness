@@ -202,6 +202,9 @@ describe("workbench sessions", () => {
     expect(programName(pending)).toBe("Codex");
     expect(sessionTitle(pending)).toBe("Codex");
     expect(taskTitle(pending)).toBe("");
+    const named = { ...pending, agent_title: "  Fix the login page  " };
+    expect(taskTitle(named)).toBe("Fix the login page");
+    expect(sessionTitle(named)).toBe("Fix the login page");
     expect(statusOf({ ...pending, state: "working" })).toBe("idle");
     /* Resumed or exited: back to what really runs. */
     expect(shownAgent({ ...pending, resume_pending: false })).toBe("");

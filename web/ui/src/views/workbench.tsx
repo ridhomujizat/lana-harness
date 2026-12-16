@@ -139,8 +139,17 @@ function hashColor(text: string): string {
   return colors[h % colors.length] ?? "#7652C2";
 }
 
-export function StatusDot({ status }: { status: Status }) {
-  return <span className={"wb-status wb-status-" + status} aria-label={STATUS_LABEL[status]} title={STATUS_LABEL[status]} />;
+/* quiet: the parent already names the state (a pane header pill with its
+   own tooltip), so the dot adds no native tooltip of its own. */
+export function StatusDot({ status, quiet = false }: { status: Status; quiet?: boolean }) {
+  return (
+    <span
+      className={"wb-status wb-status-" + status}
+      aria-label={quiet ? undefined : STATUS_LABEL[status]}
+      aria-hidden={quiet || undefined}
+      title={quiet ? undefined : STATUS_LABEL[status]}
+    />
+  );
 }
 
 function LanaChip({ session, compact }: { session?: WorkbenchSession; compact?: boolean }) {
@@ -166,9 +175,9 @@ function RestoredChip({ session }: { session?: WorkbenchSession }) {
       ? "Restored after restart · resumed " + session.resumed_agent
       : "Restored after restart";
   return (
-    <span className="wb-restored-chip" title={tip}>
+    <span className="wb-restored-chip" data-hint={tip} aria-label={tip}>
       <Ic name="history" size={11} />
-      Restored
+      <span className="wb-restored-text">Restored</span>
     </span>
   );
 }
@@ -506,7 +515,7 @@ function PaneView({
         {info ? (
           <span
             className={"wbg-pane-chip" + (shared?.length ? " is-shared" : "") + (session?.work_dir ? " is-reported" : "")}
-            title={info.branch + " · " + info.worktree + (session?.work_dir ? "\n" + reportedTip(session) : "")}
+            data-hint={info.branch + " · " + info.worktree + (session?.work_dir ? "\n" + reportedTip(session) : "")}
           >
             {root && isUnder(info.worktree, root.path) ? (
               <>
@@ -524,7 +533,7 @@ function PaneView({
             {session?.work_dir ? <i className="wbg-reported" aria-label="reported by the agent" /> : null}
           </span>
         ) : root ? (
-          <span className="wbg-pane-chip is-root" title={root.path + " · " + root.repos + " repos"}>
+          <span className="wbg-pane-chip is-root" data-hint={root.path + " · " + root.repos + " repos"}>
             <Ic name="folders" size={12} />
             <span className="wbg-pane-chip-label">
               {root.name}
@@ -536,7 +545,7 @@ function PaneView({
           <button
             type="button"
             className="wbg-shared"
-            title={"Two agents are editing this worktree: shared with " + git.describe(shared[0] ?? "")}
+            data-hint={"Two agents are editing this worktree: shared with " + git.describe(shared[0] ?? "")}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => git.onShared(id)}
           >
@@ -544,8 +553,8 @@ function PaneView({
             <span>shared with {git.describe(shared[0] ?? "")}</span>
           </button>
         ) : null}
-        <span className={"wb-pane-state wb-pane-state-" + status}>
-          <StatusDot status={status} />
+        <span className={"wb-pane-state wb-pane-state-" + status} data-hint-compact={paneStateText(status, session, actions.workingSince(id))}>
+          <StatusDot status={status} quiet />
           {paneStateText(status, session, actions.workingSince(id))}
         </span>
         <LanaChip session={session} />
@@ -568,7 +577,7 @@ function PaneView({
           <button
             type="button"
             className="wb-pane-account"
-            title={account.tip}
+            data-hint={account.tip}
             aria-label={"Account: " + account.name}
             aria-haspopup="dialog"
             onClick={(e) => actions.onAccounts(id, e.currentTarget)}
@@ -583,7 +592,7 @@ function PaneView({
           <button
             type="button"
             className="wb-pane-account"
-            title="Start an agent in this terminal: pick the account"
+            data-hint="Start an agent in this terminal: pick the account"
             aria-label="Run an agent here"
             aria-haspopup="dialog"
             onClick={(e) => actions.onAccounts(id, e.currentTarget)}

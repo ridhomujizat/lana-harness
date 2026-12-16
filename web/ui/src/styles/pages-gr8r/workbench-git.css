@@ -2385,6 +2385,132 @@ body.wb-resizing-col * {
   }
 }
 
+/* Many panes side by side (owner, 2026-12-16): the header gives its room to
+   the folder and the branch. Under 680 px the state is its bare dot, Restored
+   a round icon and the account a quiet icon button like the pane tools; each
+   keeps its text in the tooltip. Under 420 px the account loses its chevron. */
+.wb-pane-head > .wb-pane-account {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+@container wb-pane (max-width: 680px) {
+  .wb-pane .wb-pane-head > .wb-pane-state {
+    gap: 0;
+    padding: 0 2px;
+    background: transparent;
+    font-size: 0;
+  }
+
+  .wb-pane-head > .wb-restored-chip {
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+  }
+
+  .wb-pane-head > .wb-restored-chip > .wb-restored-text,
+  .wb-pane-head > .wb-pane-account > .wb-pane-account-name {
+    display: none;
+  }
+
+  .wb-pane-head > .wb-pane-account {
+    gap: 2px;
+    height: 24px;
+    padding: 0 4px 0 5px;
+    border-color: transparent;
+    border-radius: 6px;
+  }
+
+  .wb-pane-head > .wb-pane-title {
+    min-width: 40px;
+  }
+}
+
+@container wb-pane (max-width: 420px) {
+  .wb-pane-head > .wb-pane-account > .i:last-child {
+    display: none;
+  }
+
+  .wb-pane-head > .wb-pane-account {
+    width: 24px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+/* Header tooltips (owner, 2026-12-16): the app's tooltip look instead of the
+   slow native title. The pane clips what spills out of it, so they hang from
+   the header, not the item: from its left edge, or its right edge for the
+   account, and wrap within the pane. The state's shows only once its text is
+   hidden. */
+.wb-pane-head {
+  position: relative;
+}
+
+.wb-pane .wb-pane-head > [data-hint],
+.wb-pane .wb-pane-head > [data-hint-compact] {
+  position: static;
+}
+
+.wb-pane-head > .wbg-shared > span {
+  min-width: 0;
+}
+
+.wb-pane-head > [data-hint]:hover::after,
+.wb-pane-head > [data-hint]:focus-visible::after {
+  content: attr(data-hint);
+  position: absolute;
+  top: calc(100% - 2px);
+  left: 8px;
+  z-index: 200;
+  width: max-content;
+  max-width: min(320px, calc(100% - 16px));
+  padding: 5px 7px;
+  border-radius: 5px;
+  background: var(--text);
+  color: var(--text-inv);
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: normal;
+  text-align: left;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  animation: tipIn 0.12s 0.35s both;
+}
+
+.wb-pane-head > .wb-pane-account[data-hint]:hover::after,
+.wb-pane-head > .wb-pane-account[data-hint]:focus-visible::after {
+  right: 8px;
+  left: auto;
+}
+
+@container wb-pane (max-width: 680px) {
+  .wb-pane-head > [data-hint-compact]:hover::after {
+    content: attr(data-hint-compact);
+    position: absolute;
+    top: calc(100% - 2px);
+    left: 8px;
+    z-index: 200;
+    width: max-content;
+    padding: 5px 7px;
+    border-radius: 5px;
+    background: var(--text);
+    color: var(--text-inv);
+    font-family: var(--font);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.35;
+    white-space: nowrap;
+    pointer-events: none;
+    animation: tipIn 0.12s 0.35s both;
+  }
+}
+
 /* Pane tools sit at the right edge: their tooltips open toward the left so
    the pane does not cut them. */
 .wb-pane-tools [data-tip]:hover::after,

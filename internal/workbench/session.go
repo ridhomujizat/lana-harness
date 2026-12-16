@@ -811,7 +811,11 @@ func (s *session) refreshProgram() {
 			// state goes away and any agent-derived needs-you goes with it; a
 			// bell from before stays ignored (spec 55 A6).
 			s.agent, s.agentState = "", ""
-			s.agentTitle, s.agentTitleAt = "", time.Time{}
+			// Spec 89: a pane whose lazy resume is still pending keeps the
+			// conversation title it will resume, and its read throttle.
+			if !s.resumePendingLocked() {
+				s.agentTitle, s.agentTitleAt = "", time.Time{}
+			}
 			// The persisted agent fields outlive that, then expire (spec 60
 			// REQ-WR-005).
 			s.expireAgentLocked(now)
@@ -860,13 +864,28 @@ func (s *session) refreshProgram() {
 }
 
 // refreshAgentTitle reads the name the foreground Codex or agy conversation
-// was given, at most every agentTitleInterval. The read runs outside the
-// session lock; the result is stored only when the same agent pid and
-// conversation id are still there.
+// was given, or the pending resume's conversation for a pane with a pending
+// lazy resume (spec 89), at most every agentTitleInterval. The read runs
+// outside the session lock; the result is stored only when the same agent pid
+// and conversation id are still there.
 func (s *session) refreshAgentTitle() {
 	s.mu.Lock()
 	label := s.agent
-	if s.exited || (label != AgentCodex && label != AgentAgy) || s.agentSession == "" {
+	pending := false
+	if label == "" && s.resumePendingLocked() && s.rAgent != "" {
+		label = s.rAgent
+		pending = true
+	}
+	if s.exited || s.agentSession == "" {
+		s.mu.Unlock()
+		return
+	}
+	if pending {
+		if label != AgentCodex && label != AgentAgy && label != AgentClaude {
+			s.mu.Unlock()
+			return
+		}
+	} else if label != AgentCodex && label != AgentAgy {
 		s.mu.Unlock()
 		return
 	}
@@ -884,13 +903,22 @@ func (s *session) refreshAgentTitle() {
 	pid := s.agentPID
 	id := s.agentSession
 	configDir := s.agentConfigDir
+	env := s.env
 	home, _ := os.UserHomeDir()
 	s.mu.Unlock()
 
-	title := agentConversationTitle(label, id, configDir, home)
+	title := agentConversationTitle(label, id, configDir, home, env)
 	s.mu.Lock()
-	if !s.exited && s.agent == label && s.agentPID == pid && s.agentSession == id {
-		s.agentTitle = title
+	if !s.exited {
+		var keep bool
+		if pending {
+			keep = s.agent == "" && s.resumePendingLocked() && s.rAgent == label && s.agentSession == id
+		} else {
+			keep = s.agent == label && s.agentPID == pid && s.agentSession == id
+		}
+		if keep {
+			s.agentTitle = title
+		}
 	}
 	s.mu.Unlock()
 }
@@ -1045,7 +1073,7 @@ func (s *session) info() Session {
 		out.ResumedAgent = s.resumedAgent
 		// Spec 89 REQ-WLR-005: the UI can say why the agent is not running.
 		out.ResumePending = s.resumePendingLocked()
-		if s.agent != "" {
+		if s.agent != "" || s.resumePendingLocked() {
 			out.AgentTitle = s.agentTitle
 		}
 	}

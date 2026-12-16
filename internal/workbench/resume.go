@@ -164,6 +164,23 @@ func joinTail(cmd, tail string) string {
 	return cmd + " " + tail
 }
 
+// claudeConfigFolder returns the claude config folder for a conversation:
+// configDir when non-empty, else CLAUDE_CONFIG_DIR from env, else
+// <home>/.claude, or "" when none is known.
+func claudeConfigFolder(configDir, home string, env []string) string {
+	folder := configDir
+	if folder == "" {
+		folder = envValueLast(env, "CLAUDE_CONFIG_DIR")
+	}
+	if folder == "" {
+		if home == "" {
+			return ""
+		}
+		folder = filepath.Join(home, ".claude")
+	}
+	return folder
+}
+
 // claudeTranscriptExists reports whether the claude config folder holds a
 // transcript for id: any <folder>/projects/*/<id>.jsonl. The folder is
 // configDir when non-empty, else CLAUDE_CONFIG_DIR from env, else
@@ -171,15 +188,9 @@ func joinTail(cmd, tail string) string {
 // folder with no projects dir is simply no transcript. id is already validated
 // by isClaudeID (spec 82).
 func claudeTranscriptExists(configDir, home string, env []string, id string) bool {
-	folder := configDir
+	folder := claudeConfigFolder(configDir, home, env)
 	if folder == "" {
-		folder = envValueLast(env, "CLAUDE_CONFIG_DIR")
-	}
-	if folder == "" {
-		if home == "" {
-			return false
-		}
-		folder = filepath.Join(home, ".claude")
+		return false
 	}
 	matches, err := filepath.Glob(filepath.Join(folder, "projects", "*", id+".jsonl"))
 	return err == nil && len(matches) > 0

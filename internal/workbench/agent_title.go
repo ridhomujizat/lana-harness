@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,8 +18,15 @@ import (
 	"github.com/ridhomujizat/lana-harness/internal/sqlitex"
 )
 
+// AgentClaude is the claude agent label (spec 60).
+const AgentClaude = "claude"
+
 // agentTitleMaxRunes caps the conversation name kept from an agent.
 const agentTitleMaxRunes = 200
+
+// claudeTitleTailBytes is how much of the tail of a claude transcript is
+// inspected for title records.
+const claudeTitleTailBytes = 256 * 1024
 
 // fileStamp identifies a file's cached state by its modification time and size,
 // or ok=false when the file is missing.
@@ -60,8 +68,9 @@ type agentTitleCacheEntry struct {
 }
 
 var (
-	agentTitleMu    sync.Mutex
-	agentTitleCache = map[string]*agentTitleCacheEntry{}
+	agentTitleMu          sync.Mutex
+	agentTitleCache       = map[string]*agentTitleCacheEntry{}
+	claudeTranscriptPaths = map[string]string{} // (folder, id) key -> transcript path, guarded by agentTitleMu
 )
 
 // dropAgentTitleCache forgets the cached titles of a source file path.
@@ -72,13 +81,14 @@ func dropAgentTitleCache(path string) {
 }
 
 // agentConversationTitle returns the name the agent gave its running
-// conversation: Codex's thread_name from session_index.jsonl, or agy's
-// conversation title from conversation_summaries.db. configDir is the pane's
-// agent account folder when it runs on a named account, "" for the built-in
-// account; home is the owner's home. It returns "" for another agent, an
-// invalid id, an unknown conversation or any error.
-func agentConversationTitle(label, id, configDir, home string) string {
-	if label != AgentCodex && label != AgentAgy {
+// conversation: Codex's thread_name from session_index.jsonl, agy's
+// conversation title from conversation_summaries.db, or claude's title from its
+// transcript. configDir is the pane's agent account folder when it runs on a
+// named account, "" for the built-in account; home is the owner's home; env is
+// the session environment, used for CLAUDE_CONFIG_DIR. It returns "" for
+// another agent, an invalid id, an unknown conversation or any error.
+func agentConversationTitle(label, id, configDir, home string, env []string) string {
+	if label != AgentCodex && label != AgentAgy && label != AgentClaude {
 		return ""
 	}
 	if id == "" {
@@ -94,6 +104,8 @@ func agentConversationTitle(label, id, configDir, home string) string {
 		title = codexConversationTitle(id, configDir)
 	case AgentAgy:
 		title = agyConversationTitle(id, configDir, home)
+	case AgentClaude:
+		title = claudeConversationTitle(id, claudeConfigFolder(configDir, home, env))
 	}
 	return clipAgentTitle(title)
 }
@@ -170,6 +182,128 @@ func readCodexSessionIndex(path string) (map[string]string, error) {
 		titles[rec.ID] = rec.ThreadName
 	}
 	return titles, nil
+}
+
+// claudeConversationTitle reads the title of claude conversation id from
+// <folder>/projects/*/<id>.jsonl. A custom-title record beats an ai-title
+// record, and the last non-empty line of each kind wins.
+func claudeConversationTitle(id, folder string) string {
+	if folder == "" {
+		return ""
+	}
+	path := claudeTranscriptPath(id, folder)
+	if path == "" {
+		return ""
+	}
+	key := filepath.Clean(path)
+	stamp := statFileStamp(path)
+	if !stamp.ok {
+		dropAgentTitleCache(key)
+		return ""
+	}
+	agentTitleMu.Lock()
+	entry := agentTitleCache[key]
+	if entry != nil && entry.stamp.equal(stamp) && entry.titles != nil {
+		title := entry.titles[id]
+		agentTitleMu.Unlock()
+		return title
+	}
+	agentTitleMu.Unlock()
+
+	title, err := readClaudeTitle(path)
+	if err != nil {
+		return ""
+	}
+	agentTitleMu.Lock()
+	if agentTitleCache[key] == entry {
+		agentTitleCache[key] = &agentTitleCacheEntry{stamp: stamp, titles: map[string]string{id: title}}
+	}
+	agentTitleMu.Unlock()
+	return title
+}
+
+// claudeTranscriptPath returns the transcript path for claude conversation id
+// under folder, caching the resolved path per (folder, id) until it stops
+// existing.
+func claudeTranscriptPath(id, folder string) string {
+	cacheKey := filepath.Clean(folder) + "\x00" + id
+	agentTitleMu.Lock()
+	cached := claudeTranscriptPaths[cacheKey]
+	agentTitleMu.Unlock()
+	if cached != "" && statFileStamp(cached).ok {
+		return cached
+	}
+	matches, err := filepath.Glob(filepath.Join(folder, "projects", "*", id+".jsonl"))
+	if err != nil || len(matches) == 0 {
+		agentTitleMu.Lock()
+		delete(claudeTranscriptPaths, cacheKey)
+		agentTitleMu.Unlock()
+		return ""
+	}
+	path := matches[0]
+	agentTitleMu.Lock()
+	claudeTranscriptPaths[cacheKey] = path
+	agentTitleMu.Unlock()
+	return path
+}
+
+// readClaudeTitle reads the tail of a claude transcript for its custom-title
+// and ai-title records.
+func readClaudeTitle(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	offset := st.Size() - claudeTitleTailBytes
+	if offset < 0 {
+		offset = 0
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return "", err
+	}
+	data, err := io.ReadAll(io.LimitReader(f, claudeTitleTailBytes))
+	if err != nil {
+		return "", err
+	}
+	if offset > 0 {
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			return "", nil
+		}
+		data = data[i+1:]
+	}
+	var customTitle, aiTitle string
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		if !bytes.Contains(line, []byte(`"custom-title"`)) && !bytes.Contains(line, []byte(`"ai-title"`)) {
+			continue
+		}
+		var rec struct {
+			Type        string `json:"type"`
+			CustomTitle string `json:"customTitle"`
+			AITitle     string `json:"aiTitle"`
+		}
+		if json.Unmarshal(line, &rec) == nil {
+			switch rec.Type {
+			case "custom-title":
+				if rec.CustomTitle != "" {
+					customTitle = rec.CustomTitle
+				}
+			case "ai-title":
+				if rec.AITitle != "" {
+					aiTitle = rec.AITitle
+				}
+			}
+		}
+	}
+	if customTitle != "" {
+		return customTitle, nil
+	}
+	return aiTitle, nil
 }
 
 // agyConversationTitle reads the title of agy conversation id from
