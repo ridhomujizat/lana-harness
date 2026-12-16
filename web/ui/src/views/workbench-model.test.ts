@@ -30,6 +30,10 @@ import {
   tabAtShortcut,
   paneInDirection,
   openTerminalLink,
+  programName,
+  sessionTitle,
+  shownAgent,
+  taskTitle,
 } from "./workbench-model";
 
 function session(over: Partial<WorkbenchSession>): WorkbenchSession {
@@ -188,6 +192,21 @@ describe("workbench sessions", () => {
     expect(statusOf(session({ state: "working", program: "go" }))).toBe("working");
     expect(statusOf(session({ state: "working", program: "claude", agent: "claude" }))).toBe("working");
     expect(statusOf(session({ state: "working", program: "zsh", labels: { "lana.agent": "coder" } }))).toBe("working");
+  });
+
+  it("shows a pane waiting for its lazy restore as its agent", () => {
+    /* Spec 89: the pane runs only its login shell until it is opened. */
+    const pending = session({ program: "zsh", title: "~/code/app", resume_pending: true, resumed_agent: "codex" });
+    expect(shownAgent(pending)).toBe("codex");
+    expect(isAgent(pending)).toBe(true);
+    expect(programName(pending)).toBe("Codex");
+    expect(sessionTitle(pending)).toBe("Codex");
+    expect(taskTitle(pending)).toBe("");
+    expect(statusOf({ ...pending, state: "working" })).toBe("idle");
+    /* Resumed or exited: back to what really runs. */
+    expect(shownAgent({ ...pending, resume_pending: false })).toBe("");
+    expect(shownAgent({ ...pending, state: "exited" })).toBe("");
+    expect(programName({ ...pending, resume_pending: false })).toBe("zsh");
   });
 
   it("does not spin for a shell at its prompt", () => {

@@ -491,7 +491,7 @@ export function locate(layout: WbLayout, sessionId: string): { space: WbSpace; t
 /* REQ-WB-052: a session is an agent when its program is a known coding agent
    or Lana labelled it. */
 export function isAgent(session: WorkbenchSession): boolean {
-  if (session.agent) return true;
+  if (shownAgent(session)) return true;
   const program = (session.program || "").toLowerCase();
   return AGENT_PROGRAMS.includes(program) || Boolean(session.labels?.["lana.agent"]);
 }
@@ -560,6 +560,17 @@ const AGENT_NAMES: Record<string, string> = {
   muse: "Muse",
 };
 
+/* The agent a session stands for: the running agent, else the agent a lazy
+   restore (spec 89) resumes when the pane is first opened. A pending pane runs
+   only its login shell, but the panel, tabs and finder still show it as that
+   agent, so it does not read as a bare "zsh". */
+export function shownAgent(session: WorkbenchSession | undefined): string {
+  if (!session) return "";
+  if (session.agent) return session.agent;
+  if (session.resume_pending && session.state !== "exited") return session.resumed_agent || "";
+  return "";
+}
+
 /* "Claude Code" for claude, else the label itself. */
 export function agentName(label: string): string {
   return AGENT_NAMES[label] || label;
@@ -569,7 +580,8 @@ export function agentName(label: string): string {
    program ("zsh", "lazygit"). */
 export function programName(session: WorkbenchSession | undefined): string {
   if (!session) return "Terminal";
-  if (session.agent) return agentName(session.agent);
+  const agent = shownAgent(session);
+  if (agent) return agentName(agent);
   return session.program || session.command?.[0]?.split("/").pop() || "Terminal";
 }
 
@@ -579,6 +591,8 @@ export function programName(session: WorkbenchSession | undefined): string {
 const GENERIC_TITLES = ["claude code", "claude", "antigravity", "antigravity cli", "agy", "lana", "terminal", "codex", "gemini", "opencode"];
 export function taskTitle(session: WorkbenchSession | undefined): string {
   if (!session) return "";
+  /* A pending pane's title is its shell's, not the agent's task. */
+  if (!session.agent && shownAgent(session)) return "";
   const title = (session.title || "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
   if (!title) return "";
   const lower = title.toLowerCase();
@@ -590,6 +604,7 @@ export function taskTitle(session: WorkbenchSession | undefined): string {
 
 export function sessionTitle(session: WorkbenchSession | undefined, fallback = "Terminal"): string {
   if (!session) return fallback;
+  if (!session.agent && shownAgent(session)) return agentName(shownAgent(session));
   /* Agents set the window title to a spinner or mark plus the task; drop
      the leading glyph so the label reads as text. */
   const title = (session.title || "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
