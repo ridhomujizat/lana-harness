@@ -1072,6 +1072,86 @@ func TestSessionUsageIncludesCachedTokens(t *testing.T) {
 	assertAuthError(t, rr, http.StatusNotFound, "not_found")
 }
 
+func TestSessionUsageBreakdown(t *testing.T) {
+	backend := newFakeWebBackend()
+	info := backend.addSession(core.SessionInfo{ID: id.New(), Channel: "web", Agent: "coder", LastSeq: 5, CreatedAt: 1000, UpdatedAt: 2000})
+	sysPayload, _ := json.Marshal(core.SystemMessage{
+		V:    1,
+		Text: "full",
+		Sections: []core.PromptSection{
+			{Name: "blockers", Text: strings.Repeat("a", 400)},
+			{Name: "memory", Text: strings.Repeat("m", 200)},
+		},
+	})
+	userPayload, _ := json.Marshal(core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: strings.Repeat("u", 80)}}})
+	trPayload, _ := json.Marshal(core.ToolResultPayload{V: 1, CallID: "c1", Status: core.ToolStatusSuccess, Output: strings.Repeat("r", 400), SavedChars: 1600})
+	stepPayload, _ := json.Marshal(core.StepEnd{V: 1, Step: 1, ToolTokens: 1750, Usage: core.Usage{InputTokens: 1000, CachedInputTokens: 962, OutputTokens: 50}})
+	backend.events[info.ID] = []core.SessionEvent{
+		{SessionID: info.ID, Seq: 1, Kind: core.KindSystemMessage, Payload: sysPayload},
+		{SessionID: info.ID, Seq: 2, Kind: core.KindUserMessage, Payload: userPayload},
+		{SessionID: info.ID, Seq: 3, Kind: core.KindToolResult, Payload: trPayload},
+		{SessionID: info.ID, Seq: 4, Kind: core.KindStepEnd, Payload: stepPayload},
+	}
+	s, cookie, _ := newLoggedInSessionServer(t, backend)
+	rr := serveAuth(s, sessionTestRequest(http.MethodGet, "/v1/sessions/"+info.ID+"/usage", "", cookie, ""))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	var usage sessionUsageResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &usage); err != nil {
+		t.Fatal(err)
+	}
+	if usage.Breakdown == nil {
+		t.Fatal("expected breakdown in session usage response")
+	}
+	b := usage.Breakdown
+	if b.SystemTokens != 100 || b.MemoryTokens != 50 || b.ToolDefinitionsTokens != 1750 ||
+		b.ConversationTokens != 20 || b.ToolResultsTokens != 100 ||
+		b.CacheHitPct != 96.2 || b.UncachedInputTokens != 38 || b.ToolOutputSavedTokens != 400 {
+		t.Fatalf("breakdown = %+v", b)
+	}
+}
+
+// Regression test: when a compaction summary sets RetainedFromSeq/UptoSeq,
+// events before the summary event with seq > UptoSeq are still retained in the
+// active context and must be counted in the breakdown.
+func TestSessionUsageBreakdownAfterCompactionRetainedTail(t *testing.T) {
+	backend := newFakeWebBackend()
+	info := backend.addSession(core.SessionInfo{ID: id.New(), Channel: "web", Agent: "coder", LastSeq: 6, CreatedAt: 1000, UpdatedAt: 2000})
+	oldUser, _ := json.Marshal(core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: strings.Repeat("o", 400)}}})
+	retainedUser, _ := json.Marshal(core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: strings.Repeat("r", 800)}}})
+	retainedTool, _ := json.Marshal(core.ToolResultPayload{V: 1, CallID: "c2", Status: core.ToolStatusSuccess, Output: strings.Repeat("t", 1200)})
+	summaryPayload, _ := json.Marshal(core.CompactionSummary{V: 1, UptoSeq: 1, RetainedFromSeq: 2, Summary: "checkpoint", TokensAfter: 600})
+	backend.events[info.ID] = []core.SessionEvent{
+		{SessionID: info.ID, Seq: 1, Kind: core.KindUserMessage, Payload: oldUser},
+		{SessionID: info.ID, Seq: 2, Kind: core.KindUserMessage, Payload: retainedUser},
+		{SessionID: info.ID, Seq: 3, Kind: core.KindToolResult, Payload: retainedTool},
+		{SessionID: info.ID, Seq: 4, Kind: core.KindCompactionSummary, Payload: summaryPayload},
+	}
+	s, cookie, _ := newLoggedInSessionServer(t, backend)
+	rr := serveAuth(s, sessionTestRequest(http.MethodGet, "/v1/sessions/"+info.ID+"/usage", "", cookie, ""))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	var usage sessionUsageResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &usage); err != nil {
+		t.Fatal(err)
+	}
+	if usage.Breakdown == nil {
+		t.Fatal("expected breakdown")
+	}
+	// Retained tool result (1200 chars -> 300 tokens) was before the summary
+	// event seq=4, but after UptoSeq=1, so it MUST be counted.
+	if usage.Breakdown.ToolResultsTokens != 300 {
+		t.Fatalf("ToolResultsTokens = %d, want 300 (retained before compaction event)", usage.Breakdown.ToolResultsTokens)
+	}
+	// Retained user message (800 chars -> 200 tokens) plus framed checkpoint summary
+	// must be counted, while oldUser (seq=1 <= UptoSeq=1) must be excluded.
+	if usage.Breakdown.ConversationTokens < 200 {
+		t.Fatalf("ConversationTokens = %d, want >= 200 (retained user + checkpoint)", usage.Breakdown.ConversationTokens)
+	}
+}
+
 func TestCreateWebSessionWithModel(t *testing.T) {
 	backend := newFakeWebBackend()
 	backend.agentNames["coder"] = true

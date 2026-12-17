@@ -133,6 +133,9 @@ export function Dialog({
   }
 
   function handleCancel(event: SyntheticEvent<HTMLDialogElement>) {
+    // A nested dialog can be portaled to the body. Its cancel event still
+    // bubbles up the React tree, but only the top dialog should close.
+    if (event.target !== event.currentTarget) return;
     event.preventDefault();
     if (dismissible && onClose) {
       onClose();

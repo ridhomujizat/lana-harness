@@ -1,6 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect -- the list resets its load state before each request, as in agents.js */
 import { useEffect, useMemo, useState } from "react";
-import type { FormEvent, MouseEvent } from "react";
+import type { MouseEvent } from "react";
 import { ApiError, errorMessage } from "../api/client";
 import { createAgent, listAgents } from "../api/agents";
 import type { Agent, CreateAgentRequest } from "../api/agents";
@@ -36,14 +36,9 @@ import {
   useClaudeAccounts,
 } from "./router/claude-code";
 import type { AgentLike } from "./agent-common";
-import { useRooms } from "./presence";
-import {
-  AGENT_ID_HINT,
-  AGENT_ID_RULE,
-  MAX_DISPLAY_NAME,
-  displayLabel,
-  slugifyAgentName,
-} from "./agent-label";
+import { openCreatedAgentRoom, useRooms } from "./presence";
+import { displayLabel } from "./agent-label";
+import { AgentSetupForm, workingStyle } from "./agent-setup-form";
 import type { RoomRow } from "../api/rooms";
 import {
   Badge,
@@ -59,16 +54,7 @@ import { TeamAvatar } from "./discussion";
 import { AgentAvatar, agentFallbackColor } from "./agent-avatar";
 import type { BadgeTone } from "../ui/gr8r";
 
-/* REQ-ROOM-011: the alive roster. The Agents page shows a team pulse and one
-   status card per agent and team (design rooms-3). The create dialog is
-   unchanged (REQ-WEB-045). */
-
-const TEMPLATES = [
-  { value: "assistant", label: "Assistant", note: "General help and notes." },
-  { value: "coder", label: "Coder", note: "Writes and fixes code." },
-  { value: "worker", label: "Worker", note: "Runs focused, repeatable work." },
-] as const;
-
+/* REQ-ROOM-011: the roster shows a team pulse and one card per agent. */
 
 /* The pulse order and wording of REQ-ROOM-011. */
 const PULSE_STATES: readonly { state: string; word: string }[] = [
@@ -139,10 +125,11 @@ function memberCount(row: RoomRow | undefined): number {
 
 export interface CreateAgentDialogProps {
   onClose: () => void;
-  onCreated?: (name: string) => void;
+  onCreated?: (name: string, restartRequired: boolean) => void;
   /* The model picked when the dialog opens, for example a Claude Code model
      from the Router's Claude Code page. */
   initialModel?: string;
+  agents?: Agent[];
 }
 
 /* REQ-WEB-045 and spec 39 (REQ-CCT-009): every agent is a lana agent made
@@ -152,13 +139,16 @@ export function CreateAgentDialog({
   onClose,
   onCreated,
   initialModel,
+  agents,
 }: CreateAgentDialogProps) {
   const announce = useAnnounce();
-  const [name, setName] = useState("");
-  const [agentId, setAgentId] = useState("");
-  const [idTouched, setIdTouched] = useState(false);
-  const [template, setTemplate] = useState<string>(TEMPLATES[0].value);
-  const [workspace, setWorkspace] = useState("");
+  // Rooms are already loaded when returning from chat. The roster may still
+  // be fetching, and the Router can open this dialog without a roster.
+  const { rows } = useRooms();
+  const [agent, setAgent] = useState({
+    name: "", displayName: "", job: "", template: "assistant", instructions: "", workspace: "", permission: "ask",
+  });
+  const [conflict, setConflict] = useState(false);
   const [model, setModel] = useState(initialModel || "");
   const [effort, setEffort] = useState("");
   const [router, setRouter] = useState<RouterOverview | null>(null);
@@ -184,8 +174,6 @@ export function CreateAgentDialog({
     };
   }, []);
 
-  const templateInfo =
-    TEMPLATES.find((item) => item.value === template) || TEMPLATES[0];
   const choices = useMemo(() => (router ? router.choices : []), [router]);
   const names = useMemo(
     () => claudeAccountNames(choices, router ? router.providers : null, accounts),
@@ -215,33 +203,21 @@ export function CreateAgentDialog({
     ];
   }, [choices, router, accounts, codexAccounts, model]);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) {
-      return;
-    }
-    const displayName = name.trim();
-    const value = (idTouched ? agentId : slugifyAgentName(displayName)).trim();
-    if (!displayName) {
-      setError("Enter a name for the agent, for example Research Assistant.");
-      return;
-    }
-    if (Array.from(displayName).length > MAX_DISPLAY_NAME) {
-      setError(
-        "The name must be at most " + MAX_DISPLAY_NAME + " characters."
-      );
-      return;
-    }
-    if (!AGENT_ID_RULE.test(value)) {
-      setError("The ID is not valid. " + AGENT_ID_HINT);
-      return;
-    }
+  async function submit() {
+    const value = agent.name.trim();
+    const displayName = agent.displayName.trim();
     setBusy(true);
     setError("");
     setDetails([]);
     try {
       /* API-CCT-002: the model is an address; never a provider or runtime. */
-      const body: CreateAgentRequest = { name: value, template, workspace: workspace.trim() };
+      const body: CreateAgentRequest = {
+        name: value,
+        ...workingStyle(agent),
+        workspace: agent.workspace.trim(),
+        permission: agent.permission,
+      };
+      if (agent.job.trim()) body.job = agent.job.trim();
       if (displayName !== value) {
         body.display_name = displayName;
       }
@@ -261,12 +237,12 @@ export function CreateAgentDialog({
             ? " Restart the daemon for it to take effect."
             : "")
       );
-      if (onCreated) {
-        onCreated(createdName);
-      }
+      onCreated?.(createdName, Boolean(created?.restart_required));
       onClose();
+      openCreatedAgentRoom(createdName, created?.restart_required);
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 409) {
+        setConflict(true);
         setError(
           "An agent with the ID " + value + " already exists. Change the ID."
         );
@@ -282,161 +258,91 @@ export function CreateAgentDialog({
 
   return (
     <Dialog title="Create agent" dismissible={!busy} onClose={onClose}>
-      <form className="agent-dialog-form" onSubmit={submit}>
-        <p className="hint">
-          Create an agent from a template. You can change the other settings after it appears.
-        </p>
+      <AgentSetupForm
+        agent={agent}
+        agents={agents?.length ? agents : rows}
+        onChange={(next) => {
+          setAgent(next);
+          setError("");
+          setConflict(false);
+        }}
+        onSubmit={submit}
+        busy={busy}
+        showAdvanced={Boolean(initialModel)}
+        conflict={conflict}
+        advanced={
+          <>
+            <div className="field">
+              <label className="field-label" htmlFor="create-agent-model">
+                Model
+              </label>
+              <ModelPicker
+                id="create-agent-model"
+                aria-label="Model"
+                value={model}
+                options={modelOptions}
+                disabled={busy}
+                onChange={(value) => {
+                  /* Spec 76 (REQ-MES-006): keep the level when the new model
+                     lists it, else go back to the model's default. */
+                  setModel(value);
+                  setEffort(
+                    keptEffort(
+                      effort,
+                      choiceLevels(
+                        effortChoice(value, choices, router ? router.combos : null),
+                        claudeTargetAccount(value, choices, router ? router.combos : null, names) !== ""
+                      )
+                    )
+                  );
+                }}
+              />
+              {claudeAccount ? <ClaudeCodeNote account={claudeAccount} /> : null}
+            </div>
 
-        <label className="field">
-          <span className="field-label">Name</span>
-          <input
-            data-autofocus
-            type="text"
-            name="name"
-            value={name}
-            autoComplete="off"
-            placeholder="Research Assistant"
-            maxLength={MAX_DISPLAY_NAME}
-            required
-            aria-describedby="create-agent-name-hint"
-            onChange={(event) => {
-              setName(event.target.value);
-              if (!idTouched) {
-                setAgentId(slugifyAgentName(event.target.value));
-              }
-            }}
-          />
-          <span id="create-agent-name-hint" className="hint">
-            The name people see, for example Research Assistant.
-          </span>
-        </label>
+            {modelFamily && modelFamily.accounts.length > 1 ? (
+              <div className="field">
+                <label className="field-label" htmlFor="create-agent-account">
+                  Account
+                </label>
+                <Select
+                  id="create-agent-account"
+                  aria-label="Account"
+                  value={model.slice(0, model.indexOf("/"))}
+                  disabled={busy}
+                  options={accountOptions(modelFamily, accounts, agyAccounts, codexAccounts)}
+                  onChange={(account) => setModel(withAccount(model, account))}
+                />
+                <span className="hint">
+                  {modelFamily.family === "antigravity"
+                    ? "The Antigravity account the model runs on."
+                    : modelFamily.family === "codex"
+                      ? "The ChatGPT account the model runs on."
+                      : "The Claude Code account the model runs on."}
+                </span>
+              </div>
+            ) : null}
 
-        <label className="field">
-          <span className="field-label">ID</span>
-          <input
-            type="text"
-            name="id"
-            value={agentId}
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="research-assistant"
-            maxLength={32}
-            required
-            aria-describedby="create-agent-id-hint"
-            onChange={(event) => {
-              setIdTouched(true);
-              setAgentId(event.target.value);
-            }}
-          />
-          <span id="create-agent-id-hint" className="hint">
-            Used in links, the config file, and @mentions. Filled in from the
-            name. You cannot change it later.
-          </span>
-        </label>
-
-        <div className="field">
-          <label className="field-label" htmlFor="create-agent-template">
-            Template
-          </label>
-          <Select
-            id="create-agent-template"
-            name="template"
-            aria-label="Template"
-            value={template}
-            onChange={setTemplate}
-            options={TEMPLATES.map((item) => ({
-              value: item.value,
-              label: item.label,
-            }))}
-          />
-          <span className="hint">{templateInfo.note}</span>
-        </div>
-
-        <div className="field">
-          <label className="field-label" htmlFor="create-agent-model">
-            Model
-          </label>
-          <ModelPicker
-            id="create-agent-model"
-            aria-label="Model"
-            value={model}
-            options={modelOptions}
-            disabled={busy}
-            onChange={(value) => {
-              /* Spec 76 (REQ-MES-006): keep the level when the new model
-                 lists it, else go back to the model's default. */
-              setModel(value);
-              setEffort(
-                keptEffort(
-                  effort,
-                  choiceLevels(
-                    effortChoice(value, choices, router ? router.combos : null),
-                    claudeTargetAccount(value, choices, router ? router.combos : null, names) !== ""
-                  )
-                )
-              );
-            }}
-          />
-          {claudeAccount ? <ClaudeCodeNote account={claudeAccount} /> : null}
-        </div>
-
-        {modelFamily && modelFamily.accounts.length > 1 ? (
-          <div className="field">
-            <label className="field-label" htmlFor="create-agent-account">
-              Account
-            </label>
-            <Select
-              id="create-agent-account"
-              aria-label="Account"
-              value={model.slice(0, model.indexOf("/"))}
-              disabled={busy}
-              options={accountOptions(modelFamily, accounts, agyAccounts, codexAccounts)}
-              onChange={(account) => setModel(withAccount(model, account))}
-            />
-            <span className="hint">
-              {modelFamily.family === "antigravity"
-                ? "The Antigravity account the model runs on."
-                : modelFamily.family === "codex"
-                  ? "The ChatGPT account the model runs on."
-                  : "The Claude Code account the model runs on."}
-            </span>
-          </div>
-        ) : null}
-
-        {levels ? (
-          <div className="field">
-            <span className="field-label">Reasoning effort</span>
-            <EffortControl
-              id="create-agent-effort"
-              levels={levels}
-              value={effort}
-              disabled={busy}
-              onChange={setEffort}
-            />
-            <span className="hint">
-              {claudeAccount
-                ? "Passed to Claude Code as --effort."
-                : "How much the model deliberates."}
-            </span>
-          </div>
-        ) : null}
-
-        <label className="field">
-          <span className="field-label">Workspace</span>
-          <input
-            type="text"
-            name="workspace"
-            value={workspace}
-            autoComplete="off"
-            spellCheck={false}
-            aria-describedby="create-agent-workspace-hint"
-            onChange={(event) => setWorkspace(event.target.value)}
-          />
-          <span id="create-agent-workspace-hint" className="hint">
-            Optional. Leave empty to use the default workspace.
-          </span>
-        </label>
-
+            {levels ? (
+              <div className="field">
+                <span className="field-label">Reasoning effort</span>
+                <EffortControl
+                  id="create-agent-effort"
+                  levels={levels}
+                  value={effort}
+                  disabled={busy}
+                  onChange={setEffort}
+                />
+                <span className="hint">
+                  {claudeAccount
+                    ? "Passed to Claude Code as --effort."
+                    : "How much the model deliberates."}
+                </span>
+              </div>
+            ) : null}
+          </>
+        }
+      >
         {error ? <ErrorNotice message={error} details={details} /> : null}
 
         <div className="dialog-actions">
@@ -456,7 +362,7 @@ export function CreateAgentDialog({
             {busy ? "Creating…" : "Create agent"}
           </button>
         </div>
-      </form>
+      </AgentSetupForm>
     </Dialog>
   );
 }
@@ -699,10 +605,6 @@ export function AgentsPage() {
     window.location.hash = agentHref(name);
   }
 
-  function handleCreated() {
-    setReloadToken((current) => current + 1);
-  }
-
   const showSkeleton =
     status !== "error" && (status === "loading" || (loading && agents.length === 0));
 
@@ -803,7 +705,7 @@ export function AgentsPage() {
           <EmptyState
             icon="bot"
             title="No agents yet"
-            text="Create the first agent to give it a model, tools, and a persona."
+            text="Name your first agent and tell it what you need in chat."
             action={
               <Button
                 variant="primary"
@@ -854,8 +756,7 @@ export function AgentsPage() {
             </span>
             <span className="agent-add-title">Hire a new agent</span>
             <span className="agent-add-text">
-              Describe the job. Lana drafts its name, persona, tools and first
-              workflow for you to review.
+              Give it a name and help it learn as you chat.
             </span>
           </button>
         </div>
@@ -864,7 +765,7 @@ export function AgentsPage() {
       {showCreate ? (
         <CreateAgentDialog
           onClose={() => setShowCreate(false)}
-          onCreated={handleCreated}
+          agents={agents}
         />
       ) : null}
     </main>

@@ -106,6 +106,18 @@ func (s *Server) handlePutAgentFile(w http.ResponseWriter, r *http.Request) {
 	configWriteMu.Lock()
 	defer configWriteMu.Unlock()
 
+	// The version check and write must also exclude a concurrent memory_write
+	// or capture pass, neither of which uses the web config lock.
+	if file := r.PathValue("file"); file == "user" || file == "memory" {
+		unlock, err := agenthome.LockEntries(target.path)
+		if err != nil {
+			s.logger.Error("web: lock memory entries", "error", err)
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
+			return
+		}
+		defer unlock()
+	}
+
 	current, err := readAgentFile(target.path)
 	if err != nil {
 		s.logger.Error("web: read agent file before save", "error", err)

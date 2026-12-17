@@ -85,6 +85,13 @@ type LeaseProbe interface {
 	LeaseHolder(ctx context.Context, id string) (pid int, held bool, err error)
 }
 
+// TurnEventReader is an optional SessionStore extension that reads only the
+// events belonging to one turn of a session, avoiding a full session chain scan
+// when only the latest turn is needed (such as background memory capture).
+type TurnEventReader interface {
+	TurnEvents(ctx context.Context, sessionID, turnID string) ([]SessionEvent, error)
+}
+
 // EventScanner is an optional SessionStore extension that reads events of the
 // given kinds, across all sessions, created at or after sinceMS, in created_at
 // order. It backs the monitoring dashboard scan (design.md §2, REQ-DSH-001).

@@ -12,6 +12,38 @@ import (
 // defers them when the agent's defer_tools is absent (API-DTL-001).
 const deferThreshold = 15
 
+// alwaysLoadedBuiltinTools are the core built-in tools kept in the base tool
+// list when built-in deferral is active: file editing/search, shell, asking
+// the owner, tool_search itself, and context-specific team/skill/builder tools.
+// Specialist built-in tools (workflow, calendar, knowledge_*, memory_*,
+// session_search, skill_write, secret_request, send_file, web_*, usage_stats,
+// mcp_manage, job_*) are deferrable and loaded on demand via tool_search or
+// direct call.
+var alwaysLoadedBuiltinTools = map[string]bool{
+	"read_file":        true,
+	"write_file":       true,
+	"edit_file":        true,
+	"bash":             true,
+	"grep":             true,
+	"glob":             true,
+	"ask_user":         true,
+	"tool_search":      true,
+	"skill_load":       true,
+	"task":             true,
+	"task_continue":    true,
+	"discuss_start":    true,
+	"discuss_ask":      true,
+	"discuss_more":     true,
+	"discuss_end":      true,
+	"workflow_builder": true,
+}
+
+// isDeferrableBuiltin reports whether a non-MCP tool name is a specialist
+// built-in tool eligible for lazy loading.
+func isDeferrableBuiltin(name string) bool {
+	return name != "" && !alwaysLoadedBuiltinTools[name]
+}
+
 // planDeferral splits the offered tools of a native turn (REQ-DTL-001): base is
 // the tool list the next step sends, deferrable is the set withheld until a
 // load. deferTools is the agent's defer_tools value, nil when absent;
@@ -22,14 +54,21 @@ const deferThreshold = 15
 // base is offered without the deferrable names plus tool_search, sorted by
 // name, and deferrable is sorted.
 func planDeferral(offered []string, deferTools *bool, serverDeferrable func(server string) bool, toolSearchOK bool) (base, deferrable []string) {
+	if deferTools != nil && !*deferTools {
+		return offered, nil
+	}
 	for _, name := range offered {
-		server, ok := mcpServerOf(name)
-		if !ok || serverDeferrable == nil || !serverDeferrable(server) {
+		if server, ok := mcpServerOf(name); ok {
+			if serverDeferrable != nil && serverDeferrable(server) {
+				deferrable = append(deferrable, name)
+			}
 			continue
 		}
-		deferrable = append(deferrable, name)
+		if toolSearchOK && isDeferrableBuiltin(name) {
+			deferrable = append(deferrable, name)
+		}
 	}
-	if len(deferrable) == 0 || (deferTools != nil && !*deferTools) {
+	if len(deferrable) == 0 {
 		return offered, nil
 	}
 	if deferTools == nil && len(deferrable) <= deferThreshold {

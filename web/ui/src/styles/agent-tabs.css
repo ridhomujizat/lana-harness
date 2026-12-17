@@ -937,11 +937,6 @@
   flex-direction: column;
 }
 
-.agent-workspace-input {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 14px;
-}
-
 @media (max-width: 60rem) {
   .agent-persona {
     grid-template-columns: 1fr;

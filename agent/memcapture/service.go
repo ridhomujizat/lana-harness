@@ -57,7 +57,7 @@ type Service struct {
 	LookupAgent func(name string) (core.AgentConfig, bool)
 
 	mu       sync.Mutex
-	inFlight map[string]bool
+	inFlight map[string][]core.CaptureRequest
 }
 
 // NewService creates a Service whose passes derive from base.
@@ -65,33 +65,49 @@ func NewService(base context.Context, store core.SessionStore, llm core.LLMRegis
 	if base == nil {
 		base = context.Background()
 	}
-	return &Service{base: base, Store: store, LLM: llm, inFlight: map[string]bool{}}
+	return &Service{base: base, Store: store, LLM: llm, inFlight: map[string][]core.CaptureRequest{}}
 }
 
-// Capture starts one background pass and returns at once. A pass already running
-// for the session makes this a no-op (REQ-MEM-015).
+// Capture keeps one worker per session. Each pass reads only its own turn,
+// so queue distinct follow-ups in order even when feedback arrives quickly.
 func (s *Service) Capture(req core.CaptureRequest) {
-	if req.SessionID == "" || req.Home == "" {
+	if req.SessionID == "" || req.Home == "" || s.base.Err() != nil {
 		return
 	}
+	// Capture uses its own prompt and no tools. Avoid retaining the chat prefix.
+	req.System, req.Tools = "", nil
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.inFlight == nil {
-		s.inFlight = map[string]bool{}
+		s.inFlight = map[string][]core.CaptureRequest{}
 	}
-	if s.inFlight[req.SessionID] {
-		s.mu.Unlock()
-		return
+	queue := s.inFlight[req.SessionID]
+	for _, pending := range queue {
+		if pending.TurnID == req.TurnID {
+			return
+		}
 	}
-	s.inFlight[req.SessionID] = true
-	s.mu.Unlock()
-	go func() {
-		defer func() {
-			s.mu.Lock()
+	s.inFlight[req.SessionID] = append(queue, req)
+	if len(queue) == 0 {
+		go s.drain(req)
+	}
+}
+
+func (s *Service) drain(req core.CaptureRequest) {
+	for {
+		s.run(req)
+		s.mu.Lock()
+		queue := s.inFlight[req.SessionID]
+		if len(queue) == 1 || s.base.Err() != nil {
 			delete(s.inFlight, req.SessionID)
 			s.mu.Unlock()
-		}()
-		s.run(req)
-	}()
+			return
+		}
+		queue[0] = core.CaptureRequest{}
+		s.inFlight[req.SessionID] = queue[1:]
+		req = queue[1]
+		s.mu.Unlock()
+	}
 }
 
 // run executes one pass. Every failure is logged and dropped; it never surfaces
@@ -100,12 +116,22 @@ func (s *Service) run(req core.CaptureRequest) {
 	ctx, cancel := context.WithTimeout(s.base, captureTimeout)
 	defer cancel()
 
-	events, err := s.Store.ChainEvents(ctx, req.SessionID)
-	if err != nil {
-		s.warn("read failed", req, err)
-		return
+	var turnOnly []core.SessionEvent
+	if reader, ok := s.Store.(core.TurnEventReader); ok && req.TurnID != "" {
+		events, err := reader.TurnEvents(ctx, req.SessionID, req.TurnID)
+		if err != nil {
+			s.warn("read turn failed", req, err)
+			return
+		}
+		turnOnly = events
+	} else {
+		events, err := s.Store.ChainEvents(ctx, req.SessionID)
+		if err != nil {
+			s.warn("read failed", req, err)
+			return
+		}
+		turnOnly = latestTurnEvents(events, req.TurnID)
 	}
-	turnOnly := latestTurnEvents(events, req.TurnID)
 	history, err := core.DeriveMessages(turnOnly)
 	if err != nil {
 		s.warn("derive failed", req, err)
@@ -114,6 +140,10 @@ func (s *Service) run(req core.CaptureRequest) {
 	// REQ-ATT-007: the capture transcript shows an image as its placeholder
 	// text, never as image bytes.
 	history = withoutImages(history)
+	if !shouldCaptureTurn(history) {
+		slog.Debug("memory capture skipped: low-signal turn", "agent", req.AgentName, "session_id", req.SessionID, "turn_id", req.TurnID)
+		return
+	}
 	transcript := formatCaptureTranscript(history)
 	if strings.TrimSpace(transcript) == "" {
 		return
@@ -171,6 +201,12 @@ func (s *Service) run(req core.CaptureRequest) {
 	}
 	valid := make([]core.MemoryOp, 0, len(ops))
 	for _, op := range ops {
+		normalized, allowed := normalizeOpScope(op)
+		if !allowed {
+			slog.Debug("memory capture op skipped: private content in shared user replace", "agent", req.AgentName, "session_id", req.SessionID, "turn_id", req.TurnID, "target", op.Target, "action", op.Action)
+			continue
+		}
+		op = normalized
 		if !validOp(op) {
 			slog.Debug("memory capture op skipped: invalid", "agent", req.AgentName, "session_id", req.SessionID, "turn_id", req.TurnID, "target", op.Target, "action", op.Action)
 			continue

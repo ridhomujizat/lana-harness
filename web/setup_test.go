@@ -506,8 +506,8 @@ func TestSetupSaveRejectsBadInput(t *testing.T) {
 		{name: "permission", field: "agent.permission", mutate: func(b map[string]any) {
 			setupPart(b, "agent")["permission"] = "always"
 		}},
-		{name: "agent md", field: "persona.agent_md", mutate: func(b map[string]any) {
-			setupPart(b, "persona")["agent_md"] = "  "
+		{name: "job", field: "agent.job", mutate: func(b map[string]any) {
+			setupPart(b, "agent")["job"] = strings.Repeat("x", agenthome.JobLimit+1)
 		}},
 	}
 	for _, tc := range cases {

@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -88,6 +89,8 @@ var putAgentKeys = func() map[string]bool {
 // takes its runtime keys instead (API-CCR-004).
 var createAgentKeys = map[string]bool{
 	"name":             true,
+	"job":              true,
+	"instructions":     true,
 	"template":         true,
 	"workspace":        true,
 	"permission":       true,
@@ -115,7 +118,7 @@ const (
 )
 
 // duplicateAgentKeys are the fields accepted by the duplicate endpoint.
-var duplicateAgentKeys = map[string]bool{"name": true, "display_name": true}
+var duplicateAgentKeys = map[string]bool{"name": true, "display_name": true, "copy": true, "folder": true}
 
 func (s *Server) registerAgentRoutes() {
 	s.Handle("GET /v1/agents", http.HandlerFunc(s.handleAgents))
@@ -230,6 +233,7 @@ type agentRecord struct {
 	Subagents      []string
 	MCP            []string
 	Skills         []string
+	SkillWrite     string
 	// ContextFiles is nil when the key is absent (the default list applies);
 	// an empty non-nil list turns project context off (API-PCX-001).
 	ContextFiles        *[]string
@@ -557,6 +561,17 @@ func (s *Server) agentToolCount(agent string) (int, bool) {
 	return count, true
 }
 
+// Keep the optional brief separate so edits leave the template intact.
+func writeNewAgentHome(paths agenthome.Home, persona, job string) error {
+	if err := agenthome.WriteFile(paths.Agent, persona); err != nil {
+		return err
+	}
+	if job != "" {
+		return webfiles.AtomicWriteMode(paths.Job, []byte(job), 0o600)
+	}
+	return nil
+}
+
 func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	store := s.configStoreOrError(w)
 	if store == nil {
@@ -598,12 +613,12 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	var tpl agenthome.Template
 	permission := "ask"
 	if record.Runtime == "" {
-		template, present, err := agentStringField(body, "template")
-		if err != nil || !present || template == "" {
-			writeAgentIssue(w, "template", "template is required")
+		template, _, err := agentStringField(body, "template")
+		if err != nil {
+			writeAgentIssue(w, "template", "template must be a string")
 			return
 		}
-		found, ok := agenthome.LookupTemplate(template)
+		found, ok := agenthome.LookupTemplate(cmp.Or(template, "assistant"))
 		if !ok {
 			writeAgentIssue(w, "template", "template must be assistant, coder, or worker")
 			return
@@ -625,6 +640,25 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if problem := checkAgentEffort(record); problem != "" {
 		writeAgentIssue(w, "agents."+name+".reasoning_effort", problem)
+		return
+	}
+	job, _, err := agentStringField(body, "job")
+	job = strings.TrimSpace(job)
+	if err != nil || utf8.RuneCountInString(job) > agenthome.JobLimit {
+		writeAgentIssue(w, "job", fmt.Sprintf("job must be text of at most %d characters", agenthome.JobLimit))
+		return
+	}
+	if job != "" && record.Runtime != "" {
+		writeAgentIssue(w, "job", "job requires a lana agent")
+		return
+	}
+	persona, custom, err := agentStringField(body, "instructions")
+	if custom && (err != nil || strings.TrimSpace(persona) == "") {
+		writeAgentIssue(w, "instructions", "instructions must be non-empty text")
+		return
+	}
+	if custom && record.Runtime != "" {
+		writeAgentIssue(w, "instructions", "instructions require a lana agent")
 		return
 	}
 	workspace, _, err := agentStringField(body, "workspace")
@@ -699,25 +733,26 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	record.Permission = permission
 	record.Description = description
 	record.DisplayName = displayName
-	persona := ""
 	legacyBody := record.Runtime != ""
 	// API-CCT-002: the dashboard writes only the claude-code address.
 	migrateLegacyRuntime(&record)
 	if !legacyBody {
-		personaName := name
-		if displayName != "" {
-			personaName = displayName
+		if !custom {
+			persona, err = tpl.Persona(cmp.Or(displayName, name))
+			if err != nil {
+				s.logger.Error("web: render agent template", "error", err)
+				writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
+				return
+			}
 		}
-		persona, err = tpl.Persona(personaName)
-		if err != nil {
-			s.logger.Error("web: render agent template", "error", err)
-			writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
-			return
-		}
-		// A lana agent without a model starts on the first lana agent's
-		// model.
+		// Match the default shown in the roster even when a later agent
+		// sorts before it.
 		if record.Model == "" {
-			defaults := defaultAgentRecord(tables)
+			defaults, err := newAgentDefaults(raw, tables)
+			if err != nil {
+				s.writeAgentSaveError(w, "read default agent", err)
+				return
+			}
 			record.Provider, record.Model = defaults.Provider, defaults.Model
 		}
 		record.Tools = append([]string(nil), tpl.Tools...)
@@ -730,7 +765,7 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	// A legacy Claude Agent body has no template, so no persona file.
 	if !legacyBody {
-		if err := agenthome.WriteFile(paths.Agent, persona); err != nil {
+		if err := writeNewAgentHome(paths, persona, job); err != nil {
 			_ = os.RemoveAll(paths.Dir)
 			s.logger.Error("web: write agent home", "error", err)
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
@@ -865,12 +900,21 @@ func (s *Server) handleDuplicateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sourceName := r.PathValue("name")
+	if !agenthome.ValidName(sourceName) {
+		writeAPIError(w, http.StatusNotFound, "not_found", "agent is not configured")
+		return
+	}
 	var body map[string]json.RawMessage
 	if !decodeJSONObject(w, r, agentBodyLimit, &body) {
 		return
 	}
 	if issues := unknownAgentKeys(body, duplicateAgentKeys); len(issues) > 0 {
 		writeAgentIssues(w, issues)
+		return
+	}
+	opts, issue := parseDuplicateOptions(body)
+	if issue != nil {
+		writeAgentIssue(w, issue.Key, issue.Message)
 		return
 	}
 	name, present, err := agentStringField(body, "name")
@@ -933,16 +977,23 @@ func (s *Server) handleDuplicateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sourcePaths := agenthome.Paths(home, sourceName)
-	persona, err := os.ReadFile(sourcePaths.Agent)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	original := agentRecordFromMap(source)
+	if opts.legacy && !displayNamePresent {
+		displayName = original.DisplayName
+	}
+	var defaults agentRecord
+	if !opts.settings {
+		defaults, err = newAgentDefaults(file.Raw, tables)
+		if err != nil {
+			s.writeAgentSaveError(w, "read default agent", err)
+			return
+		}
+	}
+	record, persona, err := opts.prepare(home, sourceName, name, original, defaults, displayName)
+	if err != nil {
 		s.logger.Error("web: read agent persona for duplicate", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 		return
-	}
-	record := agentRecordFromMap(source)
-	if displayNamePresent {
-		record.DisplayName = displayName
 	}
 	table := renderAgentTable(name, record)
 	candidate, changed, err := webfiles.RewriteTable(r.Context(), agentChecker(store), file.Raw, "[agents."+name+"]", table)
@@ -950,14 +1001,23 @@ func (s *Server) handleDuplicateAgent(w http.ResponseWriter, r *http.Request) {
 		s.writeAgentSaveError(w, "duplicate agent", err)
 		return
 	}
-	if err := os.MkdirAll(paths.Dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(paths.Dir), 0o700); err != nil {
+		s.logger.Error("web: create agents directory", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
+		return
+	}
+	if err := os.Mkdir(paths.Dir, 0o700); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			writeAgentExists(w)
+			return
+		}
 		s.logger.Error("web: create agent home for duplicate", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 		return
 	}
-	if err := webfiles.AtomicWriteMode(paths.Agent, persona, 0o600); err != nil {
+	if err := opts.writeHome(home, sourceName, name, persona); err != nil {
 		_ = os.RemoveAll(paths.Dir)
-		s.logger.Error("web: write agent persona for duplicate", "error", err)
+		s.logger.Error("web: copy selected agent files", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 		return
 	}
@@ -1540,13 +1600,26 @@ func parseCLIRouteAgent(raw []byte) (string, bool, error) {
 	return "", false, nil
 }
 
-// defaultAgentRecord returns the record of the first lana agent by name; a
-// runtime agent's model is not a lana model and is skipped.
-func defaultAgentRecord(tables map[string]map[string]any) agentRecord {
+func newAgentDefaults(raw []byte, tables map[string]map[string]any) (agentRecord, error) {
+	preferred, routed, err := parseCLIRouteAgent(raw)
+	if err != nil {
+		return agentRecord{}, err
+	}
+	if !routed {
+		preferred = "default"
+	}
+	return defaultAgentRecord(tables, preferred), nil
+}
+
+// Fall back to the first lana agent if there is no usable default.
+func defaultAgentRecord(tables map[string]map[string]any, preferred string) agentRecord {
 	names := make([]string, 0, len(tables))
 	for name, table := range tables {
 		if mapAgentString(table, "runtime") != "" {
 			continue
+		}
+		if name == preferred {
+			return agentRecordFromMap(table)
 		}
 		names = append(names, name)
 	}
@@ -1574,6 +1647,7 @@ func agentRecordFromMap(table map[string]any) agentRecord {
 		Subagents:           mapAgentStrings(table, "subagents"),
 		MCP:                 mapAgentStrings(table, "mcp"),
 		Skills:              mapAgentStrings(table, "skills"),
+		SkillWrite:          mapAgentString(table, "skill_write"),
 		ContextFiles:        mapAgentStringsPtr(table, "context_files"),
 		Permission:          mapAgentString(table, "permission"),
 		MaxSteps:            mapAgentInt(table, "max_steps"),
@@ -1700,6 +1774,7 @@ func renderAgentTable(name string, record agentRecord) string {
 	writeAgentStrings(&b, "subagents", record.Subagents)
 	writeAgentStrings(&b, "mcp", record.MCP)
 	writeAgentStrings(&b, "skills", record.Skills)
+	writeAgentString(&b, "skill_write", record.SkillWrite)
 	writeAgentStringsPtr(&b, "context_files", record.ContextFiles)
 	writeAgentString(&b, "permission", record.Permission)
 	writeAgentInt(&b, "max_steps", record.MaxSteps)

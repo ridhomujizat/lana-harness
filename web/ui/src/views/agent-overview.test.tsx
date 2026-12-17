@@ -167,7 +167,7 @@ describe("Agent overview activity filters (REQ-ROOM-010)", () => {
     render(<AgentOverview name="dana" agent={agent()} />);
 
     expect(
-      await screen.findByText(/No job yet — describe what dana is responsible for/)
+      await screen.findByText(/Tell dana what you need in chat/)
     ).toBeTruthy();
     expect(screen.getByText("Gaji masuk tiap tanggal 25")).toBeTruthy();
     expect(screen.getByText("+ 311 more")).toBeTruthy();
@@ -216,7 +216,7 @@ describe("Agent overview team variant (REQ-ROOM-010)", () => {
     expect(screen.getByText("karin")).toBeTruthy();
     expect(screen.getByText("dana")).toBeTruthy();
     expect(screen.getByText("lana")).toBeTruthy();
-    expect(screen.queryByText(/remembers about you/)).toBeNull();
+    expect(screen.queryByText(/’s memory/)).toBeNull();
   });
 });
 

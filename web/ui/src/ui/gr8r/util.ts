@@ -82,7 +82,7 @@ export function trackAnchor(el: HTMLElement, place: () => void): () => void {
    is too small, cap the height to the chosen side so it scrolls instead of
    running off the screen, and keep it inside the viewport with an 8px margin
    horizontally. */
-export function placeAnchored(el: HTMLElement, anchor: HTMLElement, offset = 4): void {
+export function placeAnchored(el: HTMLElement, anchor: HTMLElement, offset = 4, align: "start" | "end" = "start"): void {
   const rect = anchor.getBoundingClientRect();
   const viewportWidth = window.innerWidth;
   const viewportHeight = window.innerHeight;
@@ -102,7 +102,7 @@ export function placeAnchored(el: HTMLElement, anchor: HTMLElement, offset = 4):
   const maxHeight = Math.max(0, sideSpace - 8);
   const height = Math.min(naturalHeight, maxHeight);
 
-  let x = rect.left;
+  let x = align === "end" ? rect.right - width : rect.left;
   if (x + width > viewportWidth - 8) {
     x = viewportWidth - width - 8;
   }

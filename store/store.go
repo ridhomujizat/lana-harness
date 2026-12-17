@@ -854,6 +854,34 @@ func (s *Store) loadEvents(ctx context.Context, sessionID string) ([]core.Sessio
 	return out, nil
 }
 
+// TurnEvents reads only the events belonging to turnID in sessionID, in seq
+// order, avoiding a full session chain scan when only one turn is needed.
+func (s *Store) TurnEvents(ctx context.Context, sessionID, turnID string) ([]core.SessionEvent, error) {
+	if err := s.assertOpen(); err != nil {
+		return nil, err
+	}
+	if turnID == "" {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT session_id, seq, kind, payload, COALESCE(turn_id, ''), created_at FROM session_events WHERE session_id = ? AND turn_id = ? ORDER BY seq", sessionID, turnID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var events []core.SessionEvent
+	for rows.Next() {
+		event, err := scanEventRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return events, nil
+}
+
 // ChainEvents returns the parent chain truncated at inherited_seq.
 func (s *Store) ChainEvents(ctx context.Context, sessionID string) ([]core.SessionEvent, error) {
 	info, err := s.info(ctx, sessionID)

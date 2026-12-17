@@ -102,6 +102,9 @@ type StepEnd struct {
 	// Effort is the reasoning effort sent to the model that answered the
 	// step (spec 76 REQ-MES-003); empty when none was sent.
 	Effort string `json:"effort,omitempty"`
+	// ToolTokens is the estimated token size of the tool declarations sent on
+	// this step, used for session context usage breakdown.
+	ToolTokens int64 `json:"tool_tokens,omitempty"`
 }
 
 // PromptSection is one named part of a system prompt, kept so a later turn can
@@ -247,11 +250,12 @@ type ToolCallPayload struct {
 }
 
 type ToolResultPayload struct {
-	V      int            `json:"v"`
-	CallID string         `json:"call_id"`
-	Status ToolStatus     `json:"status"`
-	Output string         `json:"output"`
-	Images []ContentBlock `json:"images,omitempty"`
+	V          int            `json:"v"`
+	CallID     string         `json:"call_id"`
+	Status     ToolStatus     `json:"status"`
+	Output     string         `json:"output"`
+	Images     []ContentBlock `json:"images,omitempty"`
+	SavedChars int            `json:"saved_chars,omitempty"`
 }
 
 type ApprovalAsked struct {

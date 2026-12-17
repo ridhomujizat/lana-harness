@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ridhomujizat/lana-harness/config"
+	"github.com/ridhomujizat/lana-harness/internal/agenthome"
 )
 
 // The revision 3 setup body of the Router onboarding: several providers, a
@@ -67,6 +68,41 @@ func checkSavedConfig(t *testing.T, store *testConfigStore) string {
 		t.Fatalf("saved config fails config.Check: %v\n%s", err, raw)
 	}
 	return raw
+}
+
+func TestSetupWithoutPersona(t *testing.T) {
+	for _, template := range []string{"assistant", "coder"} {
+		t.Run(template, func(t *testing.T) {
+			body := newRouterSetupBody(nil, "claude-code/sonnet")
+			agent := setupPart(body, "agent")
+			agent["display_name"] = "My Helper"
+			agent["job"] = "  Prepare meeting notes.  "
+			if template == "assistant" {
+				delete(body, "persona")
+				delete(agent, "template")
+			} else {
+				agent["template"] = template
+				setupPart(body, "persona")["agent_md"] = "  "
+			}
+			store, _, response := saveRouterSetup(t, body)
+			if response.code != http.StatusAccepted {
+				t.Fatalf("status = %d, body = %q", response.code, response.body)
+			}
+			saved := parseSetupConfig(t, checkSavedConfig(t, store)).Agents["default"]
+			if !containsString(saved.Tools, "memory_write") {
+				t.Fatalf("tools = %v", saved.Tools)
+			}
+			paths := agenthome.Paths(store.home, "default")
+			tpl, _ := agenthome.LookupTemplate(template)
+			want, err := tpl.Persona("My Helper")
+			if got := readSetupFile(t, paths.Agent); err != nil || got != want {
+				t.Fatalf("persona = %q, want %q, err = %v", got, want, err)
+			}
+			if got := readSetupFile(t, paths.Job); got != "Prepare meeting notes." {
+				t.Fatalf("job = %q", got)
+			}
+		})
+	}
 }
 
 func TestSetupRouterMultiProvider(t *testing.T) {

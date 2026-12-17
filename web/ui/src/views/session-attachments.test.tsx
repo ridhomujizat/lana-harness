@@ -8,7 +8,7 @@ import type { ModelsResponse } from "../api/models";
 import * as sessionsApi from "../api/sessions";
 import type { SessionDetail, SessionEvent } from "../api/sessions";
 import * as turnsApi from "../api/turns";
-import { NewSessionPage } from "./new-session";
+import { NewSessionPage, SessionDraftProvider } from "./new-session";
 import { SessionPage } from "./session";
 
 /* The turn calls are mocked so the send flow can be observed (API-ATT-002). */
@@ -38,7 +38,7 @@ vi.mock("../api/attachments", async (importOriginal) => {
 /* The new-session page loads the picker; the session page loads the roster. */
 vi.mock("../api/agents", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/agents")>();
-  return { ...actual, listAgents: vi.fn() };
+  return { ...actual, listAgents: vi.fn(), createAgent: vi.fn() };
 });
 
 /* createSession and listSessions are mocked for the new-session cases; the
@@ -131,6 +131,8 @@ function stubFetch(events: SessionEvent[]) {
     async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = String(input);
       const method = init && init.method ? init.method : "GET";
+      if (url.endsWith("/rooms")) return json({ rooms: [] });
+      if (url.endsWith("/router")) return json({ providers: [], combos: [], choices: [] });
       if (method === "PATCH" && url.includes("/v1/sessions/")) {
         return json(detail);
       }
@@ -436,6 +438,34 @@ describe("session attachment history", () => {
 
 /* REQ-ATT-006: the new-session page starts a session with attachments. */
 describe("new session attachments", () => {
+  it("opens the created room and restores the unsent draft on return", async () => {
+    stubFetch([]);
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+    vi.mocked(agentsApi.listAgents).mockResolvedValue({ agents: [agent] });
+    vi.mocked(agentsApi.createAgent).mockResolvedValue({ name: "editor", restart_required: false });
+    const page = <SessionDraftProvider><NewSessionPage /></SessionDraftProvider>;
+    const view = render(page);
+    const picker = await screen.findByRole("button", { name: "Change agent: lana" });
+    fireEvent.change(screen.getByPlaceholderText("What should we work on?"), { target: { value: "Draft report" } });
+    fireEvent.change(fileInputOf(view.container), { target: { files: [new File(["abc"], "notes.txt")] } });
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole("link", { name: "Create agent" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Editor" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/chats/editor"));
+    view.rerender(<SessionDraftProvider>Chat</SessionDraftProvider>);
+    vi.mocked(agentsApi.listAgents).mockResolvedValue({
+      agents: [agent, { ...agent, name: "editor", default: false }],
+    });
+    view.rerender(page);
+    await screen.findByRole("button", { name: "Change agent: editor" });
+    expect(screen.getByDisplayValue("Draft report")).toBeTruthy();
+    expect(screen.getByText("notes.txt")).toBeTruthy();
+    expect(attachmentsApi.uploadAttachments).not.toHaveBeenCalled();
+    expect(turnsApi.sendMessage).not.toHaveBeenCalled();
+  });
+
   it("creates the session, uploads, then sends the first message", async () => {
     stubFetch([]);
     vi.mocked(agentsApi.listAgents).mockResolvedValue({ agents: [agent] });

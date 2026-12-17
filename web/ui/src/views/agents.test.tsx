@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 /* REQ-ROOM-011: the roster pulse and the cards. The agent list and the live
    rooms store are mocked so the pulse counts and the context action can be
@@ -16,10 +16,12 @@ vi.mock("../api/rooms", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/rooms")>();
   return { ...actual, listRooms: vi.fn(), openRoomsStream: vi.fn() };
 });
+vi.mock("../api/workbench", () => ({ listWorkbenchFolders: vi.fn() }));
 
 import { createAgent, listAgents } from "../api/agents";
+import { listWorkbenchFolders } from "../api/workbench";
 import type { Agent } from "../api/agents";
-import { openRoomsStream } from "../api/rooms";
+import { listRooms, openRoomsStream } from "../api/rooms";
 import { getRouter } from "../api/router";
 import type { RoomRow } from "../api/rooms";
 import { AgentsPage, CreateAgentDialog } from "./agents";
@@ -171,6 +173,7 @@ describe("Agents roster (AC-ROOM-019)", () => {
    free text and the ID is filled in from it until the owner edits the ID. */
 describe("Create agent dialog", () => {
   beforeEach(() => {
+    window.location.hash = "#/agents";
     /* jsdom has no modal dialog implementation. */
     HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
       this.open = true;
@@ -192,9 +195,10 @@ describe("Create agent dialog", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Hire an agent" }));
 
     const name = screen.getByLabelText(/^Name/) as HTMLInputElement;
-    const id = screen.getByLabelText(/^ID/) as HTMLInputElement;
     fireEvent.change(name, { target: { value: "Omnix Lead" } });
-    expect(id.value).toBe("omnix-lead");
+    expect(screen.queryByLabelText(/^ID/)).toBeNull();
+    expect(screen.queryByRole("group", { name: "Working style" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Working folder" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
 
@@ -203,9 +207,134 @@ describe("Create agent dialog", () => {
         expect.objectContaining({
           name: "omnix-lead",
           display_name: "Omnix Lead",
+          template: "assistant",
+          permission: "ask",
         })
       );
     });
+    await waitFor(() => expect(window.location.hash).toBe("#/chats/omnix-lead?restart=1"));
+  });
+
+  it("shows examples for each style and only saves the folder the user confirms", async () => {
+    const onClose = vi.fn();
+    vi.mocked(createAgent).mockResolvedValue({ name: "dev", restart_required: false });
+    vi.mocked(listWorkbenchFolders).mockImplementation(async (path) => path === "/home/me/site" ? {
+      path, display: "~/site", parent: "/home/me", entries: [],
+    } : {
+      path: "/home/me", display: "~", parent: "",
+      entries: [{ name: "site", path: "/home/me/site", git: true }],
+    });
+    render(<CreateAgentDialog onClose={onClose} />);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "dev" } });
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
+    const roles = within(screen.getByRole("group", { name: "Working style" }));
+    expect(roles.getByRole("radio", { name: /Everyday help.*draft messages/, checked: true })).toBeTruthy();
+    expect(roles.getByRole("radio", { name: /Step-by-step tasks.*report back/ })).toBeTruthy();
+    fireEvent.click(roles.getByRole("radio", { name: /Coding.*run tests/ }));
+    expect(screen.getByText(/choose the folder that contains your code/)).toBeTruthy();
+    expect(screen.getByText(/Lana creates a separate folder/)).toBeTruthy();
+    expect(listWorkbenchFolders).not.toHaveBeenCalled();
+    const browse = screen.getByRole("button", { name: "Choose folder" });
+    fireEvent.click(browse);
+    fireEvent.click(await screen.findByRole("button", { name: "site" }));
+    await screen.findByText("~/site");
+    fireEvent.click(screen.getByRole("button", { name: "Go to parent folder" }));
+    await screen.findByText("Home");
+    fireEvent.click(screen.getByRole("button", { name: "site" }));
+    await screen.findByText("No subfolders here.");
+    fireEvent.click(screen.getByRole("button", { name: "Use folder" }));
+    expect(screen.getByText("~/site")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Change folder" }));
+    const picker = screen.getByRole("dialog", { name: "Choose a working folder" });
+    fireEvent.click(within(picker).getByText("Enter path"));
+    fireEvent.change(screen.getByLabelText("Folder path"), { target: { value: "~/other" } });
+    fireEvent(picker, new Event("cancel", { cancelable: true }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Choose a working folder" })).toBeNull();
+    expect(createAgent).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    await waitFor(() => expect(createAgent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "dev", template: "coder", workspace: "~/site", permission: "ask",
+    })));
+  });
+
+  it("supports a manual path when browsing fails and can restore the automatic folder", async () => {
+    vi.mocked(createAgent).mockResolvedValue({ name: "writer", restart_required: false });
+    vi.mocked(listWorkbenchFolders).mockRejectedValue(new Error("Unavailable"));
+    render(<CreateAgentDialog onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "writer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
+    await screen.findByText(/Can’t open this folder/);
+    fireEvent.click(screen.getByRole("button", { name: "Enter path" }));
+    const path = screen.getByLabelText("Folder path");
+    fireEvent.change(path, { target: { value: " /Volumes/Reports " } });
+    fireEvent.keyDown(path, { key: "Enter" });
+    expect(screen.getByText("/Volumes/Reports")).toBeTruthy();
+    expect(createAgent).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Use default" }));
+    expect(screen.getByText("Automatic")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    await waitFor(() => expect(createAgent).toHaveBeenCalledWith(expect.objectContaining({ workspace: "" })));
+  });
+
+  it("previews the built-in instructions and edits a copy without losing the draft", async () => {
+    vi.mocked(createAgent).mockResolvedValue({ name: "editor", restart_required: false });
+    render(<CreateAgentDialog onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Editor" } });
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "View instructions" }));
+    expect(screen.getByText(/You are Editor, a personal assistant/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /Coding/ }));
+    expect(screen.getByText(/You are Editor, a coding assistant/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Customize" }));
+    const field = screen.getByLabelText("Custom instructions") as HTMLTextAreaElement;
+    expect(field.value).toContain("Read the relevant code");
+    fireEvent.change(field, { target: { value: "You are {{name}}. Always explain your tests." } });
+    fireEvent.click(screen.getByRole("radio", { name: /Everyday help/ }));
+    expect(screen.getByText(/You are Editor, a personal assistant/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /Custom/ }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Reviewer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/chats/editor"));
+    expect(createAgent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "reviewer", template: "assistant", instructions: "You are Reviewer. Always explain your tests.",
+    }));
+  });
+
+  it("requires instructions for a custom style and never sends unused drafts", async () => {
+    vi.mocked(createAgent).mockResolvedValue({ name: "writer", restart_required: false });
+    render(<CreateAgentDialog onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Writer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
+    fireEvent.click(screen.getByRole("radio", { name: /Custom/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    expect(screen.getByText(/Write some instructions/)).toBeTruthy();
+    expect(createAgent).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Custom instructions"), { target: { value: "Draft only." } });
+    fireEvent.click(screen.getByRole("radio", { name: /Step-by-step tasks/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/chats/writer"));
+    expect(createAgent).toHaveBeenCalledWith(expect.objectContaining({ template: "worker" }));
+    expect(vi.mocked(createAgent).mock.calls[0]?.[0]).not.toHaveProperty("instructions");
+  });
+
+  it("routes a second agent with the same display name to its own room", async () => {
+    vi.mocked(listAgents).mockResolvedValue({ agents: [agent({ name: "writer" })] });
+    vi.mocked(createAgent).mockResolvedValue({ name: "writer-2", restart_required: false });
+    render(<AgentsPage />);
+    await screen.findByText("Hire a new agent");
+    vi.mocked(listRooms).mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Hire an agent" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Writer" } });
+    fireEvent.change(screen.getByLabelText(/What should this agent do/), { target: { value: "  Edit news. " } });
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/chats/writer-2"));
+    expect(listRooms).toHaveBeenCalled();
+    expect(createAgent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "writer-2", display_name: "Writer", job: "Edit news.",
+    }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 
@@ -242,7 +371,8 @@ describe("Claude Code models", () => {
     });
     expect(screen.queryByRole("radio", { name: "Claude Agent" })).toBeNull();
     expect(screen.queryByText("Runtime")).toBeNull();
-    expect(screen.getByRole("combobox", { name: "Template" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
+    expect(screen.getByRole("group", { name: "Working style" })).toBeTruthy();
     expect(screen.queryByText(/Runs in Claude Code/)).toBeNull();
     fireEvent.click(screen.getByRole("combobox", { name: "Model" }));
     fireEvent.click(await screen.findByRole("option", { name: "Claude Code · Opus (latest)" }));
@@ -251,11 +381,12 @@ describe("Claude Code models", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
 
     await waitFor(() => {
-      expect(onCreated).toHaveBeenCalledWith("claude");
+      expect(onCreated).toHaveBeenCalledWith("claude", false);
     });
     const body = vi.mocked(createAgent).mock.calls[0]?.[0];
     expect(body).toEqual({
       name: "claude",
+      permission: "ask",
       template: "assistant",
       workspace: "",
       model: "claude-code/opus",

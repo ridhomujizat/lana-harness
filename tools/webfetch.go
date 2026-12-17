@@ -90,11 +90,16 @@ func (t *webFetchTool) Call(ctx context.Context, tc core.ToolCtx, raw json.RawMe
 	if err := decodeInput(raw, &in); err != nil {
 		return inputErrorOutput(err)
 	}
-	_, text, err := FetchMarkdown(ctx, in.URL)
+	_, text, saved, err := fetchMarkdownWithStats(ctx, in.URL)
 	if err != nil {
 		return errorOutput(err.Error())
 	}
-	return successOutput(text)
+	out, err := successOutput(text)
+	if err != nil {
+		return out, err
+	}
+	out.SavedChars = saved
+	return out, nil
 }
 
 // FetchMarkdown fetches an HTTP or HTTPS URL and returns the page title (when
@@ -102,9 +107,14 @@ func (t *webFetchTool) Call(ctx context.Context, tc core.ToolCtx, raw json.RawMe
 // fetch-and-convert code of web_fetch and knowledge_ingest (REQ-KNW-020). The
 // error texts are the ones web_fetch has always returned.
 func FetchMarkdown(ctx context.Context, rawURL string) (title, markdown string, err error) {
+	title, markdown, _, err = fetchMarkdownWithStats(ctx, rawURL)
+	return title, markdown, err
+}
+
+func fetchMarkdownWithStats(ctx context.Context, rawURL string) (title, markdown string, savedChars int, err error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return "", "", errors.New("url must be http or https")
+		return "", "", 0, errors.New("url must be http or https")
 	}
 	client := &http.Client{
 		Timeout:   webFetchTimeout,
@@ -118,26 +128,26 @@ func FetchMarkdown(ctx context.Context, rawURL string) (title, markdown string, 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return "", "", err
+		return "", "", 0, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
 		var netErr net.Error
 		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-			return "", "", errors.New("timed out after 30 seconds")
+			return "", "", 0, errors.New("timed out after 30 seconds")
 		}
-		return "", "", err
+		return "", "", 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 400 {
-		return "", "", fmt.Errorf("HTTP %d", resp.StatusCode)
+		return "", "", 0, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, webFetchLimit+1))
 	if err != nil {
-		return "", "", err
+		return "", "", 0, err
 	}
 	if len(body) > webFetchLimit {
-		return "", "", errors.New("response too large")
+		return "", "", 0, errors.New("response too large")
 	}
 	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil {
@@ -146,22 +156,46 @@ func FetchMarkdown(ctx context.Context, rawURL string) (title, markdown string, 
 	var text string
 	switch mediaType {
 	case "text/html":
-		cleaned, err := stripHTML(body)
+		title, text, savedChars, err = htmlToCleanMarkdown(body)
 		if err != nil {
-			return "", "", err
+			return "", "", 0, err
 		}
-		title = htmlTitle(cleaned)
-		md, err := htmltomarkdown.ConvertString(cleaned)
-		if err != nil {
-			return "", "", err
-		}
-		text = md
 	case "text/plain", "application/json":
 		text = string(body)
 	default:
-		return "", "", errors.New("unsupported content type: " + mediaType)
+		return "", "", 0, errors.New("unsupported content type: " + mediaType)
 	}
-	return title, truncateText(strings.TrimSpace(text), maxToolOutput), nil
+	trimmed := strings.TrimSpace(text)
+	truncated := truncateText(trimmed, maxToolOutput)
+	if diff := len([]rune(trimmed)) - len([]rune(truncated)); diff > 0 {
+		savedChars += diff
+	}
+	return title, truncated, savedChars, nil
+}
+
+// htmlToCleanMarkdown extracts the title, strips boilerplate chrome (nav,
+// footer, aside, header outside main content, script/style/svg/iframe),
+// converts the remaining HTML to Markdown, and collapses excess blank lines
+// and repeated navigation lines.
+func htmlToCleanMarkdown(body []byte) (title, markdown string, savedChars int, err error) {
+	cleaned, removedChars, err := stripHTMLWithStats(body)
+	if err != nil {
+		return "", "", 0, err
+	}
+	title = htmlTitle(string(body))
+	if title == "" {
+		title = htmlTitle(cleaned)
+	}
+	md, err := htmltomarkdown.ConvertString(cleaned)
+	if err != nil {
+		return "", "", 0, err
+	}
+	compact := normalizeMarkdown(md)
+	saved := removedChars
+	if diff := len([]rune(md)) - len([]rune(compact)); diff > 0 {
+		saved += diff
+	}
+	return title, compact, saved, nil
 }
 
 // htmlTitle returns the trimmed text of the first <title> element of a document.
@@ -205,28 +239,215 @@ func textContent(n *html.Node) string {
 }
 
 func stripHTML(body []byte) (string, error) {
+	cleaned, _, err := stripHTMLWithStats(body)
+	return cleaned, err
+}
+
+// stripHTMLWithStats removes scripts, styles, embedded non-text elements, and
+// navigation/footer/aside boilerplate, preferring <main> or <article> when
+// they carry substantial content. It returns the rendered cleaned HTML and the
+// approximate number of visible text runes removed by boilerplate stripping.
+func stripHTMLWithStats(body []byte) (string, int, error) {
 	node, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
-	var walk func(*html.Node)
-	walk = func(n *html.Node) {
-		if n.Type == html.ElementNode && (n.Data == "script" || n.Data == "style" || n.Data == "noscript") {
+	// First remove always-noise elements (script/style/noscript/svg/iframe/etc.)
+	// so baseline text length excludes code/CSS.
+	removeElements(node, func(n *html.Node, _ bool) bool {
+		switch n.Data {
+		case "script", "style", "noscript", "svg", "iframe", "template", "canvas":
+			return true
+		}
+		return false
+	}, false)
+	beforeRunes := len([]rune(strings.TrimSpace(textContent(node))))
+
+	// Remove chrome boilerplate (nav, footer, aside, top-level header, and
+	// aria-hidden / boilerplate roles).
+	removeElements(node, func(n *html.Node, insideMain bool) bool {
+		if isHiddenElement(n) {
+			return true
+		}
+		switch n.Data {
+		case "nav", "footer", "aside":
+			return true
+		case "header":
+			return !insideMain
+		}
+		switch htmlAttr(n, "role") {
+		case "navigation", "banner", "contentinfo", "complementary":
+			return true
+		}
+		return false
+	}, false)
+
+	target := node
+	if mainNode := findMainContent(node); mainNode != nil {
+		mainRunes := len([]rune(strings.TrimSpace(textContent(mainNode))))
+		if mainRunes >= 200 {
+			target = mainNode
+		}
+	}
+	afterRunes := len([]rune(strings.TrimSpace(textContent(target))))
+	saved := 0
+	if beforeRunes > afterRunes {
+		saved = beforeRunes - afterRunes
+	}
+	var buf bytes.Buffer
+	if err := html.Render(&buf, target); err != nil {
+		return "", 0, err
+	}
+	return buf.String(), saved, nil
+}
+
+func removeElements(n *html.Node, drop func(*html.Node, bool) bool, insideMain bool) {
+	if n.Type == html.ElementNode {
+		if drop(n, insideMain) {
 			if n.Parent != nil {
 				n.Parent.RemoveChild(n)
 			}
 			return
 		}
-		for child := n.FirstChild; child != nil; {
-			next := child.NextSibling
-			walk(child)
-			child = next
+		if n.Data == "main" || n.Data == "article" {
+			insideMain = true
 		}
 	}
-	walk(node)
-	var buf bytes.Buffer
-	if err := html.Render(&buf, node); err != nil {
-		return "", err
+	for child := n.FirstChild; child != nil; {
+		next := child.NextSibling
+		removeElements(child, drop, insideMain)
+		child = next
 	}
-	return buf.String(), nil
+}
+
+func isHiddenElement(n *html.Node) bool {
+	if htmlAttr(n, "aria-hidden") == "true" {
+		return true
+	}
+	for _, a := range n.Attr {
+		if a.Key == "hidden" {
+			return true
+		}
+	}
+	return false
+}
+
+func htmlAttr(n *html.Node, key string) string {
+	for _, a := range n.Attr {
+		if strings.EqualFold(a.Key, key) {
+			return strings.ToLower(strings.TrimSpace(a.Val))
+		}
+	}
+	return ""
+}
+
+// findMainContent locates the primary content container: the first <main>
+// element if present, or the single <article> element when a page has exactly
+// one article and no <main>. Pages with multiple <article> elements keep the
+// cleaned document so no article is dropped.
+func findMainContent(root *html.Node) *html.Node {
+	var mainNode, singleArticle *html.Node
+	articleCount := 0
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			switch n.Data {
+			case "main":
+				if mainNode == nil {
+					mainNode = n
+				}
+			case "article":
+				articleCount++
+				if articleCount == 1 {
+					singleArticle = n
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(root)
+	if mainNode != nil {
+		return mainNode
+	}
+	if articleCount == 1 {
+		return singleArticle
+	}
+	return nil
+}
+
+// normalizeMarkdown trims trailing spaces and collapses runs of blank lines
+// outside fenced code blocks. Code blocks and repeated content lines are
+// preserved verbatim so code snippets, tables, and prose are never altered.
+func normalizeMarkdown(md string) string {
+	lines := strings.Split(md, "\n")
+	out := make([]string, 0, len(lines))
+	blankRun := 0
+	var fenceChar byte
+	var fenceLen int
+	for _, line := range lines {
+		trimmedRight := strings.TrimRight(line, " \t\r")
+		if fenceChar != 0 {
+			out = append(out, trimmedRight)
+			if isClosingFence(trimmedRight, fenceChar, fenceLen) {
+				fenceChar = 0
+				fenceLen = 0
+				blankRun = 0
+			}
+			continue
+		}
+		if ch, n := openingFence(trimmedRight); ch != 0 {
+			fenceChar = ch
+			fenceLen = n
+			blankRun = 0
+			out = append(out, trimmedRight)
+			continue
+		}
+		if strings.TrimSpace(trimmedRight) == "" {
+			blankRun++
+			if blankRun <= 1 && len(out) > 0 {
+				out = append(out, "")
+			}
+			continue
+		}
+		blankRun = 0
+		out = append(out, trimmedRight)
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+func openingFence(line string) (byte, int) {
+	trimmed := strings.TrimLeft(line, " ")
+	if len(trimmed) < 3 {
+		return 0, 0
+	}
+	ch := trimmed[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0
+	}
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0
+	}
+	if ch == '`' && strings.ContainsRune(trimmed[n:], '`') {
+		return 0, 0
+	}
+	return ch, n
+}
+
+func isClosingFence(line string, ch byte, minLen int) bool {
+	trimmed := strings.TrimSpace(line)
+	if len(trimmed) < minLen {
+		return false
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] != ch {
+			return false
+		}
+	}
+	return true
 }

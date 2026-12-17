@@ -1245,9 +1245,6 @@ export function ClaudeCodeDetail() {
         <CreateAgentDialog
           initialModel={firstAccount + "/opus"}
           onClose={() => setCreating(false)}
-          onCreated={(name) => {
-            window.location.hash = "#/agents/" + encodeURIComponent(name);
-          }}
         />
       ) : null}
     </div>

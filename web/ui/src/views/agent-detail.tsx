@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent, KeyboardEvent } from "react";
 import { ApiError, errorMessage } from "../api/client";
 import { deleteAgent, duplicateAgent, listAgents, updateAgent } from "../api/agents";
-import type { Agent, AgentDetached, AgentWriteFields } from "../api/agents";
+import type { Agent, AgentDetached, AgentWriteFields, DuplicatePart } from "../api/agents";
 import { configVersion } from "../api/teams";
 import { getModels } from "../api/models";
 import type { CatalogEffort, CatalogModel } from "../api/models";
@@ -12,6 +12,7 @@ import { getRouter } from "../api/router";
 import type { RouterChoice, RouterCombo, RouterProvider } from "../api/router";
 import type { ConfigAgent } from "../api/settings";
 import { createSession } from "../api/sessions";
+import { useAgentAvatar } from "../lib/avatar-store";
 import { Dialog, detailText, useAnnounce } from "../ui/ui";
 import { Ic } from "../ui/icons";
 import {
@@ -39,13 +40,13 @@ import {
   claudeTargetAccount,
   useClaudeAccounts,
 } from "./router/claude-code";
-import { gr8rColor, useRooms } from "./presence";
+import { gr8rColor, openCreatedAgentRoom, useRooms } from "./presence";
 import {
   AGENT_ID_HINT,
   AGENT_ID_RULE,
   MAX_DISPLAY_NAME,
   displayLabel,
-  slugifyAgentName,
+  availableAgentId,
 } from "./agent-label";
 import { DEFAULT_AGENT_TAB } from "../app/router";
 import { PersonaTab } from "./agent-tabs/persona";
@@ -57,9 +58,14 @@ import { WorkspaceTab } from "./agent-tabs/workspace";
 import {
   Badge,
   Button,
+  Checkbox,
+  Field,
   Chip,
   ErrorState,
   Input,
+  Menu,
+  MenuItem,
+  MenuSeparator,
   Radio,
   Select,
   Skeleton,
@@ -107,12 +113,12 @@ interface TabEntry {
 const TABS: readonly TabEntry[] = [
   { id: "overview", label: "Overview" },
   { id: "general", label: "General" },
-  { id: "persona", label: "Persona & memory" },
+  { id: "persona", label: "Instructions & memory" },
   { id: "tools", label: "Tools" },
   { id: "skills", label: "Skills" },
   { id: "mcp", label: "MCP" },
   { id: "rules", label: "Rules" },
-  { id: "workspace", label: "Workspace" },
+  { id: "workspace", label: "Working folder" },
 ];
 
 type GeneralKey =
@@ -337,9 +343,9 @@ function initialValues(agent: Agent, configAgent: ConfigAgent): AgentValues {
     max_tokens: Number(record.max_tokens) || 0,
     context_window: Number(record.context_window) || 0,
     // REQ-MEM-010: memory_capture is on unless the config says false.
-    memory_capture: record.memory_capture !== false,
+    memory_capture: (record.memory_capture ?? agent.memory_capture) !== false,
     // workspace_only is off unless the config says true.
-    workspace_only: record.workspace_only === true,
+    workspace_only: (record.workspace_only ?? agent.workspace_only) === true,
   };
 }
 
@@ -448,13 +454,22 @@ function validateForm(form: AgentForm, baseline: AgentValues): string {
   return "";
 }
 
-function nextDuplicateName(source: string, agents: AgentLike[]): string {
-  const names = new Set(agents.map((agent) => agent.name));
-  let index = 2;
-  while (names.has(source + "-" + index)) {
-    index += 1;
+const duplicateParts: { key: DuplicatePart; label: string; selected: boolean }[] = [
+  { key: "instructions", label: "Working style & instructions", selected: true },
+  { key: "job", label: "Job & responsibilities", selected: true },
+  { key: "settings", label: "Model, tools & permissions", selected: true },
+  { key: "skills", label: "Assigned & learned skills", selected: true },
+  { key: "memory", label: "Learned memories", selected: false },
+  { key: "avatar", label: "Custom avatar", selected: false },
+];
+
+function nextDuplicateName(source: string, agents: Agent[]): string {
+  const names = new Set(agents.map((agent) => displayLabel(agent).toLowerCase()));
+  for (let index = 2; ; index++) {
+    const suffix = " " + index;
+    const label = Array.from(source).slice(0, MAX_DISPLAY_NAME - suffix.length).join("").trimEnd() + suffix;
+    if (!names.has(label.toLowerCase())) return label;
   }
-  return source + "-" + index;
 }
 
 function patchFor(current: AgentValues, keys: GeneralKey[]): AgentWriteFields {
@@ -497,7 +512,6 @@ interface DuplicateAgentDialogProps {
   source: string;
   agents: Agent[];
   onClose: () => void;
-  onDuplicated?: (name: string) => void;
 }
 
 /* The error details of the agents API, rendered under an error state. */
@@ -518,18 +532,17 @@ function DuplicateAgentDialog({
   source,
   agents,
   onClose,
-  onDuplicated,
 }: DuplicateAgentDialogProps) {
   const announce = useAnnounce();
   const sourceAgent = agents.find((item) => item.name === source);
+  const avatarSource = useAgentAvatar(source)?.source || sourceAgent?.avatar_source;
   const sourceLabel = displayLabel(sourceAgent) || source;
-  const [agentId, setAgentId] = useState(() =>
-    nextDuplicateName(source, agents)
-  );
-  const [label, setLabel] = useState(
-    () => sourceLabel + " " + agentId.slice(source.length + 1)
-  );
-  const [idTouched, setIdTouched] = useState(false);
+  const [label, setLabel] = useState(() => nextDuplicateName(sourceLabel, agents));
+  const [customId, setCustomId] = useState<string>();
+  const agentId = customId ?? availableAgentId(label, agents);
+  const [advanced, setAdvanced] = useState(false);
+  const [shared, setShared] = useState(false);
+  const [parts, setParts] = useState(() => duplicateParts.filter((part) => part.selected).map((part) => part.key));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [details, setDetails] = useState<unknown[]>([]);
@@ -549,27 +562,28 @@ function DuplicateAgentDialog({
       setError("The name must be at most " + MAX_DISPLAY_NAME + " characters.");
       return;
     }
-    if (!AGENT_ID_RULE.test(value)) {
-      setError("The ID is not valid. " + AGENT_ID_HINT);
+    if (!AGENT_ID_RULE.test(value) || value === "archived") {
+      setAdvanced(true);
+      setError(value === "archived" ? "This ID is reserved. Choose another ID." : "The ID is not valid. " + AGENT_ID_HINT);
       return;
     }
     setBusy(true);
     setError("");
     setDetails([]);
     try {
-      const created = await duplicateAgent(
-        source,
-        value,
-        displayName !== value ? displayName : undefined
-      );
+      const created = await duplicateAgent(source, {
+        name: value,
+        display_name: displayName === value ? "" : displayName,
+        copy: parts,
+        folder: shared ? "shared" : "separate",
+      });
       const createdName = created && created.name ? created.name : value;
       announce("Agent " + displayName + " created from " + sourceLabel + ".");
-      if (onDuplicated) {
-        onDuplicated(createdName);
-      }
+      openCreatedAgentRoom(createdName, created?.restart_required);
       onClose();
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 409) {
+        setAdvanced(true);
         setError(
           "An agent with the ID " + value + " already exists. Change the ID."
         );
@@ -584,56 +598,86 @@ function DuplicateAgentDialog({
   }
 
   return (
-    <Dialog title="Duplicate agent" dismissible={!busy} onClose={onClose}>
-      <form className="agent-dialog-form" onSubmit={submit}>
-        <p className="hint">
-          Copy <strong>{sourceLabel}</strong> to a new agent. The config table
-          and AGENT.md are copied; MEMORY.md is not.
-        </p>
-        <div className="field">
-          <label className="label" htmlFor="duplicate-agent-label">
-            New name
-          </label>
+    <Dialog title="Duplicate agent" className="agent-duplicate-dialog" dismissible={!busy} onClose={onClose}>
+      <form className="agent-setup-form agent-duplicate" onSubmit={submit}>
+        <Field label="New name">
           <Input
-            id="duplicate-agent-label"
             data-autofocus
-            type="text"
+            name="name"
             value={label}
             autoComplete="off"
-            maxLength={MAX_DISPLAY_NAME}
             required
-            invalid={Boolean(error)}
-            onChange={(event) => {
-              setLabel(event.target.value);
-              if (!idTouched) {
-                setAgentId(slugifyAgentName(event.target.value));
-              }
-            }}
+            disabled={busy}
+            onChange={(event) => setLabel(event.target.value)}
           />
-          <span className="hint">The name people see.</span>
-        </div>
-        <div className="field">
-          <label className="label" htmlFor="duplicate-agent-name">
-            ID
-          </label>
-          <Input
-            id="duplicate-agent-name"
-            type="text"
-            value={agentId}
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={32}
-            required
-            invalid={Boolean(error)}
-            onChange={(event) => {
-              setIdTouched(true);
-              setAgentId(event.target.value);
-            }}
+        </Field>
+        <fieldset className="agent-duplicate-parts" disabled={busy}>
+          <legend className="label">Copy from {sourceLabel}</legend>
+          {duplicateParts.map(({ key, label }) => {
+            if (key === "avatar" && avatarSource !== "saved") return null;
+            return (
+              <label key={key}>
+                <Checkbox
+                  name={key}
+                  checked={parts.includes(key)}
+                  onChange={(checked) => setParts((prev) => checked ? [...prev, key] : prev.filter((part) => part !== key))}
+                />
+                {label}
+              </label>
+            );
+          })}
+          {parts.includes("memory") && (
+            <p className="hint">The new agent gets a copy of saved memories. Future changes stay separate.</p>
+          )}
+          {parts.includes("settings") && sourceAgent?.permission === "trust" && (
+            <p className="hint">This agent can run tools without asking. The new agent will have the same permission.</p>
+          )}
+          {!parts.includes("settings") && (
+            <p className="hint">Uses the default model and standard tools. Risky tools require approval.</p>
+          )}
+        </fieldset>
+        <Field
+          label="Working folder"
+          hint={shared ? "Both agents can change the same files." : undefined}
+        >
+          <Select
+            aria-label="Working folder"
+            options={[
+              { value: "separate", label: "Use a separate folder" },
+              { value: "shared", label: "Share the original folder" },
+            ]}
+            value={shared ? "shared" : "separate"}
+            disabled={busy}
+            onChange={(value) => setShared(value === "shared")}
           />
-          <span className="hint">
-            Used in links, the config file, and @mentions.
-          </span>
-        </div>
+          {shared && sourceAgent?.workspace && <span className="hint">{sourceAgent.workspace}</span>}
+        </Field>
+        <Button
+          className="agent-setup-expand"
+          size="sm"
+          variant="ghost"
+          icon={advanced ? "chevron-up" : "chevron-down"}
+          aria-expanded={advanced}
+          disabled={busy}
+          onClick={() => setAdvanced(!advanced)}
+        >
+          Advanced settings
+        </Button>
+        {advanced && (
+          <Field label="ID" hint="Used in links and @mentions. You can’t change it later.">
+            <Input
+              name="id"
+              value={agentId}
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={32}
+              required
+              disabled={busy}
+              onChange={(event) => setCustomId(event.target.value)}
+            />
+          </Field>
+        )}
+        <p className="hint">Chat history and scheduled tasks stay with the original agent.</p>
         {error ? (
           <div role="alert">
             <p className="err">
@@ -746,9 +790,8 @@ function DeleteAgentDialog({ agent, onClose, onDeleted }: DeleteAgentDialogProps
     <Dialog title="Delete agent" dismissible={!busy} onClose={onClose}>
       <div className="agent-dialog-form">
         <p className="hint">
-          Delete <strong>{label}</strong> and its folder: AGENT.md, memory,
-          knowledge, avatar and files. This cannot be undone. Its chats stay in
-          History.
+          Delete <strong>{label}</strong> and its instructions, memory, knowledge,
+          avatar and files. This cannot be undone. Its chats stay in History.
         </p>
         {lines.length > 0 ? (
           <ul className="hint">
@@ -806,6 +849,8 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
   const [efforts, setEfforts] = useState<CatalogEffort[]>([]);
   const [headerError, setHeaderError] = useState("");
   const [startBusy, setStartBusy] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const actionsRef = useRef<HTMLButtonElement>(null);
   const [duplicateOpen, setDuplicateOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   /* A legacy runtime = "claude-code" file is rewritten on the next save. */
@@ -1400,7 +1445,7 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
               variant="primary"
               href={"#/chats/" + encodeURIComponent(agent.name)}
             >
-              {"Chat with " + agent.name}
+              {"Chat with " + displayLabel(agent)}
             </Button>
             <Button as="a" variant="secondary" href="#/settings/config">
               Open config
@@ -1429,6 +1474,8 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
   }
 
   const canSave = dirty.length > 0 && !saving;
+  const canRemember = !agent.disabled_tools?.includes("memory_write") &&
+    (agent.toolset === "standard" || page?.tools.includes("memory_write"));
   const knownAgents = page ? page.agents : [];
   const titleIssue = issueMessage(details, "agents." + agent.name + ".title");
   const displayNameIssue = issueMessage(
@@ -1507,9 +1554,7 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
 
   return (
     <main id="main" className="page agent-detail-page">
-      {/* REQ-WEB-047: the alive Overview tab shows only its own hero, so the
-          legacy header is hidden there. It stays on the other tabs, where the
-          Chat, Settings, and Duplicate actions live. */}
+      {/* Overview has its own header with a shortcut to General. */}
       {activeTab !== "overview" ? (
         <header className="ph agent-detail-header">
           <div className="agent-detail-identity">
@@ -1555,36 +1600,60 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
               <p className="agent-detail-meta">{sessionSummary(agent)}.</p>
             </div>
           </div>
-          <div className="acts">
+          <div className="agent-header-actions">
             <Button
               as="a"
               variant="primary"
+              icon="message-circle"
               href={"#/chats/" + encodeURIComponent(agent.name)}
             >
-              {"Chat with " + agent.name}
+              <span className="trunc">{"Chat with " + displayLabel(agent)}</span>
             </Button>
-            <Button
-              as="a"
-              variant="secondary"
-              href={agentHref(agent.name, "general")}
-            >
-              Settings
-            </Button>
-            <Button
-              variant="secondary"
+            <button
+              ref={actionsRef}
+              type="button"
+              className={"btn btn-secondary agent-header-more" + (startBusy ? " is-loading" : "")}
+              aria-label={startBusy ? "Starting session" : "More agent actions"}
+              data-tip={actionsOpen ? undefined : "More agent actions"}
+              aria-haspopup="menu"
+              aria-expanded={actionsOpen}
               disabled={startBusy}
-              onClick={startSession}
+              onClick={() => setActionsOpen((open) => !open)}
             >
-              {startBusy ? "Starting…" : "Start session"}
-            </Button>
-            <Button variant="ghost" onClick={() => setDuplicateOpen(true)}>
-              Duplicate
-            </Button>
-            {agent.name !== PROTECTED_AGENT ? (
-              <Button variant="ghost" onClick={() => setDeleteOpen(true)}>
-                Delete
-              </Button>
-            ) : null}
+              <Ic name="ellipsis" />
+            </button>
+            <Menu
+              anchorRef={actionsRef}
+              align="end"
+              open={actionsOpen}
+              onClose={() => setActionsOpen(false)}
+              className="agent-header-menu"
+              width={200}
+            >
+              <MenuItem icon="square-pen" onClick={() => {
+                setActionsOpen(false);
+                void startSession();
+              }}>
+                Start session
+              </MenuItem>
+              <MenuItem icon="copy" onClick={() => {
+                setActionsOpen(false);
+                setDuplicateOpen(true);
+              }}>
+                Duplicate agent
+              </MenuItem>
+              {agent.name !== PROTECTED_AGENT && (
+                <>
+                  <MenuSeparator />
+                  <MenuItem icon="trash-2" danger onClick={() => {
+                    setActionsOpen(false);
+                    setDeleteOpen(true);
+                  }}>
+                    Delete agent
+                  </MenuItem>
+                </>
+              )}
+            </Menu>
           </div>
         </header>
       ) : null}
@@ -1616,6 +1685,37 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
       <section {...panelProps}>
         {activeTab === "general" && form ? (
           <form className="agent-general-form" onSubmit={save} noValidate>
+            {canRemember ? (
+              <section
+                className="sblock"
+                aria-labelledby="agent-memory-title"
+              >
+                <h2 id="agent-memory-title">Memory</h2>
+                <div className="srow">
+                  <div className="agent-srow-text">
+                    <span className="t" id="agent-memory-label">
+                      Remember automatically
+                    </span>
+                    <div className="d">
+                      Check for lasting preferences and corrections after each chat turn.
+                      The agent can still save notes during a chat.{" "}
+                      <a className="link" href={agentHref(agent.name, "persona")}>Review memory</a>
+                    </div>
+                  </div>
+                  <div className="agent-ctl">
+                    <Toggle
+                      aria-labelledby="agent-memory-label"
+                      checked={form.memory_capture}
+                      disabled={saving}
+                      onChange={(checked) =>
+                        updateField("memory_capture", checked)
+                      }
+                    />
+                  </div>
+                </div>
+              </section>
+            ) : null}
+
             <section
               className="sblock"
               aria-labelledby="agent-profile-title"
@@ -2125,139 +2225,112 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
               </div>
             </section>
 
-            <section className="sblock" aria-labelledby="agent-limits-title">
-              <h2 id="agent-limits-title">Limits</h2>
-              <div className="srow">
-                <div className="agent-srow-text">
-                  <label className="t" htmlFor="agent-max-steps">
-                    Max steps per turn
-                  </label>
-                  <div className="d">Leave empty for no limit.</div>
-                </div>
-                <div className="agent-ctl">
-                  <Input
-                    id="agent-max-steps"
-                    className="agent-number-input"
-                    type="number"
-                    min="0"
-                    step="1"
-                    inputMode="numeric"
-                    value={form.max_steps}
-                    placeholder="No limit"
-                    disabled={saving}
-                    onChange={(event) =>
-                      updateField("max_steps", event.target.value)
-                    }
-                  />
-                </div>
-              </div>
-              <div className="srow">
-                <div className="agent-srow-text">
-                  <label className="t" htmlFor="agent-max-tokens">
-                    Max output tokens
-                  </label>
-                  <div className="d">
-                    Per model reply, thinking included. Leave empty for the
-                    provider default.
-                  </div>
-                </div>
-                <div className="agent-ctl">
-                  <Input
-                    id="agent-max-tokens"
-                    className="agent-number-input"
-                    type="number"
-                    min="0"
-                    step="1"
-                    inputMode="numeric"
-                    value={form.max_tokens}
-                    placeholder="Default"
-                    disabled={saving}
-                    onChange={(event) =>
-                      updateField("max_tokens", event.target.value)
-                    }
-                  />
-                </div>
-              </div>
-              <div className="srow">
-                <div className="agent-srow-text">
-                  <label className="t" htmlFor="agent-context-window">
-                    Context window
-                  </label>
-                  <div className="d">Tokens kept in one turn.</div>
-                </div>
-                <div className="agent-ctl">
-                  <Input
-                    id="agent-context-window"
-                    className="agent-number-input"
-                    type="number"
-                    min="1"
-                    step="1"
-                    inputMode="numeric"
-                    value={form.context_window}
-                    placeholder="Provider default"
-                    disabled={saving}
-                    onChange={(event) =>
-                      updateField("context_window", event.target.value)
-                    }
-                  />
-                </div>
-              </div>
-            </section>
-
-            <section className="sblock" aria-labelledby="agent-files-title">
-              <h2 id="agent-files-title">Files</h2>
-              <div className="srow">
-                <div className="agent-srow-text">
-                  <span className="t" id="agent-workspace-only-label">
-                    Stay in the workspace
-                  </span>
-                  <div className="d">
-                    When on, file tools only read and edit files inside the
-                    agent's workspace. When off, they can reach any path.
-                  </div>
-                </div>
-                <div className="agent-ctl">
-                  <Toggle
-                    aria-labelledby="agent-workspace-only-label"
-                    checked={form.workspace_only}
-                    disabled={saving}
-                    onChange={(checked) =>
-                      updateField("workspace_only", checked)
-                    }
-                  />
-                </div>
-              </div>
-            </section>
-
-            {page && page.tools.includes("memory_write") ? (
-              <section
-                className="sblock"
-                aria-labelledby="agent-memory-title"
-              >
-                <h2 id="agent-memory-title">Memory</h2>
+            <details className="agent-advanced">
+              <summary>Limits and file access</summary>
+              <section className="sblock" aria-labelledby="agent-limits-title">
+                <h2 id="agent-limits-title">Limits</h2>
                 <div className="srow">
                   <div className="agent-srow-text">
-                    <span className="t" id="agent-memory-label">
-                      Remember automatically
-                    </span>
+                    <label className="t" htmlFor="agent-max-steps">
+                      Max steps per turn
+                    </label>
+                    <div className="d">Leave empty for no limit.</div>
+                  </div>
+                  <div className="agent-ctl">
+                    <Input
+                      id="agent-max-steps"
+                      className="agent-number-input"
+                      type="number"
+                      min="0"
+                      step="1"
+                      inputMode="numeric"
+                      value={form.max_steps}
+                      placeholder="No limit"
+                      disabled={saving}
+                      onChange={(event) =>
+                        updateField("max_steps", event.target.value)
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="srow">
+                  <div className="agent-srow-text">
+                    <label className="t" htmlFor="agent-max-tokens">
+                      Max output tokens
+                    </label>
                     <div className="d">
-                      After each turn, lana keeps preferences and corrections it
-                      finds in the conversation.
+                      Per model reply, thinking included. Leave empty for the
+                      provider default.
                     </div>
                   </div>
                   <div className="agent-ctl">
-                    <Toggle
-                      aria-labelledby="agent-memory-label"
-                      checked={form.memory_capture}
+                    <Input
+                      id="agent-max-tokens"
+                      className="agent-number-input"
+                      type="number"
+                      min="0"
+                      step="1"
+                      inputMode="numeric"
+                      value={form.max_tokens}
+                      placeholder="Default"
                       disabled={saving}
-                      onChange={(checked) =>
-                        updateField("memory_capture", checked)
+                      onChange={(event) =>
+                        updateField("max_tokens", event.target.value)
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="srow">
+                  <div className="agent-srow-text">
+                    <label className="t" htmlFor="agent-context-window">
+                      Context window
+                    </label>
+                    <div className="d">Tokens kept in one turn.</div>
+                  </div>
+                  <div className="agent-ctl">
+                    <Input
+                      id="agent-context-window"
+                      className="agent-number-input"
+                      type="number"
+                      min="1"
+                      step="1"
+                      inputMode="numeric"
+                      value={form.context_window}
+                      placeholder="Provider default"
+                      disabled={saving}
+                      onChange={(event) =>
+                        updateField("context_window", event.target.value)
                       }
                     />
                   </div>
                 </div>
               </section>
-            ) : null}
+
+              <section className="sblock" aria-labelledby="agent-files-title">
+                <h2 id="agent-files-title">Files</h2>
+                <div className="srow">
+                  <div className="agent-srow-text">
+                    <span className="t" id="agent-workspace-only-label">
+                      Keep file tools in the working folder
+                    </span>
+                    <div className="d">
+                      When on, file tools can only read and edit files in the
+                      agent’s working folder. When off, they can reach other folders.
+                    </div>
+                  </div>
+                  <div className="agent-ctl">
+                    <Toggle
+                      aria-labelledby="agent-workspace-only-label"
+                      checked={form.workspace_only}
+                      disabled={saving}
+                      onChange={(checked) =>
+                        updateField("workspace_only", checked)
+                      }
+                    />
+                  </div>
+                </div>
+              </section>
+            </details>
 
             {saveNotice ? (
               <p className="notice notice-ok agent-save-notice" role="status">
@@ -2339,9 +2412,6 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
           source={agent.name}
           agents={knownAgents}
           onClose={() => setDuplicateOpen(false)}
-          onDuplicated={(createdName) => {
-            window.location.hash = agentHref(createdName);
-          }}
         />
       ) : null}
 

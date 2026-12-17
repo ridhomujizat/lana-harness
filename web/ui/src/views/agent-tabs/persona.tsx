@@ -1,448 +1,192 @@
-/* eslint-disable react-hooks/set-state-in-effect -- the legacy tab resets its load state before each request, as in persona.js */
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { ApiError, errorMessage } from "../../api/client";
-import { getAgentFile, saveAgentFile, isErrorCode } from "../../api/agents";
+import { ApiError, errorMessage, isErrorCode } from "../../api/client";
+import { getAgentFile, saveAgentFile } from "../../api/agents";
 import type { AgentFileResponse } from "../../api/agents";
 import { ErrorNotice, Loading } from "../../ui/ui";
-import { Ic } from "../../ui/icons";
-import { Button, Lbl } from "../../ui/gr8r";
+import { Button, Textarea } from "../../ui/gr8r";
 
-/* REQ-WEB-047: AGENT.md, USER.md, and MEMORY.md with a counter, Revert, and
-   Save. USER.md is the one shared file; the API labels it "user". */
+type SectionId = "job" | "memory" | "user" | "agent";
 
-interface PersonaFile {
-  id: string;
-  name: string;
-  title: string;
-  note: string;
-  help: string;
-  fallbackLimit: number | null;
-  saveMessage: string;
-}
-
-const FILES = [
-  {
-    id: "agent",
-    name: "AGENT.md",
-    title: "Persona",
-    note: "Persona. How this agent talks and works.",
-    help: "Written in Markdown. {{name}} becomes the agent name.",
-    fallbackLimit: null,
-    saveMessage: "Saved AGENT.md. The next turn uses the new text.",
+const sections = {
+  job: {
+    title: "What should this agent do?",
+    help: "Give it a standing task or leave this blank and start in chat.",
   },
-  {
-    id: "user",
-    name: "USER.md",
-    title: "About you",
-    note: "About you. Shared by every agent.",
-    help: "About you. Shared by every agent.",
-    fallbackLimit: 2000,
-    saveMessage:
-      "Saved USER.md. Every agent uses the new text from its next turn.",
+  memory: {
+    title: "This agent’s memory",
+    help: "Feedback and working preferences for this agent only.",
   },
-  {
-    id: "memory",
-    name: "MEMORY.md",
-    title: "Memory",
-    note: "Memory. Notes the agent keeps.",
-    help: "Notes the agent keeps between turns.",
-    fallbackLimit: 4000,
-    saveMessage: "Saved MEMORY.md. The next turn uses the new memory.",
+  user: {
+    title: "Shared across all agents",
+    help: "Every agent can use these personal details and preferences.",
   },
-  {
-    id: "job",
-    name: "JOB.md",
-    title: "Job",
-    note: "Job. What this agent is responsible for.",
-    help: "Written in Markdown. The agent reads it on every turn.",
-    fallbackLimit: 4000,
-    saveMessage: "Saved JOB.md. The next turn uses the new job.",
+  agent: {
+    title: "Working style",
+    help: "These instructions guide how this agent works. Changes apply to this agent only.",
   },
-] as const satisfies readonly PersonaFile[];
-
-interface PersonaFileState {
-  content: string;
-  baseline: string;
-  version: string;
-  characters: number;
-  limit: number | null;
-}
-
-const EMPTY_FILE: PersonaFileState = {
-  content: "",
-  baseline: "",
-  version: "",
-  characters: 0,
-  limit: null,
 };
 
-function characterCount(text: unknown): number {
-  return Array.from(String(text === undefined || text === null ? "" : text))
-    .length;
+// Match agenthome.Parse and Join. A note can span several lines.
+function entries(content: string): string[] {
+  return content.split(/^[^\S\n]*§[^\S\n]*$/m).map((entry) => entry.trim()).filter(Boolean);
 }
 
-function formatNumber(value: unknown): string {
-  return String(Number(value) || 0).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-}
-
-function fileFromResponse(
-  file: PersonaFile,
-  data: AgentFileResponse
-): PersonaFileState {
-  const content = data && typeof data.content === "string" ? data.content : "";
-  const reported = Number(data && data.characters);
-  const reportedLimit = Number(data && data.limit);
-  return {
-    content,
-    baseline: content,
-    version: data && data.version ? String(data.version) : "",
-    characters:
-      Number.isFinite(reported) && reported >= 0
-        ? reported
-        : characterCount(content),
-    limit:
-      Number.isFinite(reportedLimit) && reportedLimit > 0
-        ? reportedLimit
-        : file.fallbackLimit,
-  };
-}
-
-export interface PersonaTabProps {
-  name: string;
-}
-
-export function PersonaTab({ name }: PersonaTabProps) {
-  const [fileId, setFileId] = useState("agent");
-  const [files, setFiles] = useState<Record<string, PersonaFileState> | null>(
-    null
-  );
-  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
-  const [reloadToken, setReloadToken] = useState(0);
+function AgentSection({ name, id }: { name: string; id: SectionId }) {
+  const { title, help } = sections[id];
+  const notes = id === "memory" || id === "user";
+  const [file, setFile] = useState<AgentFileResponse | null>(null);
+  const [draft, setDraft] = useState<string[] | null>(null);
+  const [reload, setReload] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<unknown>(null);
   const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
-  const [details, setDetails] = useState<unknown[]>([]);
-  const [stale, setStale] = useState(false);
+  const stale = isErrorCode(failure, "stale_version");
 
   useEffect(() => {
     let alive = true;
-    setStatus("loading");
-    setError("");
-    setDetails([]);
-    setStale(false);
+    getAgentFile(name, id).then(
+      (data) => { if (alive) setFile(data); },
+      (error) => { if (alive) setFailure(error); }
+    );
+    return () => { alive = false; };
+  }, [name, id, reload]);
+
+  function refresh() {
+    setDraft(null);
+    setFile(null);
+    setFailure(null);
     setNotice("");
-    Promise.all(
-      FILES.map((file) =>
-        getAgentFile(name, file.id).then(
-          (data) => [file.id, fileFromResponse(file, data)] as const
-        )
-      )
-    )
-      .then((entries) => {
-        if (!alive) {
-          return;
-        }
-        const next: Record<string, PersonaFileState> = {};
-        for (const entry of entries) {
-          next[entry[0]] = entry[1];
-        }
-        setFiles(next);
-        setStatus("ready");
-      })
-      .catch((failure) => {
-        if (!alive) {
-          return;
-        }
-        setError(errorMessage(failure));
-        setDetails(failure instanceof ApiError ? failure.details : []);
-        setStatus("error");
-      });
-    return () => {
-      alive = false;
-    };
-  }, [name, reloadToken]);
-
-  const meta = FILES.find((file) => file.id === fileId) || FILES[0];
-  const current = files ? files[fileId] ?? null : null;
-
-  function reload() {
-    setReloadToken((value) => value + 1);
+    setReload((previous) => previous + 1);
   }
 
-  function selectFile(nextId: string) {
-    setFileId(nextId);
+  function edit(next: string[] | null) {
+    setDraft(next);
     setNotice("");
-    setError("");
-    setDetails([]);
-    setStale(false);
+    if (!stale) setFailure(null);
   }
 
-  function updateContent(value: string) {
-    setFiles((existing) => {
-      if (!existing) {
-        return existing;
-      }
-      const entry = existing[fileId] ?? EMPTY_FILE;
-      return Object.assign({}, existing, {
-        [fileId]: Object.assign({}, entry, {
-          content: value,
-          characters: characterCount(value),
-        }),
-      });
-    });
-    setNotice("");
-    if (!stale) {
-      setError("");
-      setDetails([]);
-    }
-  }
-
-  function revert() {
-    if (!current) {
-      return;
-    }
-    setFiles((existing) => {
-      if (!existing) {
-        return existing;
-      }
-      const entry = existing[fileId];
-      if (!entry) {
-        return existing;
-      }
-      return Object.assign({}, existing, {
-        [fileId]: Object.assign({}, entry, {
-          content: entry.baseline,
-          characters: characterCount(entry.baseline),
-        }),
-      });
-    });
-    setNotice("");
-    setError("");
-    setDetails([]);
-    setStale(false);
-  }
+  const saved = file?.content ?? "";
+  const values = notes ? entries(saved) : [saved];
+  const content = !draft
+    ? saved
+    : notes
+      ? draft.map((value) => value.trim()).join("\n§\n")
+      : draft[0] ?? "";
+  const characters = Array.from(content).length;
+  const limit = file?.limit;
+  const over = limit != null && characters > limit && !(id === "memory" && characters <= (file?.characters ?? 0));
+  const invalid = notes && draft?.some((value) => !value.trim() || /^[^\S\n]*§[^\S\n]*$/m.test(value));
+  const dirty = notes ? content !== values.join("\n§\n") : content !== saved;
+  const canSave = file?.version && !saving && !stale && !invalid && !over && dirty;
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!current || saving) {
-      return;
-    }
-    setNotice("");
-    setError("");
-    setDetails([]);
-    setStale(false);
-    if (!current.version) {
-      setError(
-        "The file version is unavailable. Reload the file and try again."
-      );
-      return;
-    }
-    if (current.content === current.baseline) {
-      setNotice("No changes to save.");
-      return;
-    }
+    if (!file || !canSave) return;
     setSaving(true);
+    setFailure(null);
     try {
-      const result = await saveAgentFile(
-        name,
-        fileId,
-        current.content,
-        current.version
-      );
-      const characters = Number(result && result.characters);
-      setFiles((existing) => {
-        if (!existing) {
-          return existing;
-        }
-        const entry = existing[fileId];
-        if (!entry) {
-          return existing;
-        }
-        return Object.assign({}, existing, {
-          [fileId]: Object.assign({}, entry, {
-            baseline: entry.content,
-            version:
-              result && result.version ? String(result.version) : entry.version,
-            characters:
-              Number.isFinite(characters) && characters >= 0
-                ? characters
-                : characterCount(entry.content),
-          }),
-        });
-      });
-      setNotice(meta.saveMessage);
-    } catch (failure) {
-      if (isErrorCode(failure, "over_limit")) {
-        const limit = current.limit || meta.fallbackLimit || 0;
-        setError(
-          "This file has " +
-            formatNumber(current.characters) +
-            " characters; the limit is " +
-            formatNumber(limit) +
-            ". Shorten it, then save again."
-        );
-      } else if (isErrorCode(failure, "stale_version")) {
-        setStale(true);
-        setError(
-          meta.name +
-            " changed since you loaded it. Reload the file to get the latest version, then save again."
-        );
-      } else {
-        setError(errorMessage(failure));
-        setDetails(failure instanceof ApiError ? failure.details : []);
-      }
+      const result = await saveAgentFile(name, id, content, file.version);
+      setFile({ ...file, ...result, content });
+      setDraft(null);
+      setNotice(id === "user" ? "Saved for all agents." : "Saved for the next message.");
+    } catch (error) {
+      setFailure(error);
     } finally {
       setSaving(false);
     }
   }
 
-  if (status === "loading") {
-    return (
-      <div className="agent-tabs-state">
-        <Loading label="Loading persona files…" />
-      </div>
-    );
-  }
-
-  if (status === "error" || !current) {
-    return (
-      <div className="agent-tabs-state">
-        <div role="alert">
-          <ErrorNotice message={error} details={details} />
-        </div>
-        <Button variant="secondary" size="sm" icon="rotate-cw" onClick={reload}>
-          Try again
-        </Button>
-      </div>
-    );
-  }
-
-  const dirty = current.content !== current.baseline;
-  const over = current.limit !== null && current.characters > current.limit;
-  const overBy =
-    current.limit === null ? 0 : current.characters - current.limit;
-  const countLabel =
-    formatNumber(current.characters) +
-    (current.limit !== null ? " / " + formatNumber(current.limit) : "") +
-    (dirty ? " · Unsaved changes" : "");
-
   return (
-    <div className="persona">
-      <div className="persona-files" role="group" aria-label="Persona files">
-        {FILES.map((file) => {
-          const entry = files?.[file.id];
-          if (!entry) {
-            return null;
-          }
-          const active = file.id === fileId;
-          const count =
-            entry.limit !== null
-              ? formatNumber(entry.characters) +
-                " / " +
-                formatNumber(entry.limit)
-              : formatNumber(entry.characters);
-          return (
-            <button
-              key={file.id}
-              type="button"
-              className={"pfile" + (active ? " on" : "")}
-              aria-pressed={active ? "true" : "false"}
-              disabled={saving}
-              onClick={() => selectFile(file.id)}
-            >
-              <Ic name="file-text" size={15} />
-              <span className="pfile-body">
-                <span className="pfile-row">
-                  <span className="pfile-name">{file.name}</span>
-                  <span className="pfile-count">{count}</span>
-                </span>
-                <span className="pfile-note">{file.note}</span>
-              </span>
-            </button>
-          );
-        })}
+    <form className="agent-learning-section" onSubmit={save} aria-label={title}>
+      <div className="agent-learning-head">
+        <h2>{title}</h2>
+        {file && !draft ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            aria-label={(saved.trim() ? "Edit " : "Add ") + title}
+            onClick={() => edit(values.length ? values : [""])}
+          >
+            {saved.trim() ? "Edit" : "Add"}
+          </Button>
+        ) : null}
       </div>
-
-      <form className="panel persona-editor" onSubmit={save} noValidate>
-        <div className="panel-h">
-          <div>
-            <h2 id="agent-persona-title">{meta.title}</h2>
-            <p id="agent-persona-help" className="persona-help">
-              {meta.help}
-            </p>
-          </div>
-          <Lbl>{meta.name}</Lbl>
-        </div>
-        <div className="panel-b">
-          <label className="sr-only" htmlFor="agent-persona-editor">
-            {meta.name} text
-          </label>
-          <textarea
-            id="agent-persona-editor"
-            className="textarea persona-textarea"
-            aria-labelledby="agent-persona-title"
-            aria-describedby="agent-persona-help agent-persona-count"
-            spellCheck={false}
-            value={current.content}
-            disabled={saving}
-            onChange={(event) => updateContent(event.target.value)}
-          ></textarea>
-
-          {over ? (
-            <p className="persona-over" role="alert">
-              Over the limit by {formatNumber(overBy)} characters. Shorten it
-              before saving.
-            </p>
-          ) : null}
-
-          <div className="agent-tabs-live" role="status" aria-live="polite">
-            {notice ? (
-              <p className="notice notice-ok agent-tabs-notice">{notice}</p>
-            ) : null}
-          </div>
-
-          {error ? (
-            <div className="agent-tabs-error" role="alert">
-              <ErrorNotice message={error} details={details} />
-              {stale ? (
+      <p className="hint">{help}</p>
+      {!file && !failure ? <Loading label="Loading…" /> : null}
+      {file && !draft && saved.trim() ? (
+        notes ? (
+          <ul>
+            {values.map((value, index) => <li key={index}>{value}</li>)}
+          </ul>
+        ) : <p className="agent-instructions">{saved}</p>
+      ) : null}
+      {draft ? (
+        <>
+          {draft.map((value, index) => (
+            <div className="agent-learning-row" key={index}>
+              <Textarea
+                aria-label={notes ? title + " " + (index + 1) : title}
+                value={value}
+                rows={notes ? 2 : id === "job" ? 4 : 12}
+                disabled={saving}
+                onChange={(event) => edit(draft.map((item, i) => i === index ? event.target.value : item))}
+              />
+              {notes ? (
                 <Button
-                  variant="secondary"
                   size="sm"
-                  onClick={reload}
+                  variant="ghost"
                   disabled={saving}
+                  aria-label={"Remove note " + (index + 1)}
+                  onClick={() => edit(draft.filter((_, i) => i !== index))}
                 >
-                  Reload file
+                  Remove
                 </Button>
               ) : null}
             </div>
+          ))}
+          {notes && draft.length === 0 ? <p className="hint">Save to remove all notes in this section.</p> : null}
+          {invalid && draft.some((value) => value.trim()) ? (
+            <p className="hint">Fill in or remove empty notes. Keep each note in its own box.</p>
+          ) : null}
+          {over ? <p className="err" role="alert">Shorten the text by {characters - limit} characters.</p> : null}
+          <div className="agent-learning-actions">
+            {notes ? (
+              <Button variant="ghost" size="sm" disabled={saving} onClick={() => edit([...draft, ""])}>
+                Add note
+              </Button>
+            ) : null}
+            <span className="hint">{characters.toLocaleString()}{limit ? " / " + limit.toLocaleString() : ""}</span>
+            <Button variant="ghost" size="sm" disabled={saving} onClick={() => edit(null)}>Cancel</Button>
+            <Button type="submit" size="sm" variant="primary" disabled={!canSave} loading={saving}>Save</Button>
+          </div>
+        </>
+      ) : null}
+      {failure ? (
+        <div className="agent-tabs-error" role="alert">
+          <ErrorNotice
+            message={stale ? "This section changed while you were editing. Reload to see the latest version." : errorMessage(failure)}
+            details={!stale && failure instanceof ApiError ? failure.details : []}
+          />
+          {!file || stale ? (
+            <Button variant="secondary" size="sm" onClick={refresh}>
+              {stale ? "Reload section" : "Try again"}
+            </Button>
           ) : null}
         </div>
-        <div className="persona-footer">
-          <p
-            id="agent-persona-count"
-            className={"persona-count" + (over ? " is-over" : "")}
-          >
-            {countLabel}
-          </p>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={!dirty || saving}
-            onClick={revert}
-          >
-            Revert
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            size="sm"
-            disabled={!dirty || saving}
-          >
-            {saving ? "Saving…" : "Save"}
-          </Button>
-        </div>
-      </form>
+      ) : null}
+      {notice ? <p role="status" className="hint">{notice}</p> : null}
+    </form>
+  );
+}
+
+export function PersonaTab({ name }: { name: string }) {
+  return (
+    <div className="agent-learning" key={name}>
+      <AgentSection name={name} id="job" />
+      <AgentSection name={name} id="memory" />
+      <AgentSection name={name} id="user" />
+      <AgentSection name={name} id="agent" />
     </div>
   );
 }

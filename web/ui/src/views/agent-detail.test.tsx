@@ -9,6 +9,7 @@ vi.mock("../api/agents", async (importOriginal) => {
   return {
     ...actual,
     listAgents: vi.fn(),
+    loadAgentTab: vi.fn(),
     duplicateAgent: vi.fn(),
     deleteAgent: vi.fn(),
     updateAgent: vi.fn(),
@@ -44,10 +45,11 @@ vi.mock("../api/rooms", async (importOriginal) => {
   };
 });
 
-import { deleteAgent, listAgents, updateAgent } from "../api/agents";
+import { deleteAgent, duplicateAgent, listAgents, loadAgentTab, updateAgent } from "../api/agents";
 import { configVersion } from "../api/teams";
 import type { Agent } from "../api/agents";
 import { getModels } from "../api/models";
+import { createSession } from "../api/sessions";
 import type { ModelsResponse } from "../api/models";
 import { getAgentOverview, openRoomsStream } from "../api/rooms";
 import type { AgentOverview as AgentOverviewData } from "../api/rooms";
@@ -183,6 +185,26 @@ function overviewData(): AgentOverviewData {
 
 afterEach(() => {
   vi.clearAllMocks();
+});
+
+describe("agent working folder", () => {
+  it.each([false, true])("restores the default and respects restart_required=%s", async (restart) => {
+    mockAgent("deepseek-flash");
+    vi.mocked(loadAgentTab).mockResolvedValue({
+      version: "v1", agent: { workspace: "~/website" }, row: {},
+    });
+    vi.mocked(updateAgent).mockResolvedValue({ name: "coder", version: "v2", restart_required: restart });
+    render(<AgentDetailPage name="coder" tab="workspace" />);
+    await screen.findByText("~/website");
+    fireEvent.click(screen.getByRole("button", { name: "Use default" }));
+    fireEvent.click(screen.getByRole("button", { name: "Revert" }));
+    expect(screen.getByText("~/website")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Use default" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/Working folder saved/);
+    expect(updateAgent).toHaveBeenCalledWith("coder", { workspace: "" }, "v1");
+    expect(Boolean(screen.queryByRole("link", { name: /Restart Lana/ }))).toBe(restart);
+  });
 });
 
 describe("agent model settings", () => {
@@ -430,7 +452,7 @@ describe("Claude Code as a model (AC-CCT-011)", () => {
     const model = await screen.findByRole("combobox", { name: "Model" });
     expect(model.textContent).toContain("Claude Code · Opus (latest)");
     expect(screen.getByRole("tab", { name: "Tools" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Persona & memory" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Instructions & memory" })).toBeTruthy();
     expect(screen.getByText("Claude Code", { selector: ".rt-cc-badge span" })).toBeTruthy();
     expect(screen.queryByText("Claude Agent")).toBeNull();
 
@@ -529,6 +551,20 @@ describe("agent save notice", () => {
 
 /* REQ-ROOM-009: the General tab writes the title and the color (AC-ROOM-014). */
 describe("agent profile fields", () => {
+  it("respects the roster's saved memory switch even when the config view omits it", async () => {
+    mockAgent("deepseek-flash");
+    vi.mocked(listAgents).mockResolvedValue({
+      agents: [baseAgent({ toolset: "standard", memory_capture: false })],
+    });
+    vi.mocked(updateAgent).mockResolvedValue({ name: "coder", version: "v2", restart_required: false });
+    render(<AgentDetailPage name="coder" tab="general" />);
+    const toggle = await screen.findByRole("checkbox", { name: "Remember automatically" });
+    expect((toggle as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(updateAgent).toHaveBeenCalledWith("coder", { memory_capture: true }, "v1"));
+  });
+
   it("sends the title and the color in the PUT", async () => {
     load("deepseek-flash");
 
@@ -589,6 +625,30 @@ describe("agent detail header (REQ-WEB-047)", () => {
     expect(generalHeader).toBeTruthy();
     expect(generalHeader?.querySelector(".av")).toBeTruthy();
     expect(generalHeader?.querySelector(".agent-avatar")).toBeNull();
+  });
+
+  it("keeps chat visible and groups secondary actions in a keyboard-accessible menu", async () => {
+    load("deepseek-flash");
+    const chat = await screen.findByRole("link", { name: "Chat with coder" });
+    expect(chat.getAttribute("href")).toBe("#/chats/coder");
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+    expect(screen.queryByRole("menu")).toBeNull();
+    const more = screen.getByRole("button", { name: "More agent actions" });
+    fireEvent.click(more);
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual(["Start session", "Duplicate agent", "Delete agent"]);
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0]!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(items[1]!, { key: "Escape" });
+    expect(document.activeElement).toBe(more);
+    expect(screen.queryByRole("menu")).toBeNull();
+    vi.mocked(createSession).mockRejectedValueOnce(new Error("Session unavailable"));
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Start session" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(await screen.findByText("Could not start a session")).toBeTruthy();
+    expect(createSession).toHaveBeenCalledWith("coder", "deepseek:deepseek-flash");
   });
 });
 
@@ -787,7 +847,8 @@ describe("delete agent", () => {
     });
     vi.mocked(configVersion).mockResolvedValue("v1");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "More agent actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete agent" }));
     expect(await screen.findByText("1 chat route stops pointing at it.")).toBeTruthy();
     expect(screen.getByText("It leaves the rooms studio.")).toBeTruthy();
     expect(screen.getByText("Lana guards the workflows Daily digest.")).toBeTruthy();
@@ -800,13 +861,63 @@ describe("delete agent", () => {
     await waitFor(() => expect(window.location.hash).toBe("#/agents"));
   });
 
+  it("copies the job and skills into a separate folder by default and opens the chat", async () => {
+    load("deepseek-flash");
+    vi.mocked(duplicateAgent).mockResolvedValue({ name: "coder-2", restart_required: false });
+    fireEvent.click(await screen.findByRole("button", { name: "More agent actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate agent" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Duplicate agent" }));
+    expect((dialog.getByLabelText("New name") as HTMLInputElement).value).toBe("coder 2");
+    expect(dialog.queryByLabelText("ID")).toBeNull();
+    expect(dialog.queryByLabelText("Custom avatar")).toBeNull();
+    expect(dialog.getByText("Use a separate folder")).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "Duplicate" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/chats/coder-2"));
+    expect(duplicateAgent).toHaveBeenCalledWith("coder", {
+      name: "coder-2", display_name: "coder 2",
+      copy: ["instructions", "job", "settings", "skills"], folder: "separate",
+    });
+  });
+
+  it("allows explicit memory, avatar and folder sharing and a custom ID", async () => {
+    mockAgent("deepseek-flash");
+    vi.mocked(listAgents).mockResolvedValue({
+      agents: [baseAgent({ display_name: "Bima", avatar_source: "saved", workspace: "~/project" })],
+    });
+    vi.mocked(duplicateAgent).mockResolvedValue({ name: "writer", restart_required: true });
+    render(<AgentDetailPage name="coder" tab="general" />);
+    fireEvent.click(await screen.findByRole("button", { name: "More agent actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate agent" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Duplicate agent" }));
+    fireEvent.change(dialog.getByLabelText("New name"), { target: { value: "My Writer" } });
+    fireEvent.click(dialog.getByLabelText("Model, tools & permissions"));
+    fireEvent.click(dialog.getByLabelText("Learned memories"));
+    fireEvent.click(dialog.getByLabelText("Custom avatar"));
+    fireEvent.click(dialog.getByText("Use a separate folder"));
+    fireEvent.click(await screen.findByRole("option", { name: "Share the original folder" }));
+    expect(dialog.getByText("~/project")).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "Advanced settings" }));
+    const id = dialog.getByLabelText("ID") as HTMLInputElement;
+    expect(id.value).toBe("my-writer");
+    fireEvent.change(id, { target: { value: "writer" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Duplicate" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/chats/writer?restart=1"));
+    expect(duplicateAgent).toHaveBeenCalledWith("coder", {
+      name: "writer", display_name: "My Writer",
+      copy: ["instructions", "job", "skills", "memory", "avatar"], folder: "shared",
+    });
+  });
+
   it("has no Delete for the lana agent", async () => {
     mockAgent("deepseek-flash");
     vi.mocked(listAgents).mockResolvedValue({
       agents: [baseAgent({ name: "lana", model: "deepseek-flash" })],
     });
     render(<AgentDetailPage name="lana" tab="general" />);
-    await screen.findByRole("button", { name: "Duplicate" });
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "More agent actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Delete agent" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate agent" }));
+    expect(screen.getByRole("dialog", { name: "Duplicate agent" })).toBeTruthy();
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });

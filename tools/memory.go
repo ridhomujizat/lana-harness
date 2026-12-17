@@ -21,7 +21,7 @@ var memoryWriteSpec = json.RawMessage(`{"type":"object","properties":{"target":{
 // offered (REQ-ECX-011, REQ-ECX-026). It replaces the old # Memory capture
 // section.
 const memoryWriteGuidance = "When the owner's message carries a durable fact, save it with memory_write before you answer: how they want to be addressed, their name or role, language or style preferences, standing instructions, decisions, or a correction of something you got wrong. This includes facts that are only implied or said in passing, so they survive compaction and later sessions.\n" +
-	"- target=user for facts about the owner, target=memory for your own notes about the environment.\n" +
+	"- " + agenthome.MemoryScope + "\n" +
 	"- When a new fact contradicts an entry shown above, use action=replace with old_text from that entry. When the current turn shows an entry is wrong or outdated, including a workaround that a tool now covers, replace or remove that entry instead of adding a second one.\n" +
 	"- Keep each entry one short sentence, and leave out secrets such as passwords, API keys, and tokens."
 
@@ -44,7 +44,7 @@ func (t *memoryReadTool) Risk(json.RawMessage) core.Risk { return core.RiskRead 
 func (t *memoryReadTool) PromptGuidance() string { return "" }
 
 func (t *memoryWriteTool) Spec() core.ToolSpec {
-	return core.ToolSpec{Name: "memory_write", Description: "Save durable facts. target=user for facts about the user, target=memory for your own notes. action=add appends content; replace and remove need old_text that matches exactly one entry. Keep entries short; consolidate when near the limit.", InputSchema: memoryWriteSpec}
+	return core.ToolSpec{Name: "memory_write", Description: "Save durable facts. target=memory for this agent's instructions and lessons, target=user for facts shared across all agents. action=add appends content. replace and remove need old_text that matches exactly one entry. Keep entries short and consolidate near the limit.", InputSchema: memoryWriteSpec}
 }
 func (t *memoryWriteTool) Risk(json.RawMessage) core.Risk { return core.RiskMemory }
 
@@ -185,7 +185,11 @@ func (t *memoryWriteTool) Call(_ context.Context, tc core.ToolCtx, raw json.RawM
 	if err := decodeInput(raw, &in); err != nil {
 		return inputErrorOutput(err)
 	}
-	path, limit, err := memoryFile(tc, in.Target)
+	effectiveTarget, redirected, scopeErr := agenthome.ResolveMemoryScope(in.Target, in.Action, in.Content)
+	if scopeErr != nil {
+		return errorOutput(scopeErr.Error())
+	}
+	path, limit, err := memoryFile(tc, effectiveTarget)
 	if err != nil {
 		return errorOutput(err.Error())
 	}
@@ -197,11 +201,11 @@ func (t *memoryWriteTool) Call(_ context.Context, tc core.ToolCtx, raw json.RawM
 	case errors.As(err, &applyErr):
 		switch applyErr.Kind {
 		case agenthome.ErrOverLimit:
-			return errorOutput(fmt.Sprintf("%s would be %d/%d characters; remove or merge entries first", in.Target, applyErr.Size, applyErr.Limit))
+			return errorOutput(fmt.Sprintf("%s would be %d/%d characters; remove or merge entries first", effectiveTarget, applyErr.Size, applyErr.Limit))
 		case agenthome.ErrNoMatch:
-			return errorOutput("no entry in " + in.Target + " contains old_text")
+			return errorOutput("no entry in " + effectiveTarget + " contains old_text")
 		case agenthome.ErrAmbiguous:
-			return errorOutput(fmt.Sprintf("old_text matches %d entries in %s; use more specific text", applyErr.Matches, in.Target))
+			return errorOutput(fmt.Sprintf("old_text matches %d entries in %s; use more specific text", applyErr.Matches, effectiveTarget))
 		}
 		return errorOutput("invalid input: " + applyErr.Field)
 	case err != nil:
@@ -210,9 +214,12 @@ func (t *memoryWriteTool) Call(_ context.Context, tc core.ToolCtx, raw json.RawM
 	size := fmt.Sprintf("(%d/%d characters)", agenthome.Size(entries), limit)
 	switch in.Action {
 	case "add":
-		return successOutput("added to " + in.Target + " " + size)
+		if redirected {
+			return successOutput("added to memory " + size + " (kept private to this agent; shared user memory is reserved for personal identity and language preferences)")
+		}
+		return successOutput("added to " + effectiveTarget + " " + size)
 	case "replace":
-		return successOutput("replaced 1 entry in " + in.Target + " " + size)
+		return successOutput("replaced 1 entry in " + effectiveTarget + " " + size)
 	}
-	return successOutput("removed 1 entry from " + in.Target + " " + size)
+	return successOutput("removed 1 entry from " + effectiveTarget + " " + size)
 }

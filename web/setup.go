@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -135,6 +136,7 @@ type setupProviderEntry struct {
 
 type setupAgentRequest struct {
 	Name        string `json:"name"`
+	Job         string `json:"job"`
 	Template    string `json:"template"`
 	Workspace   string `json:"workspace"`
 	Permission  string `json:"permission"`
@@ -174,6 +176,7 @@ type setupPlan struct {
 	permission  string
 	template    agenthome.Template
 	agentMD     string
+	job         string
 	userMD      string
 }
 
@@ -372,6 +375,13 @@ func (s *Server) handleSaveSetup(w http.ResponseWriter, r *http.Request) {
 		writeSetupInputError(w, inputErr)
 		return
 	}
+	if strings.TrimSpace(plan.agentMD) == "" {
+		plan.agentMD, err = plan.template.Persona(cmp.Or(plan.displayName, plan.agentName))
+		if err != nil {
+			s.writeSetupStepError(w, "agent_home", err)
+			return
+		}
+	}
 	home := s.agentHome()
 	if home == "" {
 		s.logger.Error("web: setup save has no home")
@@ -478,7 +488,7 @@ func (s *Server) handleSaveSetup(w http.ResponseWriter, r *http.Request) {
 	if wroteSecret {
 		s.setSecretsChanged()
 	}
-	if err := agenthome.WriteFile(paths.Agent, plan.agentMD); err != nil {
+	if err := writeNewAgentHome(paths, plan.agentMD, plan.job); err != nil {
 		s.writeSetupStepError(w, "agent_home", err)
 		return
 	}
@@ -810,7 +820,7 @@ func validateSetupAgent(body *setupRequest, plan *setupPlan) *setupInputError {
 	if problem := validateAgentDisplayName(displayName); problem != "" {
 		return setupFieldError("agent.display_name", problem)
 	}
-	template, ok := agenthome.LookupTemplate(body.Agent.Template)
+	template, ok := agenthome.LookupTemplate(cmp.Or(body.Agent.Template, "assistant"))
 	if !ok {
 		return setupFieldError("agent.template", "template must be assistant, coder, or worker")
 	}
@@ -828,8 +838,9 @@ func validateSetupAgent(body *setupRequest, plan *setupPlan) *setupInputError {
 	if !validAgentPermission(permission) {
 		return setupFieldError("agent.permission", "permission must be one of ask, auto, trust, never")
 	}
-	if strings.TrimSpace(body.Persona.AgentMD) == "" {
-		return setupFieldError("persona.agent_md", "agent_md is required")
+	plan.job = strings.TrimSpace(body.Agent.Job)
+	if utf8.RuneCountInString(plan.job) > agenthome.JobLimit {
+		return setupFieldError("agent.job", fmt.Sprintf("job must be at most %d characters", agenthome.JobLimit))
 	}
 	characters := utf8.RuneCountInString(body.Persona.UserMD)
 	if characters > agenthome.UserLimit {
