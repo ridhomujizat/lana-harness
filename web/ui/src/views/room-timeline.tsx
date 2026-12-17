@@ -59,6 +59,7 @@ import {
   useMentions,
 } from "./room-group";
 import { storedAttachments } from "./session";
+import { useNarrow } from "../app/Sidebar";
 import { buildTurns, ReplyChip, TurnBlock, turnMood, UserBubble } from "./turn";
 import type { ChatTurn, LiveTurnState, ReplyTarget, ThreadItem } from "./turn";
 
@@ -420,6 +421,21 @@ type TimelineNode =
   | { key: string; at: number; kind: "job"; sessionId: string; job: JobNoticePayload }
   | { key: string; at: number; kind: "turn"; sessionId: string; turn: ChatTurn };
 
+/* Phone tidy (owner, 2026-12-18): several compactions with no message in
+   between leave back-to-back summary pills; keep only the newest one. */
+export function collapseSummaries(nodes: TimelineNode[]): TimelineNode[] {
+  const result: TimelineNode[] = [];
+  for (const node of nodes) {
+    const previous = result[result.length - 1];
+    if (node.kind === "summary" && previous && previous.kind === "summary") {
+      result[result.length - 1] = node;
+      continue;
+    }
+    result.push(node);
+  }
+  return result;
+}
+
 export interface RoomViewProps {
   room: RoomRow;
   /* Spec 48: composer text prefilled from the route (?draft=). */
@@ -432,6 +448,7 @@ export interface RoomViewProps {
 }
 
 export function RoomView({ room, initialDraft, variant = "page", onArchive, onClear }: RoomViewProps) {
+  const narrow = useNarrow();
   /* API-WF-021: the reply of a workflow chat command shown above the composer. */
   const [commandReply, setCommandReply] = useState("");
   const [segments, setSegments] = useState<Segment[]>([]);
@@ -976,21 +993,23 @@ export function RoomView({ room, initialDraft, variant = "page", onArchive, onCl
       withDays.push(node);
     }
 
+    const finalNodes = collapseSummaries(withDays);
+
     /* Perf: the rows present at the first load (and at each loadOlder prepend)
        mount without the entrance animation; only a row that arrives later (a
        streamed message) gets .msg-enter. */
     if (prependHoldRef.current) {
       prependHoldRef.current = false;
-      for (const node of withDays) {
+      for (const node of finalNodes) {
         heldKeysRef.current.add(node.key);
       }
-    } else if (!firstLoadRef.current && withDays.length > 0) {
+    } else if (!firstLoadRef.current && finalNodes.length > 0) {
       firstLoadRef.current = true;
-      for (const node of withDays) {
+      for (const node of finalNodes) {
         heldKeysRef.current.add(node.key);
       }
     }
-    return withDays;
+    return finalNodes;
   }, [segments, events, newestId, turnRunning, liveTurnId, liveStartedAt, clearedAt]);
 
   useStickToBottom(scrollRef, stickRef);
@@ -1327,11 +1346,17 @@ export function RoomView({ room, initialDraft, variant = "page", onArchive, onCl
   const facts = team
     ? (room.members.length + 1) + " agents · " + room.turns_7d + " turns this week"
     : room.turns_7d + " turns this week";
-  const placeholder = team
-    ? room.mode === "lead"
-      ? "Message the team…   " + (room.lead ? agentLabel(room.lead, byName) : "The lead") + " answers, or type @ to ask one agent"
-      : "Message the team…   everyone can answer, or @ someone"
-    : "Message " + displayLabel(room) + "…   / commands · @ agents";
+  /* Phone tidy (owner, 2026-12-18): the long desktop placeholder wraps to two
+     lines on a phone, so narrow screens show only the recipient. */
+  const placeholder = narrow
+    ? team
+      ? "Message the team…"
+      : "Message " + displayLabel(room) + "…"
+    : team
+      ? room.mode === "lead"
+        ? "Message the team…   " + (room.lead ? agentLabel(room.lead, byName) : "The lead") + " answers, or type @ to ask one agent"
+        : "Message the team…   everyone can answer, or @ someone"
+      : "Message " + displayLabel(room) + "…   / commands · @ agents";
   const attachDisabled = !currentWebSessionId || sending || uploading;
   const activity = liveTool ? activityPhrase(liveTool) : "thinking";
 
