@@ -299,6 +299,7 @@ func New(cfg Config) (*Server, error) {
 	s.registerMCPRoutes()
 	s.registerChannelRoutes()
 	s.registerAgentFileRoutes()
+	s.registerMemoryRoutes()
 	s.registerOverviewRoutes()
 	s.registerAvatarRoutes()
 	s.registerSkillRoutes()

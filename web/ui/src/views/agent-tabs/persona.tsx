@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { ApiError, errorMessage, isErrorCode } from "../../api/client";
 import { getAgentFile, saveAgentFile } from "../../api/agents";
 import type { AgentFileResponse } from "../../api/agents";
+import { Markdown } from "../../lib/markdown";
 import { ErrorNotice, Loading } from "../../ui/ui";
 import { Button, Textarea } from "../../ui/gr8r";
 
@@ -34,7 +35,8 @@ function entries(content: string): string[] {
 
 function AgentSection({ name, id }: { name: string; id: SectionId }) {
   const { title, help } = sections[id];
-  const notes = id === "memory" || id === "user";
+  const notes = id === "memory";
+  const markdownUser = id === "user";
   const [file, setFile] = useState<AgentFileResponse | null>(null);
   const [draft, setDraft] = useState<string[] | null>(null);
   const [reload, setReload] = useState(0);
@@ -67,7 +69,9 @@ function AgentSection({ name, id }: { name: string; id: SectionId }) {
   }
 
   const saved = file?.content ?? "";
-  const values = notes ? entries(saved) : [saved];
+  const hasLegacySep = /^[^\S\n]*§[^\S\n]*$/m.test(saved);
+  const userDisplay = markdownUser && hasLegacySep ? entries(saved).join("\n\n") : saved;
+  const values = notes ? entries(saved) : [markdownUser ? userDisplay : saved];
   const content = !draft
     ? saved
     : notes
@@ -77,7 +81,7 @@ function AgentSection({ name, id }: { name: string; id: SectionId }) {
   const limit = file?.limit;
   const over = limit != null && characters > limit && !(id === "memory" && characters <= (file?.characters ?? 0));
   const invalid = notes && draft?.some((value) => !value.trim() || /^[^\S\n]*§[^\S\n]*$/m.test(value));
-  const dirty = notes ? content !== values.join("\n§\n") : content !== saved;
+  const dirty = notes ? content !== values.join("\n§\n") : content !== (markdownUser ? userDisplay : saved);
   const canSave = file?.version && !saving && !stale && !invalid && !over && dirty;
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -119,6 +123,8 @@ function AgentSection({ name, id }: { name: string; id: SectionId }) {
           <ul>
             {values.map((value, index) => <li key={index}>{value}</li>)}
           </ul>
+        ) : markdownUser ? (
+          <Markdown text={userDisplay} />
         ) : <p className="agent-instructions">{saved}</p>
       ) : null}
       {draft ? (
@@ -128,7 +134,7 @@ function AgentSection({ name, id }: { name: string; id: SectionId }) {
               <Textarea
                 aria-label={notes ? title + " " + (index + 1) : title}
                 value={value}
-                rows={notes ? 2 : id === "job" ? 4 : 12}
+                rows={notes ? 2 : id === "user" ? 6 : id === "job" ? 4 : 12}
                 disabled={saving}
                 onChange={(event) => edit(draft.map((item, i) => i === index ? event.target.value : item))}
               />

@@ -42,6 +42,7 @@ import { CalendarPage } from "../views/calendar";
 import { WorkflowPage } from "../views/workflow-page";
 import { NotFoundPage } from "../views/placeholder";
 import { SettingsGeneralPage } from "../views/settings-general";
+import { SettingsMemoryPage } from "../views/settings-memory";
 import { SettingsRemotePage } from "../views/settings-remote";
 import { SettingsWorkbenchPage } from "../views/settings-workbench";
 import { SessionsWorkspace } from "../views/sessions";
@@ -193,6 +194,8 @@ function routeContent(
           return (
             <SettingsGeneralPage theme={theme} onThemeChange={onThemeChange} />
           );
+        case "memory":
+          return <SettingsMemoryPage />;
         case "workbench":
           return <SettingsWorkbenchPage />;
         case "remote":

@@ -6,15 +6,18 @@ package secretlike
 
 import "regexp"
 
-// patterns are the secret-like shapes both specs reject. The last one is
+// patterns are the secret-like shapes both specs reject. The last two are
 // case-insensitive.
 var patterns = []*regexp.Regexp{
-	regexp.MustCompile(`sk-[A-Za-z0-9]{16,}`),
-	regexp.MustCompile(`ghp_[A-Za-z0-9]{20,}`),
+	regexp.MustCompile(`sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}`),
+	regexp.MustCompile(`gh[po]_[A-Za-z0-9]{20,}`),
+	regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`),
 	regexp.MustCompile(`xox[bp]-`),
 	regexp.MustCompile(`AKIA[0-9A-Z]{16}`),
+	regexp.MustCompile(`AIza[0-9A-Za-z_-]{30,}`),
 	regexp.MustCompile(`-----BEGIN`),
-	regexp.MustCompile(`(?i)(password|passwd|api[_-]?key|token)\s*[:=]\s*\S{6,}`),
+	regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._-]{16,}`),
+	regexp.MustCompile(`(?i)(password|passwd|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|secret|token)\s*[:=]\s*\S{6,}`),
 }
 
 // Match reports whether text holds a secret-like value.

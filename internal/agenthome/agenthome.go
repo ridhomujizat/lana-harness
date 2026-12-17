@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -150,6 +151,9 @@ func Apply(entries []string, action, content, oldText string, limit int) ([]stri
 		if content == "" {
 			return nil, &ApplyError{Kind: ErrInvalid, Field: "content is required"}
 		}
+		if HasDuplicateEntry(out, content) {
+			return out, nil
+		}
 		out = append(out, content)
 	case "replace", "remove":
 		if action == "replace" && content == "" {
@@ -172,6 +176,9 @@ func Apply(entries []string, action, content, oldText string, limit int) ([]stri
 			return nil, &ApplyError{Kind: ErrAmbiguous, Matches: matches}
 		}
 		if action == "replace" {
+			if out[index] == content {
+				return out, nil
+			}
 			out[index] = content
 		} else {
 			out = append(out[:index], out[index+1:]...)
@@ -244,25 +251,37 @@ func LockEntries(path string) (func(), error) {
 	}, nil
 }
 
-// Update locks path, reads its entries, applies fn, and replaces the file atomically.
+// Update locks path, reads its entries, applies fn, and replaces the file
+// atomically when entries actually changed. Unchanged memory produces no write.
 func Update(path string, fn func([]string) ([]string, error)) ([]string, error) {
+	entries, _, err := UpdateChanged(path, fn)
+	return entries, err
+}
+
+// UpdateChanged locks path, reads its entries, applies fn, and replaces the
+// file atomically only if entries changed. changed reports whether the file
+// was modified.
+func UpdateChanged(path string, fn func([]string) ([]string, error)) ([]string, bool, error) {
 	unlock, err := LockEntries(path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer unlock()
 	entries, err := ReadEntries(path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	next, err := fn(entries)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	if slices.Equal(entries, next) {
+		return entries, false, nil
 	}
 	if err := WriteFile(path, Join(next)); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return next, nil
+	return next, true, nil
 }
 
 // WriteFile writes text to path atomically with mode 0600. A non-empty text

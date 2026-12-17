@@ -201,9 +201,13 @@ func (s *Service) run(req core.CaptureRequest) {
 	}
 	valid := make([]core.MemoryOp, 0, len(ops))
 	for _, op := range ops {
-		normalized, allowed := normalizeOpScope(op)
-		if !allowed {
-			slog.Debug("memory capture op skipped: private content in shared user replace", "agent", req.AgentName, "session_id", req.SessionID, "turn_id", req.TurnID, "target", op.Target, "action", op.Action)
+		normalized, scopeErr := normalizeOpScopeErr(op)
+		if scopeErr != nil {
+			reason := "scope policy rejected"
+			if errors.Is(scopeErr, agenthome.ErrSecretInMemory) {
+				reason = "secret content rejected"
+			}
+			slog.Debug("memory capture op skipped: "+reason, "agent", req.AgentName, "session_id", req.SessionID, "turn_id", req.TurnID, "target", op.Target, "action", op.Action)
 			continue
 		}
 		op = normalized
@@ -270,19 +274,29 @@ func (s *Service) chain(req core.CaptureRequest) ([]core.LLMTarget, string, bool
 }
 
 // apply writes one validated op to its memory file. An error is logged and the
-// op is skipped (REQ-MEM-013).
+// op is skipped (REQ-MEM-013). No-op duplicate writes return false so no
+// redundant capture event is recorded.
 func (s *Service) apply(req core.CaptureRequest, op core.MemoryOp) bool {
 	path, limit, ok := memoryTarget(req.Home, req.AgentName, op.Target)
 	if !ok {
 		return false
 	}
-	if _, err := agenthome.Update(path, func(entries []string) ([]string, error) {
+	if op.Target == "user" {
+		res, err := agenthome.UpdateUserMarkdown(path, op.Action, op.Content, op.OldText, limit)
+		if err != nil {
+			s.warn("op skipped", req, err)
+			return false
+		}
+		return res.Changed
+	}
+	_, changed, err := agenthome.UpdateChanged(path, func(entries []string) ([]string, error) {
 		return agenthome.Apply(entries, op.Action, op.Content, op.OldText, limit)
-	}); err != nil {
+	})
+	if err != nil {
 		s.warn("op skipped", req, err)
 		return false
 	}
-	return true
+	return changed
 }
 
 // warn logs one dropped pass with the shared attribute keys.
