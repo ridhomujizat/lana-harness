@@ -193,9 +193,22 @@ func (t *memoryWriteTool) Call(_ context.Context, tc core.ToolCtx, raw json.RawM
 	if err != nil {
 		return errorOutput(err.Error())
 	}
-	entries, err := agenthome.Update(path, func(entries []string) ([]string, error) {
-		return agenthome.Apply(entries, in.Action, in.Content, in.OldText, limit)
-	})
+	var (
+		sizeCount int
+		changed   bool
+	)
+	if effectiveTarget == "user" {
+		res, updateErr := agenthome.UpdateUserMarkdown(path, in.Action, in.Content, in.OldText, limit)
+		err = updateErr
+		sizeCount = res.Size
+		changed = res.Changed
+	} else {
+		var entries []string
+		entries, changed, err = agenthome.UpdateChanged(path, func(entries []string) ([]string, error) {
+			return agenthome.Apply(entries, in.Action, in.Content, in.OldText, limit)
+		})
+		sizeCount = agenthome.Size(entries)
+	}
 	var applyErr *agenthome.ApplyError
 	switch {
 	case errors.As(err, &applyErr):
@@ -211,14 +224,23 @@ func (t *memoryWriteTool) Call(_ context.Context, tc core.ToolCtx, raw json.RawM
 	case err != nil:
 		return errorOutput(err.Error())
 	}
-	size := fmt.Sprintf("(%d/%d characters)", agenthome.Size(entries), limit)
+	size := fmt.Sprintf("(%d/%d characters)", sizeCount, limit)
 	switch in.Action {
 	case "add":
+		if !changed {
+			if redirected {
+				return successOutput("already in memory " + size + " (kept private to this agent; no change)")
+			}
+			return successOutput("already in " + effectiveTarget + " " + size + " (no change)")
+		}
 		if redirected {
 			return successOutput("added to memory " + size + " (kept private to this agent; shared user memory is reserved for personal identity and language preferences)")
 		}
 		return successOutput("added to " + effectiveTarget + " " + size)
 	case "replace":
+		if !changed {
+			return successOutput("unchanged in " + effectiveTarget + " " + size)
+		}
 		return successOutput("replaced 1 entry in " + effectiveTarget + " " + size)
 	}
 	return successOutput("removed 1 entry from " + effectiveTarget + " " + size)

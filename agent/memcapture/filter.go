@@ -127,16 +127,21 @@ func normalizeTrivial(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// normalizeOpScope enforces the shared memory scope guard from
-// internal/agenthome so automatic memory capture and direct/deferred
+// normalizeOpScope enforces the shared memory scope guard and secret filter
+// from internal/agenthome so automatic memory capture and direct/deferred
 // memory_write follow the exact same isolation rules. It returns (op, false)
-// when a replace operation attempts to write private or ambiguous content into
-// shared user memory.
+// when an operation is rejected (e.g., private content in a shared user
+// replace or secret-like content).
 func normalizeOpScope(op core.MemoryOp) (core.MemoryOp, bool) {
+	resolved, err := normalizeOpScopeErr(op)
+	return resolved, err == nil
+}
+
+func normalizeOpScopeErr(op core.MemoryOp) (core.MemoryOp, error) {
 	resolved, _, err := agenthome.ResolveMemoryScope(op.Target, op.Action, op.Content)
 	if err != nil {
-		return op, false
+		return op, err
 	}
 	op.Target = resolved
-	return op, true
+	return op, nil
 }

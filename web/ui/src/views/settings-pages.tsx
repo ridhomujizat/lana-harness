@@ -42,6 +42,7 @@ import { RestartDaemonDialog, useDaemonRestart } from "./restart-dialog";
 
 const SETTINGS_TABS = [
   { key: "general", label: "General", icon: "sliders-horizontal" },
+  { key: "memory", label: "Memory", icon: "brain" },
   { key: "workbench", label: "Workbench", icon: "terminal" },
   { key: "remote", label: "Remote access", icon: "smartphone" },
   { key: "secrets", label: "Secrets", icon: "key-round" },
