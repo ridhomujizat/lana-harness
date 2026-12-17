@@ -42,6 +42,9 @@ const (
 	codexSignInTimeout = 15 * time.Minute
 	// codexCancelWait bounds how long a cancel waits for codex to stop.
 	codexCancelWait = 15 * time.Second
+	// codexScanDrain bounds how long the output scan waits for EOF after the
+	// process exits, before the pipe's read end is closed.
+	codexScanDrain = 2 * time.Second
 	// codexSignInErrorRunes caps the reported error.
 	codexSignInErrorRunes = 240
 )
@@ -211,8 +214,18 @@ func (rt *Runtime) runCodexSignIn(ctx context.Context, cancel context.CancelFunc
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		waitErr = <-waitCh
 	}
+	// Give the scanner time to read what the process wrote before closing the
+	// read end; the close is only there to unblock a grandchild holding the
+	// write end open. Closing first would drop the buffered output.
+	drain := time.NewTimer(codexScanDrain)
+	select {
+	case <-scanDone:
+		drain.Stop()
+	case <-drain.C:
+		_ = pr.Close()
+		<-scanDone
+	}
 	_ = pr.Close()
-	<-scanDone
 
 	s.mu.Lock()
 	wasCancelled := run.cancelled
