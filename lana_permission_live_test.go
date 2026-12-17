@@ -47,6 +47,11 @@ func TestApplyConfigUpdatesPermissionEngine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// An owner title keeps the background session title pass from taking a
+		// scripted mock response that the next turn needs.
+		if _, err := rt.SetSessionTitle(ctx, info.ID, "permission probe"); err != nil {
+			t.Fatal(err)
+		}
 		result, err := rt.Run(ctx, Request{Agent: "assistant", Prompt: "write", SessionID: info.ID})
 		if err != nil {
 			t.Fatal(err)
