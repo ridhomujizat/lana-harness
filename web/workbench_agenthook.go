@@ -157,6 +157,17 @@ func (s *Server) SetAgentHook(cfg AgentHookConfig) {
 	if !cfg.Allowed {
 		return
 	}
+	// Check the saved setting synchronously before spawning so a caller that
+	// toggles the flag immediately after SetAgentHook cannot race with an
+	// earlier background install pass.
+	state, err := s.agentHookState()
+	if err != nil {
+		s.logger.Warn("web: read agent hook setting", "error", err)
+		return
+	}
+	if state != agentHookOn {
+		return
+	}
 	go s.installAgentHook(cfg)
 }
 
