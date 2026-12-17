@@ -7,6 +7,23 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.30] - 2026-12-18
+
+### Added
+
+- Settings › Memory: review and clean up the shared user memory (`USER.md`). Global user memory is kept apart from agent memory, and automated memory writes no longer overwrite or delete hand-written content in `USER.md`.
+
+### Changed
+
+- Workbench panel: a session row's logo carries an orange dot while its agent needs you, like the blue dot for unseen finished work.
+- Workbench chat: the context popover offers "Compact now" (`/compact`) for Antigravity and Codex too.
+- Chats on a phone: the "summarized earlier messages" pill fits the screen (the text truncates, the History link stays), back-to-back summaries show once, and the composer placeholder stays on one line.
+
+### Fixed
+
+- Compaction no longer triggers at a fixed 102.4K tokens on large-window models: without a `context_window` or compaction override it compacts at 80% of the model window again.
+- Workbench chat: a Codex reply no longer shows two copy buttons; the turn-end "Copy the whole reply" appears only when the reply spans two or more text blocks.
+
 ## [0.6.0-beta.29] - 2026-12-17
 
 ### Added
