@@ -41,7 +41,7 @@ import type { RoomRow, RoomsStreamHandlers, Segment } from "../api/rooms";
 import { listEvents } from "../api/sessions";
 import type { SessionEvent } from "../api/sessions";
 import { ChatsPage } from "./chats";
-import { RoomView } from "./room-timeline";
+import { collapseSummaries, RoomView } from "./room-timeline";
 
 function room(overrides: Partial<RoomRow> = {}): RoomRow {
   return {
@@ -589,5 +589,50 @@ describe("Chat payload diet (view=chat)", () => {
     const call = vi.mocked(listEvents).mock.calls[0];
     expect(call?.[0]).toBe("s_web");
     expect(call?.[2]).toEqual({ view: "chat" });
+  });
+});
+
+/* Phone tidy (owner, 2026-12-18): compactions with no message in between
+   leave back-to-back summary pills; collapseSummaries keeps only the newest
+   one of each run and keeps runs split by a user or turn node. */
+describe("Consecutive summary pills (phone tidy)", () => {
+  it("collapses three summaries in a row into the newest one", () => {
+    const result = collapseSummaries([
+      { key: "sum-1", at: 1, kind: "summary", sessionId: "s_1" },
+      { key: "sum-2", at: 2, kind: "summary", sessionId: "s_2" },
+      { key: "sum-3", at: 3, kind: "summary", sessionId: "s_3" },
+    ]);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      key: "sum-3",
+      kind: "summary",
+      sessionId: "s_3",
+    });
+  });
+
+  it("keeps summaries separated by a user or turn node", () => {
+    const result = collapseSummaries([
+      { key: "sum-1", at: 1, kind: "summary", sessionId: "s_1" },
+      { key: "sum-2", at: 2, kind: "summary", sessionId: "s_2" },
+      {
+        key: "user-1",
+        at: 3,
+        kind: "user",
+        sessionId: "s_2",
+        item: { kind: "user", key: "user-1", text: "hello" },
+      },
+      { key: "sum-3", at: 4, kind: "summary", sessionId: "s_3" },
+      { key: "sum-4", at: 5, kind: "summary", sessionId: "s_4" },
+    ]);
+    expect(result.map((node) => node.key)).toEqual([
+      "sum-2",
+      "user-1",
+      "sum-4",
+    ]);
+    expect(result[result.length - 1]).toMatchObject({
+      key: "sum-4",
+      kind: "summary",
+      sessionId: "s_4",
+    });
   });
 });

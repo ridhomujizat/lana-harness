@@ -418,12 +418,16 @@
   content: "";
 }
 
+/* Phone tidy (owner, 2026-12-18): the summary pill fits the timeline; the
+   book icon and History link stay visible while the text truncates. */
 .room-summary {
   display: inline-flex;
   flex-shrink: 0;
   align-self: center;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
+  min-width: 0;
   padding: 6px 12px;
   border: 1px solid var(--border-secondary);
   border-radius: var(--radius-full);
@@ -433,7 +437,14 @@
   white-space: nowrap;
 }
 
+.room-summary-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .room-summary-link {
+  flex: none;
   color: var(--fg-brand-primary);
   font-weight: 500;
   text-decoration: none;
@@ -492,7 +503,7 @@
 }
 
 .room-book-icon {
-  flex: 0 0 auto;
+  flex: none;
   color: var(--fg-quaternary);
 }
 
