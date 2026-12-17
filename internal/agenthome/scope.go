@@ -2,22 +2,32 @@ package agenthome
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/ridhomujizat/lana-harness/internal/secretlike"
 )
 
 // ErrPrivateContentInSharedUser is returned when a replace operation attempts
 // to write agent-private or ambiguous content into the shared USER.md file.
 var ErrPrivateContentInSharedUser = errors.New("shared user memory only accepts personal identity, name, how to address the owner, or communication language preferences; use target=memory instead")
 
-// ResolveMemoryScope enforces memory scope isolation consistently across
-// automatic memory capture and the memory_write tool (both direct and
-// deferred).
+// ErrSecretInMemory is returned when a model-generated memory write attempts
+// to store credentials, secrets, or access tokens in either shared or agent
+// memory. Secrets are rejected outright instead of redirected.
+var ErrSecretInMemory = errors.New("memory must not store credentials, secrets, or access tokens")
+
+// ResolveMemoryScope enforces memory scope isolation and secret filtering
+// consistently across automatic memory capture and the memory_write tool (both
+// direct and deferred). Manual user edits bypass this model-write guard.
 //
 // Rules:
-//   - target=user (USER.md) is reserved strictly for personal user identity,
-//     user name, how to address the user, and communication language
-//     preferences.
+//   - Credentials, secrets, and access tokens are rejected outright for both
+//     target=user and target=memory (never redirected).
+//   - target=user (USER.md) is reserved strictly for narrowly validated
+//     personal profile facts: preferred name, preferred form of address, and
+//     explicit human communication language preference.
 //   - For action=add targeting "user", non-shared or ambiguous content is
 //     redirected to target="memory" (redirected=true).
 //   - For action=replace targeting "user", the target is never redirected
@@ -25,6 +35,9 @@ var ErrPrivateContentInSharedUser = errors.New("shared user memory only accepts 
 //     content is rejected with ErrPrivateContentInSharedUser.
 //   - For action=remove, the target is never changed.
 func ResolveMemoryScope(target, action, content string) (resolvedTarget string, redirected bool, err error) {
+	if (action == "add" || action == "replace") && secretlike.Match(content) {
+		return target, false, ErrSecretInMemory
+	}
 	if target != "user" {
 		return target, false, nil
 	}
@@ -50,86 +63,8 @@ func ResolveMemoryScope(target, action, content string) (resolvedTarget string, 
 	}
 }
 
-// projectAndAgentPhrases are multi-word phrases that clearly indicate project,
-// business, document, programming, tooling, environment, working-style, or
-// agent-correction context, which must stay in agent memory rather than shared
-// USER.md.
-var projectAndAgentPhrases = []string{
-	"bahasa pemrograman", "programming language", "bahasa kode", "coding language",
-	"nama proyek", "nama project", "project name", "repo name", "nama repo",
-	"nama file", "file name", "nama folder", "nama branch", "branch name",
-	"nama server", "server name", "nama database", "nama tabel", "nama modul",
-	"client name", "nama klien", "customer name", "nama pelanggan",
-	"unit test", "integration test", "instead of", "cara sebelumnya",
-	"jangan gunakan", "jangan pakai", "lebih singkat", "jawab singkat",
-	"keep replies", "keep answers", "response format", "format jawaban",
-	"coding style", "working style", "gaya kerja",
-	"ditulis dalam bahasa", "written in ",
-}
-
-// projectAndAgentTokens are whole-word tokens indicating project/business/
-// document/tooling/environment/agent-work context (matched on word boundaries
-// so short tokens like "go" or "nix" do not collide with unrelated words).
-var projectAndAgentTokens = map[string]bool{
-	"proyek": true, "project": true, "projects": true,
-	"repo": true, "repository": true, "codebase": true, "workspace": true,
-	"client": true, "clients": true, "klien": true, "customer": true, "pelanggan": true,
-	"vendor": true, "partner": true, "kontrak": true, "contract": true,
-	"dokumen": true, "document": true, "documents": true, "invoice": true, "faktur": true,
-	"ticket": true, "tiket": true, "issue": true, "order": true, "perusahaan": true, "company": true,
-	"laporan": true, "report": true, "artikel": true, "article": true, "spec": true,
-	"server": true, "database": true, "db": true, "backend": true, "frontend": true,
-	"api": true, "endpoint": true, "migration": true, "migrations": true,
-	"deploy": true, "deployment": true, "branch": true, "commit": true,
-	"file": true, "folder": true, "directory": true, "direktori": true, "config": true,
-	"pnpm": true, "npm": true, "yarn": true, "bun": true, "nix": true, "flake": true,
-	"docker": true, "kubernetes": true, "kubectl": true, "cargo": true, "uv": true,
-	"git": true, "golang": true, "go": true, "python": true, "rust": true,
-	"typescript": true, "javascript": true, "java": true, "kotlin": true, "swift": true,
-	"postgres": true, "postgresql": true, "sqlite": true, "mysql": true, "redis": true,
-	"lint": true, "linter": true, "build": true, "compiler": true, "framework": true,
-	"singkat": true, "ringkas": true, "concise": true, "brief": true, "short": true, "verbose": true,
-	"verbosity": true, "bullet": true, "bullets": true, "tabel": true, "markdown": true,
-	"format": true, "formatting": true, "workflow": true, "workflows": true,
-	"koreksi": true, "correction": true, "salah": true, "keliru": true, "mistake": true,
-	"daripada": true, "privat": true, "private": true, "rahasia": true, "secret": true,
-	"kode": true, "code": true, "token": true, "password": true, "tool": true, "tools": true,
-}
-
-// userIdentityPhrases are explicit sentence-level indicators of the owner's
-// personal name, identity, or how to address the owner. Generic "name:" is
-// intentionally omitted here and only accepted at the very start of an entry.
-var userIdentityPhrases = []string{
-	"nama saya", "nama aku", "nama user", "nama owner", "nama pemilik", "nama pengguna",
-	"nama lengkap saya", "identitas saya", "saya bernama", "aku bernama",
-	"panggil saya", "panggil aku", "panggil user", "panggil owner", "sapa saya",
-	"dipanggil", "call me", "address me", "address the owner", "address user",
-	"addressed as", "preferred name",
-	"my name is", "my name:", "owner's name", "owners name", "owner name is", "owner name:",
-	"user's name", "users name", "user name is", "user name:",
-	"my pronouns", "owner's pronouns", "user's pronouns", "pronouns:",
-	"zona waktu saya", "my timezone", "my time zone", "owner's timezone", "user's timezone",
-	"saya tinggal di", "owner lives in", "user lives in",
-}
-
-// communicationLanguageCues indicate a sentence is specifically about the
-// user's preferred communication language (not describing what language a
-// document or artifact is written in).
-var communicationLanguageCues = []string{
-	"preferensi bahasa", "language preference", "preferred language",
-	"lebih suka bahasa", "suka bahasa", "pakai bahasa", "gunakan bahasa",
-	"jawab dalam bahasa", "jawab pakai bahasa", "jawab dengan bahasa",
-	"berbicara dalam bahasa", "komunikasi dalam bahasa", "berkomunikasi dalam bahasa",
-	"reply in ", "respond in ", "answer in ",
-	"prefers indonesian", "prefers english", "prefers bahasa",
-	"prefer indonesian", "prefer english", "prefer bahasa",
-	"speaks indonesian", "speaks english", "speak indonesian", "speak english",
-	"use indonesian", "use english",
-	"bahasa komunikasi", "communication language",
-}
-
 // humanLanguages are natural human languages accepted when paired with an
-// explicit communication language preference cue.
+// explicit communication language preference grammar.
 var humanLanguages = map[string]bool{
 	"indonesia": true, "indonesian": true,
 	"inggris": true, "english": true,
@@ -143,131 +78,206 @@ var humanLanguages = map[string]bool{
 	"prancis": true, "french": true,
 	"jerman": true, "german": true,
 	"korea": true, "korean": true,
+	"belanda": true, "dutch": true,
+	"portugis": true, "portuguese": true,
+	"italia": true, "italian": true,
+	"rusia": true, "russian": true,
+	"hindi": true,
+	"thai":  true,
+	"vietnam": true, "vietnamese": true,
 }
 
-// IsSharedUserMemory reports whether content clearly belongs in shared user
-// memory (USER.md): personal user identity, user name, how to address the
-// user, or communication language preference. Project/client/document facts,
-// identifiers, tooling, environment, working style, corrections, and ambiguous
-// statements return false so they stay isolated in agent memory (MEMORY.md).
+// forbiddenNameTokens are clause connectors, operational keywords, and
+// non-name words that must never appear inside a validated name or form of
+// address.
+var forbiddenNameTokens = map[string]bool{
+	"dan": true, "and": true, "atau": true, "or": true, "tapi": true, "tetapi": true, "but": true,
+	"untuk": true, "for": true, "dengan": true, "with": true, "karena": true, "because": true,
+	"yang": true, "that": true, "which": true, "who": true, "when": true, "if": true, "jika": true, "kalau": true,
+	"proyek": true, "project": true, "klien": true, "client": true, "customer": true, "pelanggan": true,
+	"repo": true, "repository": true, "workspace": true, "codebase": true, "branch": true,
+	"api": true, "cli": true, "token": true, "secret": true, "password": true, "credential": true,
+	"claude": true, "codex": true, "pnpm": true, "npm": true, "yarn": true, "bun": true, "nix": true,
+	"delegate": true, "orchestrator": true, "coding": true, "code": true, "kode": true,
+	"report": true, "laporan": true, "daily": true, "schedule": true, "cron": true,
+	"budget": true, "anggaran": true, "kontrak": true, "contract": true, "dokumen": true, "document": true,
+	"task": true, "tasks": true, "tugas": true, "redesign": true, "deploy": true,
+	"use": true, "gunakan": true, "pakai": true, "always": true, "selalu": true, "never": true, "jangan": true,
+}
+
+// Anchored positive grammars for narrow, unambiguous global profile facts.
+// Every pattern validates the ENTIRE sentence rather than matching a keyword.
+var (
+	sentenceSplitRE = regexp.MustCompile(`[.!?]+\s+`)
+
+	// Name & form of address (Indonesian & English).
+	namePatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)^(?:nama(?:\s+lengkap|\s+panggilan)?\s+(?:saya|aku|user|owner|pemilik|pengguna)(?:\s+adalah)?|saya\s+bernama|aku\s+bernama)\s*(?:[:=]\s*|\s+)(.+)$`),
+		regexp.MustCompile(`(?i)^(?:(?:tolong\s+)?(?:panggil|sapa)\s+(?:saya|aku|user|owner|pemilik|pengguna)(?:\s+dengan)?|(?:user|owner|pemilik|pengguna)\s+dipanggil|dipanggil)\s*(?:[:=]\s*|\s+)(.+)$`),
+		regexp.MustCompile(`(?i)^(?:(?:the\s+)?(?:my|owner'?s?|user'?s?)\s+(?:preferred\s+|full\s+)?name(?:\s+is|\s*[:=])|name\s*[:=]|preferred\s+name\s*[:=])\s*(.+)$`),
+		regexp.MustCompile(`(?i)^(?:(?:please\s+)?(?:call|address)\s+(?:me|the\s+owner|owner|the\s+user|user)(?:\s+as)?|(?:the\s+)?(?:owner|user)\s+(?:is\s+addressed|prefers\s+to\s+be\s+(?:called|addressed))(?:\s+as)?|(?:you\s+can\s+)?call\s+me|addressed\s+as)\s*(?:[:=]\s*|\s+)(.+)$`),
+	}
+
+	// Explicit communication language preference (Indonesian & English).
+	languagePatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)^(?:(?:saya|aku|user|owner|pemilik|pengguna)\s+)?(?:lebih\s+suka|suka|menggunakan|gunakan|pakai|berkomunikasi\s+(?:dalam|dengan|pakai)|berbicara\s+(?:dalam|dengan|pakai))\s+(?:bahasa\s+)?([a-z]+)(?:\s+(?:dan|atau|and|or|/)\s+(?:bahasa\s+)?([a-z]+))?$`),
+		regexp.MustCompile(`(?i)^(?:(?:tolong\s+)?(?:jawab|balas|respon|komunikasi|berkomunikasi)\s+(?:dalam|pakai|dengan)\s+)(?:bahasa\s+)?([a-z]+)(?:\s+(?:dan|atau|and|or|/)\s+(?:bahasa\s+)?([a-z]+))?$`),
+		regexp.MustCompile(`(?i)^(?:preferensi\s+bahasa|bahasa\s+komunikasi|bahasa)\s*[:=]\s*(?:bahasa\s+)?([a-z]+)(?:\s+(?:dan|atau|and|or|/)\s+(?:bahasa\s+)?([a-z]+))?$`),
+		regexp.MustCompile(`(?i)^(?:(?:the\s+)?(?:i|owner|user)\s+)?(?:prefer|prefers|speak|speaks|use|uses|communicate\s+in|communicates\s+in)\s+(?:bahasa\s+)?([a-z]+)(?:\s+(?:and|or|dan|atau|/)\s+(?:bahasa\s+)?([a-z]+))?$`),
+		regexp.MustCompile(`(?i)^(?:(?:please\s+)?(?:reply|respond|answer|write|talk|chat)\s+in\s+)(?:bahasa\s+)?([a-z]+)(?:\s+(?:and|or|dan|atau|/)\s+(?:bahasa\s+)?([a-z]+))?$`),
+		regexp.MustCompile(`(?i)^(?:language\s+preference|preferred\s+language|communication\s+language|language)\s*[:=]\s*(?:bahasa\s+)?([a-z]+)(?:\s+(?:and|or|dan|atau|/)\s+(?:bahasa\s+)?([a-z]+))?$`),
+	}
+)
+
+// IsSharedUserMemory reports whether a model-generated entry clearly and
+// completely represents an unambiguous personal profile fact eligible for
+// automatic global sharing in USER.md:
+//   - User's preferred name
+//   - User's preferred form of address
+//   - Explicit human communication language preference
+//
+// Validation is conservative and positive: the entire entry (single line, no
+// extra private/operational clauses, no identifiers, no secrets) must satisfy
+// one of the allowed personal profile grammars. Anything ambiguous, mixed,
+// multi-line, operational, project-specific, or containing unknown identifiers
+// returns false so it stays isolated in agent-local MEMORY.md.
 func IsSharedUserMemory(content string) bool {
 	trimmed := strings.TrimSpace(content)
 	if trimmed == "" {
 		return false
 	}
-	// Structured internal identifiers / codenames like NILA-539 or KELAPA-741
-	// never belong in shared USER.md.
-	if containsCodeIdentifier(trimmed) {
+	// Multi-line content, legacy separators, and secret-like strings are never
+	// automatically eligible for shared global memory.
+	if strings.ContainsAny(trimmed, "\r\n") || strings.Contains(trimmed, Separator) {
 		return false
 	}
-	lower := strings.ToLower(trimmed)
-	tokens := scopeWordTokens(lower)
-	tokenSet := make(map[string]bool, len(tokens))
-	for _, tok := range tokens {
-		tokenSet[tok] = true
+	if secretlike.Match(trimmed) || containsCodeIdentifier(trimmed) {
+		return false
 	}
 
-	// 1. Project, client, document, programming, tooling, environment,
-	// working-style, and correction context always belongs in agent memory.
-	for _, phrase := range projectAndAgentPhrases {
-		if containsPhrase(lower, phrase) {
+	// Validate every sentence in the entry (at most 2 short sentences, e.g.
+	// "My name is Ridho. Call me Ridho."). If any sentence fails positive
+	// validation, reject the entire entry.
+	parts := sentenceSplitRE.Split(trimmed, -1)
+	if len(parts) == 0 || len(parts) > 2 {
+		return false
+	}
+	for _, part := range parts {
+		sentence := strings.TrimSpace(part)
+		sentence = strings.TrimRight(sentence, ".!")
+		sentence = strings.TrimSpace(sentence)
+		if sentence == "" {
+			return false
+		}
+		if !isSharedProfileSentence(sentence) {
 			return false
 		}
 	}
-	for tok := range tokenSet {
-		if projectAndAgentTokens[tok] {
-			return false
+	return true
+}
+
+func isSharedProfileSentence(sentence string) bool {
+	// Reject internal clause delimiters that often smuggle secondary
+	// instructions into a single line.
+	if strings.ContainsAny(sentence, ";,()[]{}`<>|/\t") {
+		return false
+	}
+	for _, re := range namePatterns {
+		if m := re.FindStringSubmatch(sentence); len(m) == 2 {
+			if isValidPersonName(m[1]) {
+				return true
+			}
 		}
 	}
-
-	// 2. Explicit user identity / name / how to address the user.
-	if strings.HasPrefix(lower, "name:") || strings.HasPrefix(lower, "language:") || strings.HasPrefix(lower, "bahasa:") {
-		return true
-	}
-	for _, phrase := range userIdentityPhrases {
-		if containsPhrase(lower, phrase) {
-			return true
-		}
-	}
-
-	// 3. Explicit communication language preference (must pair a preference
-	// or reply cue with a human language, never bare mention of a language).
-	for _, cue := range communicationLanguageCues {
-		if containsPhrase(lower, cue) {
-			if cue == "reply in " || cue == "respond in " || cue == "answer in " {
-				for lang := range humanLanguages {
-					if tokenSet[lang] {
-						return true
-					}
-				}
+	for _, re := range languagePatterns {
+		if m := re.FindStringSubmatch(sentence); len(m) >= 2 {
+			lang1 := strings.ToLower(m[1])
+			if !humanLanguages[lang1] {
 				continue
+			}
+			if len(m) >= 3 && m[2] != "" {
+				lang2 := strings.ToLower(m[2])
+				if !humanLanguages[lang2] {
+					continue
+				}
 			}
 			return true
 		}
 	}
-
-	// 4. Ambiguous or uncategorized statements default to agent memory.
 	return false
 }
 
-// containsCodeIdentifier reports whether s contains an uppercase codename or
-// ticket/project identifier such as "NILA-539" or "KELAPA-741" (at least two
-// uppercase ASCII letters, a hyphen, and at least one digit).
-func containsCodeIdentifier(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] != '-' || i < 2 || i+1 >= len(s) {
-			continue
+// isValidPersonName checks that raw is a clean 1-4 word name or form of
+// address (with optional surrounding quotes), containing only letters,
+// hyphens, or apostrophes, and no digits, symbols, or clause connectors.
+func isValidPersonName(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if len(s) >= 2 {
+		if (s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'') {
+			s = strings.TrimSpace(s[1 : len(s)-1])
 		}
-		if s[i+1] < '0' || s[i+1] > '9' {
-			continue
-		}
-		left := i - 1
-		upperCount := 0
-		for left >= 0 && s[left] >= 'A' && s[left] <= 'Z' {
-			upperCount++
-			left--
-		}
-		if upperCount < 2 {
-			continue
-		}
-		if left >= 0 && isWordChar(rune(s[left])) {
-			continue
-		}
-		return true
 	}
-	return false
-}
-
-// scopeWordTokens splits lowercased text into alphanumeric word tokens.
-func scopeWordTokens(s string) []string {
-	return strings.FieldsFunc(s, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-}
-
-// containsPhrase reports whether phrase appears in s on word boundaries (for
-// alphanumeric ends of phrase).
-func containsPhrase(s, phrase string) bool {
-	if phrase == "" {
+	if s == "" {
 		return false
 	}
-	offset := 0
-	for {
-		idx := strings.Index(s[offset:], phrase)
-		if idx < 0 {
+	words := strings.Fields(s)
+	if len(words) == 0 || len(words) > 4 {
+		return false
+	}
+	for _, w := range words {
+		clean := strings.TrimSuffix(w, ".")
+		if clean == "" {
 			return false
 		}
-		start := offset + idx
-		end := start + len(phrase)
-		leftOK := start == 0 || !isWordChar(rune(s[start-1])) || !isWordChar(rune(phrase[0]))
-		rightOK := end == len(s) || !isWordChar(rune(s[end])) || !isWordChar(rune(phrase[len(phrase)-1]))
-		if leftOK && rightOK {
-			return true
+		lower := strings.ToLower(clean)
+		if forbiddenNameTokens[lower] {
+			return false
 		}
-		offset = start + 1
+		hasLetter := false
+		for _, r := range clean {
+			if unicode.IsLetter(r) {
+				hasLetter = true
+				continue
+			}
+			if r == '-' || r == '\'' || r == '’' {
+				continue
+			}
+			return false
+		}
+		if !hasLetter {
+			return false
+		}
 	}
+	return true
 }
 
-func isWordChar(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r)
+// containsCodeIdentifier reports whether s contains an uppercase codename,
+// ticket/project identifier, or structured identifier such as "NILA-539",
+// "KELAPA-741", "X9-442", or "proj_alpha_1".
+func containsCodeIdentifier(s string) bool {
+	for _, field := range strings.Fields(s) {
+		token := strings.Trim(field, ".,!?;:\"'()[]{}")
+		if token == "" {
+			continue
+		}
+		// Any token with an underscore is a code/env/project identifier.
+		if strings.ContainsRune(token, '_') {
+			return true
+		}
+		// Any token containing both a letter and a digit (e.g. NILA-539,
+		// X9-442, PRJ123, v2, 07:00) is not a plain personal name/language.
+		hasLetter := false
+		hasDigit := false
+		for _, r := range token {
+			if unicode.IsLetter(r) {
+				hasLetter = true
+			} else if unicode.IsDigit(r) {
+				hasDigit = true
+			}
+		}
+		if hasLetter && hasDigit {
+			return true
+		}
+	}
+	return false
 }

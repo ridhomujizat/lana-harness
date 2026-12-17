@@ -304,8 +304,10 @@ function SessionRow({
     >
       <span className="wbp-ptile-wrap">
         <ProgramTile session={session} size="tab" className="wbp-ptile" />
-        {/* Finished while nobody looked: a blue dot until its pane is opened. */}
+        {/* Finished while nobody looked: a blue dot until its pane is opened.
+            Waiting for an answer: an orange dot at the logo's corner. */}
         {status === "done" ? <i className="wbp-done-dot" aria-label="Done, not opened yet" /> : null}
+        {status === "blocked" ? <i className="wbp-done-dot wbp-needs-dot" aria-label="Needs you" /> : null}
       </span>
       <span className="wbp-trunc wbp-row-name">{name}</span>
       {tag ? (

@@ -954,3 +954,9 @@
   background: var(--blue);
   box-shadow: 0 0 0 2px var(--surface);
 }
+
+/* The same corner dot in orange while the agent waits for the user
+   (owner, 2026-12-17). */
+.wbp-needs-dot {
+  background: var(--orange, var(--amber));
+}

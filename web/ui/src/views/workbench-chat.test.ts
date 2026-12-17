@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mergeItems, type ChatItem } from "../api/workbench-chat";
-import { answerPairs, answerText, chatCodePath, chatPathMatches, dedupeTools, planTextFor, plainUserText, splitImagePaths, toBlocks, userParts } from "./workbench-chat";
+import { answerPairs, answerText, chatCodePath, chatPathMatches, dedupeTools, planTextFor, plainUserText, replyTexts, splitImagePaths, toBlocks, userParts } from "./workbench-chat";
 import { modelLabel } from "./workbench-chat-composer";
 import { tabKeys } from "./workbench-chat-cards";
 
@@ -156,6 +156,40 @@ describe("chat path links", () => {
     expect(chatCodePath("CHANGELOG.md")).toBe("CHANGELOG.md");
     expect(chatCodePath("0.6.0-beta.6")).toBeNull();
     expect(chatCodePath("git push origin")).toBeNull();
+  });
+});
+
+describe("replyTexts", () => {
+  it("offers a whole-reply copy only when a turn has two or more text blocks", () => {
+    const blocks = toBlocks([
+      u("1", "one"),
+      a("2", "only reply"),
+      { id: "e1", kind: "turn_end" },
+      u("3", "two"),
+      a("4", "first"),
+      t("5", "Read"),
+      a("6", "second"),
+      { id: "e2", kind: "turn_end" },
+    ]);
+    const map = replyTexts(blocks);
+    expect(map.has("e1")).toBe(false);
+    expect(map.get("e2")).toBe("first\n\nsecond");
+    expect(map.size).toBe(1);
+  });
+
+  it("ignores Codex commentary blocks so a single final answer gets no whole-reply copy", () => {
+    const commentary = (id: string, text: string): ChatItem => ({ id, kind: "commentary", text });
+    const blocks = toBlocks([
+      u("1", "make notes"),
+      commentary("2", "I'll check the files."),
+      t("3", "exec"),
+      commentary("4", "Now I'll write notes.md."),
+      a("5", "Created notes.md."),
+      { id: "e1", kind: "turn_end", duration_ms: 11000 },
+    ]);
+    const map = replyTexts(blocks);
+    expect(map.has("e1")).toBe(false);
+    expect(map.size).toBe(0);
   });
 });
 
