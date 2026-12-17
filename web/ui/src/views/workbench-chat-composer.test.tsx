@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import * as chat from "../api/workbench-chat";
-import { CODEX_AGENT, ChatAgentContext } from "./workbench-chat-agent";
+import { AGY_AGENT, CODEX_AGENT, ChatAgentContext } from "./workbench-chat-agent";
 import { Composer } from "./workbench-chat-composer";
 
 vi.mock("../api/workbench-chat", async (importOriginal) => {
@@ -92,5 +92,44 @@ describe("Composer (Codex model picker)", () => {
     fireEvent.click(screen.getByText("⏵⏵ Approve for me"));
     expect(chat.chatMode).toHaveBeenCalledWith("s1", "auto");
     expect(screen.getByRole("button", { name: /⏵⏵ auto/ })).toBeTruthy();
+  });
+});
+
+describe("Composer (context popover compact action)", () => {
+  beforeEach(() => {
+    vi.mocked(chat.chatModels).mockReset().mockResolvedValue({
+      models: [{ label: "GPT-6.2-Sol", current: true, efforts: ["low", "high"] }],
+    });
+    vi.mocked(chat.chatModel).mockReset().mockResolvedValue(undefined);
+    vi.mocked(chat.chatMode).mockReset().mockResolvedValue({ mode: "auto" });
+  });
+
+  it.each([
+    ["Codex", CODEX_AGENT],
+    ["agy", AGY_AGENT],
+  ])("shows the Compact now button for %s", (_label, agent) => {
+    render(
+      <ChatAgentContext.Provider value={agent}>
+        <Composer
+          sessionId="s1"
+          cwd="/work"
+          locked=""
+          working={false}
+          readOnly={false}
+          compact={false}
+          mode=""
+          model=""
+          effort=""
+          onSent={vi.fn()}
+          onError={vi.fn()}
+          dropFiles={null}
+          onDropsTaken={vi.fn()}
+        />
+      </ChatAgentContext.Provider>,
+    );
+
+    const btn = screen.getByRole("button", { name: /Compact now/ });
+    expect(btn.textContent).toContain("/compact");
+    expect(btn.hasAttribute("disabled")).toBe(false);
   });
 });

@@ -212,6 +212,18 @@ describe("WorkbenchPanel", () => {
     expect(rowIn(document.body, "c1")).toBeNull();
   });
 
+  it("puts an orange dot on a blocked session's logo, not on a done one", () => {
+    const withDone = { ...sessions, x1: { ...sessions.x1!, done: true } };
+    const lay = {
+      spaces: [space("sp_app", "app", "#3E9C8F", ["c2", "x1"])],
+      activeSpace: "sp_app",
+    } as WbLayout;
+    render(<WorkbenchPanel {...props({ layout: lay, sessions: withDone })} />);
+    expect(rowIn(document.body, "c2")!.querySelector(".wbp-needs-dot")).toBeTruthy();
+    expect(rowIn(document.body, "x1")!.querySelector(".wbp-done-dot")).toBeTruthy();
+    expect(rowIn(document.body, "x1")!.querySelector(".wbp-needs-dot")).toBeNull();
+  });
+
   it("marks the focused pane's row", () => {
     render(<WorkbenchPanel {...props({ focusSession: "c1" })} />);
     const row = rowIn(section("Running"), "c1")!;
