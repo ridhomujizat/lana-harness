@@ -770,19 +770,18 @@ export function Composer(props: ComposerProps) {
                 ) : null}
               </dl>
             ) : null}
-            {agent.id === "claude" ? (
-              <button
-                type="button"
-                className="wbc-pop-action"
-                disabled={disabled || working}
-                onClick={() => {
-                  setMenu(null);
-                  chatSay(sessionId, "/compact").catch((err) => props.onError(errorMessage(err)));
-                }}
-              >
-                Compact now <span>/compact</span>
-              </button>
-            ) : null}
+            {/* Claude, agy and Codex all take /compact (owner, 2026-12-17). */}
+            <button
+              type="button"
+              className="wbc-pop-action"
+              disabled={disabled || working}
+              onClick={() => {
+                setMenu(null);
+                chatSay(sessionId, "/compact").catch((err) => props.onError(errorMessage(err)));
+              }}
+            >
+              Compact now <span>/compact</span>
+            </button>
           </Pop>
         </Anchor>
       </div>

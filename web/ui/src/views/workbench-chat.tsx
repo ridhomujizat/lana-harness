@@ -48,7 +48,7 @@ interface Pending {
   queued: boolean;
 }
 
-type Block =
+export type Block =
   | { type: "user"; item: ChatItem }
   | { type: "command"; item: ChatItem }
   | { type: "output"; item: ChatItem }
@@ -735,16 +735,38 @@ const BlockView = memo(function BlockView({ block, sessionId, replyText }: { blo
         </div>
       );
     case "turn_end":
+      /* A turn with one text block needs no whole-reply copy: that block
+         already has its own "Copy reply" button (owner, 2026-12-17). */
+      if (!block.text && !replyText) return null;
       return (
         <div className="wbc-turn-end">
           <span>{block.text}</span>
-          <CopyButton text={replyText} label="Copy the whole reply" />
+          {replyText ? <CopyButton text={replyText} label="Copy the whole reply" /> : null}
         </div>
       );
     default:
       return null;
   }
 });
+
+/* The reply text of each turn, for its copy button. */
+export function replyTexts(blocks: Block[]): Map<string, string> {
+  const map = new Map<string, string>();
+  let texts: string[] = [];
+  for (const b of blocks) {
+    /* Codex commentary blocks are progress notes, not part of the reply
+       (owner, 2026-12-17). */
+    if (b.type === "text" && b.item.kind === "assistant") texts.push(b.item.text || "");
+    else if (b.type === "turn_end") {
+      /* One text block already has its own "Copy reply" button; the turn-end
+         copy is only for a reply split across two or more blocks (owner,
+         2026-12-17). */
+      if (texts.length >= 2) map.set(b.item.id, texts.join("\n\n"));
+      texts = [];
+    } else if (b.type === "user" || b.type === "command") texts = [];
+  }
+  return map;
+}
 
 export function ChatPane(props: ChatPaneProps) {
   const { sessionId, session, active, readOnly, compact } = props;
@@ -870,19 +892,7 @@ export function ChatPane(props: ChatPaneProps) {
   const pendingTool = [...view].reverse().find((i) => i.kind === "tool" && i.status === "running");
   const mode = live?.mode || meta?.mode || "default";
 
-  /* The reply text of each turn, for its copy button. */
-  const replyFor = useMemo(() => {
-    const map = new Map<string, string>();
-    let texts: string[] = [];
-    for (const b of blocks) {
-      if (b.type === "text") texts.push(b.item.text || "");
-      else if (b.type === "turn_end") {
-        map.set(b.item.id, texts.join("\n\n"));
-        texts = [];
-      } else if (b.type === "user" || b.type === "command") texts = [];
-    }
-    return map;
-  }, [blocks]);
+  const replyFor = useMemo(() => replyTexts(blocks), [blocks]);
 
   const agent = chatAgentInfo(state.agent || session?.agent);
   let lockedReason = "";
