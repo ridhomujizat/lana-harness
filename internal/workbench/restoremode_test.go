@@ -2,12 +2,42 @@ package workbench
 
 import (
 	"context"
+	"io"
 	"net"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+// readUntilCount reads until want has appeared n times, or fails at the
+// deadline.
+func readUntilCount(t *testing.T, r io.Reader, want string, n int, timeout time.Duration) string {
+	t.Helper()
+	conn, ok := r.(net.Conn)
+	if !ok {
+		t.Fatal("stream is not a net.Conn")
+	}
+	deadline := time.Now().Add(timeout)
+	var got strings.Builder
+	buf := make([]byte, 4096)
+	for strings.Count(got.String(), want) < n {
+		if err := conn.SetReadDeadline(deadline); err != nil {
+			t.Fatal(err)
+		}
+		c, err := conn.Read(buf)
+		if c > 0 {
+			got.Write(buf[:c])
+		}
+		if err != nil {
+			if strings.Count(got.String(), want) >= n {
+				return got.String()
+			}
+			t.Fatalf("reading %d copies of %q: %v (got %q)", n, want, err, got.String())
+		}
+	}
+	return got.String()
+}
 
 // writeRestoreMode writes the restore mode file for home (spec 89 REQ-WLR-001).
 func writeRestoreMode(t *testing.T, home, mode string) {
@@ -107,9 +137,10 @@ func TestRestoreAgentModeOpenIsLazy(t *testing.T) {
 		t.Fatalf("mode open typed before attach: replay = %q", replay)
 	}
 
-	// The first attach runs the pending resume.
-	if got := readUntil(t, stream, line, 5*time.Second); !strings.Contains(got, line) {
-		t.Fatalf("first attach replay = %q, want %q", got, line)
+	// The first attach runs the pending resume. The typed line is echoed twice
+	// (the tty echo and cat), so wait for both echoes before attaching again.
+	if got := readUntilCount(t, stream, line, 2, 5*time.Second); strings.Count(got, line) < 2 {
+		t.Fatalf("first attach replay = %q, want 2 copies of %q", got, line)
 	}
 	waitFor(t, "resume pending cleared", func() bool {
 		g, err := c.Get(ctx, id)
