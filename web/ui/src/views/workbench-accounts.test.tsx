@@ -51,6 +51,7 @@ vi.mock("../api/workbench", async (importOriginal) => {
     getWorkbenchClaudeAccount: vi.fn(),
     setWorkbenchClaudeAccount: vi.fn(),
     switchWorkbenchAccount: vi.fn(),
+    runInWorkbenchSession: vi.fn(),
     getCodex: vi.fn(),
   };
 });
@@ -535,6 +536,56 @@ describe("AccountsPanel: Claude Code", () => {
 function group(title: string): HTMLElement {
   return screen.getByRole("group", { name: title });
 }
+
+describe("AccountsPanel: Run here", () => {
+  /* A shell at its prompt: no agent runs, so the account starts in it. */
+  const shell = () => pane({ program: "zsh", agent: "", account_switch: "no_conversation" });
+
+  it("types the account's line into a shell pane, with the account prep", async () => {
+    vi.mocked(workbench.runInWorkbenchSession).mockResolvedValue(shell());
+    const onClose = vi.fn();
+    render(<AccountsPanel actions={actions(shell())} onClose={onClose} />);
+    await screen.findByText("Work");
+    expect(within(row("Work")).queryByRole("button", { name: /Switch here/ })).toBeNull();
+    fireEvent.click(within(row("Work")).getByRole("button", { name: /Run here/ }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const [id, line, prep] = vi.mocked(workbench.runInWorkbenchSession).mock.calls[0]!;
+    expect(id).toBe("p1");
+    expect(line).toContain("claude");
+    expect(prep).toEqual({ claude_account: "claude-work" });
+  });
+
+  it("shows the refusal in the row and keeps the popup open", async () => {
+    vi.mocked(workbench.runInWorkbenchSession).mockRejectedValue(
+      new ApiError(409, "pane_busy", "Run here needs a terminal at its shell prompt"),
+    );
+    const onClose = vi.fn();
+    render(<AccountsPanel actions={actions(shell())} onClose={onClose} />);
+    await screen.findByText("Work");
+    fireEvent.click(within(row("Work")).getByRole("button", { name: /Run here/ }));
+    await screen.findByText("Run here needs a terminal at its shell prompt");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("offers Restart Workbench and a new tab when the core is older", async () => {
+    vi.mocked(workbench.runInWorkbenchSession).mockRejectedValue(
+      new ApiError(409, "core_outdated", "Restart the Workbench to use Run here in a pane"),
+    );
+    render(<AccountsPanel actions={{ ...actions(shell()), restartWorkbench: vi.fn() }} onClose={() => {}} />);
+    await screen.findByText("Work");
+    fireEvent.click(within(row("Work")).getByRole("button", { name: /Run here/ }));
+    await screen.findByText("Restart the Workbench to use Run here in a pane");
+    expect(within(row("Work")).getByRole("button", { name: /Restart Workbench/ })).toBeTruthy();
+    expect(within(row("Work")).getByRole("button", { name: /Open in a new tab/ })).toBeTruthy();
+  });
+
+  it("keeps Switch here for a pane that runs an agent", async () => {
+    render(<AccountsPanel actions={actions(pane())} onClose={() => {}} />);
+    await screen.findByText("Work");
+    expect(within(row("Work")).queryByRole("button", { name: /Run here/ })).toBeNull();
+    expect(within(row("Work")).getByRole("button", { name: /Switch here/ })).toBeTruthy();
+  });
+});
 
 describe("AccountsPanel: groups, search, Antigravity", () => {
   it("renders both provider groups with logos and counts", async () => {

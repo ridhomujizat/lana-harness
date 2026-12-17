@@ -54,7 +54,10 @@ type WorkbenchBackend interface {
 	// Codex CODEX_HOME), "" for the built-in one (spec 82 REQ-WAS-002, spec 83
 	// REQ-WAG-003, spec 88 REQ-WCX-004).
 	SwitchAccount(ctx context.Context, id, agent, configDir string) (workbench.Session, error)
-	Resize(ctx context.Context, id string, cols, rows int) error
+	// TypeInput writes text to a pane's pty unchanged: one line and its
+	// trailing carriage return, the bytes a create-time input is typed as.
+	TypeInput(ctx context.Context, id, text string) error
+	Resize(ctx context.Context, id string, cols, rows, width, height int) error
 	Layout(ctx context.Context) (json.RawMessage, error)
 	SetLayout(ctx context.Context, layout json.RawMessage) error
 	Attach(ctx context.Context, id, mode string) (io.ReadWriteCloser, error)
@@ -127,6 +130,8 @@ func (s *Server) registerWorkbenchRoutes() {
 	s.Handle("POST /v1/workbench/sessions/{id}/resize", http.HandlerFunc(s.handleWorkbenchResize))
 	// Spec 82 REQ-WAS-002: continue a pane's conversation on another account.
 	s.Handle("POST /v1/workbench/sessions/{id}/switch-account", http.HandlerFunc(s.handleWorkbenchSwitchAccount))
+	// Run an account's launch line in a pane already at its shell prompt.
+	s.Handle("POST /v1/workbench/sessions/{id}/run", http.HandlerFunc(s.handleWorkbenchRun))
 	// The worktree reports of spec 69 (REQ-WA-030).
 	s.Handle("PUT /v1/workbench/sessions/{id}/worktree", http.HandlerFunc(s.handleWorkbenchSetWorktree))
 	s.Handle("DELETE /v1/workbench/sessions/{id}/worktree", http.HandlerFunc(s.handleWorkbenchClearWorktree))
@@ -353,6 +358,77 @@ func (s *Server) handleWorkbenchSwitchAccount(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, s.decorateWorkbenchSession(sess))
 }
 
+// workbenchRunBody is the POST /v1/workbench/sessions/{id}/run body: the line
+// an account's Run here types into an open pane and the account it launches.
+type workbenchRunBody struct {
+	Input string `json:"input"`
+	// ClaudeAccount names the Claude Code account the line launches; a named
+	// account gets the built-in account's MCP servers mirrored first, as on
+	// create (spec 81 REQ-SMC-005).
+	ClaudeAccount string `json:"claude_account"`
+	// AgyAccount names the Antigravity account the line launches; a named
+	// account gets its mcp_config.json relinked first, as on create (spec 83
+	// REQ-WAG-004).
+	AgyAccount string `json:"agy_account"`
+}
+
+// handleWorkbenchRun serves POST /v1/workbench/sessions/{id}/run: it types an
+// account's launch line into an open pane that sits at its shell prompt. The
+// pane must be a running shell with no agent, so a refused pane changes no
+// account state and reaches no pty.
+func (s *Server) handleWorkbenchRun(w http.ResponseWriter, r *http.Request) {
+	if !s.controlAllowed(r) {
+		refuseControlLocked(w)
+		return
+	}
+	backend := s.workbenchOrError(w)
+	if backend == nil {
+		return
+	}
+	var body workbenchRunBody
+	if !decodeJSONObject(w, r, workbenchBodyLimit, &body) {
+		return
+	}
+	if strings.TrimSpace(body.Input) == "" {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "input is required")
+		return
+	}
+	if err := workbench.ValidateCreateInput(body.Input); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	id := r.PathValue("id")
+	sess, err := backend.Get(r.Context(), id)
+	if err != nil {
+		s.writeWorkbenchError(w, "workbench run", err)
+		return
+	}
+	if sess.State == "exited" || sess.Agent != "" || sess.ResumePending || !workbench.IsShellProgram(sess.Program) {
+		writeAPIError(w, http.StatusConflict, "pane_busy", "Run here needs a terminal at its shell prompt")
+		return
+	}
+	s.mirrorClaudeMCP(r.Context(), body.ClaudeAccount)
+	if home := s.agyAccountHomes(r.Context())[body.AgyAccount]; home != "" {
+		s.relinkAgyMCP(body.AgyAccount, home)
+	}
+	if err := backend.TypeInput(r.Context(), id, body.Input+"\r"); err != nil {
+		if errors.Is(err, workbench.ErrCoreOutdated) {
+			writeAPIError(w, http.StatusConflict, workbench.CodeCoreOutdated, "Restart the Workbench to use Run here in a pane")
+			return
+		}
+		s.writeWorkbenchError(w, "workbench run", err)
+		return
+	}
+	sess, err = backend.Get(r.Context(), id)
+	if err != nil {
+		s.writeWorkbenchError(w, "workbench run", err)
+		return
+	}
+	browser, _ := sessionFromContext(r.Context())
+	s.auditWorkbench("run", id, browser)
+	writeJSON(w, http.StatusOK, s.decorateWorkbenchSession(sess))
+}
+
 // codexAccountHomes maps every Codex account of the stored config to its
 // CODEX_HOME: the built-in "codex" to "", each kind=codex provider to
 // llmcall.CodexHomeDir (spec 88 REQ-WCX-004). A config that cannot be read
@@ -432,8 +508,10 @@ func (s *Server) handleWorkbenchResize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Cols int `json:"cols"`
-		Rows int `json:"rows"`
+		Cols   int `json:"cols"`
+		Rows   int `json:"rows"`
+		Width  int `json:"width"`
+		Height int `json:"height"`
 	}
 	if !decodeJSONObject(w, r, workbenchBodyLimit, &body) {
 		return
@@ -442,7 +520,7 @@ func (s *Server) handleWorkbenchResize(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "cols and rows must be positive")
 		return
 	}
-	if err := backend.Resize(r.Context(), r.PathValue("id"), body.Cols, body.Rows); err != nil {
+	if err := backend.Resize(r.Context(), r.PathValue("id"), body.Cols, body.Rows, body.Width, body.Height); err != nil {
 		s.writeWorkbenchError(w, "workbench resize", err)
 		return
 	}
@@ -684,9 +762,11 @@ func pumpWorkbenchInput(ctx context.Context, conn *websocket.Conn, backend Workb
 			}
 		case websocket.MessageText:
 			var message struct {
-				Type string `json:"type"`
-				Cols int    `json:"cols"`
-				Rows int    `json:"rows"`
+				Type   string `json:"type"`
+				Cols   int    `json:"cols"`
+				Rows   int    `json:"rows"`
+				Width  int    `json:"width"`
+				Height int    `json:"height"`
 			}
 			if json.Unmarshal(data, &message) != nil || message.Type != "resize" {
 				continue
@@ -694,7 +774,7 @@ func pumpWorkbenchInput(ctx context.Context, conn *websocket.Conn, backend Workb
 			if message.Cols <= 0 || message.Rows <= 0 {
 				continue
 			}
-			if err := backend.Resize(ctx, id, message.Cols, message.Rows); err != nil {
+			if err := backend.Resize(ctx, id, message.Cols, message.Rows, message.Width, message.Height); err != nil {
 				if errors.Is(err, workbench.ErrNotFound) {
 					return
 				}

@@ -226,7 +226,8 @@ func sameTracked(a, b Session) bool {
 		a.AccountSwitch == b.AccountSwitch &&
 		a.ConversationAgent == b.ConversationAgent &&
 		a.ConversationID == b.ConversationID &&
-		a.AgentConfigDir == b.AgentConfigDir
+		a.AgentConfigDir == b.AgentConfigDir &&
+		a.AgentTitle == b.AgentTitle
 }
 
 // shouldSend reports whether a dirty session may be sent now, so one session

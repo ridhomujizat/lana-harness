@@ -121,6 +121,7 @@ func (s *Server) registerAgentRoutes() {
 	s.Handle("GET /v1/agents", http.HandlerFunc(s.handleAgents))
 	s.Handle("POST /v1/agents", http.HandlerFunc(s.handleCreateAgent))
 	s.Handle("PUT /v1/agents/{name}", http.HandlerFunc(s.handlePutAgent))
+	s.Handle("DELETE /v1/agents/{name}", http.HandlerFunc(s.handleDeleteAgent))
 	s.Handle("POST /v1/agents/{name}/duplicate", http.HandlerFunc(s.handleDuplicateAgent))
 	// The model catalog shares the agent settings surface (REQ-MDL-020).
 	s.registerModelRoutes()

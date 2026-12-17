@@ -21,12 +21,12 @@ type pty struct {
 }
 
 // startPTY runs argv in a new pseudo-terminal of cols×rows.
-func startPTY(path string, argv []string, dir string, env []string, cols, rows int) (*pty, error) {
+func startPTY(path string, argv []string, dir string, env []string, cols, rows, width, height int) (*pty, error) {
 	p, tty, err := creackpty.Open()
 	if err != nil {
 		return nil, err
 	}
-	if err := creackpty.Setsize(p, &creackpty.Winsize{Cols: clampSize(cols), Rows: clampSize(rows)}); err != nil {
+	if err := creackpty.Setsize(p, &creackpty.Winsize{Cols: clampSize(cols), Rows: clampSize(rows), X: pixelSize(width), Y: pixelSize(height)}); err != nil {
 		_ = p.Close()
 		_ = tty.Close()
 		return nil, err
@@ -95,8 +95,8 @@ func (p *pty) foregroundGroup() (int, bool) {
 	return pgid, true
 }
 
-func (p *pty) resize(cols, rows int) error {
-	return creackpty.Setsize(p.file, &creackpty.Winsize{Cols: clampSize(cols), Rows: clampSize(rows)})
+func (p *pty) resize(cols, rows, width, height int) error {
+	return creackpty.Setsize(p.file, &creackpty.Winsize{Cols: clampSize(cols), Rows: clampSize(rows), X: pixelSize(width), Y: pixelSize(height)})
 }
 
 func (p *pty) pid() int {
@@ -139,6 +139,16 @@ func signalGroup(p *pty, sig syscall.Signal) {
 func clampSize(v int) uint16 {
 	if v <= 0 {
 		return 1
+	}
+	if v > 0xFFFF {
+		return 0xFFFF
+	}
+	return uint16(v)
+}
+
+func pixelSize(v int) uint16 {
+	if v <= 0 {
+		return 0
 	}
 	if v > 0xFFFF {
 		return 0xFFFF

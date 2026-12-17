@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -45,6 +46,8 @@ type session struct {
 	exitCode    int
 	cols        int
 	rows        int
+	pixelWidth  int
+	pixelHeight int
 	cwd         string
 	oscTitle    string
 	oscProgress string
@@ -77,6 +80,10 @@ type session struct {
 	agentPID       int
 	agentStarted   time.Time
 	agentLookupAt  time.Time
+	// agentTitle is the name the foreground agent gave its conversation and
+	// agentTitleAt is when the core last read it.
+	agentTitle   string
+	agentTitleAt time.Time
 	// restored and resumedAgent mark a session brought back after a core
 	// restart (spec 60 REQ-WR-024); both clear when it exits or restarts.
 	restored     time.Time
@@ -154,7 +161,7 @@ func newSession(id string, o CreateOptions, notify func()) (*session, error) {
 		dir, _ = os.UserHomeDir()
 	}
 	env := sessionEnv(id, o.Env)
-	p, err := startPTY(path, argv, dir, env, cols, rows)
+	p, err := startPTY(path, argv, dir, env, cols, rows, 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -181,6 +188,9 @@ const (
 	// agentLookupInterval is the shortest gap between two conversation-id
 	// lookups for the same agent pid (spec 60 REQ-WR-010).
 	agentLookupInterval = 5 * time.Second
+	// agentTitleInterval is the shortest gap between two reads of the
+	// conversation title of a Codex or agy pane.
+	agentTitleInterval = 3 * time.Second
 	// agentStartSkew is subtracted from the moment an agent pid is first seen,
 	// so a session file it wrote just before is not filtered as too old.
 	agentStartSkew = 5 * time.Second
@@ -272,6 +282,19 @@ func (s *session) typeResume(line string) {
 	_, _ = p.write([]byte(line + "\r"))
 }
 
+// typeInput writes text to the session's pty, the bytes a create-time input is
+// typed as. It refuses an exited session.
+func (s *session) typeInput(text string) error {
+	s.mu.Lock()
+	p, exited := s.p, s.exited
+	s.mu.Unlock()
+	if exited || p == nil {
+		return errors.New("workbench: session has exited")
+	}
+	_, err := p.write([]byte(text))
+	return err
+}
+
 // takePendingResumeLocked takes the lazy resume a mode-open restore left for
 // the session and clears it, so only the first attach runs it (spec 89
 // REQ-WLR-004). The session lock is held.
@@ -317,6 +340,9 @@ func sessionEnv(id string, extra []string) []string {
 	env = append(env,
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
+		// omp only reads this variable, and it makes omp send iTerm2 inline
+		// images, which the pane's image addon draws.
+		"PI_FORCE_IMAGE_PROTOCOL=iterm2",
 		"LANA_WORKBENCH_SESSION="+id,
 	)
 	// Spec 83 REQ-WAG-001: a hook running under an account HOME finds the
@@ -375,6 +401,7 @@ func (s *session) run(p *pty) {
 		}
 		s.mu.Lock()
 		s.exited, s.exitCode = true, code
+		s.agentTitle, s.agentTitleAt = "", time.Time{}
 		s.clearPendingResumeLocked()
 		s.emu.close()
 		if s.controls == 0 {
@@ -549,6 +576,7 @@ func (s *session) attach(conn net.Conn, mode string, cols, rows int, initial []b
 		s.clients[a] = struct{}{}
 	}
 	width, height := s.cols, s.rows
+	pixelWidth, pixelHeight := s.pixelWidth, s.pixelHeight
 	s.mu.Unlock()
 
 	// Spec 89 REQ-WLR-004: the first attach of any mode runs the pending
@@ -561,7 +589,7 @@ func (s *session) attach(conn net.Conn, mode string, cols, rows int, initial []b
 		return
 	}
 	if cols > 0 && rows > 0 {
-		_ = p.resize(cols, rows)
+		_ = p.resize(cols, rows, pixelWidth, pixelHeight)
 	}
 	if mode == modeControl {
 		// REQ-WB-022: force a full-screen program to redraw for this client.
@@ -571,20 +599,20 @@ func (s *session) attach(conn net.Conn, mode string, cols, rows int, initial []b
 		// back-to-back resizes, since it reads the same size again by the time
 		// it runs.
 		if height > 1 {
-			_ = p.resize(width, height-1)
+			_ = p.resize(width, height-1, pixelWidth, pixelHeight)
 			s.mu.Lock()
 			s.ring.mark(width, height-1)
 			s.mu.Unlock()
 			time.AfterFunc(redrawNudgeDelay, func() {
 				s.mu.Lock()
-				cols, rows, exited, cur := s.cols, s.rows, s.exited, s.p
+				cols, rows, pixelWidth, pixelHeight, exited, cur := s.cols, s.rows, s.pixelWidth, s.pixelHeight, s.exited, s.p
 				s.mu.Unlock()
 				// Restore to whatever the session size is now, so a resize
 				// another client made in the meantime wins; skip it when the
 				// session ended or the program restarted on a new pty, whose
 				// size is already the session size.
 				if !exited && cur == p {
-					_ = cur.resize(cols, rows)
+					_ = cur.resize(cols, rows, pixelWidth, pixelHeight)
 					s.mu.Lock()
 					s.ring.mark(cols, rows)
 					s.mu.Unlock()
@@ -648,12 +676,19 @@ func (s *session) dropClientLocked(a *attached) {
 }
 
 // resize sets the window size, which the core keeps per session.
-func (s *session) resize(cols, rows int) {
+func (s *session) resize(cols, rows, width, height int) {
 	if cols <= 0 || rows <= 0 {
 		return
 	}
+	if width <= 0 {
+		width = 0
+	}
+	if height <= 0 {
+		height = 0
+	}
 	s.mu.Lock()
 	s.cols, s.rows = cols, rows
+	s.pixelWidth, s.pixelHeight = width, height
 	s.ring.mark(cols, rows)
 	if s.emu != nil {
 		s.emu.resize(cols, rows)
@@ -661,7 +696,7 @@ func (s *session) resize(cols, rows int) {
 	p, exited := s.p, s.exited
 	s.mu.Unlock()
 	if !exited {
-		_ = p.resize(cols, rows)
+		_ = p.resize(cols, rows, width, height)
 	}
 }
 
@@ -695,9 +730,9 @@ func (s *session) restart() error {
 		s.kill()
 	}
 	s.mu.Lock()
-	path, argv, dir, env, cols, rows := s.path, s.command, s.dir, s.env, s.cols, s.rows
+	path, argv, dir, env, cols, rows, pixelWidth, pixelHeight := s.path, s.command, s.dir, s.env, s.cols, s.rows, s.pixelWidth, s.pixelHeight
 	s.mu.Unlock()
-	p, err := startPTY(path, argv, dir, env, cols, rows)
+	p, err := startPTY(path, argv, dir, env, cols, rows, pixelWidth, pixelHeight)
 	if err != nil {
 		return err
 	}
@@ -715,6 +750,7 @@ func (s *session) restart() error {
 	s.oscDir, s.oscAt = "", time.Time{}
 	s.cwd, s.procCwd, s.procAt, s.cwdRead = "", physicalDir(dir), time.Time{}, time.Time{}
 	s.agent, s.agentState = "", ""
+	s.agentTitle, s.agentTitleAt = "", time.Time{}
 	// A restart is a fresh run, not a restore, so the restored markers go away
 	// (spec 60 REQ-WR-024, REQ-WR-025).
 	s.restored, s.resumedAgent = time.Time{}, ""
@@ -775,6 +811,11 @@ func (s *session) refreshProgram() {
 			// state goes away and any agent-derived needs-you goes with it; a
 			// bell from before stays ignored (spec 55 A6).
 			s.agent, s.agentState = "", ""
+			// Spec 89: a pane whose lazy resume is still pending keeps the
+			// conversation title it will resume, and its read throttle.
+			if !s.resumePendingLocked() {
+				s.agentTitle, s.agentTitleAt = "", time.Time{}
+			}
 			// The persisted agent fields outlive that, then expire (spec 60
 			// REQ-WR-005).
 			s.expireAgentLocked(now)
@@ -784,6 +825,9 @@ func (s *session) refreshProgram() {
 			// state it reported.
 			if !skip {
 				s.agentState = state
+			}
+			if agentPID != s.agentPID || s.rAgent != label {
+				s.agentTitle, s.agentTitleAt = "", time.Time{}
 			}
 			s.rAgent, s.agentSeen = label, now
 			if agentPID != s.agentPID {
@@ -805,19 +849,77 @@ func (s *session) refreshProgram() {
 		}
 	}
 	s.mu.Unlock()
-	if !lookup {
-		return
+	if lookup {
+		// The agent's own environment is read outside the session lock, like
+		// the lookup itself, so a cswap pane's CLAUDE_CONFIG_DIR is found even
+		// though the session environment does not carry it (spec 60 addendum).
+		query.ProcEnv = processEnv(lookupPID)
+		if found, ok := lookupAgentSession(label, query); ok {
+			s.mu.Lock()
+			s.applyAgentFoundLocked(label, lookupPID, found)
+			s.mu.Unlock()
+		}
 	}
-	// The agent's own environment is read outside the session lock, like the
-	// lookup itself, so a cswap pane's CLAUDE_CONFIG_DIR is found even though
-	// the session environment does not carry it (spec 60 addendum).
-	query.ProcEnv = processEnv(lookupPID)
-	found, ok := lookupAgentSession(label, query)
-	if !ok {
-		return
-	}
+	s.refreshAgentTitle()
+}
+
+// refreshAgentTitle reads the name the foreground Codex or agy conversation
+// was given, or the pending resume's conversation for a pane with a pending
+// lazy resume (spec 89), at most every agentTitleInterval. The read runs
+// outside the session lock; the result is stored only when the same agent pid
+// and conversation id are still there.
+func (s *session) refreshAgentTitle() {
 	s.mu.Lock()
-	s.applyAgentFoundLocked(label, lookupPID, found)
+	label := s.agent
+	pending := false
+	if label == "" && s.resumePendingLocked() && s.rAgent != "" {
+		label = s.rAgent
+		pending = true
+	}
+	if s.exited || s.agentSession == "" {
+		s.mu.Unlock()
+		return
+	}
+	if pending {
+		if label != AgentCodex && label != AgentAgy && label != AgentClaude {
+			s.mu.Unlock()
+			return
+		}
+	} else if label != AgentCodex && label != AgentAgy {
+		s.mu.Unlock()
+		return
+	}
+	a, ok := adapterFor(label)
+	if !ok || !a.validID(s.agentSession) {
+		s.mu.Unlock()
+		return
+	}
+	now := time.Now()
+	if now.Sub(s.agentTitleAt) < agentTitleInterval {
+		s.mu.Unlock()
+		return
+	}
+	s.agentTitleAt = now
+	pid := s.agentPID
+	id := s.agentSession
+	configDir := s.agentConfigDir
+	env := s.env
+	home, _ := os.UserHomeDir()
+	s.mu.Unlock()
+
+	title := agentConversationTitle(label, id, configDir, home, env)
+	s.mu.Lock()
+	if !s.exited {
+		var keep bool
+		if pending {
+			keep = s.agent == "" && s.resumePendingLocked() && s.rAgent == label && s.agentSession == id
+		} else {
+			keep = s.agent == label && s.agentPID == pid && s.agentSession == id
+		}
+		if keep {
+			s.agentTitle = title
+		}
+	}
 	s.mu.Unlock()
 }
 
@@ -844,6 +946,7 @@ func (s *session) applyAgentFoundLocked(label string, pid int, found agentFound)
 	if s.exited || s.rAgent != label || s.agentPID != pid || s.agentSession == found.ID {
 		return
 	}
+	s.agentTitle, s.agentTitleAt = "", time.Time{}
 	s.agentSession = found.ID
 	// The adapter's directory is authoritative; an empty one keeps the
 	// directory the core already knows.
@@ -870,6 +973,7 @@ func (s *session) expireAgentLocked(now time.Time) {
 	s.rAgent, s.agentSession, s.agentCwd, s.agentConfigDir = "", "", "", ""
 	s.agentSeen = time.Time{}
 	s.agentPID, s.agentStarted, s.agentLookupAt = 0, time.Time{}, time.Time{}
+	s.agentTitle, s.agentTitleAt = "", time.Time{}
 }
 
 // physicalDir resolves dir's symlinks, the form the OS reports a process's
@@ -969,6 +1073,9 @@ func (s *session) info() Session {
 		out.ResumedAgent = s.resumedAgent
 		// Spec 89 REQ-WLR-005: the UI can say why the agent is not running.
 		out.ResumePending = s.resumePendingLocked()
+		if s.agent != "" || s.resumePendingLocked() {
+			out.AgentTitle = s.agentTitle
+		}
 	}
 	out.AccountSwitch, out.ConversationAgent, out.ConversationID, out.AgentConfigDir = s.switchStateLocked()
 	return out

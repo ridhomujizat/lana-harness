@@ -143,8 +143,12 @@ func (s *server) restoreOne(rec sessionRecord, mode string) (*session, string, e
 		// A session that ran an agent comes back as a login shell in the
 		// agent's directory, with the conversation resumed (REQ-WR-022).
 		dir := firstDir(rec.AgentCwd, rec.LastDir, rec.Dir, home)
+		env := rec.Env
+		if rec.Agent == AgentCodex {
+			env = codexTermEnv(s.home, env)
+		}
 		ss, err := newSession(rec.ID, CreateOptions{
-			Dir: dir, Env: rec.Env, Cols: rec.Cols, Rows: rec.Rows,
+			Dir: dir, Env: env, Cols: rec.Cols, Rows: rec.Rows,
 			Title: rec.Title, Labels: rec.Labels,
 		}, notify)
 		if err != nil {
@@ -235,6 +239,12 @@ var shellNames = map[string]bool{
 func isShellCommand(argv0 string) bool {
 	base := strings.TrimPrefix(filepath.Base(argv0), "-")
 	return shellNames[base]
+}
+
+// IsShellProgram reports whether program names a shell, with a leading "-" (a
+// login shell) ignored.
+func IsShellProgram(program string) bool {
+	return isShellCommand(strings.TrimPrefix(program, "-"))
 }
 
 // firstDir returns the first path that is an existing directory, or "" when
@@ -446,6 +456,9 @@ func (s *server) do(req Request) (any, error) {
 		if err := ValidateCreateInput(o.Input); err != nil {
 			return nil, err
 		}
+		if launchesCodex(o.Command, o.Input) {
+			o.Env = codexTermEnv(s.home, o.Env)
+		}
 		id := newID()
 		ss, err := newSession(id, o, func() { s.hub.markDirty(id) })
 		if err != nil {
@@ -502,12 +515,28 @@ func (s *server) do(req Request) (any, error) {
 		}
 		logf("switched session %s to config dir %q", ss.id, o.ConfigDir)
 		return ss.info(), nil
+	case "type_input":
+		line, ok := strings.CutSuffix(req.Input, "\r")
+		if !ok || strings.TrimSpace(line) == "" {
+			return nil, errors.New("type_input needs a line and a carriage return")
+		}
+		if err := ValidateCreateInput(line); err != nil {
+			return nil, err
+		}
+		ss, err := s.session(req.SID)
+		if err != nil {
+			return nil, err
+		}
+		if err := ss.typeInput(req.Input); err != nil {
+			return nil, err
+		}
+		return nil, nil
 	case "resize":
 		ss, err := s.session(req.SID)
 		if err != nil {
 			return nil, err
 		}
-		ss.resize(req.Cols, req.Rows)
+		ss.resize(req.Cols, req.Rows, req.Width, req.Height)
 		return nil, nil
 	case "layout.get":
 		s.mu.Lock()

@@ -8,7 +8,9 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -332,7 +334,7 @@ func TestResizeReflected(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = c.Kill(ctx, s.ID) }()
-	if err := c.Resize(ctx, s.ID, 100, 40); err != nil {
+	if err := c.Resize(ctx, s.ID, 100, 40, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "resize", func() bool {
@@ -498,4 +500,94 @@ func TestShutdownStopsServe(t *testing.T) {
 	if _, err := os.Stat(sockPath(home)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("socket left behind: %v", err)
 	}
+}
+
+// omp is told to send iTerm2 inline images, and an extra entry can override it.
+func TestSessionEnvImageProtocol(t *testing.T) {
+	env := sessionEnv("s1", nil)
+	if v, ok := lookupEnv(env, "PI_FORCE_IMAGE_PROTOCOL"); !ok || v != "iterm2" {
+		t.Fatalf("PI_FORCE_IMAGE_PROTOCOL = %q, %v; want iterm2", v, ok)
+	}
+	env = sessionEnv("s1", []string{"PI_FORCE_IMAGE_PROTOCOL=other"})
+	def, extra := -1, -1
+	for i, kv := range env {
+		switch kv {
+		case "PI_FORCE_IMAGE_PROTOCOL=iterm2":
+			def = i
+		case "PI_FORCE_IMAGE_PROTOCOL=other":
+			extra = i
+		}
+	}
+	if def < 0 || extra < 0 || def > extra {
+		t.Fatalf("default entry at %d, extra at %d: want the default first", def, extra)
+	}
+	if v, _ := lookupEnv(env, "PI_FORCE_IMAGE_PROTOCOL"); v != "other" {
+		t.Fatalf("PI_FORCE_IMAGE_PROTOCOL = %q, want other", v)
+	}
+}
+
+// A pane that launches codex gets the sixel terminal and the core's terminfo
+// directory, in its process environment and its persisted record.
+func TestCreateCodexTermEnv(t *testing.T) {
+	if _, err := exec.LookPath("tic"); err != nil {
+		t.Skip("tic not available")
+	}
+	t.Setenv("TERMINFO_DIRS", "")
+	home := shortHome(t)
+	serve(t, home)
+	c := mustClient(t, home)
+	ctx := context.Background()
+	s, err := c.Create(ctx, CreateOptions{
+		Command: []string{"/bin/sh", "-c", `printf 'term=%s end\n' "$TERM"; exec cat`},
+		Dir:     t.TempDir(),
+		Input:   "codex",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Kill(ctx, s.ID) }()
+	stream, err := c.Attach(ctx, s.ID, "view")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.Close() }()
+	readUntil(t, stream, "term=xterm-256color-sixel end", 5*time.Second)
+
+	dir := filepath.Join(home, "terminfo")
+	wantTerm := "TERM=xterm-256color-sixel"
+	wantDirs := "TERMINFO_DIRS=" + dir + ":"
+	waitFor(t, "codex record env", func() bool {
+		recs, err := readRecords(home)
+		if err != nil {
+			return false
+		}
+		for _, r := range recs {
+			if r.ID == s.ID && slices.Contains(r.Env, wantTerm) && slices.Contains(r.Env, wantDirs) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// A plain shell pane keeps the default terminal description.
+func TestCreateShellKeepsDefaultTerm(t *testing.T) {
+	home := shortHome(t)
+	serve(t, home)
+	c := mustClient(t, home)
+	ctx := context.Background()
+	s, err := c.Create(ctx, CreateOptions{
+		Command: []string{"/bin/sh", "-c", `printf 'term=%s end\n' "$TERM"; exec cat`},
+		Dir:     t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Kill(ctx, s.ID) }()
+	stream, err := c.Attach(ctx, s.ID, "view")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.Close() }()
+	readUntil(t, stream, "term=xterm-256color end", 5*time.Second)
 }

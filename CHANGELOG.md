@@ -7,6 +7,78 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.28] - 2026-12-16
+
+### Added
+
+- An agent can be deleted from its page (Delete, beside Duplicate). The dialog lists what the delete detaches first: its chat routes, its rooms (a room left without a lead or members is deleted; a leaving lead hands over to the first member), other agents' subagent lists and the knowledge agent; workflows it guarded move to lana. The agent's folder is removed for good; its chats stay in History. The lana agent cannot be deleted. API: `DELETE /v1/agents/{name}?expected_version=…`, with `dry_run=1` to preview.
+
+### Changed
+
+- New space: when you type a path, clicking a folder (or Enter on it) opens it and lists its subfolders; "Use …" picks the folder. The "In …" heading goes up one folder, and so does ← at the start of the input.
+- Tooltips are drawn in one layer above the page and above dialogs: they sit next to their item, flip when there is no room and stay inside the window. They no longer add a scrollbar to a list (Manage spaces) or get cut off at a narrow pane's edge, and the pane header's tooltips hang from their item instead of the header's left edge.
+- All spaces in the Workbench panel shows no ring for idle rows, as in one space's list.
+
+## [0.6.0-beta.27] - 2026-12-16
+
+### Changed
+
+- Workbench panes that wait to be opened after a restart are named by the conversation they will resume, in the panel, the tab and the launcher: the Claude Code task title (or its `/rename` name), the Codex thread name or the Antigravity conversation title. The core reads only the end of a Claude Code transcript, once, and caches it.
+- A narrow Workbench pane keeps its header tidy: under 680 px the state is its dot, Restored an icon and the account an icon button, so the folder and the branch keep their room.
+- The branch, shared warning, Restored, account and (when compact) state in a pane header show the app's tooltip instead of the slow browser one, and the tooltip always stays inside the pane.
+
+### Fixed
+
+- Restored reads well in the light theme, the pane tool buttons lose a stray shadow, and the Accounts search box has one border.
+
+### Upgrade notes
+
+- The conversation names of waiting panes need the new Workbench core: use Settings → Workbench → Restart Workbench once after updating.
+
+## [0.6.0-beta.26] - 2026-12-16
+
+### Added
+
+- Run here: a Workbench terminal sitting at its shell prompt has a "Run agent" button in its header. It opens the Accounts list, where Run here starts Claude Code, Antigravity or Codex on the chosen account in that terminal. Quitting the agent returns to the prompt.
+- Codex and Antigravity panes are named by their conversation in the panel and the tab tooltip, as Claude Code panes are by their task. The name follows `/rename`.
+
+### Fixed
+
+- Agent panes that wait to be opened after a restart (restore mode "when opened") stay in the panel as Claude Code, Codex or Antigravity instead of disappearing as a shell.
+- An Antigravity pane restored with `agy --continue` finds its conversation again, so its name, its chat view and Switch here work.
+
+### Upgrade notes
+
+- Run here and the Codex and Antigravity pane names need the new Workbench core: use Settings → Workbench → Restart Workbench once after updating. Until then Run here offers the restart or a new tab.
+
+## [0.6.0-beta.25] - 2026-12-16
+
+### Added
+
+- Workbench terminals show inline images. omp draws them in every pane (iTerm2 images). Codex draws them over sixel in panes started as Codex (New space, an account's New tab, or a restored Codex pane). A Codex typed by hand into a shell pane still shows no images.
+- The terminal's pixel size reaches the pane, so programs can size their images to the cells.
+
+### Changed
+
+- Replay after reattach or reload leaves images out, so a long image can never come back as a block of text.
+
+## [0.6.0-beta.24] - 2026-12-15
+
+### Added
+
+- Workbench New space (⇧⌘T, "+ New space", the phone's New space) opens a dialog instead of a shell in `~`. Pick the folder first, then the agent:
+  - the folder step lists recent folders, the folders of your other spaces, Browse… (steps through folders inside the dialog, also on a phone) and a typed path (`~/…`, Tab completes);
+  - the next step is the ⌘T list: Shell, Claude Code, Antigravity and Codex with their accounts. Enter makes a space named after the folder; ⌘⏎ adds a shell beside the agent.
+- New space and ⌘T select the agent you started last and remember its account.
+- Settings → Workbench, a new tab: New spaces (what a new space starts with, the agent, the account, clear the recent folders), Restore, the Workbench core with Restart Workbench, and the agent hooks (moved from General).
+- Restore agents: Claude Code, Antigravity and Codex panes resume when you first open them after a restart (default), at startup as before, or never. Many restored agents no longer start all at once after a login.
+- Workbench agent hooks cover Codex too. Run `/hooks` in Codex once and trust Lana's hooks.
+
+### Fixed
+
+- The ⌘T launcher's filter no longer shows the app's input border and focus ring.
+- The panel's New space tooltip opens inside the panel instead of being cut at its edge.
+
 ## [0.6.0-beta.23] - 2026-12-15
 
 ### Fixed

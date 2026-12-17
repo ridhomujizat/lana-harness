@@ -2,8 +2,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent, KeyboardEvent } from "react";
 import { ApiError, errorMessage } from "../api/client";
-import { duplicateAgent, listAgents, updateAgent } from "../api/agents";
-import type { Agent, AgentWriteFields } from "../api/agents";
+import { deleteAgent, duplicateAgent, listAgents, updateAgent } from "../api/agents";
+import type { Agent, AgentDetached, AgentWriteFields } from "../api/agents";
+import { configVersion } from "../api/teams";
 import { getModels } from "../api/models";
 import type { CatalogEffort, CatalogModel } from "../api/models";
 import { getConfig } from "../api/settings";
@@ -655,6 +656,129 @@ function DuplicateAgentDialog({
   );
 }
 
+/* The default agent runs knowledge and Tanya Lana; it cannot be deleted
+   (owner, 2026-12-16). */
+const PROTECTED_AGENT = "lana";
+
+/* One line per thing the delete detaches, from the dry run. */
+function detachedLines(detached: AgentDetached): string[] {
+  const lines: string[] = [];
+  if (detached.routes > 0) {
+    lines.push(
+      detached.routes === 1
+        ? "1 chat route stops pointing at it."
+        : detached.routes + " chat routes stop pointing at it."
+    );
+  }
+  if (detached.teams_updated.length > 0) {
+    lines.push("It leaves the rooms " + detached.teams_updated.join(", ") + ".");
+  }
+  if (detached.teams_deleted.length > 0) {
+    lines.push(
+      "The rooms " +
+        detached.teams_deleted.join(", ") +
+        " are deleted, as no one else is left in them."
+    );
+  }
+  if (detached.subagent_of.length > 0) {
+    lines.push("It stops being a subagent of " + detached.subagent_of.join(", ") + ".");
+  }
+  if (detached.knowledge_agent) {
+    lines.push("Knowledge goes back to its default agent.");
+  }
+  if (detached.workflows.length > 0) {
+    lines.push(
+      "Lana guards the workflows " +
+        detached.workflows.map((wf) => wf.name || wf.id).join(", ") +
+        "."
+    );
+  }
+  return lines;
+}
+
+interface DeleteAgentDialogProps {
+  agent: Agent;
+  onClose: () => void;
+  onDeleted: () => void;
+}
+
+function DeleteAgentDialog({ agent, onClose, onDeleted }: DeleteAgentDialogProps) {
+  const announce = useAnnounce();
+  const label = displayLabel(agent) || agent.name;
+  const [preview, setPreview] = useState<AgentDetached | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [details, setDetails] = useState<unknown[]>([]);
+
+  useEffect(() => {
+    let live = true;
+    deleteAgent(agent.name, { dryRun: true })
+      .then((res) => {
+        if (live) setPreview(res.detached);
+      })
+      .catch((failure) => {
+        if (live) setError(errorMessage(failure));
+      });
+    return () => {
+      live = false;
+    };
+  }, [agent.name]);
+
+  async function remove() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setDetails([]);
+    try {
+      await deleteAgent(agent.name, { expectedVersion: await configVersion() });
+      announce("Agent " + label + " deleted.");
+      onDeleted();
+    } catch (failure) {
+      setError(errorMessage(failure));
+      setDetails(failure instanceof ApiError ? failure.details : []);
+      announce("Could not delete the agent. " + errorMessage(failure));
+      setBusy(false);
+    }
+  }
+
+  const lines = preview ? detachedLines(preview) : [];
+  return (
+    <Dialog title="Delete agent" dismissible={!busy} onClose={onClose}>
+      <div className="agent-dialog-form">
+        <p className="hint">
+          Delete <strong>{label}</strong> and its folder: AGENT.md, memory,
+          knowledge, avatar and files. This cannot be undone. Its chats stay in
+          History.
+        </p>
+        {lines.length > 0 ? (
+          <ul className="hint">
+            {lines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        ) : null}
+        {error ? (
+          <div role="alert">
+            <p className="err">
+              <Ic name="circle-alert" size={12} />
+              {error}
+            </p>
+            <DetailsList details={details} />
+          </div>
+        ) : null}
+        <div className="dialog-actions">
+          <Button variant="secondary" disabled={busy} data-autofocus onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="danger" loading={busy} disabled={busy || (!preview && !error)} onClick={remove}>
+            {busy ? "Deleting…" : "Delete agent"}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 export interface AgentDetailPageProps {
   name?: string;
   tab?: string;
@@ -683,6 +807,7 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
   const [headerError, setHeaderError] = useState("");
   const [startBusy, setStartBusy] = useState(false);
   const [duplicateOpen, setDuplicateOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   /* A legacy runtime = "claude-code" file is rewritten on the next save. */
   const [legacyRuntime, setLegacyRuntime] = useState(false);
   const { accounts } = useClaudeAccounts();
@@ -1455,6 +1580,11 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
             <Button variant="ghost" onClick={() => setDuplicateOpen(true)}>
               Duplicate
             </Button>
+            {agent.name !== PROTECTED_AGENT ? (
+              <Button variant="ghost" onClick={() => setDeleteOpen(true)}>
+                Delete
+              </Button>
+            ) : null}
           </div>
         </header>
       ) : null}
@@ -2211,6 +2341,17 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
           onClose={() => setDuplicateOpen(false)}
           onDuplicated={(createdName) => {
             window.location.hash = agentHref(createdName);
+          }}
+        />
+      ) : null}
+
+      {deleteOpen ? (
+        <DeleteAgentDialog
+          agent={agent}
+          onClose={() => setDeleteOpen(false)}
+          onDeleted={() => {
+            setDeleteOpen(false);
+            window.location.hash = "#/agents";
           }}
         />
       ) : null}

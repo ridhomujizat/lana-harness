@@ -115,6 +115,10 @@ type Session struct {
 	// and AgentState is its screen-derived state (spec 55 A3).
 	Agent      string `json:"agent"`
 	AgentState string `json:"agent_state"`
+	// AgentTitle is the name the agent gave the running conversation (Codex
+	// thread_name, agy conversation title), for agents that do not set a
+	// terminal title.
+	AgentTitle string `json:"agent_title,omitempty"`
 	// Restored is when the session was brought back after a core restart,
 	// omitted when it was not; ResumedAgent is the agent whose conversation was
 	// typed into it at restore, omitted when nothing was typed (spec 60
@@ -223,8 +227,14 @@ const FeatureCreateInput = "create_input"
 // unknown op, so the client asks first and reports ErrCoreOutdated.
 const FeatureSwitchAccount = "switch_account"
 
+// FeatureTypeInput is the Hello feature of a core that serves the "type_input"
+// op, which types a line and a carriage return into an open session. An older
+// core answers it as an unknown op, so the client asks first and reports
+// ErrCoreOutdated.
+const FeatureTypeInput = "type_input"
+
 // coreFeatures are the features this core advertises in its Hello.
-var coreFeatures = []string{FeatureCreateInput, FeatureSwitchAccount}
+var coreFeatures = []string{FeatureCreateInput, FeatureSwitchAccount, FeatureTypeInput}
 
 // SwitchOptions asks the core to continue a pane's conversation on another
 // account (spec 82 REQ-WAS-002). Agent is "claude" ("" too) or "agy" (spec
@@ -294,12 +304,18 @@ func isLegacyInputCommand(argv []string) bool {
 
 // Request is a line of the control connection, from the client.
 type Request struct {
-	ID     int64           `json:"id"`
-	Op     string          `json:"op"`
-	SID    string          `json:"sid,omitempty"`
-	Mode   string          `json:"mode,omitempty"`
-	Cols   int             `json:"cols,omitempty"`
-	Rows   int             `json:"rows,omitempty"`
+	ID   int64  `json:"id"`
+	Op   string `json:"op"`
+	SID  string `json:"sid,omitempty"`
+	Mode string `json:"mode,omitempty"`
+	Cols int    `json:"cols,omitempty"`
+	Rows int    `json:"rows,omitempty"`
+	// Width and Height are the terminal area in CSS pixels, 0 when unknown.
+	Width  int `json:"width,omitempty"`
+	Height int `json:"height,omitempty"`
+	// Input is the bytes a type_input request writes to the pty: one line and
+	// its trailing carriage return.
+	Input  string          `json:"input,omitempty"`
 	Create *CreateOptions  `json:"create,omitempty"`
 	Layout json.RawMessage `json:"layout,omitempty"`
 	Switch *SwitchOptions  `json:"switch,omitempty"`

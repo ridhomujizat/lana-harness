@@ -222,9 +222,16 @@ func (b *workbenchBackend) SwitchAccount(ctx context.Context, id, agent, configD
 	})
 }
 
-func (b *workbenchBackend) Resize(ctx context.Context, id string, cols, rows int) error {
+func (b *workbenchBackend) TypeInput(ctx context.Context, id, text string) error {
 	_, err := workbenchDo(b, ctx, func(c *workbench.Client) (struct{}, error) {
-		return struct{}{}, c.Resize(ctx, id, cols, rows)
+		return struct{}{}, c.TypeInput(ctx, id, text)
+	})
+	return err
+}
+
+func (b *workbenchBackend) Resize(ctx context.Context, id string, cols, rows, width, height int) error {
+	_, err := workbenchDo(b, ctx, func(c *workbench.Client) (struct{}, error) {
+		return struct{}{}, c.Resize(ctx, id, cols, rows, width, height)
 	})
 	return err
 }

@@ -11,6 +11,7 @@ import {
   isAgent,
   programName,
   sessionTitle,
+  shownAgent,
   taskTitle,
   spaceCwd,
   spaceLabel,
@@ -272,7 +273,7 @@ function SessionRow({
      program ("Claude Code", "Antigravity", "zsh ~"). */
   const task = taskTitle(session);
   const folder = folderOf(session);
-  const name = task || (session.agent ? programName(session) : programName(session) + " " + folder);
+  const name = task || (shownAgent(session) ? programName(session) : programName(session) + " " + folder);
   const state = status === "blocked" ? "Needs you" : STATUS_LABEL[status];
   /* A working or waiting agent closes on a second click, so a stray click
      on the hover button never kills a running turn. */
