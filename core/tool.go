@@ -92,6 +92,14 @@ type ToolCtx struct {
 	// DeferredTools holds the spec of every deferrable tool of the turn, for
 	// the tool_search tool (REQ-DTL-004). It is empty when deferral is off.
 	DeferredTools []ToolSpec
+	// LoadedTools lists the deferred tool names already loaded in this session
+	// so tool_search avoids re-sending schemas for active tools.
+	LoadedTools []string
+	// NativeToolLoading is true when the runner automatically attaches the full
+	// ToolSpec of loaded tools to the next model step's tool list, allowing
+	// tool_search to return compact summaries instead of duplicating raw JSON
+	// schemas in conversation history.
+	NativeToolLoading bool
 }
 
 // Background-job status values (REQ-JOB-010).
@@ -163,6 +171,9 @@ type ToolOutput struct {
 	// Usage is the token usage of child turns. It is added to the parent step
 	// usage and never serialized into the tool result.
 	Usage *Usage `json:"-"`
+	// SavedChars is the number of output characters saved by smart cleaning,
+	// condensing, or spilling before storing the tool result.
+	SavedChars int `json:"saved_chars,omitempty"`
 }
 
 // ToolCall is one tool call.

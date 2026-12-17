@@ -209,10 +209,12 @@ func TestResolvePolicyCatalog(t *testing.T) {
 		output   int64
 		trigger  int64
 	}{
-		{"deepseek-flash window", core.AgentConfig{Model: "deepseek-flash"}, 0, "", 1048576, 32000, 838860},
+		{"deepseek-flash window", core.AgentConfig{Model: "deepseek-flash"}, 0, "", 1048576, 32000, defaultMaxTrigger},
+		{"deepseek-flash explicit context_window uncaps trigger", core.AgentConfig{Model: "deepseek-flash", ContextWindow: 1048576}, 0, "", 1048576, 32000, 838860},
+		{"deepseek-flash explicit threshold uncaps trigger", core.AgentConfig{Model: "deepseek-flash", CompactionThreshold: 0.8}, 0, "", 1048576, 32000, 838860},
 		{"deepseek-chat window", core.AgentConfig{Model: "deepseek-chat"}, 0, "", 128000, 8192, 102400},
-		{"effort off keeps the plain output", core.AgentConfig{Model: "deepseek-flash"}, 0, "off", 1048576, 8192, 838860},
-		{"request max_tokens wins", core.AgentConfig{Model: "deepseek-flash"}, 2000, "", 1048576, 2000, 838860},
+		{"effort off keeps the plain output", core.AgentConfig{Model: "deepseek-flash"}, 0, "off", 1048576, 8192, defaultMaxTrigger},
+		{"request max_tokens wins", core.AgentConfig{Model: "deepseek-flash"}, 2000, "", 1048576, 2000, defaultMaxTrigger},
 		{"agent context_window caps the thinking output", core.AgentConfig{Model: "deepseek-flash", ContextWindow: 64000}, 0, "", 64000, 16000, 40000},
 		{"unknown model keeps the default", core.AgentConfig{Model: "unknown"}, 0, "", 128000, 8192, 102400},
 		{"thinking model on a small window", core.AgentConfig{Model: "deepseek-flash", ContextWindow: 24000}, 0, "", 24000, 6000, 15000},
@@ -243,6 +245,46 @@ func TestResolvePolicyCatalog(t *testing.T) {
 				t.Fatalf("retained=%d, want a positive tail", got)
 			}
 		})
+	}
+}
+
+// On a 1M-context model without explicit context_window/compaction overrides,
+// the default trigger and retained tail are capped so large tool outputs prune
+// before the session balloons to 200K+ tokens per step.
+func TestLargeWindowDefaultTriggerPrunesToolResults(t *testing.T) {
+	provider := &recordProvider{text: "condensed"}
+	store, info, service := newService(t, provider, core.Config{Agents: map[string]core.AgentConfig{
+		"coder": {Provider: "mock", Model: "deepseek-v4.1-flash"},
+	}})
+	chain := []core.LLMTarget{{Provider: "mock", Model: "deepseek-v4.1-flash"}}
+	pol := service.resolvePolicy("coder", chain, 0, "")
+	if pol.trigger() != defaultMaxTrigger || pol.retained() != defaultMaxRetain {
+		t.Fatalf("policy trigger=%d retained=%d, want %d/%d", pol.trigger(), pol.retained(), defaultMaxTrigger, defaultMaxRetain)
+	}
+
+	// 30 tool steps x 16,000 chars = 480,000 chars (~120,000 tokens > 102,400 trigger).
+	seedToolSteps(t, store, info.ID, 30, 16000)
+	if _, err := service.CompactIfNeeded(context.Background(), core.CompactRequest{
+		SessionID: info.ID, AgentName: "coder", Provider: "mock", Model: "deepseek-v4.1-flash",
+		System: "head", Trigger: "pressure",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := store.ChainEvents(context.Background(), info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pruned := 0
+	for _, event := range events {
+		if event.Kind == core.KindToolResultPruned {
+			pruned++
+		}
+	}
+	if pruned == 0 {
+		t.Fatal("expected old oversized tool results to be pruned on 1M-window model")
+	}
+	if provider.count() != 0 {
+		t.Fatalf("summary calls = %d, want 0 (pruning alone should relieve 120K -> ~56K)", provider.count())
 	}
 }
 

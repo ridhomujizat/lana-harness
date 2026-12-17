@@ -172,7 +172,7 @@ func TestAgentListShowEdit(t *testing.T) {
 		t.Fatalf("edit unknown exit = %d", code)
 	}
 	out, code = captureStdout(t, func() int { return agentShow([]string{"helper", "--prompt"}) })
-	if code != 0 || !strings.HasPrefix(out, "You are helper") || !strings.Contains(out, "- channel: cli") {
+	if code != 0 || !strings.Contains(out, "You are helper") || !strings.Contains(out, "- channel: cli") {
 		t.Fatalf("show --prompt = %q", out)
 	}
 }

@@ -1,7 +1,9 @@
 package codex
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +66,7 @@ func buildRequestBody(req core.ChatRequest) ([]byte, error) {
 		Store:             false,
 		Stream:            true,
 		Include:           []string{"reasoning.encrypted_content"},
+		PromptCacheKey:    codexPromptCacheKey(req),
 		MaxOutputTokens:   req.MaxTokens,
 	}
 	for _, spec := range req.Tools {
@@ -83,6 +86,20 @@ func buildRequestBody(req core.ChatRequest) ([]byte, error) {
 		out.Reasoning = &wireReasoning{Effort: effort, Summary: "auto"}
 	}
 	return json.Marshal(out)
+}
+
+// codexPromptCacheKey computes a stable cache routing key from the model and
+// head system prompt (excluding mutable mid-session tool additions) so turns
+// stay pinned to the same provider cache shard even after deferred tools load.
+func codexPromptCacheKey(req core.ChatRequest) string {
+	if req.System == "" {
+		return ""
+	}
+	h := sha256.New()
+	h.Write([]byte(req.Model))
+	h.Write([]byte{0})
+	h.Write([]byte(req.System))
+	return "lana:" + hex.EncodeToString(h.Sum(nil))[:32]
 }
 
 // buildInput maps lana messages to Responses input items (REQ-CDX-004).

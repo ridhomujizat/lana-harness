@@ -232,6 +232,17 @@ export function regenerateSessionTitle(id: string): Promise<SessionDetail> {
   );
 }
 
+export interface SessionUsageBreakdown {
+  system_tokens: number;
+  tool_definitions_tokens: number;
+  memory_tokens: number;
+  conversation_tokens: number;
+  tool_results_tokens: number;
+  cache_hit_pct: number;
+  uncached_input_tokens: number;
+  tool_output_saved_tokens: number;
+}
+
 /* The session's token totals and its context meter: the size of the last
    model call, the context window and the size at which it compacts on its
    own (0 when unknown). */
@@ -242,6 +253,7 @@ export interface SessionUsage {
   context_tokens: number;
   context_window: number;
   compact_at: number;
+  breakdown?: SessionUsageBreakdown;
 }
 
 export function getSessionUsage(id: string): Promise<SessionUsage> {

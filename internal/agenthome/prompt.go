@@ -41,6 +41,7 @@ type ToolNote struct {
 // PromptInput is the data for one system prompt.
 type PromptInput struct {
 	Persona   string
+	Job       string
 	User      []string
 	Memory    []string
 	ToolNotes []ToolNote
@@ -98,6 +99,7 @@ type Section struct {
 // The section names.
 const (
 	SectionPersona       = "persona"
+	SectionJob           = "job"
 	SectionTeam          = "team"
 	SectionUser          = "user"
 	SectionMemory        = "memory"
@@ -109,12 +111,27 @@ const (
 	SectionRuntime       = "runtime"
 )
 
-// BuildSections renders the named system prompt sections in order. Empty
-// sections are skipped (REQ-LTC-002).
+// BuildSections renders the named system prompt sections in cache-friendly
+// order: shared core instructions and stable tool guidance first (reusable
+// across agents with the same toolset), followed by agent-specific persona,
+// job, team, user preferences, memory, skills, project context, and runtime
+// metadata. Empty sections are skipped (REQ-LTC-002).
 func BuildSections(in PromptInput) []Section {
 	sections := []Section{}
+	sections = append(sections, Section{Name: SectionBlockers, Text: blockerRules(in.HasMCP)})
+	if notes := toolNotes(in.ToolNotes); notes != "" {
+		sections = append(sections, Section{Name: SectionToolNotes, Text: notes})
+	}
+	// REQ-DTL-003: the deferred tools section stays next to tool notes in the
+	// stable shared prefix and never changes on load.
+	if deferred := deferredToolsSection(in.DeferredTools); deferred != "" {
+		sections = append(sections, Section{Name: SectionDeferredTools, Text: deferred})
+	}
 	if persona := strings.TrimSpace(in.Persona); persona != "" {
 		sections = append(sections, Section{Name: SectionPersona, Text: persona})
+	}
+	if job := strings.TrimSpace(in.Job); job != "" {
+		sections = append(sections, Section{Name: SectionJob, Text: "# Your job\n" + job})
 	}
 	if len(in.Roster) > 0 {
 		text := "# Your team\n" + roster(in.Roster)
@@ -137,20 +154,9 @@ func BuildSections(in PromptInput) []Section {
 		}
 		sections = append(sections, Section{Name: SectionSkills, Text: strings.Join(lines, "\n")})
 	}
-	// REQ-PCX-002: the project section sits after the skills and before the
-	// tool notes. Empty input adds no section.
 	if in.Project != "" {
 		sections = append(sections, Section{Name: SectionProject, Text: in.Project})
 	}
-	if notes := toolNotes(in.ToolNotes); notes != "" {
-		sections = append(sections, Section{Name: SectionToolNotes, Text: notes})
-	}
-	// REQ-DTL-003: the deferred tools section sits after the tool notes and
-	// before the blockers. Empty input adds no section.
-	if deferred := deferredToolsSection(in.DeferredTools); deferred != "" {
-		sections = append(sections, Section{Name: SectionDeferredTools, Text: deferred})
-	}
-	sections = append(sections, Section{Name: SectionBlockers, Text: blockerRules(in.HasMCP)})
 	sections = append(sections, Section{Name: SectionRuntime, Text: "# Runtime context\n" + runtimeContext(in)})
 	return sections
 }
@@ -189,22 +195,31 @@ func toolNotes(notes []ToolNote) string {
 }
 
 // deferredToolsSection renders the deferred tools section (REQ-DTL-003): a
-// short guide, then the deferrable names grouped by server, with servers and
-// names sorted. It contains no schema and does not change on load. Names that
-// are not mcp__<server>__<tool> are skipped, because only MCP tools are
-// deferred. "" means no section.
+// short guide, then the deferrable built-in names and MCP names grouped by
+// server, with servers and names sorted. It contains no schema and does not
+// change on load. "" means no section.
 func deferredToolsSection(names []string) string {
+	var builtins []string
 	byServer := map[string][]string{}
-	for _, name := range names {
-		server, _, ok := splitMCPToolName(name)
-		if !ok {
+	hasSecretRequest := false
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" {
 			continue
 		}
-		byServer[server] = append(byServer[server], name)
+		if server, _, ok := splitMCPToolName(name); ok {
+			byServer[server] = append(byServer[server], name)
+			continue
+		}
+		if name == "secret_request" {
+			hasSecretRequest = true
+		}
+		builtins = append(builtins, name)
 	}
-	if len(byServer) == 0 {
+	if len(builtins) == 0 && len(byServer) == 0 {
 		return ""
 	}
+	sort.Strings(builtins)
 	servers := make([]string, 0, len(byServer))
 	for server := range byServer {
 		servers = append(servers, server)
@@ -212,9 +227,15 @@ func deferredToolsSection(names []string) string {
 	sort.Strings(servers)
 	lines := []string{
 		"# Deferred tools",
-		"These MCP tools are deferred: the prompt lists only their names, not their schemas.",
-		"Call tool_search with keywords, or select:<name>, to see a tool's description and parameters and load it.",
+		"These tools are deferred: the prompt lists only their names, not their schemas.",
+		"Call tool_search once with select:<name1>,<name2> (or keywords) to load only the exact tools you need.",
 		"You can also call a deferred tool directly by its name.",
+	}
+	if hasSecretRequest {
+		lines = append(lines, "Never ask the owner to paste API keys, tokens, or passwords in chat; load and use secret_request instead.")
+	}
+	if len(builtins) > 0 {
+		lines = append(lines, "built-in: "+strings.Join(builtins, ", "))
 	}
 	for _, server := range servers {
 		tools := byServer[server]

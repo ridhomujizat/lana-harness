@@ -123,6 +123,25 @@ func TestPromptWithoutAgentHome(t *testing.T) {
 	}
 }
 
+func TestPromptUsesOnlyThisAgentsJobAndMemory(t *testing.T) {
+	h := newHarness(t, mock.Script{Responses: []mock.Response{textResponse("one"), textResponse("two")}}, nil)
+	writeHomeFile(t, h.home, "assistant", "JOB.md", "Draft status reports.")
+	writeHomeFile(t, h.home, "assistant", "MEMORY.md", "Lead with risks.")
+	writeHomeFile(t, h.home, "other", "JOB.md", "Organize receipts.")
+	writeHomeFile(t, h.home, "other", "MEMORY.md", "Group by expense.")
+	h.run(t, "hi")
+	prompt := h.systemPrompts(t)[0]
+	if !strings.Contains(prompt, "# Your job\nDraft status reports.") || !strings.Contains(prompt, "Lead with risks.") ||
+		strings.Contains(prompt, "Organize receipts.") || strings.Contains(prompt, "Group by expense.") {
+		t.Fatalf("wrong job or memory:\n%s", prompt)
+	}
+	writeHomeFile(t, h.home, "assistant", "JOB.md", "Draft release notes.")
+	h.run(t, "again")
+	if update := userText(h.lastUserMessage(t)); !strings.Contains(update, "# Your job\nDraft release notes.") {
+		t.Fatalf("missing job update:\n%s", update)
+	}
+}
+
 func TestPromptFromAgentHome(t *testing.T) {
 	h := newHarness(t, mock.Script{Responses: []mock.Response{textResponse("one"), textResponse("two")}}, nil)
 	writeHomeFile(t, h.home, "assistant", "AGENT.md", "You are the home persona.")
@@ -196,7 +215,7 @@ func TestPromptFileWinsOverAgentHome(t *testing.T) {
 	writeHomeFile(t, h.home, "assistant", "AGENT.md", "You are the home persona.")
 	h.run(t, "hi")
 	prompt := h.systemPrompts(t)[0]
-	if !strings.HasPrefix(prompt, "You are from prompt_file.") || strings.Contains(prompt, "home persona") {
+	if !strings.Contains(prompt, "You are from prompt_file.") || strings.Contains(prompt, "home persona") {
 		t.Fatalf("prompt_file should win:\n%s", prompt)
 	}
 }

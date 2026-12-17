@@ -8,6 +8,10 @@ import { compactSession } from "../api/turns";
    button shows how full the session's context window is; a click opens the
    details and a Compact context button. */
 
+export function formatTokenCount(n: number): string {
+  return Math.max(0, Math.round(n)).toLocaleString("en-US");
+}
+
 export function formatTokens(n: number): string {
   if (n >= 1_000_000) {
     const m = n / 1_000_000;
@@ -132,6 +136,48 @@ export function ContextMeter({
               <span className="ctx-bar-mark" style={{ left: Math.round((usage.compact_at / usage.context_window) * 100) + "%" }} />
             ) : null}
           </div>
+          {usage.breakdown ? (
+            <div className="ctx-breakdown" aria-label="Context usage breakdown">
+              <dl className="ctx-breakdown-list">
+                <div className="ctx-breakdown-row">
+                  <dt>System instructions</dt>
+                  <dd>{formatTokenCount(usage.breakdown.system_tokens)} tokens</dd>
+                </div>
+                <div className="ctx-breakdown-row">
+                  <dt>Tool definitions</dt>
+                  <dd>{formatTokenCount(usage.breakdown.tool_definitions_tokens)} tokens</dd>
+                </div>
+                <div className="ctx-breakdown-row">
+                  <dt>Memory</dt>
+                  <dd>{formatTokenCount(usage.breakdown.memory_tokens)} tokens</dd>
+                </div>
+                <div className="ctx-breakdown-row">
+                  <dt>Conversation</dt>
+                  <dd>{formatTokenCount(usage.breakdown.conversation_tokens)} tokens</dd>
+                </div>
+                <div className="ctx-breakdown-row">
+                  <dt>Tool results</dt>
+                  <dd>{formatTokenCount(usage.breakdown.tool_results_tokens)} tokens</dd>
+                </div>
+              </dl>
+              <dl className="ctx-breakdown-list ctx-breakdown-meta">
+                <div className="ctx-breakdown-row">
+                  <dt>Cache hit</dt>
+                  <dd>{usage.breakdown.cache_hit_pct.toFixed(1)}%</dd>
+                </div>
+                <div className="ctx-breakdown-row">
+                  <dt>Uncached input</dt>
+                  <dd>{formatTokenCount(usage.breakdown.uncached_input_tokens)} tokens</dd>
+                </div>
+                {usage.breakdown.tool_output_saved_tokens > 0 ? (
+                  <div className="ctx-breakdown-row">
+                    <dt>Tool output saved</dt>
+                    <dd>{formatTokenCount(usage.breakdown.tool_output_saved_tokens)} tokens</dd>
+                  </div>
+                ) : null}
+              </dl>
+            </div>
+          ) : null}
           <p className="ctx-pop-note">
             {usage.compact_at > 0
               ? "Compacts automatically at " + formatTokens(usage.compact_at) + " (" + Math.round((usage.compact_at / usage.context_window) * 100) + "%)."

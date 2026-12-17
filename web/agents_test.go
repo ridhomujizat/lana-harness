@@ -83,6 +83,61 @@ func t016ReadAgentTables(t *testing.T, path string) map[string]map[string]any {
 	return tables
 }
 
+func TestAgentsCreateCustomWorkingStyle(t *testing.T) {
+	s, store, cookie, csrf := newT016AgentsServer(t, t016AgentsConfig)
+	for _, invalid := range []string{`"  "`, `false`, `null`, `{}`} {
+		rr := serveAuth(s, settingsRequest(http.MethodPost, "/v1/agents", `{"name":"editor","instructions":`+invalid+`}`, cookie, csrf))
+		if rr.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("invalid instructions %s: %d %s", invalid, rr.Code, rr.Body.String())
+		}
+	}
+	const body = `{"name":"editor","template":"assistant","instructions":"Write in Indonesian.\nAsk before revising.","job":"Edit reports.","permission":"ask"}`
+	rr := serveAuth(s, settingsRequest(http.MethodPost, "/v1/agents", body, cookie, csrf))
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rr.Code, rr.Body.String())
+	}
+	paths := agenthome.Paths(store.home, "editor")
+	if got := readSetupFile(t, paths.Agent); got != "Write in Indonesian.\nAsk before revising.\n" {
+		t.Fatalf("instructions = %q", got)
+	}
+	if got := readSetupFile(t, paths.Job); got != "Edit reports." {
+		t.Fatalf("job = %q", got)
+	}
+	record := agentRecordFromMap(t016ReadAgentTables(t, store.path)["editor"])
+	if record.Permission != "ask" || !containsString(record.Tools, "memory_write") {
+		t.Fatalf("custom style changed permissions or tools: %+v", record)
+	}
+}
+
+func TestAgentsCreateWithJustNameOrOptionalJob(t *testing.T) {
+	s, store, cookie, csrf := newT016AgentsServer(t, t016AgentsConfig)
+	create := func(body string, status int) {
+		t.Helper()
+		rr := serveAuth(s, settingsRequest(http.MethodPost, "/v1/agents", body, cookie, csrf))
+		if rr.Code != status {
+			t.Fatalf("create status = %d, body = %q", rr.Code, rr.Body.String())
+		}
+	}
+	create(`{"name":"alpha","model":"mock/other","job":"Review drafts."}`, http.StatusCreated)
+	create(`{"name":"helper"}`, http.StatusCreated)
+	create(`{"name":"too-long","job":"`+strings.Repeat("a", agenthome.JobLimit+1)+`"}`, http.StatusUnprocessableEntity)
+	tables := t016ReadAgentTables(t, store.path)
+	helper := agentRecordFromMap(tables["helper"])
+	if helper.Model != "coder" || helper.Provider != "mock" || !containsString(helper.Tools, "memory_write") || tables["too-long"] != nil {
+		t.Fatalf("unexpected agent config: %+v", tables)
+	}
+	if got := readSetupFile(t, agenthome.Paths(store.home, "alpha").Job); got != "Review drafts." {
+		t.Fatalf("job = %q", got)
+	}
+	paths := agenthome.Paths(store.home, "helper")
+	if got := readSetupFile(t, paths.Agent); !strings.Contains(got, "You are helper") {
+		t.Fatalf("persona = %q", got)
+	}
+	if _, err := os.Stat(paths.Job); !os.IsNotExist(err) {
+		t.Fatalf("expected no job for helper, got %v", err)
+	}
+}
+
 // TestAgentsCreateDuplicateAndNameCoversACWEB048 covers AC-WEB-048: create
 // writes the table and AGENT.md, a bad name is 422, duplicate copies only the
 // table and AGENT.md, and an existing name is 409 invalid_state.

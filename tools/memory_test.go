@@ -48,7 +48,7 @@ func TestMemoryTools(t *testing.T) {
 	if out.Status != core.ToolStatusSuccess || !strings.HasPrefix(out.Output, "removed 1 entry from memory") {
 		t.Fatalf("remove = %+v", out)
 	}
-	out = callMemory(t, write, tc, `{"target":"user","action":"add","content":"`+strings.Repeat("u", 2001)+`"}`)
+	out = callMemory(t, write, tc, `{"target":"user","action":"add","content":"Name: `+strings.Repeat("u", 1995)+`"}`)
 	if out.Status != core.ToolStatusError || out.Output != "user would be 2001/2000 characters; remove or merge entries first" {
 		t.Fatalf("over limit = %+v", out)
 	}
@@ -89,6 +89,48 @@ func TestMemoryUserWritesSharedFileCoversACMEM009(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "agents", "worker", "USER.md")); !os.IsNotExist(err) {
 		t.Fatalf("per-agent USER.md must not be created: %v", err)
+	}
+}
+
+func TestMemoryWriteSharedScopeGuard(t *testing.T) {
+	home := t.TempDir()
+	tc := core.ToolCtx{AgentName: "worker", Home: home}
+	write := NewMemoryWrite()
+
+	// Seed shared user file with valid personal identity.
+	out := callMemory(t, write, tc, `{"target":"user","action":"add","content":"Nama saya Ridho"}`)
+	if out.Status != core.ToolStatusSuccess {
+		t.Fatalf("add valid user identity = %+v", out)
+	}
+
+	// Attempting to add private project info to target=user redirects to agent memory.
+	out = callMemory(t, write, tc, `{"target":"user","action":"add","content":"Nama proyek privat adalah NILA-539"}`)
+	if out.Status != core.ToolStatusSuccess || !strings.Contains(out.Output, "added to memory") {
+		t.Fatalf("add private to user = %+v, want redirect to memory", out)
+	}
+	userData, _ := os.ReadFile(agenthome.SharedUser(home))
+	if strings.Contains(string(userData), "NILA-539") {
+		t.Fatalf("private info leaked into shared USER.md: %q", userData)
+	}
+	memData, _ := os.ReadFile(agenthome.Paths(home, "worker").Memory)
+	if !strings.Contains(string(memData), "NILA-539") {
+		t.Fatalf("private info missing from agent MEMORY.md: %q", memData)
+	}
+
+	// Attempting to replace a shared user entry with private content must fail.
+	out = callMemory(t, write, tc, `{"target":"user","action":"replace","old_text":"Nama saya Ridho","content":"KELAPA-741"}`)
+	if out.Status != core.ToolStatusError {
+		t.Fatalf("private replace into user must error, got %+v", out)
+	}
+	userData, _ = os.ReadFile(agenthome.SharedUser(home))
+	if !strings.Contains(string(userData), "Nama saya Ridho") || strings.Contains(string(userData), "KELAPA-741") {
+		t.Fatalf("shared USER.md corrupted after rejected replace: %q", userData)
+	}
+
+	// Removing an existing user entry remains allowed.
+	out = callMemory(t, write, tc, `{"target":"user","action":"remove","old_text":"Nama saya Ridho"}`)
+	if out.Status != core.ToolStatusSuccess {
+		t.Fatalf("remove user entry = %+v", out)
 	}
 }
 

@@ -62,11 +62,12 @@ export interface SetupInput {
   agent: {
     name: string;
     display_name?: string;
+    job?: string;
     template: string;
     workspace: string;
     permission: string;
   };
-  persona: {
+  persona?: {
     agentMd: string;
     userMd: string;
   };
@@ -121,16 +122,8 @@ export async function saveSetup(input: SetupInput): Promise<SetupSaveResponse> {
     config && typeof config.version === "string" ? config.version : "";
   /* display_name is sent only when the human name differs from the ID, so a
      wizard that kept them equal writes no extra config key. */
-  const agent: SetupInput["agent"] = {
-    name: input.agent.name,
-    template: input.agent.template,
-    workspace: input.agent.workspace,
-    permission: input.agent.permission,
-  };
-  const displayName = (input.agent.display_name || "").trim();
-  if (displayName && displayName !== input.agent.name.trim()) {
-    agent.display_name = displayName;
-  }
+  const agent = input.agent;
+  const displayName = agent.display_name?.trim();
   const body: Record<string, unknown> = {
     providers: input.providers.map((provider) => {
       const entry: Record<string, string> = {
@@ -147,17 +140,20 @@ export async function saveSetup(input: SetupInput): Promise<SetupSaveResponse> {
     model: input.model,
     agent: {
       name: agent.name,
-      ...(agent.display_name ? { display_name: agent.display_name } : {}),
+      ...(displayName && displayName !== agent.name.trim() ? { display_name: displayName } : {}),
+      ...(agent.job?.trim() ? { job: agent.job.trim() } : {}),
       template: agent.template,
       workspace: agent.workspace,
       permission: agent.permission,
     },
-    persona: {
-      agent_md: input.persona.agentMd,
-      user_md: input.persona.userMd,
-    },
     expected_version: expectedVersion,
   };
+  if (input.persona) {
+    body.persona = {
+      agent_md: input.persona.agentMd,
+      user_md: input.persona.userMd,
+    };
+  }
   if (input.fallback) {
     body.fallback = input.fallback;
   }

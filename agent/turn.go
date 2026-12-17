@@ -602,6 +602,11 @@ func (rn *Runner) buildPrompt(res resolvedAgent, skills []agenthome.Skill, unava
 		in.Persona = string(data)
 	}
 	if home.Dir != "" {
+		if data, err := os.ReadFile(home.Job); err == nil {
+			in.Job = string(data)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("cannot read agent job", "agent", res.name, "error", err)
+		}
 		if in.User, err = agenthome.ReadEntries(agenthome.SharedUser(rn.reg.home)); err != nil {
 			slog.Warn("cannot read user file", "agent", res.name, "error", err)
 		}
@@ -809,6 +814,10 @@ func (rn *Runner) promptHead(ctx context.Context) (promptHead, error) {
 	if err != nil {
 		return promptHead{}, err
 	}
+	return promptHeadFromEvents(chain)
+}
+
+func promptHeadFromEvents(chain []core.SessionEvent) (promptHead, error) {
 	head := promptHead{}
 	for _, event := range chain {
 		switch event.Kind {
@@ -938,6 +947,9 @@ func (rn *Runner) runTurn(ctx context.Context, initial inboxItem, turnID, contin
 			return rn.runNativeTurn(ctx, initial, turnID, continueReason, nativeResume{started: true, userStored: true})
 		}
 	}
+	if err == nil {
+		return rn.runNativeTurn(ctx, initial, turnID, continueReason, nativeResume{initialResolved: &resolved})
+	}
 	return rn.runNativeTurn(ctx, initial, turnID, continueReason, nativeResume{})
 }
 
@@ -960,8 +972,9 @@ func (rn *Runner) failTurn(ctx context.Context, turnID string, pe *core.Provider
 // failed before output (REQ-CCT-004): turn/start and the owner message are
 // already stored, so the loop starts with a model step over the history.
 type nativeResume struct {
-	started    bool
-	userStored bool
+	started         bool
+	userStored      bool
+	initialResolved *resolvedAgent
 }
 
 func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, continueReason string, resume nativeResume) (result TurnResult) {
@@ -1028,6 +1041,11 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 	// declarations to the finished label for the capture pass (REQ-MEM-011).
 	var lastResolved resolvedAgent
 	var lastSpecs []core.ToolSpec
+	var lastToolTokens int64
+	// specsDirty triggers rebuilding tool specs only when turnTools changes
+	// (first step or after deferred tools are loaded).
+	specsDirty := true
+	initialResolved := resume.initialResolved
 	// pendingReminder is the loop guard's reminder for the next request; it is
 	// set after a step's tool results and claimed as the next step input
 	// (REQ-TRL-010..014).
@@ -1181,11 +1199,18 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 			}
 		}
 
-		resolved, err := rn.resolve(ctx)
-		if err != nil {
-			runErr = runtimeError(err)
-			reason = "error"
-			goto finished
+		var resolved resolvedAgent
+		if initialResolved != nil {
+			resolved = *initialResolved
+			initialResolved = nil
+		} else {
+			var rerr error
+			resolved, rerr = rn.resolve(ctx)
+			if rerr != nil {
+				runErr = runtimeError(rerr)
+				reason = "error"
+				goto finished
+			}
 		}
 		if len(resolved.chain) == 0 {
 			// ADR 0020: lana's loop cannot call Claude Code targets.
@@ -1270,17 +1295,20 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 			offered, unavailable, skills := rn.offeredTools(ctx, resolved)
 			// REQ-DTL-001: split the offered tools into the ones a step sends
 			// and the deferrable ones withheld until a load. The session chain
-			// is read once here for both the loaded set (REQ-DTL-006) and the
-			// project-context seen set (REQ-PCX-004).
-			var chain []core.SessionEvent
-			if c, cerr := rn.reg.store.ChainEvents(ctx, rn.sessionID); cerr == nil {
-				chain = c
+			// is read once here for loaded tools (REQ-DTL-006), project-context
+			// seen files (REQ-PCX-004), and prompt head diffing (REQ-LTC-002).
+			chain, cerr := rn.reg.store.ChainEvents(ctx, rn.sessionID)
+			if cerr != nil {
+				runErr = runtimeError(cerr)
+				reason = "error"
+				goto finished
 			}
 			base, deferred := planDeferral(offered, resolved.cfg.DeferTools, rn.reg.mcpServerDeferrable, rn.toolSearchOK(resolved))
 			deferrable = deferred
 			turnTools = append(turnTools, base...)
 			loadedNames = loadedFromEvents(chain, deferrable)
 			turnTools = append(turnTools, loadedNames...)
+			specsDirty = true
 			// REQ-ECX-024: only an owner message can pick relevant memory, and
 			// only the first user message of the turn carries it.
 			ownerText := ""
@@ -1290,7 +1318,9 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 			// REQ-DTL-003: the deferred_tools section is rendered from the
 			// deferrable set, so a load never rewrites the prompt.
 			resolved.deferred = deferrable
-			built, err := rn.buildPrompt(resolved, skills, unavailable, rn.toolNotes(turnTools), len(resolved.mcp) > 0, ownerText, turnTools)
+			// Pass all enabled tools (active + deferred) for knowledge auto-recall
+			// so deferring knowledge_search never silently disables per-turn recall.
+			built, err := rn.buildPrompt(resolved, skills, unavailable, rn.toolNotes(turnTools), len(resolved.mcp) > 0, ownerText, enabledTools(turnTools, deferrable))
 			if err != nil {
 				runErr = runtimeError(err)
 				reason = "error"
@@ -1307,7 +1337,7 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 				projectTracker = projectctx.NewTracker(resolved.contextFiles, userHome(), resolved.workspace, seen)
 				projectTracker.MarkSeen(built.projectFiles...)
 			}
-			head, err := rn.promptHead(ctx)
+			head, err := promptHeadFromEvents(chain)
 			if err != nil {
 				runErr = runtimeError(err)
 				reason = "error"
@@ -1377,14 +1407,23 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 
 		// REQ-LPG-015: the report step sends the same tools as the earlier steps
 		// so the provider prefix cache stays valid; only the runtime note asks
-		// the model for text.
-		specs, err := rn.reg.tools.Specs(turnTools)
-		if err != nil {
-			runErr = runtimeError(err)
-			reason = "error"
-			goto finished
+		// the model for text. Tool specs are cached across steps until a
+		// deferred tool loads.
+		var specs []core.ToolSpec
+		if specsDirty {
+			var serr error
+			specs, serr = rn.reg.tools.Specs(turnTools)
+			if serr != nil {
+				runErr = runtimeError(serr)
+				reason = "error"
+				goto finished
+			}
+			lastSpecs = specs
+			lastToolTokens = estimateToolSpecTokens(specs)
+			specsDirty = false
+		} else {
+			specs = lastSpecs
 		}
-		lastSpecs = specs
 		control, err := rn.reg.hooks.AgentRequest.Call(ctx, core.RequestControl{})
 		if err != nil {
 			runErr = runtimeError(err)
@@ -1400,9 +1439,11 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 		}
 		// REQ-LTC-010: check for context pressure before every model call,
 		// including steps that only carry tool results. A failure is logged
-		// and the step continues.
+		// and the step continues. When compaction did not modify the history,
+		// reuse its derived messages to avoid re-reading the event chain.
+		var history []core.Message
 		if c := rn.reg.compactor(); c != nil {
-			if _, cerr := c.CompactIfNeeded(ctx, core.CompactRequest{
+			if cres, cerr := c.CompactIfNeeded(ctx, core.CompactRequest{
 				SessionID: rn.sessionID, TurnID: turnID, AgentName: resolved.name,
 				Provider: resolved.provider, Model: resolved.model,
 				Targets: resolved.chain, Requested: resolved.requested, System: prompt,
@@ -1410,13 +1451,18 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 				ReasoningEffort: resolved.reasoningEffort, Trigger: "pressure",
 			}); cerr != nil {
 				slog.Warn("compaction failed", "session_id", rn.sessionID, "turn_id", turnID, "error", cerr)
+			} else if cres.UptoSeq == 0 && cres.Messages != nil {
+				history = cres.Messages
 			}
 		}
-		history, err := rn.reg.store.DeriveMessages(writeCtx, rn.sessionID)
-		if err != nil {
-			runErr = runtimeError(err)
-			reason = "error"
-			goto finished
+		if history == nil {
+			var herr error
+			history, herr = rn.reg.store.DeriveMessages(writeCtx, rn.sessionID)
+			if herr != nil {
+				runErr = runtimeError(herr)
+				reason = "error"
+				goto finished
+			}
 		}
 		// REQ-ATT-003: a model that cannot see images gets the placeholder text
 		// instead of image bytes. The stored events are unchanged.
@@ -1560,6 +1606,8 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 				}
 				// REQ-DTL-004: tool_search reads the specs of the deferred tools.
 				toolCtx.DeferredTools = rn.deferredSpecs(deferrable)
+				toolCtx.LoadedTools = append([]string(nil), loadedNames...)
+				toolCtx.NativeToolLoading = true
 				// REQ-DTL-005: a deferred tool may be called directly, so the
 				// step runs against the step's tools plus every not-yet-loaded
 				// deferrable tool; name repair and validation see them too.
@@ -1628,7 +1676,7 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 				if status == "" {
 					status = core.ToolStatusError
 				}
-				if _, err := events.Append(writeCtx, core.EventDraft{Kind: core.KindToolResult, TurnID: turnID, Payload: core.ToolResultPayload{V: core.PayloadVersion, CallID: calls[i].CallID, Status: status, Output: output.Output, Images: output.Images}}); err != nil {
+				if _, err := events.Append(writeCtx, core.EventDraft{Kind: core.KindToolResult, TurnID: turnID, Payload: core.ToolResultPayload{V: core.PayloadVersion, CallID: calls[i].CallID, Status: status, Output: output.Output, Images: output.Images, SavedChars: output.SavedChars}}); err != nil {
 					runErr = runtimeError(err)
 					reason = "error"
 					goto finished
@@ -1648,6 +1696,7 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 					}
 					turnTools = append(turnTools, added...)
 					loadedNames = append(loadedNames, added...)
+					specsDirty = true
 				}
 				// REQ-TRL-010..014, REQ-LPG-002..007: advance the loop guard
 				// over this step's calls and results. The reminder rides the
@@ -1671,7 +1720,7 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 				}
 			}
 		}
-		if _, err := events.Append(writeCtx, core.EventDraft{Kind: core.KindStepEnd, TurnID: turnID, Payload: core.StepEnd{V: core.PayloadVersion, Step: step, Provider: served.Provider, Model: served.Model, Usage: usage, Effort: models.EffortFor(served.Model, resolved.reasoningEffort, nil)}}); err != nil {
+		if _, err := events.Append(writeCtx, core.EventDraft{Kind: core.KindStepEnd, TurnID: turnID, Payload: core.StepEnd{V: core.PayloadVersion, Step: step, Provider: served.Provider, Model: served.Model, Usage: usage, Effort: models.EffortFor(served.Model, resolved.reasoningEffort, nil), ToolTokens: lastToolTokens}}); err != nil {
 			runErr = runtimeError(err)
 			reason = "error"
 			goto finished
@@ -1760,9 +1809,9 @@ finished:
 		slog.Error("failed to write turn/end", "session_id", rn.sessionID, "turn_id", turnID, "error", err)
 	}
 	// REQ-MEM-010: after a root turn that stored an owner message and had
-	// memory_write, run one background capture pass. Capture returns at once,
-	// so the turn result is never delayed.
-	if cfg, ok := rn.reg.AgentConfig(lastResolved.name); ok && captureEligible(reason, lastResolved.child, ownerMessage, lastSpecs, cfg) {
+	// memory_write (active or deferred), run one background capture pass.
+	// Capture returns at once, so the turn result is never delayed.
+	if cfg, ok := rn.reg.AgentConfig(lastResolved.name); ok && captureEligibleWithDeferred(reason, lastResolved.child, ownerMessage, lastSpecs, deferrable, cfg) {
 		if c := rn.reg.memoryCapturer(); c != nil {
 			c.Capture(core.CaptureRequest{
 				SessionID: rn.sessionID, TurnID: turnID, AgentName: lastResolved.name,
@@ -1920,10 +1969,16 @@ func containsString(list []string, name string) bool {
 // captureEligible reports whether a finished turn qualifies for a background
 // memory-capture pass (REQ-MEM-010).
 func captureEligible(reason string, child, ownerMessage bool, specs []core.ToolSpec, cfg core.AgentConfig) bool {
+	return captureEligibleWithDeferred(reason, child, ownerMessage, specs, nil, cfg)
+}
+
+// captureEligibleWithDeferred extends captureEligible so memory_write qualifies
+// whether it is active in specs or deferred for the turn.
+func captureEligibleWithDeferred(reason string, child, ownerMessage bool, specs []core.ToolSpec, deferrable []string, cfg core.AgentConfig) bool {
 	if reason != "end_turn" && reason != "max_steps" && reason != "max_tokens" {
 		return false
 	}
-	if child || !ownerMessage || !hasToolSpec(specs, "memory_write") {
+	if child || !ownerMessage || (!hasToolSpec(specs, "memory_write") && !containsString(deferrable, "memory_write")) {
 		return false
 	}
 	return cfg.MemoryCapture == nil || *cfg.MemoryCapture
@@ -2004,6 +2059,19 @@ func cacheHitPct(input, cached int64) int64 {
 		return 0
 	}
 	return cached * 100 / input
+}
+
+// estimateToolSpecTokens estimates the prompt tokens occupied by tool specs
+// using the standard 4-chars-per-token heuristic over the serialized JSON.
+func estimateToolSpecTokens(specs []core.ToolSpec) int64 {
+	if len(specs) == 0 {
+		return 0
+	}
+	raw, err := json.Marshal(specs)
+	if err != nil || len(raw) == 0 {
+		return 0
+	}
+	return int64((len(raw) + 3) / 4)
 }
 
 // The prompt reasons of the unavailable MCP list (REQ-TFB-008 item 2).

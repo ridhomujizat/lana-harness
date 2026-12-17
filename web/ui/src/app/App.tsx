@@ -45,6 +45,7 @@ import { SettingsGeneralPage } from "../views/settings-general";
 import { SettingsRemotePage } from "../views/settings-remote";
 import { SettingsWorkbenchPage } from "../views/settings-workbench";
 import { SessionsWorkspace } from "../views/sessions";
+import { SessionDraftProvider } from "../views/new-session";
 import { RouterPage, routerCrumbs } from "../views/router/router-page";
 import {
   SettingsSecretsPage,
@@ -123,7 +124,7 @@ function routeContent(
     case "chats-archived":
       return <ChatsPage archived />;
     case "chat":
-      return <ChatsPage roomName={params.name} draft={params.draft} />;
+      return <ChatsPage roomName={params.name} draft={params.draft} restartRequired={params.restart === "1"} />;
     case "logs":
       return <LogsPage />;
     case "tools":
@@ -672,26 +673,18 @@ export function App() {
               </Fragment>
             ))}
           </nav>
-          <span className="sp"></span>
-          <a
-            className="btn btn-secondary btn-sm"
-            href="#/sessions/new"
-            aria-label="New session"
-          >
-            <Ic name="plus" size={14} />
-            <span className="hide-m">New</span>
-            <Ic name="chevron-down" size={12} className="hide-m" />
-          </a>
         </header>
-        <div
-          className="content fx-route"
-          id="main-content"
-          tabIndex={-1}
-          key={currentPage}
-          ref={settleRoute}
-        >
-          {routeContent(route, theme, changeTheme)}
-        </div>
+        <SessionDraftProvider>
+          <div
+            className="content fx-route"
+            id="main-content"
+            tabIndex={-1}
+            key={currentPage}
+            ref={settleRoute}
+          >
+            {routeContent(route, theme, changeTheme)}
+          </div>
+        </SessionDraftProvider>
       </div>
       {/* Spec 72: the floating agent on every page but Chats. */}
       <FloatingAgent route={route} />

@@ -9,6 +9,7 @@ import type { ProviderPreset } from "./router/presets";
 
 const DRAFT_KEY = "lana.setup";
 const SUMMARY_KEY = "lana.setup.summary";
+export const FIRST_AGENT_FOLDER = "~/lana/workspace";
 
 /* The API key cards shown first; the OpenAI-compatible presets sit under
    "More providers". */
@@ -112,13 +113,14 @@ export interface SetupAgentDraft {
   name: string;
   /* displayName is the human name people see; it falls back to name. */
   displayName: string;
+  job: string;
   template: string;
+  instructions: string;
   workspace: string;
   permission: string;
 }
 
 export interface SetupPersonaDraft {
-  agentMd: string;
   userMd: string;
 }
 
@@ -171,12 +173,14 @@ export function defaultDraft(): SetupDraft {
     background: "",
     agent: {
       name: "default",
-      displayName: "default",
+      displayName: "Lana",
+      job: "",
       template: "assistant",
-      workspace: "~/lana/workspace",
+      instructions: "",
+      workspace: FIRST_AGENT_FOLDER,
       permission: "ask",
     },
-    persona: { agentMd: "", userMd: "" },
+    persona: { userMd: "" },
   };
 }
 
@@ -208,6 +212,7 @@ export function normalizeDraft(value: unknown): SetupDraft {
   const draft = objectValue(value);
   const agent = objectValue(draft.agent);
   const persona = objectValue(draft.persona);
+  const legacyInstructions = textValue(persona.agentMd, "");
   const account = objectValue(draft.claudeAccount);
   const claudeCode = draft.claudeCode === true;
   return {
@@ -221,13 +226,14 @@ export function normalizeDraft(value: unknown): SetupDraft {
     background: textValue(draft.background, ""),
     agent: {
       name: textValue(agent.name, fallback.agent.name),
-      displayName: textValue(agent.displayName, fallback.agent.displayName),
-      template: textValue(agent.template, fallback.agent.template),
+      displayName: textValue(agent.displayName, textValue(agent.name, fallback.agent.displayName)),
+      job: textValue(agent.job, ""),
+      template: legacyInstructions.trim() ? "custom" : textValue(agent.template, fallback.agent.template),
+      instructions: textValue(agent.instructions, legacyInstructions),
       workspace: textValue(agent.workspace, fallback.agent.workspace),
       permission: textValue(agent.permission, fallback.agent.permission),
     },
     persona: {
-      agentMd: textValue(persona.agentMd, ""),
       userMd: textValue(persona.userMd, ""),
     },
   };
@@ -321,7 +327,7 @@ export function summaryFor(draft: SetupDraft): SetupSummary {
     agentLabel: draft.agent.displayName.trim() || draft.agent.name.trim(),
     template: draft.agent.template,
     permission: draft.agent.permission,
-    workspace: draft.agent.workspace.trim() || "~/lana/workspace",
+    workspace: draft.agent.workspace.trim() || FIRST_AGENT_FOLDER,
   };
 }
 

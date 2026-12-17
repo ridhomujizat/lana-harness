@@ -94,6 +94,25 @@ second model and saves the pair as the combo `default`.
 Prefer a browser? Start `lana daemon` and open the dashboard: the setup wizard connects Claude Code and any number of
 API keys (each tested as you paste it), then picks the main model, an optional fallback, and the background model.
 
+In the dashboard, name your first agent and optionally describe its job. Use **Agents → Hire an agent**
+to add more. Under **Advanced settings → Working style**, select **View instructions** to read
+a built-in style, **Customize** to edit a copy, or **Custom** to write your own. Creating an
+agent opens its chat. You can change the style later under **Instructions & memory**.
+For existing files, choose their **Working folder** on the
+computer running Lana. Otherwise Lana gives each additional agent its own folder.
+
+To reuse an agent’s setup, open **General → ⋯ → Duplicate agent**. The suggested copy
+includes its working style, job, model, tools, permissions and skills. It gets a separate
+working folder unless you choose to share files. You can also copy saved memories and a
+custom avatar. The two agents learn independently. Chat history and schedules stay with
+the original agent.
+
+Each agent starts with its own memory. Give feedback in chat, for example
+“For future weekly reports, lead with the risks.” Review or change what it learned in **Instructions & memory**.
+Personal details and preferences that apply to every agent appear under **Shared across all agents**.
+**General → Remember automatically** controls the background check after each turn. Agents with
+`memory_write` can still save notes during a conversation.
+
 This creates `~/.lana` (override with `LANA_HOME`):
 
 | File | Purpose |

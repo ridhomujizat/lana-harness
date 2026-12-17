@@ -126,6 +126,13 @@ afterEach(() => {
 });
 
 describe("Chats list (REQ-ROOM-001)", () => {
+  it("explains when a newly created agent needs a restart before its room is ready", async () => {
+    installRows([room()]);
+    render(<ChatsPage roomName="new-agent" restartRequired />);
+    expect(await screen.findByText(/Restart Lana to start chatting/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open settings" }).getAttribute("href")).toBe("#/settings/general");
+  });
+
   it("renders rows with the presence label and the unread badge", async () => {
     installRows([
       room({

@@ -210,6 +210,8 @@ func (s *Store) Scan(ctx context.Context, roots Roots) error {
 		return err
 	}
 
+	s.pruneDuplicateAliases(tasks)
+
 	for i, task := range tasks {
 		if err := ctx.Err(); err != nil {
 			s.finishScan()
@@ -238,6 +240,57 @@ func (s *Store) Scan(ctx context.Context, roots Roots) error {
 		slog.Warn("usage: save index", "path", s.path, "err", err)
 	}
 	return nil
+}
+
+// pruneDuplicateAliases removes previously indexed Antigravity or Codex entries
+// whose path is a symlink alias of a discovered task (for example an existing
+// index created before Antigravity symlink deduplication).
+func (s *Store) pruneDuplicateAliases(tasks []scanTask) {
+	discovered := make(map[string]struct{}, len(tasks))
+	realPaths := make(map[string]struct{})
+	for _, task := range tasks {
+		if task.kind != kindAgy && task.kind != kindCodex {
+			continue
+		}
+		discovered[task.path] = struct{}{}
+		if real, err := filepath.EvalSymlinks(task.path); err == nil {
+			realPaths[real] = struct{}{}
+		}
+	}
+	if len(realPaths) == 0 {
+		return
+	}
+	s.mu.Lock()
+	var candidates []string
+	for path, state := range s.files {
+		if state.Kind != kindAgy && state.Kind != kindCodex {
+			continue
+		}
+		if _, ok := discovered[path]; ok {
+			continue
+		}
+		candidates = append(candidates, path)
+	}
+	s.mu.Unlock()
+	if len(candidates) == 0 {
+		return
+	}
+	var stale []string
+	for _, path := range candidates {
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			if _, dup := realPaths[real]; dup {
+				stale = append(stale, path)
+			}
+		}
+	}
+	if len(stale) == 0 {
+		return
+	}
+	s.mu.Lock()
+	for _, path := range stale {
+		delete(s.files, path)
+	}
+	s.mu.Unlock()
 }
 
 // finishScan clears the scan guard after a cancelled scan and saves what was
@@ -602,8 +655,9 @@ func discover(roots Roots) []scanTask {
 	for _, root := range roots.OMP {
 		discoverOMP(root, &tasks)
 	}
+	seenAgy := map[string]*seenFile{}
 	for _, root := range roots.Agy {
-		discoverAgy(root, &tasks)
+		discoverAgy(root, seenAgy, &tasks)
 	}
 	for _, root := range roots.Cmd {
 		discoverCmd(root, &tasks)
@@ -611,7 +665,7 @@ func discover(roots Roots) []scanTask {
 	for _, root := range roots.Dsh {
 		discoverDsh(root, &tasks)
 	}
-	seenCodex := map[string]*codexSeen{}
+	seenCodex := map[string]*seenFile{}
 	for _, root := range roots.Codex {
 		discoverCodex(root, seenCodex, &tasks)
 	}
@@ -662,8 +716,16 @@ func discoverOMP(root string, tasks *[]scanTask) {
 	}
 }
 
-// discoverAgy collects every *.db directly in an Antigravity directory.
-func discoverAgy(root AgyRoot, tasks *[]scanTask) {
+// discoverAgy collects every *.db directly in an Antigravity directory. A named
+// Lana Antigravity account may symlink its conversations directory to the
+// built-in ~/.gemini one, so seen dedupes the same database by its resolved
+// real path and prefers the real owner directory.
+func discoverAgy(root AgyRoot, seen map[string]*seenFile, tasks *[]scanTask) {
+	info, err := os.Lstat(root.Dir)
+	if err != nil {
+		return
+	}
+	owner := info.Mode()&os.ModeSymlink == 0
 	entries, err := os.ReadDir(root.Dir)
 	if err != nil {
 		return
@@ -672,11 +734,7 @@ func discoverAgy(root AgyRoot, tasks *[]scanTask) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".db") {
 			continue
 		}
-		*tasks = append(*tasks, scanTask{
-			path: filepath.Join(root.Dir, entry.Name()),
-			kind: kindAgy,
-			lana: root.Lana,
-		})
+		addDedupTask(filepath.Join(root.Dir, entry.Name()), kindAgy, root.Lana, owner, seen, tasks)
 	}
 }
 
@@ -757,10 +815,10 @@ func appendJSONL(dir, kind string, lana bool, tasks *[]scanTask) {
 	}
 }
 
-// codexSeen is a rollout file already discovered by its resolved real path.
-// owner marks a task found through a real sessions directory (the built-in
-// account); a named account links its sessions/ to the owner's.
-type codexSeen struct {
+// seenFile is a history file already discovered by its resolved real path.
+// owner marks a task found through a real directory (the built-in account); a
+// named account links its directory to the owner's.
+type seenFile struct {
 	index int
 	owner bool
 }
@@ -769,7 +827,7 @@ type codexSeen struct {
 // directory may be a symlink (a named account shares the owner's history), so
 // the walk follows it and seen dedupes the same rollout by its resolved real
 // path (REQ-WCX-006).
-func discoverCodex(root CodexRoot, seen map[string]*codexSeen, tasks *[]scanTask) {
+func discoverCodex(root CodexRoot, seen map[string]*seenFile, tasks *[]scanTask) {
 	sessions := filepath.Join(root.Dir, "sessions")
 	info, err := os.Lstat(sessions)
 	if err != nil {
@@ -812,17 +870,17 @@ func discoverCodex(root CodexRoot, seen map[string]*codexSeen, tasks *[]scanTask
 					if entry.IsDir() || !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(name, ".jsonl") {
 						continue
 					}
-					addCodexTask(filepath.Join(dayDir, name), root.Lana, owner, seen, tasks)
+					addDedupTask(filepath.Join(dayDir, name), kindCodex, root.Lana, owner, seen, tasks)
 				}
 			}
 		}
 	}
 }
 
-// addCodexTask adds a rollout file once. A rollout already seen through a
-// symlinked account root is re-attributed to the owner root, so the built-in
-// account owns the conversation (REQ-WCX-006).
-func addCodexTask(path string, lana, owner bool, seen map[string]*codexSeen, tasks *[]scanTask) {
+// addDedupTask adds a file once by its resolved real path. A file already seen
+// through a symlinked account root is re-attributed to the owner root, so the
+// built-in account owns the conversation.
+func addDedupTask(path, kind string, lana, owner bool, seen map[string]*seenFile, tasks *[]scanTask) {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		real = path
@@ -835,6 +893,6 @@ func addCodexTask(path string, lana, owner bool, seen map[string]*codexSeen, tas
 		}
 		return
 	}
-	*tasks = append(*tasks, scanTask{path: path, kind: kindCodex, lana: lana})
-	seen[real] = &codexSeen{index: len(*tasks) - 1, owner: owner}
+	*tasks = append(*tasks, scanTask{path: path, kind: kind, lana: lana})
+	seen[real] = &seenFile{index: len(*tasks) - 1, owner: owner}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -25,6 +26,21 @@ const captureTimeout = 90 * time.Second
 // captureMaxTokens caps the capture reply.
 const captureMaxTokens = 1024
 
+// Capture transcript bounds: keep only the latest turn with bounded tool
+// outputs so a long session does not re-send its entire history and raw tool
+// dumps after every turn.
+const (
+	captureToolOutputMaxRunes = 1500
+	captureToolOutputHead     = 1000
+	captureToolOutputTail     = 500
+	captureTranscriptMaxRunes = 24000
+	captureTranscriptHead     = 8000
+	captureTranscriptTail     = 16000
+)
+
+// captureSystem is the minimal system prompt for memory capture passes.
+const captureSystem = "You inspect the latest conversation turn and extract durable memory operations. Reply with only a JSON array and never call tools."
+
 // maxOps is the most operations a reply may contribute (REQ-MEM-012).
 const maxOps = 5
 
@@ -41,7 +57,7 @@ type Service struct {
 	LookupAgent func(name string) (core.AgentConfig, bool)
 
 	mu       sync.Mutex
-	inFlight map[string]bool
+	inFlight map[string][]core.CaptureRequest
 }
 
 // NewService creates a Service whose passes derive from base.
@@ -49,33 +65,49 @@ func NewService(base context.Context, store core.SessionStore, llm core.LLMRegis
 	if base == nil {
 		base = context.Background()
 	}
-	return &Service{base: base, Store: store, LLM: llm, inFlight: map[string]bool{}}
+	return &Service{base: base, Store: store, LLM: llm, inFlight: map[string][]core.CaptureRequest{}}
 }
 
-// Capture starts one background pass and returns at once. A pass already running
-// for the session makes this a no-op (REQ-MEM-015).
+// Capture keeps one worker per session. Each pass reads only its own turn,
+// so queue distinct follow-ups in order even when feedback arrives quickly.
 func (s *Service) Capture(req core.CaptureRequest) {
-	if req.SessionID == "" || req.Home == "" {
+	if req.SessionID == "" || req.Home == "" || s.base.Err() != nil {
 		return
 	}
+	// Capture uses its own prompt and no tools. Avoid retaining the chat prefix.
+	req.System, req.Tools = "", nil
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.inFlight == nil {
-		s.inFlight = map[string]bool{}
+		s.inFlight = map[string][]core.CaptureRequest{}
 	}
-	if s.inFlight[req.SessionID] {
-		s.mu.Unlock()
-		return
+	queue := s.inFlight[req.SessionID]
+	for _, pending := range queue {
+		if pending.TurnID == req.TurnID {
+			return
+		}
 	}
-	s.inFlight[req.SessionID] = true
-	s.mu.Unlock()
-	go func() {
-		defer func() {
-			s.mu.Lock()
+	s.inFlight[req.SessionID] = append(queue, req)
+	if len(queue) == 0 {
+		go s.drain(req)
+	}
+}
+
+func (s *Service) drain(req core.CaptureRequest) {
+	for {
+		s.run(req)
+		s.mu.Lock()
+		queue := s.inFlight[req.SessionID]
+		if len(queue) == 1 || s.base.Err() != nil {
 			delete(s.inFlight, req.SessionID)
 			s.mu.Unlock()
-		}()
-		s.run(req)
-	}()
+			return
+		}
+		queue[0] = core.CaptureRequest{}
+		s.inFlight[req.SessionID] = queue[1:]
+		req = queue[1]
+		s.mu.Unlock()
+	}
 }
 
 // run executes one pass. Every failure is logged and dropped; it never surfaces
@@ -84,12 +116,23 @@ func (s *Service) run(req core.CaptureRequest) {
 	ctx, cancel := context.WithTimeout(s.base, captureTimeout)
 	defer cancel()
 
-	events, err := s.Store.ChainEvents(ctx, req.SessionID)
-	if err != nil {
-		s.warn("read failed", req, err)
-		return
+	var turnOnly []core.SessionEvent
+	if reader, ok := s.Store.(core.TurnEventReader); ok && req.TurnID != "" {
+		events, err := reader.TurnEvents(ctx, req.SessionID, req.TurnID)
+		if err != nil {
+			s.warn("read turn failed", req, err)
+			return
+		}
+		turnOnly = events
+	} else {
+		events, err := s.Store.ChainEvents(ctx, req.SessionID)
+		if err != nil {
+			s.warn("read failed", req, err)
+			return
+		}
+		turnOnly = latestTurnEvents(events, req.TurnID)
 	}
-	history, err := core.DeriveMessages(events)
+	history, err := core.DeriveMessages(turnOnly)
 	if err != nil {
 		s.warn("derive failed", req, err)
 		return
@@ -97,14 +140,21 @@ func (s *Service) run(req core.CaptureRequest) {
 	// REQ-ATT-007: the capture transcript shows an image as its placeholder
 	// text, never as image bytes.
 	history = withoutImages(history)
+	if !shouldCaptureTurn(history) {
+		slog.Debug("memory capture skipped: low-signal turn", "agent", req.AgentName, "session_id", req.SessionID, "turn_id", req.TurnID)
+		return
+	}
+	transcript := formatCaptureTranscript(history)
+	if strings.TrimSpace(transcript) == "" {
+		return
+	}
 	chain, requested, ok := s.chain(req)
 	if !ok {
 		s.warn("provider is not registered", req, nil)
 		return
 	}
-	// Spec 78 REQ-RPR-009: the pass sends tools, which the Claude Code and
-	// Antigravity CLIs do not serve, so the chain without them, else
-	// [router] background_model, else it is skipped.
+	// Spec 78 REQ-RPR-009: keep external CLIs out of background memory capture,
+	// falling back to [router] background_model or skipping.
 	chain, requested, err = llmcall.ToolBackgroundChain(s.LLM, chain, requested)
 	if errors.Is(err, llmcall.ErrNoBackgroundModel) {
 		llmcall.WarnNoBackground(req.AgentName, "memory_capture")
@@ -116,13 +166,17 @@ func (s *Service) run(req core.CaptureRequest) {
 	}
 	userEntries, _ := agenthome.ReadEntries(agenthome.SharedUser(req.Home))
 	memoryEntries, _ := agenthome.ReadEntries(agenthome.Paths(req.Home, req.AgentName).Memory)
-	messages := append(history, core.Message{Role: core.RoleUser, Content: []core.ContentBlock{
-		{Kind: core.BlockText, Text: captureInstruction(userEntries, memoryEntries)},
-	}})
+	messages := []core.Message{
+		{Role: core.RoleUser, Content: []core.ContentBlock{
+			{Kind: core.BlockText, Text: "<latest-turn>\n" + transcript + "\n</latest-turn>\n\n" + captureInstruction(userEntries, memoryEntries)},
+		}},
+	}
 	// REQ-RTR-007: the pass goes through the turn's chain, so it gets the
-	// same fallback and is recorded with source memory_capture.
+	// same fallback and is recorded with source memory_capture. Sending only
+	// the latest turn as plain text without tool schemas keeps token usage tiny
+	// even in long, tool-heavy sessions.
 	stream, _, err := llmcall.Stream(ctx, s.LLM, chain, core.ChatRequest{
-		System: req.System, Messages: messages, Tools: req.Tools, MaxTokens: captureMaxTokens, ReasoningEffort: req.ReasoningEffort,
+		System: captureSystem, Messages: messages, MaxTokens: captureMaxTokens, ReasoningEffort: "off",
 	}, core.LLMCallMeta{
 		Source: llmcall.SourceMemoryCapture, Agent: req.AgentName, SessionID: req.SessionID,
 		TurnID: req.TurnID, Requested: requested,
@@ -147,6 +201,12 @@ func (s *Service) run(req core.CaptureRequest) {
 	}
 	valid := make([]core.MemoryOp, 0, len(ops))
 	for _, op := range ops {
+		normalized, allowed := normalizeOpScope(op)
+		if !allowed {
+			slog.Debug("memory capture op skipped: private content in shared user replace", "agent", req.AgentName, "session_id", req.SessionID, "turn_id", req.TurnID, "target", op.Target, "action", op.Action)
+			continue
+		}
+		op = normalized
 		if !validOp(op) {
 			slog.Debug("memory capture op skipped: invalid", "agent", req.AgentName, "session_id", req.SessionID, "turn_id", req.TurnID, "target", op.Target, "action", op.Action)
 			continue
@@ -288,6 +348,100 @@ func collectReply(stream core.ChatStream) (string, core.Usage, bool, error) {
 		}
 	}
 	return text.String(), usage, toolUse, nil
+}
+
+// latestTurnEvents returns only the events belonging to turnID, falling back
+// to the events from the latest turn/start onward when turnID is empty or not
+// found.
+func latestTurnEvents(events []core.SessionEvent, turnID string) []core.SessionEvent {
+	if len(events) == 0 {
+		return nil
+	}
+	if turnID != "" {
+		out := make([]core.SessionEvent, 0, len(events))
+		for _, event := range events {
+			if event.TurnID == turnID {
+				out = append(out, event)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Kind == core.KindTurnStart {
+			return events[i:]
+		}
+	}
+	return events
+}
+
+// formatCaptureTranscript renders the latest turn's messages as a bounded
+// plain-text transcript so memory capture never resends full session history or
+// multi-kilobyte raw tool outputs.
+func formatCaptureTranscript(messages []core.Message) string {
+	var b strings.Builder
+	toolNames := map[string]string{}
+	writeLine := func(line string) {
+		if line == "" {
+			return
+		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(line)
+	}
+	for _, msg := range messages {
+		for _, block := range msg.Content {
+			switch block.Kind {
+			case core.BlockText:
+				text := strings.TrimSpace(block.Text)
+				if text == "" {
+					continue
+				}
+				role := "assistant"
+				if msg.Role == core.RoleUser {
+					role = "owner"
+				}
+				writeLine(role + ": " + text)
+			case core.BlockToolUse:
+				toolNames[block.ID] = block.Name
+				input := trimCaptureRunes(strings.TrimSpace(string(block.Input)), 300, 200, 100)
+				if input != "" {
+					writeLine(fmt.Sprintf("tool_call(%s): %s", block.Name, input))
+				} else {
+					writeLine(fmt.Sprintf("tool_call(%s)", block.Name))
+				}
+			case core.BlockToolResult:
+				name := toolNames[block.ID]
+				if name == "" {
+					name = "tool"
+				}
+				status := "ok"
+				if block.IsError {
+					status = "error"
+				}
+				output := trimCaptureRunes(strings.TrimSpace(block.Output), captureToolOutputMaxRunes, captureToolOutputHead, captureToolOutputTail)
+				writeLine(fmt.Sprintf("tool_result(%s, %s): %s", name, status, output))
+			}
+		}
+	}
+	return trimCaptureRunes(b.String(), captureTranscriptMaxRunes, captureTranscriptHead, captureTranscriptTail)
+}
+
+// trimCaptureRunes keeps head+tail runes with a middle truncation marker when s
+// exceeds maxRunes.
+func trimCaptureRunes(s string, maxRunes, headRunes, tailRunes int) string {
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	if headRunes+tailRunes >= len(runes) {
+		return s
+	}
+	omitted := len(runes) - headRunes - tailRunes
+	return fmt.Sprintf("%s\n...[truncated %d characters]...\n%s",
+		string(runes[:headRunes]), omitted, string(runes[len(runes)-tailRunes:]))
 }
 
 // withoutImages returns a copy of messages with every image block replaced by

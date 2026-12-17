@@ -10,6 +10,7 @@ import { icons as lucide } from "lucide";
 const devDaemon = process.env.LANA_DEV_DAEMON || "http://127.0.0.1:18300";
 
 const root = dirname(fileURLToPath(import.meta.url));
+const agentTemplates = join(root, "../../internal/agenthome/templates");
 
 /* A deterministic hash of the dashboard sources. It is written into the built
    index.html so `make web-check` can tell a stale build from a fresh one even
@@ -35,6 +36,7 @@ function sourceStamp(dir: string): string {
   };
   walk(join(dir, "src"));
   walk(join(dir, "public"));
+  walk(agentTemplates);
   hash.update(readFileSync(join(dir, "index.html")));
   return hash.digest("hex");
 }
@@ -149,6 +151,8 @@ export default defineConfig({
     modulePreload: { polyfill: false },
   },
   server: {
+    // Working style previews import the same three files as Go's embed.
+    fs: { allow: [root, agentTemplates] },
     /* The daemon rejects a state-changing request whose Origin is not its own
        address, so the dev proxy presents the daemon's origin instead of Vite's.
        LANA_DEV_DAEMON points the proxy at another daemon (a branch build). */

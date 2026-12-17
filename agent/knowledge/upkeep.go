@@ -316,12 +316,24 @@ func (s *Service) journalPasses(ctx context.Context) (journalPassCounts, error) 
 	if err != nil {
 		return counts, err
 	}
+	unavailableAgents := map[string]bool{}
+	unavailableProviders := map[string]bool{}
+	passStart := s.now()
 	for _, head := range heads {
 		if err := ctx.Err(); err != nil {
 			return counts, err
 		}
+		if unavailableAgents[head.Session.Agent] {
+			counts.skipped++
+			continue
+		}
 		agentCfg, ok := s.lookupAgent(head.Session.Agent)
 		if !ok || !hasKnowledgeTool(agentCfg) {
+			continue
+		}
+		provKey := s.providerCredentialKey(agentCfg)
+		if provKey != "" && unavailableProviders[provKey] {
+			counts.skipped++
 			continue
 		}
 		_, idx, err := s.open()
@@ -351,6 +363,12 @@ func (s *Service) journalPasses(ctx context.Context) (journalPassCounts, error) 
 		case journalFailed:
 			counts.failed++
 			counts.failures = append(counts.failures, journalFailure{sessionID: head.Session.ID, err: errText})
+			if s.journalAgentUnavailableSince(head.Session.Agent, passStart) {
+				unavailableAgents[head.Session.Agent] = true
+				if provKey != "" {
+					unavailableProviders[provKey] = true
+				}
+			}
 		case journalPreempted:
 			if err := ctx.Err(); err != nil {
 				return counts, err
@@ -472,7 +490,7 @@ func (s *Service) pickBackgroundSession(ctx context.Context) (core.SessionInfo, 
 			slog.Warn("knowledge journal: reading mark failed", "session_id", head.Session.ID, "error", err)
 			continue
 		}
-		if head.MaxSeq <= mark || !s.backgroundEligible(head.Session.ID) {
+		if head.MaxSeq <= mark || !s.backgroundEligible(head.Session.ID) || s.journalCooling(head.Session.Agent, agentCfg) {
 			continue
 		}
 		eligible = append(eligible, head.Session)

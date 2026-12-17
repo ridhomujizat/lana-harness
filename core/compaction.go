@@ -7,6 +7,10 @@ type CompactionResult struct {
 	UptoSeq      int64
 	TokensBefore int64
 	TokensAfter  int64
+	// Messages carries the derived session history when CompactIfNeeded ran a
+	// pressure check without modifying the session, so the caller can reuse it
+	// instead of re-reading and re-deriving the chain for the model request.
+	Messages []Message `json:"-"`
 }
 
 // CompactRequest is one automatic or manual compaction request. It carries the

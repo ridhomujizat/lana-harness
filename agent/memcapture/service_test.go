@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -95,8 +94,8 @@ func seedHistory(t *testing.T, store *memstore.Store, sessionID string) {
 	t.Helper()
 	_, err := store.Append(context.Background(), sessionID, []core.EventDraft{
 		{Kind: core.KindTurnStart, TurnID: "t", Payload: core.TurnStart{V: 1, TurnID: "t"}},
-		{Kind: core.KindUserMessage, TurnID: "t", Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "hello"}}}},
-		{Kind: core.KindAssistantMessage, TurnID: "t", Payload: core.AssistantMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "hi"}}}},
+		{Kind: core.KindUserMessage, TurnID: "t", Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "please always use pnpm instead of npm"}}}},
+		{Kind: core.KindAssistantMessage, TurnID: "t", Payload: core.AssistantMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "noted, I will use pnpm"}}}},
 		{Kind: core.KindTurnEnd, TurnID: "t", Payload: core.TurnEnd{V: 1, TurnID: "t", Reason: "end_turn"}},
 	})
 	if err != nil {
@@ -110,7 +109,7 @@ func waitIdle(t *testing.T, svc *Service, sessionID string) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		svc.mu.Lock()
-		busy := svc.inFlight[sessionID]
+		busy := svc.inFlight[sessionID] != nil
 		svc.mu.Unlock()
 		if !busy {
 			return
@@ -163,6 +162,15 @@ func writeUserFile(t *testing.T, home, text string) {
 func userEntries(t *testing.T, home string) []string {
 	t.Helper()
 	entries, err := agenthome.ReadEntries(agenthome.SharedUser(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
+}
+
+func memoryEntries(t *testing.T, home, agent string) []string {
+	t.Helper()
+	entries, err := agenthome.ReadEntries(agenthome.Paths(home, agent).Memory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,12 +251,12 @@ func TestCaptureDropsBadReplies(t *testing.T) {
 
 func TestCaptureTakesFirstFiveOps(t *testing.T) {
 	provider := &fakeProvider{text: `[
-		{"target":"user","action":"add","content":"one"},
-		{"target":"user","action":"add","content":"two"},
-		{"target":"user","action":"add","content":"three"},
-		{"target":"user","action":"add","content":"four"},
-		{"target":"user","action":"add","content":"five"},
-		{"target":"user","action":"add","content":"six"}
+		{"target":"memory","action":"add","content":"one"},
+		{"target":"memory","action":"add","content":"two"},
+		{"target":"memory","action":"add","content":"three"},
+		{"target":"memory","action":"add","content":"four"},
+		{"target":"memory","action":"add","content":"five"},
+		{"target":"memory","action":"add","content":"six"}
 	]`}
 	store, svc, id, home := newTestService(t, provider)
 	seedHistory(t, store, id)
@@ -256,9 +264,9 @@ func TestCaptureTakesFirstFiveOps(t *testing.T) {
 	svc.Capture(core.CaptureRequest{SessionID: id, TurnID: "t", AgentName: "assistant", Home: home, Provider: "mock", Model: "m"})
 	waitIdle(t, svc, id)
 
-	entries := userEntries(t, home)
+	entries := memoryEntries(t, home, "assistant")
 	if len(entries) != 5 {
-		t.Fatalf("user entries = %v, want 5", entries)
+		t.Fatalf("memory entries = %v, want 5", entries)
 	}
 	for _, entry := range entries {
 		if entry == "six" {
@@ -275,7 +283,7 @@ func TestCaptureTakesFirstFiveOps(t *testing.T) {
 // five invalid ones is still applied (REQ-MEM-012, REQ-MEM-013).
 func TestCaptureCountsOnlyValidOpsAgainstQuota(t *testing.T) {
 	invalid := `{"target":"bogus","action":"add","content":"x"}`
-	reply := "[" + strings.Join([]string{invalid, invalid, invalid, invalid, invalid, `{"target":"user","action":"add","content":"kept"}`}, ",") + "]"
+	reply := "[" + strings.Join([]string{invalid, invalid, invalid, invalid, invalid, `{"target":"memory","action":"add","content":"kept"}`}, ",") + "]"
 	provider := &fakeProvider{text: reply}
 	store, svc, id, home := newTestService(t, provider)
 	seedHistory(t, store, id)
@@ -283,9 +291,9 @@ func TestCaptureCountsOnlyValidOpsAgainstQuota(t *testing.T) {
 	svc.Capture(core.CaptureRequest{SessionID: id, TurnID: "t", AgentName: "assistant", Home: home, Provider: "mock", Model: "m"})
 	waitIdle(t, svc, id)
 
-	entries := userEntries(t, home)
+	entries := memoryEntries(t, home, "assistant")
 	if len(entries) != 1 || entries[0] != "kept" {
-		t.Fatalf("user entries = %v, want [kept]", entries)
+		t.Fatalf("memory entries = %v, want [kept]", entries)
 	}
 	if captured := capturedEvents(t, store, id); len(captured) != 1 || len(captured[0].Ops) != 1 {
 		t.Fatalf("captured = %+v, want one applied op", captured)
@@ -310,38 +318,112 @@ func TestCaptureSecondPassIgnoredWhileInFlight(t *testing.T) {
 	}
 }
 
+func TestCaptureKeepsCorrectionsWhileBusy(t *testing.T) {
+	gate := make(chan struct{})
+	provider := &fakeProvider{text: "[]", gate: gate}
+	store, svc, id, home := newTestService(t, provider)
+	seedHistory(t, store, id)
+	path := agenthome.Paths(home, "assistant").Memory
+	if err := agenthome.WriteFile(path, "Lead with the totals."); err != nil {
+		t.Fatal(err)
+	}
+	req := core.CaptureRequest{SessionID: id, TurnID: "t", AgentName: "assistant", Home: home, Provider: "mock", Model: "m"}
+	svc.Capture(req)
+	waitCalls(t, provider, 1)
+	provider.mu.Lock()
+	provider.text = `[{"target":"memory","action":"replace","old_text":"Lead with the totals.","content":"Lead with the risks."}]`
+	provider.mu.Unlock()
+	for _, turn := range []string{"correction", "follow-up"} {
+		if _, err := store.Append(context.Background(), id, []core.EventDraft{
+			{Kind: core.KindTurnStart, TurnID: turn, Payload: core.TurnStart{V: 1, TurnID: turn}},
+			{Kind: core.KindUserMessage, TurnID: turn, Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: turn}}}},
+			{Kind: core.KindTurnEnd, TurnID: turn, Payload: core.TurnEnd{V: 1, TurnID: turn, Reason: "end_turn"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		req.TurnID = turn
+		svc.Capture(req)
+		svc.Capture(req)
+	}
+	close(gate)
+	waitIdle(t, svc, id)
+
+	if provider.count() != 3 {
+		t.Fatalf("wanted one pass per distinct turn, got %d calls", provider.count())
+	}
+	last := provider.lastRequest().Messages[0].Content[0].Text
+	if !strings.Contains(last, "owner: follow-up") || !strings.Contains(last, "Lead with the risks.") {
+		t.Fatalf("follow-up missed the correction: %s", last)
+	}
+	if saved := capturedEvents(t, store, id); len(saved) != 1 || saved[0].TurnID != "correction" {
+		t.Fatalf("expected the correction, got %+v", saved)
+	}
+	if entries, err := agenthome.ReadEntries(path); err != nil || len(entries) != 1 || entries[0] != "Lead with the risks." {
+		t.Fatalf("agent memory = %v, err = %v", entries, err)
+	}
+	if entries := userEntries(t, home); len(entries) != 0 {
+		t.Fatalf("shared memory = %v", entries)
+	}
+}
+
 func TestCaptureRequestShape(t *testing.T) {
 	provider := &fakeProvider{text: "[]"}
 	store, svc, id, home := newTestService(t, provider)
-	seedHistory(t, store, id)
-	before, err := store.DeriveMessages(context.Background(), id)
-	if err != nil {
+	// Seed an earlier turn plus the latest turn with a huge tool result to
+	// prove capture only sends the latest turn with bounded tool outputs and no
+	// tool schemas.
+	if _, err := store.Append(context.Background(), id, []core.EventDraft{
+		{Kind: core.KindTurnStart, TurnID: "t1", Payload: core.TurnStart{V: 1, TurnID: "t1"}},
+		{Kind: core.KindUserMessage, TurnID: "t1", Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "old turn secret marker"}}}},
+		{Kind: core.KindAssistantMessage, TurnID: "t1", Payload: core.AssistantMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "old reply"}}}},
+		{Kind: core.KindTurnEnd, TurnID: "t1", Payload: core.TurnEnd{V: 1, TurnID: "t1", Reason: "end_turn"}},
+		{Kind: core.KindTurnStart, TurnID: "t2", Payload: core.TurnStart{V: 1, TurnID: "t2"}},
+		{Kind: core.KindUserMessage, TurnID: "t2", Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "latest owner message"}}}},
+		{Kind: core.KindAssistantMessage, TurnID: "t2", Payload: core.AssistantMessage{V: 1, Content: []core.ContentBlock{
+			{Kind: core.BlockText, Text: "fetching"},
+			{Kind: core.BlockToolUse, ID: "c1", Name: "web_fetch", Input: json.RawMessage(`{"url":"https://example.com"}`)},
+		}}},
+		{Kind: core.KindToolResult, TurnID: "t2", Payload: core.ToolResultPayload{
+			V: 1, CallID: "c1", Status: core.ToolStatusSuccess, Output: strings.Repeat("w", 16000),
+		}},
+		{Kind: core.KindAssistantMessage, TurnID: "t2", Payload: core.AssistantMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "latest reply"}}}},
+		{Kind: core.KindTurnEnd, TurnID: "t2", Payload: core.TurnEnd{V: 1, TurnID: "t2", Reason: "end_turn"}},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	tools := []core.ToolSpec{{Name: "memory_write", Description: "d", InputSchema: json.RawMessage(`{"type":"object"}`)}}
 
-	svc.Capture(core.CaptureRequest{SessionID: id, TurnID: "t", AgentName: "assistant", Home: home, Provider: "mock", Model: "m", System: "the head", Tools: tools})
+	svc.Capture(core.CaptureRequest{SessionID: id, TurnID: "t2", AgentName: "assistant", Home: home, Provider: "mock", Model: "m", System: "the huge agent system prompt", Tools: tools})
 	waitIdle(t, svc, id)
 
 	req := provider.lastRequest()
-	if req.System != "the head" || !reflect.DeepEqual(req.Tools, tools) {
-		t.Fatalf("request prefix changed: system=%q tools=%v", req.System, req.Tools)
+	if req.System != captureSystem {
+		t.Fatalf("system = %q, want %q", req.System, captureSystem)
+	}
+	if len(req.Tools) != 0 {
+		t.Fatalf("tools = %v, want nil (capture must not send tool schemas)", req.Tools)
 	}
 	if req.MaxTokens != captureMaxTokens {
 		t.Fatalf("MaxTokens = %d", req.MaxTokens)
 	}
-	if len(req.Messages) != len(before)+1 {
-		t.Fatalf("messages = %d, want %d", len(req.Messages), len(before)+1)
+	if req.ReasoningEffort != "off" {
+		t.Fatalf("ReasoningEffort = %q, want off", req.ReasoningEffort)
 	}
-	if !reflect.DeepEqual(req.Messages[:len(before)], before) {
-		t.Fatalf("messages do not start with the derived history: %+v", req.Messages)
+	if len(req.Messages) != 1 || req.Messages[0].Role != core.RoleUser || len(req.Messages[0].Content) != 1 {
+		t.Fatalf("messages = %+v, want one user transcript message", req.Messages)
 	}
-	last := req.Messages[len(req.Messages)-1]
-	if last.Role != core.RoleUser || !strings.HasPrefix(last.Content[0].Text, "<memory-capture>") {
-		t.Fatalf("final message = %+v", last)
+	body := req.Messages[0].Content[0].Text
+	if strings.Contains(body, "old turn secret marker") {
+		t.Fatalf("capture resent previous turn:\n%s", body)
 	}
-	if !strings.Contains(last.Content[0].Text, "Current owner file (target=user):") {
-		t.Fatalf("instruction is missing the owner file list")
+	if !strings.Contains(body, "latest owner message") || !strings.Contains(body, "latest reply") {
+		t.Fatalf("capture missing latest turn content:\n%s", body)
+	}
+	if !strings.Contains(body, "truncated") || len(body) > 6000 {
+		t.Fatalf("capture did not truncate large tool output (len=%d)", len(body))
+	}
+	if !strings.Contains(body, "<memory-capture>") || !strings.Contains(body, "Current owner file (target=user):") {
+		t.Fatalf("capture missing memory-capture instruction")
 	}
 }
 
@@ -360,6 +442,7 @@ func TestInstructionListsEntries(t *testing.T) {
 func TestInstructionMemoryHygiene(t *testing.T) {
 	text := captureInstruction(nil, []string{"nohup server & disown"})
 	for _, want := range []string{
+		agenthome.MemoryScope,
 		"Look at what the latest turn proved, not only at what the owner said",
 		"replace or remove that entry instead of adding a second one",
 		"including a workaround that a tool now covers",

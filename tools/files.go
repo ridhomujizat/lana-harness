@@ -158,9 +158,15 @@ func (t *readFileTool) Call(ctx context.Context, tc core.ToolCtx, raw json.RawMe
 	return readTextRange(string(data), in.Offset, in.Limit)
 }
 
+// readFileMaxChars caps the text returned by one read_file call so a single
+// file read never blows up the context window. Lines are cut cleanly at line
+// boundaries and the continuation notice always reports the exact next line.
+const readFileMaxChars = 30000
+
 // readTextRange numbers the lines of content and returns the window selected by
-// offset (1-based) and limit, followed by a notice when later lines remain. The
-// text-file and PDF paths of read_file share it.
+// offset (1-based) and limit, bounded by readFileMaxChars on clean line
+// boundaries, followed by a notice when later lines remain. The text-file and
+// PDF paths of read_file share it.
 func readTextRange(content string, offset, limit int) (core.ToolOutput, error) {
 	lines := fileLines(content)
 	start := offset - 1
@@ -171,11 +177,53 @@ func readTextRange(content string, offset, limit int) (core.ToolOutput, error) {
 	if end > len(lines) {
 		end = len(lines)
 	}
-	text := truncateText(formatNumberedLines(lines, start, end), 30000)
-	if end < len(lines) {
-		text += fmt.Sprintf("\n(Showing lines %d–%d of %d. Use offset=%d to read more.)", start+1, end, len(lines), end+1)
+	var b strings.Builder
+	usedRunes := 0
+	actualEnd := start
+	lineTruncated := false
+	for i := start; i < end; i++ {
+		formatted := fmt.Sprintf("%6d\t%s", i+1, lines[i])
+		sep := 0
+		if i > start {
+			sep = 1
+		}
+		lineRunes := len([]rune(formatted))
+		if i > start && usedRunes+sep+lineRunes > readFileMaxChars {
+			break
+		}
+		if i == start && lineRunes > readFileMaxChars {
+			b.WriteString(truncateText(formatted, readFileMaxChars))
+			actualEnd = i + 1
+			lineTruncated = true
+			break
+		}
+		if sep > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(formatted)
+		usedRunes += sep + lineRunes
+		actualEnd = i + 1
 	}
-	return successOutput(text)
+	text := b.String()
+	if actualEnd < len(lines) {
+		text += fmt.Sprintf("\n(Showing lines %d–%d of %d. Use offset=%d to read more.)", start+1, actualEnd, len(lines), actualEnd+1)
+	}
+	out, err := successOutput(text)
+	if err != nil {
+		return out, err
+	}
+	// Only count SavedChars when an individual oversized line was truncated.
+	// Standard line-range pagination is deferred reading, not compression, so
+	// counting unread lines would overstate cumulative savings when the agent
+	// reads subsequent pages.
+	if lineTruncated {
+		fullLine := len([]rune(fmt.Sprintf("%6d\t%s", start+1, lines[start])))
+		kept := len([]rune(text))
+		if fullLine > kept {
+			out.SavedChars = fullLine - kept
+		}
+	}
+	return out, nil
 }
 
 // pagesHaveText reports whether any page of a PDF carries text. A PDF with no

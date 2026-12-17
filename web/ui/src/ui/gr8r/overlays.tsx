@@ -25,6 +25,7 @@ import {
 
 export interface PopoverProps {
   anchorRef: RefObject<HTMLElement | null>;
+  align?: "start" | "end";
   open: boolean;
   onClose: () => void;
   role?: string;
@@ -35,6 +36,7 @@ export interface PopoverProps {
 
 export function Popover({
   anchorRef,
+  align,
   open,
   onClose,
   role = "menu",
@@ -51,25 +53,22 @@ export function Popover({
       return undefined;
     }
     showPopover(menu);
-    if (anchorRef.current) {
-      placeAnchored(menu, anchorRef.current);
-    }
+    const place = () => {
+      if (anchorRef.current) placeAnchored(menu, anchorRef.current, 4, align);
+    };
+    place();
     const items = menu.querySelectorAll<HTMLElement>(".mi");
     const preferred = menu.querySelector<HTMLElement>(
       '[aria-checked="true"], [aria-selected="true"]'
     );
     (preferred || items[0])?.focus({ preventScroll: true });
 
-    const untrack = trackAnchor(menu, () => {
-      if (anchorRef.current) {
-        placeAnchored(menu, anchorRef.current);
-      }
-    });
+    const untrack = trackAnchor(menu, place);
     return () => {
       untrack();
       hidePopover(menu);
     };
-  }, [open, anchorRef]);
+  }, [open, anchorRef, align]);
 
   useEffect(() => {
     if (!open) {
