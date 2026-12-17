@@ -7,6 +7,28 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.29] - 2026-12-17
+
+### Added
+
+- Context usage breakdown in the session context meter and `GET /v1/sessions/{id}/usage`: shows estimated tokens for system instructions, tool definitions, memory, active conversation (aligned with `DeriveMessages` after compaction), tool results, cache hit rate, uncached input tokens, and tool output saved.
+- Smart built-in tool deferral: specialist built-in tools (calendar, workflow, knowledge, memory, secret request, web, usage stats, MCP management, background jobs) are deferred by default on standard agents and loaded on demand via `tool_search` or direct call, cutting first-turn tool payload size by ~71% while keeping automatic memory capture and per-turn knowledge recall active.
+- Smart tool output condensing for noisy `bash` outputs (verbose test logs, large git diffs, repeated lines) while always spilling the full output to disk and preserving exit codes, build errors, and test failures, plus boilerplate stripping (`nav`/`footer`/`aside`) in `web_fetch` while preserving code blocks and multi-article pages.
+- Shared memory scope guard across automatic memory capture and direct/deferred `memory_write` so project facts, tooling, working style, corrections, and ambiguous notes default to private agent memory (`MEMORY.md`) instead of leaking into shared `USER.md`, and `replace` rejects private content targeting `USER.md`.
+- Agent setup and duplication improvements: selective copy options when duplicating an agent (instructions, job, settings, skills, memory, avatar, working folder) and a unified agent setup form with working folder picker.
+
+### Changed
+
+- Reordered system prompt sections so shared core instructions, tool notes, and deferred tool index sit ahead of agent-specific persona and memory for better prefix cache reuse, and added a deterministic `prompt_cache_key` for Codex requests.
+- Improved `tool_search` discovery with exact tool-name priority, multi-tool loading in one call (`select:a,b` or `queries`), relevance cutoff to avoid loading unrelated tools, and compact native-turn responses without duplicating raw JSON schemas in conversation history.
+- Added a lightweight pre-filter in automatic memory capture to skip low-signal greetings and acknowledgements without an extra LLM call, plus `TurnEvents` queries in the SQLite store to avoid scanning full session chains.
+- Shared background knowledge cooldown across agents using the same provider and credential configuration, and reduced repeated event-chain reads and tool-spec rebuilds inside each native turn.
+
+### Fixed
+
+- Fixed `read_file` pagination when long lines hit the 30 KB character cap: output now stops cleanly on a line boundary and reports the exact next `offset` instead of skipping unread lines.
+- Fixed agent token bloat and deduplicated usage tracking across providers.
+
 ## [0.6.0-beta.28] - 2026-12-16
 
 ### Added

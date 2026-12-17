@@ -2024,6 +2024,20 @@ export function mockApi(method: string, url: URL, body?: unknown): MockResult {
   }
 
   switch (at(1)) {
+    case "workbench":
+      if (at(2) === "folders" && !at(3) && isGet) {
+        const home = "/Users/preview";
+        const path = (url.searchParams.get("path") || "~").replace(/^~/, home);
+        const children = path === home ? ["Documents", "Downloads", "Projects"]
+          : path === home + "/Projects" ? ["Dashboard", "Website"] : [];
+        return { status: 200, body: {
+          path,
+          display: path.replace(home, "~"),
+          parent: path === home ? "" : path.slice(0, path.lastIndexOf("/")),
+          entries: children.map((name) => ({ name, path: path + "/" + name, git: false })),
+        } };
+      }
+      break;
     case "router":
       /* The Claude Code card of the setup wizard: the built-in account,
          signed in. */
@@ -2163,8 +2177,15 @@ export function mockApi(method: string, url: URL, body?: unknown): MockResult {
       if (at(3) === "overview" && isGet)
         return { status: 200, body: agentOverviewFixture };
       if (at(3) === "avatar") return mockAvatar(m, name, at(4), body);
-      if (at(3) === "files" && isGet)
-        return { status: 200, body: agentFileFixture };
+      if (at(3) === "files" && isGet) {
+        const sections: Record<string, string> = {
+          job: agentOverviewFixture.job,
+          memory: agentOverviewFixture.memory.entries.join("\n§\n"),
+          user: "Call me May.\n§\nMy time zone is Asia/Jakarta.",
+        };
+        const content = sections[at(4)] ?? agentFileFixture.content;
+        return { status: 200, body: { ...agentFileFixture, content, characters: content.length } };
+      }
       if (at(3) === "files")
         return {
           status: 200,

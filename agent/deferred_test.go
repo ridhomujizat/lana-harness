@@ -107,6 +107,38 @@ func TestPlanDeferralToolSearch(t *testing.T) {
 	}
 }
 
+func TestPlanDeferralStandardBuiltinToolsDefault(t *testing.T) {
+	offered := sortedNames(append(append([]string(nil), core.StandardTools...), "mcp_manage", "job_kill", "job_list", "job_output")...)
+	base, deferrable := planDeferral(offered, nil, alwaysDeferrable, true)
+	wantBase := []string{"ask_user", "bash", "edit_file", "glob", "grep", "read_file", "tool_search", "write_file"}
+	if !reflect.DeepEqual(base, wantBase) {
+		t.Fatalf("base=%v want %v", base, wantBase)
+	}
+	if len(deferrable) != 19 {
+		t.Fatalf("deferrable len=%d (%v) want 19", len(deferrable), deferrable)
+	}
+	for _, mustDefer := range []string{"workflow", "calendar", "knowledge_write", "memory_write", "secret_request", "mcp_manage", "job_output"} {
+		if !containsString(deferrable, mustDefer) {
+			t.Fatalf("expected %s to be deferred, got %v", mustDefer, deferrable)
+		}
+	}
+	// Explicit defer_tools = false keeps all 26 tools in base.
+	off := false
+	baseOff, defOff := planDeferral(offered, &off, alwaysDeferrable, true)
+	if !reflect.DeepEqual(baseOff, offered) || defOff != nil {
+		t.Fatalf("defer_tools=false: base=%d def=%v", len(baseOff), defOff)
+	}
+}
+
+func TestCaptureEligibleWhenMemoryWriteDeferred(t *testing.T) {
+	if !captureEligibleWithDeferred("end_turn", false, true, []core.ToolSpec{{Name: "read_file"}}, []string{"memory_write"}, core.AgentConfig{}) {
+		t.Fatal("captureEligibleWithDeferred should stay true when memory_write is deferred")
+	}
+	if captureEligibleWithDeferred("end_turn", false, true, []core.ToolSpec{{Name: "read_file"}}, []string{"calendar"}, core.AgentConfig{}) {
+		t.Fatal("captureEligibleWithDeferred should be false when memory_write is neither active nor deferred")
+	}
+}
+
 func loadedEvent(names ...string) core.SessionEvent {
 	raw, _ := json.Marshal(core.ToolsLoaded{V: core.PayloadVersion, Names: names})
 	return core.SessionEvent{Kind: core.KindToolsLoaded, Payload: raw}

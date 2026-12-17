@@ -308,8 +308,8 @@ func findToolEntry(groups []web.ToolGroup, groupID, name string) (web.ToolEntry,
 	return web.ToolEntry{}, false
 }
 
-// TestWebNextTurn covers the turn half of AC-WEB-027: an AGENT.md saved through
-// the web handler is in the system prompt of the next turn.
+// TestWebNextTurn checks that base instructions, the job, and feedback
+// saved through agent settings all reach the next turn (AC-WEB-027).
 func TestWebNextTurn(t *testing.T) {
 	text, end := "ok", "end_turn"
 	capture := &promptCaptureProvider{llm: mock.New(mock.Script{Responses: []mock.Response{
@@ -328,25 +328,31 @@ func TestWebNextTurn(t *testing.T) {
 
 	_, ts, cookie, csrf := webServer(t, rt, home)
 
-	resp, body := webDo(t, http.MethodGet, ts.URL+"/v1/agents/assistant/files/agent", "", cookie, "")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET agent file status = %d, body = %q", resp.StatusCode, body)
+	settings := map[string]string{
+		"agent":  "You are the persona saved through the web view.",
+		"job":    "Prepare the weekly report.",
+		"memory": "Start each report with the risks.",
 	}
-	var current struct {
-		Version string `json:"version"`
-	}
-	if err := json.Unmarshal(body, &current); err != nil {
-		t.Fatal(err)
-	}
-
-	const persona = "You are the persona saved through the web view."
-	payload, err := json.Marshal(map[string]string{"content": persona, "expected_version": current.Version})
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, body = webDo(t, http.MethodPut, ts.URL+"/v1/agents/assistant/files/agent", string(payload), cookie, csrf)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("PUT agent file status = %d, body = %q", resp.StatusCode, body)
+	for section, content := range settings {
+		url := ts.URL + "/v1/agents/assistant/files/" + section
+		resp, body := webDo(t, http.MethodGet, url, "", cookie, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status = %d, body = %q", section, resp.StatusCode, body)
+		}
+		var current struct {
+			Version string `json:"version"`
+		}
+		if err := json.Unmarshal(body, &current); err != nil {
+			t.Fatal(err)
+		}
+		payload, err := json.Marshal(map[string]string{"content": content, "expected_version": current.Version})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, body = webDo(t, http.MethodPut, url, string(payload), cookie, csrf)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("PUT %s status = %d, body = %q", section, resp.StatusCode, body)
+		}
 	}
 
 	info := webCreateSession(t, rt, context.Background())
@@ -357,7 +363,9 @@ func TestWebNextTurn(t *testing.T) {
 	if system == "" {
 		t.Fatal("the mock LLM received no request")
 	}
-	if !strings.Contains(system, persona) {
-		t.Fatalf("system prompt does not contain the saved AGENT.md text:\n%s", system)
+	for section, content := range settings {
+		if !strings.Contains(system, content) {
+			t.Fatalf("system prompt does not contain the saved %s text:\n%s", section, system)
+		}
 	}
 }

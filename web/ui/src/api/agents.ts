@@ -40,6 +40,9 @@ export interface Agent {
   permission: string;
   workspace: string;
   disabled_tools: string[];
+  memory_capture?: boolean;
+  workspace_only?: boolean;
+  toolset?: string;
   reasoning_effort?: string;
   /* Spec 39 (API-CCT-006): runtime is "claude-code" only for a legacy file
      (model then holds the mapped claude-code address); the UI never shows an
@@ -92,6 +95,10 @@ export interface AgentWriteFields {
 export interface CreateAgentRequest {
   name: string;
   display_name?: string;
+  job?: string;
+  /* A custom working style replaces the template text for this agent only. */
+  instructions?: string;
+  permission?: string;
   /* Every agent is a lana agent and starts from a template (spec 39). */
   template: string;
   workspace?: string;
@@ -155,15 +162,17 @@ export function updateAgent(
   );
 }
 
+export type DuplicatePart = "instructions" | "job" | "settings" | "skills" | "memory" | "avatar";
+
 export function duplicateAgent(
   name: string,
-  newName: string,
-  displayName?: string
-): Promise<AgentCreatedResponse> {
-  const body: { name: string; display_name?: string } = { name: newName };
-  if (displayName) {
-    body.display_name = displayName;
+  body: {
+    name: string;
+    display_name: string;
+    copy: DuplicatePart[];
+    folder: "separate" | "shared";
   }
+): Promise<AgentCreatedResponse> {
   return request<AgentCreatedResponse>(
     "POST",
     "/v1/agents/" + encodeURIComponent(name) + "/duplicate",

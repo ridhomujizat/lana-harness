@@ -2,6 +2,8 @@ package knowledge
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/ridhomujizat/lana-harness/core"
 	kv "github.com/ridhomujizat/lana-harness/internal/knowledge"
+	"github.com/ridhomujizat/lana-harness/internal/llmcall"
 	"github.com/ridhomujizat/lana-harness/internal/secretlike"
 )
 
@@ -131,7 +134,7 @@ func (s *Service) journalSession(ctx context.Context, info core.SessionInfo) (ou
 	if err != nil {
 		outcome, errText = s.logJournalFailure(ctx, info.ID, "knowledge journal: request failed", err)
 		if outcome == journalFailed && isProviderUnavailable(err) {
-			s.recordJournalAgentUnavailable(info.Agent)
+			s.recordJournalUnavailable(info.Agent, agentCfg)
 		}
 		return outcome, errText
 	}
@@ -161,7 +164,7 @@ func (s *Service) journalSession(ctx context.Context, info core.SessionInfo) (ou
 		wrote = true
 	}
 	s.setJournalMark(idx, info.ID, last.Seq)
-	s.clearJournalAgentUnavailable(info.Agent)
+	s.clearJournalUnavailable(info.Agent, agentCfg)
 	if wrote {
 		return journalWritten, ""
 	}
@@ -227,6 +230,102 @@ func isProviderUnavailable(err error) bool {
 		}
 	}
 	return false
+}
+
+// providerCredentialKey returns a stable cooldown key representing the
+// primary provider and its credential configuration (kind, base URL, API key
+// env, auth mode, config dir) for agentCfg, so multiple agents sharing a
+// failing provider/credential back off together.
+func (s *Service) providerCredentialKey(agentCfg core.AgentConfig) string {
+	provider := ""
+	if s.llm != nil {
+		if chain, _, err := llmcall.AgentBackgroundChain(s.llm, agentCfg); err == nil && len(chain) > 0 {
+			provider = chain[0].Provider
+		}
+	}
+	if provider == "" {
+		provider = agentCfg.Provider
+	}
+	if provider == "" {
+		return ""
+	}
+	pCfg, ok := s.Config.Providers[provider]
+	if !ok {
+		return "provider:" + provider
+	}
+	h := sha256.New()
+	h.Write([]byte(provider))
+	h.Write([]byte{0})
+	h.Write([]byte(pCfg.Kind))
+	h.Write([]byte{0})
+	h.Write([]byte(pCfg.BaseURL))
+	h.Write([]byte{0})
+	h.Write([]byte(pCfg.APIKeyEnv))
+	h.Write([]byte{0})
+	h.Write([]byte(pCfg.Auth))
+	h.Write([]byte{0})
+	h.Write([]byte(pCfg.ConfigDir))
+	return "cred:" + provider + ":" + hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// recordJournalUnavailable advances the exponential cooldown for both agent
+// and its provider/credential key.
+func (s *Service) recordJournalUnavailable(agent string, agentCfg core.AgentConfig) {
+	s.recordJournalAgentUnavailable(agent)
+	if key := s.providerCredentialKey(agentCfg); key != "" {
+		s.recordJournalProviderUnavailable(key)
+	}
+}
+
+func (s *Service) recordJournalProviderUnavailable(key string) {
+	if key == "" {
+		return
+	}
+	now := s.now()
+	s.journalFailMu.Lock()
+	defer s.journalFailMu.Unlock()
+	if s.journalProviderFail == nil {
+		s.journalProviderFail = map[string]journalAgentFailMemory{}
+	}
+	prev := s.journalProviderFail[key]
+	failures := prev.failures + 1
+	shift := min(failures-1, 4)
+	backoff := journalCooldown << shift
+	if backoff > journalAgentMaxCooldown {
+		backoff = journalAgentMaxCooldown
+	}
+	s.journalProviderFail[key] = journalAgentFailMemory{
+		until:    now.Add(backoff),
+		lastAt:   now,
+		failures: failures,
+	}
+}
+
+// clearJournalUnavailable clears cooldowns for both agent and its provider key.
+func (s *Service) clearJournalUnavailable(agent string, agentCfg core.AgentConfig) {
+	s.clearJournalAgentUnavailable(agent)
+	if key := s.providerCredentialKey(agentCfg); key != "" {
+		s.journalFailMu.Lock()
+		delete(s.journalProviderFail, key)
+		s.journalFailMu.Unlock()
+	}
+}
+
+// journalCooling reports whether either the agent or its shared
+// provider/credential key is currently in a cooldown window.
+func (s *Service) journalCooling(agent string, agentCfg core.AgentConfig) bool {
+	if s.journalAgentCooling(agent) {
+		return true
+	}
+	key := s.providerCredentialKey(agentCfg)
+	if key == "" {
+		return false
+	}
+	now := s.now()
+	s.journalFailMu.Lock()
+	f, ok := s.journalProviderFail[key]
+	s.journalFailMu.Unlock()
+	return ok && now.Before(f.until)
 }
 
 // recordJournalAgentUnavailable advances the exponential cooldown for agent so
@@ -372,6 +471,7 @@ func (s *Service) JournalAll(ctx context.Context) error {
 	}
 	var errs []error
 	unavailableAgents := map[string]bool{}
+	unavailableProviders := map[string]bool{}
 	passStart := s.now()
 	for _, head := range heads {
 		if err := ctx.Err(); err != nil {
@@ -380,6 +480,14 @@ func (s *Service) JournalAll(ctx context.Context) error {
 		}
 		if unavailableAgents[head.Session.Agent] {
 			continue
+		}
+		agentCfg, hasCfg := s.lookupAgent(head.Session.Agent)
+		provKey := ""
+		if hasCfg {
+			provKey = s.providerCredentialKey(agentCfg)
+			if provKey != "" && unavailableProviders[provKey] {
+				continue
+			}
 		}
 		_, idx, err := s.open()
 		if err != nil {
@@ -397,6 +505,9 @@ func (s *Service) JournalAll(ctx context.Context) error {
 		outcome, _ := s.journalSession(ctx, head.Session)
 		if outcome == journalFailed && s.journalAgentUnavailableSince(head.Session.Agent, passStart) {
 			unavailableAgents[head.Session.Agent] = true
+			if provKey != "" {
+				unavailableProviders[provKey] = true
+			}
 		}
 	}
 	return errors.Join(errs...)

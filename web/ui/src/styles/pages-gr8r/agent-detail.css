@@ -19,15 +19,18 @@
    flex-centering so the avatar sits on the first text line. */
 .agent-detail-header {
   align-items: flex-start;
+  margin-bottom: 0;
 }
 
 .agent-detail-identity {
+  flex-basis: 300px;
   align-items: flex-start;
   gap: var(--s-3);
 }
 
 .agent-detail-heading {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .agent-detail-name-row {
@@ -46,8 +49,53 @@
   font-size: var(--fs-xs);
 }
 
-.agent-detail-header .acts {
+.agent-header-actions {
+  display: flex;
   align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  max-width: min(100%, 300px);
+}
+
+.agent-header-actions .btn-primary {
+  min-width: 0;
+}
+
+.agent-header-more {
+  flex: none;
+  width: var(--h);
+  padding: 0;
+}
+
+.agent-header-more[aria-expanded="true"] {
+  background: var(--surface-3);
+}
+
+.agent-header-menu {
+  transform-origin: top right;
+}
+
+.agent-header-menu .mi {
+  justify-content: flex-start;
+}
+
+@media (max-width: 700px) {
+  .agent-header-actions {
+    width: 100%;
+    max-width: none;
+  }
+
+  .agent-header-actions .btn {
+    --h: 40px;
+  }
+
+  .agent-header-actions .btn-primary {
+    flex: 1;
+  }
+
+  .agent-header-menu .mi {
+    min-height: 40px;
+  }
 }
 
 .agent-state-actions {
@@ -799,159 +847,101 @@
 }
 
 /* ---------------------------------------------------------------- */
-/* Persona & memory tab: file list (Gr8r nav rows) + editor panel    */
+/* Agent instructions and editable memory entries                   */
 /* ---------------------------------------------------------------- */
 
-.persona {
-  display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
-  gap: var(--s-5);
-  align-items: start;
+.agent-advanced {
+  margin-top: var(--s-5);
 }
 
-.persona-files {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  position: sticky;
-  top: 0;
-}
-
-.pfile {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  background: none;
-  border: 0;
-  color: var(--text-2);
-  text-align: left;
+.agent-advanced > summary {
   cursor: pointer;
-  transition: background var(--dur), color var(--dur);
+  width: fit-content;
+  font-weight: 500;
+  color: var(--text-2);
 }
 
-.pfile > .i {
-  margin-top: 1px;
-  color: var(--text-3);
+.agent-advanced > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
 }
 
-.pfile:hover {
-  background: var(--surface-2);
-  color: var(--text);
+.agent-learning {
+  max-width: 760px;
 }
 
-.pfile.on {
-  background: var(--surface-3);
-  color: var(--text);
-}
-
-.pfile.on > .i {
-  color: var(--text);
-}
-
-.pfile:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.pfile-body {
+.agent-learning-section {
   display: flex;
-  flex: 1 1 auto;
   flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+  gap: var(--s-2);
+  padding: var(--s-5) 0;
+  border-bottom: 1px solid var(--border);
 }
 
-.pfile-row {
+.agent-learning-section:first-child {
+  padding-top: 0;
+}
+
+.agent-learning-head,
+.agent-learning-row,
+.agent-learning-actions {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--s-2);
 }
 
-.pfile-name {
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  color: inherit;
+.agent-learning-head {
+  justify-content: space-between;
 }
 
-.pfile-count {
-  margin-left: auto;
-  font-size: var(--fs-2xs);
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+@media (max-width: 760px) {
+  .agent-learning-head,
+  .agent-learning-row {
+    flex-direction: row-reverse;
+    justify-content: flex-end;
+  }
 }
 
-.pfile-note {
-  font-size: var(--fs-xs);
-  line-height: 1.4;
-  color: var(--text-3);
-}
-
-.persona-editor .panel-h {
-  align-items: flex-start;
-}
-
-.persona-editor h2 {
+.agent-learning-head h2 {
   margin: 0;
   font-size: var(--fs-md);
   font-weight: 600;
 }
 
-.persona-help {
-  margin: 2px 0 0;
-  font-size: var(--fs-xs);
-  color: var(--text-3);
+.agent-learning-section :is(ul, p) {
+  margin: 0;
 }
 
-.persona-textarea {
-  width: 100%;
-  min-height: 420px;
-  padding: 12px 14px;
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-  line-height: 1.65;
+.agent-learning-section ul {
+  padding-left: var(--s-5);
+}
+
+.agent-learning-section li::marker {
+  color: var(--accent);
+}
+
+.agent-learning-section li,
+.agent-instructions {
+  padding: var(--s-1) 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+
+.agent-learning-row textarea {
+  flex: 1;
+  min-width: 0;
   resize: vertical;
 }
 
-.persona-over {
-  margin: var(--s-2) 0 0;
-  font-size: var(--fs-xs);
-  color: var(--red);
+.agent-learning-actions {
+  flex-wrap: wrap;
 }
 
-.persona-footer {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  padding: 10px 14px;
-  border-top: 1px solid var(--divider);
-}
-
-.persona-count {
-  margin: 0 auto 0 0;
-  font-size: var(--fs-xs);
-  color: var(--text-3);
+.agent-learning-actions .hint {
+  margin-right: auto;
   font-variant-numeric: tabular-nums;
 }
-
-.persona-count.is-over {
-  color: var(--red);
-}
-
-@media (max-width: 900px) {
-  .persona {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .persona-files {
-    position: static;
-  }
-}
-.persona-editor .panel-h > .lbl { margin-left: auto; }
 
 /* ---------------------------------------------------------------- */
 /* Shared agent tabs (Tools, Skills, MCP, Rules, Workspace)          */
@@ -1679,4 +1669,58 @@
 .agent-ctl .effort-control .select,
 .agent-ctl .effort-control .select-btn {
   width: 100%;
+}
+
+.agent-duplicate {
+  overflow-wrap: anywhere;
+}
+
+.agent-duplicate-parts {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.agent-duplicate-parts legend {
+  max-width: 100%;
+  padding: 0;
+  margin-bottom: var(--s-1);
+}
+
+.agent-duplicate-parts label {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 32px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.agent-duplicate-parts .hint {
+  margin-top: var(--s-1);
+}
+
+@media (max-width: 700px) {
+  .agent-duplicate-parts label {
+    min-height: 40px;
+  }
+
+  .dialog.agent-duplicate-dialog {
+    max-height: calc(100dvh - 2rem);
+  }
+
+  .agent-setup-form.agent-duplicate {
+    gap: var(--s-3);
+  }
+
+  .agent-duplicate .dialog-actions {
+    flex-direction: row;
+    margin-top: 0;
+  }
+
+  .agent-duplicate .dialog-actions .btn {
+    flex: 1;
+    min-height: 40px;
+  }
 }

@@ -998,10 +998,11 @@ The HTTP status of the test is not the status of this call. A refused key is `20
 | Body | `provider.base_url` | string | No | Default from the provider card |
 | Body | `provider.model` | string | Yes | Default model |
 | Body | `agent.name` | string | Yes | `[a-z0-9-]+`, must not exist |
-| Body | `agent.template` | string | Yes | `assistant`, `coder`, or `worker` |
+| Body | `agent.template` | string | No | `assistant` (default), `coder`, or `worker` |
+| Body | `agent.job` | string | No | Standing instructions for this agent, up to 4,000 characters after trimming |
 | Body | `agent.workspace` | string | No | Default `~/lana/workspace` |
 | Body | `agent.permission` | string | Yes | `ask`, `trust`, or `never`. Default `ask` |
-| Body | `persona.agent_md` | string | Yes | Text of `AGENT.md`; prefilled from the template |
+| Body | `persona.agent_md` | string | No | Custom instructions. When omitted or blank, the server renders the template with the agent’s display name or ID |
 | Body | `persona.user_md` | string | No | Text of the shared `USER.md`; at most 2,000 characters. Used only when the file is missing |
 | Body | `expected_version` | string | Yes | `""` when `config.toml` is missing, else its `version` |
 
@@ -1189,13 +1190,18 @@ None for `GET`. For `POST /v1/auth/sessions/revoke-others`, no body.
 |---|---|---|---:|---|
 | Path | `name` | string | Yes (`PUT`, `duplicate`) | Existing agent, or for `duplicate` the source agent |
 | Body (`POST`) | `name` | string | Yes | `[a-z0-9-]+`, must not exist |
-| Body (`POST`) | `template` | string | Yes | `assistant`, `coder`, or `worker` |
+| Body (`POST`) | `template` | string | No | `assistant` (default), `coder`, or `worker` |
+| Body (`POST`) | `instructions` | string | No | Non-blank text replacing the template instructions for this agent only. Written to `AGENT.md` at creation. Tools and permissions are unchanged |
+| Body (`POST`) | `job` | string | No | Standing instructions for this agent, up to 4,000 characters after trimming. Stored in `JOB.md` and included in the prompt on each turn |
 | Body (`POST`) | `workspace` | string | No | Empty leaves `workspace` unset (rule of spec #6 `REQ-TG-005`) |
 | Body (`POST`) | `permission` | string | No | `ask` (default), `trust`, or `never` |
 | Body (`POST`) | `description` | string | No | At most 120 characters, one line (`REQ-WEB-046`) |
 | Body (`PUT`) | `model`, `provider`, `fallback`, `permission`, `max_steps`, `context_window`, `workspace`, `description`, `disabled_tools`, `skills`, `mcp`, `rules` | mixed | No | Any subset. Unknown keys are `422 validation_failed`. `rules` is `{"allow": [...], "deny": [...]}` |
 | Body (`PUT`) | `expected_version` | string | Yes | `version` of the config (`API-WEB-013`) |
 | Body (`duplicate`) | `name` | string | Yes | New valid name |
+| Body (`duplicate`) | `display_name` | string | No | New display name. Empty uses the new ID |
+| Body (`duplicate`) | `copy` | string[] | No | Choose among `instructions`, `job`, `settings`, `skills`, `memory`, and `avatar`. The dashboard selects the first four by default |
+| Body (`duplicate`) | `folder` | string | No | `separate` (default with `copy`) or `shared` for the original agent’s configured or automatic working folder |
 
 ### Success
 
@@ -1218,7 +1224,10 @@ None for `GET`. For `POST /v1/auth/sessions/revoke-others`, no body.
 
 ### Side effects and guarantees
 
-- **State transition**: `[agents.<name>]` table created or replaced (`REQ-WEB-043`). `POST` creates the agent home (spec #5). `duplicate` copies the table and `AGENT.md` only (`Q-025`). Changes take effect after a restart (`Q-008`); `AGENT.md` changes apply at the next turn.
+- **State transition**. The server creates or replaces the `[agents.<name>]` table (`REQ-WEB-043`). Creation and duplication write a new agent home (spec #5). A response with `restart_required` set to true needs a restart to activate the new configuration.
+- With `copy`, the server copies only selected groups and retains the profile color. Instructions include the working style and any configured external prompt reference. Job includes the title, description and job text. Settings include the model, tool access and permissions. Omitting instructions uses the assistant style. Omitting settings uses the default model, standard tools and ask mode.
+- Skills include global assignments and independent copies of valid local skills and their regular support files. Pending proposals, chats and schedules stay with the source. Memory and custom avatar files require explicit selection. Shared user preferences remain global.
+- Omitting `copy` keeps the original table and `AGENT.md` behavior for older clients (`Q-025`), including the configured workspace unless `folder` overrides it.
 - **Idempotency**: `PUT` with the same values writes nothing new.
 - **Concurrency**: One write lock; `expected_version` checked under it.
 - **Data exposure**: None.

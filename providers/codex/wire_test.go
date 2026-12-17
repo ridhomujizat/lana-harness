@@ -59,6 +59,23 @@ func TestBuildRequestBody(t *testing.T) {
 	if body["model"] != "gpt-6.2-sol" || body["instructions"] != "lana system prompt" {
 		t.Fatalf("model/instructions = %v / %v", body["model"], body["instructions"])
 	}
+	cacheKey, _ := body["prompt_cache_key"].(string)
+	if cacheKey == "" {
+		t.Fatalf("prompt_cache_key missing: %v", body)
+	}
+	if cacheKey2, _ := buildBody(t, req)["prompt_cache_key"].(string); cacheKey != cacheKey2 {
+		t.Fatalf("prompt_cache_key not deterministic: %q vs %q", cacheKey, cacheKey2)
+	}
+	// Loading a deferred tool mid-session must not churn prompt_cache_key.
+	reqWithExtraTool := req
+	reqWithExtraTool.Tools = append(append([]core.ToolSpec(nil), req.Tools...), core.ToolSpec{
+		Name:        "calendar",
+		Description: "Manage calendar events.",
+		InputSchema: json.RawMessage(`{"type":"object"}`),
+	})
+	if cacheKeyAfterLoad, _ := buildBody(t, reqWithExtraTool)["prompt_cache_key"].(string); cacheKeyAfterLoad != cacheKey {
+		t.Fatalf("prompt_cache_key changed when deferred tool loaded: %q vs %q", cacheKeyAfterLoad, cacheKey)
+	}
 	if body["tool_choice"] != "auto" || body["parallel_tool_calls"] != true || body["store"] != false || body["stream"] != true {
 		t.Fatalf("flags = %v", body)
 	}

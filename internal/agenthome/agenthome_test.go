@@ -176,7 +176,12 @@ func TestBuild(t *testing.T) {
 		Persona: "You are helper.\n", User: []string{"Name: Ridho"}, Memory: []string{"Uses fish", "Server kenari"},
 		Agent: "helper", Channel: "cli", Workspace: "/tmp/x",
 	})
-	want := `You are helper.
+	want := `# When something blocks you
+- When you cannot finish the request, say so plainly and say what is still needed, so the owner can decide the next step.
+- End each turn by telling the owner the result, including partial results, because the owner may not see the tool calls.
+- Talk about tools, MCP servers, or their status only when the current request needs them or the owner asks; unrelated status reports are noise.
+
+You are helper.
 
 # About the user
 Name: Ridho
@@ -185,11 +190,6 @@ Name: Ridho
 Uses fish
 §
 Server kenari
-
-# When something blocks you
-- When you cannot finish the request, say so plainly and say what is still needed, so the owner can decide the next step.
-- End each turn by telling the owner the result, including partial results, because the owner may not see the tool calls.
-- Talk about tools, MCP servers, or their status only when the current request needs them or the owner asks; unrelated status reports are noise.
 
 # Runtime context
 - agent: helper

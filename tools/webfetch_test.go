@@ -30,6 +30,71 @@ func TestWebFetchHTML(t *testing.T) {
 	}
 }
 
+func TestHTMLToCleanMarkdownStripsBoilerplate(t *testing.T) {
+	raw := `<html>
+		<head><title>Doc Page</title><style>.x{}</style><script>console.log(1)</script></head>
+		<body>
+			<header><nav><a href="/">Home</a> <a href="/docs">Docs</a> <a href="/pricing">Pricing</a></nav></header>
+			<aside>Sidebar promo links and newsletter signup</aside>
+			<main>
+				<h1>Main Article</h1>
+				<p>` + strings.Repeat("Real documentation content worth reading. ", 12) + `</p>
+			</main>
+			<footer>Copyright 2026 Example Corp. Privacy Terms</footer>
+		</body>
+	</html>`
+	title, md, saved, err := htmlToCleanMarkdown([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if title != "Doc Page" {
+		t.Fatalf("title=%q want Doc Page", title)
+	}
+	if !strings.Contains(md, "Main Article") || !strings.Contains(md, "Real documentation content") {
+		t.Fatalf("main content missing: %q", md)
+	}
+	for _, noise := range []string{"Pricing", "Sidebar promo", "Copyright 2026", "console.log"} {
+		if strings.Contains(md, noise) {
+			t.Fatalf("boilerplate %q not stripped: %q", noise, md)
+		}
+	}
+	if saved <= 0 {
+		t.Fatalf("saved=%d want > 0", saved)
+	}
+}
+
+func TestHTMLToCleanMarkdownPreservesRepeatedCodeLines(t *testing.T) {
+	raw := `<html><body><main><pre><code class="language-js">increment()
+increment()
+</code></pre></main></body></html>`
+	_, md, _, err := htmlToCleanMarkdown([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := strings.Count(md, "increment()"); count != 2 {
+		t.Fatalf("expected both increment() lines preserved, got %d in:\n%s", count, md)
+	}
+}
+
+func TestHTMLToCleanMarkdownPreservesMultipleArticles(t *testing.T) {
+	raw := `<html><body>
+		<nav><a href="/">Nav Link</a></nav>
+		<article><h2>First Article</h2><p>` + strings.Repeat("First article detailed text. ", 12) + `</p></article>
+		<article><h2>Second Article</h2><p>` + strings.Repeat("Second article detailed text. ", 6) + `</p></article>
+		<footer>Site footer</footer>
+	</body></html>`
+	_, md, _, err := htmlToCleanMarkdown([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(md, "First Article") || !strings.Contains(md, "Second Article") || !strings.Contains(md, "Second article detailed text") {
+		t.Fatalf("second article was dropped:\n%s", md)
+	}
+	if strings.Contains(md, "Nav Link") || strings.Contains(md, "Site footer") {
+		t.Fatalf("nav/footer boilerplate was not stripped:\n%s", md)
+	}
+}
+
 func TestWebFetchContentType(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/json" {

@@ -94,8 +94,8 @@ func seedHistory(t *testing.T, store *memstore.Store, sessionID string) {
 	t.Helper()
 	_, err := store.Append(context.Background(), sessionID, []core.EventDraft{
 		{Kind: core.KindTurnStart, TurnID: "t", Payload: core.TurnStart{V: 1, TurnID: "t"}},
-		{Kind: core.KindUserMessage, TurnID: "t", Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "hello"}}}},
-		{Kind: core.KindAssistantMessage, TurnID: "t", Payload: core.AssistantMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "hi"}}}},
+		{Kind: core.KindUserMessage, TurnID: "t", Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "please always use pnpm instead of npm"}}}},
+		{Kind: core.KindAssistantMessage, TurnID: "t", Payload: core.AssistantMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "noted, I will use pnpm"}}}},
 		{Kind: core.KindTurnEnd, TurnID: "t", Payload: core.TurnEnd{V: 1, TurnID: "t", Reason: "end_turn"}},
 	})
 	if err != nil {
@@ -109,7 +109,7 @@ func waitIdle(t *testing.T, svc *Service, sessionID string) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		svc.mu.Lock()
-		busy := svc.inFlight[sessionID]
+		busy := svc.inFlight[sessionID] != nil
 		svc.mu.Unlock()
 		if !busy {
 			return
@@ -162,6 +162,15 @@ func writeUserFile(t *testing.T, home, text string) {
 func userEntries(t *testing.T, home string) []string {
 	t.Helper()
 	entries, err := agenthome.ReadEntries(agenthome.SharedUser(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
+}
+
+func memoryEntries(t *testing.T, home, agent string) []string {
+	t.Helper()
+	entries, err := agenthome.ReadEntries(agenthome.Paths(home, agent).Memory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,12 +251,12 @@ func TestCaptureDropsBadReplies(t *testing.T) {
 
 func TestCaptureTakesFirstFiveOps(t *testing.T) {
 	provider := &fakeProvider{text: `[
-		{"target":"user","action":"add","content":"one"},
-		{"target":"user","action":"add","content":"two"},
-		{"target":"user","action":"add","content":"three"},
-		{"target":"user","action":"add","content":"four"},
-		{"target":"user","action":"add","content":"five"},
-		{"target":"user","action":"add","content":"six"}
+		{"target":"memory","action":"add","content":"one"},
+		{"target":"memory","action":"add","content":"two"},
+		{"target":"memory","action":"add","content":"three"},
+		{"target":"memory","action":"add","content":"four"},
+		{"target":"memory","action":"add","content":"five"},
+		{"target":"memory","action":"add","content":"six"}
 	]`}
 	store, svc, id, home := newTestService(t, provider)
 	seedHistory(t, store, id)
@@ -255,9 +264,9 @@ func TestCaptureTakesFirstFiveOps(t *testing.T) {
 	svc.Capture(core.CaptureRequest{SessionID: id, TurnID: "t", AgentName: "assistant", Home: home, Provider: "mock", Model: "m"})
 	waitIdle(t, svc, id)
 
-	entries := userEntries(t, home)
+	entries := memoryEntries(t, home, "assistant")
 	if len(entries) != 5 {
-		t.Fatalf("user entries = %v, want 5", entries)
+		t.Fatalf("memory entries = %v, want 5", entries)
 	}
 	for _, entry := range entries {
 		if entry == "six" {
@@ -274,7 +283,7 @@ func TestCaptureTakesFirstFiveOps(t *testing.T) {
 // five invalid ones is still applied (REQ-MEM-012, REQ-MEM-013).
 func TestCaptureCountsOnlyValidOpsAgainstQuota(t *testing.T) {
 	invalid := `{"target":"bogus","action":"add","content":"x"}`
-	reply := "[" + strings.Join([]string{invalid, invalid, invalid, invalid, invalid, `{"target":"user","action":"add","content":"kept"}`}, ",") + "]"
+	reply := "[" + strings.Join([]string{invalid, invalid, invalid, invalid, invalid, `{"target":"memory","action":"add","content":"kept"}`}, ",") + "]"
 	provider := &fakeProvider{text: reply}
 	store, svc, id, home := newTestService(t, provider)
 	seedHistory(t, store, id)
@@ -282,9 +291,9 @@ func TestCaptureCountsOnlyValidOpsAgainstQuota(t *testing.T) {
 	svc.Capture(core.CaptureRequest{SessionID: id, TurnID: "t", AgentName: "assistant", Home: home, Provider: "mock", Model: "m"})
 	waitIdle(t, svc, id)
 
-	entries := userEntries(t, home)
+	entries := memoryEntries(t, home, "assistant")
 	if len(entries) != 1 || entries[0] != "kept" {
-		t.Fatalf("user entries = %v, want [kept]", entries)
+		t.Fatalf("memory entries = %v, want [kept]", entries)
 	}
 	if captured := capturedEvents(t, store, id); len(captured) != 1 || len(captured[0].Ops) != 1 {
 		t.Fatalf("captured = %+v, want one applied op", captured)
@@ -306,6 +315,54 @@ func TestCaptureSecondPassIgnoredWhileInFlight(t *testing.T) {
 
 	if calls := provider.count(); calls != 1 {
 		t.Fatalf("provider calls = %d, want 1", calls)
+	}
+}
+
+func TestCaptureKeepsCorrectionsWhileBusy(t *testing.T) {
+	gate := make(chan struct{})
+	provider := &fakeProvider{text: "[]", gate: gate}
+	store, svc, id, home := newTestService(t, provider)
+	seedHistory(t, store, id)
+	path := agenthome.Paths(home, "assistant").Memory
+	if err := agenthome.WriteFile(path, "Lead with the totals."); err != nil {
+		t.Fatal(err)
+	}
+	req := core.CaptureRequest{SessionID: id, TurnID: "t", AgentName: "assistant", Home: home, Provider: "mock", Model: "m"}
+	svc.Capture(req)
+	waitCalls(t, provider, 1)
+	provider.mu.Lock()
+	provider.text = `[{"target":"memory","action":"replace","old_text":"Lead with the totals.","content":"Lead with the risks."}]`
+	provider.mu.Unlock()
+	for _, turn := range []string{"correction", "follow-up"} {
+		if _, err := store.Append(context.Background(), id, []core.EventDraft{
+			{Kind: core.KindTurnStart, TurnID: turn, Payload: core.TurnStart{V: 1, TurnID: turn}},
+			{Kind: core.KindUserMessage, TurnID: turn, Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: turn}}}},
+			{Kind: core.KindTurnEnd, TurnID: turn, Payload: core.TurnEnd{V: 1, TurnID: turn, Reason: "end_turn"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		req.TurnID = turn
+		svc.Capture(req)
+		svc.Capture(req)
+	}
+	close(gate)
+	waitIdle(t, svc, id)
+
+	if provider.count() != 3 {
+		t.Fatalf("wanted one pass per distinct turn, got %d calls", provider.count())
+	}
+	last := provider.lastRequest().Messages[0].Content[0].Text
+	if !strings.Contains(last, "owner: follow-up") || !strings.Contains(last, "Lead with the risks.") {
+		t.Fatalf("follow-up missed the correction: %s", last)
+	}
+	if saved := capturedEvents(t, store, id); len(saved) != 1 || saved[0].TurnID != "correction" {
+		t.Fatalf("expected the correction, got %+v", saved)
+	}
+	if entries, err := agenthome.ReadEntries(path); err != nil || len(entries) != 1 || entries[0] != "Lead with the risks." {
+		t.Fatalf("agent memory = %v, err = %v", entries, err)
+	}
+	if entries := userEntries(t, home); len(entries) != 0 {
+		t.Fatalf("shared memory = %v", entries)
 	}
 }
 
@@ -385,6 +442,7 @@ func TestInstructionListsEntries(t *testing.T) {
 func TestInstructionMemoryHygiene(t *testing.T) {
 	text := captureInstruction(nil, []string{"nohup server & disown"})
 	for _, want := range []string{
+		agenthome.MemoryScope,
 		"Look at what the latest turn proved, not only at what the owner said",
 		"replace or remove that entry instead of adding a second one",
 		"including a workaround that a tool now covers",

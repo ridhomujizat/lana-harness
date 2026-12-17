@@ -9,6 +9,13 @@ import (
 	"unicode/utf8"
 )
 
+// MemoryScope guides both in-turn writes and background capture.
+const MemoryScope = "Memory scope rules: " +
+	"Use target=user (shared across all agents) only for the owner's name, identity, how to address them, and personal language preference. " +
+	"Use target=memory (this agent only) for how this agent works (style, formatting, verbosity, tool preferences like pnpm vs npm), corrections to this agent's work, and project-specific or environment-specific knowledge. " +
+	"Skip temporary information, one-off edits, and task progress. " +
+	"When scope is ambiguous or unclear, default to target=memory so agent-specific rules do not spread to other agents."
+
 // The memory view and relevance limits (REQ-ECX-021, REQ-ECX-025).
 const (
 	// MemoryInlineLimit is the largest memory, in code points, shown in full

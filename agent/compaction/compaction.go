@@ -441,7 +441,7 @@ func (s *Service) run(ctx context.Context, req core.CompactRequest) (core.Compac
 	}
 	estimate := estimateTokens(events, req, derived, prunes)
 	if !force && estimate <= trigger {
-		return zero, nil // below pressure
+		return core.CompactionResult{Messages: derived}, nil // below pressure
 	}
 
 	units, err := buildUnits(events, prunes)

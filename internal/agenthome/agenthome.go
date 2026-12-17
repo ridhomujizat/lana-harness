@@ -224,8 +224,9 @@ func RemoveEntries(path string, ids []int) (removed []string, err error) {
 	return removed, nil
 }
 
-// Update locks path, reads its entries, applies fn, and replaces the file atomically.
-func Update(path string, fn func([]string) ([]string, error)) ([]string, error) {
+// LockEntries serializes edits from the dashboard, memory tools and background
+// capture. Call the returned function after the read and write are complete.
+func LockEntries(path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
@@ -233,11 +234,23 @@ func Update(path string, fn func([]string) ([]string, error)) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = lock.Close() }()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		_ = lock.Close()
 		return nil, err
 	}
-	defer func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) }()
+	return func() {
+		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+		_ = lock.Close()
+	}, nil
+}
+
+// Update locks path, reads its entries, applies fn, and replaces the file atomically.
+func Update(path string, fn func([]string) ([]string, error)) ([]string, error) {
+	unlock, err := LockEntries(path)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	entries, err := ReadEntries(path)
 	if err != nil {
 		return nil, err

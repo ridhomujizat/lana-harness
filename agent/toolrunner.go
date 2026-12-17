@@ -214,15 +214,18 @@ func (tr *ToolRunner) executeOne(ctx context.Context, state *callState, tc core.
 	tr.spillOutput(state, tc)
 }
 
-// spillOutput replaces a large tool result with a head/tail preview and a
-// notice that points at the full text saved on disk. read_file results are
-// never spilled, and a save failure keeps the original result.
+// spillOutput condenses noisy bash outputs and replaces large tool results with
+// a preview and a notice that points at the full text saved on disk. read_file
+// results are never spilled, and a save failure keeps the original result.
 func (tr *ToolRunner) spillOutput(state *callState, tc core.ToolCtx) {
 	if state.call.Name == "read_file" {
 		return
 	}
 	text := state.output.Output
-	if utf8.RuneCountInString(text) <= inlineRunes {
+	origRunes := utf8.RuneCountInString(text)
+	needSpill := origRunes > inlineRunes
+	smartBash := state.call.Name == "bash" && shouldCondenseBash(text)
+	if !needSpill && !smartBash {
 		return
 	}
 	store := tr.store
@@ -237,7 +240,23 @@ func (tr *ToolRunner) spillOutput(state *callState, tc core.ToolCtx) {
 		slog.Warn("tool output spill failed", "tool", state.call.Name, "session_id", tc.SessionID, "error", err)
 		return
 	}
-	state.output.Output = spillPreview(text, path)
+	if smartBash {
+		if condensed, ok := condenseBashOutput(text, path); ok {
+			state.output.Output = condensed
+			if saved := origRunes - utf8.RuneCountInString(condensed); saved > 0 {
+				state.output.SavedChars += saved
+			}
+			return
+		}
+		if !needSpill {
+			return
+		}
+	}
+	preview := spillPreview(text, path)
+	state.output.Output = preview
+	if saved := origRunes - utf8.RuneCountInString(preview); saved > 0 {
+		state.output.SavedChars += saved
+	}
 }
 
 // spillPreview returns a head/tail preview of text plus a notice naming the
@@ -271,6 +290,12 @@ func spillPreview(text, path string) string {
 // cutRunes returns the first headN runes and the last tailN runes of s. The
 // two pieces never overlap.
 func cutRunes(s string, headN, tailN int) (string, string) {
+	if headN < 0 {
+		headN = 0
+	}
+	if tailN < 0 {
+		tailN = 0
+	}
 	runes := []rune(s)
 	if headN > len(runes) {
 		headN = len(runes)

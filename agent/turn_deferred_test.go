@@ -373,3 +373,60 @@ func TestDeferralLoadedSetResetsAfterCompaction(t *testing.T) {
 		t.Fatalf("tools=%v, a tool loaded before the compaction was sent", names)
 	}
 }
+
+// End-to-end: loading multiple deferred tools in one call via tool_search
+// omits duplicate JSON schemas from tool_result (since step 2 sends full specs
+// in ChatRequest.Tools), keeps only the exact matched tools, and keeps them
+// loaded across turns without re-loading.
+func TestDeferralNativeToolSearchNoDuplicateSchemaAndReusesLoaded(t *testing.T) {
+	on := true
+	cfg := core.AgentConfig{
+		Provider:   "mock",
+		Model:      "m",
+		Tools:      []string{"read_file", "calendar", "workflow", "usage_stats", "memory_write"},
+		DeferTools: &on,
+	}
+	script := mock.Script{Responses: []mock.Response{
+		toolResponse("c1", "tool_search", `{"query":"calendar and workflow"}`),
+		textResponse("ready"),
+		toolResponse("c2", "tool_search", `{"query":"select:calendar"}`),
+		textResponse("already active"),
+	}}
+	h := newHarness(t, script, map[string]core.AgentConfig{"assistant": cfg})
+	for _, tool := range []core.Tool{
+		tools.NewToolSearch(),
+		tools.NewCalendar(nil),
+		tools.NewWorkflow(nil),
+		tools.NewUsageStats(nil),
+		tools.NewMemoryWrite(),
+	} {
+		if err := h.tools.Register(tool); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := &stepRecorder{inner: h.llm.providers["mock"]}
+	h.llm.providers["mock"] = rec
+
+	if res := h.run(t, "buat jadwal kalender dan workflow"); res.StopReason != "end_turn" {
+		t.Fatalf("turn 1 result=%+v", res)
+	}
+	tr1 := toolResultPayload(t, h, "c1")
+	if strings.Contains(tr1.Output, "Input schema:") {
+		t.Fatalf("tool_search duplicated schema in tool_result:\n%s", tr1.Output)
+	}
+	step2Tools := rec.tools(t, 1)
+	if !containsString(step2Tools, "calendar") || !containsString(step2Tools, "workflow") {
+		t.Fatalf("step 2 tools=%v missing calendar/workflow", step2Tools)
+	}
+	if containsString(step2Tools, "usage_stats") || containsString(step2Tools, "memory_write") {
+		t.Fatalf("step 2 tools=%v loaded irrelevant tools", step2Tools)
+	}
+
+	if res := h.run(t, "cek kalender lagi"); res.StopReason != "end_turn" {
+		t.Fatalf("turn 2 result=%+v", res)
+	}
+	tr2 := toolResultPayload(t, h, "c2")
+	if !strings.Contains(tr2.Output, "Already loaded: calendar") {
+		t.Fatalf("turn 2 tool_search should report already loaded, got:\n%s", tr2.Output)
+	}
+}

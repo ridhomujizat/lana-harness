@@ -4,6 +4,7 @@ import type { FormEvent } from "react";
 import { ApiError, errorMessage } from "../../api/client";
 import { isErrorCode, loadAgentTab, updateAgent } from "../../api/agents";
 import { ErrorNotice, Loading } from "../../ui/ui";
+import { AgentFolder } from "../agent-folder";
 
 /* REQ-WEB-047: the workspace path. An empty value is allowed and leaves
    workspace unset in the agent table. */
@@ -18,7 +19,7 @@ export function WorkspaceTab({ name }: WorkspaceTabProps) {
   const [baseline, setBaseline] = useState("");
   const [version, setVersion] = useState("");
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<"" | "saved" | "restart">("");
   const [error, setError] = useState("");
   const [details, setDetails] = useState<unknown[]>([]);
   const [stale, setStale] = useState(false);
@@ -106,16 +107,12 @@ export function WorkspaceTab({ name }: WorkspaceTabProps) {
       if (result && result.version) {
         setVersion(String(result.version));
       }
-      setNotice(
-        next
-          ? "Workspace saved. Restart the daemon for the change to take effect."
-          : "Workspace cleared. Restart the daemon for the change to take effect."
-      );
+      setNotice(result.restart_required ? "restart" : "saved");
     } catch (failure) {
       if (isErrorCode(failure, "stale_version")) {
         setStale(true);
         setError(
-          "This agent changed since you opened it. Reload the workspace to get the latest version, then save again."
+          "This agent changed since you opened it. Reload the folder settings, then save again."
         );
       } else {
         setError(errorMessage(failure));
@@ -129,7 +126,7 @@ export function WorkspaceTab({ name }: WorkspaceTabProps) {
   if (status === "loading") {
     return (
       <div className="agent-tabs-state">
-        <Loading label="Loading workspace…" />
+        <Loading label="Loading folder settings…" />
       </div>
     );
   }
@@ -158,42 +155,25 @@ export function WorkspaceTab({ name }: WorkspaceTabProps) {
         aria-labelledby="agent-workspace-title"
       >
         <div className="agent-form-copy">
-          <h2 id="agent-workspace-title">Workspace</h2>
+          <h2 id="agent-workspace-title">Files in new chats</h2>
           <p>
-            The folder this agent works in. Leave empty to use the daemon's
-            default workspace.
+            New chats start in this folder. Existing chats keep their original folder.
           </p>
         </div>
         <div className="agent-form-controls">
-          <label className="agent-form-field" htmlFor="agent-workspace-input">
-            <span className="agent-form-field-label">Workspace path</span>
-            <input
-              id="agent-workspace-input"
-              className="agent-workspace-input"
-              type="text"
-              value={value}
-              placeholder="~/code/project"
-              autoComplete="off"
-              spellCheck={false}
-              disabled={saving}
-              onChange={(event) => updateValue(event.target.value)}
-            />
-          </label>
-          <p className="hint">
-            An absolute path or a path starting with ~. Empty leaves workspace
-            unset.
-          </p>
+          <AgentFolder value={value} disabled={saving} onChange={updateValue} />
         </div>
       </section>
 
       <div className="agent-tabs-live" role="status" aria-live="polite">
-        {notice ? (
+        {notice === "saved" ? <p>Working folder saved for new chats.</p> : null}
+        {notice === "restart" ? (
           <p className="notice notice-warn agent-tabs-notice">
-            {notice}{" "}
+            Working folder saved.{" "}
             <a href="#/settings/general">
-              Restart the daemon in Settings › General
+              Restart Lana in Settings › General
             </a>
-            .
+            {" "}to apply the change.
           </p>
         ) : null}
       </div>
@@ -207,16 +187,14 @@ export function WorkspaceTab({ name }: WorkspaceTabProps) {
               className="btn btn-secondary btn-sm"
               onClick={reload}
             >
-              Reload workspace
+              Reload folder settings
             </button>
           ) : null}
         </div>
       ) : null}
 
       <div className="agent-save-bar">
-        <p className="agent-save-note">
-          The workspace applies after a daemon restart.
-        </p>
+        <p className="agent-save-note">{dirty ? "Unsaved changes" : ""}</p>
         <div className="agent-save-actions">
           <button
             type="button"

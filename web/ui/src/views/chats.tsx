@@ -49,13 +49,14 @@ function goTo(hash: string): void {
 
 export interface ChatsPageProps {
   roomName?: string;
+  restartRequired?: boolean;
   /* Spec 48: prefilled composer text for the opened room. */
   draft?: string;
   /* Spec 85 REQ-ARC-008: the #/chats/archived view. */
   archived?: boolean;
 }
 
-export function ChatsPage({ roomName, draft, archived = false }: ChatsPageProps) {
+export function ChatsPage({ roomName, draft, archived = false, restartRequired }: ChatsPageProps) {
   const { rows, loading } = useRooms();
   const phone = useIsPhone();
   const { toast, show, dismiss } = useListToast();
@@ -352,6 +353,15 @@ export function ChatsPage({ roomName, draft, archived = false }: ChatsPageProps)
             onArchive={(next) => void setArchived(selected, next)}
             onClear={() => setClearTarget(selected)}
           />
+        ) : restartRequired && !loading ? (
+          <div className="rooms-placeholder">
+            <EmptyState
+              icon="refresh-cw"
+              title="Your agent is saved"
+              text="Restart Lana to start chatting with this agent."
+              action={<Button as="a" href="#/settings/general">Open settings</Button>}
+            />
+          </div>
         ) : rows.length === 0 && !loading ? (
           <div className="rooms-placeholder">
             <EmptyState

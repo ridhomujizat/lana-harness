@@ -103,6 +103,22 @@ func TestToolSearchKeywordRankingTicketFirst(t *testing.T) {
 	}
 }
 
+func TestToolSearchBuiltinTools(t *testing.T) {
+	specs := []core.ToolSpec{
+		{Name: "calendar", Description: "Create and list calendar reminders and events.", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		{Name: "workflow", Description: "Manage scheduled automations and workflows.", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		{Name: "knowledge_write", Description: "Write pages into the knowledge vault.", InputSchema: json.RawMessage(`{"type":"object"}`)},
+	}
+	out := callToolSearch(t, core.ToolCtx{DeferredTools: specs}, `{"query":"calendar reminder"}`)
+	if len(out.Loaded) == 0 || out.Loaded[0] != "calendar" {
+		t.Fatalf("Loaded = %v, want calendar first", out.Loaded)
+	}
+	sel := callToolSearch(t, core.ToolCtx{DeferredTools: specs}, `{"query":"select:workflow,knowledge_write"}`)
+	if !reflect.DeepEqual(sel.Loaded, []string{"workflow", "knowledge_write"}) {
+		t.Fatalf("select Loaded = %v", sel.Loaded)
+	}
+}
+
 func TestToolSearchLimitDefaultAndCap(t *testing.T) {
 	var specs []core.ToolSpec
 	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"} {
@@ -155,5 +171,96 @@ func TestToolSearchExactOutputFormat(t *testing.T) {
 		"Loaded: mcp__kerjan__create_ticket. Call them directly in your next step."
 	if out.Output != want {
 		t.Fatalf("output:\n%q\nwant:\n%q", out.Output, want)
+	}
+}
+
+func fullBuiltinDeferredSpecs() []core.ToolSpec {
+	guard := &Guard{}
+	all := []core.Tool{
+		NewCalendar(nil),
+		NewWorkflow(nil),
+		NewKnowledgeSearch(),
+		NewKnowledgeRead(),
+		NewKnowledgeWrite(),
+		NewKnowledgeIngest(),
+		NewMemoryRead(),
+		NewMemoryWrite(),
+		NewSessionSearch(),
+		NewSkillWrite(),
+		NewSecretRequest(),
+		NewSendFile(guard),
+		NewWebSearch(),
+		NewWebFetch(guard),
+		NewUsageStats(nil),
+		NewMCPManage(),
+		NewJobList(),
+		NewJobOutput(),
+		NewJobKill(),
+	}
+	specs := make([]core.ToolSpec, 0, len(all))
+	for _, tool := range all {
+		specs = append(specs, tool.Spec())
+	}
+	return specs
+}
+
+func TestToolSearchExactMultiToolNoIrrelevantNoise(t *testing.T) {
+	specs := fullBuiltinDeferredSpecs()
+	for _, input := range []string{
+		`{"query":"calendar and workflow"}`,
+		`{"query":"kalender dan workflow"}`,
+		`{"query":"calendar, workflow"}`,
+		`{"query":"select:calendar,workflow"}`,
+		`{"queries":["calendar","workflow"]}`,
+	} {
+		out := callToolSearch(t, core.ToolCtx{DeferredTools: specs}, input)
+		if out.Status != core.ToolStatusSuccess {
+			t.Fatalf("%s: status=%q output=%q", input, out.Status, out.Output)
+		}
+		if want := []string{"calendar", "workflow"}; !reflect.DeepEqual(out.Loaded, want) {
+			t.Fatalf("%s: Loaded = %v, want exact %v (0 irrelevant tools)", input, out.Loaded, want)
+		}
+	}
+}
+
+func TestToolSearchRelevanceCutoffDropsWeakMatches(t *testing.T) {
+	specs := []core.ToolSpec{
+		{Name: "calendar", Description: "Create calendar reminders and events.", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		{Name: "workflow", Description: "Create scheduled automations; can also trigger calendar jobs.", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		{Name: "memory_write", Description: "Remember facts like calendar preferences.", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		{Name: "usage_stats", Description: "Show usage over a calendar date range.", InputSchema: json.RawMessage(`{"type":"object"}`)},
+	}
+	// Default auto-discovery (no explicit limit) must not load description-only
+	// weak matches when an exact/strong name match exists.
+	out := callToolSearch(t, core.ToolCtx{DeferredTools: specs}, `{"query":"calendar reminder"}`)
+	if want := []string{"calendar"}; !reflect.DeepEqual(out.Loaded, want) {
+		t.Fatalf("Loaded = %v, want %v", out.Loaded, want)
+	}
+}
+
+func TestToolSearchNativeModeAvoidsDuplicateSchemaAndReloads(t *testing.T) {
+	specs := fullBuiltinDeferredSpecs()
+	first := callToolSearch(t, core.ToolCtx{
+		DeferredTools:     specs,
+		NativeToolLoading: true,
+	}, `{"query":"calendar and workflow"}`)
+	if want := []string{"calendar", "workflow"}; !reflect.DeepEqual(first.Loaded, want) {
+		t.Fatalf("first Loaded = %v, want %v", first.Loaded, want)
+	}
+	if strings.Contains(first.Output, "Input schema:") {
+		t.Fatalf("native mode must not duplicate raw JSON schema in tool_result:\n%s", first.Output)
+	}
+	// Calling tool_search again for already-loaded tools returns a brief notice
+	// and loads nothing new.
+	second := callToolSearch(t, core.ToolCtx{
+		DeferredTools:     specs,
+		LoadedTools:       []string{"calendar", "workflow"},
+		NativeToolLoading: true,
+	}, `{"query":"select:calendar,workflow"}`)
+	if len(second.Loaded) != 0 {
+		t.Fatalf("second Loaded = %v, want empty", second.Loaded)
+	}
+	if !strings.Contains(second.Output, "Already loaded: calendar, workflow") {
+		t.Fatalf("expected Already loaded message, got:\n%s", second.Output)
 	}
 }

@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type {
   ChangeEvent,
   FocusEvent,
   FormEvent,
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
+  ReactNode,
+  RefObject,
 } from "react";
 import type { Agent } from "../api/agents";
 import { listAgents } from "../api/agents";
@@ -520,7 +522,23 @@ function AgentPicker({
   );
 }
 
+// Keep an unsent task in memory while creation opens the agent's room.
+// Going back restores it without putting text or files in the URL or storage.
+interface SessionDraft {
+  agent: string;
+  text: string;
+  files: File[];
+}
+
+const DraftContext = createContext<RefObject<SessionDraft | null> | null>(null);
+
+export function SessionDraftProvider({ children }: { children: ReactNode }) {
+  const draft = useRef<SessionDraft | null>(null);
+  return <DraftContext.Provider value={draft}>{children}</DraftContext.Provider>;
+}
+
 export function NewSessionPage() {
+  const pendingRef = useContext(DraftContext);
   const announce = useAnnounce();
   const [agents, setAgents] = useState<Agent[]>([]);
   const [recentNames, setRecentNames] = useState<string[]>([]);
@@ -535,6 +553,7 @@ export function NewSessionPage() {
   const taskRef = useRef<HTMLTextAreaElement>(null);
   const attachmentDraft = useAttachmentDraft();
   const fileDrop = useFileDrop(attachmentDraft.addFiles);
+  const addFiles = attachmentDraft.addFiles;
 
   /* eslint-disable react-hooks/set-state-in-effect -- the picker load starts from a clean state, as in new-session.js */
   useEffect(() => {
@@ -560,7 +579,14 @@ export function NewSessionPage() {
             return left.name.localeCompare(right.name);
           });
         setAgents(list);
-        const preferred = list.find((agent) => agent.default) || list[0];
+        const saved = pendingRef?.current;
+        if (pendingRef && saved) {
+          pendingRef.current = null;
+          setText(saved.text);
+          addFiles(saved.files);
+        }
+        const preferred = list.find((agent) => agent.name === saved?.agent) ||
+          list.find((agent) => agent.default) || list[0];
         setSelectedName(preferred ? preferred.name : "");
 
         const known = new Set(list.map((agent) => agent.name));
@@ -594,7 +620,7 @@ export function NewSessionPage() {
     return () => {
       alive = false;
     };
-  }, [announce]);
+  }, [announce, pendingRef, addFiles]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const byName = new Map(agents.map((agent) => [agent.name, agent]));
@@ -612,29 +638,9 @@ export function NewSessionPage() {
   }
 
   function handleAgentCreated(createdName: string) {
-    setShowCreateAgent(false);
-    setCreatedId("");
-    listAgents()
-      .then((page) => {
-        const list = (page.agents || [])
-          .filter((agent) => agent && agent.name)
-          .sort((left, right) => {
-            if (Boolean(left.default) !== Boolean(right.default)) {
-              return left.default ? -1 : 1;
-            }
-            return left.name.localeCompare(right.name);
-          });
-        setAgents(list);
-        if (list.some((agent) => agent.name === createdName)) {
-          setSelectedName(createdName);
-        }
-      })
-      .catch((failure: unknown) => {
-        setError(
-          "The agent was created, but the list could not refresh. " +
-            errorMessage(failure)
-        );
-      });
+    if (pendingRef && (text || attachmentDraft.items.length)) {
+      pendingRef.current = { agent: createdName, text, files: attachmentDraft.items.map((item) => item.file) };
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -838,6 +844,7 @@ export function NewSessionPage() {
 
       {showCreateAgent ? (
         <CreateAgentDialog
+          agents={agents}
           onClose={() => setShowCreateAgent(false)}
           onCreated={handleAgentCreated}
         />

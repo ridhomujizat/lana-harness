@@ -39,8 +39,8 @@ func TestDeferredToolsGroupingAndSorting(t *testing.T) {
 	}
 	got := Build(in)
 	want := "# Deferred tools\n" +
-		"These MCP tools are deferred: the prompt lists only their names, not their schemas.\n" +
-		"Call tool_search with keywords, or select:<name>, to see a tool's description and parameters and load it.\n" +
+		"These tools are deferred: the prompt lists only their names, not their schemas.\n" +
+		"Call tool_search once with select:<name1>,<name2> (or keywords) to load only the exact tools you need.\n" +
 		"You can also call a deferred tool directly by its name.\n" +
 		"dbx: mcp__dbx__a, mcp__dbx__z\n" +
 		"kerjan: mcp__kerjan__a, mcp__kerjan__b"
@@ -52,30 +52,35 @@ func TestDeferredToolsGroupingAndSorting(t *testing.T) {
 	}
 }
 
-// REQ-DTL-003: a name that is not mcp__<server>__<tool> is skipped, not
-// rendered, and does not panic.
-func TestDeferredToolsSkipsNonMCPNames(t *testing.T) {
-	got := Build(PromptInput{Agent: "lead", DeferredTools: []string{"not_an_mcp_tool", "mcp__kerjan__a"}})
-	if !strings.Contains(got, "kerjan: mcp__kerjan__a") {
-		t.Fatalf("valid name is missing:\n%s", got)
+// Built-in deferred tools render under "built-in:" alongside MCP server groups,
+// secret_request carries its safety reminder, and blank names are skipped.
+func TestDeferredToolsBuiltinsAndBlankNames(t *testing.T) {
+	got := Build(PromptInput{Agent: "lead", DeferredTools: []string{"", "  ", "workflow", "calendar", "secret_request", "mcp__kerjan__a"}})
+	for _, want := range []string{
+		"built-in: calendar, secret_request, workflow",
+		"kerjan: mcp__kerjan__a",
+		"Never ask the owner to paste API keys, tokens, or passwords in chat; load and use secret_request instead.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
 	}
-	if strings.Contains(got, "not_an_mcp_tool") {
-		t.Fatalf("non-MCP name must be skipped:\n%s", got)
-	}
-	if strings.Contains(Build(PromptInput{Agent: "lead", DeferredTools: []string{"nope"}}), "# Deferred tools") {
-		t.Fatal("a section with only non-MCP names must not render")
+	if strings.Contains(Build(PromptInput{Agent: "lead", DeferredTools: []string{"", "   "}}), "# Deferred tools") {
+		t.Fatal("blank-only deferred tools must not render")
 	}
 }
 
-// REQ-DTL-003: the section sits after the tool notes and before the blockers.
+// Shared prefix order: blockers, tool_notes, deferred_tools precede persona.
 func TestDeferredToolsSectionOrder(t *testing.T) {
 	in := PromptInput{
 		Agent:         "lead",
+		Persona:       "You lead.",
 		ToolNotes:     []ToolNote{{Name: "bash", Text: "note"}},
 		DeferredTools: []string{"mcp__kerjan__a"},
 	}
 	names := strings.Join(sectionNames(in), ",")
-	if !strings.Contains(names, SectionToolNotes+","+SectionDeferredTools+","+SectionBlockers) {
-		t.Fatalf("section order = %s, want tool_notes,deferred_tools,blockers", names)
+	want := SectionBlockers + "," + SectionToolNotes + "," + SectionDeferredTools + "," + SectionPersona
+	if !strings.Contains(names, want) {
+		t.Fatalf("section order = %s, want %s", names, want)
 	}
 }

@@ -1,5 +1,224 @@
 /* Gr8r-style rules for the agents page (gr8r layer). Use Gr8r tokens and classes. */
 
+.agent-setup-form,
+.agent-setup-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  min-width: 0;
+}
+
+.agent-setup-form .agent-setup-expand {
+  align-self: flex-start;
+  margin-left: calc(-1 * var(--s-2));
+}
+
+.agent-setup-form :is(.input, .textarea, .select-btn) {
+  width: 100%;
+}
+
+.agent-setup-form .select-btn {
+  justify-content: space-between;
+}
+
+.agent-setup-form textarea {
+  min-height: 80px;
+  resize: vertical;
+}
+
+.agent-setup-form .hint {
+  line-height: 1.5;
+}
+
+.agent-roles {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.agent-roles legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+.agent-role,
+.agent-folder-choice,
+.agent-folder-entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  color: var(--text-2);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.agent-role,
+.agent-folder-choice,
+.agent-folder-browser {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+}
+
+.agent-role > span,
+.agent-folder-choice > span {
+  display: grid;
+  line-height: 1.45;
+}
+
+.agent-role {
+  cursor: pointer;
+}
+
+.agent-role:not(:first-of-type) {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  margin-top: -1px;
+}
+
+.agent-role:not(:last-of-type) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.agent-role:hover,
+.agent-folder-entry:hover {
+  background: var(--surface-2);
+}
+
+.agent-role:has(:checked) {
+  position: relative;
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.agent-role:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.agent-role .radio:checked {
+  background: var(--surface);
+}
+
+.agent-role .hint,
+.agent-folder-choice .hint {
+  color: var(--text-2);
+}
+
+.agent-folder-heading,
+.agent-folder-location {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  overflow-wrap: anywhere;
+}
+
+.agent-folder-heading {
+  justify-content: space-between;
+}
+
+.agent-folder-picker p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.agent-folder-location {
+  background: var(--surface-2);
+  border-radius: var(--r) var(--r) 0 0;
+  padding: var(--s-1) var(--s-2);
+  border-bottom: 1px solid var(--border);
+  font-weight: 500;
+}
+
+.agent-folder-list {
+  height: min(32vh, 260px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--s-1);
+}
+
+.agent-folder-entry {
+  width: 100%;
+  height: auto;
+  background: transparent;
+  white-space: normal;
+  line-height: 1.4;
+  border-radius: var(--r-sm);
+  min-height: var(--h-lg);
+  color: var(--text);
+}
+
+.agent-folder-entry:focus-visible {
+  outline-offset: -2px;
+}
+
+.agent-folder-entry .i {
+  color: var(--text-3);
+}
+
+.agent-folder-list :is(p, [role="alert"]) {
+  padding: var(--s-2);
+}
+
+.agent-folder-picker .dialog-actions > :first-child {
+  margin-right: auto;
+}
+
+@media (max-width: 480px) {
+  .agent-folder-choice {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: var(--s-2);
+  }
+
+  .agent-folder-choice > .btn {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .agent-folder-entry {
+    min-height: 44px;
+  }
+}
+
+.agent-style-preview {
+  margin-top: calc(-1 * var(--s-2));
+}
+
+.agent-style-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.agent-style-text {
+  margin-top: var(--s-2);
+  padding: var(--s-3);
+  background: var(--surface-2);
+  color: var(--text-2);
+  border-radius: var(--r);
+  white-space: pre-wrap;
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.agent-style-text ul {
+  list-style: disc;
+  margin: var(--s-2) 0 0;
+  padding-left: var(--s-4);
+}
+
+.agent-style-text li + li {
+  margin-top: var(--s-1);
+}
+
 .agents-page .agents-pulse {
   display: flex;
   flex-wrap: wrap;

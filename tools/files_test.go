@@ -64,6 +64,73 @@ func TestReadFileLines(t *testing.T) {
 	}
 }
 
+// Regression test: when a 2200-line file with long lines hits readFileMaxChars
+// before line 2000, read_file must cut on a clean line boundary and report the
+// exact next offset so no lines are silently skipped.
+func TestReadFileLongLinesContinuationOffsetAccurate(t *testing.T) {
+	ws := t.TempDir()
+	var b strings.Builder
+	for i := 1; i <= 2200; i++ {
+		fmt.Fprintf(&b, "line-%04d %s\n", i, strings.Repeat("a", 80))
+	}
+	path := filepath.Join(ws, "big.txt")
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tool := NewReadFile(&Guard{Workspace: ws})
+	first := callTool(t, tool, ws, `{"path":"big.txt"}`)
+	if first.Status != core.ToolStatusSuccess {
+		t.Fatalf("first=%+v", first)
+	}
+	// Normal pagination must not inflate SavedChars (subsequent pages may still be read).
+	if first.SavedChars != 0 {
+		t.Fatalf("SavedChars=%d want 0 for normal pagination", first.SavedChars)
+	}
+	if strings.Contains(first.Output, "Use offset=2001") {
+		t.Fatalf("buggy offset=2001 still returned:\n%s", first.Output[len(first.Output)-120:])
+	}
+	lines := strings.Split(first.Output, "\n")
+	notice := lines[len(lines)-1]
+	lastShown := lines[len(lines)-2]
+	var lastLineNo int
+	if _, err := fmt.Sscanf(strings.TrimSpace(lastShown), "%d", &lastLineNo); err != nil {
+		t.Fatalf("parse last line %q: %v", lastShown, err)
+	}
+	wantNotice := fmt.Sprintf("(Showing lines 1–%d of 2200. Use offset=%d to read more.)", lastLineNo, lastLineNo+1)
+	if notice != wantNotice {
+		t.Fatalf("notice=%q want %q", notice, wantNotice)
+	}
+	// Following the reported offset must start with the exact next line (no gap).
+	second := callTool(t, tool, ws, fmt.Sprintf(`{"path":"big.txt","offset":%d,"limit":5}`, lastLineNo+1))
+	if second.Status != core.ToolStatusSuccess {
+		t.Fatalf("second=%+v", second)
+	}
+	wantStart := fmt.Sprintf("%6d\tline-%04d ", lastLineNo+1, lastLineNo+1)
+	if !strings.HasPrefix(second.Output, wantStart) {
+		t.Fatalf("second chunk=%q want prefix %q", second.Output[:minInt(len(second.Output), 80)], wantStart)
+	}
+}
+
+// Regression test: even when total lines < 2000, hitting readFileMaxChars must
+// still emit a continuation notice with the exact next offset.
+func TestReadFileUnder2000LinesOverCharLimitEmitsOffset(t *testing.T) {
+	ws := t.TempDir()
+	var b strings.Builder
+	for i := 1; i <= 600; i++ {
+		fmt.Fprintf(&b, "row-%04d %s\n", i, strings.Repeat("b", 100))
+	}
+	if err := os.WriteFile(filepath.Join(ws, "med.txt"), []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := callTool(t, NewReadFile(&Guard{Workspace: ws}), ws, `{"path":"med.txt"}`)
+	if out.Status != core.ToolStatusSuccess {
+		t.Fatalf("out=%+v", out)
+	}
+	if !strings.Contains(out.Output, "of 600. Use offset=") {
+		t.Fatalf("expected continuation notice for <2000-line file >30KB, got tail: %q", out.Output[max(0, len(out.Output)-120):])
+	}
+}
+
 func TestReadFileNumbered(t *testing.T) {
 	ws := t.TempDir()
 	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("alpha\nbeta\ngamma"), 0o644); err != nil {

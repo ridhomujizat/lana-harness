@@ -383,9 +383,10 @@ describe("Save and ready", () => {
     vi.mocked(setupApi.getDaemonStartedAt).mockResolvedValue(1);
     vi.mocked(setupApi.saveSetup).mockResolvedValue({ restart: "scheduled", pid: 1 });
     vi.mocked(setupApi.pollDaemonRestart).mockReturnValue(new Promise(() => {}));
-    render(<SetupWizard step="persona" />);
-    fireEvent.change(screen.getByLabelText("Persona · AGENT.md"), { target: { value: "# default" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save and continue" }));
+    render(<SetupWizard step="agent" />);
+    expect(screen.queryByText(/persona|\.md/i)).toBeNull();
+    expect(screen.queryByLabelText("ID")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
     await screen.findByText("Restarting lana…");
     expect(vi.mocked(setupApi.saveSetup)).toHaveBeenCalledWith({
       providers: [
@@ -402,10 +403,50 @@ describe("Save and ready", () => {
       fallback: "openai/gpt-5.1",
       backgroundModel: "openai/gpt-5-mini",
       agent: { name: "default", template: "assistant", workspace: "~/lana/workspace", permission: "ask" },
-      persona: { agentMd: "# default", userMd: "" },
     });
     expect(window.sessionStorage.getItem(DRAFT_KEY)).toBeNull();
     expect(JSON.parse(window.sessionStorage.getItem(SUMMARY_KEY) || "{}").providers).toEqual(["openai", "gemini"]);
+  });
+
+  it("keeps a custom working style across setup steps and opens the new room after restart", async () => {
+    seedDraft({ model: "openai/gpt-5.1", connections: [OPENAI] });
+    vi.mocked(setupApi.getDaemonStartedAt).mockResolvedValue(1);
+    vi.mocked(setupApi.saveSetup).mockResolvedValue({ restart: "scheduled", pid: 1 });
+    vi.mocked(setupApi.pollDaemonRestart).mockResolvedValue({ csrf: "test", expires_at: 2 });
+    const view = render(<SetupWizard step="agent" />);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Daily editor" } });
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
+    fireEvent.click(screen.getByRole("radio", { name: /Custom/ }));
+    fireEvent.change(screen.getByLabelText("Custom instructions"), { target: { value: "Keep edits brief." } });
+    view.unmount();
+    resetSetupMemory();
+    render(<SetupWizard step="agent" />);
+    expect((screen.getByLabelText("Custom instructions") as HTMLTextAreaElement).value).toBe("Keep edits brief.");
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/chats/daily-editor"));
+    expect(setupApi.saveSetup).toHaveBeenCalledWith(expect.objectContaining({
+      agent: expect.objectContaining({ name: "daily-editor", template: "assistant" }),
+      persona: { agentMd: "Keep edits brief.", userMd: "" },
+    }));
+  });
+
+  it("keeps the optional job and a custom ID when returning from model selection", async () => {
+    seedDraft({ model: "openai/gpt-5.1", connections: [OPENAI] });
+    vi.mocked(setupApi.getDaemonStartedAt).mockResolvedValue(1);
+    vi.mocked(setupApi.saveSetup).mockResolvedValue({ restart: "scheduled", pid: 1 });
+    vi.mocked(setupApi.pollDaemonRestart).mockReturnValue(new Promise(() => {}));
+    const view = render(<SetupWizard step="agent" />);
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
+    fireEvent.change(screen.getByLabelText("ID"), { target: { value: "weekly" } });
+    fireEvent.change(screen.getByLabelText(/What should this agent do/), { target: { value: "  Write updates.  " } });
+    view.unmount();
+    render(<SetupWizard step="persona" />);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Editor" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    await screen.findByText("Restarting lana…");
+    expect(setupApi.saveSetup).toHaveBeenCalledWith(expect.objectContaining({
+      agent: expect.objectContaining({ name: "weekly", display_name: "Editor", job: "Write updates." }),
+    }));
   });
 
   it("summarizes providers, models, the combo, and the Claude Code account", () => {
@@ -439,9 +480,11 @@ describe("Save and ready", () => {
     expect(row("Fallback · combo default").textContent).toContain("DeepSeek · deepseek-flash");
     expect(row("Background model").textContent).toContain("OpenAI · gpt-5-mini");
     expect(row("Claude Code account").textContent).toContain("Signed in · me@lana.dev · Max");
-    expect(row("Agent").textContent).toContain("lana · Coder");
+    expect(row("Agent").textContent).toContain("lana · Coding");
+    expect(row("Working folder").textContent).toContain("~/code");
     expect(container.textContent).toContain("Router → Providers");
 
+    expect(screen.getByRole("link", { name: "Chat with lana" }).getAttribute("href")).toBe("#/chats/lana");
     expect(screen.getByRole("link", { name: "Open Router" }).getAttribute("href")).toBe("#/router/providers");
     expect(screen.getByRole("link", { name: "Open agent lana" }).getAttribute("href")).toBe("#/agents/lana");
   });
@@ -451,20 +494,21 @@ describe("Set up your agent", () => {
   it("shows the agent validation messages and stays on the step", () => {
     render(<SetupWizard step="agent" />);
 
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
     const name = screen.getByLabelText("Name");
     const id = screen.getByLabelText("ID");
-    const workspace = screen.getByLabelText("Workspace");
+    expect(screen.getByText("~/lana/workspace")).toBeTruthy();
+    expect(screen.queryByLabelText("Folder path")).toBeNull();
     fireEvent.change(name, { target: { value: "Omnix Lead" } });
     /* The ID fills in from the name until the owner edits it by hand. */
     expect((id as HTMLInputElement).value).toBe("omnix-lead");
     fireEvent.change(id, { target: { value: "Bad Name" } });
-    fireEvent.change(workspace, { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
 
     expect(
       screen.getByText("The ID is not valid. " + AGENT_ID_HINT)
     ).toBeTruthy();
-    expect(screen.getByText("Enter a workspace path.")).toBeTruthy();
+    expect(screen.queryByText("Enter a workspace path.")).toBeNull();
     expect(window.location.hash).toBe("");
     expect(screen.queryByText(/API key|Base URL|provider/i)).toBeNull();
   });

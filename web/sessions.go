@@ -519,6 +519,19 @@ func eventRow(event core.SessionEvent, chat bool) eventJSON {
 	return row
 }
 
+// sessionUsageBreakdown estimates how the active context window is divided
+// across prompt components plus cache and tool-output savings metrics.
+type sessionUsageBreakdown struct {
+	SystemTokens          int64   `json:"system_tokens"`
+	ToolDefinitionsTokens int64   `json:"tool_definitions_tokens"`
+	MemoryTokens          int64   `json:"memory_tokens"`
+	ConversationTokens    int64   `json:"conversation_tokens"`
+	ToolResultsTokens     int64   `json:"tool_results_tokens"`
+	CacheHitPct           float64 `json:"cache_hit_pct"`
+	UncachedInputTokens   int64   `json:"uncached_input_tokens"`
+	ToolOutputSavedTokens int64   `json:"tool_output_saved_tokens"`
+}
+
 // sessionUsageResponse is the aggregated token usage of a session's log. The
 // cached_input_tokens field is the part served from the provider prefix cache
 // (REQ-LTC-005).
@@ -529,9 +542,10 @@ type sessionUsageResponse struct {
 	// The chat's context meter: the size of the last model call (its input
 	// plus its answer), the context window, and the size at which the
 	// session compacts on its own. Zero when unknown.
-	ContextTokens int64 `json:"context_tokens"`
-	ContextWindow int64 `json:"context_window"`
-	CompactAt     int64 `json:"compact_at"`
+	ContextTokens int64                  `json:"context_tokens"`
+	ContextWindow int64                  `json:"context_window"`
+	CompactAt     int64                  `json:"compact_at"`
+	Breakdown     *sessionUsageBreakdown `json:"breakdown,omitempty"`
 }
 
 // contextWindower is an optional Backend extension for the context meter.
@@ -551,6 +565,8 @@ func (s *Server) handleSessionUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	var usage core.Usage
 	var last int64
+	var lastInput, lastCached, lastToolTokens int64
+	var savedChars int64
 	for _, event := range page.Events {
 		switch event.Kind {
 		case core.KindStepEnd:
@@ -562,6 +578,11 @@ func (s *Server) handleSessionUsage(w http.ResponseWriter, r *http.Request) {
 			usage.OutputTokens += payload.Usage.OutputTokens
 			usage.CachedInputTokens += payload.Usage.CachedInputTokens
 			last = int64(payload.Usage.InputTokens + payload.Usage.OutputTokens)
+			lastInput = payload.Usage.InputTokens
+			lastCached = payload.Usage.CachedInputTokens
+			if payload.ToolTokens > 0 {
+				lastToolTokens = payload.ToolTokens
+			}
 		case core.KindCompactionSummary:
 			// A compaction shrinks the history: until the next call, the
 			// meter shows the size it reported after compacting.
@@ -571,13 +592,20 @@ func (s *Server) handleSessionUsage(w http.ResponseWriter, r *http.Request) {
 			if json.Unmarshal(event.Payload, &payload) == nil {
 				last = payload.TokensAfter
 			}
+		case core.KindToolResult:
+			var payload core.ToolResultPayload
+			if json.Unmarshal(event.Payload, &payload) == nil && payload.SavedChars > 0 {
+				savedChars += int64(payload.SavedChars)
+			}
 		}
 	}
+	breakdown := computeSessionBreakdown(page.Events, usage, lastInput, lastCached, lastToolTokens, savedChars)
 	res := sessionUsageResponse{
 		InputTokens:       usage.InputTokens,
 		OutputTokens:      usage.OutputTokens,
 		CachedInputTokens: usage.CachedInputTokens,
 		ContextTokens:     last,
+		Breakdown:         breakdown,
 	}
 	if windower, ok := backend.(contextWindower); ok {
 		if window, compactAt, err := windower.ContextWindow(r.Context(), r.PathValue("id")); err == nil {
@@ -585,6 +613,87 @@ func (s *Server) handleSessionUsage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func estimateCharsTokens(chars int) int64 {
+	if chars <= 0 {
+		return 0
+	}
+	return int64((chars + 3) / 4)
+}
+
+func computeSessionBreakdown(events []core.SessionEvent, totalUsage core.Usage, lastInput, lastCached, lastToolTokens, savedChars int64) *sessionUsageBreakdown {
+	if len(events) == 0 && totalUsage.InputTokens == 0 && savedChars == 0 {
+		return nil
+	}
+	// Resolve latest system prompt sections (or raw text).
+	var sections []core.PromptSection
+	systemText := ""
+	for _, event := range events {
+		switch event.Kind {
+		case core.KindSystemMessage:
+			var payload core.SystemMessage
+			if json.Unmarshal(event.Payload, &payload) == nil && payload.Subtype == "" {
+				systemText = payload.Text
+				sections = append([]core.PromptSection(nil), payload.Sections...)
+			}
+		case core.KindUserMessage:
+			var payload core.UserMessage
+			if json.Unmarshal(event.Payload, &payload) == nil && len(payload.PromptSections) > 0 {
+				sections = append([]core.PromptSection(nil), payload.PromptSections...)
+			}
+		}
+	}
+	var sysChars, memChars int
+	if len(sections) > 0 {
+		for _, sec := range sections {
+			if sec.Name == "memory" || sec.Name == "user" {
+				memChars += len(sec.Text)
+			} else {
+				sysChars += len(sec.Text)
+			}
+		}
+	} else {
+		sysChars = len(systemText)
+	}
+
+	// Derive active model-visible history using the exact same rules as the
+	// runtime (including CompactionSummary.RetainedFromSeq / UptoSeq and
+	// ToolResultPruned replacements).
+	var convChars, toolResultChars int
+	if derived, err := core.DeriveMessages(events); err == nil {
+		for _, msg := range derived {
+			for _, b := range msg.Content {
+				switch b.Kind {
+				case core.BlockToolResult:
+					toolResultChars += len(b.Output)
+				case core.BlockToolUse:
+					convChars += len(b.Name) + len(b.Input)
+				default:
+					convChars += len(b.Text)
+				}
+			}
+		}
+	}
+
+	var cacheHitPct float64
+	if totalUsage.InputTokens > 0 {
+		cacheHitPct = float64(totalUsage.CachedInputTokens*1000/totalUsage.InputTokens) / 10.0
+	}
+	uncached := lastInput - lastCached
+	if uncached < 0 {
+		uncached = 0
+	}
+	return &sessionUsageBreakdown{
+		SystemTokens:          estimateCharsTokens(sysChars),
+		ToolDefinitionsTokens: lastToolTokens,
+		MemoryTokens:          estimateCharsTokens(memChars),
+		ConversationTokens:    estimateCharsTokens(convChars),
+		ToolResultsTokens:     estimateCharsTokens(toolResultChars),
+		CacheHitPct:           cacheHitPct,
+		UncachedInputTokens:   uncached,
+		ToolOutputSavedTokens: estimateCharsTokens(int(savedChars)),
+	}
 }
 
 func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {

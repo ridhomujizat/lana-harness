@@ -23,7 +23,7 @@ func TestBuildSectionsProjectPlacement(t *testing.T) {
 	for _, section := range sections {
 		names = append(names, section.Name)
 	}
-	want := []string{SectionPersona, SectionSkills, SectionProject, SectionToolNotes, SectionBlockers, SectionRuntime}
+	want := []string{SectionBlockers, SectionToolNotes, SectionPersona, SectionSkills, SectionProject, SectionRuntime}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("section names = %v, want %v", names, want)
 	}

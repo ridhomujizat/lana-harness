@@ -75,8 +75,8 @@ func TestBuildReportsBlockers(t *testing.T) {
 				t.Fatalf("blocker section is not before the runtime context:\n%s", got)
 			}
 			if tc.persona != "" {
-				if persona := strings.Index(got, tc.persona); persona < 0 || persona > blockers {
-					t.Fatalf("blocker section is not after the persona:\n%s", got)
+				if persona := strings.Index(got, tc.persona); persona < 0 || blockers > persona {
+					t.Fatalf("blocker section should precede persona for cross-agent prefix caching:\n%s", got)
 				}
 			}
 		})
@@ -176,8 +176,8 @@ func TestBuildToolNotes(t *testing.T) {
 	skills := strings.Index(got, "# Skills")
 	notes := strings.Index(got, "# Tool notes")
 	blockers := strings.Index(got, blockersHeading)
-	if skills < 0 || notes < 0 || blockers < 0 || notes < skills || notes > blockers {
-		t.Fatalf("tool notes position wrong (skills=%d notes=%d blockers=%d):\n%s", skills, notes, blockers, got)
+	if skills < 0 || notes < 0 || blockers < 0 || blockers > notes || notes > skills {
+		t.Fatalf("tool notes position wrong (blockers=%d notes=%d skills=%d):\n%s", blockers, notes, skills, got)
 	}
 	want := "# Tool notes\n## bash\nUse run_in_background for long commands.\n\n## edit_file\nRead before editing."
 	if !strings.Contains(got, want) {
@@ -189,8 +189,8 @@ func TestBuildToolNotes(t *testing.T) {
 		names = append(names, section.Name)
 	}
 	joined := strings.Join(names, ",")
-	if !strings.Contains(joined, SectionSkills+","+SectionToolNotes+","+SectionBlockers) {
-		t.Fatalf("section order=%s want skills,tool_notes,blockers", joined)
+	if !strings.Contains(joined, SectionBlockers+","+SectionToolNotes) {
+		t.Fatalf("section order=%s want blockers,tool_notes in shared prefix", joined)
 	}
 
 	if strings.Contains(Build(PromptInput{Agent: "lead"}), "# Tool notes") {
@@ -199,9 +199,9 @@ func TestBuildToolNotes(t *testing.T) {
 	if strings.Contains(Build(PromptInput{Agent: "lead", ToolNotes: []ToolNote{{Name: "bash", Text: "  "}}}), "# Tool notes") {
 		t.Fatal("empty guidance must add no Tool notes section")
 	}
-	// Without # Skills the notes still sit before the blockers.
+	// Tool notes sit right after blockers in the shared prefix.
 	only := Build(PromptInput{Agent: "lead", ToolNotes: []ToolNote{{Name: "bash", Text: "Short note."}}})
-	if n, b := strings.Index(only, "# Tool notes"), strings.Index(only, blockersHeading); n < 0 || b < 0 || n > b {
+	if n, b := strings.Index(only, "# Tool notes"), strings.Index(only, blockersHeading); n < 0 || b < 0 || b > n {
 		t.Fatalf("tool notes without skills are misplaced:\n%s", only)
 	}
 }

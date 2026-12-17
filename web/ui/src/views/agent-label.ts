@@ -62,3 +62,18 @@ export function slugifyAgentName(value: string): string {
   slug = slug.slice(0, 32).replace(/-+$/, "");
   return slug;
 }
+
+/* A display name need not contain Latin letters or map to a unique slug. */
+export function availableAgentId(value: string, agents: readonly { name: string }[]): string {
+  if (!value.trim()) return "";
+  const base = slugifyAgentName(value) || "agent";
+  const used = new Set(agents.map((agent) => agent.name));
+  // The chats router uses this exact path for the archive list.
+  used.add("archived");
+  let id = base;
+  for (let n = 2; used.has(id); n++) {
+    const suffix = "-" + n;
+    id = base.slice(0, 32 - suffix.length).replace(/-+$/, "") + suffix;
+  }
+  return id;
+}

@@ -430,6 +430,13 @@ export function refreshRooms(): Promise<void> {
   return poll();
 }
 
+/* The shared room list can still predate the new agent when the route
+   changes. Refresh it immediately instead of waiting for a stream event. */
+export function openCreatedAgentRoom(name: string, restartRequired = false): void {
+  void refreshRooms();
+  window.location.hash = "#/chats/" + encodeURIComponent(name) + (restartRequired ? "?restart=1" : "");
+}
+
 /* Spec 85 REQ-ARC-007/008/011: patch one row in place after an archive or a
    clear, so the list reflects the change at once (an optimistic update). The
    live stream sends the authoritative `room` event shortly after. */

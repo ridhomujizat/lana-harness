@@ -562,9 +562,9 @@ export function AgentOverview({
             )}
           </Panel>
 
-          <Panel title={"What " + viewName + " remembers about you"}>
+          <Panel title={viewName + "’s memory"}>
             {entries.length === 0 ? (
-              <p className="muted">Nothing remembered yet.</p>
+              <p className="muted">Tell this agent what to keep doing in future chats.</p>
             ) : (
               <div className="ov-chips">
                 {entries.map((entry, index) => (
@@ -622,7 +622,7 @@ export function AgentOverview({
                 variant="ghost"
                 href={agentHref(data.name, "persona")}
               >
-                Edit JOB.md
+                Edit job
               </Button>
             }
           >
@@ -630,9 +630,7 @@ export function AgentOverview({
               <p className="ov-job">{job}</p>
             ) : (
               <p className="muted">
-                {"No job yet — describe what " +
-                  viewName +
-                  " is responsible for."}
+                {"Tell " + viewName + " what you need in chat or add a regular task here."}
               </p>
             )}
           </Panel>
