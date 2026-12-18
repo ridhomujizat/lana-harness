@@ -20,6 +20,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/ridhomujizat/lana-harness/core"
+	"github.com/ridhomujizat/lana-harness/internal/mermaid"
 	"github.com/ridhomujizat/lana-harness/internal/notify"
 	"github.com/ridhomujizat/lana-harness/internal/tailscale"
 	"github.com/ridhomujizat/lana-harness/internal/webfiles"
@@ -80,6 +81,10 @@ type Server struct {
 	jobBackend       JobBackend
 	dashboardBackend DashboardBackend
 	usageBackend     UsageBackend
+	// mermaidOnce builds the Mermaid renderer on first use, so a server that
+	// never renders a diagram does not load Pele's bundle.
+	mermaidOnce      sync.Once
+	mermaid          *mermaid.Renderer
 	knowledgeBackend KnowledgeBackend
 	// knowledgeDomainBackend serves the page list, page read, review queue,
 	// and the agent overview knowledge block (API-DKN-004–008); nil when the
@@ -567,6 +572,7 @@ func (s *Server) routes() {
 	s.registerRemoteAPIRoutes()
 	s.registerDashboardRoutes()
 	s.registerUsageRoutes()
+	s.registerMermaidRoutes()
 	s.registerKnowledgeRoutes()
 }
 
