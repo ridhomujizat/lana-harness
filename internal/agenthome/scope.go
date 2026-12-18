@@ -82,8 +82,8 @@ var humanLanguages = map[string]bool{
 	"portugis": true, "portuguese": true,
 	"italia": true, "italian": true,
 	"rusia": true, "russian": true,
-	"hindi": true,
-	"thai":  true,
+	"hindi":   true,
+	"thai":    true,
 	"vietnam": true, "vietnamese": true,
 }
 

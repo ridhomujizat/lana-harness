@@ -206,6 +206,8 @@ func TestRenderMarkdownPage(t *testing.T) {
 	for _, want := range []string{
 		"<h1", "<table>", "checkbox", "#1D1C1B", "#ECEAE5", "#262523", "Geist",
 		"@media (prefers-color-scheme: dark)",
+		"--pele-bg: #f6f5f2", "--pele-fg: #1d1c1a", "--pele-accent: #4b5bd6",
+		"--pele-bg: #252524", "--pele-accent: #8E9AF3", "--pele-font",
 		`<script src="/assets/vendor/md-preview.js" defer></script>`,
 	} {
 		if !strings.Contains(got, want) {
@@ -283,7 +285,7 @@ func TestRenderPageTheme(t *testing.T) {
 }
 
 // TestRenderMarkdownPageMermaid checks the GFM renderer keeps a mermaid fence
-// as a plain language-mermaid code block (the page script draws it).
+// as a plain language-mermaid code block (the page script draws it with Pele).
 func TestRenderMarkdownPageMermaid(t *testing.T) {
 	page := renderMarkdownPage(t, "```mermaid\ngraph TD; A-->B;\n```\n")
 	if !strings.Contains(page, `<pre><code class="language-mermaid">`) {

@@ -2,7 +2,7 @@
 // goldmark, a text file shown as code with line numbers, and an image centred
 // on the background. Each page is a full HTML document that follows the app's
 // light/dark theme. The Markdown page loads one script from the app's own
-// /assets (Mermaid diagrams); no page loads anything from another host.
+// /assets (Pele diagrams); no page loads anything from another host.
 package preview
 
 import (
@@ -88,6 +88,8 @@ func RenderImagePage(src, theme string) []byte {
 // themeVars is the light/dark palette shared by the three pages (REQ-WP-005).
 // Light is the default on :root; dark applies when the system asks for it and
 // the page is not pinned to light, or when the page carries data-theme="dark".
+// The --pele-* variables match the chat's values (web/ui/src/styles/markdown.css)
+// with the app tokens resolved to concrete colours.
 const themeVars = `  :root {
     color-scheme: light;
     --bg: #fbfaf8;
@@ -99,6 +101,16 @@ const themeVars = `  :root {
     --text-4: #8c8880;
     --link: #4b5bd6;
     --hl: rgba(0,0,0,0.06);
+    --pele-bg: #f6f5f2;
+    --pele-fg: #1d1c1a;
+    --pele-muted: #6b6760;
+    --pele-line: #57544e;
+    --pele-surface: #f6f5f2;
+    --pele-surface-alt: #eeede9;
+    --pele-border: #dad7d0;
+    --pele-accent: #4b5bd6;
+    --pele-font: 'Geist', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --pele-radius: 6px;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
@@ -112,6 +124,14 @@ const themeVars = `  :root {
       --text-4: #6F6C66;
       --link: #8AA8F0;
       --hl: rgba(255,255,255,0.08);
+      --pele-bg: #252524;
+      --pele-fg: #ECEAE5;
+      --pele-muted: #9A968F;
+      --pele-line: #B5B2AB;
+      --pele-surface: #252524;
+      --pele-surface-alt: #2D2D2B;
+      --pele-border: #3A3936;
+      --pele-accent: #8E9AF3;
     }
   }
   :root[data-theme="dark"] {
@@ -125,6 +145,14 @@ const themeVars = `  :root {
     --text-4: #6F6C66;
     --link: #8AA8F0;
     --hl: rgba(255,255,255,0.08);
+    --pele-bg: #252524;
+    --pele-fg: #ECEAE5;
+    --pele-muted: #9A968F;
+    --pele-line: #B5B2AB;
+    --pele-surface: #252524;
+    --pele-surface-alt: #2D2D2B;
+    --pele-border: #3A3936;
+    --pele-accent: #8E9AF3;
   }
 `
 
@@ -149,8 +177,8 @@ const markdownHead = `<head><meta charset="utf-8">
 `
 
 // markdownFoot closes the Markdown page. The page loads md-preview.js from the
-// app's own /assets to draw Mermaid diagrams; nothing comes from another host
-// (REQ-WP-005).
+// app's own /assets to draw diagrams with Pele; nothing comes from another
+// host (REQ-WP-005).
 const markdownFoot = `<script src="/assets/vendor/md-preview.js" defer></script>
 </body></html>
 `

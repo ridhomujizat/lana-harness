@@ -1,4 +1,4 @@
-/* Workbench Markdown preview: Mermaid diagrams (owner, 2026-11-22).
+/* Workbench Markdown preview: Mermaid diagrams rendered with Pele (owner, 2026-11-22).
 
    The daemon renders a Markdown file to a page (internal/workbench/preview)
    and adds this script. ```mermaid blocks arrive as
@@ -6,9 +6,9 @@
    (− / + / fit, ⌘ or Ctrl + wheel, pinch) and plain scrolling once it is
    larger than its box; no drag-to-pan, so its text can be selected and
    copied, and touch scrolling stays native on a phone (owner, 2026-11-22).
-   The % button fits the diagram to the width. Mermaid itself (about
-   1 MB gzipped) loads only when the page has a diagram. The page lives in a
-   sandboxed iframe with an opaque origin, so nothing here uses storage. */
+   The % button fits the diagram to the width. Pele itself loads only when
+   the page has a diagram. The page lives in a sandboxed iframe with an
+   opaque origin, so nothing here uses storage. */
 (function () {
   "use strict";
 
@@ -18,13 +18,6 @@
   var MIN = 0.25;
   var MAX = 4;
   var STEP = 1.2;
-
-  function dark() {
-    var t = document.documentElement.getAttribute("data-theme");
-    if (t === "dark") return true;
-    if (t === "light") return false;
-    return !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  }
 
   var css =
     ".mmd{margin:14px 0;border:1px solid var(--border,#dad7d0);border-radius:10px;background:var(--code-bg,#f6f5f2);overflow:hidden}" +
@@ -55,7 +48,7 @@
     return b;
   }
 
-  /* One diagram box per block, with a "Rendering…" note until Mermaid runs. */
+  /* One diagram box per block, with a "Rendering…" note until Pele runs. */
   var boxes = blocks.map(function (code) {
     var pre = code.parentNode;
     var fig = document.createElement("figure");
@@ -98,12 +91,14 @@
       return;
     }
 
-    /* The diagram's own size, from its viewBox (Mermaid sets width 100% and
-       a max-width, both dropped so the zoom sets the size). */
+    /* The diagram's own size, from its viewBox (the SVG carries Pele's CSS
+       variables in its style attribute, so keep it; only the size is ours). */
     var vb = svg.viewBox && svg.viewBox.baseVal;
     var w0 = vb && vb.width ? vb.width : svg.getBoundingClientRect().width || 600;
     var h0 = vb && vb.height ? vb.height : svg.getBoundingClientRect().height || 400;
-    svg.removeAttribute("style");
+    svg.style.removeProperty("max-width");
+    svg.style.removeProperty("width");
+    svg.style.removeProperty("height");
     svg.removeAttribute("width");
     svg.removeAttribute("height");
 
@@ -169,43 +164,54 @@
     fit();
   }
 
-  var script = document.createElement("script");
-  script.src = "/assets/vendor/mermaid.min.js";
-  script.onerror = function () {
-    boxes.forEach(function (box) { fail(box, "could not load the renderer"); });
-  };
-  script.onload = function () {
-    var mermaid = window.mermaid;
-    if (!mermaid) {
-      script.onerror();
-      return;
+  /* Pele's render() draws a static SVG with no zoom or pan of its own, so
+     page scrolling and text selection stay native, as in the chat (see
+     src/lib/mermaid-block.ts). responsive is off because this script sets
+     the diagram's size itself. */
+  function renderOptions() {
+    var family = "";
+    try {
+      family = getComputedStyle(document.documentElement).getPropertyValue("--pele-font").trim();
+    } catch (e) {
+      family = "";
     }
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: "strict",
-      theme: dark() ? "dark" : "default",
-      fontFamily: 'Geist, system-ui, -apple-system, "Segoe UI", sans-serif',
+    return {
+      images: false,
+      responsive: false,
+      fontFamily: family || 'Geist, system-ui, -apple-system, "Segoe UI", sans-serif',
+    };
+  }
+
+  function renderAll() {
+    var pele = window.pele;
+    if (!pele || typeof pele.render !== "function") return false;
+    var options = renderOptions();
+    boxes.forEach(function (box) {
+      try {
+        var out = pele.render(box.source, options);
+        if (!out || !out.svg) {
+          fail(box, "no diagram");
+          return;
+        }
+        mount(box, out.svg);
+      } catch (err) {
+        fail(box, (err && err.message) || String(err));
+      }
     });
-    /* One at a time: Mermaid's render is not reentrant. */
-    var chain = Promise.resolve();
-    boxes.forEach(function (box, i) {
-      chain = chain.then(function () {
-        var id = "mmd-" + i;
-        /* Parse first: a failed render leaves Mermaid's own error picture
-           at the end of the page. */
-        return mermaid
-          .parse(box.source)
-          .then(function () { return mermaid.render(id, box.source); })
-          .then(function (out) { mount(box, out.svg); })
-          .catch(function (err) {
-            ["d" + id, id].forEach(function (left) {
-              var el = document.getElementById(left);
-              if (el && !box.fig.contains(el)) el.remove();
-            });
-            fail(box, (err && err.message) || String(err));
-          });
-      });
-    });
-  };
-  document.head.appendChild(script);
+    return true;
+  }
+
+  function loadFailed() {
+    boxes.forEach(function (box) { fail(box, "could not load the renderer"); });
+  }
+
+  if (!renderAll()) {
+    var script = document.createElement("script");
+    script.src = "/assets/vendor/pele.global.js";
+    script.onerror = loadFailed;
+    script.onload = function () {
+      if (!renderAll()) loadFailed();
+    };
+    document.head.appendChild(script);
+  }
 })();

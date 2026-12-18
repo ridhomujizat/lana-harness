@@ -7,6 +7,23 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.32] - 2026-12-19
+
+### Added
+
+- Workbench chat: a folder dropped on the chat view shows as an inline pill (folder icon and name) at the cursor. On send it becomes the folder's full path at the same place in the text.
+- Settings › Workbench › Dropped files: files uploaded from a browser, a phone, a pasted image or a screenshot thumbnail are kept for 7, 30 or 90 days, or forever (default 30). The daemon deletes older ones one minute after start and then once a day.
+
+### Changed
+
+- Workbench chat (Claude Code, Codex, Antigravity): in the macOS app a dropped file or folder is attached by its own path instead of being uploaded as a copy, as the terminal mode already did. A screenshot thumbnail, pasted images, picked files and drops in a browser or on a phone still upload.
+- Workbench Markdown preview: Mermaid diagrams are drawn with Pele, like the chat, instead of mermaid.js (about 275 KB instead of about 980 KB gzip). Zoom, fit, scrolling and the source fallback stay.
+
+### Fixed
+
+- Workbench chat: a native file chip with an unknown size no longer shows "0B".
+- Workbench chat: a Codex user message no longer shows the AGENTS.md instructions and environment context as a user bubble (Codex 0.177+ sends them as separate parts).
+
 ## [0.6.0-beta.31] - 2026-12-18
 
 ### Added

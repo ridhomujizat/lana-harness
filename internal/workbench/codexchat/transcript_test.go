@@ -433,6 +433,45 @@ func TestTranscriptBookkeepingLinesAreKnown(t *testing.T) {
 	}
 }
 
+// Codex 0.177+ writes its harness context as one user message with several
+// content parts. Each part is judged on its own: the AGENTS.md instruction
+// block and <..._context>/<..._instructions> wrappers are dropped, and a mixed
+// message keeps only the real user text (spec 88 REQ-WCX-005).
+func TestTranscriptMultiPartHarnessContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	agents := `{"type":"input_text","text":"# AGENTS.md instructions for /w\n\n<INSTRUCTIONS>\nFollow the repo rules.\n</INSTRUCTIONS>"}`
+	env := `{"type":"input_text","text":"<environment_context>\n  <cwd>/w</cwd>\n</environment_context>"}`
+	userInstr := `{"type":"input_text","text":"<user_instructions>\nBe concise.\n</user_instructions>"}`
+	real := `{"type":"input_text","text":"Create notes.md"}`
+	msg := func(ordinal int, parts ...string) string {
+		content := strings.Join(parts, ",")
+		return `{"timestamp":"2026-12-15T00:00:00Z","ordinal":` + string(rune('0'+ordinal)) +
+			`,"type":"response_item","payload":{"type":"message","role":"user","content":[` + content + `]}}`
+	}
+	lines := strings.Join([]string{
+		msg(0, agents, env),
+		msg(1, env, real, userInstr),
+		msg(2, agents, env),
+	}, "\n") + "\n"
+	if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	tr := Open(path, "")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+
+	users := itemsOfKind(items, "user")
+	if len(users) != 1 {
+		t.Fatalf("user items = %d, want 1 (%v)", len(users), idsOf(items))
+	}
+	if users[0].Text != "Create notes.md" {
+		t.Errorf("user text = %q, want only the real user text", users[0].Text)
+	}
+}
+
 func TestTranscriptTurnContextMode(t *testing.T) {
 	cases := []struct {
 		name    string

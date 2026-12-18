@@ -178,15 +178,15 @@ func TestReviewClassifyPreviewBackupCleanupAndRestore(t *testing.T) {
 		t.Fatalf("plan = %+v", plan)
 	}
 	wantCats := map[string]ReviewCategory{
-		"u1": CategoryGlobalProfile,
-		"u2": CategoryGlobalProfile,
-		"u3": CategoryGlobalProfile,
-		"u4": CategoryOperational,
-		"u5": CategoryOperational,
-		"u6": CategoryAgentSpecific,
-		"u7": CategoryScheduledTask,
-		"u8": CategoryTemporary,
-		"u9": CategorySensitive,
+		"u1":  CategoryGlobalProfile,
+		"u2":  CategoryGlobalProfile,
+		"u3":  CategoryGlobalProfile,
+		"u4":  CategoryOperational,
+		"u5":  CategoryOperational,
+		"u6":  CategoryAgentSpecific,
+		"u7":  CategoryScheduledTask,
+		"u8":  CategoryTemporary,
+		"u9":  CategorySensitive,
 		"u10": CategoryAmbiguous,
 	}
 	for _, item := range plan.Items {

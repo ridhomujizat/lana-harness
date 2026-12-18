@@ -75,14 +75,112 @@ function Donut({ pct, size = 18 }: { pct: number; size?: number }) {
 
 type MenuName = "attach" | "mode" | "model" | "ctx" | null;
 
+/* Mirrors IMAGE_PATH in workbench-chat.tsx: a native drag path with an image
+   extension gets the dropped File's thumbnail and shows as an image chip. */
+const IMAGE_PATH = /\.(png|jpe?g|gif|webp|heic|bmp|svg)$/i;
+
+/* A folder pill is a token in the textarea: invisible separator, en space
+   (the icon slot), the folder name and "/", invisible separator. */
+const TOK = "\u2063";
+/* Icon slot (em space + thin space) before the name, thin space after the "/". */
+const TOK_ICON = "\u2003\u2009";
+const TOK_END = "\u2009";
+
+interface FolderToken {
+  id: string;
+  name: string;
+  path: string;
+}
+
+interface TokenSpan {
+  start: number;
+  end: number;
+  token: FolderToken;
+}
+
+function folderTokenText(name: string): string {
+  return TOK + TOK_ICON + name + "/" + TOK_END + TOK;
+}
+
+/* Mirrors shellQuote in internal/workbench/claudechat/input.go. */
+export function shellQuote(p: string): string {
+  if (!/[ \t\n\r"'`$&|;<>()*?\[\]{}!#~\\]/.test(p)) return p;
+  return "'" + p.replace(/'/g, "'\\''") + "'";
+}
+
+function resolveTokens(text: string, tokens: FolderToken[]): TokenSpan[] {
+  const used = new Set<string>();
+  const spans: TokenSpan[] = [];
+  const re = /\u2063\u2003\u2009([^\u2063]*\/)\u2009\u2063/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    const name = m[1]!.slice(0, -1);
+    const token = tokens.find((t) => !used.has(t.id) && t.name === name);
+    if (!token) continue;
+    used.add(token.id);
+    spans.push({ start: m.index, end: m.index + m[0].length, token });
+  }
+  return spans;
+}
+
+function pruneTokens(text: string, tokens: FolderToken[]): FolderToken[] {
+  const spans = resolveTokens(text, tokens);
+  if (spans.length === tokens.length) return tokens;
+  const ids = new Set(spans.map((s) => s.token.id));
+  return tokens.filter((t) => ids.has(t.id));
+}
+
+function maskTokens(text: string, spans: TokenSpan[]): string {
+  if (!spans.length) return text;
+  let out = "";
+  let pos = 0;
+  for (const s of spans) {
+    out += text.slice(pos, s.start) + " ".repeat(s.end - s.start);
+    pos = s.end;
+  }
+  return out + text.slice(pos);
+}
+
+function snapToTokens(pos: number, spans: TokenSpan[]): number {
+  for (const s of spans) {
+    if (pos > s.start && pos < s.end) {
+      return pos - s.start <= s.end - pos ? s.start : s.end;
+    }
+  }
+  return pos;
+}
+
+function composerBody(text: string, tokens: FolderToken[]): string {
+  const spans = resolveTokens(text, tokens);
+  let out = "";
+  let pos = 0;
+  for (const s of spans) {
+    out += text.slice(pos, s.start) + shellQuote(s.token.path);
+    pos = s.end;
+  }
+  out += text.slice(pos);
+  return out.replace(/\u2063|\u2003\u2009|\u2009(?=\u2063)/g, "").trim();
+}
+
 interface Attachment {
   key: string;
   name: string;
   image: boolean;
   url?: string;
   size: number;
+  /* False for a native path with no File to read its size from. */
+  sizeKnown?: boolean;
   path?: string;
   error?: string;
+}
+
+function attachmentMeta(a: Attachment): string {
+  if (a.error) return "upload failed";
+  if (a.sizeKnown === false) {
+    const m = /\.([A-Za-z0-9]+)$/.exec(a.name);
+    return m ? m[1]!.toUpperCase() : "";
+  }
+  return fmtK(a.size) + "B";
 }
 
 export interface ComposerProps {
@@ -100,6 +198,12 @@ export interface ComposerProps {
   onError: (message: string) => void;
   onOpenFiles?: () => void;
   dropFiles: File[] | null;
+  /* Absolute paths from the macOS app's drag (window.lanaNativeDrag): attached
+     as they are, without uploading. dropFiles holds the same drop's files, for
+     the thumbnail and size. dropDirs holds the dropped folder names the
+     browser reported through webkitGetAsEntry. */
+  dropPaths?: string[] | null;
+  dropDirs?: string[] | null;
   onDropsTaken: () => void;
   /* Background shells and subagents, shown inside the shell above the field. */
   tray?: ReactNode;
@@ -126,6 +230,7 @@ export function Composer(props: ComposerProps) {
   const [worktree, setWorktree] = useState<string>("");
   const [hl, setHl] = useState(0);
   const [caret, setCaret] = useState(0);
+  const [tokens, setTokens] = useState<FolderToken[]>([]);
   const [busy, setBusy] = useState(false);
   /* A mode, model or effort just picked shows at once and stays until the
      daemon reports a change. */
@@ -136,6 +241,10 @@ export function Composer(props: ComposerProps) {
   const shownModel = pendingModel && pendingModel.base === props.model ? pendingModel.value : props.model;
   const shownEffort = pendingEffort && pendingEffort.base === props.effort ? pendingEffort.value : props.effort;
   const field = useRef<HTMLTextAreaElement>(null);
+  const backdrop = useRef<HTMLDivElement>(null);
+  const pendingCaret = useRef<number | null>(null);
+  const fieldFocused = useRef(false);
+  const tokenSeq = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const disabled = !!locked || readOnly;
@@ -157,19 +266,40 @@ export function Composer(props: ComposerProps) {
     el.style.height = "0px";
     /* A phone keeps the field short and scrolls inside it (owner, 2026-11-23). */
     el.style.height = Math.min(compact ? 132 : 220, Math.max(compact ? 24 : 44, el.scrollHeight)) + "px";
+    if (backdrop.current) backdrop.current.scrollTop = el.scrollTop;
   }, [text, compact]);
 
-  /* Files dropped on the chat (REQ-WC-057). */
+  /* Move the caret after an inserted folder token once the value has rendered. */
+  useLayoutEffect(() => {
+    const pos = pendingCaret.current;
+    if (pos == null) return;
+    pendingCaret.current = null;
+    const el = field.current;
+    if (!el) return;
+    fieldFocused.current = true;
+    el.focus();
+    el.setSelectionRange(pos, pos);
+  }, [text]);
+
+  /* Files dropped on the chat (REQ-WC-057). In the macOS app a dropped file or
+     folder is attached by its own path; a browser, phone or temporary drag
+     file uploads. Folders dropped by path become inline tokens in the text. */
   useEffect(() => {
-    if (props.dropFiles && props.dropFiles.length) {
+    if (props.dropPaths && props.dropPaths.length) {
+      addPaths(props.dropPaths, props.dropFiles ?? [], props.dropDirs ?? []);
+      props.onDropsTaken();
+    } else if (props.dropFiles && props.dropFiles.length) {
       void addFiles(props.dropFiles);
       props.onDropsTaken();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.dropFiles]);
+  }, [props.dropFiles, props.dropPaths, props.dropDirs]);
 
-  /* The `/` and `@` menus (REQ-WC-055). */
-  const before = text.slice(0, caret);
+  /* The `/` and `@` menus (REQ-WC-055). Text inside a folder token never
+     triggers them. */
+  const spans = useMemo(() => resolveTokens(text, tokens), [text, tokens]);
+  const masked = useMemo(() => maskTokens(text, spans), [text, spans]);
+  const before = masked.slice(0, caret);
   const slash = /^\/([^\s]*)$/.exec(before);
   const at = /(?:^|\s)@([^\s@]*)$/.exec(before);
   const trigger: "slash" | "at" | null = slash ? "slash" : at ? "at" : null;
@@ -259,10 +389,12 @@ export function Composer(props: ComposerProps) {
     const start = trigger === "slash" ? 0 : caret - query.length - 1;
     const next = text.slice(0, start) + (trigger === "at" ? "@" : "") + entry.insert + (trigger === "at" ? " " : "") + text.slice(caret);
     setText(next);
+    setTokens((cur) => pruneTokens(next, cur));
     const pos = start + (trigger === "at" ? 1 : 0) + entry.insert.length + (trigger === "at" ? 1 : 0);
     window.requestAnimationFrame(() => {
       const el = field.current;
       if (el) {
+        fieldFocused.current = true;
         el.focus();
         el.setSelectionRange(pos, pos);
         setCaret(pos);
@@ -277,6 +409,7 @@ export function Composer(props: ComposerProps) {
       image: f.type.startsWith("image/"),
       url: f.type.startsWith("image/") ? URL.createObjectURL(f) : undefined,
       size: f.size,
+      sizeKnown: true,
     }));
     setAttachments((cur) => [...cur, ...added]);
     try {
@@ -292,10 +425,75 @@ export function Composer(props: ComposerProps) {
     }
   }
 
+  function insertFolders(paths: string[]) {
+    let nextText = text;
+    let nextTokens = tokens;
+    let pos = fieldFocused.current ? (field.current?.selectionStart ?? caret) : nextText.length;
+    pos = snapToTokens(pos, resolveTokens(nextText, nextTokens));
+    for (const path of paths) {
+      const clean = path.replace(/\/+$/, "");
+      const name = clean.split("/").pop() || path;
+      tokenSeq.current += 1;
+      const token: FolderToken = {
+        id: "folder:" + Date.now() + ":" + tokenSeq.current,
+        name,
+        path,
+      };
+      const inserted = folderTokenText(name) + (nextText[pos] !== " " ? " " : "");
+      nextText = nextText.slice(0, pos) + inserted + nextText.slice(pos);
+      nextTokens = [...nextTokens, token];
+      pos += inserted.length;
+    }
+    setText(nextText);
+    setTokens(pruneTokens(nextText, nextTokens));
+    setCaret(pos);
+    pendingCaret.current = pos;
+  }
+
+  function addPaths(paths: string[], files: File[], dirs: string[]) {
+    const dirCounts = new Map<string, number>();
+    for (const d of dirs) {
+      const name = d.replace(/\/+$/, "").split("/").pop() || d;
+      if (name) dirCounts.set(name, (dirCounts.get(name) ?? 0) + 1);
+    }
+    const folderPaths: string[] = [];
+    const filePaths: string[] = [];
+    for (const path of paths) {
+      const clean = path.replace(/\/+$/, "");
+      const name = clean.split("/").pop() || path;
+      const remaining = dirCounts.get(name) ?? 0;
+      if (path.endsWith("/") || remaining > 0) {
+        if (remaining > 0) dirCounts.set(name, remaining - 1);
+        folderPaths.push(path);
+      } else {
+        filePaths.push(path);
+      }
+    }
+    if (folderPaths.length) insertFolders(folderPaths);
+    if (filePaths.length) {
+      const added: Attachment[] = filePaths.map((path, i) => {
+        const clean = path.replace(/\/+$/, "");
+        const name = clean.split("/").pop() || path;
+        const image = IMAGE_PATH.test(name);
+        const file = files.find((f) => f.name === name);
+        return {
+          key: Date.now() + ":" + i + ":" + path,
+          name,
+          image,
+          url: image && file ? URL.createObjectURL(file) : undefined,
+          size: file ? file.size : 0,
+          sizeKnown: !!file,
+          path,
+        };
+      });
+      setAttachments((cur) => [...cur, ...added]);
+    }
+  }
+
   const uploading = attachments.some((a) => !a.path && !a.error);
 
   const send = async () => {
-    const body = text.trim();
+    const body = composerBody(text, tokens);
     const paths = attachments.filter((a) => a.path).map((a) => a.path!);
     if ((!body && !paths.length) || disabled || uploading || busy) return;
     setBusy(true);
@@ -303,6 +501,7 @@ export function Composer(props: ComposerProps) {
       await chatSay(sessionId, body, paths);
       props.onSent(body, attachments.filter((a) => a.image && a.url).map((a) => a.url!));
       setText("");
+      setTokens([]);
       setAttachments([]);
     } catch (err) {
       props.onError(errorMessage(err));
@@ -414,6 +613,43 @@ export function Composer(props: ComposerProps) {
         return;
       }
     }
+    if (e.key === "Backspace" || e.key === "Delete") {
+      const el = e.currentTarget;
+      const startPos = el.selectionStart ?? caret;
+      const endPos = el.selectionEnd ?? caret;
+      if (startPos === endPos) {
+        const list = resolveTokens(text, tokens);
+        const inside = (s: TokenSpan) => startPos > s.start && startPos < s.end;
+        const span =
+          e.key === "Backspace"
+            ? list.find((s) => s.end === startPos) ?? list.find(inside)
+            : list.find((s) => s.start === startPos) ?? list.find(inside);
+        if (span) {
+          e.preventDefault();
+          const next = text.slice(0, span.start) + text.slice(span.end);
+          setText(next);
+          setTokens((cur) => cur.filter((t) => t.id !== span.token.id));
+          setCaret(span.start);
+          pendingCaret.current = span.start;
+          return;
+        }
+      }
+    }
+    if (!e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      const el = e.currentTarget;
+      if (el.selectionStart === el.selectionEnd) {
+        const pos = el.selectionStart ?? caret;
+        const list = resolveTokens(text, tokens);
+        const span = e.key === "ArrowLeft" ? list.find((s) => s.end === pos) : list.find((s) => s.start === pos);
+        if (span) {
+          e.preventDefault();
+          const to = e.key === "ArrowLeft" ? span.start : span.end;
+          setCaret(to);
+          el.setSelectionRange(to, to);
+          return;
+        }
+      }
+    }
     /* On a phone Return is a new line; the send button sends (owner,
        2026-11-23). */
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !touchInput) {
@@ -457,6 +693,25 @@ export function Composer(props: ComposerProps) {
       window.removeEventListener("resize", measure);
     };
   }, [menuOpen]);
+
+  const backdropContent = useMemo(() => {
+    if (!text) return null;
+    const out: ReactNode[] = [];
+    let pos = 0;
+    for (const s of spans) {
+      if (s.start > pos) out.push(text.slice(pos, s.start));
+      out.push(
+        <span key={s.token.id + ":" + s.start} className="wbc-pill">
+          <Ic name="folder" size={11} className="wbc-pill-ic" />
+          {text.slice(s.start, s.end)}
+        </span>,
+      );
+      pos = s.end;
+    }
+    if (pos < text.length) out.push(text.slice(pos));
+    if (text.endsWith("\n")) out.push("\u200b");
+    return <>{out}</>;
+  }, [text, spans]);
 
   let row = -1;
   return (
@@ -516,57 +771,90 @@ export function Composer(props: ComposerProps) {
       <div className={"wbc-field" + (disabled ? " is-locked" : "")}>
         {attachments.length ? (
           <div className="wbc-attachments">
-            {attachments.map((a) => (
-              <div key={a.key} className={"wbc-att" + (a.image ? " is-image" : "") + (a.error ? " is-error" : "")} title={a.error || a.path || a.name}>
-                {a.image && a.url ? (
-                  <img src={a.url} alt={a.name} />
-                ) : (
-                  <>
-                    <span className="wbc-att-ic">
-                      <Ic name="file" size={15} />
-                    </span>
-                    <span className="wbc-att-body">
-                      <span className="wbc-att-name">{a.name}</span>
-                      {a.path || a.error ? (
-                        <span className="wbc-att-meta">{a.error ? "upload failed" : fmtK(a.size) + "B"}</span>
-                      ) : (
-                        <span className="wbc-att-progress">
-                          <i />
-                        </span>
-                      )}
-                    </span>
-                  </>
-                )}
-                <button type="button" className="wbc-att-x" aria-label={"Remove " + a.name} onClick={() => setAttachments((cur) => cur.filter((x) => x.key !== a.key))}>
-                  <Ic name="x" size={11} />
-                </button>
-              </div>
-            ))}
+            {attachments.map((a) => {
+              const meta = a.path || a.error ? attachmentMeta(a) : "";
+              return (
+                <div key={a.key} className={"wbc-att" + (a.image ? " is-image" : "") + (a.error ? " is-error" : "")} title={a.error || a.path || a.name}>
+                  {a.image && a.url ? (
+                    <img src={a.url} alt={a.name} />
+                  ) : (
+                    <>
+                      <span className="wbc-att-ic">
+                        <Ic name="file" size={15} />
+                      </span>
+                      <span className="wbc-att-body">
+                        <span className="wbc-att-name">{a.name}</span>
+                        {a.path || a.error ? (
+                          meta ? <span className="wbc-att-meta">{meta}</span> : null
+                        ) : (
+                          <span className="wbc-att-progress">
+                            <i />
+                          </span>
+                        )}
+                      </span>
+                    </>
+                  )}
+                  <button type="button" className="wbc-att-x" aria-label={"Remove " + a.name} onClick={() => setAttachments((cur) => cur.filter((x) => x.key !== a.key))}>
+                    <Ic name="x" size={11} />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         ) : null}
         <div className="wbc-field-row">
           {locked ? <Ic name="lock" size={14} className="wbc-lock" /> : null}
-          <textarea
-            ref={field}
-            rows={1}
-            value={text}
-            disabled={disabled}
-            placeholder={locked || (readOnly ? "View only: control is locked" : compact ? `Ask ${agent.name} anything…` : `Ask ${agent.name} anything…  / commands · @ files`)}
-            onChange={(e) => {
-              setText(e.target.value);
-              setCaret(e.target.selectionStart ?? e.target.value.length);
-              setHl(0);
-            }}
-            onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
-            onKeyDown={onKeyDown}
-            onPaste={(e) => {
-              const pasted = Array.from(e.clipboardData.files || []);
-              if (pasted.length) {
-                e.preventDefault();
-                void addFiles(pasted);
-              }
-            }}
-          />
+          <div className="wbc-input">
+            <div className="wbc-backdrop" ref={backdrop} aria-hidden="true">
+              {backdropContent}
+            </div>
+            <textarea
+              ref={field}
+              rows={1}
+              value={text}
+              disabled={disabled}
+              placeholder={locked || (readOnly ? "View only: control is locked" : compact ? `Ask ${agent.name} anything…` : `Ask ${agent.name} anything…  / commands · @ files`)}
+              onFocus={(e) => {
+                fieldFocused.current = true;
+                const el = e.target as HTMLTextAreaElement;
+                const pos = snapToTokens(el.selectionStart ?? 0, resolveTokens(el.value, tokens));
+                setCaret(pos);
+              }}
+              onChange={(e) => {
+                const el = e.target as HTMLTextAreaElement;
+                const next = el.value;
+                const pos = snapToTokens(el.selectionStart ?? next.length, resolveTokens(next, tokens));
+                if (pos !== el.selectionStart) el.setSelectionRange(pos, pos);
+                setText(next);
+                setTokens((cur) => pruneTokens(next, cur));
+                setCaret(pos);
+                setHl(0);
+                if (backdrop.current) backdrop.current.scrollTop = el.scrollTop;
+              }}
+              onSelect={(e) => {
+                fieldFocused.current = true;
+                const el = e.target as HTMLTextAreaElement;
+                const list = resolveTokens(el.value, tokens);
+                const a = snapToTokens(el.selectionStart ?? 0, list);
+                const b = snapToTokens(el.selectionEnd ?? 0, list);
+                if (a !== el.selectionStart || b !== el.selectionEnd) el.setSelectionRange(a, b);
+                setCaret(a);
+                if (backdrop.current) backdrop.current.scrollTop = el.scrollTop;
+              }}
+              onScroll={(e) => {
+                const el = e.target as HTMLTextAreaElement;
+                if (backdrop.current) backdrop.current.scrollTop = el.scrollTop;
+              }}
+              onKeyDown={onKeyDown}
+              onPaste={(e) => {
+                const pasted = Array.from(e.clipboardData.files || []);
+                if (pasted.length) {
+                  e.preventDefault();
+                  void addFiles(pasted);
+                }
+              }}
+            />
+          </div>
           {working && !text ? (
             <button type="button" className="wbc-send is-stop" aria-label="Stop (Esc)" data-tip="Stop · Esc" disabled={readOnly} onClick={() => keys(["esc"])}>
               <i />

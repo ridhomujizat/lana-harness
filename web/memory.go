@@ -45,8 +45,8 @@ type agentMemorySummary struct {
 }
 
 type memoryOverviewResponse struct {
-	AboutYou aboutYouPayload      `json:"about_you"`
-	Agents   []agentMemorySummary `json:"agents"`
+	AboutYou aboutYouPayload        `json:"about_you"`
+	Agents   []agentMemorySummary   `json:"agents"`
 	Backups  []agenthome.BackupInfo `json:"backups"`
 }
 

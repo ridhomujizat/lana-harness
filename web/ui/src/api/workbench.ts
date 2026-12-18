@@ -166,6 +166,24 @@ export function setWorkbenchRestore(agents: WorkbenchRestoreMode): Promise<Workb
   return request("PUT", "/v1/workbench/restore", { agents });
 }
 
+/* Spec 71 REQ-WC-057a: how long browser drops are kept before the daily
+   sweep. keep_days is 7, 30, 90, or 0 (forever). */
+export type WorkbenchDropsKeepDays = 7 | 30 | 90 | 0;
+
+export interface WorkbenchDropsRetention {
+  keep_days: WorkbenchDropsKeepDays;
+}
+
+export function getWorkbenchDropsRetention(): Promise<WorkbenchDropsRetention> {
+  return request("GET", "/v1/workbench/drops/retention");
+}
+
+export function setWorkbenchDropsRetention(
+  keepDays: WorkbenchDropsKeepDays,
+): Promise<WorkbenchDropsRetention> {
+  return request("PUT", "/v1/workbench/drops/retention", { keep_days: keepDays });
+}
+
 /* Spec 91 REQ-WNS-010: the folders inside a folder of the home tree. */
 export interface WorkbenchFolderEntry {
   name: string;
