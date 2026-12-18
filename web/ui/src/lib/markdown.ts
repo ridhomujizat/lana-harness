@@ -1,5 +1,6 @@
 import { createElement as h, memo, useEffect, useRef, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
+import { MermaidBlock } from "./mermaid-block";
 
 /* Small, dependency-free markdown renderer for assistant text. It parses a
    string into React nodes and never injects HTML: every value becomes a
@@ -321,7 +322,7 @@ function parseInline(
   return nodes;
 }
 
-function glyph(paths: ReactElement[]): ReactElement {
+export function glyph(paths: ReactElement[]): ReactElement {
   return h(
     "svg",
     {
@@ -351,7 +352,7 @@ const COPY_GLYPH = glyph([
 
 const CHECK_GLYPH = glyph([h("path", { key: "p", d: "M20 6 9 17l-5-5" })]);
 
-function CopyButton({ code }: { code: string }) {
+export function CopyButton({ code }: { code: string }) {
   const [copied, setCopied] = useState(false);
   const resetTimer = useRef<number | null>(null);
 
@@ -442,7 +443,11 @@ function parseFence(
     content.push(lines[index] || "");
     index += 1;
   }
-  return { node: renderCode(content.join("\n"), language), next: index };
+  const code = content.join("\n");
+  if (language.trim().toLowerCase() === "mermaid") {
+    return { node: h(MermaidBlock, { code, language }), next: index };
+  }
+  return { node: renderCode(code, language), next: index };
 }
 
 function parseHeading(line: string): ReactElement | null {

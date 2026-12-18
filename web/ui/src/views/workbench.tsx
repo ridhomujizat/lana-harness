@@ -44,6 +44,8 @@ import {
   selectSpace,
   selectTab,
   sessionTitle,
+  shownAgent,
+  taskTitle,
   programName,
   canRunHere,
   spaceSessions,
@@ -252,17 +254,23 @@ function sessionDirOf(s: WorkbenchSession | undefined): string {
   return s?.work_dir || s?.cwd || s?.dir || "";
 }
 
-/* Workbench UX r2: a tab without a custom title reads "<program> · <folder>"
-   for its focused pane ("claude · usage-proxy", "zsh · ui"); the task title
-   moves to the tooltip (tabTip). */
-function tabLabel(tab: WbTab, sessions: Sessions): string {
-  if (tab.title) return tab.title;
-  const focus = tab.focus || tabSessions(tab)[0];
-  const s = focus ? sessions[focus] : undefined;
+/* The fallback name for a pane: "<program> · <folder>" ("claude · usage-proxy",
+   "zsh · ui"), or the program alone when no folder is known. */
+function paneLabel(s: WorkbenchSession | undefined): string {
   if (!s) return "Terminal";
   const program = programKey(s) || programName(s);
   const dir = sessionDirOf(s);
   return dir ? program + " · " + folderName(dir) : program;
+}
+
+/* Agent tabs use the task title (owner, 2026-12-18), matching the space list
+   row; other panes keep "<program> · <folder>". A custom tab title still wins. */
+function tabLabel(tab: WbTab, sessions: Sessions): string {
+  if (tab.title) return tab.title;
+  const focus = tab.focus || tabSessions(tab)[0];
+  const s = focus ? sessions[focus] : undefined;
+  if (s && shownAgent(s) && taskTitle(s)) return sessionTitle(s);
+  return paneLabel(s);
 }
 
 function tabTip(tab: WbTab, sessions: Sessions): string {
@@ -270,7 +278,10 @@ function tabTip(tab: WbTab, sessions: Sessions): string {
   const s = focus ? sessions[focus] : undefined;
   const task = sessionTitle(s);
   const dir = sessionDirOf(s);
-  const lines = [tab.title && tab.title !== task ? tab.title + " · " + task : task];
+  let first = task;
+  if (!tab.title && s && shownAgent(s) && taskTitle(s)) first = paneLabel(s);
+  else if (tab.title && tab.title !== task) first = tab.title + " · " + task;
+  const lines = [first];
   if (dir) lines.push(dir.replace(/^\/Users\/[^/]+/, "~"));
   return lines.join("\n");
 }
@@ -1203,8 +1214,9 @@ function PhoneWorkbench(props: PhoneProps) {
     ? { position: "fixed" as const, top: viewport.top, left: 0, right: 0, height: viewport.height, zIndex: 40 }
     : undefined;
 
-  /* Workbench UX r2: the header names the shown pane like a desktop tab
-     ("claude · usage-proxy"), with its branch and one state pill. */
+  /* Workbench UX r2: the header names the shown pane like a desktop tab (an
+     agent's task title, else "claude · usage-proxy"), with its branch and one
+     state pill. */
   const info = current ? git?.gitOf(current) : undefined;
   const title = tab ? tabLabel(tab, sessions) : spaceLabel(space, sessions);
   const answerable = !!session && !!current && status === "blocked" && phoneView !== "chat";
