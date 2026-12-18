@@ -19,6 +19,8 @@ vi.mock("../api/workbench", async (importOriginal) => {
     restartWorkbenchCore: vi.fn(),
     getWorkbenchRestore: vi.fn(),
     setWorkbenchRestore: vi.fn(),
+    getWorkbenchDropsRetention: vi.fn(),
+    setWorkbenchDropsRetention: vi.fn(),
     getNewSpaceSettings: vi.fn(),
     setNewSpaceSettings: vi.fn(),
     getRecentFolders: vi.fn(),
@@ -49,6 +51,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(workbenchApi.getAgentHook).mockResolvedValue(hookState({}));
   vi.mocked(workbenchApi.getWorkbenchRestore).mockResolvedValue({ agents: "open" });
+  vi.mocked(workbenchApi.getWorkbenchDropsRetention).mockResolvedValue({ keep_days: 30 });
   vi.mocked(workbenchApi.getNewSpaceSettings).mockResolvedValue({ ...workbenchApi.NEW_SPACE_DEFAULTS });
   vi.mocked(workbenchApi.getRecentFolders).mockResolvedValue({
     folders: [
@@ -193,6 +196,52 @@ describe("settings workbench codex hooks", () => {
     renderPage();
     await screen.findByRole("checkbox", { name: "Connect Claude Code, Antigravity and Codex to the Workbench" });
     expect(hooksSection().textContent).not.toContain("/hooks");
+  });
+});
+
+/* Spec 71 REQ-WC-057a: Settings > Workbench > Dropped files. */
+describe("settings workbench dropped files", () => {
+  async function droppedSection(): Promise<HTMLElement> {
+    const heading = await screen.findByRole("heading", { name: "Dropped files" });
+    return heading.closest("section") as HTMLElement;
+  }
+
+  it("loads the saved value and shows the description", async () => {
+    renderPage();
+    const section = await droppedSection();
+    const thirty = await within(section).findByRole("tab", { name: "30 days" });
+    expect(thirty.getAttribute("aria-selected")).toBe("true");
+    expect(section.textContent).toContain(
+      "Files uploaded from a browser, a phone, a pasted image or a screenshot thumbnail are kept in the Lana home folder. Older ones are deleted once a day.",
+    );
+    expect(within(section).getByRole("tab", { name: "7 days" })).toBeTruthy();
+    expect(within(section).getByRole("tab", { name: "90 days" })).toBeTruthy();
+    expect(within(section).getByRole("tab", { name: "Forever" })).toBeTruthy();
+  });
+
+  it("saves a new value", async () => {
+    vi.mocked(workbenchApi.setWorkbenchDropsRetention).mockResolvedValue({ keep_days: 7 });
+    renderPage();
+    const section = await droppedSection();
+    await within(section).findByRole("tab", { name: "30 days" });
+    fireEvent.click(within(section).getByRole("tab", { name: "7 days" }));
+    expect(workbenchApi.setWorkbenchDropsRetention).toHaveBeenCalledWith(7);
+    await waitFor(() =>
+      expect(within(section).getByRole("tab", { name: "7 days" }).getAttribute("aria-selected")).toBe("true"),
+    );
+  });
+
+  it("goes back to the old value and shows the error when the save fails", async () => {
+    vi.mocked(workbenchApi.setWorkbenchDropsRetention).mockRejectedValue(new ApiError(500, "internal_error", "save failed"));
+    renderPage();
+    const section = await droppedSection();
+    const thirty = await within(section).findByRole("tab", { name: "30 days" });
+    expect(thirty.getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(within(section).getByRole("tab", { name: "90 days" }));
+    expect(workbenchApi.setWorkbenchDropsRetention).toHaveBeenCalledWith(90);
+    expect(await within(section).findByText("save failed")).toBeTruthy();
+    expect(within(section).getByRole("tab", { name: "30 days" }).getAttribute("aria-selected")).toBe("true");
+    expect(within(section).getByRole("tab", { name: "90 days" }).getAttribute("aria-selected")).toBe("false");
   });
 });
 

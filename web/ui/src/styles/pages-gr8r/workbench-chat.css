@@ -1141,6 +1141,57 @@
   padding: 10px 8px 8px 14px;
 }
 
+.wbc-input {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Sits exactly behind the field with the same text metrics; folder tokens
+   show as pills here while the field's own text stays transparent. */
+.wbc-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  color: var(--wb-term-text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  user-select: none;
+}
+
+.wbc-pill {
+  position: relative;
+  /* Vertical padding on an inline box does not move the text, so the
+     backdrop stays aligned with the field. */
+  padding: 2px 0;
+  border-radius: 6px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  color: var(--blue);
+}
+
+/* The em space + thin space at the start of the folder token is the icon slot
+   (about 1.2em wide). */
+.wbc-pill-ic {
+  position: absolute;
+  top: 50%;
+  left: 0.16em;
+  width: 0.86em;
+  height: 0.86em;
+  color: var(--blue);
+  transform: translateY(-50%);
+}
+
 .wbc-lock {
   flex: none;
   align-self: flex-start;
@@ -1149,6 +1200,8 @@
 }
 
 .wbc-field textarea {
+  position: relative;
+  z-index: 1;
   flex: 1 1 auto;
   min-height: 44px;
   max-height: 220px;
@@ -1158,10 +1211,14 @@
   border: 0;
   outline: 0;
   background: none;
-  color: var(--wb-term-text);
+  color: transparent;
+  caret-color: var(--wb-term-text);
   font: inherit;
   font-size: 14px;
   line-height: 1.5;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
   resize: none;
 }
 
@@ -1722,6 +1779,12 @@
 .wbc.is-compact .wbc-field textarea {
   min-height: 24px;
   margin-bottom: 3px;
+  padding: 2px 0;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.wbc.is-compact .wbc-backdrop {
   padding: 2px 0;
   font-size: 16px;
   line-height: 1.4;

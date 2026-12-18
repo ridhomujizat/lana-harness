@@ -23,6 +23,7 @@ import { FallbackCard, PermissionCard, PlanCard, QuestionCard, ScreenQuestionCar
 import { BackgroundTray, SubagentRow, TasksContext } from "./workbench-chat-tasks";
 import { CLAUDE_TESTED_VERSION, ackVersion, ackedVersion, isUntestedClaude } from "./workbench-chat-version";
 import { ChatAgentContext, agyModelLabel, chatAgentInfo, codexModelLabel, useChatAgent } from "./workbench-chat-agent";
+import { takeNativeDragPaths, type NativeDrag } from "./workbench-model";
 
 /* Spec 71: the Claude Code chat view of a Workbench pane. It reads the
    daemon's chat stream (the transcript plus a mirror of the screen) and is
@@ -784,7 +785,7 @@ export function ChatPane(props: ChatPaneProps) {
   const [loaded, setLoaded] = useState(false);
   const [pending, setPending] = useState<Pending[]>([]);
   const [toast, setToast] = useState("");
-  const [drops, setDrops] = useState<File[] | null>(null);
+  const [drops, setDrops] = useState<{ files: File[]; paths?: string[]; dirs?: string[] } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [dragHover] = useState(() => createDragHover(setDragging));
   useEffect(() => dragHover.end, [dragHover]);
@@ -985,8 +986,21 @@ export function ChatPane(props: ChatPaneProps) {
         if (readOnly) return;
         e.preventDefault();
         dragHover.end();
+        const holder = window as unknown as { lanaNativeDrag?: NativeDrag | null };
         const list = Array.from(e.dataTransfer.files || []);
-        if (list.length) setDrops(list);
+        /* Read the items synchronously: the drag lives only during the event. */
+        const dirs: string[] = [];
+        for (const item of Array.from(e.dataTransfer.items || [])) {
+          const entry = (item as { webkitGetAsEntry?: () => { isDirectory?: boolean; name?: string } | null }).webkitGetAsEntry?.();
+          if (entry?.isDirectory && entry.name) dirs.push(entry.name);
+        }
+        /* A folder may bring no File at all: the native paths still count. */
+        const paths = Array.from(e.dataTransfer.types).includes("Files") ? takeNativeDragPaths(holder, Date.now()) : null;
+        if (paths || list.length) {
+          setDrops({ files: list, paths: paths ?? undefined, dirs: dirs.length ? dirs : undefined });
+        } else {
+          holder.lanaNativeDrag = null;
+        }
       }}
     >
       <div
@@ -1133,7 +1147,7 @@ export function ChatPane(props: ChatPaneProps) {
         <div className="wbc-drop">
           <Ic name="file" size={20} />
           <div className="wbc-drop-title">Drop files to attach</div>
-          <div className="wbc-drop-text">Images, text, PDF · the daemon stores the file and its path goes into the message</div>
+          <div className="wbc-drop-text">Images, text, PDF, folders · its path goes into the message</div>
         </div>
       ) : null}
       {toast ? (
@@ -1159,7 +1173,9 @@ export function ChatPane(props: ChatPaneProps) {
           }}
           onError={setToast}
           onOpenFiles={props.onOpenFiles}
-          dropFiles={drops}
+          dropFiles={drops ? drops.files : null}
+          dropPaths={drops ? drops.paths ?? null : null}
+          dropDirs={drops ? drops.dirs ?? null : null}
           onDropsTaken={() => setDrops(null)}
           tray={trayTasks.length ? <BackgroundTray tasks={trayTasks} /> : null}
         />
