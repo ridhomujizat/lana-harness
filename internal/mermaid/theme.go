@@ -21,7 +21,7 @@ type themePalette struct {
 var (
 	lightPalette = themePalette{
 		name:       ThemeLight,
-		bg:         "transparent",
+		bg:         "#f6f5f2",
 		fg:         "#1f1f1f",
 		muted:      "#6e6e6e",
 		line:       "#4a4a4a",
@@ -34,7 +34,7 @@ var (
 	}
 	darkPalette = themePalette{
 		name:       ThemeDark,
-		bg:         "transparent",
+		bg:         "#252524",
 		fg:         "#e8e6e1",
 		muted:      "#9a968e",
 		line:       "#b8b4ac",
