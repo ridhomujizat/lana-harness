@@ -162,6 +162,139 @@
   white-space: pre;
 }
 
+.md-mermaid-wrap {
+  position: relative;
+}
+
+.md-mermaid {
+  --pele-bg: var(--surface-2);
+  --pele-fg: var(--text-primary);
+  --pele-muted: var(--text-tertiary);
+  --pele-line: var(--text-secondary);
+  --pele-surface: var(--surface-2);
+  --pele-surface-alt: var(--surface-3);
+  --pele-border: var(--border-strong);
+  --pele-accent: var(--accent);
+  --pele-font: var(--font);
+  --pele-radius: var(--radius-sm);
+
+  position: relative;
+  margin: 0 0 12px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+/* The card stays in the DOM while a source is debounced so its diagram host
+   keeps one identity across renders and mounts at the message's width. */
+.md-mermaid-staging {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.md-mermaid-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 3px 12px;
+}
+
+.md-mermaid-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.md-mermaid .md-copy {
+  position: static;
+  flex: 0 0 auto;
+  opacity: 0;
+}
+
+.md-mermaid-toggle {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--dur),
+    background var(--dur),
+    color var(--dur);
+}
+
+.md-mermaid:hover .md-mermaid-toggle,
+.md-mermaid-toggle:focus-visible,
+.md-mermaid:hover .md-copy,
+.md-mermaid .md-copy:focus-visible {
+  opacity: 1;
+}
+
+.md-mermaid-toggle:hover {
+  background: var(--surface-3);
+  color: var(--text-secondary);
+}
+
+.md-mermaid-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@media (hover: none) {
+  .md-mermaid-toggle,
+  .md-mermaid .md-copy {
+    opacity: 1;
+  }
+}
+
+.md-mermaid-body {
+  padding: 2px 8px 8px;
+}
+
+.md-mermaid-diagram {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+.md-mermaid-diagram svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.md-mermaid-source {
+  margin: 0;
+  padding: 4px;
+}
+
+.md-mermaid-fallback {
+  margin: 0 0 12px;
+}
+
+.md-mermaid-fallback .md-code {
+  margin-bottom: 0;
+}
+
+.md-mermaid-error {
+  margin: 6px 0 0;
+  padding: 0 12px;
+  color: var(--text-tertiary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+  overflow-wrap: anywhere;
+}
+
 .md blockquote {
   margin: 0 0 12px;
   padding: 2px 0 2px 12px;
