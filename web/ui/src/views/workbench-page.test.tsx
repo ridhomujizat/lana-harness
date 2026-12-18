@@ -104,6 +104,7 @@ vi.mock("./workbench-launcher", () => ({
 }));
 
 import { WorkbenchPage } from "./workbench";
+import { sessionTitle } from "./workbench-model";
 
 function session(id: string, over: Partial<WorkbenchSession> = {}): WorkbenchSession {
   return {
@@ -146,6 +147,10 @@ function tabs(): HTMLElement[] {
   return screen.queryAllByRole("tab");
 }
 
+function tabLabelOf(el: HTMLElement): string {
+  return el.querySelector(".wb-tab-label")?.textContent || "";
+}
+
 beforeEach(() => {
   vi.mocked(router.getClaudeAgent).mockResolvedValue({ accounts: [] } as never);
   vi.mocked(router.getAntigravity).mockResolvedValue({ accounts: [], binary: "" } as never);
@@ -158,7 +163,7 @@ afterEach(() => {
 });
 
 describe("Workbench tab strip", () => {
-  it("labels an untitled tab program · folder, the task in the tooltip", async () => {
+  it("labels an agent tab with its task title, the program · folder and path in the tooltip", async () => {
     setup(
       [session("s1", { agent: "claude", program: "claude", cwd: "/Users/me/code/usage-proxy", title: "✳ Fix the proxy" })],
       [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1")], activeTab: "t1" }],
@@ -166,9 +171,76 @@ describe("Workbench tab strip", () => {
     );
     render(<WorkbenchPage />);
     await flush();
+    expect(tabLabelOf(tabs()[0]!)).toBe("Fix the proxy");
     const btn = within(tabs()[0]!).getAllByRole("button")[0]!;
-    expect(btn.textContent).toContain("claude · usage-proxy");
-    expect(btn.getAttribute("title")).toContain("Fix the proxy");
+    expect((btn.getAttribute("title") || "").split("\n")).toEqual(["claude · usage-proxy", "~/code/usage-proxy"]);
+  });
+
+  it("names two Claude tabs by their task titles, matching the list rows", async () => {
+    const first = session("s1", { agent: "claude", program: "claude", cwd: "/Users/me/code/sxored-smbc", title: "Redis package signing key rotation" });
+    const second = session("s2", { agent: "claude", program: "claude", cwd: "/Users/me/code/sxored-smbc", title: "Data counterparty MCP sxored-hub" });
+    setup(
+      [first, second],
+      [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1"), tabOf("t2", "s2")], activeTab: "t1" }],
+      "sp1"
+    );
+    render(<WorkbenchPage />);
+    await flush();
+    const [t1, t2] = tabs();
+    expect(tabLabelOf(t1!)).toBe("Redis package signing key rotation");
+    expect(tabLabelOf(t2!)).toBe("Data counterparty MCP sxored-hub");
+    expect(tabLabelOf(t1!)).toBe(sessionTitle(first));
+    expect(tabLabelOf(t2!)).toBe(sessionTitle(second));
+    const btn = within(t1!).getAllByRole("button")[0]!;
+    expect((btn.getAttribute("title") || "").split("\n")[0]).toBe("claude · sxored-smbc");
+  });
+
+  it("keeps program · folder for a shell tab", async () => {
+    setup(
+      [session("s1", { program: "zsh", cwd: "/Users/me/code/api" })],
+      [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1")], activeTab: "t1" }],
+      "sp1"
+    );
+    render(<WorkbenchPage />);
+    await flush();
+    expect(tabLabelOf(tabs()[0]!)).toBe("zsh · api");
+  });
+
+  it("keeps program · folder for an agent whose title is only its program", async () => {
+    setup(
+      [session("s1", { agent: "claude", program: "claude", cwd: "/Users/me/code/usage-proxy", title: "Claude Code" })],
+      [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1")], activeTab: "t1" }],
+      "sp1"
+    );
+    render(<WorkbenchPage />);
+    await flush();
+    expect(tabLabelOf(tabs()[0]!)).toBe("claude · usage-proxy");
+  });
+
+  it("keeps a tab's custom title", async () => {
+    setup(
+      [session("s1", { agent: "claude", program: "claude", cwd: "/Users/me/code/usage-proxy", title: "✳ Fix the proxy" })],
+      [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [{ ...tabOf("t1", "s1"), title: "Scratch" }], activeTab: "t1" }],
+      "sp1"
+    );
+    render(<WorkbenchPage />);
+    await flush();
+    expect(tabLabelOf(tabs()[0]!)).toBe("Scratch");
+    const btn = within(tabs()[0]!).getAllByRole("button")[0]!;
+    expect((btn.getAttribute("title") || "").split("\n")[0]).toBe("Scratch · Fix the proxy");
+  });
+
+  it("labels a Codex tab with its conversation title when the terminal has none", async () => {
+    setup(
+      [session("s1", { agent: "codex", program: "codex", cwd: "/Users/me/code/sxored-hub", title: "", agent_title: "Data counterparty MCP sxored-hub" })],
+      [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1")], activeTab: "t1" }],
+      "sp1"
+    );
+    render(<WorkbenchPage />);
+    await flush();
+    expect(tabLabelOf(tabs()[0]!)).toBe("Data counterparty MCP sxored-hub");
+    const btn = within(tabs()[0]!).getAllByRole("button")[0]!;
+    expect((btn.getAttribute("title") || "").split("\n")[0]).toBe("codex · sxored-hub");
   });
 
   it("drops the Accounts button and the Attached pill", async () => {

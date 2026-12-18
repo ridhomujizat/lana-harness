@@ -293,6 +293,25 @@ describe("Workbench phone pane", () => {
     expect(head.querySelector(".wb-phone-state")?.textContent).toContain("Needs you");
   });
 
+  it("names the pane header and tab chip with an agent tab's task title", async () => {
+    setPaneView("s1", "terminal");
+    setup([
+      session("s1", {
+        agent: "claude",
+        program: "claude",
+        cwd: "/Users/me/code/usage-proxy",
+        title: "✳ Redis package signing key rotation",
+        needs_you: true,
+      }),
+    ]);
+    const { container } = render(<WorkbenchPage />);
+    await flush();
+    await openSpace();
+    const head = container.querySelector(".wb-phone-top") as HTMLElement;
+    expect(head.querySelector("b")?.textContent).toBe("Redis package signing key rotation");
+    expect(container.querySelector(".wb-chip .wb-tab-label")?.textContent).toBe("Redis package signing key rotation");
+  });
+
   it("answers a blocked claude pane from the card: every option, numbered", async () => {
     setPaneView("s1", "terminal");
     setup([blockedClaude()]);
