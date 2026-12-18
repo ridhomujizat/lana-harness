@@ -640,6 +640,7 @@
 }
 
 .wb-phone-title b {
+  min-width: 0;
   overflow: hidden;
   font-size: 15.5px;
   font-weight: 600;
