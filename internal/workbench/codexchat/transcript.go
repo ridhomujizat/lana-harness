@@ -639,22 +639,24 @@ func (t *Transcript) processResponseItem(ln rawLine) {
 }
 
 // processMessage maps a user or assistant message to an item. Developer
-// messages and the harness's <..._context> wrappers are never shown.
+// messages and the harness's injected instruction and context wrappers are
+// never shown.
 func (t *Transcript) processMessage(ln rawLine, p responsePayload) {
 	if p.Role == "developer" {
 		return
 	}
-	text := contentText(p.Content)
 	switch p.Role {
 	case "user":
+		text := visibleContentText(p.Content)
 		if t.applyQuestionReply(text) {
 			return
 		}
-		if text == "" || isContextWrapper(text) {
+		if text == "" {
 			return
 		}
 		t.addItem(claudechat.Item{ID: t.lineID(ln), Kind: "user", At: ln.Timestamp, Text: text})
 	case "assistant":
+		text := contentText(p.Content)
 		if text == "" {
 			return
 		}
@@ -684,8 +686,58 @@ func contentText(parts []contentPart) string {
 	return strings.TrimSpace(b.String())
 }
 
+// visibleContentText joins the text of a user message's content parts, dropping
+// each harness-injected part before joining so a multi-part message that mixes
+// injected context with real text keeps only the real text.
+func visibleContentText(parts []contentPart) string {
+	var b strings.Builder
+	for _, part := range parts {
+		text := strings.TrimSpace(part.Text)
+		if text == "" || isHarnessPart(text) {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(text)
+	}
+	return b.String()
+}
+
+// isHarnessPart reports whether one content part is a harness block the chat
+// never shows: a <..._context> or <..._instructions> wrapper, such as
+// <environment_context> or <user_instructions>, or Codex's AGENTS.md
+// instructions block.
+func isHarnessPart(text string) bool {
+	s := strings.TrimSpace(text)
+	if s == "" {
+		return false
+	}
+	if isAgentsInstructions(s) {
+		return true
+	}
+	return isContextWrapper(s)
+}
+
+// isAgentsInstructions reports whether text is Codex's AGENTS.md instructions
+// block: a "# AGENTS.md instructions" heading followed by an <INSTRUCTIONS>
+// block.
+func isAgentsInstructions(text string) bool {
+	s := strings.TrimSpace(text)
+	if !strings.HasPrefix(s, "# AGENTS.md instructions") {
+		return false
+	}
+	i := strings.IndexByte(s, '\n')
+	if i < 0 {
+		return false
+	}
+	rest := strings.TrimSpace(s[i+1:])
+	return strings.HasPrefix(rest, "<INSTRUCTIONS>") && strings.HasSuffix(rest, "</INSTRUCTIONS>")
+}
+
 // isContextWrapper reports whether text is a harness block such as
-// <environment_context>...</environment_context> that the chat never shows.
+// <environment_context>...</environment_context> or
+// <user_instructions>...</user_instructions> that the chat never shows.
 func isContextWrapper(text string) bool {
 	s := strings.TrimSpace(text)
 	if !strings.HasPrefix(s, "<") {
@@ -699,7 +751,7 @@ func isContextWrapper(text string) bool {
 	if i := strings.IndexAny(tag, " \t"); i >= 0 {
 		tag = tag[:i]
 	}
-	return strings.HasSuffix(tag, "_context")
+	return strings.HasSuffix(tag, "_context") || strings.HasSuffix(tag, "_instructions")
 }
 
 // processReasoning maps a reasoning item's summary text to a thinking item.
