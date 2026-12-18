@@ -7,7 +7,7 @@
 # Pick the implementer with IMPLEMENTER=dsh|cmd, or put "cmd" in
 # .claude/implementer.local (gitignored) to switch without touching the env.
 # The default is dsh. CMD_MODEL overrides the Command Code model
-# (default deepseek/deepseek-v4-flash).
+# (default deepseek/deepseek-v4-flash); CMD_EFFORT sets its reasoning effort.
 set -euo pipefail
 
 task="$(cat)"
@@ -73,6 +73,10 @@ $task"
 
     args=(-p --yolo --trust --skip-onboarding --skill .claude/skills
       --model "${CMD_MODEL:-deepseek/deepseek-v4-flash}")
+    # CMD_EFFORT sets the reasoning effort (low, medium, high).
+    if [ -n "${CMD_EFFORT:-}" ]; then
+      args+=(--effort "$CMD_EFFORT")
+    fi
 
     printf '%s\n\n%s\n' "$preamble" "$task" | exec "${cmd_run[@]}" "${args[@]}"
     ;;
