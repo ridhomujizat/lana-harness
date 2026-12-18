@@ -5,11 +5,14 @@ import {
   clearRecentFolders,
   getNewSpaceSettings,
   getRecentFolders,
+  getWorkbenchDropsRetention,
   getWorkbenchRestore,
   NEW_SPACE_DEFAULTS,
   setNewSpaceSettings,
+  setWorkbenchDropsRetention,
   setWorkbenchRestore,
   type NewSpaceSettings,
+  type WorkbenchDropsKeepDays,
   type WorkbenchRestoreMode,
 } from "../api/workbench";
 import { Button, Select, Seg, Skeleton } from "../ui/gr8r";
@@ -256,6 +259,97 @@ function NewSpaceSection() {
   );
 }
 
+/* Spec 71 REQ-WC-057a: Settings > Workbench > Dropped files. */
+export const DROPPED_FILES_TITLE = "Dropped files";
+export const DROPPED_FILES_DESCRIPTION =
+  "Files uploaded from a browser, a phone, a pasted image or a screenshot thumbnail are kept in the Lana home folder. Older ones are deleted once a day.";
+export const DROPPED_FILES_CHOICES: {
+  value: string;
+  keepDays: WorkbenchDropsKeepDays;
+  label: string;
+}[] = [
+  { value: "7", keepDays: 7, label: "7 days" },
+  { value: "30", keepDays: 30, label: "30 days" },
+  { value: "90", keepDays: 90, label: "90 days" },
+  { value: "0", keepDays: 0, label: "Forever" },
+];
+
+function DroppedFilesRow() {
+  const [keepDays, setKeepDays] = useState<WorkbenchDropsKeepDays | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    getWorkbenchDropsRetention()
+      .then((r) => alive && setKeepDays(r.keep_days))
+      .catch((err) => alive && setLoadError(errorMessage(err)));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const change = (next: string) => {
+    if (busy || keepDays === null || next === String(keepDays)) return;
+    const choice = DROPPED_FILES_CHOICES.find((c) => c.value === next);
+    if (!choice) return;
+    const previous = keepDays;
+    setKeepDays(choice.keepDays);
+    setBusy(true);
+    setError("");
+    setWorkbenchDropsRetention(choice.keepDays)
+      .then((r) => setKeepDays(r.keep_days))
+      .catch((err) => {
+        setKeepDays(previous);
+        setError(errorMessage(err));
+      })
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <>
+      <div className="srow">
+        <div>
+          <div className="t">{DROPPED_FILES_TITLE}</div>
+          <div className="d">{DROPPED_FILES_DESCRIPTION}</div>
+        </div>
+        <div className="settings-update-control settings-restore-control">
+          {keepDays !== null ? (
+            <Seg
+              aria-label={DROPPED_FILES_TITLE}
+              options={DROPPED_FILES_CHOICES.map((c) => ({ value: c.value, label: c.label, disabled: busy }))}
+              value={String(keepDays)}
+              onChange={change}
+            />
+          ) : loadError ? null : (
+            <Skeleton width={220} height={28} />
+          )}
+        </div>
+      </div>
+      {loadError ? (
+        <p className="settings-update-error" role="alert">
+          {loadError}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="settings-update-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function DroppedFilesSection() {
+  return (
+    <section className="sblock" aria-labelledby="settings-workbench-drops-title">
+      <h2 id="settings-workbench-drops-title">Dropped files</h2>
+      <DroppedFilesRow />
+    </section>
+  );
+}
+
 export function SettingsWorkbenchPage() {
   return (
     <main id="main" className="page settings-page">
@@ -263,7 +357,7 @@ export function SettingsWorkbenchPage() {
       <SettingsPanel
         active="workbench"
         title="Workbench"
-        description="New spaces, how terminal panes come back after a restart, the Workbench core, and the agent hooks."
+        description="New spaces, how terminal panes come back after a restart, the Workbench core, dropped files, and the agent hooks."
       >
         <NewSpaceSection />
         <section className="sblock" aria-labelledby="settings-workbench-restore-title">
@@ -272,6 +366,7 @@ export function SettingsWorkbenchPage() {
           {/* Spec 84 REQ-WBR-005: the core's version and Restart Workbench. */}
           <WorkbenchCoreRow />
         </section>
+        <DroppedFilesSection />
         <AgentHookSection />
       </SettingsPanel>
     </main>

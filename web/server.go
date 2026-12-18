@@ -202,6 +202,10 @@ type Server struct {
 	// stored events are read for sessions without in-process live frames.
 	heartbeat time.Duration
 	poll      time.Duration
+	// dropSweepDelay is the first workbench drops sweep delay after Start and
+	// dropSweepInterval is the gap between sweeps (tests override them).
+	dropSweepDelay    time.Duration
+	dropSweepInterval time.Duration
 	// toolboxJobPoll is the poll interval of the install watcher that
 	// registers a package's managed MCP server once its install succeeds
 	// (REQ-TB-011).
@@ -318,6 +322,7 @@ func New(cfg Config) (*Server, error) {
 	s.registerWorkbenchRoutes()
 	s.registerWorkbenchAgentHookRoutes()
 	s.registerWorkbenchRestoreRoutes()
+	s.registerWorkbenchDropsRetentionRoutes()
 	s.registerWorkbenchFolderRoutes()
 	s.registerWorkbenchNewspaceRoutes()
 	s.registerWorkbenchClaudeAccountRoutes()
@@ -407,6 +412,7 @@ func (s *Server) Start(ctx context.Context) error {
 		case <-s.done:
 		}
 	}()
+	go s.runDropSweep(ctx)
 	return nil
 }
 
@@ -490,6 +496,40 @@ func (s *Server) streamPollInterval() time.Duration {
 		return defaultStreamPoll
 	}
 	return s.poll
+}
+
+// SetDropSweepDelay overrides the first workbench drops sweep delay (tests).
+func (s *Server) SetDropSweepDelay(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if d <= 0 {
+		d = defaultDropSweepDelay
+	}
+	s.dropSweepDelay = d
+}
+
+// SetDropSweepInterval overrides the workbench drops sweep interval (tests).
+func (s *Server) SetDropSweepInterval(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if d <= 0 {
+		d = defaultDropSweepInterval
+	}
+	s.dropSweepInterval = d
+}
+
+func (s *Server) dropSweepSchedule() (time.Duration, time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delay := s.dropSweepDelay
+	if delay <= 0 {
+		delay = defaultDropSweepDelay
+	}
+	interval := s.dropSweepInterval
+	if interval <= 0 {
+		interval = defaultDropSweepInterval
+	}
+	return delay, interval
 }
 
 // RootContextSetter is implemented by a Backend that runs turns on the daemon
