@@ -7,6 +7,16 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.31] - 2026-12-18
+
+### Added
+
+- Chat: Mermaid code blocks render as diagrams. They are drawn with Pele (the Obsidian team's lightweight Mermaid renderer), which loads only when a message holds a diagram. Each diagram has Show source and Copy buttons. A diagram that fails to parse keeps its source and shows the error line. The colours follow the light and dark theme. On a phone, a wide diagram scrolls sideways instead of shrinking until it is unreadable.
+
+### Changed
+
+- Workbench: a tab whose pane runs an agent is named by the agent's task, the same name as in the space list, on desktop and on the phone (tabs and pane header). Tabs you named yourself keep their name. Shells and agents without a task title still read "<program> · <folder>", and that line moves to the tab tooltip.
+
 ## [0.6.0-beta.30] - 2026-12-18
 
 ### Added
