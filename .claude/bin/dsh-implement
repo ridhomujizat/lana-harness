@@ -77,6 +77,11 @@ $task"
     if [ -n "${CMD_EFFORT:-}" ]; then
       args+=(--effort "$CMD_EFFORT")
     fi
+    # CMD_MAX_TURNS raises the turn cap of a -p run (Command Code's default
+    # is 100; it exits 8 when the cap is hit).
+    if [ -n "${CMD_MAX_TURNS:-}" ]; then
+      args+=(--max-turns "$CMD_MAX_TURNS")
+    fi
 
     printf '%s\n\n%s\n' "$preamble" "$task" | exec "${cmd_run[@]}" "${args[@]}"
     ;;
