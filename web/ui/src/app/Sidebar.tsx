@@ -108,6 +108,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { key: "home", label: "Home", icon: "house", href: "#/home" },
       { key: "chats", label: "Chats", icon: "messages-square", href: "#/chats" },
+      { key: "projects", label: "Projects", icon: "folder", href: "#/projects" },
       { key: "workflows", label: "Workflows", icon: "workflow", href: "#/workflows" },
       /* Spec 55 REQ-WB-050. */
       { key: "workbench", label: "Workbench", icon: "terminal", href: "#/workbench" },
