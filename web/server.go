@@ -90,6 +90,10 @@ type Server struct {
 	// and the agent overview knowledge block (API-DKN-004–008); nil when the
 	// backend does not implement the port.
 	knowledgeDomainBackend KnowledgeDomainBackend
+	// projectBackend is the optional projects port of the /v1/projects and
+	// /v1/agents/{name}/desk routes (spec 94). nil makes every route answer
+	// 503 projects_unavailable.
+	projectBackend ProjectBackend
 	// workflows is the workflow port of the /v1/workflows routes (spec #33).
 	// It is guarded by workflowsMu so SetWorkflows may run after Start.
 	workflows   WorkflowBackend
@@ -304,6 +308,7 @@ func New(cfg Config) (*Server, error) {
 	s.registerSecretRoutes()
 	s.registerAgentRoutes()
 	s.registerTeamRoutes()
+	s.registerProjectRoutes()
 	s.registerProviderRoutes()
 	s.registerMCPRoutes()
 	s.registerChannelRoutes()
