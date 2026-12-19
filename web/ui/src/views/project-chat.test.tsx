@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
@@ -32,11 +33,16 @@ vi.mock("../api/projects", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/projects")>();
   return { ...actual, listProjectChats: vi.fn(), listProjectGroups: vi.fn() };
 });
+vi.mock("../api/agents", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/agents")>();
+  return { ...actual, listAgents: vi.fn() };
+});
 vi.mock("../api/rooms", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/rooms")>();
   return { ...actual, sendToRoom: vi.fn(), roomSegments: vi.fn() };
 });
 
+import { listAgents } from "../api/agents";
 import { listProjectChats, listProjectGroups } from "../api/projects";
 import type { Project, ProjectChat } from "../api/projects";
 import { roomSegments, sendToRoom } from "../api/rooms";
@@ -118,6 +124,7 @@ beforeEach(() => {
     chat({ session_id: "s3", agent: "ui-designer", title: "Older pass", status: "idle" }),
   ]);
   vi.mocked(listProjectGroups).mockResolvedValue([]);
+  vi.mocked(listAgents).mockResolvedValue({ agents: [] });
   vi.mocked(sendToRoom).mockResolvedValue({
     session_id: "s_new",
     created: true,
@@ -398,5 +405,70 @@ describe("Project composer (REQ-PJ-023)", () => {
       })
     );
     await waitFor(() => expect(onSent).toHaveBeenCalledWith("s_last"));
+  });
+});
+
+describe("Project composer agent chip and tray (Spec 94)", () => {
+  it("opens the Chat with menu from the agent chip and switches the agent", async () => {
+    const onSent = vi.fn();
+    function Harness() {
+      const [agent, setAgent] = useState("postman-creater");
+      return (
+        <ProjectComposer
+          project={project()}
+          agent={agent}
+          onSent={onSent}
+          onPickAgent={setAgent}
+        />
+      );
+    }
+
+    render(<Harness />);
+
+    const chip = screen.getByRole("button", { name: "Agent of this chat" });
+    expect(chip.getAttribute("data-tip")).toBe("Answers this chat");
+    expect(chip.querySelector(".gc-to-name")?.textContent).toBe("postman-creater");
+
+    fireEvent.click(chip);
+    const option = await screen.findByRole("menuitem", { name: /ui-designer/ });
+    fireEvent.click(option);
+
+    expect(
+      await screen.findByPlaceholderText("Message ui-designer in Postmen…")
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Agent of this chat" })
+        .querySelector(".gc-to-name")
+        ?.textContent
+    ).toBe("ui-designer");
+  });
+
+  it("orders the tray: attach, project chip, agent chip, spacer, send", () => {
+    const { container } = render(
+      <ProjectComposer project={project()} agent="ui-designer" onSent={vi.fn()} />
+    );
+
+    expect(container.querySelector(".pj-composer-chips")).toBeNull();
+    const textarea = container.querySelector("textarea");
+    expect(textarea?.getAttribute("placeholder")).toBe(
+      "Message ui-designer in Postmen…"
+    );
+
+    const tray = container.querySelector(".room-composer-bar");
+    expect(tray).toBeTruthy();
+    const items = Array.from(tray?.children || []);
+    expect(items).toHaveLength(5);
+    expect(items[0]?.classList.contains("room-attach")).toBe(true);
+    expect(items[0]?.querySelector('button[aria-label="Attach files"]')).toBeTruthy();
+    expect(items[1]?.classList.contains("pj-chip-wrap")).toBe(true);
+    expect(items[1]?.querySelector(".pj-chip.is-locked")?.textContent).toContain(
+      "Postmen"
+    );
+    expect(items[2]?.classList.contains("gc-chat-chip-wrap")).toBe(true);
+    expect(items[2]?.querySelector(".gc-chat-chip .av")).toBeTruthy();
+    expect(items[2]?.querySelector(".gc-to-name")?.textContent).toBe("ui-designer");
+    expect(items[3]?.classList.contains("room-composer-spacer")).toBe(true);
+    expect(items[4]?.classList.contains("cx-send")).toBe(true);
+    expect(items[4]?.querySelector('button[aria-label="Send message"]')).toBeTruthy();
   });
 });

@@ -557,14 +557,6 @@
   font-size: var(--fs-md);
 }
 
-.pj-empty-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 2px;
-}
-
 .pj-empty-composer {
   width: min(100%, 620px);
   margin-top: 10px;

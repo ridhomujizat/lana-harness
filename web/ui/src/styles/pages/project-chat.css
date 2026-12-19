@@ -344,3 +344,23 @@
     outline-offset: 2px;
   }
 }
+
+/* Standalone project composer: the room composer's shell and tray. */
+.pj-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.pj-composer .pj-chip.is-locked {
+  cursor: default;
+}
+
+.pj-composer .gc-chat-chip .pj-agent-av {
+  --sz: 16px;
+}

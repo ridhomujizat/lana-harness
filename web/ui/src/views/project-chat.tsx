@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Ic } from "../ui/icons";
 import { AttachButton } from "./attachments";
 import { errorMessage } from "../api/client";
@@ -10,7 +10,8 @@ import { ProjectIcon } from "./project-icon";
 import { RoomView } from "./room-timeline";
 import { agentLabel } from "./agent-label";
 import { AgentAvatar, AgentAvatarStack } from "./agent-avatar";
-import { useRooms } from "./presence";
+import { ChatWithMenu } from "./chat-with-menu";
+import { gr8rColor, useRooms } from "./presence";
 import "../styles/pages/project-panel.css";
 import "../styles/pages/project-chat.css";
 
@@ -441,6 +442,10 @@ export interface ProjectComposerProps {
   agent: string;
   onSent: (sessionId: string) => void;
   placeholder?: string;
+  onPickAgent?: (name: string) => void;
+  onPickGroup?: (name: string) => void;
+  onNewGroup?: () => void;
+  onAddAgent?: () => void;
 }
 
 export function ProjectComposer({
@@ -448,11 +453,17 @@ export function ProjectComposer({
   agent,
   onSent,
   placeholder,
+  onPickAgent,
+  onPickGroup,
+  onNewGroup,
+  onAddAgent,
 }: ProjectComposerProps) {
   const { byName } = useRooms();
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [chatWithOpen, setChatWithOpen] = useState(false);
+  const chatChipRef = useRef<HTMLSpanElement>(null);
 
   async function send() {
     const text = draft.trim();
@@ -489,57 +500,107 @@ export function ProjectComposer({
   }
 
   const label = agentLabel(agent, byName);
+  const row = byName[agent];
   return (
     <div className="pj-composer">
-      <div className="pj-composer-chips">
-        <span className="pj-chip is-locked">
-          <ProjectIcon icon={project.icon} color={project.color} size={16} />
-          <span className="pj-chip-name">{project.name}</span>
-          <Ic name="lock" size={11} />
-        </span>
-        <span className="pj-agent-chip">
-          <Ic name="user-round" size={13} />
-          {label}
-        </span>
-      </div>
-      <div className="pj-composer-row">
-        <span
-          className="room-attach pj-composer-attach"
-          title="Send a message first to attach files."
-        >
-          <AttachButton disabled onFiles={() => undefined} />
-        </span>
-        <textarea
-          className="pj-composer-input"
-          rows={2}
-          aria-label={"Message " + label + " in " + project.name}
-          placeholder={
-            placeholder || "Message " + label + " in " + project.name + "…"
-          }
-          value={draft}
-          disabled={sending}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              !event.shiftKey &&
-              !event.nativeEvent.isComposing
-            ) {
-              event.preventDefault();
-              void send();
-            }
-          }}
-        />
-        <button
-          type="button"
-          className="cx-send-btn pj-composer-send"
-          aria-label="Send message"
-          title="Send message"
-          disabled={sending || !draft.trim()}
-          onClick={() => void send()}
-        >
-          <Ic name="arrow-up" size={16} />
-        </button>
+      <div className="cx">
+        <div className="cx-shell">
+          <div className="cbox cx-field">
+            <div className="cx-field-row">
+              <textarea
+                rows={2}
+                aria-label={"Message " + label + " in " + project.name}
+                placeholder={
+                  placeholder || "Message " + label + " in " + project.name + "…"
+                }
+                value={draft}
+                disabled={sending}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    !event.shiftKey &&
+                    !event.nativeEvent.isComposing
+                  ) {
+                    event.preventDefault();
+                    void send();
+                  }
+                }}
+              />
+            </div>
+          </div>
+          <div className="room-composer-bar cx-bar">
+            <span
+              className="room-attach"
+              title="Send a message first to attach files."
+            >
+              <AttachButton disabled onFiles={() => undefined} />
+            </span>
+            <span className="pj-chip-wrap">
+              <span className="pj-chip has-project is-locked">
+                <ProjectIcon icon={project.icon} color={project.color} size={16} />
+                <span className="pj-chip-name">{project.name}</span>
+                <Ic name="lock" size={12} />
+              </span>
+            </span>
+            <span className="gc-chat-chip-wrap" ref={chatChipRef}>
+              <button
+                type="button"
+                className="gc-chat-chip"
+                aria-label="Agent of this chat"
+                aria-haspopup="menu"
+                aria-expanded={chatWithOpen}
+                data-tip="Answers this chat"
+                onClick={() => setChatWithOpen((value) => !value)}
+              >
+                <AgentAvatar
+                  name={agent}
+                  color={row ? gr8rColor(row.color) : undefined}
+                  size="sm"
+                  className="pj-agent-av"
+                  aria-hidden="true"
+                />
+                <span className="gc-to-name">{label}</span>
+                <Ic name="chevron-down" size={12} />
+              </button>
+              <ChatWithMenu
+                project={project}
+                current={agent}
+                open={chatWithOpen}
+                onClose={() => setChatWithOpen(false)}
+                anchorRef={chatChipRef}
+                onPick={(pick) => {
+                  if (pick.kind === "agent") {
+                    onPickAgent?.(pick.name);
+                  } else {
+                    onPickGroup?.(pick.name);
+                  }
+                }}
+                onNewGroup={() => {
+                  setChatWithOpen(false);
+                  onNewGroup?.();
+                }}
+                onAddAgent={() => {
+                  setChatWithOpen(false);
+                  onAddAgent?.();
+                }}
+              />
+            </span>
+            <span className="room-composer-spacer"></span>
+            <span className="cx-send">
+              <button
+                type="button"
+                className="cx-send-btn"
+                aria-label="Send message"
+                title="Send message"
+                disabled={sending || !draft.trim()}
+                onClick={() => void send()}
+              >
+                <Ic name="arrow-up" size={16} />
+              </button>
+            </span>
+          </div>
+        </div>
       </div>
       {error ? (
         <p className="pj-composer-error" role="alert">
