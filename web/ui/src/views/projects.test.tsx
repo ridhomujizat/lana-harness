@@ -319,6 +319,28 @@ describe("ProjectsPage", () => {
     expect(window.location.hash).toBe("#/projects/postmen");
   });
 
+  it("starts the footer with the chats count when a project has no lead", async () => {
+    vi.mocked(listProjects).mockResolvedValue([
+      makeProject({
+        id: "lone",
+        name: "Lone",
+        lead: "",
+        members: [],
+        updated_at: 0,
+        stats: { chats: 3, needs_you: 0, working: 0, last_active: 0 },
+      }),
+    ]);
+
+    render(<ProjectsPage />);
+    await screen.findByText("Lone");
+
+    const card = cardFor("Lone");
+    expect(card.querySelector(".pj-card-agents")).toBeNull();
+    const meta = card.querySelector(".pj-card-meta");
+    expect(meta?.textContent).toBe("3 chats");
+    expect(card.querySelector(".pj-card-foot")?.textContent).toBe("3 chats");
+  });
+
   it("shows an error state when the list fails", async () => {
     vi.mocked(listProjects).mockRejectedValue(
       new ApiError(500, "internal_error", "boom")
