@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import type { ReactNode } from "react";
 import type { RoomRow } from "../api/rooms";
 import type { SessionEvent } from "../api/sessions";
-import { Markdown } from "../lib/markdown";
+import { Markdown, type PathLinker } from "../lib/markdown";
 import { Badge, Button } from "../ui/gr8r";
 import type { BadgeTone } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
@@ -513,6 +513,7 @@ function partColors(faces: Record<string, FaceRef>, name: string) {
 }
 
 export interface GroupTurnProps {
+  mentions?: PathLinker;
   turn: ChatTurn;
   room: RoomRow;
   faces: Record<string, FaceRef>;
@@ -532,6 +533,7 @@ export interface GroupTurnProps {
 
 export function GroupTurn({
   turn,
+  mentions,
   room,
   faces,
   members,
@@ -583,7 +585,7 @@ export function GroupTurn({
     const body = (
       <>
         <div className="turn-text group-msg-text">
-          <Markdown text={item.text} />
+          <Markdown text={item.text} pathLink={mentions} />
         </div>
         {designated.length > 0 ? (
           <div className="group-files-changed">
@@ -645,7 +647,7 @@ export function GroupTurn({
     const { face, fg } = partColors(faces, lead);
     const body = item.text ? (
       <div className="turn-text group-msg-text">
-        <Markdown text={item.text} />
+        <Markdown text={item.text} pathLink={mentions} />
       </div>
     ) : null;
     return (
