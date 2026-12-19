@@ -539,6 +539,16 @@ func (t *Transcript) recordTaskFromResult(ln rawLine, toolItemID string, it *cla
 			if title == "" {
 				title = "Subagent"
 			}
+			// The row shows the subagent's task status and expands into its
+			// own transcript, like Claude Code's Agent row.
+			it.Agent = &claudechat.AgentRef{
+				AgentID:    conversationID,
+				AgentType:  args.TypeName,
+				Background: true,
+			}
+			if idx, ok := t.index[it.ID]; ok {
+				t.changed[idx] = true
+			}
 			t.addTask(claudechat.Task{
 				ID:        conversationID,
 				Kind:      "agent",
