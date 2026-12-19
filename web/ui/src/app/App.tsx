@@ -65,6 +65,8 @@ import { FloatingAgent } from "../views/floating-agent";
 
 /* Spec 55: xterm.js is large, so the Workbench page loads on first visit. */
 const WorkbenchPage = lazy(() => import("../views/workbench").then((m) => ({ default: m.WorkbenchPage })));
+const ProjectsPage = lazy(() => import("../views/projects").then((m) => ({ default: m.ProjectsPage })));
+const ProjectPage = lazy(() => import("../views/project-page").then((m) => ({ default: m.ProjectPage })));
 
 type AuthState = "checking" | "loggedIn" | "loggedOut";
 
@@ -126,6 +128,18 @@ function routeContent(
       return <ChatsPage archived />;
     case "chat":
       return <ChatsPage roomName={params.name} draft={params.draft} restartRequired={params.restart === "1"} />;
+    case "projects":
+      return (
+        <Suspense fallback={<main id="main" className="page"><p className="muted">Opening Projects.</p></main>}>
+          <ProjectsPage />
+        </Suspense>
+      );
+    case "project":
+      return (
+        <Suspense fallback={<main id="main" className="page"><p className="muted">Opening project.</p></main>}>
+          <ProjectPage key={params.id} id={params.id || ""} tab={params.tab || "chats"} agent={params.agent} />
+        </Suspense>
+      );
     case "logs":
       return <LogsPage />;
     case "tools":
@@ -244,6 +258,13 @@ export function crumbsFor(
       return [
         { label: "Chats", href: "#/chats" },
         { label: label(params.name) || "Chat" },
+      ];
+    case "projects":
+      return [{ label: "Projects" }];
+    case "project":
+      return [
+        { label: "Projects", href: "#/projects" },
+        { label: params.id || "Project" },
       ];
     case "logs":
       return [{ label: "Logs" }];
@@ -385,6 +406,10 @@ export function pageKey(route: Route): string {
     case "chats-archived":
     case "chat":
       return "chats";
+    case "projects":
+      return "projects";
+    case "project":
+      return "project:" + (params.id || "");
     case "sessions":
     case "new-session":
     case "session":

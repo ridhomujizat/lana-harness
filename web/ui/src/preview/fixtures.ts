@@ -1,5 +1,6 @@
 import { mockToolbox } from "./toolbox-fixtures";
 import { mockWorkflows } from "./workflow-fixtures";
+import { mockProjects } from "./projects-fixtures";
 import { mockUpdate } from "./update-fixtures";
 import { mockCalendar } from "./calendar-fixtures";
 import { AVATAR_CATALOG, mockAvatar, previewAvatar } from "./avatar-fixtures";
@@ -2047,6 +2048,8 @@ export function mockApi(method: string, url: URL, body?: unknown): MockResult {
       break;
     case "workflows":
       return mockWorkflows(m, parts);
+    case "projects":
+      return mockProjects(m, url, body);
     case "calendar":
       return mockCalendar(m, parts, url, body);
     case "toolbox":
@@ -2176,6 +2179,7 @@ export function mockApi(method: string, url: URL, body?: unknown): MockResult {
       }
       if (at(3) === "overview" && isGet)
         return { status: 200, body: agentOverviewFixture };
+      if (at(3) === "desk") return mockProjects(m, url, body);
       if (at(3) === "avatar") return mockAvatar(m, name, at(4), body);
       if (at(3) === "files" && isGet) {
         const sections: Record<string, string> = {

@@ -59,6 +59,15 @@ export const ROUTER_TABS = [
 ] as const;
 export const DEFAULT_ROUTER_TAB = "providers";
 
+export const PROJECT_TABS = [
+  "chats",
+  "files",
+  "instructions",
+  "agents",
+  "settings",
+] as const;
+export const DEFAULT_PROJECT_TAB = "chats";
+
 /* Old hashes that now live elsewhere. The App replaces the hash with the
    target so the address bar shows the new place. The Router's first layout
    had Overview, Models, and Proxy tabs. */
@@ -85,6 +94,8 @@ export type RouteView =
   | "chats"
   | "chats-archived"
   | "chat"
+  | "projects"
+  | "project"
   | "logs"
   | "tools"
   | "tool"
@@ -141,6 +152,15 @@ export const ROUTE_TABLE: RouteEntry[] = [
      #/chats/archived; that is the documented trade-off of the reserved route. */
   { path: "#/chats/archived", view: "chats-archived", section: "chats" },
   { path: "#/chats/{name}", view: "chat", section: "chats" },
+  { path: "#/projects", view: "projects", section: "projects" },
+  { path: "#/projects/{id}", view: "project", section: "projects" },
+  {
+    path: "#/projects/{id}/{tab}",
+    view: "project",
+    section: "projects",
+    tabs: PROJECT_TABS,
+  },
+  { path: "#/projects/{id}/chats/{agent}", view: "project", section: "projects" },
   { path: "#/logs", view: "logs", section: "logs" },
   { path: "#/tools", view: "tools", section: "tools" },
   { path: "#/tools/{id}", view: "tool", section: "tools" },
@@ -289,6 +309,9 @@ export function parseRoute(hash: string): Route {
       }
       if (entry.view === "router" && !params.tab) {
         params.tab = DEFAULT_ROUTER_TAB;
+      }
+      if (entry.view === "project" && !params.tab) {
+        params.tab = DEFAULT_PROJECT_TAB;
       }
       return {
         view: entry.view,

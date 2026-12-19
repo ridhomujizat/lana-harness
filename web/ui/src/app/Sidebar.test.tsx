@@ -319,6 +319,44 @@ describe("sidebar router tree in the mobile drawer", () => {
   });
 });
 
+describe("sidebar projects item (spec 94 REQ-PJ-020)", () => {
+  it("puts Projects right after Chats in the Workspace group", () => {
+    renderSidebar();
+    const group = screen.getByText("Workspace").parentElement as HTMLElement;
+    const labels = Array.from(
+      group.querySelectorAll(":scope > a.sitem")
+    ).map((node) => node.getAttribute("aria-label"));
+    expect(labels.indexOf("Projects")).toBe(labels.indexOf("Chats") + 1);
+    const link = screen.getByRole("link", { name: "Projects" });
+    expect(link.getAttribute("href")).toBe("#/projects");
+  });
+
+  it("marks Projects active on the list and on a project page", () => {
+    const view = render(
+      sidebarAt({
+        view: "projects",
+        section: "projects",
+        params: {},
+        path: "#/projects",
+      })
+    );
+    expect(
+      screen.getByRole("link", { name: "Projects" }).getAttribute("aria-current")
+    ).toBe("page");
+    view.rerender(
+      sidebarAt({
+        view: "project",
+        section: "projects",
+        params: { id: "postmen", tab: "chats" },
+        path: "#/projects/postmen",
+      })
+    );
+    expect(
+      screen.getByRole("link", { name: "Projects" }).getAttribute("aria-current")
+    ).toBe("page");
+  });
+});
+
 describe("Workbench folds the sidebar to the rail (Workbench UX r2)", () => {
   it("shows the rail on the Workbench at desktop widths without the saved preference", () => {
     expect(autoRail("workbench", false)).toBe(true);
