@@ -7,17 +7,20 @@ import { ProjectIcon } from "./project-icon";
 import {
   listProjectAttachments,
   listProjectChats,
+  listProjectGroups,
   listProjects,
 } from "../api/projects";
 import type {
   Project,
   ProjectAttachment,
   ProjectChat,
+  ProjectGroup,
 } from "../api/projects";
 import { FilesTab } from "./workbench-files";
 import { RootFilesTab } from "./workbench-root";
 import { readPlainFile } from "../api/workbench-git";
 import { agentLabel } from "./agent-label";
+import { AgentAvatarStack } from "./agent-avatar";
 import { useRooms } from "./presence";
 import "../styles/pages/project-panel.css";
 
@@ -111,6 +114,7 @@ export function ProjectPanel({
   const [selected, setSelected] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<ProjectAttachment[]>([]);
   const [chats, setChats] = useState<ProjectChat[]>([]);
+  const [groups, setGroups] = useState<ProjectGroup[]>([]);
   const [instructionsText, setInstructionsText] = useState("");
   const [instructionsNote, setInstructionsNote] = useState("");
   const [toast, setToast] = useState("");
@@ -145,6 +149,7 @@ export function ProjectPanel({
     setSelected(null);
     setSwitchOpen(false);
     setFileMenuOpen(false);
+    setGroups([]);
   }, [open, projectId]);
 
   useEffect(() => {
@@ -217,6 +222,28 @@ export function ProjectPanel({
       alive = false;
     };
   }, [open, projectKey]);
+
+  /* Project groups name the group chats in the Chats tab. */
+  useEffect(() => {
+    if (!open || !projectKey || tab !== "chats") {
+      return undefined;
+    }
+    let alive = true;
+    void listProjectGroups(projectKey)
+      .then((list) => {
+        if (alive) {
+          setGroups(Array.isArray(list) ? list : []);
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          setGroups([]);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, projectKey, tab]);
 
   /* The instructions tab is read-only: the folder's AGENTS.md, or the Lana
      text (REQ-PJ-027/028). */
@@ -392,23 +419,70 @@ export function ProjectPanel({
       encodeURIComponent(chat.agent) +
       "?session=" +
       encodeURIComponent(chat.session_id);
+    const groupsByName: Record<string, ProjectGroup> = {};
+    for (const entry of groups) {
+      if (entry && entry.name) {
+        groupsByName[entry.name] = entry;
+      }
+    }
+    const groupFor = (name: string): ProjectGroup | null => {
+      if (!name) {
+        return null;
+      }
+      if (groupsByName[name]) {
+        return groupsByName[name];
+      }
+      if ((project.groups || []).includes(name)) {
+        return {
+          name,
+          display_name: name,
+          lead: "",
+          members: [],
+          chats: 0,
+        };
+      }
+      return null;
+    };
+    const renderChatRow = (chat: ProjectChat, className: string) => {
+      const group = groupFor(chat.agent);
+      const groupName = group
+        ? (group.display_name || "").trim() || group.name
+        : "";
+      const members = group
+        ? Array.from(
+            new Set([group.lead, ...(group.members || [])].filter(Boolean))
+          )
+        : [];
+      const label = group ? groupName : agentLabel(chat.agent, byName);
+      const title = (chat.title || "").trim() || label;
+      const status = chatStatus(chat.status);
+      return (
+        <a
+          className={className}
+          key={chat.session_id}
+          href={chatsHref(chat)}
+        >
+          {group ? (
+            <AgentAvatarStack
+              size="sm"
+              max={3}
+              className="pj-chat-avs"
+              items={members.map((name) => ({ name }))}
+            />
+          ) : null}
+          <span className="pj-chat-main">
+            <span className="pj-chat-title">{title}</span>
+            <span className="pj-chat-agent">{label}</span>
+          </span>
+          <Badge tone={status.tone}>{status.label}</Badge>
+        </a>
+      );
+    };
     return (
       <div className="pj-chats">
         <div className="pj-section-label">This chat</div>
         {thisChat ? (
-          <a className="pj-chat-row is-this" href={chatsHref(thisChat)}>
-            <span className="pj-chat-main">
-              <span className="pj-chat-title">
-                {thisChat.title || agentLabel(thisChat.agent, byName)}
-              </span>
-              <span className="pj-chat-agent">
-                {agentLabel(thisChat.agent, byName)}
-              </span>
-            </span>
-            <Badge tone={chatStatus(thisChat.status).tone}>
-              {chatStatus(thisChat.status).label}
-            </Badge>
-          </a>
+          renderChatRow(thisChat, "pj-chat-row is-this")
         ) : (
           <p className="pj-muted">This room has not written here yet.</p>
         )}
@@ -418,25 +492,7 @@ export function ProjectPanel({
         {others.length === 0 ? (
           <p className="pj-muted">No other chats in this project.</p>
         ) : (
-          others.map((chat) => (
-            <a
-              className="pj-chat-row"
-              key={chat.session_id}
-              href={chatsHref(chat)}
-            >
-              <span className="pj-chat-main">
-                <span className="pj-chat-title">
-                  {chat.title || agentLabel(chat.agent, byName)}
-                </span>
-                <span className="pj-chat-agent">
-                  {agentLabel(chat.agent, byName)}
-                </span>
-              </span>
-              <Badge tone={chatStatus(chat.status).tone}>
-                {chatStatus(chat.status).label}
-              </Badge>
-            </a>
-          ))
+          others.map((chat) => renderChatRow(chat, "pj-chat-row"))
         )}
       </div>
     );

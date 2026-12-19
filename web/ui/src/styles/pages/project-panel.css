@@ -845,6 +845,43 @@
     padding-top: 10px;
   }
 
+  /* Files: the tree sits on top (at most 45% of the sheet), the preview
+     fills the rest full width with the back button above it. Never side by
+     side. */
+  .pj-files-body {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .pj-files-body > .wbg-split {
+    flex: 1 1 0%;
+    flex-direction: column;
+    height: auto;
+    min-height: 0;
+  }
+
+  .pj-files-body .wbg-list {
+    flex: 0 0 auto;
+    width: 100%;
+    max-height: 45%;
+    overflow: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .pj-files-body .wbg-list .wbg-rows {
+    min-height: 0;
+    max-height: 100%;
+  }
+
+  .pj-files-body .wbg-viewer,
+  .pj-files-body .wbg-viewer-stack,
+  .pj-files-body .wbg-phone-diff {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+  }
+
   /* Tabs scroll sideways on a narrow sheet. */
   .pj-tabs {
     max-width: calc(100% - 24px);

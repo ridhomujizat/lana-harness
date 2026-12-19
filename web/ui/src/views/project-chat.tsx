@@ -53,6 +53,34 @@ function statusTone(status: string): string {
   return "gray";
 }
 
+function groupMembersOf(entry: ProjectGroup | null | undefined): string[] {
+  if (!entry) {
+    return [];
+  }
+  return Array.from(
+    new Set([entry.lead, ...(entry.members || [])].filter(Boolean))
+  );
+}
+
+function groupNameOf(
+  entry: ProjectGroup | null | undefined,
+  fallback: string
+): string {
+  return (
+    ((entry && entry.display_name) || "").trim() ||
+    (entry && entry.name) ||
+    fallback
+  );
+}
+
+function groupAgentsLabel(count: number): string {
+  return count + (count === 1 ? " agent" : " agents");
+}
+
+function groupChatsLabel(count: number): string {
+  return count + (count === 1 ? " chat" : " chats");
+}
+
 function tabHref(project: Project, tab: string): string {
   return "#/projects/" + encodeURIComponent(project.id) + "/" + tab;
 }
@@ -110,8 +138,28 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
   );
   const room = byName[agent] || fallbackRoom;
 
-  const groups = useMemo(
-    () => [
+  const groupByName = useMemo(() => {
+    const map: Record<string, ProjectGroup> = {};
+    for (const entry of projectGroups) {
+      if (entry && entry.name) {
+        map[entry.name] = entry;
+      }
+    }
+    return map;
+  }, [projectGroups]);
+
+  const groupNames = useMemo(() => {
+    const names = new Set<string>(project.groups || []);
+    for (const entry of projectGroups) {
+      if (entry && entry.name) {
+        names.add(entry.name);
+      }
+    }
+    return names;
+  }, [project.groups, projectGroups]);
+
+  const groups = useMemo(() => {
+    const buckets = [
       {
         key: "needs" as const,
         label: "Needs you",
@@ -129,14 +177,23 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
           (chat) => !isNeeds(chat.status) && !isWorking(chat.status)
         ),
       },
-    ].map((bucket) => ({
+    ];
+    const shownGroups = new Set<string>();
+    for (const chat of chats) {
+      if (groupNames.has(chat.agent)) {
+        shownGroups.add(chat.agent);
+      }
+    }
+    return buckets.map((bucket) => ({
       ...bucket,
-      groupChats: projectGroups.filter(
-        (entry) => groupBucket(entry.name, byName) === bucket.key
+      orphanGroups: projectGroups.filter(
+        (entry) =>
+          entry &&
+          !shownGroups.has(entry.name) &&
+          groupBucket(entry.name, byName) === bucket.key
       ),
-    })),
-    [chats, projectGroups, byName]
-  );
+    }));
+  }, [chats, projectGroups, groupNames, byName]);
 
   function chatHref(chat: ProjectChat): string {
     return (
@@ -193,36 +250,87 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
         </nav>
         <div className="pcv-chats">
           {groups.map((group) =>
-            group.items.length === 0 && group.groupChats.length === 0 ? null : (
+            group.items.length === 0 && group.orphanGroups.length === 0 ? null : (
               <div className="pcv-group" key={group.key}>
                 <div className="pj-section-label">{group.label}</div>
-                {group.items.map((chat) => (
-                  <a
-                    key={chat.session_id}
-                    className={
-                      "pcv-chat" +
-                      (sessionId && chat.session_id === sessionId ? " is-on" : "")
-                    }
-                    href={chatHref(chat)}
-                  >
-                    <span className="pcv-chat-main">
-                      <span className="pcv-chat-title">
-                        {chat.title || agentLabel(chat.agent, byName)}
-                      </span>
-                      <span className="pcv-chat-agent">
-                        {agentLabel(chat.agent, byName)}
-                      </span>
-                    </span>
-                    <span className={"pcv-chat-dot " + statusTone(chat.status)} />
-                  </a>
-                ))}
-                {group.groupChats.map((entry) => {
-                  const members = Array.from(
-                    new Set(
-                      [entry.lead, ...(entry.members || [])].filter(Boolean)
-                    )
+                {group.items.map((chat) => {
+                  const entry = groupByName[chat.agent] || null;
+                  if (!entry && !groupNames.has(chat.agent)) {
+                    return (
+                      <a
+                        key={chat.session_id}
+                        className={
+                          "pcv-chat" +
+                          (sessionId && chat.session_id === sessionId
+                            ? " is-on"
+                            : "")
+                        }
+                        href={chatHref(chat)}
+                      >
+                        <span className="pcv-chat-main">
+                          <span className="pcv-chat-title">
+                            {chat.title || agentLabel(chat.agent, byName)}
+                          </span>
+                          <span className="pcv-chat-agent">
+                            {agentLabel(chat.agent, byName)}
+                          </span>
+                        </span>
+                        <span
+                          className={"pcv-chat-dot " + statusTone(chat.status)}
+                        />
+                      </a>
+                    );
+                  }
+                  const name = groupNameOf(
+                    entry,
+                    agentLabel(chat.agent, byName)
                   );
-                  const name = entry.display_name || entry.name;
+                  const members = groupMembersOf(entry);
+                  const title = (chat.title || "").trim() || name;
+                  const chatsCount = entry ? entry.chats || 0 : 0;
+                  const meta =
+                    title === name
+                      ? (members.length > 0
+                          ? groupAgentsLabel(members.length)
+                          : name) +
+                        (chatsCount > 0 ? " · " + groupChatsLabel(chatsCount) : "")
+                      : name +
+                        (members.length > 0
+                          ? " · " + groupAgentsLabel(members.length)
+                          : "");
+                  return (
+                    <a
+                      key={chat.session_id}
+                      className={
+                        "pcv-chat pcv-groupchat" +
+                        ((sessionId && chat.session_id === sessionId) ||
+                        (!sessionId && agent === chat.agent)
+                          ? " is-on"
+                          : "")
+                      }
+                      href={chatHref(chat)}
+                    >
+                      {members.length > 0 ? (
+                        <AgentAvatarStack
+                          size="sm"
+                          max={3}
+                          className="pcv-group-avs"
+                          items={members.map((member) => ({ name: member }))}
+                        />
+                      ) : null}
+                      <span className="pcv-chat-main">
+                        <span className="pcv-chat-title">{title}</span>
+                        <span className="pcv-chat-agent">{meta}</span>
+                      </span>
+                      <span
+                        className={"pcv-chat-dot " + statusTone(chat.status)}
+                      />
+                    </a>
+                  );
+                })}
+                {group.orphanGroups.map((entry) => {
+                  const members = groupMembersOf(entry);
+                  const name = groupNameOf(entry, entry.name);
                   const chatsCount = entry.chats || 0;
                   return (
                     <a
@@ -238,20 +346,20 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
                         encodeURIComponent(entry.name)
                       }
                     >
-                      <AgentAvatarStack
-                        size="sm"
-                        max={3}
-                        className="pcv-group-avs"
-                        items={members.map((member) => ({ name: member }))}
-                      />
+                      {members.length > 0 ? (
+                        <AgentAvatarStack
+                          size="sm"
+                          max={3}
+                          className="pcv-group-avs"
+                          items={members.map((member) => ({ name: member }))}
+                        />
+                      ) : null}
                       <span className="pcv-chat-main">
                         <span className="pcv-chat-title">{name}</span>
                         <span className="pcv-chat-agent">
-                          {members.length +
-                            (members.length === 1 ? " agent" : " agents") +
+                          {groupAgentsLabel(members.length) +
                             " · " +
-                            chatsCount +
-                            (chatsCount === 1 ? " chat" : " chats")}
+                            groupChatsLabel(chatsCount)}
                         </span>
                       </span>
                       <span

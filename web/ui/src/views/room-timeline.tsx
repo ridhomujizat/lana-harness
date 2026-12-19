@@ -2390,13 +2390,14 @@ export function RoomView({
     <div className={variant === "dock" ? "room-view is-dock" : "room-view"} {...fileDrop.handlers}>
       <AttachmentDropOverlay active={fileDrop.active} />
       {variant === "dock" ? null : (
-      <header className="room-head">
+      <header className={"room-head" + (team ? " is-team" : "")}>
         <a className="ibtn ibtn-sm room-back" href="#/chats" aria-label="All chats">
           <Ic name="chevron-left" size={18} />
         </a>
         {team ? (
           <TeamAvatar
-            size={44}
+            className="room-head-avatar"
+            size={narrow ? 36 : 44}
             items={teamFaces.map((face) => ({
               name: face.name,
               color: gr8rColor(face.color),
@@ -2404,6 +2405,7 @@ export function RoomView({
           />
         ) : (
           <AgentAvatar
+            className="room-head-avatar"
             name={room.name}
             color={gr8rColor(room.color)}
             size="lg"
@@ -2432,6 +2434,11 @@ export function RoomView({
                 <span className="room-head-facts">{facts}</span>
               </>
             )}
+            {team ? (
+              <span className="room-head-sep" aria-hidden="true">
+                {" · "}
+              </span>
+            ) : null}
             {/* Spec 94 REQ-PJ-033: where this room is working. */}
             <span className="room-head-project">
               {displayProject
@@ -2454,21 +2461,34 @@ export function RoomView({
             size="sm"
             variant="ghost"
             icon="panel-right"
+            className="room-head-project-btn"
+            aria-label={displayProject ? projectLabel(displayProject) : "Project"}
+            title={displayProject ? projectLabel(displayProject) : "Project"}
             onClick={() => setPanelOpen(true)}
           >
-            {displayProject ? projectLabel(displayProject) : "Project"}
+            <span className="room-head-btn-label">
+              {displayProject ? projectLabel(displayProject) : "Project"}
+            </span>
           </Button>
           {team ? (
-            <Button size="sm" onClick={() => setSettingsTab("members")}>
-              Members
+            <Button
+              size="sm"
+              icon="users"
+              className="room-head-members-btn"
+              aria-label="Members"
+              onClick={() => setSettingsTab("members")}
+            >
+              <span className="room-head-btn-label">Members</span>
             </Button>
           ) : (
             <Button
               as="a"
               size="sm"
+              icon="user-round"
               href={"#/agents/" + encodeURIComponent(room.name)}
+              aria-label="View profile"
             >
-              View profile
+              <span className="room-head-btn-label">View profile</span>
             </Button>
           )}
           <span ref={roomMenuRef} className="room-head-more">

@@ -473,3 +473,69 @@ describe("NewProjectDialog link", () => {
     );
   });
 });
+
+describe("NewProjectDialog default lead (Spec 94)", () => {
+  it("prefers the default agent flag, then lana, then the first agent", async () => {
+    vi.mocked(listAgents).mockResolvedValue({
+      agents: [
+        agent({ name: "alpha", display_name: "Alpha" }),
+        agent({ name: "lana", display_name: "Lana" }),
+      ],
+    });
+    const first = render(
+      <NewProjectDialog
+        open
+        initialMode="create"
+        onClose={() => {}}
+        onCreated={() => {}}
+      />
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Lead agent" }).textContent
+      ).toContain("Lana")
+    );
+    first.unmount();
+
+    vi.mocked(listAgents).mockResolvedValue({
+      agents: [
+        agent({ name: "lana", display_name: "Lana" }),
+        agent({ name: "coder", display_name: "Coder", default: true }),
+      ],
+    });
+    const second = render(
+      <NewProjectDialog
+        open
+        initialMode="create"
+        onClose={() => {}}
+        onCreated={() => {}}
+      />
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Lead agent" }).textContent
+      ).toContain("Coder")
+    );
+    second.unmount();
+
+    vi.mocked(listAgents).mockResolvedValue({
+      agents: [
+        agent({ name: "alpha", display_name: "Alpha" }),
+        agent({ name: "beta", display_name: "Beta" }),
+      ],
+    });
+    render(
+      <NewProjectDialog
+        open
+        initialMode="create"
+        onClose={() => {}}
+        onCreated={() => {}}
+      />
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Lead agent" }).textContent
+      ).toContain("Alpha")
+    );
+  });
+});

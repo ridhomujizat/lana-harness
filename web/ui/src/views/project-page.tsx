@@ -5,10 +5,16 @@ import {
   getProject,
   listProjectAttachments,
   listProjectChats,
+  listProjectGroups,
   removeProject,
   updateProject,
 } from "../api/projects";
-import type { Project, ProjectAttachment, ProjectChat } from "../api/projects";
+import type {
+  Project,
+  ProjectAttachment,
+  ProjectChat,
+  ProjectGroup,
+} from "../api/projects";
 import {
   Badge,
   Button,
@@ -153,11 +159,38 @@ interface ChatRowProps {
   projectId: string;
   variant: "attention" | "working" | "recent";
   folderMissing: boolean;
+  group: ProjectGroup | null;
   onOpen: (hash: string) => void;
 }
 
-function ChatRow({ chat, projectId, variant, folderMissing, onOpen }: ChatRowProps) {
-  const title = (chat.title || "").trim() || "Untitled chat";
+function ChatRow({
+  chat,
+  projectId,
+  variant,
+  folderMissing,
+  group,
+  onOpen,
+}: ChatRowProps) {
+  const groupName = group
+    ? ((group.display_name || "").trim() || group.name)
+    : "";
+  const members = group
+    ? Array.from(new Set([group.lead, ...(group.members || [])].filter(Boolean)))
+    : [];
+  const title =
+    (chat.title || "").trim() || (group ? groupName : "Untitled chat");
+  const when = relativeTime(chat.updated_at);
+  const agentsLabel =
+    members.length > 0
+      ? members.length + (members.length === 1 ? " agent" : " agents")
+      : "";
+  const subParts = group
+    ? [title === groupName ? agentsLabel : [groupName, agentsLabel].filter(Boolean).join(" · ")]
+    : [chat.agent];
+  if (when) {
+    subParts.push(when);
+  }
+  const sub = subParts.filter(Boolean).join(" · ");
   const href = chatHash(projectId, chat.agent, chat.session_id);
   const open = () => onOpen(href);
   return (
@@ -179,12 +212,19 @@ function ChatRow({ chat, projectId, variant, folderMissing, onOpen }: ChatRowPro
           open();
         }}
       >
-        <AgentAvatar name={chat.agent} size="28" className="pj-chat-avatar" />
+        {group ? (
+          <AgentAvatarStack
+            size="sm"
+            max={3}
+            className="pj-chat-avatar"
+            items={members.map((name) => ({ name }))}
+          />
+        ) : (
+          <AgentAvatar name={chat.agent} size="28" className="pj-chat-avatar" />
+        )}
         <span className="pj-chat-text">
           <span className="pj-chat-title">{title}</span>
-          <span className="pj-chat-sub">
-            {chat.agent} · {relativeTime(chat.updated_at)}
-          </span>
+          <span className="pj-chat-sub">{sub}</span>
         </span>
       </a>
       {variant === "attention" ? (
@@ -262,6 +302,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
   const [loadError, setLoadError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const [chats, setChats] = useState<ProjectChat[]>([]);
+  const [projectGroups, setProjectGroups] = useState<ProjectGroup[]>([]);
   const [chatsStatus, setChatsStatus] = useState<"loading" | "ready" | "error">("loading");
   const [chatsError, setChatsError] = useState("");
   const [attachments, setAttachments] = useState<ProjectAttachment[]>([]);
@@ -290,6 +331,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
         if (!alive) return;
         setProject(next);
         setChats([]);
+        setProjectGroups([]);
         setAttachments([]);
         setChatsStatus("loading");
         setStatus("ready");
@@ -336,6 +378,13 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
       })
       .catch(() => {
         if (alive) setAttachments([]);
+      });
+    listProjectGroups(id)
+      .then((list) => {
+        if (alive) setProjectGroups(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (alive) setProjectGroups([]);
       });
     return () => {
       alive = false;
@@ -416,6 +465,31 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
   const newChatDisabled = folderMissing || archived;
   const chatsCount = project.stats?.chats ?? chats.length;
   const sessionId = session || hashQuery("session") || undefined;
+
+  const groupByName: Record<string, ProjectGroup> = {};
+  for (const entry of projectGroups) {
+    if (entry && entry.name) {
+      groupByName[entry.name] = entry;
+    }
+  }
+  const groupFor = (agentName: string): ProjectGroup | null => {
+    if (!agentName) {
+      return null;
+    }
+    if (groupByName[agentName]) {
+      return groupByName[agentName];
+    }
+    if ((project.groups || []).includes(agentName)) {
+      return {
+        name: agentName,
+        display_name: agentName,
+        lead: "",
+        members: [],
+        chats: 0,
+      };
+    }
+    return null;
+  };
 
   const waiting = chats.filter((chat) => chat.status === "waiting_input").sort(byUpdated);
   const working = chats.filter((chat) => chat.status === "running").sort(byUpdated);
@@ -647,6 +721,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                     projectId={id}
                     variant="attention"
                     folderMissing={folderMissing}
+                    group={groupFor(chat.agent)}
                     onOpen={goHash}
                   />
                 ))}
@@ -662,6 +737,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                     projectId={id}
                     variant="working"
                     folderMissing={folderMissing}
+                    group={groupFor(chat.agent)}
                     onOpen={goHash}
                   />
                 ))}
@@ -679,6 +755,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                       projectId={id}
                       variant="recent"
                       folderMissing={folderMissing}
+                      group={groupFor(chat.agent)}
                       onOpen={goHash}
                     />
                   ))}

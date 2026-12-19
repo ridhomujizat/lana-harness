@@ -162,6 +162,43 @@ describe("Project chat rail groups (Spec 94 wave 2)", () => {
     expect(link.querySelector(".avs")).not.toBeNull();
     expect(link.closest(".pcv-group")?.textContent).toContain("Recent");
   });
+
+  it("shows a group chat once with the member stack and display name", async () => {
+    vi.mocked(listProjectChats).mockResolvedValue([
+      chat({
+        session_id: "s_care",
+        agent: "caretakers",
+        title: "",
+        status: "idle",
+      }),
+    ]);
+    vi.mocked(listProjectGroups).mockResolvedValue([
+      {
+        name: "caretakers",
+        display_name: "Caretakers",
+        lead: "postman-creater",
+        members: ["postman-creater", "ui-designer"],
+        chats: 1,
+      },
+    ]);
+
+    const { container } = render(
+      <ProjectChatView
+        project={project({ groups: ["caretakers"] })}
+        agent="caretakers"
+        sessionId="s_care"
+      />
+    );
+
+    const link = await screen.findByRole("link", { name: /Caretakers/ });
+    expect(container.querySelectorAll(".pcv-groupchat")).toHaveLength(1);
+    expect(link.getAttribute("href")).toBe(
+      "#/projects/postmen/chats/caretakers?session=s_care"
+    );
+    expect(link.textContent).toContain("2 agents");
+    expect(link.textContent).not.toContain("caretakers");
+    expect(link.querySelector(".avs")).not.toBeNull();
+  });
 });
 
 describe("Project composer (REQ-PJ-023)", () => {

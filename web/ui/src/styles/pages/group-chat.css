@@ -456,6 +456,95 @@
 }
 
 @media (max-width: 720px) {
+  /* Spec 94 phone: the group header stacks in three clean rows:
+     avatar + name + state chip + actions, lead/project line, then the roster. */
+  .room-head.is-team {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "back avatar title actions"
+      "sub sub sub sub"
+      "roster roster roster roster";
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 4px;
+    padding: 10px 12px;
+  }
+  .room-head.is-team .room-back {
+    grid-area: back;
+    margin-left: 0;
+  }
+  .room-head.is-team .room-head-avatar {
+    grid-area: avatar;
+    margin-left: 0;
+  }
+  .room-head.is-team .room-head-main {
+    display: contents;
+  }
+  .room-head.is-team .room-head-title {
+    grid-area: title;
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-width: 0;
+  }
+  .room-head.is-team .room-head-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .room-head.is-team .gc-header-chip {
+    flex: 0 0 auto;
+    max-width: 55%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .room-head.is-team .room-head-sub {
+    grid-area: sub;
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .room-head.is-team .room-head-facts,
+  .room-head.is-team .room-head-sep,
+  .room-head.is-team .room-head-project {
+    display: inline;
+  }
+  .room-head.is-team .gc-roster {
+    grid-area: roster;
+    width: 100%;
+    min-width: 0;
+    margin-top: 2px;
+    gap: 4px 6px;
+  }
+  .room-head.is-team .gc-roster-item {
+    max-width: 100%;
+  }
+  .room-head.is-team .room-head-actions {
+    grid-area: actions;
+    align-self: center;
+    justify-self: end;
+    gap: 2px;
+  }
+  .room-head.is-team .room-head-btn-label {
+    display: none;
+  }
+  .room-head.is-team .room-head-actions .btn {
+    width: 30px;
+    min-width: 30px;
+    height: 30px;
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+  }
+  .room-head.is-team .room-head-actions .ibtn {
+    width: 30px;
+    height: 30px;
+  }
   .gc-roster {
     gap: 4px 6px;
   }

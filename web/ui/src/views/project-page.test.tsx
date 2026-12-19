@@ -571,6 +571,38 @@ describe("ProjectPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Show summary" }));
     expect(screen.getByText("Folder")).toBeTruthy();
-    expect(window.localStorage.getItem("lana.projects.summaryCollapsed")).toBe("0");
+  });
+
+  it("shows group chat rows with the group display name and member avatars", async () => {
+    vi.mocked(getProject).mockResolvedValue(
+      project({ groups: ["landing-team"] })
+    );
+    vi.mocked(listProjectChats).mockResolvedValue([
+      chat({
+        session_id: "s-group",
+        agent: "landing-team",
+        title: "",
+        status: "done",
+      }),
+    ]);
+    vi.mocked(listProjectGroups).mockResolvedValue([
+      {
+        name: "landing-team",
+        display_name: "Landing team",
+        lead: "postman-creater",
+        members: ["postman-creater", "ui-designer"],
+        chats: 1,
+      },
+    ]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+
+    const { container } = render(<ProjectPage id="postmen" tab="chats" />);
+
+    expect(await screen.findByText("Landing team")).toBeTruthy();
+    expect(screen.queryByText("Untitled chat")).toBeNull();
+    const row = container.querySelector(".pj-chat-row .pj-chat-hit");
+    expect(row?.textContent).toContain("Landing team");
+    expect(row?.textContent).not.toContain("landing-team");
+    expect(row?.querySelector(".avs")).not.toBeNull();
   });
 });

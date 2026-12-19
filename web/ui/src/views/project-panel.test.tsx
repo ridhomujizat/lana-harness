@@ -11,6 +11,7 @@ vi.mock("../api/projects", async (importOriginal) => {
     listProjects: vi.fn(),
     listProjectChats: vi.fn(),
     listProjectAttachments: vi.fn(),
+    listProjectGroups: vi.fn(),
   };
 });
 vi.mock("../api/workbench-git", async (importOriginal) => {
@@ -45,6 +46,7 @@ vi.mock("./workbench-root", () => ({
 import {
   listProjectAttachments,
   listProjectChats,
+  listProjectGroups,
   listProjects,
 } from "../api/projects";
 import type { Project, ProjectChat } from "../api/projects";
@@ -103,6 +105,7 @@ beforeEach(() => {
     chat({ session_id: "s_other", agent: "ui-designer", title: "Design pass", status: "running" }),
   ]);
   vi.mocked(listProjectAttachments).mockResolvedValue([]);
+  vi.mocked(listProjectGroups).mockResolvedValue([]);
   vi.mocked(readPlainFile).mockResolvedValue({
     text: "# Rules\nBe nice",
   } as unknown as Awaited<ReturnType<typeof readPlainFile>>);
@@ -178,6 +181,36 @@ describe("Project panel (REQ-PJ-033)", () => {
     expect(await screen.findByText("Ship the API")).toBeTruthy();
     expect(screen.getByText("Design pass")).toBeTruthy();
     expect(screen.getByText("Needs you")).toBeTruthy();
+  });
+
+  it("shows group chats with the group display name and member stack", async () => {
+    vi.mocked(listProjects).mockResolvedValue([
+      project({ groups: ["landing-team"] }),
+    ]);
+    vi.mocked(listProjectChats).mockResolvedValue([
+      chat({
+        session_id: "s_group",
+        agent: "landing-team",
+        title: "",
+        status: "done",
+      }),
+    ]);
+    vi.mocked(listProjectGroups).mockResolvedValue([
+      {
+        name: "landing-team",
+        display_name: "Landing team",
+        lead: "postman-creater",
+        members: ["postman-creater", "ui-designer"],
+        chats: 1,
+      },
+    ]);
+    renderPanel({ sessionId: "s_group" });
+    fireEvent.click(await screen.findByRole("tab", { name: /Chats/ }));
+    const matches = await screen.findAllByText("Landing team");
+    const row = matches[0]?.closest(".pj-chat-row");
+    expect(row?.textContent).toContain("Landing team");
+    expect(row?.textContent).not.toContain("landing-team");
+    expect(row?.querySelector(".avs")).not.toBeNull();
   });
 
   it("mentions the selected file in the chat and closes", async () => {

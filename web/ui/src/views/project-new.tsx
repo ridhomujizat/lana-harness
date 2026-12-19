@@ -54,6 +54,19 @@ const COLOR_ORDER: readonly ProjectColor[] = [
   "rose",
 ];
 
+export function pickDefaultLead(agents: Agent[]): string {
+  const list = agents || [];
+  const marked = list.find((agent) => agent && agent.default && agent.name);
+  if (marked) {
+    return marked.name;
+  }
+  const lana = list.find((agent) => agent && agent.name === "lana");
+  if (lana) {
+    return lana.name;
+  }
+  return (list[0] && list[0].name) || "";
+}
+
 export function slugProject(name: string): string {
   const slug = name
     .toLowerCase()
@@ -346,12 +359,7 @@ export function NewProjectDialog({
           (agent) => agent.kind !== "team"
         );
         setAgents(list);
-        setLead(
-          (current) =>
-            current ||
-            (list.find((agent) => agent.default) || list[0])?.name ||
-            ""
-        );
+        setLead((current) => current || pickDefaultLead(list));
       })
       .catch(() => {});
     return () => {
@@ -439,8 +447,7 @@ export function NewProjectDialog({
     }
     setBusy(true);
     setError("");
-    const chosenLead =
-      lead || (agents.find((agent) => agent.default) || agents[0])?.name || "";
+    const chosenLead = lead || pickDefaultLead(agents);
     try {
       let payload: CreateProjectInput;
       if (mode === "create") {
