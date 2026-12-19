@@ -662,11 +662,10 @@
 .pcv-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 8px;
+  padding: 5px 7px;
   border-radius: var(--radius-sm);
   color: var(--text-tertiary);
-  font-size: 12px;
+  font-size: 12.5px;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -689,8 +688,7 @@
   text-decoration: none;
 }
 .pcv-chat:hover { background: var(--bg-secondary-hover); }
-.pcv-chat.is-agent { border-left: 2px solid var(--border-primary); }
-.pcv-chat.is-on { background: var(--bg-brand-primary); }
+.pcv-chat.is-on { background: var(--surface-3); border-radius: 8px; }
 .pcv-chat-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .pcv-chat-title {
   font-size: 12.5px;

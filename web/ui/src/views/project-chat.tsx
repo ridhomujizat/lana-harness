@@ -142,18 +142,17 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
         <nav className="pcv-tabs" aria-label="Project tabs">
           {(
             [
-              ["chats", "Chats", "message-square"],
-              ["files", "Files", "files"],
-              ["instructions", "Instructions", "book-open"],
-              ["agents", "Agents", "users"],
+              ["chats", "Chats"],
+              ["files", "Files"],
+              ["instructions", "Instructions"],
+              ["agents", "Agents"],
             ] as const
-          ).map(([key, label, icon]) => (
+          ).map(([key, label]) => (
             <a
               key={key}
               className={"pcv-tab" + (key === "chats" ? " is-on" : "")}
               href={tabHref(project, key)}
             >
-              <Ic name={icon} size={14} />
               {label}
             </a>
           ))}
@@ -168,7 +167,6 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
                     key={chat.session_id}
                     className={
                       "pcv-chat" +
-                      (chat.agent === agent ? " is-agent" : "") +
                       (sessionId && chat.session_id === sessionId ? " is-on" : "")
                     }
                     href={chatHref(chat)}

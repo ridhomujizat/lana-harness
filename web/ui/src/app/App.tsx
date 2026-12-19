@@ -244,7 +244,8 @@ function titleCase(value: string): string {
    resolver turns an agent ID into its display name. */
 export function crumbsFor(
   route: Route,
-  label: (name: string | null | undefined) => string
+  label: (name: string | null | undefined) => string,
+  projectCrumb?: { id: string; name: string } | null
 ): Crumb[] {
   const params = route.params || {};
   switch (route.view) {
@@ -264,7 +265,14 @@ export function crumbsFor(
     case "project":
       return [
         { label: "Projects", href: "#/projects" },
-        { label: params.id || "Project" },
+        {
+          label:
+            (projectCrumb &&
+              projectCrumb.id === params.id &&
+              projectCrumb.name) ||
+            params.id ||
+            "Project",
+        },
       ];
     case "logs":
       return [{ label: "Logs" }];
@@ -434,6 +442,7 @@ export function App() {
   }, []);
   const announce = useAnnounce();
   const label = useAgentLabel();
+  const [projectCrumb, setProjectCrumb] = useState<{ id: string; name: string } | null>(null);
   const [auth, setAuth] = useState<AuthState>("checking");
   const [theme, setTheme] = useState<ThemeChoice>(initialTheme);
   const [savedCollapsed, setSavedCollapsed] = useState(readCollapsed);
@@ -460,6 +469,19 @@ export function App() {
     const open = () => setMnav(true);
     window.addEventListener("lana:open-nav", open);
     return () => window.removeEventListener("lana:open-nav", open);
+  }, []);
+  /* Spec 94: the project page publishes its loaded name for the topbar. */
+  useEffect(() => {
+    const update = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; name?: string }>).detail;
+      if (detail && detail.id && detail.name) {
+        setProjectCrumb({ id: detail.id, name: detail.name });
+      } else {
+        setProjectCrumb(null);
+      }
+    };
+    window.addEventListener("lana:project-crumb", update);
+    return () => window.removeEventListener("lana:project-crumb", update);
   }, []);
   const [daemonInfo, setDaemonInfo] = useState<DaemonState | null>(null);
 
@@ -641,7 +663,7 @@ export function App() {
   }
 
   const daemon = daemonCard(daemonInfo);
-  const crumbs = crumbsFor(route, label);
+  const crumbs = crumbsFor(route, label, projectCrumb);
   const shell = isMacAppShell();
   return (
     <div

@@ -232,6 +232,10 @@ describe("Project chip (REQ-PJ-035)", () => {
     const chip = screen.getByRole("button", { name: "Project of this chat" });
     await waitFor(() => expect(chip.textContent).toContain("Postmen"));
     expect(chip.className).toContain("is-locked");
+    /* A locked chip shows the lock, not the chevron. */
+    const lockedIcon = chip.querySelector('svg[width="12"]') as SVGElement;
+    expect(lockedIcon.querySelector("rect")).not.toBeNull();
+    expect(lockedIcon.innerHTML).not.toContain("m6 9 6 6 6-6");
 
     /* A pinned chat loads only that project's topics. */
     await waitFor(() => {
@@ -287,6 +291,29 @@ describe("Project divider (REQ-PJ-036)", () => {
     const chip = container.querySelector(".room-divider-project");
     expect(chip).not.toBeNull();
     expect(chip?.textContent).toContain("Postmen");
+  });
+
+  it("shows the project chip on the first full divider too", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [
+        segment({ session_id: "s_first", project: "postmen", created_at: 1000, updated_at: 1000 }),
+      ],
+      has_more: false,
+    });
+    vi.mocked(listEvents).mockResolvedValue({
+      events: [userText(1, "t1", "first topic")],
+      last_seq: 1,
+    });
+
+    const { container } = render(<RoomView room={room()} />);
+    await screen.findByText("first topic");
+
+    const divider = container.querySelector(".room-divider");
+    expect(divider?.textContent).toContain("via Web");
+    const chip = divider?.querySelector(".room-divider-project");
+    expect(chip).not.toBeNull();
+    expect(chip?.textContent).toContain("Postmen");
+    expect(chip?.querySelector(".project-icon")).not.toBeNull();
   });
 });
 

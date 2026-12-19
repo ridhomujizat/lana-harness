@@ -1046,8 +1046,11 @@ export function RoomView({
       const day = dayKey(block.segment.created_at);
       const topic = !first && channel === previousChannel && day === previousDay;
       const segmentProject = block.segment.project || "";
-      /* Spec 94 REQ-PJ-036: name the project when the topic changed. */
-      const projectChanged = !first && segmentProject !== previousProject;
+      /* Spec 94 REQ-PJ-036: name the project when the topic changed, and on the
+         first visible segment when it runs in a project. */
+      const projectChanged = first
+        ? Boolean(segmentProject)
+        : segmentProject !== previousProject;
       list.push({
         key: "div-" + block.segment.session_id,
         at: block.segment.created_at,
@@ -2319,7 +2322,11 @@ export function RoomView({
                     {displayProject ? null : (
                       <span className="pj-chip-desk"> · Desk</span>
                     )}
-                    <Ic name="chevron-down" size={12} />
+                    {lockedProject ? (
+                      <Ic name="lock" size={12} />
+                    ) : (
+                      <Ic name="chevron-down" size={12} />
+                    )}
                   </button>
                 </span>
                 <Menu

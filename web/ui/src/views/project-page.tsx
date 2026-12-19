@@ -45,6 +45,19 @@ export interface ProjectPageProps {
   session?: string;
 }
 
+/* The topbar breadcrumb names the loaded project; App reads this event so it
+   can show the name instead of the id. */
+const PROJECT_CRUMB_EVENT = "lana:project-crumb";
+
+function publishProjectCrumb(id: string, name: string): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  window.dispatchEvent(
+    new CustomEvent(PROJECT_CRUMB_EVENT, { detail: { id, name } })
+  );
+}
+
 function normalizeTab(value?: string): TabId {
   return (TAB_IDS as readonly string[]).includes(value || "")
     ? (value as TabId)
@@ -326,6 +339,16 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
       alive = false;
     };
   }, [id, status, projectId, reloadKey]);
+
+  const crumbId = project?.id || "";
+  const crumbName = project?.name || "";
+  useEffect(() => {
+    if (!crumbId) {
+      return undefined;
+    }
+    publishProjectCrumb(crumbId, crumbName);
+    return () => publishProjectCrumb(crumbId, "");
+  }, [crumbId, crumbName]);
 
   if (status === "loading") {
     return (

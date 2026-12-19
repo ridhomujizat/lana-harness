@@ -128,10 +128,12 @@ describe("Project chat view (REQ-PJ-026)", () => {
 
     const active = screen.getByText("Needs a look").closest(".pcv-chat");
     expect(active?.className).toContain("is-on");
-    expect(active?.className).toContain("is-agent");
+    expect(active?.className).not.toContain("is-agent");
 
     const tabs = screen.getByRole("link", { name: /Instructions/ });
     expect(tabs.getAttribute("href")).toBe("#/projects/postmen/instructions");
+    expect(tabs.querySelector("svg")).toBeNull();
+    expect(screen.getAllByRole("link", { name: /^(Chats|Files|Instructions|Agents)$/ })).toHaveLength(4);
   });
 });
 

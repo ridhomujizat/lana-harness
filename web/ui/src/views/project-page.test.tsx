@@ -441,6 +441,29 @@ describe("ProjectPage", () => {
     expect(view?.getAttribute("data-session")).toBe("s9");
   });
 
+  it("publishes the loaded project name for the topbar crumb", async () => {
+    const seen: { id: string; name: string }[] = [];
+    const listener = (event: Event) => {
+      seen.push((event as CustomEvent<{ id: string; name: string }>).detail);
+    };
+    window.addEventListener("lana:project-crumb", listener);
+    try {
+      vi.mocked(getProject).mockResolvedValue(project({ id: "landing", name: "Landing" }));
+      vi.mocked(listProjectChats).mockResolvedValue([]);
+      vi.mocked(listProjectAttachments).mockResolvedValue([]);
+
+      const view = render(<ProjectPage id="landing" tab="chats" />);
+      expect(await screen.findByRole("heading", { level: 1, name: "Landing" })).toBeTruthy();
+      await waitFor(() =>
+        expect(seen).toContainEqual({ id: "landing", name: "Landing" })
+      );
+      view.unmount();
+      expect(seen[seen.length - 1]).toEqual({ id: "landing", name: "" });
+    } finally {
+      window.removeEventListener("lana:project-crumb", listener);
+    }
+  });
+
   it("remembers the collapsed summary in localStorage", async () => {
     vi.mocked(getProject).mockResolvedValue(project());
     vi.mocked(listProjectChats).mockResolvedValue([chat()]);
