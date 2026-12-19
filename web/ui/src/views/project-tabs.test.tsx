@@ -365,17 +365,23 @@ describe("ProjectInstructionsTab", () => {
       text: "# Project guide",
     });
     render(<ProjectInstructionsTab project={project()} onChange={vi.fn()} />);
-    expect(screen.getByText("Postmen/AGENTS.md")).toBeTruthy();
-    expect(screen.getByText("Read-only here · edit it in the folder")).toBeTruthy();
     expect(
-      screen.getByText("Lana reads AGENTS.md each time a chat starts. It never writes to it.")
+      screen.getByText("Agents read this file at the start of every chat.")
     ).toBeTruthy();
+    expect(screen.getByText("Postmen/AGENTS.md")).toBeTruthy();
     expect(await screen.findByText("# Project guide")).toBeTruthy();
     expect(readPlainFile).toHaveBeenCalledWith("/Users/me/Postmen/AGENTS.md");
     const open = screen.getByRole("link", { name: "Open" });
     expect(open.getAttribute("href")).toBe(
       "#/workbench?dir=" + encodeURIComponent("/Users/me/Postmen")
     );
+    expect(screen.queryByText("Source")).toBeNull();
+    expect(screen.queryByLabelText("Source")).toBeNull();
+    expect(screen.queryByText("Extra notes")).toBeNull();
+    expect(screen.queryByText("Write them in Lana")).toBeNull();
+    expect(screen.queryByText("Lana text")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(updateProject).not.toHaveBeenCalled();
   });
 
   it("shows AGENTS.md text when readPlainFile returns a raw_url descriptor", async () => {
@@ -403,7 +409,35 @@ describe("ProjectInstructionsTab", () => {
     });
   });
 
-  it("falls back to PROJECT.md then CLAUDE.md", async () => {
+  it("falls back to CLAUDE.md before PROJECT.md", async () => {
+    vi.mocked(readPlainFile).mockResolvedValue({
+      path: "/Users/me/Postmen/CLAUDE.md",
+      kind: "text",
+      size: 13,
+      lines: 1,
+      language: "markdown",
+      text: "Claude hints",
+    });
+    render(
+      <ProjectInstructionsTab
+        project={project({
+          folder_info: {
+            exists: true,
+            git: false,
+            agents_md: false,
+            project_md: true,
+            claude_md: true,
+          },
+        })}
+        onChange={vi.fn()}
+      />
+    );
+    expect(await screen.findByText("Claude hints")).toBeTruthy();
+    expect(screen.getByText("Postmen/CLAUDE.md")).toBeTruthy();
+    expect(readPlainFile).toHaveBeenCalledWith("/Users/me/Postmen/CLAUDE.md");
+  });
+
+  it("uses PROJECT.md when it is the only instructions file", async () => {
     vi.mocked(readPlainFile).mockResolvedValue({
       path: "/Users/me/Postmen/PROJECT.md",
       kind: "text",
@@ -420,7 +454,7 @@ describe("ProjectInstructionsTab", () => {
             git: false,
             agents_md: false,
             project_md: true,
-            claude_md: true,
+            claude_md: false,
           },
         })}
         onChange={vi.fn()}
@@ -431,7 +465,7 @@ describe("ProjectInstructionsTab", () => {
     expect(readPlainFile).toHaveBeenCalledWith("/Users/me/Postmen/PROJECT.md");
   });
 
-  it("shows the empty note and switch hint when the folder has no instructions file", () => {
+  it("shows the empty box and Open folder when the folder has no instructions file", () => {
     render(
       <ProjectInstructionsTab
         project={project({
@@ -446,49 +480,39 @@ describe("ProjectInstructionsTab", () => {
         onChange={vi.fn()}
       />
     );
-    expect(screen.getByText("No AGENTS.md in this folder.")).toBeTruthy();
+    expect(screen.getByText("No AGENTS.md in this folder yet.")).toBeTruthy();
+    const open = screen.getByRole("link", { name: "Open folder" });
+    expect(open.getAttribute("href")).toBe(
+      "#/workbench?dir=" + encodeURIComponent("/Users/me/Postmen")
+    );
     expect(readPlainFile).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Write them in Lana" }));
-    expect(screen.getByLabelText("Instructions")).toBeTruthy();
+    expect(screen.queryByText("Write them in Lana")).toBeNull();
+    expect(screen.queryByText("Lana text")).toBeNull();
+    expect(screen.queryByText("Extra notes")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(updateProject).not.toHaveBeenCalled();
   });
 
-  it("switches source to Lana, reverts and saves the instructions payload", async () => {
-    const updated = project({
-      instructions: { source: "lana", text: "Always run tests.", notes: "Keep PRs small." },
+  it("never shows editing controls or calls updateProject", async () => {
+    vi.mocked(readPlainFile).mockResolvedValue({
+      path: "/Users/me/Postmen/AGENTS.md",
+      kind: "text",
+      size: 15,
+      lines: 1,
+      language: "markdown",
+      text: "# Project guide",
     });
-    vi.mocked(updateProject).mockResolvedValue(updated);
     const onChange = vi.fn();
     render(<ProjectInstructionsTab project={project()} onChange={onChange} />);
-
-    expect(screen.getByText("Saved")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "Write them in Lana" }));
-    fireEvent.change(screen.getByLabelText("Instructions"), {
-      target: { value: "Always run tests." },
-    });
-    fireEvent.change(screen.getByLabelText("Extra notes · optional"), {
-      target: { value: "Keep PRs small." },
-    });
-    expect(screen.getByText("Unsaved changes")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Revert" }));
-    expect(screen.getByText("Saved")).toBeTruthy();
-    expect((screen.getByLabelText("Extra notes · optional") as HTMLTextAreaElement).value).toBe("");
-
-    fireEvent.click(screen.getByRole("tab", { name: "Write them in Lana" }));
-    fireEvent.change(screen.getByLabelText("Instructions"), {
-      target: { value: "Always run tests." },
-    });
-    fireEvent.change(screen.getByLabelText("Extra notes · optional"), {
-      target: { value: "Keep PRs small." },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() =>
-      expect(updateProject).toHaveBeenCalledWith("p1", {
-        instructions: { source: "lana", text: "Always run tests.", notes: "Keep PRs small." },
-      })
-    );
-    expect(onChange).toHaveBeenCalledWith(updated);
+    expect(await screen.findByText("# Project guide")).toBeTruthy();
+    expect(screen.queryByText("Lana text")).toBeNull();
+    expect(screen.queryByText("Extra notes")).toBeNull();
+    expect(screen.queryByText("Write them in Lana")).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Write them in Lana" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Revert" })).toBeNull();
+    expect(updateProject).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
   });
 });
 
