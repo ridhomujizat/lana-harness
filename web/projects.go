@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -144,6 +145,33 @@ type listProjectAttachmentsResponse struct {
 	Files []projectAttachmentJSON `json:"files"`
 }
 
+type projectGroupCreateRequest struct {
+	Name        string   `json:"name"`
+	DisplayName string   `json:"display_name"`
+	Members     []string `json:"members"`
+}
+
+type projectGroupJSON struct {
+	Name        string   `json:"name"`
+	DisplayName string   `json:"display_name"`
+	Lead        string   `json:"lead"`
+	Members     []string `json:"members"`
+	Chats       int      `json:"chats"`
+}
+
+type listProjectGroupsResponse struct {
+	Groups []projectGroupJSON `json:"groups"`
+}
+
+type projectGroupCreatedResponse struct {
+	Group   projectGroupJSON `json:"group"`
+	Project projectJSON      `json:"project"`
+}
+
+// projectGroupDisplayNameMax is the longest default display name, matching the
+// agents.<name>.display_name limit.
+const projectGroupDisplayNameMax = 40
+
 // registerProjectRoutes installs the project and agent-desk routes. Handle
 // applies the owner cookie, host, origin and CSRF checks.
 func (s *Server) registerProjectRoutes() {
@@ -158,6 +186,9 @@ func (s *Server) registerProjectRoutes() {
 	s.Handle("POST /v1/projects/{id}/chats/link", http.HandlerFunc(s.handleLinkProjectChats))
 	s.Handle("GET /v1/projects/{id}/attachments", http.HandlerFunc(s.handleListProjectAttachments))
 	s.Handle("GET /v1/projects/{id}/attachments/{path...}", http.HandlerFunc(s.handleGetProjectAttachment))
+	s.Handle("POST /v1/projects/{id}/groups", http.HandlerFunc(s.handleCreateProjectGroup))
+	s.Handle("GET /v1/projects/{id}/groups", http.HandlerFunc(s.handleListProjectGroups))
+	s.Handle("DELETE /v1/projects/{id}/groups/{name}", http.HandlerFunc(s.handleDeleteProjectGroup))
 	s.registerDeskRoutes()
 }
 
@@ -725,6 +756,323 @@ func (s *Server) handleProjectFolderInfo(w http.ResponseWriter, r *http.Request)
 		out.TakenBy = taken.ID
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// projectTeamDocument reads the current [teams.*] and [agents.*] name maps.
+// A missing config file yields an empty document; team writes report the
+// missing file themselves.
+func (s *Server) projectTeamDocument(ctx context.Context, store ConfigStore) (teamDocument, error) {
+	file, err := store.ConfigFile(ctx)
+	if err != nil {
+		return teamDocument{}, err
+	}
+	if !file.Exists {
+		return teamDocument{}, nil
+	}
+	return parseTeamDocument(file.Raw)
+}
+
+func (s *Server) handleListProjectGroups(w http.ResponseWriter, r *http.Request) {
+	port, store := s.projectStoreOrError(w)
+	if port == nil {
+		return
+	}
+	configStore := s.configStoreOrError(w)
+	if configStore == nil {
+		return
+	}
+	p, err := store.Get(r.PathValue("id"))
+	if err != nil {
+		s.writeProjectError(w, "list project groups", err)
+		return
+	}
+	document, err := s.projectTeamDocument(r.Context(), configStore)
+	if err != nil {
+		s.writeTeamConfigError(w, "list project groups", err)
+		return
+	}
+	sessions, err := port.ProjectSessions(r.Context(), p.ID)
+	if err != nil {
+		s.writeProjectError(w, "list project groups", err)
+		return
+	}
+	groups := make([]projectGroupJSON, 0, len(p.Groups))
+	for _, name := range p.Groups {
+		table, ok := document.Teams[name]
+		if !ok {
+			continue
+		}
+		record := teamRecordFromMap(table)
+		chats := 0
+		for _, info := range sessions {
+			if info.ParentSessionID == "" && info.Agent == name {
+				chats++
+			}
+		}
+		groups = append(groups, projectGroupFromRecord(name, record, chats))
+	}
+	writeJSON(w, http.StatusOK, listProjectGroupsResponse{Groups: groups})
+}
+
+func (s *Server) handleCreateProjectGroup(w http.ResponseWriter, r *http.Request) {
+	port, store := s.projectStoreOrError(w)
+	if port == nil {
+		return
+	}
+	configStore := s.configStoreOrError(w)
+	if configStore == nil {
+		return
+	}
+	p, err := store.Get(r.PathValue("id"))
+	if err != nil {
+		s.writeProjectError(w, "create project group", err)
+		return
+	}
+	var body projectGroupCreateRequest
+	if !decodeJSONObject(w, r, projectBodyLimit, &body) {
+		return
+	}
+
+	members := normalizeProjectGroupMembers(body.Members)
+	for _, name := range members {
+		if !p.HasAgent(name) {
+			writeAPIError(w, http.StatusBadRequest, "not_in_project", "agent is not in this project")
+			return
+		}
+	}
+	if len(members) < 2 {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "a group needs at least 2 members")
+		return
+	}
+	lead, others := splitProjectGroupMembers(p.Lead, members)
+
+	explicitName := strings.TrimSpace(body.Name)
+	if explicitName != "" && !teamNameRE.MatchString(explicitName) {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "name must match [a-z][a-z0-9_-]{0,31}")
+		return
+	}
+	document, err := s.projectTeamDocument(r.Context(), configStore)
+	if err != nil {
+		s.writeTeamConfigError(w, "create project group", err)
+		return
+	}
+	var name string
+	if explicitName != "" {
+		if projectGroupNameTaken(document, p, explicitName) {
+			writeTeamNameTaken(w)
+			return
+		}
+		name = explicitName
+	} else {
+		base := defaultProjectGroupName(p.ID)
+		for n := 1; n <= 1000; n++ {
+			candidate := projectGroupNameCandidate(base, n)
+			if !projectGroupNameTaken(document, p, candidate) {
+				name = candidate
+				break
+			}
+		}
+		if name == "" {
+			writeTeamNameTaken(w)
+			return
+		}
+	}
+
+	displayName := strings.TrimSpace(body.DisplayName)
+	if displayName == "" {
+		displayName = projectGroupDefaultDisplayName(p.Name)
+	}
+	record := teamRecord{
+		Lead:        lead,
+		Members:     others,
+		DisplayName: displayName,
+		Mode:        core.TeamModeGroup,
+	}
+	if _, err := s.createTeamConfig(r.Context(), configStore, name, record, ""); err != nil {
+		s.writeTeamConfigError(w, "create project group", err)
+		return
+	}
+	updated, err := store.Update(p.ID, func(p *projects.Project) error {
+		if !containsString(p.Groups, name) {
+			p.Groups = append(p.Groups, name)
+		}
+		return nil
+	})
+	if err != nil {
+		_, _ = s.deleteTeamConfig(r.Context(), configStore, name, "")
+		s.writeProjectError(w, "update project groups", err)
+		return
+	}
+	sessions, err := port.ProjectSessions(r.Context(), p.ID)
+	if err != nil {
+		s.writeProjectError(w, "create project group", err)
+		return
+	}
+	chats := 0
+	for _, info := range sessions {
+		if info.ParentSessionID == "" && info.Agent == name {
+			chats++
+		}
+	}
+	responseProject, err := s.projectResponse(r.Context(), port, store, updated)
+	if err != nil {
+		s.writeProjectError(w, "project response", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, projectGroupCreatedResponse{
+		Group:   projectGroupFromRecord(name, record, chats),
+		Project: responseProject,
+	})
+}
+
+func (s *Server) handleDeleteProjectGroup(w http.ResponseWriter, r *http.Request) {
+	_, store := s.projectStoreOrError(w)
+	if store == nil {
+		return
+	}
+	configStore := s.configStoreOrError(w)
+	if configStore == nil {
+		return
+	}
+	id := r.PathValue("id")
+	name := r.PathValue("name")
+	p, err := store.Get(id)
+	if err != nil {
+		s.writeProjectError(w, "delete project group", err)
+		return
+	}
+	if !containsString(p.Groups, name) {
+		writeAPIError(w, http.StatusNotFound, "not_found", "group is not in this project")
+		return
+	}
+	if _, err := s.deleteTeamConfig(r.Context(), configStore, name, ""); err != nil && !errors.Is(err, errTeamNotConfigured) {
+		s.writeTeamConfigError(w, "delete project group", err)
+		return
+	}
+	if _, err := store.Update(id, func(p *projects.Project) error {
+		p.Groups = removeProjectGroup(p.Groups, name)
+		return nil
+	}); err != nil {
+		s.writeProjectError(w, "delete project group", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func projectGroupFromRecord(name string, record teamRecord, chats int) projectGroupJSON {
+	members := make([]string, 0, len(record.Members)+1)
+	if record.Lead != "" {
+		members = append(members, record.Lead)
+	}
+	for _, member := range record.Members {
+		if member != record.Lead {
+			members = append(members, member)
+		}
+	}
+	return projectGroupJSON{
+		Name:        name,
+		DisplayName: record.DisplayName,
+		Lead:        record.Lead,
+		Members:     members,
+		Chats:       chats,
+	}
+}
+
+func normalizeProjectGroupMembers(raw []string) []string {
+	members := make([]string, 0, len(raw))
+	for _, name := range raw {
+		name = strings.TrimSpace(name)
+		if name == "" || containsString(members, name) {
+			continue
+		}
+		members = append(members, name)
+	}
+	return members
+}
+
+func splitProjectGroupMembers(projectLead string, members []string) (string, []string) {
+	lead := members[0]
+	if projectLead != "" && containsString(members, projectLead) {
+		lead = projectLead
+	}
+	others := make([]string, 0, len(members)-1)
+	for _, member := range members {
+		if member != lead {
+			others = append(others, member)
+		}
+	}
+	return lead, others
+}
+
+func projectGroupNameTaken(document teamDocument, p projects.Project, name string) bool {
+	if _, exists := document.Teams[name]; exists {
+		return true
+	}
+	if _, exists := document.Agents[name]; exists {
+		return true
+	}
+	return containsString(p.Groups, name)
+}
+
+func defaultProjectGroupName(projectID string) string {
+	base := projects.Slug(projectID + "-team")
+	if len(base) > 32 {
+		base = base[:32]
+	}
+	base = strings.Trim(base, "-")
+	if base == "" {
+		base = "team"
+	}
+	if base[0] < 'a' || base[0] > 'z' {
+		base = "p-" + base
+		if len(base) > 32 {
+			base = base[:32]
+		}
+		base = strings.TrimRight(base, "-")
+	}
+	if !teamNameRE.MatchString(base) {
+		base = "team"
+	}
+	return base
+}
+
+func projectGroupNameCandidate(base string, n int) string {
+	if n <= 1 {
+		return base
+	}
+	suffix := "-" + strconv.Itoa(n)
+	maxBase := 32 - len(suffix)
+	if maxBase < 1 {
+		maxBase = 1
+	}
+	trimmed := base
+	if len(trimmed) > maxBase {
+		trimmed = trimmed[:maxBase]
+	}
+	trimmed = strings.TrimRight(trimmed, "-")
+	if trimmed == "" {
+		trimmed = "team"
+	}
+	return trimmed + suffix
+}
+
+func projectGroupDefaultDisplayName(projectName string) string {
+	text := strings.TrimSpace(projectName + " team")
+	runes := []rune(text)
+	if len(runes) > projectGroupDisplayNameMax {
+		text = strings.TrimSpace(string(runes[:projectGroupDisplayNameMax]))
+	}
+	return text
+}
+
+func removeProjectGroup(groups []string, name string) []string {
+	out := make([]string, 0, len(groups))
+	for _, group := range groups {
+		if group != name {
+			out = append(out, group)
+		}
+	}
+	return out
 }
 
 func projectChatFromSession(info core.SessionInfo, project string) projectChatJSON {
