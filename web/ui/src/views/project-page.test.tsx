@@ -1,0 +1,441 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+
+vi.mock("../api/projects", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/projects")>();
+  return {
+    ...actual,
+    getProject: vi.fn(),
+    listProjectChats: vi.fn(),
+    listProjectAttachments: vi.fn(),
+    updateProject: vi.fn(),
+    removeProject: vi.fn(),
+  };
+});
+
+vi.mock("../api/workbench", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/workbench")>();
+  return {
+    ...actual,
+    listWorkbenchFolders: vi.fn(),
+  };
+});
+
+import { ApiError } from "../api/client";
+import {
+  getProject,
+  listProjectAttachments,
+  listProjectChats,
+  removeProject,
+  updateProject,
+} from "../api/projects";
+import type { Project, ProjectAttachment, ProjectChat } from "../api/projects";
+import { listWorkbenchFolders } from "../api/workbench";
+import { ProjectPage } from "./project-page";
+
+function project(overrides: Partial<Project> = {}): Project {
+  return {
+    id: "postmen",
+    name: "Postmen",
+    description: "",
+    icon: "folder",
+    color: "blue",
+    folder: "/Users/me/Code/postmen",
+    linked: true,
+    lead: "postman-creater",
+    members: ["ui-designer", "qa-engineer"],
+    groups: [],
+    instructions: { source: "folder", notes: "" },
+    attachments_in_folder: false,
+    pinned: false,
+    created_at: 1760000000,
+    updated_at: 1760000000,
+    folder_info: {
+      exists: true,
+      git: true,
+      branch: "main",
+      head: "a1b2c3d",
+      agents_md: true,
+      project_md: false,
+      claude_md: false,
+    },
+    attach_root: "/Users/me/.lana/projects/postmen",
+    stats: { chats: 3, needs_you: 1, working: 1, last_active: 1766130000 },
+    ...overrides,
+  };
+}
+
+function chat(overrides: Partial<ProjectChat> = {}): ProjectChat {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    session_id: "s1",
+    agent: "postman-creater",
+    title: "Chat",
+    status: "done",
+    updated_at: now - 3600,
+    created_at: now - 7200,
+    ...overrides,
+  };
+}
+
+function attachment(name: string): ProjectAttachment {
+  return { path: "attachments/" + name, name, size: 100, mod_time: 1760000000 };
+}
+
+beforeEach(() => {
+  window.history.replaceState(null, "", "/");
+  vi.mocked(getProject).mockReset();
+  vi.mocked(listProjectChats).mockReset();
+  vi.mocked(listProjectAttachments).mockReset();
+  vi.mocked(updateProject).mockReset();
+  vi.mocked(removeProject).mockReset();
+  vi.mocked(listWorkbenchFolders).mockReset();
+  vi.mocked(listWorkbenchFolders).mockResolvedValue({
+    path: "~",
+    display: "/Users/me",
+    parent: "",
+    entries: [],
+  } as never);
+});
+
+afterEach(() => {
+  window.history.replaceState(null, "", "/");
+  vi.clearAllMocks();
+});
+
+describe("ProjectPage", () => {
+  it("renders the header, the chat sections and the summary card", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    vi.mocked(getProject).mockResolvedValue(project());
+    vi.mocked(listProjectChats).mockResolvedValue([
+      chat({
+        session_id: "s-wait",
+        agent: "ui-designer",
+        title: "Review the copy",
+        status: "waiting_input",
+        updated_at: now - 300,
+      }),
+      chat({
+        session_id: "s-work",
+        agent: "postman-creater",
+        title: "Build the landing page",
+        status: "running",
+        updated_at: now - 600,
+      }),
+      chat({
+        session_id: "s-done",
+        agent: "postman-creater",
+        title: "",
+        status: "done",
+        updated_at: now - 86400,
+      }),
+    ]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([attachment("a.png"), attachment("b.png")]);
+
+    render(<ProjectPage id="postmen" tab="chats" />);
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Postmen" })).toBeTruthy();
+    expect(await screen.findByText("NEEDS YOUR ATTENTION 1")).toBeTruthy();
+    expect(await screen.findByText("WORKING 1")).toBeTruthy();
+    expect(screen.getByText("RECENT")).toBeTruthy();
+    expect(screen.getByText("Review the copy")).toBeTruthy();
+    expect(screen.getByText("Untitled chat")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Answer" })).toBeTruthy();
+    expect(screen.getByText("Working")).toBeTruthy();
+    expect(screen.getByText(/postman-creater leads · 3 agents/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open in Workbench" })).toBeTruthy();
+
+    expect(screen.getByText("Summary")).toBeTruthy();
+    expect(screen.getByText("Clean")).toBeTruthy();
+    expect(screen.getAllByText("main").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("a1b2c3d").length).toBeGreaterThan(0);
+    expect(screen.getByText("AGENTS.md from the folder")).toBeTruthy();
+    expect(await screen.findByText("2 attachments")).toBeTruthy();
+    expect(screen.getByText("~/Code/postmen")).toBeTruthy();
+  });
+
+  it("opens a chat when Answer or a row is clicked", async () => {
+    vi.mocked(getProject).mockResolvedValue(project());
+    vi.mocked(listProjectChats).mockResolvedValue([
+      chat({
+        session_id: "s-wait",
+        agent: "ui-designer",
+        title: "Review the copy",
+        status: "waiting_input",
+      }),
+      chat({
+        session_id: "s-plan",
+        agent: "postman-creater",
+        title: "Plan the launch",
+        status: "done",
+      }),
+    ]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+
+    render(<ProjectPage id="postmen" tab="chats" />);
+
+    const answer = await screen.findByRole("button", { name: "Answer" });
+    fireEvent.click(answer);
+    expect(window.location.hash).toBe("#/projects/postmen/chats/ui-designer?session=s-wait");
+
+    fireEvent.click(screen.getByText("Plan the launch"));
+    expect(window.location.hash).toBe("#/projects/postmen/chats/postman-creater?session=s-plan");
+  });
+
+  it("shows the empty state with the composer stub and its Add buttons open tabs", async () => {
+    vi.mocked(getProject).mockResolvedValue(
+      project({
+        stats: { chats: 0, needs_you: 0, working: 0, last_active: 0 },
+        folder_info: {
+          exists: true,
+          git: false,
+          agents_md: false,
+          project_md: false,
+          claude_md: false,
+        },
+        instructions: { source: "folder", notes: "" },
+      })
+    );
+    vi.mocked(listProjectChats).mockResolvedValue([]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+
+    const { container } = render(<ProjectPage id="postmen" tab="chats" />);
+
+    expect(await screen.findByText("What would you like to work on?")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Postmen" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add files" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add instructions" })).toBeTruthy();
+    expect(screen.getByText("A chat is created when you send the first message.")).toBeTruthy();
+    expect(screen.getAllByText("Not a git repo").length).toBe(2);
+    expect(screen.getByText("No instructions yet")).toBeTruthy();
+    expect(screen.getAllByText("~/Code/postmen").length).toBe(2);
+    expect(screen.getByText("Composer").getAttribute("data-agent")).toBe("postman-creater");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+    expect(window.location.hash).toBe("#/projects/postmen/files");
+    expect(container.querySelector(".pj-stub-files")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: /^Chats/ }));
+    expect(await screen.findByText("What would you like to work on?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add instructions" }));
+    expect(window.location.hash).toBe("#/projects/postmen/instructions");
+    expect(container.querySelector(".pj-stub-instructions")).toBeTruthy();
+  });
+
+  it("opens the new-chat composer for the lead and for an agent picked from the split menu", async () => {
+    vi.mocked(getProject).mockResolvedValue(project());
+    vi.mocked(listProjectChats).mockResolvedValue([
+      chat({
+        session_id: "s-wait",
+        agent: "ui-designer",
+        title: "Review the copy",
+        status: "waiting_input",
+      }),
+    ]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+
+    render(<ProjectPage id="postmen" tab="chats" />);
+    await screen.findByText("NEEDS YOUR ATTENTION 1");
+
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    expect(screen.getByText("What would you like to work on?")).toBeTruthy();
+    expect(screen.getByText("Composer").getAttribute("data-agent")).toBe("postman-creater");
+    expect(screen.getByText("Review the copy")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose agent" }));
+    expect(await screen.findByRole("menuitem", { name: /postman-creater/ })).toBeTruthy();
+    expect(screen.getByText("Lead")).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: /qa-engineer/ }));
+    expect(screen.getByText("Composer").getAttribute("data-agent")).toBe("qa-engineer");
+  });
+
+  it("shows the folder-missing banner, disables New chat and relinks the folder", async () => {
+    const missing = project({
+      folder_info: {
+        exists: false,
+        git: true,
+        branch: "main",
+        head: "a1b2c3d",
+        agents_md: true,
+        project_md: false,
+        claude_md: false,
+      },
+      stats: { chats: 1, needs_you: 0, working: 1, last_active: 0 },
+    });
+    const fixed = project({
+      folder: "/Users/me/Work/postmen",
+      stats: { chats: 1, needs_you: 0, working: 1, last_active: 0 },
+    });
+    vi.mocked(getProject).mockResolvedValue(missing);
+    vi.mocked(listProjectChats).mockResolvedValue([
+      chat({
+        session_id: "s-work",
+        agent: "postman-creater",
+        title: "Fix the build",
+        status: "running",
+      }),
+    ]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+    vi.mocked(updateProject).mockResolvedValue(fixed);
+
+    render(<ProjectPage id="postmen" tab="chats" />);
+
+    expect(await screen.findByText("Folder not found")).toBeTruthy();
+    expect(screen.getByText(/moved or deleted/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New chat" }).hasAttribute("disabled")).toBe(true);
+    expect(await screen.findByText("Paused")).toBeTruthy();
+    expect(screen.queryByText("Working")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Relink folder…" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Enter path" }));
+    fireEvent.change(within(dialog).getByLabelText("Folder path"), {
+      target: { value: "/Users/me/Work/postmen" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use folder" }));
+
+    await waitFor(() =>
+      expect(updateProject).toHaveBeenCalledWith("postmen", { folder: "/Users/me/Work/postmen" })
+    );
+    await waitFor(() => expect(screen.queryByText("Folder not found")).toBeNull());
+    expect(screen.getByRole("button", { name: "New chat" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByText("Paused")).toBeNull();
+  });
+
+  it("removes the project from Lana after confirmation", async () => {
+    vi.mocked(getProject).mockResolvedValue(
+      project({
+        folder_info: {
+          exists: false,
+          git: false,
+          agents_md: false,
+          project_md: false,
+          claude_md: false,
+        },
+      })
+    );
+    vi.mocked(listProjectChats).mockResolvedValue([]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+    vi.mocked(removeProject).mockResolvedValue(undefined);
+
+    render(<ProjectPage id="postmen" tab="chats" />);
+    await screen.findByText("Folder not found");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove from Lana" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove from Lana" }));
+
+    await waitFor(() => expect(removeProject).toHaveBeenCalledWith("postmen"));
+    expect(window.location.hash).toBe("#/projects");
+  });
+
+  it("shows the archived banner and restores the project", async () => {
+    const archived = project({
+      archived_at: 1766100000,
+      stats: { chats: 0, needs_you: 0, working: 0, last_active: 0 },
+    });
+    vi.mocked(getProject).mockResolvedValue(archived);
+    vi.mocked(listProjectChats).mockResolvedValue([]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+    vi.mocked(updateProject).mockResolvedValue(
+      project({ stats: { chats: 0, needs_you: 0, working: 0, last_active: 0 } })
+    );
+
+    render(<ProjectPage id="postmen" tab="chats" />);
+
+    expect(await screen.findByText("Archived · chats are read-only")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New chat" }).hasAttribute("disabled")).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    await waitFor(() =>
+      expect(updateProject).toHaveBeenCalledWith("postmen", { archived: false })
+    );
+    await waitFor(() => expect(screen.queryByText("Archived · chats are read-only")).toBeNull());
+    expect(screen.getByRole("button", { name: "New chat" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("switches tabs and updates the hash", async () => {
+    vi.mocked(getProject).mockResolvedValue(project());
+    vi.mocked(listProjectChats).mockResolvedValue([chat()]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+
+    const { container } = render(<ProjectPage id="postmen" tab="chats" />);
+    await screen.findByRole("heading", { level: 1, name: "Postmen" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    expect(window.location.hash).toBe("#/projects/postmen/files");
+    expect(container.querySelector(".pj-stub-files")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Instructions" }));
+    expect(window.location.hash).toBe("#/projects/postmen/instructions");
+    expect(container.querySelector(".pj-stub-instructions")).toBeTruthy();
+
+    const agentsTab = screen.getByRole("tab", { name: /^Agents/ });
+    fireEvent.click(agentsTab);
+    expect(window.location.hash).toBe("#/projects/postmen/agents");
+    expect(container.querySelector(".pj-stub-agents")).toBeTruthy();
+    expect(within(agentsTab).getByText("3")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(window.location.hash).toBe("#/projects/postmen/settings");
+    expect(container.querySelector(".pj-stub-settings")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: /^Chats/ }));
+    expect(window.location.hash).toBe("#/projects/postmen/chats");
+    expect(await screen.findByText("RECENT")).toBeTruthy();
+  });
+
+  it("redirects a missing project to the not-found state", async () => {
+    vi.mocked(getProject).mockRejectedValue(
+      new ApiError(404, "project_not_found", "Project not found.")
+    );
+
+    render(<ProjectPage id="ghost" tab="chats" />);
+
+    expect(await screen.findByText("Project not found")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to projects" }).getAttribute("href")).toBe(
+      "#/projects"
+    );
+  });
+
+  it("renders the project chat view inside the page for an agent route", async () => {
+    vi.mocked(getProject).mockResolvedValue(project());
+    vi.mocked(listProjectChats).mockResolvedValue([chat()]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+
+    render(<ProjectPage id="postmen" tab="chats" agent="postman-creater" session="s9" />);
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Postmen" })).toBeTruthy();
+    expect(screen.getByRole("tablist", { name: "Project sections" })).toBeTruthy();
+    const view = await waitFor(() => {
+      const node = document.querySelector(".pj-stub-chat");
+      expect(node).toBeTruthy();
+      return node;
+    });
+    expect(view?.getAttribute("data-agent")).toBe("postman-creater");
+    expect(view?.getAttribute("data-session")).toBe("s9");
+  });
+
+  it("remembers the collapsed summary in localStorage", async () => {
+    vi.mocked(getProject).mockResolvedValue(project());
+    vi.mocked(listProjectChats).mockResolvedValue([chat()]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+
+    const first = render(<ProjectPage id="postmen" tab="chats" />);
+    await screen.findByText("Summary");
+    expect(screen.getByText("Folder")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide summary" }));
+    expect(screen.queryByText("Folder")).toBeNull();
+    expect(window.localStorage.getItem("lana.projects.summaryCollapsed")).toBe("1");
+    first.unmount();
+
+    render(<ProjectPage id="postmen" tab="chats" />);
+    expect(await screen.findByRole("button", { name: "Show summary" })).toBeTruthy();
+    expect(screen.queryByText("Folder")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show summary" }));
+    expect(screen.getByText("Folder")).toBeTruthy();
+    expect(window.localStorage.getItem("lana.projects.summaryCollapsed")).toBe("0");
+  });
+});
