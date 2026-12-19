@@ -328,7 +328,7 @@
 }
 
 .pt-agent-row + .pt-agent-row {
-  border-top: 1px solid var(--divider);
+  border-top: 1px solid var(--border);
 }
 
 .pt-agent-avatar {
@@ -386,7 +386,8 @@
 .pt-agent-activity {
   overflow: hidden;
   color: var(--text-3);
-  font-size: var(--fs-sm);
+  font-size: 12.5px;
+  line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -395,7 +396,7 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .pt-rules {

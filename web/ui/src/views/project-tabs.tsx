@@ -5,6 +5,7 @@ import { ApiError, errorMessage } from "../api/client";
 import {
   listProjectAttachments,
   listProjectChats,
+  listProjectGroups,
   PROJECT_COLORS,
   PROJECT_ICONS,
   projectAttachmentURL,
@@ -14,6 +15,7 @@ import {
   type ProjectAttachment,
   type ProjectChat,
   type ProjectColor,
+  type ProjectGroup,
   type ProjectInstructions,
   type ProjectPatch,
 } from "../api/projects";
@@ -449,15 +451,6 @@ export function ProjectInstructionsTab({
 
 type AgentDialog = { kind: "lead" | "remove"; agent: string } | null;
 
-function newestChat(chats: ProjectChat[], agent: string): ProjectChat | undefined {
-  let newest: ProjectChat | undefined;
-  for (const chat of chats) {
-    if (chat.agent !== agent) continue;
-    if (!newest || chat.updated_at > newest.updated_at) newest = chat;
-  }
-  return newest;
-}
-
 function activeChat(chats: ProjectChat[], agent: string): ProjectChat | undefined {
   let newest: ProjectChat | undefined;
   for (const chat of chats) {
@@ -465,6 +458,41 @@ function activeChat(chats: ProjectChat[], agent: string): ProjectChat | undefine
     if (!newest || chat.updated_at > newest.updated_at) newest = chat;
   }
   return newest;
+}
+
+function groupLabel(group: ProjectGroup): string {
+  return (group.display_name || "").trim() || group.name;
+}
+
+function chatMatchesAgent(
+  chat: ProjectChat,
+  groupsByName: Map<string, ProjectGroup>,
+  name: string
+): boolean {
+  if (chat.agent === name) return true;
+  const group = groupsByName.get(chat.agent);
+  return !!group && group.members.includes(name);
+}
+
+function newestAgentChat(
+  chats: ProjectChat[],
+  groupsByName: Map<string, ProjectGroup>,
+  name: string
+): ProjectChat | undefined {
+  let newest: ProjectChat | undefined;
+  for (const chat of chats) {
+    if (!chatMatchesAgent(chat, groupsByName, name)) continue;
+    if (!newest || chat.updated_at > newest.updated_at) newest = chat;
+  }
+  return newest;
+}
+
+function chatTitle(chat: ProjectChat, groupsByName: Map<string, ProjectGroup>): string {
+  const title = (chat.title || "").trim();
+  if (title) return title;
+  const group = groupsByName.get(chat.agent);
+  if (group) return groupLabel(group);
+  return "Untitled chat";
 }
 
 type AgentState = "working" | "needs" | "idle";
@@ -475,11 +503,13 @@ function agentState(chat: ProjectChat | undefined): AgentState {
   return "idle";
 }
 
-function activityLine(chat: ProjectChat | undefined): string {
+function activityLine(
+  chat: ProjectChat | undefined,
+  groupsByName: Map<string, ProjectGroup>
+): string {
   if (!chat) return "No chats yet";
-  const title = chat.title || "Untitled chat";
-  if (chat.status === "running") return "Working · " + title;
-  if (chat.status === "waiting_input") return "Needs you · " + title;
+  if (chat.status === "running") return "Working · " + chatTitle(chat, groupsByName);
+  if (chat.status === "waiting_input") return "Needs you · " + chatTitle(chat, groupsByName);
   return "Last worked " + (agoText(timesMs(chat.updated_at)) || "recently");
 }
 
@@ -511,6 +541,7 @@ function AgentRow({
   isLead,
   info,
   chat,
+  groupsByName,
   onMakeLead,
   onRemove,
 }: {
@@ -519,6 +550,7 @@ function AgentRow({
   isLead: boolean;
   info: Agent | undefined;
   chat: ProjectChat | undefined;
+  groupsByName: Map<string, ProjectGroup>;
   onMakeLead: (name: string) => void;
   onRemove: (name: string) => void;
 }) {
@@ -541,12 +573,11 @@ function AgentRow({
           ) : (
             <span className="pt-role">Member</span>
           )}
-          <span className="pt-spacer" />
-          <StateChip state={state} />
         </div>
-        <div className="pt-agent-activity">{activityLine(chat)}</div>
+        <div className="pt-agent-activity">{activityLine(chat, groupsByName)}</div>
       </div>
       <div className="pt-agent-actions">
+        <StateChip state={state} />
         <Button as="a" size="sm" href={chatHref(project.id, name)}>
           Chat
         </Button>
@@ -612,6 +643,7 @@ export function ProjectAgentsTab({
   onChange: (p: Project) => void;
 }) {
   const [chatState, setChatState] = useState<{ id: string; chats: ProjectChat[] } | null>(null);
+  const [groupState, setGroupState] = useState<{ id: string; groups: ProjectGroup[] } | null>(null);
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [dialog, setDialog] = useState<AgentDialog>(null);
   const [busy, setBusy] = useState(false);
@@ -640,6 +672,20 @@ export function ProjectAgentsTab({
 
   useEffect(() => {
     let cancelled = false;
+    listProjectGroups(project.id)
+      .then((groups) => {
+        if (!cancelled) setGroupState({ id: project.id, groups: groups || [] });
+      })
+      .catch(() => {
+        if (!cancelled) setGroupState({ id: project.id, groups: [] });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id]);
+
+  useEffect(() => {
+    let cancelled = false;
     listAgents()
       .then((result) => {
         if (!cancelled) setAgents(result.agents);
@@ -653,6 +699,10 @@ export function ProjectAgentsTab({
   }, []);
 
   const chats = chatState && chatState.id === project.id ? chatState.chats : [];
+  const groupsByName = useMemo(() => {
+    const groups = groupState && groupState.id === project.id ? groupState.groups : [];
+    return new Map(groups.map((group) => [group.name, group]));
+  }, [groupState, project.id]);
   const byName = useMemo(
     () => new Map((agents ?? []).map((agent) => [agent.name, agent])),
     [agents]
@@ -792,7 +842,8 @@ export function ProjectAgentsTab({
               name={name}
               isLead={name === project.lead}
               info={info}
-              chat={newestChat(chats, name)}
+              chat={newestAgentChat(chats, groupsByName, name)}
+              groupsByName={groupsByName}
               onMakeLead={(agent) => openDialog({ kind: "lead", agent })}
               onRemove={(agent) => openDialog({ kind: "remove", agent })}
             />
