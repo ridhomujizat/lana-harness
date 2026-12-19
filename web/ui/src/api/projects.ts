@@ -251,3 +251,14 @@ export function getAgentDesk(name: string): Promise<AgentDesk> {
     "/v1/agents/" + encodeURIComponent(name) + "/desk"
   );
 }
+
+export interface ProjectGroup { name: string; display_name: string; lead: string; members: string[]; chats: number }
+export function listProjectGroups(id: string): Promise<ProjectGroup[]> {
+  return request<{ groups: ProjectGroup[] }>("GET", `/v1/projects/${encodeURIComponent(id)}/groups`).then((r) => r.groups);
+}
+export function createProjectGroup(id: string, input: { name?: string; display_name?: string; members: string[] }): Promise<{ group: ProjectGroup; project: Project }> {
+  return request("POST", `/v1/projects/${encodeURIComponent(id)}/groups`, input);
+}
+export function removeProjectGroup(id: string, name: string): Promise<void> {
+  return request("DELETE", `/v1/projects/${encodeURIComponent(id)}/groups/${encodeURIComponent(name)}`);
+}

@@ -42,6 +42,7 @@ import {
 import { Ic } from "../ui/icons";
 import { AgentAvatar } from "./agent-avatar";
 import { FolderPicker } from "./agent-folder";
+import { GroupList, NewGroupDialog, groupChatHref } from "./project-groups";
 import { ProjectIcon } from "./project-icon";
 import { FilesTab } from "./workbench-files";
 import { useGitStatus } from "./workbench-git-hooks";
@@ -606,6 +607,8 @@ export function ProjectAgentsTab({
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState("");
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [groupVersion, setGroupVersion] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -782,6 +785,35 @@ export function ProjectAgentsTab({
           );
         })}
       </ul>
+      <section className="cpg-section" aria-labelledby="pt-group-chats-title">
+        <div className="pt-head-row">
+          <h2 id="pt-group-chats-title">Group chats</h2>
+          <span className="pt-spacer" />
+          <Button size="sm" icon="users" onClick={() => setGroupOpen(true)}>
+            New group chat
+          </Button>
+        </div>
+        <p className="pt-agents-hint">
+          Several agents in one conversation, e.g. one designs and one builds.
+        </p>
+        <GroupList
+          key={groupVersion}
+          project={project}
+          onOpen={(group) => {
+            window.location.hash = groupChatHref(project.id, group.name);
+          }}
+          onChanged={() => setGroupVersion((value) => value + 1)}
+        />
+        <NewGroupDialog
+          project={project}
+          open={groupOpen}
+          onClose={() => setGroupOpen(false)}
+          onCreated={() => {
+            setGroupOpen(false);
+            setGroupVersion((value) => value + 1);
+          }}
+        />
+      </section>
       <ul className="pt-rules">
         <li>Changing the lead only changes who answers new chats.</li>
         <li>Removing an agent keeps its chats and results.</li>

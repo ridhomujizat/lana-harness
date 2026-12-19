@@ -14,8 +14,6 @@ import {
   Button,
   ErrorState,
   IconButton,
-  Menu,
-  MenuItem,
   Modal,
   Skeleton,
   Tabs,
@@ -23,7 +21,9 @@ import {
 import { Ic } from "../ui/icons";
 import { AgentAvatar, AgentAvatarStack } from "./agent-avatar";
 import { FolderPicker } from "./agent-folder";
+import { ChatWithMenu } from "./chat-with-menu";
 import { ProjectChatView, ProjectComposer } from "./project-chat";
+import { NewGroupDialog } from "./project-groups";
 import { ProjectIcon } from "./project-icon";
 import {
   ProjectAgentsTab,
@@ -268,6 +268,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
   const [activeTab, setActiveTab] = useState<TabId>(() => (agent ? "chats" : normalizeTab(tab)));
   const [newChatAgent, setNewChatAgent] = useState<string | null>(null);
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
+  const [groupDialogOpen, setGroupDialogOpen] = useState(false);
   const agentMenuRef = useRef<HTMLButtonElement>(null);
   const [showAllRecent, setShowAllRecent] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(readSummaryOpen);
@@ -281,6 +282,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
     setStatus("loading");
     setLoadError("");
     setNewChatAgent(null);
+    setGroupDialogOpen(false);
     setShowAllRecent(false);
     setActionError("");
     getProject(id)
@@ -434,6 +436,13 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
     if (newChatDisabled) return;
     setActiveTab("chats");
     setNewChatAgent(name);
+  };
+
+  const openGroupChat = (name: string) => {
+    setAgentMenuOpen(false);
+    setNewChatAgent(null);
+    setActiveTab("chats");
+    goHash(chatHash(id, name));
   };
 
   const toggleSummary = () => {
@@ -781,27 +790,29 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
             >
               <Ic name="chevron-down" size={14} />
             </button>
-            <Menu
-              anchorRef={agentMenuRef}
-              align="end"
+            <ChatWithMenu
+              project={project}
+              current={newChatAgent ?? agent ?? project.lead}
               open={agentMenuOpen}
               onClose={() => setAgentMenuOpen(false)}
-              className="pj-agent-menu"
-            >
-              {agents.map((name) => (
-                <MenuItem
-                  key={name}
-                  right={
-                    name === project.lead ? (
-                      <span className="pj-lead-tag">Lead</span>
-                    ) : undefined
-                  }
-                  onClick={() => openNewChat(name)}
-                >
-                  {name}
-                </MenuItem>
-              ))}
-            </Menu>
+              anchorRef={agentMenuRef}
+              align="end"
+              onPick={(pick) => {
+                if (pick.kind === "agent") {
+                  openNewChat(pick.name);
+                } else {
+                  openGroupChat(pick.name);
+                }
+              }}
+              onNewGroup={() => {
+                setAgentMenuOpen(false);
+                setGroupDialogOpen(true);
+              }}
+              onAddAgent={() => {
+                setAgentMenuOpen(false);
+                openTab("agents");
+              }}
+            />
           </div>
         </div>
       </header>
@@ -899,6 +910,16 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
           </p>
         </Modal>
       ) : null}
+
+      <NewGroupDialog
+        project={project}
+        open={groupDialogOpen}
+        onClose={() => setGroupDialogOpen(false)}
+        onCreated={(group) => {
+          setGroupDialogOpen(false);
+          openGroupChat(group.name);
+        }}
+      />
     </main>
   );
 }
