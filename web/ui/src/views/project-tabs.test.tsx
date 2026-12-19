@@ -10,6 +10,9 @@ vi.mock("../api/projects", async (importOriginal) => {
     ...actual,
     listProjectAttachments: vi.fn(),
     listProjectChats: vi.fn(),
+    listProjectGroups: vi.fn(),
+    createProjectGroup: vi.fn(),
+    removeProjectGroup: vi.fn(),
     updateProject: vi.fn(),
     removeProject: vi.fn(),
     projectAttachmentURL: vi.fn(),
@@ -82,10 +85,13 @@ vi.mock("./workbench-root", () => ({
 
 import { listAgents } from "../api/agents";
 import {
+  createProjectGroup,
   listProjectAttachments,
   listProjectChats,
+  listProjectGroups,
   projectAttachmentURL,
   removeProject,
+  removeProjectGroup,
   updateProject,
 } from "../api/projects";
 import { cancelTurn } from "../api/turns";
@@ -192,8 +198,15 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
     this.open = false;
   };
+  vi.mocked(listProjectAttachments).mockReset();
+  vi.mocked(listProjectChats).mockReset();
+  vi.mocked(listProjectGroups).mockReset();
+  vi.mocked(createProjectGroup).mockReset();
+  vi.mocked(removeProjectGroup).mockReset();
   vi.mocked(listProjectAttachments).mockResolvedValue([]);
   vi.mocked(listProjectChats).mockResolvedValue([]);
+  vi.mocked(listProjectGroups).mockResolvedValue([]);
+  vi.mocked(removeProjectGroup).mockResolvedValue(undefined);
   vi.mocked(listAgents).mockResolvedValue({ agents: [] });
   vi.mocked(projectAttachmentURL).mockImplementation(
     (id, path) => "/v1/projects/" + id + "/attachments/" + path
@@ -578,6 +591,52 @@ describe("ProjectAgentsTab", () => {
       })
     );
     expect(onChange).toHaveBeenCalled();
+  });
+
+  it("shows the Group chats section and creates a group from the Agents tab", async () => {
+    vi.mocked(listAgents).mockResolvedValue({ agents });
+    const created = {
+      name: "postmen-team",
+      display_name: "Postmen team",
+      lead: "postman",
+      members: ["postman", "ui-designer"],
+      chats: 0,
+    };
+    vi.mocked(createProjectGroup).mockResolvedValue({
+      group: created,
+      project: project({ groups: ["postmen-team"] }),
+    });
+    vi.mocked(listProjectGroups).mockResolvedValueOnce([]).mockResolvedValue([created]);
+    render(<ProjectAgentsTab project={project()} onChange={vi.fn()} />);
+    await screen.findAllByText("No chats yet");
+
+    expect(screen.getByRole("heading", { name: "Group chats" })).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Several agents in one conversation, e.g. one designs and one builds."
+      )
+    ).toBeTruthy();
+    expect(await screen.findByText("No group chats yet.")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "New group chat" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("New group chat")).toBeTruthy();
+    expect((within(dialog).getByLabelText("Name") as HTMLInputElement).value).toBe(
+      "Postmen team"
+    );
+    fireEvent.click(
+      await within(dialog).findByRole("checkbox", { name: "Include ui-designer" })
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create group" }));
+
+    await waitFor(() =>
+      expect(createProjectGroup).toHaveBeenCalledWith("p1", {
+        display_name: "Postmen team",
+        members: ["postman", "ui-designer"],
+      })
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("Postmen team")).toBeTruthy();
   });
 });
 

@@ -8,9 +8,16 @@ vi.mock("../api/projects", async (importOriginal) => {
     getProject: vi.fn(),
     listProjectChats: vi.fn(),
     listProjectAttachments: vi.fn(),
+    listProjectGroups: vi.fn(),
+    createProjectGroup: vi.fn(),
     updateProject: vi.fn(),
     removeProject: vi.fn(),
   };
+});
+
+vi.mock("../api/agents", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/agents")>();
+  return { ...actual, listAgents: vi.fn() };
 });
 
 vi.mock("../api/workbench", async (importOriginal) => {
@@ -40,10 +47,13 @@ vi.mock("./project-tabs", () => ({
 }));
 
 import { ApiError } from "../api/client";
+import { listAgents } from "../api/agents";
 import {
+  createProjectGroup,
   getProject,
   listProjectAttachments,
   listProjectChats,
+  listProjectGroups,
   removeProject,
   updateProject,
 } from "../api/projects";
@@ -112,9 +122,22 @@ beforeEach(() => {
   vi.mocked(getProject).mockReset();
   vi.mocked(listProjectChats).mockReset();
   vi.mocked(listProjectAttachments).mockReset();
+  vi.mocked(listProjectGroups).mockReset();
+  vi.mocked(createProjectGroup).mockReset();
   vi.mocked(updateProject).mockReset();
   vi.mocked(removeProject).mockReset();
+  vi.mocked(listAgents).mockReset();
   vi.mocked(listWorkbenchFolders).mockReset();
+  vi.mocked(listAgents).mockResolvedValue({ agents: [] });
+  vi.mocked(listProjectGroups).mockResolvedValue([
+    {
+      name: "postmen-team",
+      display_name: "Postmen team",
+      lead: "postman-creater",
+      members: ["postman-creater", "ui-designer"],
+      chats: 2,
+    },
+  ]);
   vi.mocked(listWorkbenchFolders).mockResolvedValue({
     path: "~",
     display: "/Users/me",
@@ -272,6 +295,70 @@ describe("ProjectPage", () => {
     expect(screen.getByText("Lead")).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitem", { name: /qa-engineer/ }));
     expect(screen.getByText("Composer").getAttribute("data-agent")).toBe("qa-engineer");
+  });
+
+  it("picks a group chat, opens the New group dialog and routes Add agent to the Agents tab", async () => {
+    vi.mocked(getProject).mockResolvedValue(project());
+    vi.mocked(listProjectChats).mockResolvedValue([chat()]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+
+    const { container } = render(<ProjectPage id="postmen" tab="chats" />);
+    await screen.findByRole("heading", { level: 1, name: "Postmen" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose agent" }));
+    const groupItem = await screen.findByRole("menuitem", { name: /Postmen team/ });
+    expect(within(groupItem).getByText("2 agents · lead answers first")).toBeTruthy();
+    fireEvent.click(groupItem);
+    expect(window.location.hash).toBe("#/projects/postmen/chats/postmen-team");
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose agent" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New group chat…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("New group chat")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose agent" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add agent to project…" }));
+    expect(window.location.hash).toBe("#/projects/postmen/agents");
+    expect(container.querySelector(".pj-stub-agents")).toBeTruthy();
+  });
+
+  it("creates a group from the page menu and opens its chat", async () => {
+    vi.mocked(getProject).mockResolvedValue(project());
+    vi.mocked(listProjectChats).mockResolvedValue([chat()]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+    const created = {
+      name: "postmen-team",
+      display_name: "Postmen team",
+      lead: "postman-creater",
+      members: ["postman-creater", "ui-designer"],
+      chats: 0,
+    };
+    vi.mocked(createProjectGroup).mockResolvedValue({
+      group: created,
+      project: project({ groups: ["postmen-team"] }),
+    });
+
+    render(<ProjectPage id="postmen" tab="chats" />);
+    await screen.findByRole("heading", { level: 1, name: "Postmen" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose agent" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New group chat…" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      await within(dialog).findByRole("checkbox", { name: "Include ui-designer" })
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create group" }));
+
+    await waitFor(() =>
+      expect(createProjectGroup).toHaveBeenCalledWith("postmen", {
+        display_name: "Postmen team",
+        members: ["postman-creater", "ui-designer"],
+      })
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(window.location.hash).toBe("#/projects/postmen/chats/postmen-team");
   });
 
   it("shows the folder-missing banner, disables New chat and relinks the folder", async () => {
