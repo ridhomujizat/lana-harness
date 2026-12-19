@@ -1384,6 +1384,10 @@ export interface UserBubbleProps {
   /* When the owner sent it (ms): shows a Copy + time line under the bubble,
      like the foot of an agent turn. */
   at?: number;
+  /* True while the message waits in the running turn's queue. */
+  queued?: boolean;
+  /* Footer text shown under a queued (or sending) owner bubble. */
+  queuedLabel?: string;
 }
 
 /* The quote line of an owner reply: "↪ workflow Daily brief: first line". */
@@ -1435,6 +1439,8 @@ export function UserBubble({
   attachments = [],
   replyTo = null,
   at = 0,
+  queued = false,
+  queuedLabel = "",
 }: UserBubbleProps) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -1462,7 +1468,7 @@ export function UserBubble({
       <div className="chat-user-stack">
         {attachments.length > 0 ? <MessageFiles attachments={attachments} /> : null}
         {shownText || replyTo ? (
-          <div className="chat-bubble">
+          <div className={"chat-bubble" + (queued ? " is-queued" : "")}>
             {replyTo ? (
               <span className="chat-bubble-quote" title={replyQuoteLabel(replyTo)}>
                 {replyQuoteLabel(replyTo)}
@@ -1471,7 +1477,12 @@ export function UserBubble({
             {shownText ? <FoldText text={shownText}>{renderText?.(shownText)}</FoldText> : null}
           </div>
         ) : null}
-        {shownText && at ? (
+        {queuedLabel ? (
+          <div className="chat-user-foot is-queued" role="status">
+            <Ic name="clock" size={12} aria-hidden="true" />
+            <span>{queuedLabel}</span>
+          </div>
+        ) : shownText && at ? (
           <div className="chat-user-foot">
             <Button
               size="sm"

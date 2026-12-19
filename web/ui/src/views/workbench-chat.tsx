@@ -42,11 +42,43 @@ export interface ChatPaneProps {
   onOpenFile?: (link: string, fallback?: string) => void;
 }
 
-interface Pending {
+export interface Pending {
   key: string;
   text: string;
   images: string[];
   queued: boolean;
+  /* User/command item ids already present when sent, so repeated, short, or
+     image-only queued messages never vanish against older transcript items. */
+  baseUserIds?: string[];
+}
+
+export function filterPending(pending: Pending[], items: ChatItem[]): Pending[] {
+  if (!pending.length) return pending;
+  const users = items.filter((i) => i.kind === "user" || i.kind === "command");
+  const consumed = new Set<string>();
+  return pending.filter((p) => {
+    const base = new Set(p.baseUserIds ?? []);
+    const want = p.text.trim();
+    const imageOnly = !want && p.images.length > 0;
+    for (const u of users) {
+      if (base.has(u.id) || consumed.has(u.id)) continue;
+      if (imageOnly) {
+        const hasImg = (u.images?.length ?? 0) > 0 || splitImagePaths(u.text || "").images.length > 0;
+        if (hasImg) {
+          consumed.add(u.id);
+          return false;
+        }
+        continue;
+      }
+      const t = (u.kind === "command" ? (u.name || "") + (u.args ? " " + u.args : "") : plainUserText(u.text || "")).trim();
+      const matched = !!t && !!want && (t === want || (want.length >= 40 && t.startsWith(want.slice(0, 60))));
+      if (matched) {
+        consumed.add(u.id);
+        return false;
+      }
+    }
+    return true;
+  });
 }
 
 export type Block =
@@ -819,18 +851,8 @@ export function ChatPane(props: ChatPaneProps) {
     };
   }, [sessionId, active, apply]);
 
-  /* A sent message shows until the transcript has it (REQ-WC-053). */
-  const shownPending = useMemo(() => {
-    if (!pending.length) return pending;
-    const users = items.filter((i) => i.kind === "user" || i.kind === "command").slice(-20);
-    return pending.filter(
-      (p) =>
-        !users.some((u) => {
-          const t = (u.kind === "command" ? (u.name || "") + (u.args ? " " + u.args : "") : plainUserText(u.text || "")).trim();
-          return !!t && (t === p.text || t.startsWith(p.text.slice(0, 60)));
-        }),
-    );
-  }, [pending, items]);
+  /* A sent message shows until the transcript has a new matching item (REQ-WC-053). */
+  const shownPending = useMemo(() => filterPending(pending, items), [pending, items]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1121,7 +1143,11 @@ export function ChatPane(props: ChatPaneProps) {
             </div>
           ) : null}
           {cardFor()}
-          {shownPending.map((p) => (
+          {shownPending.map((p) => {
+            const queuedOnly = shownPending.filter((x) => x.queued);
+            const pos = queuedOnly.indexOf(p) + 1;
+            const queuedLabel = queuedOnly.length > 1 ? `Queued ${pos}/${queuedOnly.length}` : "Queued";
+            return (
             <div key={p.key} className="wbc-user">
               {p.images.length ? (
                 <div className="wbc-user-images">
@@ -1133,14 +1159,15 @@ export function ChatPane(props: ChatPaneProps) {
               {p.text ? <UserText text={p.text} className={p.queued ? "is-queued" : "is-sending"} /> : null}
               {p.queued ? (
                 <div className="wbc-queued">
-                  Queued · sent when {agent.name} finishes ·{" "}
+                  {queuedLabel} · sent when {agent.name} finishes ·{" "}
                   <button type="button" className="wbc-link" onClick={() => setPending((cur) => cur.filter((x) => x.key !== p.key))}>
                     Hide
                   </button>
                 </div>
               ) : null}
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
       {dragging ? (
@@ -1169,7 +1196,8 @@ export function ChatPane(props: ChatPaneProps) {
           context={items.length ? meta?.context : undefined}
           onSent={(text, images) => {
             stick.current = true;
-            setPending((cur) => [...cur, { key: Date.now() + ":" + cur.length, text, images, queued: !!working }]);
+            const baseUserIds = items.filter((i) => i.kind === "user" || i.kind === "command").map((i) => i.id);
+            setPending((cur) => [...cur, { key: Date.now() + ":" + cur.length, text, images, queued: !!working, baseUserIds }]);
           }}
           onError={setToast}
           onOpenFiles={props.onOpenFiles}

@@ -11,6 +11,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { answerApproval } from "../api/approvals";
 import type { ApprovalEvent, ApprovalProof } from "../api/approvals";
 import { uploadAttachments } from "../api/attachments";
+import { parseAttachmentBlock } from "../lib/attachment-blocks";
 import { ApiError, errorMessage, openStream } from "../api/client";
 import type { StreamState } from "../api/client";
 import { answerQuestion, skipAllQuestions } from "../api/questions";
@@ -34,7 +35,7 @@ import { NewSessionBanner, SlashMenu, useSlashMenu } from "./slash-menu";
 import { ContextMeter } from "./context-meter";
 import type { SlashCommand } from "./slash-menu";
 import type { SessionEvent, JobNoticePayload } from "../api/sessions";
-import { knowledgeCompiledLine, jobNoticeOf, memoryOpLine } from "../lib/format";
+import { knowledgeCompiledLine, jobNoticeOf, memoryOpLine, userMessageText } from "../lib/format";
 import { useSessionPresence } from "../lib/session-presence";
 import { ErrorDetails } from "../ui/ui";
 import { Ic } from "../ui/icons";
@@ -49,10 +50,13 @@ import {
   AttachButton,
   AttachmentChips,
   AttachmentDropOverlay,
+  draftFileMeta,
   pasteImageFiles,
   useAttachmentDraft,
   useFileDrop,
 } from "./attachments";
+import type { DraftAttachment } from "./attachments";
+import type { UserAttachment } from "./message-files";
 import { gr8rColor, PresenceLabel, TypingDots, useRooms } from "./presence";
 import type { FaceRef } from "./presence";
 import { agentLabel, displayLabel } from "./agent-label";
@@ -502,6 +506,105 @@ export function collapseSummaries(nodes: TimelineNode[]): TimelineNode[] {
   return result;
 }
 
+export interface QueuedMessage {
+  key: string;
+  sessionId: string;
+  text: string;
+  hasAttachments: boolean;
+  attachments: UserAttachment[];
+  replyTo: ReplyTarget | null;
+  at: number;
+  /* Highest event seq present in sessionId when this message was sent, so an
+     older identical message never hides a newly queued entry. */
+  afterSeq: number;
+  /* True while waiting behind a running turn. */
+  queued: boolean;
+}
+
+function eventHasUserAttachment(payload: Record<string, unknown>): boolean {
+  const content = payload.content;
+  if (!Array.isArray(content)) {
+    return false;
+  }
+  return content.some((block) => {
+    if (!block || typeof block !== "object") {
+      return false;
+    }
+    const value = block as { type?: unknown; path?: unknown; text?: unknown };
+    if (value.type === "image" && typeof value.path === "string" && value.path) {
+      return true;
+    }
+    return value.type === "text" && typeof value.text === "string" && parseAttachmentBlock(value.text) !== null;
+  });
+}
+
+function previewAttachments(files: DraftAttachment[]): UserAttachment[] {
+  return files.map((file) => ({
+    key: file.id,
+    name: file.file.name,
+    src: file.url,
+    alt: file.file.name,
+    isImage: file.isImage,
+    meta: draftFileMeta(file.file),
+  }));
+}
+
+function maxEventSeq(list: SessionEvent[] | undefined): number {
+  let max = 0;
+  for (const event of list || []) {
+    if (event.seq > max) {
+      max = event.seq;
+    }
+  }
+  return max;
+}
+
+/* Drops queued messages that have been written to the event log after afterSeq.
+   Events are consumed FIFO so repeated identical messages stay queued until
+   each matching user/message arrives. */
+export function reconcileQueuedMessages(
+  queued: QueuedMessage[],
+  eventsBySession: Record<string, SessionEvent[]>
+): QueuedMessage[] {
+  if (queued.length === 0) {
+    return queued;
+  }
+  const consumed = new Set<string>();
+  return queued.filter((item) => {
+    if (!item.sessionId) {
+      return true;
+    }
+    const list = eventsBySession[item.sessionId] || [];
+    const wantText = item.text.trim();
+    const filesOnly =
+      item.hasAttachments && (!wantText || wantText === "(attachments)");
+    for (const event of list) {
+      if (event.kind !== "user/message" || event.seq <= item.afterSeq) {
+        continue;
+      }
+      const eventKey = item.sessionId + ":" + event.seq;
+      if (consumed.has(eventKey)) {
+        continue;
+      }
+      const payload =
+        event.payload && typeof event.payload === "object"
+          ? (event.payload as Record<string, unknown>)
+          : {};
+      if (jobNoticeOf(payload) !== null || payload.runtime === true) {
+        continue;
+      }
+      const matched = filesOnly
+        ? eventHasUserAttachment(payload)
+        : Boolean(wantText) && userMessageText(payload).trim() === wantText;
+      if (matched) {
+        consumed.add(eventKey);
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
 export interface RoomViewProps {
   room: RoomRow;
   /* Spec 48: composer text prefilled from the route (?draft=). */
@@ -577,6 +680,10 @@ export function RoomView({
   const [stoppingId, setStoppingId] = useState("");
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
+  const queuedSeqRef = useRef(0);
+  const eventsRef = useRef<Record<string, SessionEvent[]>>({});
+  eventsRef.current = events;
   /* REQ-JBN-022: bumped on a tool/result or job notice so the tray re-reads. */
   const [jobRefresh, setJobRefresh] = useState(0);
   /* The composer tray's background task panel; /tasks opens it. */
@@ -1457,6 +1564,21 @@ export function RoomView({
 
   /* The timeline is bottom anchored: new content scrolls into view unless the
      owner has scrolled up (AC-ROOM-002, AC-ROOM-003). */
+  useEffect(() => {
+    setQueuedMessages([]);
+  }, [room.name, projectQuery]);
+
+  const visibleQueued = useMemo(
+    () => reconcileQueuedMessages(queuedMessages, events),
+    [queuedMessages, events]
+  );
+
+  useEffect(() => {
+    if (visibleQueued.length !== queuedMessages.length) {
+      setQueuedMessages(visibleQueued);
+    }
+  }, [visibleQueued, queuedMessages]);
+
   useLayoutEffect(() => {
     const node = scrollRef.current;
     if (!node) {
@@ -1470,7 +1592,7 @@ export function RoomView({
     if (stickRef.current) {
       node.scrollTop = node.scrollHeight;
     }
-  }, [nodes, liveText]);
+  }, [nodes, liveText, visibleQueued]);
 
   /* Spec 94 REQ-PJ-026: a project chat opened at one topic scrolls to its
      divider once the first page is in. */
@@ -1808,6 +1930,34 @@ export function RoomView({
     setCompact(null);
     setDraft("");
     pinToBottom(scrollRef, stickRef);
+    const targetSession =
+      !topic && project && focusSession ? focusSession : currentWebSessionId;
+    const afterSeq = targetSession
+      ? maxEventSeq(eventsRef.current[targetSession])
+      : 0;
+    const sendReply = replyTarget;
+    const messageText = outgoing || "(attachments)";
+    const localPreviews = previewAttachments(files);
+    const optimisticallyQueued = turnRunning;
+    queuedSeqRef.current += 1;
+    const queuedKey = "queued-" + Date.now() + "-" + queuedSeqRef.current;
+    if (optimisticallyQueued) {
+      setQueuedMessages((current) =>
+        current.concat([
+          {
+            key: queuedKey,
+            sessionId: targetSession,
+            text: messageText,
+            hasAttachments: files.length > 0,
+            attachments: localPreviews,
+            replyTo: sendReply,
+            at: Date.now(),
+            afterSeq,
+            queued: true,
+          },
+        ])
+      );
+    }
     try {
       let paths: string[] = [];
       if (files.length > 0 && currentWebSessionId) {
@@ -1819,7 +1969,7 @@ export function RoomView({
         paths = uploaded.map((item) => item.path);
         setUploading(false);
       }
-      const body: SendRoomRequest = { text: outgoing || "(attachments)" };
+      const body: SendRoomRequest = { text: messageText };
       if (paths.length > 0) {
         body.attachments = paths;
       }
@@ -1834,8 +1984,8 @@ export function RoomView({
       if (team && (discuss || discussCommand)) {
         body.discuss = true;
       }
-      if (replyTarget) {
-        body.reply_to = replyTarget.seq;
+      if (sendReply) {
+        body.reply_to = sendReply.seq;
       }
       const result = await sendToRoom(room.name, body);
       /* API reply: a successful send clears the target; the stored message now
@@ -1848,8 +1998,59 @@ export function RoomView({
       attachmentDraft.clear();
       if (result.command) {
         /* API-WF-021: a workflow chat command started a run, not a turn. */
+        if (optimisticallyQueued) {
+          setQueuedMessages((current) =>
+            current.filter((item) => item.key !== queuedKey)
+          );
+        }
         setCommandReply(result.command.reply);
         return;
+      }
+      const resolvedSession = result.session_id || targetSession;
+      const resolvedAfterSeq =
+        resolvedSession && resolvedSession !== targetSession ? 0 : afterSeq;
+      if (result.turn === "queued") {
+        setQueuedMessages((current) => {
+          const exists = current.some((item) => item.key === queuedKey);
+          if (exists) {
+            return current.map((item) =>
+              item.key === queuedKey
+                ? {
+                    ...item,
+                    sessionId: resolvedSession,
+                    afterSeq: resolvedAfterSeq,
+                    queued: true,
+                  }
+                : item
+            );
+          }
+          return current.concat([
+            {
+              key: queuedKey,
+              sessionId: resolvedSession,
+              text: messageText,
+              hasAttachments: files.length > 0,
+              attachments: localPreviews,
+              replyTo: sendReply,
+              at: Date.now(),
+              afterSeq: resolvedAfterSeq,
+              queued: true,
+            },
+          ]);
+        });
+      } else if (optimisticallyQueued) {
+        setQueuedMessages((current) =>
+          current.map((item) =>
+            item.key === queuedKey
+              ? {
+                  ...item,
+                  sessionId: resolvedSession,
+                  afterSeq: resolvedAfterSeq,
+                  queued: false,
+                }
+              : item
+          )
+        );
       }
       /* The sent session now has the most recent activity: move it to the end
          and bump its updated_at so the live stream follows the session that
@@ -1894,6 +2095,9 @@ export function RoomView({
         await loadEvents([result.session_id]);
       }
       setTurnRunning(true);
+      if (result.turn === "queued") {
+        return;
+      }
       setLiveTool("");
       setLiveText("");
       setLiveThinking(false);
@@ -1906,6 +2110,11 @@ export function RoomView({
         setLiveStartedAt(Date.now());
       }
     } catch (failure) {
+      if (optimisticallyQueued) {
+        setQueuedMessages((current) =>
+          current.filter((item) => item.key !== queuedKey)
+        );
+      }
       setDraft((current) => current || (discussCommand ? draft : text));
       setActionError(errorMessage(failure));
       setActionDetails(failure instanceof ApiError ? failure.details : []);
@@ -2715,7 +2924,7 @@ export function RoomView({
       ) : null}
 
       <div className="room-timeline-scroll" ref={scrollRef} onScroll={onScroll}>
-        {!loading && nodes.length === 0 ? (
+        {!loading && nodes.length === 0 && visibleQueued.length === 0 ? (
           clearedAt > 0 ? (
             <RoomCleared room={room} team={team} teamFaces={teamFaces} />
           ) : (
@@ -2756,6 +2965,32 @@ export function RoomView({
                 <span className="room-live-text">
                   {(liveSpeaker ? agentLabel(liveSpeaker, byName) : displayLabel(room)) + " is " + activity + "…"}
                 </span>
+              </div>
+            ) : null}
+            {visibleQueued.length > 0 ? (
+              <div className="room-queue-list" aria-label="Queued messages">
+                {visibleQueued.map((item) => {
+                  const queuedOnly = visibleQueued.filter((entry) => entry.queued);
+                  const pos = queuedOnly.indexOf(item) + 1;
+                  const queuedLabel = item.queued
+                    ? (queuedOnly.length > 1
+                        ? "Queued " + pos + "/" + queuedOnly.length
+                        : "Queued") +
+                      " · waiting for " +
+                      displayLabel(room)
+                    : "";
+                  return (
+                    <UserBubble
+                      key={item.key}
+                      text={item.text}
+                      renderText={mentions?.format}
+                      attachments={item.attachments}
+                      replyTo={item.replyTo}
+                      queued={item.queued}
+                      queuedLabel={queuedLabel}
+                    />
+                  );
+                })}
               </div>
             ) : null}
           </div>

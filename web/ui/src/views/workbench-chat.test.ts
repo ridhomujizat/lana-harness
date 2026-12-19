@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mergeItems, type ChatItem } from "../api/workbench-chat";
-import { answerPairs, answerText, chatCodePath, chatPathMatches, dedupeTools, planTextFor, plainUserText, replyTexts, splitImagePaths, toBlocks, userParts } from "./workbench-chat";
+import { answerPairs, answerText, chatCodePath, chatPathMatches, dedupeTools, filterPending, planTextFor, plainUserText, replyTexts, splitImagePaths, toBlocks, userParts } from "./workbench-chat";
 import { modelLabel } from "./workbench-chat-composer";
 import { tabKeys } from "./workbench-chat-cards";
 
@@ -202,5 +202,29 @@ describe("splitImagePaths", () => {
 
   it("leaves text without images alone", () => {
     expect(splitImagePaths("open web/ui/x.tsx")).toEqual({ text: "open web/ui/x.tsx", images: [] });
+  });
+});
+
+describe("filterPending", () => {
+  it("keeps short repeated and image-only queued messages until new items arrive", () => {
+    const oldItems = [u("u1", "ok"), u("u2", "yesterday")];
+    const pending = [
+      { key: "p1", text: "ok", images: [], queued: true, baseUserIds: ["u1", "u2"] },
+      { key: "p2", text: "ok", images: [], queued: true, baseUserIds: ["u1", "u2"] },
+      { key: "p3", text: "yes", images: [], queued: true, baseUserIds: ["u1", "u2"] },
+      { key: "p4", text: "", images: ["blob:1"], queued: true, baseUserIds: ["u1", "u2"] },
+    ];
+    expect(filterPending(pending, oldItems).map((p) => p.key)).toEqual(["p1", "p2", "p3", "p4"]);
+
+    const afterOne = [...oldItems, u("u3", "ok")];
+    expect(filterPending(pending, afterOne).map((p) => p.key)).toEqual(["p2", "p3", "p4"]);
+
+    const afterAll = [
+      ...afterOne,
+      u("u4", "ok"),
+      u("u5", "yes"),
+      { id: "u6", kind: "user", text: "", images: [{ ref: "u6:0", media_type: "image/png" }] } as ChatItem,
+    ];
+    expect(filterPending(pending, afterAll)).toEqual([]);
   });
 });
