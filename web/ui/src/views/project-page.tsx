@@ -265,11 +265,23 @@ interface ProjectStartProps {
   project: Project;
   agent: string;
   variant: "empty" | "new-chat";
-  onOpenTab: (tab: TabId) => void;
   onSent: (sessionId: string) => void;
+  onPickAgent: (name: string) => void;
+  onPickGroup: (name: string) => void;
+  onNewGroup: () => void;
+  onAddAgent: () => void;
 }
 
-function ProjectStart({ project, agent, variant, onOpenTab, onSent }: ProjectStartProps) {
+function ProjectStart({
+  project,
+  agent,
+  variant,
+  onSent,
+  onPickAgent,
+  onPickGroup,
+  onNewGroup,
+  onAddAgent,
+}: ProjectStartProps) {
   const showNoGit = !project.folder_info?.git;
   const showNoInstructions = noInstructionsYet(project);
   return (
@@ -280,16 +292,16 @@ function ProjectStart({ project, agent, variant, onOpenTab, onSent }: ProjectSta
       <ProjectIcon icon={project.icon} color={project.color} size={56} className="pj-empty-icon" />
       <h2 className="pj-empty-name">{project.name}</h2>
       <p className="pj-empty-q">What would you like to work on?</p>
-      <div className="pj-empty-actions">
-        <Button variant="secondary" icon="paperclip" onClick={() => onOpenTab("files")}>
-          Add files
-        </Button>
-        <Button variant="secondary" icon="file-text" onClick={() => onOpenTab("instructions")}>
-          Add instructions
-        </Button>
-      </div>
       <div className="pj-empty-composer">
-        <ProjectComposer project={project} agent={agent} onSent={onSent} />
+        <ProjectComposer
+          project={project}
+          agent={agent}
+          onSent={onSent}
+          onPickAgent={onPickAgent}
+          onPickGroup={onPickGroup}
+          onNewGroup={onNewGroup}
+          onAddAgent={onAddAgent}
+        />
       </div>
       <p className="pj-empty-note">A chat is created when you send the first message.</p>
       <p className="pj-empty-meta">
@@ -574,6 +586,16 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
     goHash(chatHash(id, name));
   };
 
+  const openNewGroupDialog = () => {
+    setAgentMenuOpen(false);
+    setGroupDialogOpen(true);
+  };
+
+  const openAddAgentTab = () => {
+    setAgentMenuOpen(false);
+    openTab("agents");
+  };
+
   const toggleSummary = () => {
     setSummaryOpen((open) => {
       const next = !open;
@@ -733,8 +755,11 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
             project={project}
             agent={newChatAgent}
             variant="new-chat"
-            onOpenTab={openTab}
             onSent={(sid) => goHash(chatHash(id, newChatAgent, sid))}
+            onPickAgent={openNewChat}
+            onPickGroup={openGroupChat}
+            onNewGroup={openNewGroupDialog}
+            onAddAgent={openAddAgentTab}
           />
         ) : null}
         {chatsStatus === "loading" ? (
@@ -761,8 +786,11 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
             project={project}
             agent={startAgent}
             variant="empty"
-            onOpenTab={openTab}
             onSent={(sid) => goHash(chatHash(id, startAgent, sid))}
+            onPickAgent={openNewChat}
+            onPickGroup={openGroupChat}
+            onNewGroup={openNewGroupDialog}
+            onAddAgent={openAddAgentTab}
           />
         ) : (
           <>
@@ -988,14 +1016,8 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                   openGroupChat(pick.name);
                 }
               }}
-              onNewGroup={() => {
-                setAgentMenuOpen(false);
-                setGroupDialogOpen(true);
-              }}
-              onAddAgent={() => {
-                setAgentMenuOpen(false);
-                openTab("agents");
-              }}
+              onNewGroup={openNewGroupDialog}
+              onAddAgent={openAddAgentTab}
             />
           </div>
         </div>

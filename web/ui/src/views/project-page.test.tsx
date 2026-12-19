@@ -29,9 +29,33 @@ vi.mock("../api/workbench", async (importOriginal) => {
 });
 
 vi.mock("./project-chat", () => ({
-  ProjectComposer: ({ agent }: { agent: string }) => (
-    <div data-testid="project-composer" data-agent={agent}>
+  ProjectComposer: (props: {
+    agent: string;
+    onPickAgent?: (name: string) => void;
+    onPickGroup?: (name: string) => void;
+    onNewGroup?: () => void;
+    onAddAgent?: () => void;
+  }) => (
+    <div data-testid="project-composer" data-agent={props.agent}>
       Composer
+      <button
+        type="button"
+        onClick={() => props.onPickAgent?.("qa-engineer")}
+      >
+        stub pick agent
+      </button>
+      <button
+        type="button"
+        onClick={() => props.onPickGroup?.("postmen-team")}
+      >
+        stub pick group
+      </button>
+      <button type="button" onClick={() => props.onNewGroup?.()}>
+        stub new group
+      </button>
+      <button type="button" onClick={() => props.onAddAgent?.()}>
+        stub add agent
+      </button>
     </div>
   ),
   ProjectChatView: ({ agent, sessionId }: { agent: string; sessionId?: string }) => (
@@ -234,7 +258,7 @@ describe("ProjectPage", () => {
     expect(window.location.hash).toBe("#/projects/postmen/chats/postman-creater?session=s-plan");
   });
 
-  it("shows the empty state with the composer stub and its Add buttons open tabs", async () => {
+  it("shows the empty state with the composer stub and no Add buttons", async () => {
     vi.mocked(getProject).mockResolvedValue(
       project({
         stats: { chats: 0, needs_you: 0, working: 0, last_active: 0 },
@@ -251,27 +275,47 @@ describe("ProjectPage", () => {
     vi.mocked(listProjectChats).mockResolvedValue([]);
     vi.mocked(listProjectAttachments).mockResolvedValue([]);
 
-    const { container } = render(<ProjectPage id="postmen" tab="chats" />);
+    render(<ProjectPage id="postmen" tab="chats" />);
 
     expect(await screen.findByText("What would you like to work on?")).toBeTruthy();
     expect(screen.getByRole("heading", { level: 2, name: "Postmen" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add files" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add instructions" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add files" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add instructions" })).toBeNull();
     expect(screen.getByText("A chat is created when you send the first message.")).toBeTruthy();
     expect(screen.getAllByText("Not a git repo").length).toBe(2);
     expect(screen.getByText("No instructions yet")).toBeTruthy();
     expect(screen.getAllByText("~/Code/postmen").length).toBe(2);
     expect(screen.getByText("Composer").getAttribute("data-agent")).toBe("postman-creater");
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
-    expect(window.location.hash).toBe("#/projects/postmen/files");
-    expect(container.querySelector(".pj-stub-files")).toBeTruthy();
+  it("wires the empty-state composer menu to the project page handlers", async () => {
+    vi.mocked(getProject).mockResolvedValue(
+      project({
+        stats: { chats: 0, needs_you: 0, working: 0, last_active: 0 },
+      })
+    );
+    vi.mocked(listProjectChats).mockResolvedValue([]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
 
-    fireEvent.click(screen.getByRole("tab", { name: /^Chats/ }));
-    expect(await screen.findByText("What would you like to work on?")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Add instructions" }));
-    expect(window.location.hash).toBe("#/projects/postmen/instructions");
-    expect(container.querySelector(".pj-stub-instructions")).toBeTruthy();
+    const { container } = render(<ProjectPage id="postmen" tab="chats" />);
+    await screen.findByText("What would you like to work on?");
+    expect(screen.getByText("Composer").getAttribute("data-agent")).toBe("postman-creater");
+
+    fireEvent.click(screen.getByRole("button", { name: "stub pick agent" }));
+    expect(screen.getByText("Composer").getAttribute("data-agent")).toBe("qa-engineer");
+
+    fireEvent.click(screen.getByRole("button", { name: "stub pick group" }));
+    expect(window.location.hash).toBe("#/projects/postmen/chats/postmen-team");
+
+    fireEvent.click(screen.getByRole("button", { name: "stub new group" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("New group chat")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "stub add agent" }));
+    expect(window.location.hash).toBe("#/projects/postmen/agents");
+    expect(container.querySelector(".pj-stub-agents")).toBeTruthy();
   });
 
   it("opens the new-chat composer for the lead and for an agent picked from the split menu", async () => {
