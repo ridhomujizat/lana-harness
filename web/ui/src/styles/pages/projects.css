@@ -701,3 +701,86 @@
     grid-template-columns: repeat(6, 34px);
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Phone                                                               */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 720px) {
+  /* The title and a compact New project button share one row. */
+  .projects-page .ph {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .projects-page .ph .acts {
+    width: auto;
+    margin-left: auto;
+  }
+
+  .projects-page .ph .acts .btn {
+    height: var(--h-sm);
+    padding: 0 10px;
+    gap: 4px;
+    font-size: var(--fs-sm);
+  }
+
+  .pj-toolbar {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  /* Filters stay one row and scroll sideways instead of wrapping. */
+  .pj-filter {
+    display: flex;
+    flex: 1 1 100%;
+    width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .pj-filter button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  /* Search takes its own full-width row. */
+  .pj-search {
+    flex: 1 1 100%;
+    order: 2;
+    min-width: 0;
+  }
+
+  .pj-sort {
+    order: 3;
+    margin-left: auto;
+  }
+
+  .projects-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* New project opens as a full-width sheet from the bottom. */
+  .modal-wrap:has(> .pj-dialog) {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .modal.pj-dialog {
+    width: 100%;
+    max-width: none;
+    max-height: 90vh;
+    border-radius: 18px 18px 0 0;
+  }
+
+  .modal.pj-dialog .modal-b {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .modal.pj-dialog .modal-f {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+}

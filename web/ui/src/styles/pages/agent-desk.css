@@ -307,3 +307,39 @@
     transition: none;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Phone                                                               */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 720px) {
+  .agent-desk {
+    max-width: none;
+  }
+
+  .agent-desk-head {
+    flex-wrap: wrap;
+  }
+
+  /* Rows wrap: icon + name first, the role and Open under it. */
+  .agent-desk-row {
+    flex-wrap: wrap;
+    gap: var(--s-2);
+  }
+
+  .agent-desk-row-main {
+    flex: 1 1 calc(100% - 42px);
+  }
+
+  .agent-desk-row .badge {
+    margin-left: 42px;
+  }
+
+  .agent-desk-suggest {
+    flex-wrap: wrap;
+  }
+
+  .agent-desk-suggest-body {
+    flex: 1 1 calc(100% - 44px);
+  }
+}

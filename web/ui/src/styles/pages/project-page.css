@@ -682,3 +682,81 @@
     transition: none;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Phone                                                               */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 720px) {
+  /* Header stacks: icon + name on one row, then the actions full width. */
+  .pj-header {
+    row-gap: 10px;
+  }
+
+  .pj-identity {
+    flex: 1 1 100%;
+    align-items: center;
+  }
+
+  .pj-header-actions {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-start;
+  }
+
+  .pj-workbench-btn {
+    flex: 1 1 auto;
+  }
+
+  .pj-newchat {
+    margin-left: auto;
+  }
+
+  /* The tab bar scrolls sideways instead of squeezing its items. */
+  .pj-tabbar {
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .pj-tabbar .tabs {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Chats: the summary card moves below the list. */
+  .pj-layout {
+    flex-direction: column;
+  }
+
+  .pj-chats-col {
+    order: 1;
+    width: 100%;
+  }
+
+  .pj-summary-col,
+  .pj-summary-col.is-collapsed {
+    position: static;
+    order: 2;
+    flex-basis: auto;
+    width: 100%;
+  }
+
+  .pj-summary-path {
+    max-width: 240px;
+  }
+
+  /* Chat rows keep a one-line title with an ellipsis. */
+  .pj-chat-hit,
+  .pj-chat-text {
+    min-width: 0;
+  }
+
+  .pj-chat-title,
+  .pj-chat-sub {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
