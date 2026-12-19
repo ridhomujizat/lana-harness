@@ -786,6 +786,27 @@ func (s *Store) CountAgentEvents(ctx context.Context, agent string, kinds []stri
 	return count, nil
 }
 
+// CountRoomUnread counts questions and delivered replies in the same sessions
+// the room lists. session_text has an indexed row only for nonblank text.
+// A tool step can include a text preamble, which is still work in progress.
+func (s *Store) CountRoomUnread(ctx context.Context, agent string, sinceMS int64) (int64, error) {
+	if err := s.assertOpen(); err != nil {
+		return 0, err
+	}
+	const query = `SELECT COUNT(*) FROM session_events e JOIN sessions s ON s.id = e.session_id
+ WHERE s.agent = ? AND (s.parent_session_id IS NULL OR s.parent_session_id = '')
+   AND s.channel <> 'workflow' AND e.created_at > ? AND e.kind IN (?, ?)
+   AND (e.kind = ? OR (
+     EXISTS (SELECT 1 FROM session_text t WHERE t.session_id = e.session_id AND t.seq = e.seq AND t.role = 'assistant')
+     AND coalesce(json_extract(e.payload, '$.passed'), 0) = 0
+     AND coalesce(json_extract(e.payload, '$.stop_reason'), '') <> 'tool_use'
+     AND NOT EXISTS (SELECT 1 FROM json_each(e.payload, '$.content') b WHERE b.value ->> 'type' = 'tool_use')
+   ))`
+	var count int64
+	err := s.db.QueryRowContext(ctx, query, agent, sinceMS, core.KindAssistantMessage, core.KindQuestionAsked, core.KindQuestionAsked).Scan(&count)
+	return count, err
+}
+
 // RoomReadAt implements core.RoomReadStore (REQ-ROOM-005). It returns 0 when
 // the room has no row.
 func (s *Store) RoomReadAt(ctx context.Context, room string) (int64, error) {

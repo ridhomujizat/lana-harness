@@ -2038,6 +2038,18 @@ func (rt *Runtime) CountAgentEvents(ctx context.Context, agent string, kinds []s
 	return counter.CountAgentEvents(ctx, agent, kinds, sinceMS, topLevelOnly)
 }
 
+// CountRoomUnread returns the visible replies and questions since the read mark.
+func (rt *Runtime) CountRoomUnread(ctx context.Context, agent string, sinceMS int64) (int64, error) {
+	if err := rt.closedError(); err != nil {
+		return 0, err
+	}
+	counter, ok := rt.store.(core.RoomUnreadCounter)
+	if !ok {
+		return 0, ErrRoomStoreUnsupported
+	}
+	return counter.CountRoomUnread(ctx, agent, sinceMS)
+}
+
 // RoomReadAt returns the last read time of a room, or 0 when it was never read
 // (REQ-ROOM-005). It requires the store to implement core.RoomReadStore.
 func (rt *Runtime) RoomReadAt(ctx context.Context, room string) (int64, error) {

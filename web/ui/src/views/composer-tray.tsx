@@ -1,16 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { errorMessage } from "../api/client";
 import { listSessionJobs, stopSessionJob } from "../api/jobs";
 import type { BackgroundJob } from "../api/jobs";
 import { Ic } from "../ui/icons";
 
-/* The composer tray (composer redesign 2026-11-25, FigCraft page "Composer
-   redesign"): the background row at the top of the composer shell, styled
-   after the Workbench Claude chat tray (REQ-JBN-021). It opens into the job
-   list in place: running jobs first, then ended ones, with logs and Stop. The job
-   list refreshes every 3 s while a job runs and whenever the session stream
-   bumps refreshKey (REQ-JBN-022). */
-
+/* REQ-JBN-021/022: show running jobs first and refresh on live events.
+   Poll only while work is in progress. */
 const JOB_POLL_MS = 3000;
 
 function ageText(fromMs: number, toMs?: number | null): string {
@@ -43,17 +39,19 @@ function jobIcon(job: BackgroundJob): { name: string; tone: string } {
 
 function jobMeta(job: BackgroundJob): string {
   if (job.status === "running") {
-    return ageText(job.started_at) + (job.pid ? " · pid " + job.pid : "");
+    return "Running · " + ageText(job.started_at);
   }
-  const ago = job.ended_at ? ageText(job.ended_at) + " ago" : "";
-  if (job.status === "killed") {
-    return "stopped" + (ago ? " · " + ago : "");
-  }
-  return "exited " + job.exit_code + (ago ? " · " + ago : "");
+  const label = job.status === "killed" ? "Stopped" : job.exit_code === 0 ? "Completed" : "Failed";
+  return label + (job.ended_at ? " · " + ageText(job.ended_at) + " ago" : "");
+}
+
+function jobDetails(job: BackgroundJob): string {
+  if (job.status === "running") return job.pid ? "PID " + job.pid : "";
+  return job.status === "killed" ? "" : "Exit code " + job.exit_code;
 }
 
 export interface ComposerTrayProps {
-  /* The session whose jobs to show; "" shows nothing. */
+  /* Without a session, /tasks opens an empty list. */
   sessionId: string;
   /* REQ-JBN-022: bumped by the session stream on a tool/result or a job
      notice, so a job started mid-visit appears without a reload. */
@@ -61,15 +59,25 @@ export interface ComposerTrayProps {
   /* The task panel can be opened from outside (the /tasks command). */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /* Room composers use a single toolbar control for running and finished tasks. */
+  taskSlot?: HTMLElement | null;
 }
 
-export function ComposerTray({
+export function ComposerTray(props: ComposerTrayProps) {
+  // A slow request from a previous topic must not populate the current tray.
+  return <SessionJobs key={props.sessionId} {...props} />;
+}
+
+function SessionJobs({
   sessionId,
   refreshKey = 0,
   open: openProp,
   onOpenChange,
+  taskSlot,
 }: ComposerTrayProps) {
+  const listId = useId();
   const [jobs, setJobs] = useState<BackgroundJob[]>([]);
+  const [loading, setLoading] = useState(Boolean(sessionId));
   const [openState, setOpenState] = useState(false);
   const [openLogs, setOpenLogs] = useState<string[]>([]);
   const [stopping, setStopping] = useState<string[]>([]);
@@ -97,29 +105,14 @@ export function ComposerTray({
       setLoadError("");
     } catch (failure: unknown) {
       setLoadError(errorMessage(failure));
+    } finally {
+      setLoading(false);
     }
   }, [sessionId]);
 
   useEffect(() => {
-    setJobs([]);
-    setOpenState(false);
-    setOpenLogs([]);
-    setStopping([]);
-    setStopErrors({});
-    setLoadError("");
     void load();
-  }, [load]);
-
-  /* A refreshKey change re-reads the list; the session reset above already
-     covers the first read, so the initial value is skipped (REQ-JBN-022). */
-  const lastRefresh = useRef(refreshKey);
-  useEffect(() => {
-    if (lastRefresh.current === refreshKey) {
-      return;
-    }
-    lastRefresh.current = refreshKey;
-    void load();
-  }, [refreshKey, load]);
+  }, [load, refreshKey]);
 
   const runningCount = jobs.filter((job) => job.status === "running").length;
   const hasRunning = runningCount > 0;
@@ -147,7 +140,10 @@ export function ComposerTray({
       }),
     [jobs]
   );
-  const firstEnded = rows.findIndex((job) => job.status !== "running");
+  const finished = rows.slice(runningCount);
+  const failed = finished.filter((job) => job.status !== "killed" && job.exit_code !== 0).length;
+  const stopped = finished.filter((job) => job.status === "killed").length;
+  const done = finished.length - failed - stopped;
 
   function toggleLogs(jobId: string) {
     setOpenLogs((current) =>
@@ -183,88 +179,121 @@ export function ComposerTray({
 
   async function stopAll() {
     for (const job of rows) {
-      if (job.status === "running") {
-        await stop(job.id);
-      }
+      if (job.status === "running") await stop(job.id);
     }
   }
 
-  /* The head row, like the Workbench Claude chat tray (REQ-WC-062): what
-     runs, how many ended, a peek at the newest running command, and a
-     chevron. The open list keeps Logs and Stop per job. */
-  const latest = rows.find((job) => job.status === "running") || null;
-  const ended = jobs.length - runningCount;
+  const longestRunning = rows[runningCount - 1];
   const title = hasRunning
     ? runningCount + (runningCount === 1 ? " background task" : " background tasks") + " running"
     : "Background";
-  const expanded = open && Boolean(sessionId);
 
-  if (!sessionId || (jobs.length === 0 && !expanded)) {
-    /* A fetch error still surfaces a small notice so a broken endpoint is
-       not silent. */
-    return loadError ? (
-      <p className="cx-tray-error" role="alert">
-        {loadError}
-      </p>
-    ) : null;
-  }
+  if (!jobs.length && !open && !loadError) return null;
 
-  return (
-    <div className={"cx-tray" + (expanded ? " is-open" : "")}>
-      {/* The tab frames its own inner box, like the input field in the shell. */}
-      <div className="cx-tray-box">
+  const summary = [
+    runningCount && runningCount + " running",
+    done && done + " completed",
+    stopped && stopped + " stopped",
+    failed && failed + " failed",
+  ].filter(Boolean).join(", ");
+  const toggle = taskSlot && jobs.length ? createPortal(
+    <button
+      type="button"
+      className="cx-tasks"
+      aria-expanded={open}
+      aria-controls={open ? listId : undefined}
+      aria-label={"Background tasks, " + summary}
+      title={"Background tasks · " + summary}
+      onClick={() => setOpen(!open)}
+    >
+      {hasRunning ? (
+        <>
+          <Ic name="loader-circle" className="cx-spin cx-run" size={15} />
+          <span>{runningCount}<span className="cx-tasks-label"> running</span></span>
+          {runningCount === 1 && longestRunning && (
+            <span className="cx-tasks-time">· {ageText(longestRunning.started_at)}</span>
+          )}
+        </>
+      ) : (
+        <>
+          <Ic
+            name={failed ? "circle-alert" : stopped ? "layers" : "circle-check"}
+            className={failed ? "cx-failed" : stopped ? "" : "cx-tasks-ok"}
+            size={15}
+          />
+          <span className="cx-tasks-label">Tasks</span>
+          <span className="cx-tasks-count">{finished.length}</span>
+        </>
+      )}
+    </button>,
+    taskSlot
+  ) : null;
+
+  const tray = toggle && !open && !loadError ? null : (
+    <div className={"cx-tray" + (open ? " is-open" : "")}>
       <div className="cx-tray-headrow">
         <button
           type="button"
           className="cx-tray-head"
-          aria-expanded={expanded}
-          aria-label={expanded ? "Close background tasks" : title}
-          onClick={() => setOpen(!expanded)}
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          aria-label={open ? "Close background tasks" : title}
+          onClick={() => setOpen(!open)}
         >
-          {hasRunning ? (
-            <Ic name="loader-circle" size={13} className="cx-spin cx-run" />
-          ) : (
-            <Ic name="layers" size={13} />
-          )}
-          <span className="cx-tray-title">{title}</span>
-          {ended ? <span className="cx-tray-sub">{ended + " done"}</span> : null}
-          {!expanded && latest ? (
-            <span className="cx-tray-peek" title={latest.command}>
-              {latest.command}
+          <Ic
+            name={hasRunning && !toggle ? "loader-circle" : "layers"}
+            size={15}
+            className={hasRunning && !toggle ? "cx-spin cx-run" : ""}
+          />
+          <span className="cx-tray-title">{open && (toggle || !hasRunning) ? "Background tasks" : title}</span>
+          {!open && longestRunning ? (
+            <span className="cx-tray-elapsed">
+              {runningCount > 1 ? "Longest " : ""}{ageText(longestRunning.started_at)}
             </span>
           ) : null}
-          <span className="cx-sp" />
-          {expanded ? null : <Ic name="chevron-up" size={13} />}
+          {!hasRunning && !open ? (
+            <span className="cx-tray-sub">
+              {done > 0 && <span>{done} done</span>}
+              {stopped > 0 && <span>{stopped} stopped</span>}
+              {failed > 0 && <span className="cx-failed">{failed} failed</span>}
+            </span>
+          ) : null}
+          <Ic name={open ? "chevron-down" : "chevron-up"} size={15} className="cx-tray-chevron" />
         </button>
-        {expanded && runningCount > 1 ? (
-          <button type="button" className="cx-link" onClick={() => void stopAll()}>
+        {open && runningCount > 1 ? (
+          <button
+            type="button"
+            className="cx-job-btn cx-job-stop"
+            disabled={stopping.length > 0}
+            onClick={() => void stopAll()}
+          >
             Stop all
           </button>
         ) : null}
-        {expanded ? (
-          <button
-            type="button"
-            className="cx-tray-close"
-            aria-label="Collapse background tasks"
-            onClick={() => setOpen(false)}
-          >
-            <Ic name="chevron-down" size={13} />
-          </button>
-        ) : null}
       </div>
-      {expanded ? (
-        <div className="cx-tray-list" role="list" aria-label="Background tasks">
-          {rows.length === 0 ? (
-            <p className="cx-tasks-empty">No background tasks in this session.</p>
+      {loadError ? (
+        <div className="cx-tray-error">
+          <span role="alert">{loadError}</span>
+          <button type="button" className="cx-job-btn" onClick={() => void load()}>Retry</button>
+        </div>
+      ) : null}
+      {open ? (
+        <div className="cx-tray-list" id={listId} role="list" aria-label="Background tasks">
+          {!rows.length && !loadError ? (
+            <p className="cx-tasks-empty" role="status">
+              {loading ? "Loading tasks…" : "No background tasks in this session."}
+            </p>
           ) : null}
           {rows.map((job, index) => {
-            const logsId = "job-logs-" + job.id;
+            const logsId = listId + "-" + job.id;
+            const commandId = logsId + "-command";
             const logsOpen = openLogs.includes(job.id);
             const busy = stopping.includes(job.id);
             const icon = jobIcon(job);
+            const details = jobDetails(job);
             return (
               <div key={job.id} role="listitem">
-                {index === firstEnded && firstEnded > 0 ? <div className="cx-group">Ended</div> : null}
+                {hasRunning && index === runningCount ? <div className="cx-group">Finished</div> : null}
                 <div className={"cx-job" + (logsOpen ? " is-open" : "") + (job.status === "running" ? "" : " is-done")}>
                   <div className="cx-job-head">
                     <Ic
@@ -272,23 +301,25 @@ export function ComposerTray({
                       size={13}
                       className={"cx-job-ico tone-" + icon.tone + (icon.tone === "running" ? " cx-spin" : "")}
                     />
-                    <span className="cx-job-cmd" title={job.command}>
-                      {job.command}
-                    </span>
-                    <span className={"cx-job-meta tone-" + icon.tone}>{jobMeta(job)}</span>
+                    <div className="cx-job-detail">
+                      <span className="cx-job-cmd" id={commandId} title={job.command}>{job.command}</span>
+                      <span className={"cx-job-meta tone-" + icon.tone}>{jobMeta(job)}</span>
+                    </div>
                     <button
                       type="button"
                       className={"cx-job-btn" + (logsOpen ? " is-on" : "")}
                       aria-expanded={logsOpen}
-                      aria-controls={logsId}
+                      aria-controls={logsOpen ? logsId : undefined}
+                      aria-describedby={commandId}
                       onClick={() => toggleLogs(job.id)}
                     >
-                      Logs
+                      Logs <Ic name={logsOpen ? "chevron-up" : "chevron-down"} size={13} />
                     </button>
                     {job.status === "running" ? (
                       <button
                         type="button"
                         className="cx-job-btn cx-job-stop"
+                        aria-describedby={commandId}
                         disabled={busy}
                         onClick={() => void stop(job.id)}
                       >
@@ -297,9 +328,10 @@ export function ComposerTray({
                     ) : null}
                   </div>
                   {logsOpen ? (
-                    <pre className="cx-job-log" id={logsId}>
-                      {job.tail || "No output yet."}
-                    </pre>
+                    <div id={logsId}>
+                      <pre className="cx-job-log" tabIndex={0}>{job.tail || "No output yet."}</pre>
+                      {details && <div className="cx-job-logfoot">{details}</div>}
+                    </div>
                   ) : null}
                   {stopErrors[job.id] ? (
                     <p className="cx-job-error" role="alert">
@@ -312,7 +344,9 @@ export function ComposerTray({
           })}
         </div>
       ) : null}
-      </div>
     </div>
   );
+
+  // Keep the toolbar button mounted so it retains focus when toggled.
+  return <>{toggle}{tray}</>;
 }

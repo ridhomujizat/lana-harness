@@ -56,7 +56,70 @@ describe("composer tray", () => {
     expect(screen.getByText("1 done")).toBeTruthy();
   });
 
-  it("shows a pulsing pill with the running count", async () => {
+  it("separates failed and stopped jobs from successes and puts exit codes in logs", async () => {
+    vi.mocked(listSessionJobs).mockResolvedValue([
+      makeJob({ status: "exited", exit_code: 1, command: "npm run lint" }),
+      makeJob({ id: "other", status: "killed" }),
+    ]);
+    render(<ComposerTray sessionId="s1" />);
+    expect(await screen.findByText("1 failed")).toBeTruthy();
+    expect(screen.getByText("1 stopped")).toBeTruthy();
+    expect(screen.queryByText(/done/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Background" }));
+    expect(screen.queryByText("Exit code 1")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Logs", description: "npm run lint" }));
+    expect(screen.getByText("Exit code 1")).toBeTruthy();
+  });
+
+  it("opens an empty panel before the first message without querying jobs", () => {
+    render(<ComposerTray sessionId="" open />);
+    expect(screen.getByText(/No background tasks/)).toBeTruthy();
+    expect(listSessionJobs).not.toHaveBeenCalled();
+  });
+
+  it("moves completed tasks into the room toolbar and opens their logs on demand", async () => {
+    const slot = document.createElement("span");
+    document.body.append(slot);
+    try {
+      vi.mocked(listSessionJobs).mockResolvedValue([makeJob({ status: "exited", tail: "OK" })]);
+      const { container } = render(<ComposerTray sessionId="s1" taskSlot={slot} />);
+      const button = await screen.findByRole("button", { name: "Background tasks, 1 completed" });
+      expect(slot.contains(button)).toBe(true);
+      expect(container.querySelector(".cx-tray")).toBeNull();
+      button.focus();
+      fireEvent.click(button);
+      expect(document.activeElement).toBe(button);
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name: "Logs" }));
+      expect(screen.getByText("OK")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Close background tasks" }));
+      expect(container.querySelector(".cx-tray")).toBeNull();
+    } finally {
+      slot.remove();
+    }
+  });
+
+  it("keeps a running command and its details out of the room until expanded", async () => {
+    const slot = document.createElement("span");
+    document.body.append(slot);
+    try {
+      vi.mocked(listSessionJobs).mockResolvedValue([makeJob({ started_at: Date.now() - 60000 })]);
+      const { container } = render(<ComposerTray sessionId="s1" taskSlot={slot} />);
+      const button = await screen.findByRole("button", { name: "Background tasks, 1 running" });
+      expect(slot.contains(button)).toBe(true);
+      expect(button.textContent).toContain("1 running");
+      expect(button.textContent).toContain("1m");
+      expect(container.querySelector(".cx-tray")).toBeNull();
+      expect(screen.queryByText("sleep 30")).toBeNull();
+      fireEvent.click(button);
+      expect(screen.getByText("sleep 30")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    } finally {
+      slot.remove();
+    }
+  });
+
+  it("shows a spinner with the running count", async () => {
     vi.mocked(listSessionJobs).mockResolvedValue([
       makeJob({ id: "bash-1" }),
       makeJob({ id: "bash-2" }),
@@ -77,14 +140,17 @@ describe("composer tray", () => {
     ]);
 
     const { container } = render(<ComposerTray sessionId="s1" />);
-    fireEvent.click(await screen.findByRole("button", { name: "1 background task running" }));
+    const button = await screen.findByRole("button", { name: "1 background task running" });
+    expect(screen.getByText("1m")).toBeTruthy();
+    expect(screen.queryByText("cmd-run")).toBeNull();
+    fireEvent.click(button);
 
     const commands = Array.from(
       container.querySelectorAll(".cx-tray-list .cx-job .cx-job-cmd")
     ).map((node) => node.textContent);
     expect(commands).toEqual(["cmd-run", "cmd-new", "cmd-old"]);
-    expect(screen.getByText(/^exited 1/)).toBeTruthy();
-    expect(screen.getByText(/^exited 0/)).toBeTruthy();
+    expect(screen.getByText(/^Failed/)).toBeTruthy();
+    expect(screen.getByText(/^Completed/)).toBeTruthy();
   });
 
   it("shows the tail in a pre when Logs is toggled", async () => {
@@ -151,7 +217,7 @@ describe("composer tray", () => {
     });
     /* The other job still runs, so the pill stays and one Stop remains. */
     expect(screen.getAllByRole("button", { name: "Stop" })).toHaveLength(1);
-    expect(screen.getByText(/^stopped/)).toBeTruthy();
+    expect(screen.getByText(/^Stopped/)).toBeTruthy();
   });
 
   it("shows a stop error in the row", async () => {
@@ -231,7 +297,7 @@ describe("composer tray", () => {
     const onOpenChange = vi.fn();
 
     render(<ComposerTray sessionId="s1" open onOpenChange={onOpenChange} />);
-    expect(await screen.findByText(/^stopped/)).toBeTruthy();
+    expect(await screen.findByText(/^Stopped/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close background tasks" }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });

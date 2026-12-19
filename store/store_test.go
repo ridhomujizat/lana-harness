@@ -2221,3 +2221,51 @@ func containsText(texts []string, want string) bool {
 	}
 	return false
 }
+
+func TestCountRoomUnread(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTest(t)
+	room := createSession(t, s)
+	appendEvents := func(session string, drafts ...core.EventDraft) int64 {
+		t.Helper()
+		events, err := s.Append(ctx, session, drafts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return events[len(events)-1].CreatedAt
+	}
+	check := func(since, want int64) {
+		t.Helper()
+		if got, err := s.CountRoomUnread(ctx, room.Agent, since); err != nil || got != want {
+			t.Fatalf("unread after %d = %d, %v; want %d", since, got, err, want)
+		}
+	}
+	text := core.ContentBlock{Kind: core.BlockText, Text: "hello"}
+	tool := core.ContentBlock{Kind: core.BlockToolUse, Name: "tool_search"}
+	message := func(stop string, blocks ...core.ContentBlock) core.EventDraft {
+		return core.EventDraft{Kind: core.KindAssistantMessage, Payload: core.AssistantMessage{V: 1, StopReason: stop, Content: blocks}}
+	}
+	appendEvents(room.ID,
+		core.EventDraft{Kind: core.KindUserMessage, Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{text}}},
+		message("tool_use", tool), message("tool_use", text), message("", text, tool),
+		message("", core.ContentBlock{Kind: core.BlockThinking, Text: "thinking"}),
+		message("end_turn", core.ContentBlock{Kind: core.BlockText, Text: "  "}),
+		core.EventDraft{Kind: core.KindAssistantMessage, Payload: core.AssistantMessage{V: 1, Source: "agent", Passed: true}},
+	)
+	for _, info := range []core.NewSession{
+		{Agent: room.Agent, Channel: "workflow", Workspace: t.TempDir()},
+		{Agent: room.Agent, Channel: "web", Workspace: t.TempDir(), ParentSessionID: room.ID},
+		{Agent: "other", Channel: "web", Workspace: t.TempDir()},
+	} {
+		other, err := s.Create(ctx, info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		appendEvents(other.ID, message("end_turn", text))
+	}
+	check(0, 0)
+	at := appendEvents(room.ID, message("end_turn", text, text), message("", text),
+		core.EventDraft{Kind: core.KindQuestionAsked, Payload: map[string]any{"v": 1, "request_id": "q1"}})
+	check(0, 3)
+	check(at, 0)
+}

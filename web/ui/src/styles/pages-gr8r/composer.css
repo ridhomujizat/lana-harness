@@ -1,9 +1,4 @@
-/* Composer redesign (owner 2026-11-25): the chat composer matches the
-   Workbench Claude chat composer (spec 71, workbench-chat.css) — a shell
-   with a thin line, the field with send inside it, and the toolbar under
-   the field — with near-square corners, and the Background row as a
-   narrower tab docked on the shell so the outline steps like a stair. */
-
+/* Session and room composers share the background task tray. */
 .cx {
   --cx-line: color-mix(in srgb, var(--text) 12%, transparent);
   --cx-line-strong: color-mix(in srgb, var(--text) 20%, transparent);
@@ -26,12 +21,6 @@
   border: 1px solid var(--cx-line);
   border-radius: var(--r-sm, 6px);
   background: var(--cx-card);
-}
-
-/* Under the Background tab the gap between the tab's box and the field
-   equals the 3 px frame on every other side (the shared line counts 1). */
-.cx-tray + .cx-shell {
-  padding-top: 2px;
 }
 
 .cx-shell > .cx-field,
@@ -162,51 +151,109 @@
   text-align: center;
 }
 
-/* In page chats the text and tools share one surface. */
+/* Room and project prompts keep the entire first row for writing. */
+.cx.is-compact {
+  --prompt-size: 15px;
+  --prompt-action: 34px;
+}
+
 .cx.is-compact .cx-shell {
-  border-color: var(--cx-line-strong);
-  border-radius: var(--r-lg);
+  gap: 8px;
+  padding: 12px 11px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
   background: var(--surface);
-  padding: 6px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 4%);
+  transition: border-color var(--dur), box-shadow var(--dur);
 }
 
 .cx.is-compact .cx-shell:focus-within {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--text-brand-primary) 48%, var(--border-strong));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--text-brand-primary) 8%, transparent);
 }
 
 .cx.is-compact .cx-shell > .cx-field,
 .cx.is-compact .cx-shell > .cx-field:focus-within {
+  min-width: 0;
+  padding: 0 5px;
   border: 0;
+  background: transparent;
   box-shadow: none;
-  padding: 5px 6px 0 8px;
+  cursor: text;
+}
+
+/* The mention mirror in group-chat.css uses the same type size. */
+.cx.is-compact .cx-field-row textarea {
+  font-size: var(--prompt-size);
+  field-sizing: content;
+  width: 100%;
+  min-height: 30px;
+  max-height: min(220px, 30dvh);
+  margin: 0;
+  caret-color: var(--text);
+}
+
+.cx-context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .cx.is-compact .cx-bar {
   padding: 0;
-  gap: 4px;
+  gap: 6px;
 }
 
-.cx.is-compact .cx-bar :is(.btn, .ibtn) {
-  min-height: 32px;
-  min-width: 32px;
-  border-radius: var(--r-sm);
+.cx.is-compact .cx-bar :is(.ibtn, .ctx-ring, .cx-send-btn) {
+  min-width: var(--prompt-action);
+  min-height: var(--prompt-action);
+  border-radius: var(--r-full);
 }
 
-.cx .cx-bar .gc-commands span {
-  display: grid;
-  place-items: center;
+.cx.is-compact .cx-bar .ibtn {
+  padding: 0;
+  color: var(--text-2);
+}
+
+.cx.is-compact .room-attach .ibtn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.cx.is-compact .room-attach svg {
   width: 17px;
   height: 17px;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  font: 600 12px/1 var(--font-mono, monospace);
 }
-.cx .cx-bar .gc-commands[aria-expanded="true"],
+
+.cx.is-compact .cx-bar .gc-commands {
+  width: auto;
+  gap: 7px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  border-radius: var(--r);
+}
+
+.gc-commands kbd {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 19px;
+  box-sizing: border-box;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  color: inherit;
+  background: var(--surface-2);
+  font: 500 13px/1 var(--mono);
+}
+
+.cx.is-compact .cx-bar .gc-commands[aria-expanded="true"],
 .gc-discussion-mode,
 .gc-command-tag {
   color: var(--text-brand-primary);
   background: var(--bg-brand-primary);
 }
+
 .gc-discussion-mode {
   display: inline-flex;
   align-items: center;
@@ -215,352 +262,412 @@
   height: 26px;
   border: none;
   box-shadow: none;
-  border-radius: 6px;
-  font: 500 12px var(--font-mono, monospace);
+  border-radius: var(--r-sm);
+  font: 500 12px var(--mono);
   cursor: pointer;
 }
 
-.cx.is-compact .cx-send-btn {
-  border-radius: var(--r-md, 6px);
+.cx.is-compact .cx-bar button:focus-visible {
+  outline: 2px solid var(--text-brand-primary);
+  outline-offset: 2px;
 }
 
-@media (max-width: 720px) {
-  .cx.is-compact .cx-bar :is(.btn, .ibtn),
-  .cx.is-compact .cx-send-btn {
-    min-width: 36px;
-    min-height: 36px;
+.cx.is-compact .cx-send-btn:not(.is-stop) {
+  color: var(--on-accent);
+  background: var(--bg-brand-solid);
+}
+
+.cx.is-compact .cx-send-btn:not(.is-stop):disabled {
+  color: var(--text-3);
+  background: var(--surface-3);
+  opacity: 1;
+}
+
+.cx.is-compact .cx-send-btn:not(.is-stop):enabled:hover {
+  background: var(--bg-brand-solid-hover);
+}
+
+.cx.is-compact .ctx-meter {
+  position: static;
+}
+
+.cx.is-compact .ctx-ring {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  gap: 5px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cx.is-compact .ctx-ring svg {
+  width: 17px;
+  height: 17px;
+}
+
+.cx.is-compact .ctx-pop {
+  right: 0;
+  width: min(320px, 100%);
+  max-height: 50dvh;
+  overflow-y: auto;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+
+.room-slot:empty {
+  display: none;
+}
+
+/* Keep the same button positions in narrow rooms and in the floating panel. */
+@container composer (max-width: 336px) {
+  .gc-commands span { display: none; }
+  .cx.is-compact .cx-bar .gc-commands { padding: 0; }
+  .cx.is-compact .cx-shell { padding-inline: 8px; }
+}
+
+@container composer (max-width: 242px) {
+  .ctx-percent { display: none; }
+  .cx.is-compact .cx-bar { gap: 2px; }
+  .cx.is-compact .ctx-ring { padding: 0; }
+}
+
+/* A compact request can outlast the context popover. Keep its status in
+   the room, above the input even while reading previous messages. */
+.room-compact {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 4px 12px;
+  min-height: 36px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.room-compact.is-done > svg { color: var(--green); }
+.room-compact.is-error { color: var(--red); }
+.room-compact.is-pending { color: var(--text-brand-primary); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .room-compact.is-pending > svg {
+    animation: room-compress 1.15s ease-in-out infinite alternate;
   }
 }
 
-/* ---- Background row (like .wbc-tray) ---------------------------- */
+@keyframes room-compress {
+  from { transform: scale(1.12); }
+  to { transform: scale(.72); opacity: .6; }
+}
 
-/* The Background tab: narrower than the shell, docked on its top edge with
-   one shared line, so the two read as one stepped frame. */
+@media (max-width: 720px), (pointer: coarse) {
+  .cx.is-compact {
+    --prompt-size: 16px;
+    --prompt-action: 40px;
+  }
+  .cx.is-compact .cx-shell {
+    gap: 8px;
+    padding-block: 12px 8px;
+  }
+}
+
+.cx-tasks-slot { display: inline-flex; }
+.cx-tasks-slot:empty { display: none; }
+
+.cx-tasks {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--prompt-action);
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cx-tasks-ok { color: var(--green); }
+.cx-tasks-time {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.cx-tasks:hover, .cx-tasks[aria-expanded="true"] { background: var(--surface-2); }
+
+.cx-tasks-count {
+  min-width: 18px;
+  padding: 3px 4px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  border-radius: var(--r-sm);
+  font-size: 11px;
+  line-height: 12px;
+}
+
+@container composer (max-width: 478px) {
+  .cx-tasks-time { display: none; }
+}
+
+@container composer (max-width: 414px) {
+  .cx-tasks-label { display: none; }
+  .cx-tasks { gap: 4px; padding-inline: 5px; }
+}
+
+@container composer (max-width: 385px) {
+  .cx-bar:has(.cx-tasks) .gc-commands span { display: none; }
+  .cx.is-compact .cx-bar:has(.cx-tasks) .gc-commands { padding: 0; }
+}
+
+@container composer (max-width: 285px) {
+  .cx-bar:has(.cx-tasks) .ctx-percent { display: none; }
+}
+
+/* The tray sits behind the prompt. The rounded overlap is decorative;
+   the task controls and list stay above the input's top edge. */
 .cx-tray {
-  position: relative;
-  z-index: 1;
-  margin: 0 14px -1px;
-  padding: 3px 3px 0;
-  border: 1px solid var(--cx-line);
-  border-bottom: 0;
-  border-radius: var(--r-sm, 6px) var(--r-sm, 6px) 0 0;
-  background: var(--cx-card);
+  container: tasks / inline-size;
+  min-width: 0;
+  margin-bottom: 6px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
 }
 
-/* Inside the tab, the same inner box as the input field. */
-.cx-tray-box {
-  padding: 2px;
-  border: 1px solid var(--cx-line-strong);
-  border-radius: var(--r-sm, 6px) var(--r-sm, 6px) 0 0;
-  background: var(--cx-bg);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+.cx.is-compact .cx-tray {
+  margin-bottom: -18px;
+  padding-bottom: 18px;
+  border-radius: 18px 18px 0 0;
+  border-bottom: none;
 }
 
-.cx-tray-head {
+.cx-tray-headrow,
+.cx-job-head,
+.cx-tray-error {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
   gap: 8px;
-  width: 100%;
-  height: 28px;
-  min-height: 0;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 3px;
-  background: none;
-  color: var(--cx-dim);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
+  min-width: 0;
 }
 
 .cx-tray-headrow {
-  display: flex;
+  padding: 3px 10px;
+}
+
+.cx-tray-head,
+.cx-job-btn {
+  display: inline-flex;
   align-items: center;
-  gap: 2px;
-}
-
-.cx-tray-head {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.cx-tray-head:hover {
-  background: var(--cx-hover);
-}
-
-/* No app-wide focus ring on a mouse click; keyboard focus stays visible. */
-.cx-tray-head:focus,
-.cx-tray-close:focus,
-.cx-job-btn:focus {
-  outline: none;
-  box-shadow: none;
-}
-
-.cx-tray-head:focus-visible,
-.cx-tray-close:focus-visible,
-.cx-job-btn:focus-visible {
-  outline: 1px solid var(--cx-line-strong);
-  outline-offset: -1px;
-}
-
-.cx-tray-close {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: none;
-  color: var(--cx-dim);
+  height: auto;
+  min-height: 30px;
+  padding: 0 9px;
+  gap: 5px;
+  border: none;
+  border-radius: var(--r);
+  color: var(--text-2);
+  background: transparent;
+  font: inherit;
+  font-weight: 500;
   cursor: pointer;
 }
 
-.cx-tray-close:hover {
-  background: var(--cx-hover);
+.cx-tray-head {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  gap: 9px;
+  padding: 0 5px;
+  text-align: left;
+}
+
+.cx-tray-head:hover,
+.cx-job-btn:hover,
+.cx-job-btn.is-on {
   color: var(--text);
+  background: var(--surface-3);
+}
+
+.cx-tray :focus-visible {
+  outline: 2px solid var(--text-brand-primary);
+  outline-offset: -2px;
 }
 
 .cx-tray-title {
-  flex: none;
-  color: var(--text);
+  color: var(--text-2);
   font-weight: 500;
+  line-height: 1.4;
 }
 
 .cx-tray-sub {
-  flex: none;
-  color: var(--cx-dim);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  font-size: 12px;
+  color: var(--text-3);
+  font-weight: 400;
 }
 
-.cx-tray-peek {
+.cx-tray-sub > span { white-space: nowrap; }
+.cx-tray-chevron { margin-left: auto; }
+.cx-tray-head svg, .cx-job-ico { flex: none; }
+
+.cx-tray-elapsed {
+  color: var(--text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.cx-job-cmd {
   min-width: 0;
   overflow: hidden;
-  color: var(--cx-dim);
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .cx-tray-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  max-height: min(320px, 40vh);
-  margin-top: 2px;
-  padding: 2px 0 0;
+  max-height: min(300px, 32dvh);
+  margin: 0 6px 6px;
   overflow-y: auto;
-  border-top: 1px solid var(--cx-line);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border-radius: 11px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
 }
 
-.cx-tray-actions {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0 6px 2px;
+.cx-tray-list > [role="listitem"] + [role="listitem"] {
+  border-top: 1px solid var(--divider);
 }
 
-.cx-run {
-  color: var(--text);
-}
-
-.cx-sp {
-  flex: 1 1 auto;
-}
+.cx-run, .cx-job-ico.tone-running { color: var(--text-brand-primary); }
+.cx-job-ico.tone-ok { color: var(--green); }
+.cx-job-ico.tone-stopped { color: var(--text-3); }
+.cx-tray .tone-err, .cx-failed, .cx-job-error, .cx-tray-error { color: var(--red); }
 
 .cx-spin {
   animation: cx-spin 1s linear infinite;
 }
 
 @keyframes cx-spin {
-  to {
-    transform: rotate(360deg);
-  }
+  to { transform: rotate(360deg); }
 }
 
-.cx-tray-error {
-  margin: 0 0 6px;
-  color: var(--red);
-  font-size: var(--fs-xs);
-}
-
-/* ---- task panel ------------------------------------------------ */
-
-.cx-link {
-  min-height: 0;
-  padding: 2px 4px;
-  border: 0;
-  background: none;
-  color: var(--text-3);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.cx-link:hover {
-  color: var(--text);
-}
-
-.cx-tasks-empty {
+.cx-tray-error, .cx-tasks-empty {
+  justify-content: space-between;
+  padding: 10px 12px;
   margin: 0;
-  padding: 6px 8px 8px;
-  color: var(--text-3);
-  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
+.cx-tasks-empty { color: var(--text-3); }
 .cx-group {
-  padding: 8px 8px 2px;
-  color: var(--text-4);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  color: var(--text-3);
+  padding: 6px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  background: var(--surface-2);
 }
 
 .cx-job {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 2px 4px 2px 8px;
-  border-radius: 3px;
+  padding: 9px 8px 9px 11px;
 }
 
-.cx-job:hover,
-.cx-job.is-open {
-  background: var(--cx-hover);
-}
-
-.cx-job.is-done .cx-job-cmd {
-  color: var(--cx-dim);
-}
-
-.cx-job-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.cx-job-detail {
+  flex: 1;
+  display: grid;
+  gap: 2px;
   min-width: 0;
-  min-height: 28px;
-}
-
-.cx-job-ico {
-  flex: none;
-}
-
-.cx-job-ico.tone-running {
-  color: var(--text);
-}
-
-.cx-job-ico.tone-ok {
-  color: var(--green);
-}
-
-.cx-job-ico.tone-err {
-  color: var(--red);
-}
-
-.cx-job-ico.tone-stopped {
-  color: var(--text-3);
 }
 
 .cx-job-cmd {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text);
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font: 500 12.5px/1.5 var(--mono);
+}
+
+.cx-job.is-open .cx-job-cmd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 6em;
+  overflow-y: auto;
 }
 
 .cx-job-meta {
-  flex: none;
-  color: var(--cx-dim);
   font-size: 11.5px;
+  color: var(--text-3);
+  line-height: 1.45;
   font-variant-numeric: tabular-nums;
 }
 
-.cx-job-meta.tone-err {
-  color: var(--red);
-}
-
 .cx-job-btn {
-  display: inline-flex;
   flex: none;
-  align-items: center;
-  gap: 5px;
-  height: 22px;
-  min-height: 0;
-  padding: 0 6px;
-  border: 1px solid transparent;
-  border-radius: 3px;
-  background: none;
-  color: var(--text-2);
-  font: inherit;
   font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
 }
 
-.cx-job-btn:hover,
-.cx-job-btn.is-on {
-  background: var(--surface-3);
-  color: var(--text);
-}
+.cx-job-btn.is-on { background: var(--surface-2); }
+.cx-job-btn:disabled { opacity: 0.6; cursor: default; }
+.cx-job-stop { color: var(--red); }
+.cx-job-stop:hover:enabled { background: var(--red-soft); color: var(--red); }
 
-.cx-job-stop {
-  color: var(--red);
-}
-
-.cx-job-btn:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.cx-stop-sq {
-  width: 8px;
-  height: 8px;
-  border-radius: 1.5px;
-  background: var(--red);
-}
-
-.cx-job-log {
-  max-height: 200px;
-  margin: 0;
-  padding: 9px 11px;
+.cx-job-log, .job-notice-tail {
+  max-height: min(180px, 19dvh);
+  margin: 8px 0 0;
+  padding: 10px 12px;
   overflow: auto;
-  border: 1px solid var(--cx-line);
-  border-radius: 3px;
-  background: var(--cx-bg);
+  scrollbar-width: thin;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--sunken);
   color: var(--text-2);
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 11.5px;
-  line-height: 1.6;
+  font: 12px/1.6 var(--mono);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .cx-job-logfoot {
-  padding: 0 2px;
-  color: var(--text-4);
-  font-size: 11px;
+  font: 11px/1.5 var(--mono);
+  color: var(--text-3);
+  margin: 5px 3px 0;
 }
 
 .cx-job-error {
-  margin: 0;
-  color: var(--red);
-  font-size: 11.5px;
+  margin: 5px 0 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@container tasks (max-width: 440px) {
+  .cx-job-head, .cx-tray-headrow { gap: 3px; }
+  .cx-job-ico { margin-right: 4px; }
+  .cx-job-btn { padding-inline: 7px; min-height: 36px; }
+  .cx-job { padding-inline: 8px 4px; }
+  .cx-tray-head { gap: 6px; }
+  .cx-tray-headrow { padding-inline: 6px; }
+}
+
+@container tasks (max-width: 315px) {
+  .cx-tray-elapsed { display: none; }
+  .cx-tray-head { display: grid; grid-template-columns: auto 1fr auto; padding-block: 6px; }
+  .cx-tray-chevron { grid-column: 3; grid-row: 1; }
+  .cx-tray-sub { grid-column: 2 / -1; grid-row: 2; }
+  .cx-job-head { flex-wrap: wrap; }
+  .cx-job-detail { flex-basis: calc(100% - 25px); }
+  .cx-job-detail + .cx-job-btn { margin-left: 20px; }
 }
 
 .cx.is-dock .cx-shell {
-  padding: 3px;
-}
-
-.cx.is-dock .cx-tray {
-  margin: 0 10px -1px;
+  padding: 12px 8px 8px;
+  gap: 6px;
 }
 
 /* ---- slash menu and mentions: the same boxy raised surface ------ */
@@ -651,9 +758,9 @@
   border-radius: 3px;
 }
 
-/* Group commands sit above the whole input, clear of the focus border. */
+/* Room commands sit above the whole input, clear of the focus border. */
 .slash-menu.is-compact {
-  bottom: calc(100% + 16px);
+  bottom: calc(100% + 8px);
   max-width: 390px;
   max-height: min(40dvh, 250px);
   gap: 2px;
@@ -715,6 +822,8 @@
 /* ---- job notice line in the transcript (REQ-JBN-020) ------------ */
 
 .job-notice {
+  container: notice / inline-size;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -729,8 +838,8 @@
   min-height: 0;
   padding: 7px 10px 7px 8px;
   border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--sunken, var(--bg));
+  border-radius: 12px;
+  background: var(--surface-2);
   color: var(--text);
   font: inherit;
   text-align: left;
@@ -747,7 +856,7 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 4px;
+  border-radius: 50%;
   background: color-mix(in srgb, var(--text-3) 14%, transparent);
   color: var(--text-3);
 }
@@ -815,29 +924,18 @@
   transform: rotate(90deg);
 }
 
-.job-notice-tail {
-  max-height: 240px;
-  margin: 0;
-  padding: 9px 11px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--sunken, var(--bg));
-  color: var(--text-2);
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 11.5px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
+.job-notice-tail { margin: 0; }
+
+@container notice (max-width: 460px) {
+  .job-notice-row { height: auto; flex-wrap: wrap; gap: 6px; }
+  .job-notice-cmd { order: 1; width: 100%; padding-left: 30px; }
+  .job-notice-label { flex: 1; }
 }
 
 /* ---- phones ---------------------------------------------------- */
 
 @media (max-width: 760px) {
   .cx-hint {
-    display: none;
-  }
-  .cx-tray-peek {
     display: none;
   }
 }
@@ -850,7 +948,7 @@
 
 /* ---- owner bubble (owner 2026-11-25) ----------------------------- */
 
-/* The same corners as the chat list rows (--r-sm), like the composer. */
+/* The same corners as the chat list rows (--r-sm). */
 .chat-bubble,
 .room-timeline .chat-bubble {
   border-radius: var(--r-sm, 6px);

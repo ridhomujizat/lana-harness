@@ -80,7 +80,7 @@ import { SendToAgentDialog } from "./project-send";
 import { ContinueElsewhereDialog } from "./project-continue";
 import { storedAttachments } from "./session";
 import { useNarrow } from "../app/Sidebar";
-import { buildTurns, ReplyChip, TurnBlock, turnMood, UserBubble } from "./turn";
+import { activityPhrase, buildTurns, ReplyChip, TurnBlock, turnMood, UserBubble } from "./turn";
 import type { ChatTurn, LiveTurnState, ReplyTarget, ThreadItem } from "./turn";
 
 /* The room timeline of REQ-ROOM-002 to REQ-ROOM-005. It joins the room's
@@ -195,29 +195,6 @@ function dayLabel(ms: number): string {
     return "Yesterday";
   }
   return date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
-}
-
-/* REQ-ROOM-004: the activity line maps the latest tool frame to a short verb. */
-const ACTIVITY_PHRASES: Record<string, string> = {
-  bash: "running bash",
-  terminal: "running a command",
-  read_file: "reading files",
-  glob: "searching files",
-  grep: "searching the text",
-  write_file: "writing files",
-  edit_file: "editing files",
-  web_fetch: "fetching a page",
-  web_search: "searching the web",
-  task: "delegating a task",
-  task_continue: "continuing a task",
-  memory_read: "reading memory",
-  memory_write: "writing memory",
-  skill_load: "loading a skill",
-};
-
-export function activityPhrase(name: string): string {
-  const key = String(name || "").toLowerCase();
-  return ACTIVITY_PHRASES[key] || (key ? "using " + key : "thinking");
 }
 
 function stringOf(value: unknown): string {
@@ -555,6 +532,12 @@ export function RoomView({
   const narrow = useNarrow();
   /* API-WF-021: the reply of a workflow chat command shown above the composer. */
   const [commandReply, setCommandReply] = useState("");
+  const [compact, setCompact] = useState<{
+    session: string;
+    phase: "pending" | "done" | "error";
+    message: string;
+  } | null>(null);
+  const [usageVersion, setUsageVersion] = useState(0);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [events, setEvents] = useState<Record<string, SessionEvent[]>>({});
   const [hasMore, setHasMore] = useState(false);
@@ -598,6 +581,7 @@ export function RoomView({
   const [jobRefresh, setJobRefresh] = useState(0);
   /* The composer tray's background task panel; /tasks opens it. */
   const [tasksOpen, setTasksOpen] = useState(false);
+  const [taskSlot, setTaskSlot] = useState<HTMLSpanElement | null>(null);
   const [cancelling, setCancelling] = useState(false);
   /* Spec 85 REQ-ARC-009: the header ⋯ menu. */
   const [menuOpen, setMenuOpen] = useState(false);
@@ -729,7 +713,7 @@ export function RoomView({
     {
       name: "new",
       title: "New session",
-      description: team ? "Start a fresh session" : "Start a fresh conversation; the messages above stay but are not sent again.",
+      description: "Start a fresh session",
       icon: "square-pen",
       group: "Session",
       run: () => setNewTopic(true),
@@ -737,7 +721,7 @@ export function RoomView({
     {
       name: "compact",
       title: "Compact",
-      description: team ? "Summarize and continue" : "Summarize this session so far to save tokens, then keep going.",
+      description: "Summarize and continue",
       icon: "minimize-2",
       group: "Session",
       run: () => void compactNow(),
@@ -766,7 +750,7 @@ export function RoomView({
     slashCommands.push({
       name: "tasks",
       title: "Background tasks",
-      description: "Show this session's background tasks, their logs, and Stop.",
+      description: "View background tasks",
       icon: "square-terminal",
       group: "Work",
       run: () => setTasksOpen(true),
@@ -774,10 +758,10 @@ export function RoomView({
   }
   const slash = useSlashMenu(draft, setDraft, slashCommands);
   useLayoutEffect(() => {
-    if (team && slash.open) {
+    if (slash.open) {
       document.getElementById(slash.id + "-" + slash.index)?.scrollIntoView?.({ block: "nearest" });
     }
-  }, [team, slash.id, slash.index, slash.open]);
+  }, [slash.id, slash.index, slash.open]);
 
   const loadEvents = useCallback(async (ids: string[]) => {
     if (ids.length === 0) {
@@ -1217,6 +1201,7 @@ export function RoomView({
             }
             setLiveTool(stringOf(frame.name));
           }
+          if (frame.kind === "tool_result") setLiveTool("");
           return;
         }
         if (frame.kind === "speaker") {
@@ -1254,6 +1239,7 @@ export function RoomView({
           return;
         }
         if (frame.kind === "tool_result" || frame.kind === "step_retry") {
+          setLiveTool("");
           setLiveThinking(false);
           setLiveText("");
         }
@@ -1307,16 +1293,26 @@ export function RoomView({
     };
   }, [newestId, newestLoaded, finishLive, receiveSecret]);
 
-  /* REQ-ROOM-005: the room is marked read one second after open or a new
-     message, so a burst of rows does not spam the endpoint. */
-  const lastMessageAt = room.last_message ? room.last_message.at : 0;
-  const lastMessageSession = room.last_message ? room.last_message.session_id : "";
+  /* REQ-ROOM-005: debounce visible reads. A question can increase unread
+     without changing last_message. A background tab should never clear it. */
+  const lastMessageAt = room.last_message?.at;
+  const lastMessageSession = room.last_message?.session_id;
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void markRoomRead(room.name).catch(() => undefined);
-    }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [room.name, lastMessageAt, lastMessageSession]);
+    let timer: number | undefined;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (document.hidden) return;
+      timer = window.setTimeout(() => {
+        void markRoomRead(room.name).catch(() => undefined);
+      }, 1000);
+    };
+    schedule();
+    document.addEventListener("visibilitychange", schedule);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", schedule);
+    };
+  }, [room.name, lastMessageAt, lastMessageSession, room.unread]);
 
   const nodes = useMemo<TimelineNode[]>(() => {
     /* REQ-ROOM-002: build the visible items of each segment first, so a segment
@@ -1507,6 +1503,14 @@ export function RoomView({
     }
     return "";
   }, [segments, project, focusSession]);
+
+  const compactStatus = compact?.session === currentWebSessionId ? compact : null;
+  const compacting = compactStatus?.phase === "pending";
+  useEffect(() => {
+    if (compact?.phase !== "done") return;
+    const timer = window.setTimeout(() => setCompact(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [compact]);
 
   /* REQ-CHF-009: files dropped anywhere on the room become draft files, like
      the paperclip. Uploads go to the room's web session, so a room without one
@@ -1720,14 +1724,19 @@ export function RoomView({
   }
 
   async function sendMessage() {
-    if (readOnlyReason) return;
-    if (team && slash.open) {
+    if (readOnlyReason || compacting) return;
+    if (slash.open) {
       const selected = slash.matches[slash.index];
       if (selected) slash.pick(selected);
       inputRef.current?.focus();
       return;
     }
     let text = draft.trim();
+    if (/^\/compact$/i.test(text)) {
+      setDraft("");
+      void compactNow();
+      return;
+    }
     const files = attachmentDraft.items.slice();
     if ((!text && files.length === 0) || sending) {
       return;
@@ -1796,6 +1805,7 @@ export function RoomView({
     setActionError("");
     setActionDetails([]);
     setCommandReply("");
+    setCompact(null);
     setDraft("");
     pinToBottom(scrollRef, stickRef);
     try {
@@ -1906,7 +1916,7 @@ export function RoomView({
   }
 
   const placeholder = team
-    ? discuss ? "What should the team discuss?" : "Message the team…  / commands, @ mention"
+    ? discuss ? "What should the team discuss?" : "Message the team or @mention…"
     : "Message " + displayLabel(room) + "…";
   const attachDisabled = !currentWebSessionId || sending || uploading;
   const activity = liveTool ? activityPhrase(liveTool) : "thinking";
@@ -2007,20 +2017,28 @@ export function RoomView({
   }
 
   async function compactNow() {
-    if (!currentWebSessionId) {
-      setActionError("Nothing to compact yet.");
+    if (compact?.phase === "pending") return;
+    const session = currentWebSessionId;
+    setActionError("");
+    setCommandReply("");
+    inputRef.current?.focus();
+    if (!session || turnRunning || sending) {
+      setCompact({
+        session, phase: "error",
+        message: !session ? "Nothing to compact yet." : "Wait for the current reply to finish before compacting.",
+      });
       return;
     }
-    setActionError("");
-    setCommandReply("Compacting this session…");
+    setCompact({ session, phase: "pending", message: "Compacting context…" });
     try {
-      const result = await compactSession(currentWebSessionId);
-      setCommandReply(
-        "Session compacted: " + result.tokens_before.toLocaleString() + " → " + result.tokens_after.toLocaleString() + " tokens."
-      );
+      const result = await compactSession(session);
+      setUsageVersion((version) => version + 1);
+      setCompact({
+        session, phase: "done",
+        message: "Context compacted · " + result.tokens_before.toLocaleString() + " → " + result.tokens_after.toLocaleString() + " tokens",
+      });
     } catch (failure) {
-      setCommandReply("");
-      setActionError(errorMessage(failure));
+      setCompact({ session, phase: "error", message: errorMessage(failure) });
     }
   }
 
@@ -2190,6 +2208,11 @@ export function RoomView({
       }
     }
     if (slash.onKeyDown(event)) {
+      return;
+    }
+    if (event.key === "Escape" && tasksOpen) {
+      event.preventDefault();
+      setTasksOpen(false);
       return;
     }
     if (event.key === "Escape" && replyTarget) {
@@ -2739,6 +2762,20 @@ export function RoomView({
         )}
       </div>
 
+      {compactStatus ? (
+        <div
+          className={"room-compact is-" + compactStatus.phase}
+          role={compactStatus.phase === "error" ? "alert" : "status"}
+        >
+          <Ic name={compacting ? "minimize-2" : compactStatus.phase === "done" ? "check" : "triangle-alert"} size={15} />
+          <span>{compactStatus.message}</span>
+          {!compacting ? (
+            <IconButton label="Dismiss compact status" onClick={() => setCompact(null)}>
+              <Ic name="x" size={13} />
+            </IconButton>
+          ) : null}
+        </div>
+      ) : null}
       <div className="room-composer">
         {commandReply ? (
           <div className="alert info" role="status">
@@ -2791,28 +2828,74 @@ export function RoomView({
           ) : null}
         </div>
 
-        {/* Composer redesign (FigCraft "Composer redesign"): the tray tab and the
-            input card each sit in a thick padded frame, the tab docked on the
-            card. */}
         {readOnlyReason ? (
           <p className="alert info" role="status">{readOnlyReason}</p>
         ) : (
-        <div className={"cx" + (variant !== "dock" ? " is-compact" : "") + (turnRunning ? " is-live" : "") + (variant === "dock" ? " is-dock" : "")}>
-        {/* Composer redesign (owner 2026-11-25): one framed shell holds the
-            background row on top, the input field with send inside it, and
-            the toolbar under the field. */}
-        {/* The Background tab docks on the shell's top edge: one stepped
-            outline (owner 2026-11-25). */}
+        <div className={"cx is-compact" + (turnRunning ? " is-live" : "") + (variant === "dock" ? " is-dock" : "")}>
         {!team ? (
           <ComposerTray
             sessionId={currentWebSessionId || ""}
             refreshKey={jobRefresh}
             open={tasksOpen}
             onOpenChange={setTasksOpen}
+            taskSlot={taskSlot}
           />
         ) : null}
-        <div className="cx-shell" ref={shellRef}>
+        <div
+          className="cx-shell"
+          ref={shellRef}
+          onClick={(event) => {
+            if (event.target instanceof Element && event.target.matches(".cx-shell, .cx-field")) {
+              inputRef.current?.focus();
+            }
+          }}
+        >
+          <SlashMenu state={slash} compact />
         <div className="cbox cx-field">
+          {armedProject || (team && discuss) ? (
+            <div className="cx-context">
+              {armedProject ? (
+                <span className="pj-chip-wrap">
+                  <span
+                    className="pj-chip is-armed"
+                    title={projectLabel(armedProject)}
+                  >
+                    <button type="button" className="pj-chip-open" {...projectTrigger}>
+                      <ProjectIcon
+                        icon={projectsById[armedProject]?.icon}
+                        color={projectsById[armedProject]?.color}
+                        size={16}
+                      />
+                      <span className="pj-chip-name">{projectLabel(armedProject)}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="pj-chip-x"
+                      aria-label="Cancel project"
+                      title="Cancel project"
+                      onClick={() => setArmedProject(null)}
+                    >
+                      <Ic name="x" size={11} />
+                    </button>
+                  </span>
+                </span>
+              ) : null}
+              {team && discuss ? (
+                <button
+                  type="button"
+                  className="gc-discussion-mode"
+                  aria-label="Cancel discussion mode"
+                  disabled={sending}
+                  onClick={() => {
+                    setDiscuss(false);
+                    inputRef.current?.focus();
+                  }}
+                >
+                  /discuss <Ic name="x" size={12} />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           {replyTarget ? (
             <ReplyChip target={replyTarget} onCancel={() => setReplyTarget(null)} />
           ) : null}
@@ -2830,7 +2913,6 @@ export function RoomView({
               Uploading…
             </p>
           ) : null}
-          <SlashMenu state={slash} compact={team} />
           {newTopic ? (
             <NewSessionBanner name={team ? "The team" : displayLabel(room)} onCancel={() => setNewTopic(false)} />
           ) : null}
@@ -2916,7 +2998,7 @@ export function RoomView({
             ) : null}
             <textarea
               ref={inputRef}
-              rows={variant === "dock" ? 1 : 2}
+              rows={1}
               aria-label={"Message " + (team ? "the team" : displayLabel(room))}
               aria-autocomplete="list"
               aria-controls={mentionOpen ? mentionListId : slash.open ? slash.id : undefined}
@@ -2926,7 +3008,7 @@ export function RoomView({
                 if (draftMirror.current) draftMirror.current.scrollTop = event.currentTarget.scrollTop;
               }}
               onBlur={() => {
-                if (team && slash.open) slash.dismiss();
+                if (slash.open) slash.dismiss();
                 if (team && mentionOpen) setMentionToken(null);
               }}
               placeholder={placeholder}
@@ -2963,74 +3045,34 @@ export function RoomView({
                 onFiles={attachmentDraft.addFiles}
               />
             </span>
-            {team ? (
-              <IconButton
-                className="gc-commands"
-                label="Commands"
-                tip="Commands (/)"
-                tipPos="top"
-                aria-haspopup="listbox"
-                aria-expanded={slash.open}
-                disabled={sending}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  setMentionToken(null);
-                  inputRef.current?.focus();
-                  if (slash.open) slash.dismiss();
-                  else slash.show();
-                }}
-              >
-                <span aria-hidden="true">/</span>
-              </IconButton>
-            ) : null}
-            {armedProject ? (
-              <span className="pj-chip-wrap">
-                <span
-                  className="pj-chip is-armed"
-                  title={projectLabel(armedProject)}
-                >
-                  <button type="button" className="pj-chip-open" {...projectTrigger}>
-                    <ProjectIcon
-                      icon={projectsById[armedProject]?.icon}
-                      color={projectsById[armedProject]?.color}
-                      size={16}
-                    />
-                    <span className="pj-chip-name">{projectLabel(armedProject)}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="pj-chip-x"
-                    aria-label="Cancel project"
-                    title="Cancel project"
-                    onClick={() => setArmedProject(null)}
-                  >
-                    <Ic name="x" size={11} />
-                  </button>
-                </span>
-              </span>
-            ) : null}
-            {team && discuss ? (
-              <button
-                type="button"
-                className="gc-discussion-mode"
-                aria-label="Cancel discussion mode"
-                disabled={sending}
-                onClick={() => {
-                  setDiscuss(false);
-                  inputRef.current?.focus();
-                }}
-              >
-                /discuss <Ic name="x" size={12} />
-              </button>
-            ) : null}
+            <IconButton
+              className="gc-commands"
+              label="Commands"
+              aria-haspopup="listbox"
+              aria-expanded={slash.open}
+              disabled={sending}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setMentionToken(null);
+                inputRef.current?.focus();
+                if (slash.open) slash.dismiss();
+                else slash.show();
+              }}
+            >
+              <kbd aria-hidden="true">/</kbd>
+              <span>Commands</span>
+            </IconButton>
+            {!team && <span className="cx-tasks-slot" ref={setTaskSlot} />}
             <span className="room-composer-spacer"></span>
             <ContextMeter
               sessionId={currentWebSessionId || ""}
-              refreshKey={(turnRunning ? "run-" : "idle-") + (liveTurnId || "")}
-              busy={turnRunning || sending}
+              refreshKey={(turnRunning ? "run-" : "idle-") + (liveTurnId || "") + "-" + usageVersion}
+              busy={turnRunning || sending || compacting}
+              showPercent
+              onCompact={compactNow}
             />
             <span className="cx-send">
-              {canStop && !draft.trim() && attachmentDraft.items.length === 0 ? (
+              {canStop && !slash.open && !draft.trim() && attachmentDraft.items.length === 0 ? (
                 <button
                   type="button"
                   className="cx-send-btn is-stop"
@@ -3045,13 +3087,13 @@ export function RoomView({
                 <button
                   type="button"
                   className="cx-send-btn"
-                  aria-label={team && slash.open ? "Run command" : "Send message"}
-                  title={team && slash.open ? "Run command" : "Send message"}
-                  onMouseDown={(event) => { if (team && slash.open) event.preventDefault(); }}
-                  disabled={sending || (!draft.trim() && attachmentDraft.items.length === 0 && !(team && slash.open))}
+                  aria-label={slash.open ? "Run command" : "Send message"}
+                  title={compacting ? "Wait for compaction to finish" : slash.open ? "Run command" : "Send message"}
+                  onMouseDown={(event) => { if (slash.open) event.preventDefault(); }}
+                  disabled={sending || compacting || (!draft.trim() && attachmentDraft.items.length === 0 && !slash.open)}
                   onClick={() => void sendMessage()}
                 >
-                  <Ic name="arrow-up" size={16} />
+                  <Ic name={slash.open ? "corner-down-left" : "arrow-up"} size={19} />
                 </button>
               )}
             </span>
