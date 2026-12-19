@@ -856,7 +856,7 @@ export function ProjectPanel({
       return null;
     }
     const folder = project.folder;
-    const openFolderHref = "#/workbench?dir=" + encodeURIComponent(folder);
+    const openFolderHref = "#/projects/" + encodeURIComponent(project.id) + "/instructions";
     const fileCurrent =
       instructionFile && instructionFile.path === instructionPath
         ? instructionFile
@@ -875,7 +875,7 @@ export function ProjectPanel({
               </span>
               <span className="pj-spacer" />
               <Button as="a" size="sm" href={openFolderHref}>
-                Open
+                Edit
               </Button>
             </div>
             <div className="pj-instructions-body">
@@ -896,7 +896,7 @@ export function ProjectPanel({
           <div className="pj-instructions-empty">
             <p>No AGENTS.md in this folder yet.</p>
             <Button as="a" size="sm" href={openFolderHref}>
-              Open folder
+              Create AGENTS.md
             </Button>
           </div>
         )}

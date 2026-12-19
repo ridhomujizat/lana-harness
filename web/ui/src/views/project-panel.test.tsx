@@ -188,10 +188,8 @@ describe("Project panel (REQ-PJ-033)", () => {
     ).toBeTruthy();
     expect(await screen.findByText(/Be nice/)).toBeTruthy();
     expect(screen.getByText("postmen/AGENTS.md")).toBeTruthy();
-    const open = screen.getByRole("link", { name: "Open" });
-    expect(open.getAttribute("href")).toBe(
-      "#/workbench?dir=" + encodeURIComponent("/Users/me/Projects/postmen")
-    );
+    const edit = screen.getByRole("link", { name: "Edit" });
+    expect(edit.getAttribute("href")).toBe("#/projects/postmen/instructions");
     expect(screen.queryByText("Using AGENTS.md from the folder")).toBeNull();
     expect(screen.queryByText("Written in Lana")).toBeNull();
     expect(screen.queryByText("Extra notes")).toBeNull();
