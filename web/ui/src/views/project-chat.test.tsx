@@ -17,8 +17,16 @@ vi.mock("./room-timeline", () => ({
     />
   ),
 }));
+const presenceMock = vi.hoisted(() => ({
+  byName: {} as Record<string, { presence?: { state?: string } }>,
+}));
 vi.mock("./presence", () => ({
-  useRooms: () => ({ rows: [], byName: {}, connected: true, loading: false }),
+  useRooms: () => ({
+    rows: [],
+    byName: presenceMock.byName,
+    connected: true,
+    loading: false,
+  }),
 }));
 vi.mock("../api/projects", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/projects")>();
@@ -94,7 +102,16 @@ function segment(overrides: Partial<Segment> = {}): Segment {
   };
 }
 
+function groupTitleText(group: Element | null | undefined): string {
+  return group?.querySelector(".pcv-group-label")?.textContent || "";
+}
+
+function groupCountText(group: Element | null | undefined): string {
+  return group?.querySelector(".pcv-group-count")?.textContent || "";
+}
+
 beforeEach(() => {
+  presenceMock.byName = {};
   vi.mocked(listProjectChats).mockResolvedValue([
     chat(),
     chat({ session_id: "s2", agent: "postman-creater", title: "API work", status: "running" }),
@@ -115,26 +132,103 @@ afterEach(() => {
 
 describe("Project chat view (REQ-PJ-026)", () => {
   it("passes the project and the focused session to the room and groups the chats", async () => {
-    render(<ProjectChatView project={project()} agent="ui-designer" sessionId="s1" />);
+    const { container } = render(
+      <ProjectChatView project={project()} agent="ui-designer" sessionId="s1" />
+    );
 
     const room = screen.getByTestId("room-view");
     expect(room.getAttribute("data-project")).toBe("postmen");
     expect(room.getAttribute("data-session")).toBe("s1");
     expect(room.getAttribute("data-room")).toBe("ui-designer");
 
-    expect(await screen.findByText("Needs you")).toBeTruthy();
-    expect(screen.getByText("Working")).toBeTruthy();
-    expect(screen.getByText("Recent")).toBeTruthy();
-    expect(screen.getByText("Needs a look")).toBeTruthy();
+    expect(await screen.findByText("Needs a look")).toBeTruthy();
+    const groups = Array.from(container.querySelectorAll(".pcv-group"));
+    expect(groups.map(groupTitleText)).toEqual(["Needs you", "Working", "Recent"]);
+    const [needsGroup, workingGroup, recentGroup] = groups;
+    expect(groupCountText(needsGroup)).toBe("1");
+    expect(groupCountText(workingGroup)).toBe("1");
+    expect(recentGroup?.querySelector(".pcv-group-count")).toBeNull();
+    expect(needsGroup?.querySelector(".pcv-chat-title")?.textContent).toBe("Needs a look");
+    expect(workingGroup?.querySelector(".pcv-chat-title")?.textContent).toBe("API work");
+    expect(recentGroup?.querySelector(".pcv-chat-title")?.textContent).toBe("Older pass");
 
     const active = screen.getByText("Needs a look").closest(".pcv-chat");
     expect(active?.className).toContain("is-on");
     expect(active?.className).not.toContain("is-agent");
+    expect(active?.querySelector(".pcv-chip.needs")?.textContent).toBe("Needs you");
+    expect(active?.querySelector(".pcv-chip.needs .pcv-chip-dot")).toBeTruthy();
+    expect(active?.querySelector(".av.av-sm, .agent-avatar")).toBeTruthy();
+
+    const working = screen.getByText("API work").closest(".pcv-chat");
+    expect(working?.querySelector(".pcv-chip.working")?.textContent).toBe("Working");
+    expect(working?.querySelector(".pcv-chip.working .pcv-chip-dot")).toBeTruthy();
+
+    const recent = screen.getByText("Older pass").closest(".pcv-chat");
+    expect(recent?.querySelector(".pcv-chip")).toBeNull();
+    expect(container.querySelectorAll(".pcv-chat-dot")).toHaveLength(0);
 
     const tabs = screen.getByRole("link", { name: /Instructions/ });
     expect(tabs.getAttribute("href")).toBe("#/projects/postmen/instructions");
     expect(tabs.querySelector("svg")).toBeNull();
     expect(screen.getAllByRole("link", { name: /^(Chats|Files|Instructions|Agents)$/ })).toHaveLength(4);
+  });
+
+  it("shows waiting and failed chips in recent, newest first, with untitled fallback", async () => {
+    vi.mocked(listProjectChats).mockResolvedValue([
+      chat({
+        session_id: "s_old",
+        agent: "postman-creater",
+        title: "",
+        status: "idle",
+        updated_at: 1,
+      }),
+      chat({
+        session_id: "s_wait",
+        agent: "ui-designer",
+        title: "Approval pending",
+        status: "waiting_approval",
+        updated_at: 3,
+      }),
+      chat({
+        session_id: "s_fail",
+        agent: "ui-designer",
+        title: "Broke",
+        status: "failed",
+        updated_at: 2,
+      }),
+    ]);
+
+    const { container } = render(
+      <ProjectChatView project={project()} agent="ui-designer" />
+    );
+
+    await screen.findByText("Approval pending");
+    const groups = Array.from(container.querySelectorAll(".pcv-group"));
+    expect(groups).toHaveLength(1);
+    expect(groupTitleText(groups[0])).toBe("Recent");
+    expect(
+      Array.from(groups[0]?.querySelectorAll(".pcv-chat-title") || []).map(
+        (node) => node.textContent
+      )
+    ).toEqual(["Approval pending", "Broke", "Untitled chat"]);
+
+    const waiting = screen.getByText("Approval pending").closest(".pcv-chat");
+    const waitingChip = waiting?.querySelector(".pcv-chip.waiting");
+    expect(waitingChip?.textContent).toBe("Waiting");
+    expect(waitingChip?.querySelector("svg")).toBeTruthy();
+    expect(waitingChip?.querySelector(".pcv-chip-dot")).toBeNull();
+
+    const failed = screen.getByText("Broke").closest(".pcv-chat");
+    const failedChip = failed?.querySelector(".pcv-chip.failed");
+    expect(failedChip?.textContent).toBe("Failed");
+    expect(failedChip?.querySelector("svg")).toBeTruthy();
+
+    const untitled = screen.getByText("Untitled chat").closest(".pcv-chat");
+    expect(untitled?.querySelector(".pcv-chat-agent")?.textContent).toBe(
+      "postman-creater"
+    );
+    expect(untitled?.querySelector(".pcv-chip")).toBeNull();
+    expect(container.querySelectorAll(".pcv-chat-dot")).toHaveLength(0);
   });
 
   it("renders a back chevron to the project for the phone room header", () => {
@@ -169,9 +263,16 @@ describe("Project chat rail groups (Spec 94 wave 2)", () => {
     const link = await screen.findByRole("link", { name: /Caretakers/ });
     expect(link.getAttribute("href")).toBe("#/projects/postmen/chats/caretakers");
     expect(link.className).toContain("pcv-groupchat");
-    expect(link.textContent).toContain("2 agents · 2 chats");
-    expect(link.querySelector(".avs")).not.toBeNull();
-    expect(link.closest(".pcv-group")?.textContent).toContain("Recent");
+    expect(link.textContent).toContain("Caretakers");
+    expect(link.textContent).not.toContain("2 agents");
+    expect(link.textContent).not.toContain("chats");
+    const stackBox = link.querySelector(".pcv-group-avs");
+    expect(stackBox).not.toBeNull();
+    expect(stackBox?.querySelector(".avs")).not.toBeNull();
+    expect(stackBox?.querySelectorAll(".av")).toHaveLength(2);
+    expect(link.querySelector(".pcv-chat-agent")?.textContent).toBe("Caretakers");
+    expect(link.querySelector(".pcv-chip")).toBeNull();
+    expect(groupTitleText(link.closest(".pcv-group"))).toBe("Recent");
   });
 
   it("shows a group chat once with the member stack and display name", async () => {
@@ -206,9 +307,47 @@ describe("Project chat rail groups (Spec 94 wave 2)", () => {
     expect(link.getAttribute("href")).toBe(
       "#/projects/postmen/chats/caretakers?session=s_care"
     );
-    expect(link.textContent).toContain("2 agents");
+    expect(link.textContent).toContain("Caretakers");
+    expect(link.textContent).not.toContain("2 agents");
     expect(link.textContent).not.toContain("caretakers");
-    expect(link.querySelector(".avs")).not.toBeNull();
+    expect(link.querySelector(".pcv-group-avs .avs")).not.toBeNull();
+    expect(link.querySelectorAll(".pcv-group-avs .av")).toHaveLength(2);
+    expect(link.className).toContain("is-on");
+    expect(container.querySelectorAll(".pcv-chat-dot")).toHaveLength(0);
+  });
+
+  it("counts a group chat whose live state is working in the working group", async () => {
+    presenceMock.byName = {
+      caretakers: { presence: { state: "working" } },
+    };
+    vi.mocked(listProjectChats).mockResolvedValue([
+      chat({
+        session_id: "s_care",
+        agent: "caretakers",
+        title: "Group work",
+        status: "idle",
+      }),
+    ]);
+    vi.mocked(listProjectGroups).mockResolvedValue([
+      {
+        name: "caretakers",
+        display_name: "Caretakers",
+        lead: "postman-creater",
+        members: ["postman-creater", "ui-designer"],
+        chats: 1,
+      },
+    ]);
+
+    const { container } = render(
+      <ProjectChatView project={project()} agent="ui-designer" sessionId="s_care" />
+    );
+
+    const link = await screen.findByText("Group work");
+    const row = link.closest(".pcv-chat");
+    expect(groupTitleText(row?.closest(".pcv-group"))).toBe("Working");
+    expect(row?.querySelector(".pcv-chip.working")?.textContent).toBe("Working");
+    expect(row?.querySelector(".pcv-group-avs .avs")).not.toBeNull();
+    expect(container.querySelectorAll(".pcv-chat-dot")).toHaveLength(0);
   });
 });
 
