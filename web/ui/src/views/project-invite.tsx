@@ -24,7 +24,8 @@ export interface InviteDialogProps {
   inProject: boolean;
   open: boolean;
   onClose: () => void;
-  onInvited: (room: string) => void;
+  context?: string;
+  onInvited: (room: string) => void | Promise<void>;
 }
 
 export interface ContextMessage {
@@ -48,7 +49,8 @@ export function buildContextBlock(
     .slice(-CONTEXT_MESSAGES)
     .map((message) => String(message.text || "").replace(/\s+/g, " ").trim())
     .filter((text) => text !== "")
-    .map((text) => "> " + text);
+    // The group router treats @names anywhere in the message as recipients.
+    .map((text) => "> " + text.replace(/@(?=[A-Za-z])/g, "＠"));
   let block = [header, ...lines].join("\n");
   while (block.length > CONTEXT_MAX && lines.length > 1) {
     lines.shift();
@@ -82,6 +84,7 @@ function pairGroup(
 export function InviteDialog({
   project,
   fromAgent,
+  context,
   invitee,
   inProject,
   open,
@@ -121,7 +124,7 @@ export function InviteDialog({
         : (await createProjectGroup(project.id, {
             members: [fromAgent, invitee],
           })).group;
-      onInvited(group.name);
+      await onInvited(group.name);
       onClose();
     } catch (failure) {
       setError(errorMessage(failure));
@@ -136,11 +139,11 @@ export function InviteDialog({
           ? "Invite " + invitee + " to this chat?"
           : "Add " + invitee + " to " + project.name + " and invite?"
       }
-      onClose={onClose}
+      onClose={() => { if (!busy) onClose(); }}
       className="pf-modal pf-invite"
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button disabled={busy} onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
             disabled={busy}
@@ -154,13 +157,13 @@ export function InviteDialog({
       <div className="pf-dialog">
         {inProject ? (
           <p className="pf-text">
-            {invitee} will see this conversation and the project's shared
-            context (folder and instructions). The chat becomes a group chat.
+            Send your message to a new group chat with {fromAgent} and {invitee}.
+            Your original chat stays here.
           </p>
         ) : (
           <p className="pf-text">
-            {invitee} isn't in this project yet. It joins as a member, gets the
-            shared context and joins this chat.
+            {invitee} will join {project.name} and have access to its files and
+            instructions. Your message will start a new group chat.
           </p>
         )}
         <div className="pf-avatar-row">
@@ -172,6 +175,12 @@ export function InviteDialog({
             {fromAgent} + {invitee}
           </span>
         </div>
+        {context ? (
+          <details className="pf-context">
+            <summary>Recent messages shared with the group</summary>
+            <pre>{context}</pre>
+          </details>
+        ) : null}
         {inProject ? null : (
           <p className="pf-note">
             <Ic name="lock" size={12} />

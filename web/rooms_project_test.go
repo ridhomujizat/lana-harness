@@ -125,6 +125,24 @@ func TestRoomSendWithProjectSelectsSession(t *testing.T) {
 	if len(p1Texts) != 1 || p1Texts[0] != "in p1" || len(oldTexts) != 0 {
 		t.Fatalf("p1 sends = %+v, p1Old = %+v", p1Texts, oldTexts)
 	}
+
+	body := fmt.Sprintf(`{"text":"older topic","project":"p1","session_id":%q}`, p1Old.ID)
+	out = sendRoomMessage(t, s, cookie, csrf, "dana", body)
+	if out.Created || out.SessionID != p1Old.ID {
+		t.Fatalf("selected topic = %+v, want %s", out, p1Old.ID)
+	}
+	for _, invalid := range []core.SessionInfo{
+		p2,
+		backend.addSession(core.SessionInfo{Agent: "other", Channel: "web", Address: "owner", Project: "p1"}),
+		backend.addSession(core.SessionInfo{Agent: "dana", Channel: "web", Address: "owner", Project: "p1", ParentSessionID: p1Old.ID}),
+		backend.addSession(core.SessionInfo{Agent: "dana", Channel: "cli", Address: "owner", Project: "p1"}),
+	} {
+		body := fmt.Sprintf(`{"text":"wrong topic","project":"p1","session_id":%q}`, invalid.ID)
+		rr := serveAuth(s, sessionTestRequest(http.MethodPost, "/v1/rooms/dana/messages", body, cookie, csrf))
+		if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "topic_unavailable") {
+			t.Fatalf("wrong topic %s: %d %s", invalid.ID, rr.Code, rr.Body.String())
+		}
+	}
 }
 
 // REQ-PJ-013: an explicit empty project is the Desk; a new topic there uses the

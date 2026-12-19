@@ -552,12 +552,13 @@ export function GroupTurn({
   }
 
   function failedActions(agent: string, label: string): ReactNode {
+    if (!onRetry) return null;
     return (
       <div className="gc-failed-actions">
         <Button
           size="sm"
           variant="primary"
-          onClick={() => onRetry && onRetry(agent)}
+          onClick={() => onRetry(agent)}
         >
           {"Retry " + label}
         </Button>

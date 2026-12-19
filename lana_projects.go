@@ -57,7 +57,7 @@ func (rt *Runtime) CreateProjectSession(ctx context.Context, channel, address, a
 	if !dirExists(p.Folder) {
 		return core.SessionInfo{}, ErrFolderMissing
 	}
-	if !projectHasAgent(p, agentName) {
+	if !rt.projectHasAgent(p, agentName) {
 		return core.SessionInfo{}, ErrNotInProject
 	}
 	if _, err := rt.routeAgent(agentName); err != nil {
@@ -72,14 +72,23 @@ func (rt *Runtime) CreateProjectSession(ctx context.Context, channel, address, a
 	})
 }
 
-// projectHasAgent reports whether agentName is the project's lead, a member,
-// or a team in its groups.
-func projectHasAgent(p projects.Project, agentName string) bool {
-	if p.HasAgent(agentName) {
-		return true
+// A team can change independently of its project. Keep old chats readable,
+// but only dispatch new work while the entire group belongs to the project.
+func (rt *Runtime) projectHasAgent(p projects.Project, agentName string) bool {
+	team, isTeam := rt.Team(agentName)
+	if !isTeam {
+		return p.HasAgent(agentName)
 	}
 	for _, group := range p.Groups {
 		if group == agentName {
+			if !p.HasAgent(team.Lead) {
+				return false
+			}
+			for _, member := range team.Members {
+				if !p.HasAgent(member) {
+					return false
+				}
+			}
 			return true
 		}
 	}
@@ -107,9 +116,7 @@ func (rt *Runtime) attachRoot(info core.SessionInfo) string {
 // AttachRoot is the exported form of attachRoot for the web backend.
 func (rt *Runtime) AttachRoot(info core.SessionInfo) string { return rt.attachRoot(info) }
 
-// CheckProjectSend refuses sending into a session whose project is archived or
-// whose folder no longer exists (REQ-PJ-009, REQ-PJ-011). A session without a
-// project passes.
+// CheckProjectSend rechecks project state and membership for existing chats.
 func (rt *Runtime) CheckProjectSend(info core.SessionInfo) error {
 	if info.Project == "" || rt.projects == nil {
 		return nil
@@ -126,6 +133,9 @@ func (rt *Runtime) CheckProjectSend(info core.SessionInfo) error {
 	}
 	if !dirExists(p.Folder) {
 		return ErrFolderMissing
+	}
+	if !rt.projectHasAgent(p, info.Agent) {
+		return ErrNotInProject
 	}
 	return nil
 }

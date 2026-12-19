@@ -248,6 +248,9 @@ func (s *Server) projectStoreOrError(w http.ResponseWriter) (ProjectBackend, *pr
 }
 
 func (s *Server) writeProjectError(w http.ResponseWriter, operation string, err error) {
+	if writeProjectSendError(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, projects.ErrNotFound):
 		writeAPIError(w, http.StatusNotFound, "project_not_found", "project not found")
@@ -1053,6 +1056,10 @@ func (s *Server) handleCreateProjectGroup(w http.ResponseWriter, r *http.Request
 	}
 
 	members := normalizeProjectGroupMembers(body.Members)
+	if p.ArchivedAt != 0 {
+		writeProjectSendError(w, ErrProjectArchived)
+		return
+	}
 	for _, name := range members {
 		if !p.HasAgent(name) {
 			writeAPIError(w, http.StatusBadRequest, "not_in_project", "agent is not in this project")
@@ -1112,6 +1119,15 @@ func (s *Server) handleCreateProjectGroup(w http.ResponseWriter, r *http.Request
 		return
 	}
 	updated, err := store.Update(p.ID, func(p *projects.Project) error {
+		// The roster may have changed while the team config was saved.
+		if p.ArchivedAt != 0 {
+			return ErrProjectArchived
+		}
+		for _, member := range members {
+			if !p.HasAgent(member) {
+				return ErrNotInProject
+			}
+		}
 		if !containsString(p.Groups, name) {
 			p.Groups = append(p.Groups, name)
 		}

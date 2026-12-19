@@ -286,7 +286,7 @@
 
 .pt-agents {
   width: 100%;
-  max-width: 920px;
+  max-width: 1000px;
 }
 
 .pt-head-row {
@@ -303,8 +303,17 @@
   letter-spacing: -0.01em;
 }
 
+.pt-agents,
+.pt-agents .cpg-section {
+  gap: 12px;
+}
+
+.pt-agents .cpg-section {
+  margin-top: 16px;
+}
+
 .pt-agents-hint {
-  margin: -8px 0 0;
+  margin: 0;
   color: var(--text-3);
   font-size: var(--fs-sm);
 }
@@ -379,7 +388,7 @@
 .pt-role-lead {
   border-color: transparent;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--text-brand-primary);
 }
 
 .pt-agent-activity {
@@ -398,31 +407,22 @@
   gap: 8px;
 }
 
-.pt-rules {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  color: var(--text-3);
-  font-size: var(--fs-sm);
-  list-style: none;
+a.pt-agent-activity {
+  max-width: 100%;
+  align-self: flex-start;
+  text-decoration: none;
 }
 
-.pt-rules li {
-  position: relative;
-  padding-left: 14px;
+a.pt-agent-activity:hover,
+a.pt-agent-activity:focus-visible {
+  color: var(--text-brand-primary);
+  text-decoration: underline;
 }
 
-.pt-rules li::before {
-  content: "";
-  position: absolute;
-  top: 8px;
-  left: 2px;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--text-4);
+.pt-agent-activity svg {
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: middle;
 }
 
 .pt-warning-row {
@@ -488,6 +488,14 @@
   font-size: var(--fs);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.pt-add-name small {
+  display: block;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
 }
 
 .pt-in-project {
@@ -687,22 +695,6 @@
   color: var(--red);
 }
 
-@media (max-width: 700px) {
-  .pt-section {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
-
-  .pt-agent-row {
-    flex-wrap: wrap;
-  }
-
-  .pt-agent-actions {
-    width: 100%;
-    justify-content: flex-end;
-  }
-}
-
 /* ------------------------------------------------------------------ */
 /* Phone                                                               */
 /* ------------------------------------------------------------------ */
@@ -747,12 +739,25 @@
   }
 
   .pt-agent-row {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 8px 10px;
+    padding: 12px;
   }
 
   .pt-agent-actions {
-    width: 100%;
-    justify-content: flex-end;
+    grid-column: 2;
+    gap: 6px;
+  }
+
+  .pt-agent-actions > :first-child {
+    margin-right: auto;
+  }
+
+  .pt-agent-actions .ibtn,
+  .pt-agent-actions .btn {
+    min-height: 34px;
+    min-width: 34px;
   }
 
   .pt-file-body {

@@ -718,20 +718,6 @@
 }
 
 @media (max-width: 640px) {
-  .pj-sort {
-    margin-left: 0;
-  }
-
-  .pj-search {
-    flex: 1 1 100%;
-    width: auto;
-    min-width: 0;
-  }
-
-  .projects-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .pj-icon-grid {
     grid-template-columns: repeat(6, 34px);
   }
@@ -781,9 +767,9 @@
     white-space: nowrap;
   }
 
-  /* Search takes its own full-width row. */
+  /* Keep the search and sort controls on the same row. */
   .pj-search {
-    flex: 1 1 100%;
+    flex: 1 1 0;
     order: 2;
     width: auto;
     min-width: 0;
@@ -800,6 +786,16 @@
 
   .projects-grid {
     grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .pj-card:not(.pj-skeleton) {
+    height: auto;
+    gap: 12px;
+  }
+
+  .pj-card-spacer {
+    display: none;
   }
 
   /* New project opens as a full-width sheet from the bottom. */

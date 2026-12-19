@@ -6,15 +6,18 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
    the standalone composer creates the first chat in it. */
 vi.mock("./room-timeline", () => ({
   RoomView: (props: {
-    room: { name: string };
+    room: { name: string; kind: string };
     project?: string;
     focusSession?: string;
+    readOnlyReason?: string;
   }) => (
     <div
       data-testid="room-view"
       data-project={props.project}
       data-session={props.focusSession}
       data-room={props.room?.name}
+      data-kind={props.room?.kind}
+      data-reason={props.readOnlyReason}
     />
   ),
 }));
@@ -138,6 +141,21 @@ afterEach(() => {
 });
 
 describe("Project chat view (REQ-PJ-026)", () => {
+  it("marks old direct and group chats read-only after an agent leaves", async () => {
+    const reduced = project({ members: [], groups: ["pair"] });
+    vi.mocked(listProjectGroups).mockResolvedValue([{
+      name: "pair", display_name: "Pair", lead: reduced.lead,
+      members: [reduced.lead, "ui-designer"], chats: 1,
+    }]);
+    const view = render(<ProjectChatView project={reduced} agent="ui-designer" />);
+    const reason = () => screen.getByTestId("room-view").getAttribute("data-reason");
+    expect(reason()).toContain("Add ui-designer");
+    view.rerender(<ProjectChatView project={reduced} agent="pair" />);
+    await waitFor(() => expect(reason()).toContain("Add ui-designer"));
+    view.rerender(<ProjectChatView project={project({ groups: ["pair"] })} agent="pair" />);
+    expect(reason()).toBeNull();
+  });
+
   it("passes the project and the focused session to the room and groups the chats", async () => {
     const { container } = render(
       <ProjectChatView project={project()} agent="ui-designer" sessionId="s1" />
@@ -277,7 +295,7 @@ describe("Project chat rail groups (Spec 94 wave 2)", () => {
     expect(stackBox).not.toBeNull();
     expect(stackBox?.querySelector(".avs")).not.toBeNull();
     expect(stackBox?.querySelectorAll(".av")).toHaveLength(2);
-    expect(link.querySelector(".pcv-chat-agent")?.textContent).toBe("Caretakers");
+    expect(link.querySelector(".pcv-chat-agent")?.textContent).toBe("Group chat");
     expect(link.querySelector(".pcv-chip")).toBeNull();
     expect(groupTitleText(link.closest(".pcv-group"))).toBe("Recent");
   });
@@ -311,6 +329,7 @@ describe("Project chat rail groups (Spec 94 wave 2)", () => {
 
     const link = await screen.findByRole("link", { name: /Caretakers/ });
     expect(container.querySelectorAll(".pcv-groupchat")).toHaveLength(1);
+    expect(screen.getByTestId("room-view").getAttribute("data-kind")).toBe("team");
     expect(link.getAttribute("href")).toBe(
       "#/projects/postmen/chats/caretakers?session=s_care"
     );
@@ -333,7 +352,9 @@ describe("Project chat rail groups (Spec 94 wave 2)", () => {
         agent: "caretakers",
         title: "Group work",
         status: "idle",
+        updated_at: 10,
       }),
+      chat({ session_id: "older", agent: "caretakers", title: "Previous", status: "idle", updated_at: 1 }),
     ]);
     vi.mocked(listProjectGroups).mockResolvedValue([
       {
@@ -350,6 +371,7 @@ describe("Project chat rail groups (Spec 94 wave 2)", () => {
     );
 
     const link = await screen.findByText("Group work");
+    expect(groupTitleText(screen.getByText("Previous").closest(".pcv-group"))).toBe("Recent");
     const row = link.closest(".pcv-chat");
     expect(groupTitleText(row?.closest(".pcv-group"))).toBe("Working");
     expect(row?.querySelector(".pcv-chip.working")?.textContent).toBe("Working");

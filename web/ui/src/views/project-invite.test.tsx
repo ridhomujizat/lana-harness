@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../api/client";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("../api/projects", async (importOriginal) => {
@@ -92,7 +93,7 @@ describe("InviteDialog", () => {
 
     expect(screen.getByText("Invite bob to this chat?")).toBeTruthy();
     expect(
-      screen.getByText(/will see this conversation and the project's shared/)
+      screen.getByText(/Your original chat stays here/)
     ).toBeTruthy();
     expect(screen.getByText("lana + bob")).toBeTruthy();
 
@@ -103,6 +104,18 @@ describe("InviteDialog", () => {
     expect(vi.mocked(createProjectGroup)).not.toHaveBeenCalled();
     expect(vi.mocked(updateProject)).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("keeps the dialog open if the first message fails", async () => {
+    vi.mocked(listProjectGroups).mockResolvedValue([group()]);
+    const onClose = vi.fn();
+    render(
+      <InviteDialog project={project()} fromAgent="lana" invitee="bob" inProject open
+        onClose={onClose} onInvited={async () => { throw new ApiError(409, "send_failed", "Message failed"); }} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Message failed");
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("creates the pair group when the project has none", async () => {
@@ -187,6 +200,10 @@ describe("buildContextBlock", () => {
     expect(lines[1]).toBe("> message 2");
     expect(lines[6]).toBe("> message 7");
     expect(block).not.toContain("message 1");
+  });
+
+  it("does not route a new message to mentions in quoted history", () => {
+    expect(buildContextBlock("lana", [{ role: "owner", text: "@lana review" }])).not.toContain("@lana");
   });
 
   it("caps the block at about 1500 characters", () => {

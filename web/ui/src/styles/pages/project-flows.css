@@ -135,3 +135,27 @@
   resize: vertical;
   line-height: 1.5;
 }
+
+.pf-context {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.pf-context summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.pf-context pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  max-height: 24vh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-left: 2px solid var(--border-brand);
+  background: var(--surface-2);
+  font: inherit;
+  line-height: 1.55;
+}

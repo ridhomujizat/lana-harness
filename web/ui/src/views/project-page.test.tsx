@@ -222,7 +222,7 @@ describe("ProjectPage", () => {
     expect(screen.getByRole("button", { name: "Open in Workbench" })).toBeTruthy();
 
     expect(screen.getByText("Summary")).toBeTruthy();
-    expect(screen.getByText("Clean")).toBeTruthy();
+    expect(screen.queryByText("Clean")).toBeNull();
     expect(screen.getAllByText("main").length).toBeGreaterThan(0);
     expect(screen.getAllByText("a1b2c3d").length).toBeGreaterThan(0);
     expect(screen.getByText("AGENTS.md from the folder")).toBeTruthy();
@@ -314,8 +314,18 @@ describe("ProjectPage", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: "stub add agent" }));
-    expect(window.location.hash).toBe("#/projects/postmen/agents");
+    expect(window.location.hash).toBe("#/projects/postmen/agents?add=1");
     expect(container.querySelector(".pj-stub-agents")).toBeTruthy();
+  });
+
+  it("opens the composer from the rail without a second new-chat button on mobile", async () => {
+    window.location.hash = "#/projects/postmen/chats?new=1";
+    vi.mocked(getProject).mockResolvedValue(project());
+    vi.mocked(listProjectChats).mockResolvedValue([chat()]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+    render(<ProjectPage id="postmen" tab="chats" />);
+    expect((await screen.findByText("Composer")).getAttribute("data-agent")).toBe("postman-creater");
+    expect(screen.queryByRole("button", { name: "New chat in Postmen" })).toBeNull();
   });
 
   it("opens the new-chat composer for the lead and for an agent picked from the split menu", async () => {
@@ -334,7 +344,7 @@ describe("ProjectPage", () => {
     await screen.findByText("NEEDS YOUR ATTENTION 1");
 
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
-    expect(screen.getByText("What would you like to work on?")).toBeTruthy();
+    expect(screen.queryByText("What would you like to work on?")).toBeNull();
     expect(screen.getByText("Composer").getAttribute("data-agent")).toBe("postman-creater");
     expect(screen.getByText("Review the copy")).toBeTruthy();
 
@@ -368,7 +378,7 @@ describe("ProjectPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Choose agent" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Add agent to project…" }));
-    expect(window.location.hash).toBe("#/projects/postmen/agents");
+    expect(window.location.hash).toBe("#/projects/postmen/agents?add=1");
     expect(container.querySelector(".pj-stub-agents")).toBeTruthy();
   });
 
@@ -659,12 +669,12 @@ describe("ProjectPage", () => {
     const { container } = render(<ProjectPage id="postmen" tab="chats" />);
 
     expect(await screen.findByText("Plan the launch")).toBeTruthy();
-    const recent = container.querySelector(".pj-chat-row.is-recent") as HTMLElement;
+    const recent = container.querySelector(".pj-page-chat-row.is-recent") as HTMLElement;
     expect(recent.querySelector(".pj-chat-sub")?.textContent).toBe(
       "ui-designer · Draft the launch checklist"
     );
     expect(recent.querySelector(".pj-chat-time")).toBeTruthy();
-    const working = container.querySelector(".pj-chat-row.is-working") as HTMLElement;
+    const working = container.querySelector(".pj-page-chat-row.is-working") as HTMLElement;
     expect(working.querySelector(".pj-working-chip")?.textContent).toBe("Working");
     expect(working.querySelector(".pj-chat-time")).toBeTruthy();
   });
@@ -773,8 +783,9 @@ describe("ProjectPage", () => {
 
     expect((await screen.findAllByText("Landing team")).length).toBeGreaterThan(0);
     expect(screen.queryByText("Untitled chat")).toBeNull();
-    const row = container.querySelector(".pj-chat-row .pj-chat-hit");
-    expect(row?.textContent).toContain("Landing team");
+    const row = container.querySelector(".pj-page-chat-row .pj-chat-hit");
+    expect(row?.textContent?.match(/Landing team/g)).toHaveLength(1);
+    expect(row?.querySelector(".pj-chat-sub")?.textContent).toContain("ui-designer");
     expect(row?.textContent).not.toContain("landing-team");
     expect(row?.querySelector(".avs")).not.toBeNull();
   });

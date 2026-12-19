@@ -536,6 +536,7 @@ describe("ProjectAgentsTab", () => {
     vi.mocked(listAgents).mockResolvedValue({ agents });
     vi.mocked(listProjectChats).mockResolvedValue([
       chat({ session_id: "s1", agent: "postman", title: "Fix leak", status: "running" }),
+      chat({ session_id: "done", agent: "ui-designer", title: "Later", status: "completed", updated_at: Date.now() }),
       chat({
         session_id: "s2",
         agent: "ui-designer",
@@ -552,17 +553,17 @@ describe("ProjectAgentsTab", () => {
     ]);
     render(<ProjectAgentsTab project={project()} onChange={vi.fn()} />);
 
-    expect(await screen.findByText("Working · Fix leak")).toBeTruthy();
-    expect(screen.getByText("Needs you · Redesign")).toBeTruthy();
-    expect(screen.getByText(/^Last worked /)).toBeTruthy();
+    expect(await screen.findByText("Fix leak")).toBeTruthy();
+    expect(screen.getByText("Redesign")).toBeTruthy();
+    expect(screen.getByText(/^Tests · /)).toBeTruthy();
     expect(screen.getByText("Lead")).toBeTruthy();
     expect(screen.getAllByText("Member")).toHaveLength(2);
     expect(screen.getByText("Working")).toBeTruthy();
     expect(screen.getByText("Needs you")).toBeTruthy();
     expect(screen.getByText("Idle")).toBeTruthy();
     expect(
-      screen.getByText("Changing the lead only changes who answers new chats.")
-    ).toBeTruthy();
+      screen.getByRole("link", { name: "Redesign" }).getAttribute("href")
+    ).toBe("#/projects/p1/chats/ui-designer?session=s2");
 
     const links = screen.getAllByRole("link", { name: "Chat" });
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
@@ -579,7 +580,7 @@ describe("ProjectAgentsTab", () => {
     ]);
     render(<ProjectAgentsTab project={project()} onChange={vi.fn()} />);
 
-    const activity = await screen.findByText("Working · Fix leak");
+    const activity = await screen.findByText("Fix leak");
     const row = activity.closest("li.pt-agent-row") as HTMLElement;
     expect(row).toBeTruthy();
 
@@ -612,7 +613,7 @@ describe("ProjectAgentsTab", () => {
     ]);
     render(<ProjectAgentsTab project={project()} onChange={vi.fn()} />);
 
-    const activity = await screen.findByText("Working · Landing team");
+    const activity = await screen.findByRole("link", { name: "Landing team" });
     const row = activity.closest("li.pt-agent-row") as HTMLElement;
     expect(within(row).getByText("Working")).toBeTruthy();
     expect(listProjectGroups).toHaveBeenCalledWith("p1");
@@ -666,7 +667,7 @@ describe("ProjectAgentsTab", () => {
       chat({ session_id: "s2", agent: "ui-designer", title: "Redesign", status: "running" }),
     ]);
     render(<ProjectAgentsTab project={project()} onChange={vi.fn()} />);
-    await screen.findByText("Working · Redesign");
+    await screen.findByText("Redesign");
 
     fireEvent.click(screen.getByRole("button", { name: "More actions for ui-designer" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from project" }));
@@ -681,7 +682,9 @@ describe("ProjectAgentsTab", () => {
   });
 
   it("adds selected agents through the Add agent dialog", async () => {
-    vi.mocked(listAgents).mockResolvedValue({ agents });
+    vi.mocked(listAgents).mockResolvedValue({
+      agents: [...agents, agent("field-team", { kind: "team" })],
+    });
     const onChange = vi.fn();
     render(<ProjectAgentsTab project={project()} onChange={onChange} />);
     await screen.findAllByText("No chats yet");
@@ -689,6 +692,8 @@ describe("ProjectAgentsTab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
     const dialog = await screen.findByRole("dialog");
     await waitFor(() => expect(within(dialog).getAllByText("In project")).toHaveLength(3));
+    expect(within(dialog).queryByText("field-team")).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Add agents" }).hasAttribute("disabled")).toBe(true);
 
     fireEvent.change(within(dialog).getByLabelText("Search agents"), {
       target: { value: "new" },
@@ -732,7 +737,7 @@ describe("ProjectAgentsTab", () => {
     expect(screen.getByRole("heading", { name: "Group chats" })).toBeTruthy();
     expect(
       screen.getByText(
-        "Several agents in one conversation, e.g. one designs and one builds."
+        "Use @ to ask one agent. Otherwise, everyone in the group receives your message."
       )
     ).toBeTruthy();
     expect(await screen.findByText("No group chats yet.")).toBeTruthy();

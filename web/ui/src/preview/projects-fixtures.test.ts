@@ -39,6 +39,17 @@ describe("preview projects fixtures", () => {
     expect(pernikahan?.description).toBeUndefined();
   });
 
+  it("creates, lists and removes a project group", () => {
+    const path = "/v1/projects/postmen/groups";
+    const created = mockProjects("POST", url(path), { members: ["ui-designer", "qa-engineer"] });
+    expect(created.status).toBe(201);
+    expect(get(path).body).toMatchObject({
+      groups: [{ name: "postmen-team" }, { name: "postmen-team-2", lead: "ui-designer" }],
+    });
+    expect(mockProjects("DELETE", url(path + "/postmen-team-2")).status).toBe(204);
+    expect(get(path).body).toMatchObject({ groups: [{ name: "postmen-team" }] });
+  });
+
   it("sets the listed leads and members", () => {
     const projects = (
       get("/v1/projects").body as { projects: Project[] }

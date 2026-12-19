@@ -1472,6 +1472,9 @@ func (b *webBackend) SaveAttachment(ctx context.Context, id, name string, r io.R
 	if err != nil {
 		return attach.Info{}, err
 	}
+	if err := b.rt.CheckProjectSend(info); err != nil {
+		return attach.Info{}, mapProjectErr(err)
+	}
 	saved, err := attach.Save(b.rt.AttachRoot(info), name, r, time.Now())
 	if err != nil {
 		return attach.Info{}, err
@@ -2165,7 +2168,7 @@ func (b *webBackend) ProjectStore() *projects.Store {
 func (b *webBackend) DefaultAgent() string {
 	if b.rt != nil {
 		for _, route := range b.rt.NonLiveConfig().Routes {
-			if route.Channel == "cli" && route.Agent != "" {
+			if route.Channel == "cli" && b.AgentExists(route.Agent) {
 				return route.Agent
 			}
 		}
@@ -2186,7 +2189,8 @@ func (b *webBackend) DefaultAgent() string {
 	return ""
 }
 
-// AgentExists reports whether name is a configured agent or team.
+// AgentExists checks individual project leads and members. Teams are linked
+// separately through the project's groups.
 func (b *webBackend) AgentExists(name string) bool {
 	if name == "" || b.rt == nil {
 		return false
@@ -2196,7 +2200,7 @@ func (b *webBackend) AgentExists(name string) bool {
 			return true
 		}
 	}
-	return b.rt.IsTeam(name)
+	return false
 }
 
 // ProjectSessions returns the project's top-level sessions, newest first.
@@ -2280,12 +2284,19 @@ func (b *webBackend) AgentDesk(ctx context.Context, agent string) (web.Desk, err
 	}
 	chats := map[string]int{}
 	if len(entries) > 0 {
-		sessions, err := b.rt.ListAllSessions(ctx, core.SessionFilter{Agent: agent, TopLevelOnly: true})
+		sessions, err := b.rt.ListAllSessions(ctx, core.SessionFilter{Agent: agent, NoProject: true, TopLevelOnly: true})
 		if err != nil {
 			return web.Desk{}, err
 		}
 		for _, info := range sessions {
-			chats[canonicalPath(info.Workspace)]++
+			// Attribute nested workspaces to the direct Desk folder, excluding
+			// chats in the Desk itself or outside it.
+			workspace := canonicalPath(info.Workspace)
+			if workspace != deskPath && pathWithin(workspace, deskPath) {
+				rel, _ := filepath.Rel(deskPath, workspace)
+				first, _, _ := strings.Cut(rel, string(filepath.Separator))
+				chats[filepath.Join(deskPath, first)]++
+			}
 		}
 	}
 	store := b.ProjectStore()

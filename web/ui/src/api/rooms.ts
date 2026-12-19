@@ -156,6 +156,7 @@ export interface OverviewKnowledge {
 
 export interface SendRoomRequest {
   text: string;
+  session_id?: string;
   attachments?: string[];
   new_topic?: boolean;
   /* API-ROOM-003: the seq of the automation message this send replies to. */
@@ -206,6 +207,8 @@ export function sendToRoom(
 ): Promise<SendRoomResponse> {
   const attachments = body.attachments || [];
   const payload: SendRoomRequest = { text: body.text };
+  if (body.session_id) payload.session_id = body.session_id;
+  if (body.discuss) payload.discuss = true;
   if (attachments.length > 0) {
     payload.attachments = attachments;
   }

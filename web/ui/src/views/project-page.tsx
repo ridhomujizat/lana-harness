@@ -16,7 +16,6 @@ import type {
   ProjectGroup,
 } from "../api/projects";
 import {
-  Badge,
   Button,
   ErrorState,
   IconButton,
@@ -203,13 +202,16 @@ function ChatRow({
   const when = relativeTime(chat.updated_at);
   const displayName = group ? groupName : labelOf(chat.agent) || chat.agent;
   const preview = ((chat as ProjectChat & { preview?: string }).preview || "").trim();
-  const sub = [displayName, preview].filter(Boolean).join(" · ");
+  const subtitle = group && title === displayName
+    ? members.map((name) => labelOf(name) || name).join(", ")
+    : displayName;
+  const sub = [subtitle, preview].filter(Boolean).join(" · ");
   const href = chatHash(projectId, chat.agent, chat.session_id);
   const open = () => onOpen(href);
   return (
     <div
       className={
-        "pj-chat-row" +
+        "pj-page-chat-row" +
         (variant === "attention"
           ? " is-attention"
           : variant === "working"
@@ -235,8 +237,8 @@ function ChatRow({
         ) : (
           <AgentAvatar name={chat.agent} size="28" className="pj-chat-avatar" />
         )}
-        <span className="pj-chat-text">
-          <span className="pj-chat-title">{title}</span>
+        <span className="pj-page-chat-text">
+          <span className="pj-page-chat-title">{title}</span>
           <span className="pj-chat-sub">{sub}</span>
         </span>
       </a>
@@ -289,9 +291,13 @@ function ProjectStart({
       className={"pj-empty" + (variant === "new-chat" ? " is-newchat" : "")}
       aria-label={variant === "new-chat" ? "New chat" : "Start a chat"}
     >
-      <ProjectIcon icon={project.icon} color={project.color} size={56} className="pj-empty-icon" />
-      <h2 className="pj-empty-name">{project.name}</h2>
-      <p className="pj-empty-q">What would you like to work on?</p>
+      {variant === "empty" ? (
+        <>
+          <ProjectIcon icon={project.icon} color={project.color} size={56} className="pj-empty-icon" />
+          <h2 className="pj-empty-name">{project.name}</h2>
+          <p className="pj-empty-q">What would you like to work on?</p>
+        </>
+      ) : null}
       <div className="pj-empty-composer">
         <ProjectComposer
           project={project}
@@ -303,22 +309,26 @@ function ProjectStart({
           onAddAgent={onAddAgent}
         />
       </div>
-      <p className="pj-empty-note">A chat is created when you send the first message.</p>
-      <p className="pj-empty-meta">
-        <span className="pj-mono">{shortPath(project.folder)}</span>
-        {showNoGit ? (
-          <>
-            <span className="pj-meta-sep"> · </span>
-            <span>Not a git repo</span>
-          </>
-        ) : null}
-        {showNoInstructions ? (
-          <>
-            <span className="pj-meta-sep"> · </span>
-            <span>No instructions yet</span>
-          </>
-        ) : null}
-      </p>
+      {variant === "empty" ? (
+        <>
+          <p className="pj-empty-note">A chat is created when you send the first message.</p>
+          <p className="pj-empty-meta">
+            <span className="pj-mono">{shortPath(project.folder)}</span>
+            {showNoGit ? (
+              <>
+                <span className="pj-meta-sep"> · </span>
+                <span>Not a git repo</span>
+              </>
+            ) : null}
+            {showNoInstructions ? (
+              <>
+                <span className="pj-meta-sep"> · </span>
+                <span>No instructions yet</span>
+              </>
+            ) : null}
+          </p>
+        </>
+      ) : null}
     </section>
   );
 }
@@ -593,7 +603,8 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
 
   const openAddAgentTab = () => {
     setAgentMenuOpen(false);
-    openTab("agents");
+    setActiveTab("agents");
+    goHash("#/projects/" + encodeURIComponent(id) + "/agents?add=1");
   };
 
   const toggleSummary = () => {
@@ -700,14 +711,9 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                         </>
                       ) : null}
                     </span>
-                    {folderInfo.branch ? (
-                      <Badge tone="green" className="pj-clean-chip">
-                        Clean
-                      </Badge>
-                    ) : null}
                   </>
                 ) : (
-                  <span className="pj-muted">Not a git repo</span>
+                  <span className="pj-page-muted">Not a git repo</span>
                 )}
               </dd>
             </div>
@@ -746,16 +752,19 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
   );
 
   const startAgent = newChatAgent ?? project.lead;
+  const showComposer = !newChatDisabled && (newChatAgent !== null || hashQuery("new") === "1");
+  const composing = activeTab === "chats" && !newChatDisabled &&
+    (showComposer || (chatsStatus === "ready" && chats.length === 0));
 
   const chatsBody = (
     <div className="pj-layout">
       <div className="pj-chats-col">
-        {newChatAgent && chats.length > 0 ? (
+        {showComposer && chats.length > 0 ? (
           <ProjectStart
             project={project}
-            agent={newChatAgent}
+            agent={startAgent}
             variant="new-chat"
-            onSent={(sid) => goHash(chatHash(id, newChatAgent, sid))}
+            onSent={(sid) => goHash(chatHash(id, startAgent, sid))}
             onPickAgent={openNewChat}
             onPickGroup={openGroupChat}
             onNewGroup={openNewGroupDialog}
@@ -781,7 +790,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
               </Button>
             }
           />
-        ) : chats.length === 0 ? (
+        ) : chats.length === 0 && newChatDisabled ? null : chats.length === 0 ? (
           <ProjectStart
             project={project}
             agent={startAgent}
@@ -864,16 +873,12 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
   );
 
   const tabBody =
-    agent && activeTab === "chats" ? (
-      <div className="pj-chat-view">
-        <ProjectChatView project={project} agent={agent} sessionId={sessionId} />
-      </div>
-    ) : activeTab === "files" ? (
+    activeTab === "files" ? (
       <ProjectFilesTab project={project} onChange={setProject} />
     ) : activeTab === "instructions" ? (
       <ProjectInstructionsTab project={project} onChange={setProject} />
     ) : activeTab === "agents" ? (
-      <ProjectAgentsTab project={project} onChange={setProject} />
+      <ProjectAgentsTab project={project} onChange={setProject} addOnOpen={hashQuery("add") === "1"} />
     ) : activeTab === "settings" ? (
       <ProjectSettingsTab project={project} onChange={setProject} />
     ) : (
@@ -1080,18 +1085,20 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
         />
       </div>
 
-      <div className="pj-body">{tabBody}</div>
+      <div className="pj-page-body">{tabBody}</div>
 
-      <div className="pj-phone-newbar">
-        <Button
-          variant="primary"
-          icon="plus"
-          disabled={newChatDisabled}
-          onClick={() => openNewChat(project.lead)}
-        >
-          New chat in {project.name}
-        </Button>
-      </div>
+      {!composing ? (
+        <div className="pj-phone-newbar">
+          <Button
+            variant="primary"
+            icon="plus"
+            disabled={newChatDisabled}
+            onClick={() => openNewChat(project.lead)}
+          >
+            New chat in {project.name}
+          </Button>
+        </div>
+      ) : null}
 
       {relinkOpen ? (
         <FolderPicker

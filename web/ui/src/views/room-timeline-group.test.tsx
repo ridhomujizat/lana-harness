@@ -43,7 +43,8 @@ vi.mock("../api/turns", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/turns")>();
   return { ...actual, cancelTurn: vi.fn(), compactSession: vi.fn() };
 });
-vi.mock("./project-invite", () => ({
+vi.mock("./project-invite", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./project-invite")>(),
   InviteDialog: (props: {
     open: boolean;
     invitee: string;
@@ -91,6 +92,7 @@ vi.mock("./project-send", () => ({
 }));
 
 import { openStream } from "../api/client";
+import { uploadAttachments } from "../api/attachments";
 import type { StreamHandlers } from "../api/client";
 import { listProjectAttachments, listProjectChats, listProjects } from "../api/projects";
 import type { Project } from "../api/projects";
@@ -427,6 +429,7 @@ describe("Group timeline parts (Spec 94 wave 2)", () => {
       expect(vi.mocked(sendToRoom)).toHaveBeenCalledWith("caretakers", {
         text: "@dana Retry your last step.",
         project: "postmen",
+        session_id: "s_web",
       });
     });
   });
@@ -460,6 +463,34 @@ describe("Group timeline parts (Spec 94 wave 2)", () => {
 });
 
 describe("Composer To chip and mention popover (Spec 94 wave 2)", () => {
+  it("sends Discuss to the selected project topic even when a newer topic exists", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [segment(), segment({ session_id: "newer", updated_at: 2000 })],
+      has_more: false,
+    });
+    render(<RoomView room={teamRoom()} project="postmen" focusSession="s_web" />);
+    fireEvent.change(await screen.findByLabelText("Message the team"), { target: { value: "Check this" } });
+    fireEvent.click(screen.getByRole("button", { name: "Discuss" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(sendToRoom).toHaveBeenCalledWith("caretakers", {
+      text: "Check this", project: "postmen", session_id: "s_web", discuss: true,
+    }));
+  });
+
+  it("leaves the timeline readable without send or retry controls", async () => {
+    installEvents([
+      ev(1, "turn/start", "t1"),
+      userText(2, "t1", "Check earlier notes"),
+      agentReply(3, "t1", "dana", "($dana could not answer: boom)", { failed: true }),
+      ev(4, "turn/end", "t1", { reason: "end_turn" }),
+    ]);
+    render(<RoomView room={teamRoom()} project="postmen" readOnlyReason="Archived project" />);
+    expect(await screen.findByText(/could not answer/)).toBeTruthy();
+    expect(screen.getByText("Archived project")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry dana" })).toBeNull();
+    expect(screen.queryByLabelText("Message the team")).toBeNull();
+  });
+
   it("names the group and its agent count, then follows @mentions live", async () => {
     render(<RoomView room={teamRoom()} />);
     const input = (await screen.findByLabelText(
@@ -542,6 +573,13 @@ describe("Invite flow from a 1:1 project chat (Spec 94 wave 2)", () => {
     );
 
     const input = screen.getByLabelText("Message lana") as HTMLTextAreaElement;
+    const file = new File(["plan"], "plan.md", { type: "text/markdown" });
+    vi.mocked(uploadAttachments).mockResolvedValue([
+      { path: "attachments/plan.md", name: file.name, media_type: file.type, size: file.size },
+    ]);
+    fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, {
+      target: { files: [file] },
+    });
     fireEvent.change(input, {
       target: { value: "hello @dana please join us" },
     });
@@ -561,8 +599,15 @@ describe("Invite flow from a 1:1 project chat (Spec 94 wave 2)", () => {
     await screen.findByTestId("invite-dialog");
     fireEvent.click(screen.getByRole("button", { name: "Invite" }));
     await waitFor(() =>
-      expect(window.location.hash).toBe("#/projects/postmen/chats/lana-dana")
+      expect(window.location.hash).toBe("#/projects/postmen/chats/lana-dana?session=s_web")
     );
-    expect(vi.mocked(sendToRoom)).not.toHaveBeenCalled();
+    expect(uploadAttachments).toHaveBeenCalledExactlyOnceWith("s_web", [file]);
+    expect(sendToRoom).toHaveBeenCalledExactlyOnceWith("lana-dana", {
+      attachments: ["attachments/plan.md"],
+      project: "postmen",
+      new_topic: true,
+      text: "Context from your chat with lana:\n> hello\n\nhello @dana please join us",
+    });
+    expect(input.value).toBe("");
   });
 });

@@ -144,6 +144,27 @@ func TestProjectGroupCreate(t *testing.T) {
 	}
 }
 
+func TestProjectGroupCreateArchived(t *testing.T) {
+	s, backend, configStore, cookie, csrf, _ := newProjectGroupTestServer(t, projectGroupTestConfig)
+	p := createProjectForTest(t, s, cookie, csrf, map[string]any{
+		"mode": "create", "name": "Alpha", "members": []string{"coder"},
+	})
+	if _, err := backend.store.Update(p.ID, func(p *projects.Project) error {
+		p.ArchivedAt = 1
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp := serveProject(t, s, http.MethodPost, "/v1/projects/"+p.ID+"/groups",
+		projectJSONBody(t, map[string]any{"members": []string{"lana", "coder"}}), cookie, csrf)
+	if resp.code != http.StatusConflict || !strings.Contains(string(resp.body), "project_archived") {
+		t.Fatalf("create archived group: %d %s", resp.code, resp.body)
+	}
+	if strings.Contains(string(readTeamFile(t, configStore.path)), "alpha-team") {
+		t.Fatal("archived project created a team")
+	}
+}
+
 func TestProjectGroupCreateErrors(t *testing.T) {
 	s, _, _, cookie, csrf, _ := newProjectGroupTestServer(t, projectGroupTestConfig)
 	p := createProjectForTest(t, s, cookie, csrf, map[string]any{

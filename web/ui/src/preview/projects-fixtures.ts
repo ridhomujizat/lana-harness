@@ -9,6 +9,7 @@ import type {
   ProjectAttachment,
   ProjectChat,
   ProjectColor,
+  ProjectGroup,
   ProjectInstructions,
   ProjectPatch,
   ProjectStats,
@@ -211,6 +212,16 @@ const WEBSITE_FOLDER = HOME + "/Lana Projects/lana-website";
 const PERNIKAHAN_FOLDER = HOME + "/Lana Projects/pernikahan";
 const JEPANG_FOLDER = HOME + "/Lana Projects/belajar-bahasa-jepang";
 
+const groups = new Map<string, ProjectGroup>([
+  ["postmen-team", {
+    name: "postmen-team",
+    display_name: "Postmen team",
+    lead: "postman-creater",
+    members: ["postman-creater", "ui-designer", "qa-engineer"],
+    chats: 0,
+  }],
+]);
+
 const projects: Project[] = [
   makeProject({
     id: "postmen",
@@ -222,6 +233,7 @@ const projects: Project[] = [
     linked: true,
     lead: "postman-creater",
     members: ["ui-designer", "qa-engineer"],
+    groups: ["postmen-team"],
     instructions: {
       source: "lana",
       text: "Keep the API small and the docs current.",
@@ -638,6 +650,7 @@ function deleteResponse(project: Project): MockResult {
     delete rest.project;
     candidateChats.push(rest);
   }
+  for (const name of project.groups) groups.delete(name);
   delete chatsByProject[project.id];
   delete attachmentsByProject[project.id];
   return { status: 204 };
@@ -782,6 +795,38 @@ export function mockProjects(
       return deleteResponse(project);
     }
     return failure(405, "method_not_allowed", "Method not allowed.");
+  }
+
+  if (at(3) === "groups") {
+    if (m === "GET" && parts.length === 4) {
+      return { status: 200, body: { groups: project.groups.map((key) => groups.get(key)) } };
+    }
+    if (m === "POST" && parts.length === 4) {
+      const input = (body || {}) as Partial<ProjectGroup>;
+      const members = Array.from(new Set(input.members || []));
+      const roster = [project.lead, ...project.members];
+      if (members.length < 2 || members.some((member) => !roster.includes(member))) {
+        return failure(400, "not_in_project", "Choose at least two project agents.");
+      }
+      const base = input.name || id + "-team";
+      let name = base;
+      for (let n = 2; groups.has(name); n++) name = base + "-" + n;
+      const group: ProjectGroup = {
+        name,
+        display_name: input.display_name || project.name + " team",
+        lead: members.includes(project.lead) ? project.lead : members[0]!,
+        members,
+        chats: 0,
+      };
+      groups.set(name, group);
+      project.groups = [...project.groups, name];
+      return { status: 201, body: { group, project } };
+    }
+    if (m === "DELETE" && parts.length === 5 && project.groups.includes(at(4))) {
+      groups.delete(at(4));
+      project.groups = project.groups.filter((key) => key !== at(4));
+      return { status: 204 };
+    }
   }
 
   if (at(3) === "chats" && parts.length === 4 && m === "GET") {

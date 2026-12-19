@@ -442,15 +442,6 @@ export function ProjectInstructionsTab({
 
 type AgentDialog = { kind: "lead" | "remove"; agent: string } | null;
 
-function activeChat(chats: ProjectChat[], agent: string): ProjectChat | undefined {
-  let newest: ProjectChat | undefined;
-  for (const chat of chats) {
-    if (chat.agent !== agent || chat.status !== "running") continue;
-    if (!newest || chat.updated_at > newest.updated_at) newest = chat;
-  }
-  return newest;
-}
-
 function groupLabel(group: ProjectGroup): string {
   return (group.display_name || "").trim() || group.name;
 }
@@ -465,17 +456,23 @@ function chatMatchesAgent(
   return !!group && group.members.includes(name);
 }
 
-function newestAgentChat(
+// Keep an unanswered request visible even after a newer task finishes.
+function agentActivity(
   chats: ProjectChat[],
   groupsByName: Map<string, ProjectGroup>,
   name: string
 ): ProjectChat | undefined {
-  let newest: ProjectChat | undefined;
+  const priority = (chat: ProjectChat) =>
+    chat.status === "waiting_input" ? 2 : chat.status === "running" ? 1 : 0;
+  let best: ProjectChat | undefined;
   for (const chat of chats) {
     if (!chatMatchesAgent(chat, groupsByName, name)) continue;
-    if (!newest || chat.updated_at > newest.updated_at) newest = chat;
+    if (!best || priority(chat) > priority(best) ||
+        (priority(chat) === priority(best) && chat.updated_at > best.updated_at)) {
+      best = chat;
+    }
   }
-  return newest;
+  return best;
 }
 
 function chatTitle(chat: ProjectChat, groupsByName: Map<string, ProjectGroup>): string {
@@ -492,16 +489,6 @@ function agentState(chat: ProjectChat | undefined): AgentState {
   if (chat?.status === "running") return "working";
   if (chat?.status === "waiting_input") return "needs";
   return "idle";
-}
-
-function activityLine(
-  chat: ProjectChat | undefined,
-  groupsByName: Map<string, ProjectGroup>
-): string {
-  if (!chat) return "No chats yet";
-  if (chat.status === "running") return "Working · " + chatTitle(chat, groupsByName);
-  if (chat.status === "waiting_input") return "Needs you · " + chatTitle(chat, groupsByName);
-  return "Last worked " + (agoText(timesMs(chat.updated_at)) || "recently");
 }
 
 function StateChip({ state }: { state: AgentState }) {
@@ -549,6 +536,8 @@ function AgentRow({
   const anchorRef = useRef<HTMLButtonElement | null>(null);
   const label = agentLabel(info, name);
   const state = agentState(chat);
+  const activity = chat && chatTitle(chat, groupsByName);
+  const group = chat && groupsByName.get(chat.agent);
 
   return (
     <li className="pt-agent-row">
@@ -565,7 +554,19 @@ function AgentRow({
             <span className="pt-role">Member</span>
           )}
         </div>
-        <div className="pt-agent-activity">{activityLine(chat, groupsByName)}</div>
+        {chat ? (
+          <a
+            className="pt-agent-activity"
+            href={chatHref(project.id, chat.agent) + "?session=" + encodeURIComponent(chat.session_id)}
+            title={activity}
+          >
+            {group ? <Ic name="users" size={12} /> : null}
+            {activity}
+            {state === "idle" ? " · " + (agoText(timesMs(chat.updated_at)) || "recently") : ""}
+          </a>
+        ) : (
+          <span className="pt-agent-activity">No chats yet</span>
+        )}
       </div>
       <div className="pt-agent-actions">
         <StateChip state={state} />
@@ -629,8 +630,10 @@ function AgentRow({
 export function ProjectAgentsTab({
   project,
   onChange,
+  addOnOpen = false,
 }: {
   project: Project;
+  addOnOpen?: boolean;
   onChange: (p: Project) => void;
 }) {
   const [chatState, setChatState] = useState<{ id: string; chats: ProjectChat[] } | null>(null);
@@ -639,7 +642,7 @@ export function ProjectAgentsTab({
   const [dialog, setDialog] = useState<AgentDialog>(null);
   const [busy, setBusy] = useState(false);
   const [dialogError, setDialogError] = useState("");
-  const [addOpen, setAddOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(addOnOpen);
   const [addQuery, setAddQuery] = useState("");
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [adding, setAdding] = useState(false);
@@ -673,7 +676,7 @@ export function ProjectAgentsTab({
     return () => {
       cancelled = true;
     };
-  }, [project.id]);
+  }, [project.id, groupVersion]);
 
   useEffect(() => {
     let cancelled = false;
@@ -733,17 +736,22 @@ export function ProjectAgentsTab({
       });
   };
 
-  const activeRunning = dialog?.kind === "remove" ? activeChat(chats, dialog.agent) : undefined;
+  const runningChats = dialog?.kind === "remove"
+    ? chats.filter((chat) => chat.agent === dialog.agent && chat.status === "running")
+    : [];
+  const activeRunning = runningChats[0];
+  const affectedGroups = dialog?.kind === "remove"
+    ? [...groupsByName.values()].filter((group) => group.members.includes(dialog.agent))
+    : [];
 
   const confirmRemove = () => {
     if (!dialog || dialog.kind !== "remove") return;
     const agent = dialog.agent;
-    const running = activeChat(chats, agent);
     const members = project.members.filter((member) => member !== agent);
     setBusy(true);
     setDialogError("");
     const work = async () => {
-      if (running) await cancelTurn(running.session_id);
+      await Promise.all(runningChats.map((chat) => cancelTurn(chat.session_id)));
       const updated = await updateProject(project.id, { members });
       onChange(updated);
     };
@@ -799,14 +807,13 @@ export function ProjectAgentsTab({
 
   const inProject = (name: string) => project.lead === name || project.members.includes(name);
   const addQueryText = addQuery.trim().toLowerCase();
-  const filteredAgents = addQueryText
-    ? (agents ?? []).filter((agent) =>
-        [agentLabel(agent, agent.name), agent.name, agent.title || ""]
-          .join(" ")
-          .toLowerCase()
-          .includes(addQueryText)
-      )
-    : (agents ?? []);
+  const filteredAgents = (agents ?? []).filter((agent) => {
+    if (agent.kind === "team") return false;
+    return !addQueryText || [agentLabel(agent, agent.name), agent.name, agent.title]
+      .join(" ")
+      .toLowerCase()
+      .includes(addQueryText);
+  });
 
   const dialogAgent = dialog?.agent ?? "";
   const dialogLabel = agentLabel(byName.get(dialogAgent), dialogAgent);
@@ -821,7 +828,7 @@ export function ProjectAgentsTab({
         </Button>
       </div>
       <p className="pt-agents-hint">
-        The lead answers new chats. Other agents join when you @mention them.
+        The lead answers new chats by default.
       </p>
       <ul className="pt-agent-list">
         {agentNames.map((name) => {
@@ -833,7 +840,7 @@ export function ProjectAgentsTab({
               name={name}
               isLead={name === project.lead}
               info={info}
-              chat={newestAgentChat(chats, groupsByName, name)}
+              chat={agentActivity(chats, groupsByName, name)}
               groupsByName={groupsByName}
               onMakeLead={(agent) => openDialog({ kind: "lead", agent })}
               onRemove={(agent) => openDialog({ kind: "remove", agent })}
@@ -850,7 +857,7 @@ export function ProjectAgentsTab({
           </Button>
         </div>
         <p className="pt-agents-hint">
-          Several agents in one conversation, e.g. one designs and one builds.
+          Use @ to ask one agent. Otherwise, everyone in the group receives your message.
         </p>
         <GroupList
           key={groupVersion}
@@ -870,12 +877,6 @@ export function ProjectAgentsTab({
           }}
         />
       </section>
-      <ul className="pt-rules">
-        <li>Changing the lead only changes who answers new chats.</li>
-        <li>Removing an agent keeps its chats and results.</li>
-        <li>One agent can be in many projects, with a different role in each.</li>
-      </ul>
-
       {dialog?.kind === "lead" ? (
         <Modal
           title={`Make ${dialogLabel} the lead?`}
@@ -928,11 +929,18 @@ export function ProjectAgentsTab({
             <div className="pt-warning-row">
               <Ic name="circle-alert" size={14} />
               <span>
-                {dialogLabel} is working in “{activeRunning.title || "Untitled chat"}”.
+                {runningChats.length > 1
+                  ? "This will stop all " + runningChats.length + " running chats with " + dialogLabel + "."
+                  : dialogLabel + " is working in “" + (activeRunning.title || "Untitled chat") + "”."}
               </span>
             </div>
           ) : null}
           <p className="pt-dialog-note">Its chats and results stay in the project.</p>
+          {affectedGroups.length > 0 ? (
+            <p className="pt-dialog-note">
+              {affectedGroups.map(groupLabel).join(", ")} will be read-only until you add {dialogLabel} back.
+            </p>
+          ) : null}
           {dialogError ? (
             <p className="pt-error" role="alert">
               {dialogError}
@@ -961,7 +969,7 @@ export function ProjectAgentsTab({
                 disabled={adding || picked.size === 0}
                 onClick={confirmAdd}
               >
-                {picked.size === 1 ? "Add 1 agent" : `Add ${picked.size} agents`}
+                {picked.size === 0 ? "Add agents" : picked.size === 1 ? "Add 1 agent" : `Add ${picked.size} agents`}
               </Button>
             </>
           }
@@ -997,7 +1005,10 @@ export function ProjectAgentsTab({
                         size="auto"
                         className="pt-agent-avatar"
                       />
-                      <span className="pt-add-name">{label}</span>
+                      <span className="pt-add-name">
+                        {label}
+                        {agent.title ? <small>{agent.title}</small> : null}
+                      </span>
                       {member ? <span className="pt-in-project">In project</span> : null}
                     </label>
                   </li>

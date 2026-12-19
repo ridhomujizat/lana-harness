@@ -300,6 +300,7 @@ func (s *Server) handleRoomSend(w http.ResponseWriter, r *http.Request) {
 		Text        *string  `json:"text"`
 		Attachments []string `json:"attachments"`
 		NewTopic    bool     `json:"new_topic"`
+		SessionID   string   `json:"session_id"`
 		ReplyTo     *int64   `json:"reply_to"`
 		// Discuss asks the lead to open a discussion (API-RDS-013).
 		Discuss bool `json:"discuss"`
@@ -334,7 +335,29 @@ func (s *Server) handleRoomSend(w http.ResponseWriter, r *http.Request) {
 	unlock := s.lockRoom(name)
 	defer unlock()
 
-	sessionID, created, err := s.roomWebSession(r.Context(), backend, room, body.NewTopic, state.ClearedAt, body.Project)
+	// A project rail selection targets that exact topic. Never fall back to
+	// another conversation if the requested session is stale or mismatched.
+	sessionID := body.SessionID
+	created := false
+	if sessionID != "" {
+		if body.NewTopic || body.Project == nil || *body.Project == "" {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", "session_id requires an existing project topic")
+			return
+		}
+		session, lookupErr := backend.Session(r.Context(), sessionID)
+		if lookupErr != nil {
+			s.writeBackendError(w, "room topic", lookupErr)
+			return
+		}
+		if session.ID != sessionID || session.Agent != name || session.Project != *body.Project ||
+			session.Channel != "web" || session.Address != "owner" || session.ParentSessionID != "" ||
+			(state.ClearedAt > 0 && session.CreatedAt <= state.ClearedAt) {
+			writeAPIError(w, http.StatusConflict, "topic_unavailable", "This topic is unavailable. Start a new chat in this project.")
+			return
+		}
+	} else {
+		sessionID, created, err = s.roomWebSession(r.Context(), backend, room, body.NewTopic, state.ClearedAt, body.Project)
+	}
 	if err != nil {
 		if body.Project != nil && *body.Project != "" && s.writeRoomProjectError(w, err) {
 			return

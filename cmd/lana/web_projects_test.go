@@ -125,6 +125,12 @@ func TestWebBackendProjects(t *testing.T) {
 	if _, err := backend.Send(ctx, info.ID, "hi", nil, 0); !errors.Is(err, web.ErrProjectArchived) {
 		t.Fatalf("archived send = %v, want web.ErrProjectArchived", err)
 	}
+	if _, err := backend.SaveAttachment(ctx, info.ID, "blocked.txt", strings.NewReader("test")); !errors.Is(err, web.ErrProjectArchived) {
+		t.Fatalf("archived upload = %v, want web.ErrProjectArchived", err)
+	}
+	if _, err := backend.AttachmentPath(ctx, info.ID, saved.Path); err != nil {
+		t.Fatalf("reading previous attachment while archived: %v", err)
+	}
 
 	// Missing folder: create and send are refused with folder_missing.
 	if _, err := rt.Projects().Update(p.ID, func(p *projects.Project) error {
@@ -141,6 +147,12 @@ func TestWebBackendProjects(t *testing.T) {
 	}
 	if _, err := backend.Send(ctx, info.ID, "hi", nil, 0); !errors.Is(err, web.ErrFolderMissing) {
 		t.Fatalf("missing folder send = %v, want web.ErrFolderMissing", err)
+	}
+	if _, err := backend.SaveAttachment(ctx, info.ID, "blocked.txt", strings.NewReader("test")); !errors.Is(err, web.ErrFolderMissing) {
+		t.Fatalf("missing folder upload = %v, want web.ErrFolderMissing", err)
+	}
+	if _, err := os.Stat(p.Folder); !os.IsNotExist(err) {
+		t.Fatalf("upload recreated missing folder: %v", err)
 	}
 
 	// Unknown project maps to core.ErrNotFound.
@@ -271,6 +283,16 @@ func TestWebBackendAgentDesk(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	writeFile("myrepo/src/main.go", "package main")
+	for _, extra := range []core.NewSession{
+		{Agent: "assistant", Workspace: filepath.Join(repo, "src")},
+		{Agent: "assistant", Workspace: repo, Project: "already-linked"},
+	} {
+		extra.Channel, extra.Address = "web", "owner"
+		if _, err := st.Create(ctx, extra); err != nil {
+			t.Fatal(err)
+		}
+	}
 	result, err := backend.AgentDesk(ctx, "assistant")
 	if err != nil {
 		t.Fatalf("AgentDesk: %v", err)
@@ -294,7 +316,7 @@ func TestWebBackendAgentDesk(t *testing.T) {
 		t.Fatalf("detected = %+v, want one git folder", result.Detected)
 	}
 	detected := result.Detected[0]
-	if detected.Name != "myrepo" || detected.Path != canonicalPath(repo) || detected.Branch != "main" || detected.Chats != 1 {
+	if detected.Name != "myrepo" || detected.Path != canonicalPath(repo) || detected.Branch != "main" || detected.Chats != 2 {
 		t.Fatalf("detected = %+v", detected)
 	}
 

@@ -73,7 +73,8 @@ import {
 } from "./group-status";
 import type { GroupLive } from "./group-status";
 import { ChatWithMenu } from "./chat-with-menu";
-import { InviteDialog } from "./project-invite";
+import { NewGroupDialog } from "./project-groups";
+import { buildContextBlock, InviteDialog, type ContextMessage } from "./project-invite";
 import { SendToAgentDialog } from "./project-send";
 import { ContinueElsewhereDialog } from "./project-continue";
 import { storedAttachments } from "./session";
@@ -550,6 +551,7 @@ export interface RoomViewProps {
   hideProjectChip?: boolean;
   /* Spec 94 REQ-PJ-026: bring this topic into view once it loads. */
   focusSession?: string;
+  readOnlyReason?: string;
 }
 
 export function RoomView({
@@ -561,6 +563,7 @@ export function RoomView({
   project,
   hideProjectChip = false,
   focusSession,
+  readOnlyReason,
 }: RoomViewProps) {
   const narrow = useNarrow();
   /* API-WF-021: the reply of a workflow chat command shown above the composer. */
@@ -627,8 +630,15 @@ export function RoomView({
   /* Spec 94 wave 2: the composer agent/To chip, the invite/send/continue
      dialogs, and the portal mention popover. */
   const [chatWithOpen, setChatWithOpen] = useState(false);
+  const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [continueOpen, setContinueOpen] = useState(false);
-  const [invite, setInvite] = useState<{ invitee: string; inProject: boolean } | null>(null);
+  const [invite, setInvite] = useState<{
+    invitee: string;
+    inProject: boolean;
+    outgoing: string;
+    context: string;
+    source: string;
+  } | null>(null);
   const [sendFile, setSendFile] = useState<{
     file: { path: string; name: string };
     fromAgent: string;
@@ -1463,21 +1473,27 @@ export function RoomView({
 
   /* Spec 94 REQ-PJ-026: a project chat opened at one topic scrolls to its
      divider once the first page is in. */
+  const scrolledSession = useRef("");
   useEffect(() => {
     if (!focusSession) {
+      scrolledSession.current = "";
       return;
     }
+    if (scrolledSession.current === focusSession) return;
     const node = scrollRef.current;
-    const target = node?.querySelector<HTMLElement>(
-      '[data-session="' + focusSession + '"]'
-    );
+    const target = Array.from(node?.querySelectorAll<HTMLElement>("[data-session]") ?? [])
+      .find((item) => item.dataset.session === focusSession);
     if (target) {
+      scrolledSession.current = focusSession;
       stickRef.current = false;
-      target.scrollIntoView({ block: "center" });
+      target.scrollIntoView?.({ block: "center" });
     }
   }, [focusSession, nodes]);
 
   const currentWebSessionId = useMemo(() => {
+    if (project && focusSession) {
+      return segments.find((item) => item.session_id === focusSession && item.channel === "web")?.session_id || "";
+    }
     for (let index = segments.length - 1; index >= 0; index -= 1) {
       const current = segments[index];
       if (current && current.channel === "web") {
@@ -1485,7 +1501,7 @@ export function RoomView({
       }
     }
     return "";
-  }, [segments]);
+  }, [segments, project, focusSession]);
 
   /* REQ-CHF-009: files dropped anywhere on the room become draft files, like
      the paperclip. Uploads go to the room's web session, so a room without one
@@ -1699,6 +1715,7 @@ export function RoomView({
   }
 
   async function sendMessage() {
+    if (readOnlyReason) return;
     let text = draft.trim();
     const files = attachmentDraft.items.slice();
     if ((!text && files.length === 0) || sending) {
@@ -1735,9 +1752,24 @@ export function RoomView({
       mentionChips.map((path) => "@" + path + " ").join("") + text;
     /* Spec 94 wave 2: a 1:1 project chat that @mentions another agent asks to
        invite it first; the draft stays until the dialog resolves. */
-    const inviteHit = detectInvitee(outgoing);
+    const inviteHit = detectInvitee(text);
     if (inviteHit) {
-      setInvite(inviteHit);
+      // Freeze the visible topic when the dialog opens, excluding tools and reasoning.
+      const source = currentWebSessionId;
+      const messages: ContextMessage[] = [];
+      if (!topic) {
+        for (const node of nodes) {
+          if (node.kind === "user" && node.sessionId === source) {
+            messages.push({ role: "owner", text: node.item.text });
+          } else if (node.kind === "turn" && node.sessionId === source) {
+            for (const part of node.turn.segments) {
+              if (part.kind === "text") messages.push({ role: "agent", text: part.text });
+            }
+          }
+        }
+      }
+      const context = messages.length ? buildContextBlock(room.name, messages) : "";
+      setInvite({ ...inviteHit, outgoing, context, source });
       return;
     }
     setSending(true);
@@ -1763,6 +1795,8 @@ export function RoomView({
       }
       if (topic) {
         body.new_topic = true;
+      } else if (project && focusSession) {
+        body.session_id = focusSession;
       }
       if (sendProject !== undefined) {
         body.project = sendProject;
@@ -1791,6 +1825,10 @@ export function RoomView({
          and bump its updated_at so the live stream follows the session that
          just received the message (API-ROOM-002, API-ROOM-003). */
       if (result.session_id) {
+        if (project && topic) {
+          window.location.hash = "#/projects/" + encodeURIComponent(project) + "/chats/" +
+            encodeURIComponent(room.name) + "?session=" + encodeURIComponent(result.session_id);
+        }
         const now = Date.now();
         setSegments((current) => {
           const exists = current.some(
@@ -2062,27 +2100,37 @@ export function RoomView({
       : "#/chats/" + encodeURIComponent(pick.name);
   }
 
-  function handleInvited(roomName: string) {
-    setInvite(null);
-    if (!roomName) {
-      return;
+  async function handleInvited(roomName: string) {
+    if (!invite || !project || !roomName) return;
+    const body: SendRoomRequest = {
+      project,
+      new_topic: true,
+      text: [invite.context, invite.outgoing].filter(Boolean).join("\n\n"),
+    };
+    if (attachmentDraft.items.length) {
+      const uploaded = await uploadAttachments(
+        invite.source,
+        attachmentDraft.items.map((item) => item.file)
+      );
+      body.attachments = uploaded.map((item) => item.path);
     }
-    const pid = project || "";
-    window.location.hash = pid
-      ? "#/projects/" +
-        encodeURIComponent(pid) +
-        "/chats/" +
-        encodeURIComponent(roomName)
-      : "#/chats/" + encodeURIComponent(roomName);
+    const result = await sendToRoom(roomName, body);
+    setDraft("");
+    setMentionChips([]);
+    attachmentDraft.clear();
+    window.location.hash =
+      "#/projects/" + encodeURIComponent(project) + "/chats/" +
+      encodeURIComponent(roomName) + "?session=" + encodeURIComponent(result.session_id);
   }
 
   /* Spec 94 wave 2: retry only the failed agent's last step. */
-  async function retryMember(agent: string) {
+  async function retryMember(agent: string, sessionId: string) {
     if (!agent) {
       return;
     }
     const body: SendRoomRequest = {
       text: "@" + agent + " Retry your last step.",
+      ...(project ? { session_id: sessionId } : {}),
     };
     const sendProject = hasProjectProp
       ? project
@@ -2346,7 +2394,7 @@ export function RoomView({
                   )}
                   stopping={cancelling}
                   onStop={() => void stopTurn()}
-                  onRetry={(agent) => void retryMember(agent)}
+                  onRetry={readOnlyReason ? undefined : (agent) => void retryMember(agent, node.sessionId)}
                   onSendFile={
                     displayProject
                       ? (file, fromAgent) =>
@@ -2424,7 +2472,7 @@ export function RoomView({
               headerInfo ? (
                 <GroupHeaderBadge info={headerInfo} />
               ) : (
-                <Badge tone="violet">{"Team · " + teamAgents + " agents"}</Badge>
+                <Badge className="room-team-count" tone="violet">{"Team · " + teamAgents + " agents"}</Badge>
               )
             ) : room.title ? (
               <Badge>{room.title}</Badge>
@@ -2693,6 +2741,9 @@ export function RoomView({
         {/* Composer redesign (FigCraft "Composer redesign"): the tray tab and the
             input card each sit in a thick padded frame, the tab docked on the
             card. */}
+        {readOnlyReason ? (
+          <p className="alert info" role="status">{readOnlyReason}</p>
+        ) : (
         <div className={"cx" + (turnRunning ? " is-live" : "") + (variant === "dock" ? " is-dock" : "")}>
         {/* Composer redesign (owner 2026-11-25): one framed shell holds the
             background row on top, the input field with send inside it, and
@@ -3044,7 +3095,7 @@ export function RoomView({
                         ))}
                       </span>
                       <span className="gc-to-name">
-                        {displayLabel(room)}
+                        {narrow ? "Everyone" : displayLabel(room)}
                       </span>
                       <span className="gc-to-count">
                         {" · " + teamAgents + " agents"}
@@ -3061,8 +3112,11 @@ export function RoomView({
                     onClose={() => setChatWithOpen(false)}
                     anchorRef={chatChipRef}
                     onPick={pickChat}
-                    onNewGroup={() => setChatWithOpen(false)}
-                    onAddAgent={() => setChatWithOpen(false)}
+                    onNewGroup={() => setNewGroupOpen(true)}
+                    onAddAgent={() => {
+                      window.location.hash = "#/projects/" +
+                        encodeURIComponent(activeProjectForDialogs.id) + "/agents?add=1";
+                    }}
                   />
                 ) : null}
               </span>
@@ -3108,6 +3162,7 @@ export function RoomView({
           </>
         ) : null}
         </div>
+        )}
       </div>
       {/* Spec 94 REQ-PJ-033: the Project slide-over, on document.body. */}
       <ProjectPanel
@@ -3124,6 +3179,18 @@ export function RoomView({
         onPick={pickProject}
       />
       {/* Spec 94 wave 2: invite, send-to-agent and continue-elsewhere dialogs. */}
+      {newGroupOpen && activeProjectForDialogs ? (
+        <NewGroupDialog
+          project={activeProjectForDialogs}
+          open
+          onClose={() => setNewGroupOpen(false)}
+          onCreated={(group) => {
+            setNewGroupOpen(false);
+            window.location.hash = "#/projects/" + encodeURIComponent(activeProjectForDialogs.id) +
+              "/chats/" + encodeURIComponent(group.name);
+          }}
+        />
+      ) : null}
       {invite && activeProjectForDialogs ? (
         <InviteDialog
           project={activeProjectForDialogs}
@@ -3132,6 +3199,7 @@ export function RoomView({
           inProject={invite.inProject}
           open
           onClose={() => setInvite(null)}
+          context={invite.context}
           onInvited={handleInvited}
         />
       ) : null}
@@ -3198,9 +3266,10 @@ function RoomEmpty({
       {team ? (
         <>
           <p className="room-empty-text muted">
-            {"Ask anything here. " +
-              leadLabel +
-              " answers, brings in a member when needed, and opens a discussion when a question needs more than one view."}
+            {room.mode === "group"
+              ? "Send a message to everyone, or use @ to ask a specific agent."
+              : "Ask anything here. " + leadLabel +
+                " answers, brings in a member when needed, and opens a discussion when a question needs more than one view."}
           </p>
           <div className="room-empty-members">
             {teamFaces.map((face) => (

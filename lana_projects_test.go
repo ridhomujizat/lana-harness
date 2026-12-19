@@ -154,6 +154,45 @@ agent = "lead"
 	if len(seen) != 2 || !seen["lead"] || !seen["member"] {
 		t.Fatalf("children agents = %v, want lead and member", seen)
 	}
+	if _, err := rt.Projects().Update(p.ID, func(p *projects.Project) error {
+		p.Members = nil
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.CheckProjectSend(info); !errors.Is(err, ErrNotInProject) {
+		t.Fatalf("existing group after removing member: %v", err)
+	}
+	if _, err := rt.CreateProjectSession(ctx, "web", "owner", "squad", p.ID); !errors.Is(err, ErrNotInProject) {
+		t.Fatalf("new group topic after removing member: %v", err)
+	}
+}
+
+func TestProjectMemberRemovedAndRestored(t *testing.T) {
+	rt, _ := newProjectsTestRuntime(t)
+	ctx := context.Background()
+	p := makeTestProject(t, rt, projects.Project{Members: []string{"member"}})
+	info, err := rt.CreateProjectSession(ctx, "web", "owner", "member", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setMembers := func(members ...string) {
+		t.Helper()
+		if _, err := rt.Projects().Update(p.ID, func(p *projects.Project) error {
+			p.Members = members
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setMembers()
+	if err := rt.Send(ctx, info.ID, "hello"); !errors.Is(err, ErrNotInProject) {
+		t.Fatalf("send after removal: %v", err)
+	}
+	setMembers("member")
+	if err := rt.CheckProjectSend(info); err != nil {
+		t.Fatalf("restored membership: %v", err)
+	}
 }
 
 func TestCreateProjectSessionErrors(t *testing.T) {

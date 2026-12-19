@@ -87,7 +87,7 @@
   padding: 1px 6px;
   border-radius: var(--r-full);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--text-brand-primary);
   font-size: var(--fs-2xs);
   font-weight: 600;
   line-height: 1.4;
@@ -369,11 +369,13 @@
 
 @media (max-width: 560px) {
   .cpg-group-row {
-    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px;
   }
 
-  .cpg-group-actions {
-    width: 100%;
-    justify-content: flex-end;
+  .cpg-group-actions .btn,
+  .cpg-group-actions .ibtn {
+    min-width: 34px;
+    min-height: 34px;
   }
 }

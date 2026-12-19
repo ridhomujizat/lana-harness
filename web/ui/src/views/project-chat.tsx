@@ -136,6 +136,7 @@ function RailRowLink({ row }: { row: RailRow }) {
         (row.isGroup ? " pcv-groupchat" : "") +
         (row.selected ? " is-on" : "")
       }
+      aria-current={row.selected ? "page" : undefined}
       href={row.href}
     >
       {row.isGroup ? (
@@ -222,7 +223,6 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
     }),
     [agent]
   );
-  const room = byName[agent] || fallbackRoom;
 
   const groupByName = useMemo(() => {
     const map: Record<string, ProjectGroup> = {};
@@ -234,6 +234,17 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
     return map;
   }, [projectGroups]);
 
+  // Newly created groups may open before the room stream has refreshed.
+  const group = groupByName[agent];
+  const room: RoomRow = byName[agent] || (group ? {
+    ...fallbackRoom,
+    kind: "team",
+    mode: "group",
+    display_name: group.display_name,
+    lead: group.lead,
+    members: group.members.filter((name) => name !== group.lead),
+  } : fallbackRoom);
+
   const groupNames = useMemo(() => {
     const names = new Set<string>(project.groups || []);
     for (const entry of projectGroups) {
@@ -244,6 +255,19 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
     return names;
   }, [project.groups, projectGroups]);
 
+  const roster = new Set([project.lead, ...project.members]);
+  const missing = groupNames.has(agent)
+    ? groupMembersOf(group).filter((name) => !roster.has(name))
+    : roster.has(agent) ? [] : [agent];
+  let readOnlyReason: string | undefined;
+  if (project.archived_at) {
+    readOnlyReason = "This project is archived. Restore it to send messages.";
+  } else if (project.folder_info?.exists === false) {
+    readOnlyReason = "Project folder not found. Relink the folder to send messages.";
+  } else if (missing.length) {
+    readOnlyReason = "This chat is read-only. Add " + missing.join(", ") + " to the project to continue.";
+  }
+
   const groups = useMemo(() => {
     const buckets: Record<RailBucket, RailRow[]> = {
       needs: [],
@@ -252,15 +276,22 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
     };
     const recentChats: RailRow[] = [];
     const shownGroups = new Set<string>();
+    const latest = new Map<string, ProjectChat>();
+    for (const chat of chats) {
+      const previous = latest.get(chat.agent);
+      if (!previous || chat.updated_at > previous.updated_at) latest.set(chat.agent, chat);
+    }
     for (const chat of chats) {
       const entry = groupByName[chat.agent] || null;
       const isGroup = Boolean(entry) || groupNames.has(chat.agent);
       if (isGroup) {
         shownGroups.add(chat.agent);
       }
-      const liveState = byName[chat.agent]?.presence?.state || "";
+      const presence = byName[chat.agent]?.presence;
+      const newest = latest.get(chat.agent) === chat;
+      const live = presence?.session_id ? presence.session_id === chat.session_id : newest;
       const effectiveStatus =
-        isGroup && liveState === "working" && chat.status !== "waiting_input"
+        isGroup && live && presence?.state === "working" && chat.status !== "waiting_input"
           ? "running"
           : chat.status;
       const bucket: RailBucket =
@@ -272,12 +303,9 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
       const name = isGroup
         ? groupNameOf(entry, agentLabel(chat.agent, byName))
         : agentLabel(chat.agent, byName);
-      const selected = isGroup
-        ? Boolean(
-            (sessionId && chat.session_id === sessionId) ||
-              (!sessionId && agent === chat.agent)
-          )
-        : Boolean(sessionId && chat.session_id === sessionId);
+      const selected = sessionId
+        ? chat.session_id === sessionId
+        : agent === chat.agent && newest;
       const row: RailRow = {
         key: chat.session_id,
         href: chatHref(project.id, chat),
@@ -286,7 +314,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
         agent: chat.agent,
         members: isGroup ? groupMembersOf(entry) : [],
         title: (chat.title || "").trim() || (isGroup ? name : "Untitled chat"),
-        subtitle: name,
+        subtitle: isGroup && !(chat.title || "").trim() ? "Group chat" : name,
         chip: chipForStatus(effectiveStatus),
         updatedAt: chat.updated_at,
       };
@@ -316,7 +344,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
         agent: entry.name,
         members: groupMembersOf(entry),
         title: name,
-        subtitle: name,
+        subtitle: "Group chat",
         chip: groupChip(entry.name, byName),
         updatedAt: 0,
       });
@@ -372,7 +400,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
           </span>
           <a
             className="pcv-new"
-            href={"#/projects/" + encodeURIComponent(project.id)}
+            href={"#/projects/" + encodeURIComponent(project.id) + "/chats?new=1"}
             aria-label="New chat"
             data-tip="New chat"
           >
@@ -428,6 +456,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
           room={room}
           project={project.id}
           focusSession={sessionId}
+          readOnlyReason={readOnlyReason}
         />
       </section>
     </div>
@@ -537,7 +566,7 @@ export function ProjectComposer({
               <AttachButton disabled onFiles={() => undefined} />
             </span>
             <span className="pj-chip-wrap">
-              <span className="pj-chip has-project is-locked">
+              <span className="pj-chip has-project is-locked" title={project.name}>
                 <ProjectIcon icon={project.icon} color={project.color} size={16} />
                 <span className="pj-chip-name">{project.name}</span>
                 <Ic name="lock" size={12} />
