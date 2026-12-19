@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { listAgents, type Agent } from "../api/agents";
-import { errorMessage } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import {
   listProjectAttachments,
   listProjectChats,
@@ -18,7 +18,7 @@ import {
   type ProjectPatch,
 } from "../api/projects";
 import { cancelTurn } from "../api/turns";
-import { isTextFile, readPlainFile } from "../api/workbench-git";
+import { readTextFile } from "../api/workbench-git";
 import { formatBytes } from "../lib/attachment-blocks";
 import { agentCssColor } from "../lib/pixel-avatar";
 import {
@@ -274,17 +274,21 @@ export function ProjectInstructionsTab({
   useEffect(() => {
     if (!filePath) return;
     let cancelled = false;
-    readPlainFile(filePath)
-      .then((content) => {
-        if (cancelled) return;
-        if (isTextFile(content)) {
-          setFileResult({ path: filePath, status: "ready", text: content.text });
-        } else {
-          setFileResult({ path: filePath, status: "error", error: "This file is not shown as text." });
-        }
+    readTextFile(filePath)
+      .then((text) => {
+        if (!cancelled) setFileResult({ path: filePath, status: "ready", text });
       })
       .catch((err) => {
-        if (!cancelled) setFileResult({ path: filePath, status: "error", error: errorMessage(err) });
+        if (cancelled) return;
+        let message: string;
+        if (err instanceof ApiError) {
+          message = errorMessage(err);
+        } else if (err instanceof Error && err.message) {
+          message = err.message === "not text" ? "This file is not shown as text." : err.message;
+        } else {
+          message = errorMessage(err);
+        }
+        setFileResult({ path: filePath, status: "error", error: message });
       });
     return () => {
       cancelled = true;
@@ -363,7 +367,17 @@ export function ProjectInstructionsTab({
                   {fileCurrent.error}
                 </p>
               ) : (
-                <pre className="pt-file-text">{fileCurrent.text ?? ""}</pre>
+                <pre
+                  className="pt-file-text"
+                  style={{
+                    fontFamily: "var(--mono)",
+                    fontSize: 13,
+                    lineHeight: 1.65,
+                    whiteSpace: "pre-wrap",
+                  }}
+                >
+                  {fileCurrent.text ?? ""}
+                </pre>
               )}
             </div>
           </div>
