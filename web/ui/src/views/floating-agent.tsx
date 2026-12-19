@@ -74,7 +74,7 @@ export function FloatingAgent({ route }: { route: Route }) {
     }
   }, [chatName]);
 
-  if (onChats) {
+  if (onChats || (route.view === "project" && route.params.agent)) {
     return null;
   }
   return <FloatingLive inProject={route.view === "project"} />;

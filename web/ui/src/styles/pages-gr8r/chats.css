@@ -437,23 +437,6 @@
   font-size: var(--fs-2xs);
 }
 
-.room-mentions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.room-mention-chip {
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  font-weight: 600;
-}
-
-.room-mention-chip:hover {
-  background: var(--surface-2);
-}
-
 .room-mention-list {
   position: absolute;
   bottom: calc(100% + 8px);

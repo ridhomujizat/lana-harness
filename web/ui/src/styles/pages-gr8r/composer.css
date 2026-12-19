@@ -162,6 +162,53 @@
   text-align: center;
 }
 
+/* In project and group chats the text and tools share one surface. */
+.cx.is-compact .cx-shell {
+  border-color: var(--cx-line-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  padding: 6px;
+}
+
+.cx.is-compact .cx-shell:focus-within {
+  border-color: var(--accent);
+}
+
+.cx.is-compact .cx-shell > .cx-field,
+.cx.is-compact .cx-shell > .cx-field:focus-within {
+  border: 0;
+  box-shadow: none;
+  padding: 5px 6px 0 8px;
+}
+
+.cx.is-compact .cx-bar {
+  padding: 0;
+  gap: 4px;
+}
+
+.cx.is-compact .cx-bar :is(.btn, .ibtn) {
+  min-height: 32px;
+  min-width: 32px;
+  border-radius: var(--r-sm);
+}
+
+.cx.is-compact .cx-bar .room-discuss.on {
+  color: var(--text-brand-primary);
+  background: var(--accent-soft);
+}
+
+.cx.is-compact .cx-send-btn {
+  border-radius: var(--r-md, 6px);
+}
+
+@media (max-width: 720px) {
+  .cx.is-compact .cx-bar :is(.btn, .ibtn),
+  .cx.is-compact .cx-send-btn {
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
+
 /* ---- Background row (like .wbc-tray) ---------------------------- */
 
 /* The Background tab: narrower than the shell, docked on its top edge with

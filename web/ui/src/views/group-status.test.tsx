@@ -187,6 +187,10 @@ describe("groupHeaderChip (Spec 94 wave 2)", () => {
   });
 
   it("shows Done when a member replied and none are working or failed", () => {
+    expect(groupHeaderChip(MEMBERS, { lana: "needs", karin: "done", dana: "idle" }, label))
+      .toEqual({ tone: "violet", label: "Needs you" });
+    expect(groupHeaderChip(MEMBERS, { lana: "waiting", karin: "done", dana: "idle" }, label))
+      .toBeNull();
     expect(
       groupHeaderChip(
         MEMBERS,

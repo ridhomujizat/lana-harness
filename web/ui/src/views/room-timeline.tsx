@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -51,14 +52,13 @@ import {
   useAttachmentDraft,
   useFileDrop,
 } from "./attachments";
-import { AgentFace, gr8rColor, PresenceLabel, TypingDots, useRooms } from "./presence";
+import { gr8rColor, PresenceLabel, TypingDots, useRooms } from "./presence";
 import type { FaceRef } from "./presence";
 import { agentLabel, displayLabel } from "./agent-label";
 import { openQuestionFromEvents, QuestionCard } from "./question";
 import { SecretRequestCard, useSecretRequest, useSecretStream } from "./secret-request";
 import type { OpenQuestion } from "./question";
 import {
-  MentionChips,
   RoomGroup,
 } from "./room-group";
 import {
@@ -219,17 +219,6 @@ export function activityPhrase(name: string): string {
   return ACTIVITY_PHRASES[key] || (key ? "using " + key : "thinking");
 }
 
-/* REQ-ROOM-008: the room header names the working members. */
-function workingLabel(names: string[]): string {
-  if (names.length === 1) {
-    return names[0] + " is working";
-  }
-  if (names.length === 2) {
-    return names[0] + " and " + names[1] + " are working";
-  }
-  return names.length + " members are working";
-}
-
 function stringOf(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
@@ -285,7 +274,7 @@ function mentionTokenIn(
   if (!value) {
     return null;
   }
-  const pos = cursor && cursor > 0 ? cursor : value.length;
+  const pos = cursor ?? value.length;
   const before = value.slice(0, pos);
   const match = /(^|[^A-Za-z0-9_-])@([A-Za-z0-9_-]*)$/.exec(before);
   if (!match) {
@@ -547,8 +536,6 @@ export interface RoomViewProps {
   /* Spec 94 REQ-PJ-026: load only this project's topics, send every message
      with it, and lock the composer chip to it. */
   project?: string;
-  /* Spec 94 REQ-PJ-035: hide the project chip (the panel keeps working). */
-  hideProjectChip?: boolean;
   /* Spec 94 REQ-PJ-026: bring this topic into view once it loads. */
   focusSession?: string;
   readOnlyReason?: string;
@@ -561,7 +548,6 @@ export function RoomView({
   onArchive,
   onClear,
   project,
-  hideProjectChip = false,
   focusSession,
   readOnlyReason,
 }: RoomViewProps) {
@@ -615,19 +601,14 @@ export function RoomView({
   /* Spec 85 REQ-ARC-009: the header ⋯ menu. */
   const [menuOpen, setMenuOpen] = useState(false);
   const roomMenuRef = useRef<HTMLSpanElement>(null);
-  /* Spec 94 REQ-PJ-033/035: the project chip menu, the slide-over panel, the
-     loaded project list and the mention chips from the panel. */
   const [projects, setProjects] = useState<Project[]>([]);
-  const [chipOpen, setChipOpen] = useState(false);
-  const [chipStart, setChipStart] = useState(false);
-  const chipRef = useRef<HTMLSpanElement>(null);
-  const chatChipRef = useRef<HTMLSpanElement>(null);
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   /* null = follow the current topic; a string ("" is the Desk) arms the next
      message as a new topic in that project. */
   const [armedProject, setArmedProject] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [mentionChips, setMentionChips] = useState<string[]>([]);
-  /* Spec 94 wave 2: the composer agent/To chip, the invite/send/continue
+  /* Spec 94 wave 2: the chat picker, the invite/send/continue
      dialogs, and the portal mention popover. */
   const [chatWithOpen, setChatWithOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
@@ -649,6 +630,7 @@ export function RoomView({
     query: string;
   } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
+  const mentionListId = useId();
   const [mentionDismissed, setMentionDismissed] = useState(false);
   const clearedAt = Number(room.cleared_at) || 0;
   const archived = Number(room.archived_at) > 0;
@@ -712,9 +694,7 @@ export function RoomView({
     return Array.from(new Set(names));
   }, [room.lead, room.members]);
 
-  /* Spec 94: one project list per open room, for the chip names, the divider
-     chips and the panel. A daemon without projects answers with an error; the
-     chip then falls back to the raw id. */
+  /* One project list per room for the header, dividers and project panel. */
   useEffect(() => {
     let alive = true;
     void listProjects()
@@ -835,12 +815,11 @@ export function RoomView({
   /* Spec #42: the newest segment is the session this room shows. */
   useSessionPresence(newestId);
 
-  /* Spec 94 REQ-PJ-035: the chip follows the newest topic's project unless the
+  /* Spec 94 REQ-PJ-035: the room follows the newest topic's project unless the
      caller pins one; picking another project arms the next send. */
   const currentSegmentProject = lastSegment ? lastSegment.project || "" : "";
   const fixedProject = hasProjectProp ? project || "" : currentSegmentProject;
   const displayProject = armedProject !== null ? armedProject : fixedProject;
-  const lockedProject = armedProject === null && Boolean(fixedProject);
   const projectsById = useMemo(() => {
     const map: Record<string, Project> = {};
     for (const entry of projects) {
@@ -868,7 +847,7 @@ export function RoomView({
   );
 
   /* Spec 94 wave 2: the project room's object for dialogs, the mention
-     sections of the composer popover, the live To chip names and the roster
+     sections of the composer popover and the roster
      states of the newest owner message. */
   const activeProjectForDialogs = displayProject
     ? projectsById[displayProject] || emptyProject(displayProject)
@@ -927,12 +906,8 @@ export function RoomView({
     agentLabel(name, byName)
   );
 
-  const draftMentions = useMemo(
-    () =>
-      team
-        ? mentionedMembers(draft, mentionNames, (name) => agentLabel(name, byName))
-        : [],
-    [draft, team, mentionNames, byName]
+  const activeMembers = mentionNames.filter((name) =>
+    ["working", "waiting", "needs", "failed"].includes(rosterStates[name] ?? "idle")
   );
 
   const inThisChat = useMemo(
@@ -987,7 +962,8 @@ export function RoomView({
         })),
       });
     }
-    if (projectForMentions) {
+    // Only a one-to-one project chat supports inviting an outside agent.
+    if (projectForMentions && !team && project) {
       const notInChat = projectAgentsForMentions.filter(
         (name) => !inThisChat.includes(name) && matches(name)
       );
@@ -1032,6 +1008,8 @@ export function RoomView({
     }));
   }, [
     mentionToken,
+    team,
+    project,
     inThisChat,
     projectForMentions,
     projectAgentsForMentions,
@@ -1050,6 +1028,11 @@ export function RoomView({
     Boolean(mentionToken) &&
     !mentionDismissed &&
     flatMentionOptions.length > 0;
+  useLayoutEffect(() => {
+    if (mentionOpen) {
+      document.getElementById(mentionListId + "-" + mentionActive)?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [mentionActive, mentionListId, mentionOpen]);
 
   const finishLive = useCallback(() => {
     startedRef.current = false;
@@ -1885,49 +1868,20 @@ export function RoomView({
     }
   }
 
-  const facts = team
-    ? (room.members.length + 1) + " agents · " + room.turns_7d + " turns this week"
-    : room.turns_7d + " turns this week";
-  /* Phone tidy (owner, 2026-12-18): the long desktop placeholder wraps to two
-     lines on a phone, so narrow screens show only the recipient. */
-  const placeholder = narrow
-    ? team
-      ? "Message the team…"
-      : "Message " + displayLabel(room) + "…"
-    : team
-      ? room.mode === "lead"
-        ? "Message the team…   " + (room.lead ? agentLabel(room.lead, byName) : "The lead") + " answers, or type @ to ask one agent"
-        : "Message the team…   everyone can answer, or @ someone"
-      : "Message " + displayLabel(room) + "…   / commands · @ agents";
+  const facts = room.turns_7d + " turns this week";
+  const placeholder = team ? "Message the team…" : "Message " + displayLabel(room) + "…";
   const attachDisabled = !currentWebSessionId || sending || uploading;
   const activity = liveTool ? activityPhrase(liveTool) : "thinking";
 
-  /* REQ-ROOM-008: the group header stacks the member faces and names the
-     working members under the lead. */
   const teamFaces = team
     ? [room.lead, ...(room.members || [])]
         .filter(Boolean)
         .map((name) => faces[name] || { name })
     : [];
-  const teamAgents = 1 + (room.members ? room.members.length : 0);
-  const workingMembers = team
-    ? mentionNames.filter((name) => {
-        const row = byName[name];
-        return (
-          name !== room.lead &&
-          row != null &&
-          row.presence != null &&
-          row.presence.state === "working"
-        );
-      })
-    : [];
-  const teamSubtitle =
-    "Lead: " +
-    (room.lead ? agentLabel(room.lead, byName) : "none") +
-    (workingMembers.length > 0
-      ? " · " +
-        workingLabel(workingMembers.map((name) => agentLabel(name, byName)))
-      : "");
+  const teamSubtitle = [
+    room.lead ? "Lead: " + agentLabel(room.lead, byName) : "",
+    mentionNames.length === 1 ? "1 agent" : mentionNames.length + " agents",
+  ].filter(Boolean).join(" · ");
 
   /* Group rooms: load the agent sessions behind replies in loaded history. */
   const childIds = useMemo(() => {
@@ -2035,8 +1989,7 @@ export function RoomView({
      Desk). A pinned project chat has nothing to arm: open that project. */
   function pickProject(id: string) {
     const current = hasProjectProp ? project || "" : currentSegmentProject;
-    setChipStart(false);
-    setChipOpen(false);
+    setProjectPickerOpen(false);
     if (hasProjectProp) {
       if (id !== current) {
         window.location.hash = "#/projects/" + encodeURIComponent(id);
@@ -2063,32 +2016,33 @@ export function RoomView({
     );
   }, []);
 
-  /* Spec 94 wave 2: a mention pick replaces the "@query" token, or prepends
-     "@name " when a mention chip is clicked. */
+  function openMentions() {
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus();
+    const start = input.selectionStart;
+    setMentionToken(mentionTokenIn(draft, start) || { start, end: start, query: "" });
+    setMentionDismissed(false);
+    setMentionIndex(0);
+    slash.reset();
+  }
+
   function insertMention(name: string) {
-    if (!name) {
-      return;
-    }
-    const token = mentionToken;
-    setDraft((current) => {
-      if (token && current.slice(token.start, token.end).startsWith("@")) {
-        return (
-          current.slice(0, token.start) +
-          "@" +
-          name +
-          " " +
-          current.slice(token.end)
-        );
-      }
-      return "@" + name + " " + current.replace(/^@\S*\s?/, "");
-    });
+    if (!name || !mentionToken) return;
+    const { start, end } = mentionToken;
+    const before = draft.slice(0, start);
+    const after = draft.slice(end);
+    const prefix = start === end && before && !/\s$/.test(before) ? " " : "";
+    const next = before + prefix + "@" + name + " ";
+    setDraft(next + after);
     setMentionToken(null);
     setMentionDismissed(true);
     setMentionIndex(0);
     inputRef.current?.focus();
+    requestAnimationFrame(() => inputRef.current?.setSelectionRange(next.length, next.length));
   }
 
-  /* Spec 94 wave 2: switching rooms from the agent/To chip keeps the project. */
+  /* Switching chats is navigation. Mentions keep the current chat. */
   function pickChat(pick: ChatTarget) {
     setChatWithOpen(false);
     const pid = hasProjectProp ? project || "" : displayProject;
@@ -2291,7 +2245,7 @@ export function RoomView({
                   {"via " +
                     channelName(node.channel) +
                     (node.date ? " · " + node.date : "")}
-                  {node.project ? (
+                  {node.project && !project ? (
                     <span className="room-divider-project">
                       <ProjectIcon
                         icon={projectsById[node.project]?.icon}
@@ -2450,7 +2404,7 @@ export function RoomView({
         {team ? (
           <TeamAvatar
             className="room-head-avatar"
-            size={narrow ? 36 : 44}
+            size={narrow ? 32 : 36}
             items={teamFaces.map((face) => ({
               name: face.name,
               color: gr8rColor(face.color),
@@ -2469,11 +2423,7 @@ export function RoomView({
           <div className="room-head-title">
             <span className="room-head-name">{displayLabel(room)}</span>
             {team ? (
-              headerInfo ? (
-                <GroupHeaderBadge info={headerInfo} />
-              ) : (
-                <Badge className="room-team-count" tone="violet">{"Team · " + teamAgents + " agents"}</Badge>
-              )
+              <GroupHeaderBadge info={headerInfo} />
             ) : room.title ? (
               <Badge>{room.title}</Badge>
             ) : null}
@@ -2487,21 +2437,13 @@ export function RoomView({
                 <span className="room-head-facts">{facts}</span>
               </>
             )}
-            {team ? (
-              <span className="room-head-sep" aria-hidden="true">
-                {" · "}
-              </span>
+            {!project && displayProject ? (
+              <span className="room-head-project">{"in " + projectLabel(displayProject)}</span>
             ) : null}
-            {/* Spec 94 REQ-PJ-033: where this room is working. */}
-            <span className="room-head-project">
-              {displayProject
-                ? "in " + projectLabel(displayProject)
-                : "on its Desk"}
-            </span>
           </div>
-          {team ? (
+          {team && activeMembers.length > 0 ? (
             <GroupRoster
-              members={mentionNames}
+              members={activeMembers}
               states={rosterStates}
               faces={faces}
               labelOf={(name) => agentLabel(name, byName)}
@@ -2523,7 +2465,7 @@ export function RoomView({
               icon="ellipsis"
               label="Chat actions"
               aria-haspopup="menu"
-              aria-expanded={menuOpen}
+              aria-expanded={menuOpen || projectPickerOpen || chatWithOpen}
               onClick={() => setMenuOpen((value) => !value)}
             />
           </span>
@@ -2556,6 +2498,39 @@ export function RoomView({
                 View profile
               </MenuItem>
             )}
+            {activeProjectForDialogs ? (
+              <>
+                <MenuItem icon="messages-square" onClick={() => {
+                  setMenuOpen(false);
+                  setChatWithOpen(true);
+                }}>
+                  Switch chat…
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem icon="folder" onClick={() => {
+                  setMenuOpen(false);
+                  window.location.hash = "#/projects/" + encodeURIComponent(activeProjectForDialogs.id);
+                }}>
+                  Open project
+                </MenuItem>
+                {!team ? (
+                  <>
+                    <MenuItem icon="plus" onClick={() => {
+                      setMenuOpen(false);
+                      setProjectPickerOpen(true);
+                    }}>
+                      New chat in another project…
+                    </MenuItem>
+                    <MenuItem icon="arrow-right-left" onClick={() => {
+                      setMenuOpen(false);
+                      setContinueOpen(true);
+                    }}>
+                      Continue in another project…
+                    </MenuItem>
+                  </>
+                ) : null}
+              </>
+            ) : null}
             {onClear || onArchive ? <MenuSeparator /> : null}
             {onClear ? (
               <MenuItem
@@ -2594,6 +2569,45 @@ export function RoomView({
               </MenuItem>
             ) : null}
           </Menu>
+          <Menu
+            anchorRef={roomMenuRef}
+            open={projectPickerOpen}
+            onClose={() => setProjectPickerOpen(false)}
+            className="pj-chip-menu"
+            align="end"
+          >
+            <div className="pj-menu-head">
+              <span className="pj-menu-head-title">Start this chat in</span>
+            </div>
+            {agentProjects.filter((entry) => entry.id !== displayProject).map((entry) => (
+              <MenuItem key={entry.id} onClick={() => pickProject(entry.id)}>
+                <ProjectIcon icon={entry.icon} color={entry.color} size={22} />
+                {entry.name}
+              </MenuItem>
+            ))}
+            <MenuItem icon="plus" onClick={() => {
+              setProjectPickerOpen(false);
+              window.location.hash = "#/projects?new=1";
+            }}>
+              New project…
+            </MenuItem>
+          </Menu>
+          {chatWithOpen && activeProjectForDialogs ? (
+            <ChatWithMenu
+              project={activeProjectForDialogs}
+              current={room.name}
+              open
+              align="end"
+              onClose={() => setChatWithOpen(false)}
+              anchorRef={roomMenuRef}
+              onPick={pickChat}
+              onNewGroup={() => setNewGroupOpen(true)}
+              onAddAgent={() => {
+                window.location.hash = "#/projects/" +
+                  encodeURIComponent(activeProjectForDialogs.id) + "/agents?add=1";
+              }}
+            />
+          ) : null}
         </div>
       </header>
       )}
@@ -2744,7 +2758,7 @@ export function RoomView({
         {readOnlyReason ? (
           <p className="alert info" role="status">{readOnlyReason}</p>
         ) : (
-        <div className={"cx" + (turnRunning ? " is-live" : "") + (variant === "dock" ? " is-dock" : "")}>
+        <div className={"cx" + (team || project ? " is-compact" : "") + (turnRunning ? " is-live" : "") + (variant === "dock" ? " is-dock" : "")}>
         {/* Composer redesign (owner 2026-11-25): one framed shell holds the
             background row on top, the input field with send inside it, and
             the toolbar under the field. */}
@@ -2784,6 +2798,7 @@ export function RoomView({
           {/* Spec 94 wave 2: the "@" mention popover, portalled on body. */}
           <Popover
             anchorRef={inputRef}
+            keepAnchorFocus
             open={mentionOpen}
             onClose={() => {
               setMentionDismissed(true);
@@ -2795,15 +2810,17 @@ export function RoomView({
           >
             <div
               className="gc-mention-list"
+              id={mentionListId}
               role="listbox"
               aria-label="Mention an agent"
             >
               {mentionSections.map((section) => (
                 <div className="gc-mention-section" key={section.key}>
-                  <div className="gc-mention-head">{section.title}</div>
+                  {!team ? <div className="gc-mention-head">{section.title}</div> : null}
                   {section.items.map((item) => (
                     <button
                       key={section.key + "-" + item.name}
+                      id={mentionListId + "-" + item.index}
                       type="button"
                       role="option"
                       aria-selected={item.index === mentionActive}
@@ -2816,6 +2833,7 @@ export function RoomView({
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => insertMention(item.name)}
                     >
+                      <AgentAvatar name={item.name} size="sm" aria-hidden="true" />
                       <span className="gc-mention-main">
                         <span className="gc-mention-name">
                           {"@" + item.label}
@@ -2857,6 +2875,9 @@ export function RoomView({
               ref={inputRef}
               rows={variant === "dock" ? 1 : 2}
               aria-label={"Message " + (team ? "the team" : displayLabel(room))}
+              aria-autocomplete="list"
+              aria-controls={mentionOpen ? mentionListId : undefined}
+              aria-activedescendant={mentionOpen ? mentionListId + "-" + mentionActive : undefined}
               placeholder={placeholder}
               value={draft}
               disabled={sending}
@@ -2875,6 +2896,80 @@ export function RoomView({
               onKeyDown={composerKeyDown}
               onPaste={(event) => pasteImageFiles(event, attachmentDraft.addFiles)}
             ></textarea>
+          </div>
+        </div>
+          <div className="room-composer-bar cx-bar">
+            <span
+              className="room-attach"
+              title={
+                currentWebSessionId
+                  ? undefined
+                  : "Send a message first to attach files."
+              }
+            >
+              <AttachButton
+                disabled={attachDisabled}
+                onFiles={attachmentDraft.addFiles}
+              />
+            </span>
+            {team && mentionNames.length > 0 ? (
+              <IconButton
+                icon="at-sign"
+                label="Mention an agent"
+                tip="Mention an agent"
+                tipPos="top"
+                aria-haspopup="listbox"
+                aria-expanded={mentionOpen}
+                disabled={sending}
+                onClick={openMentions}
+              />
+            ) : null}
+            {armedProject ? (
+              <span className="pj-chip-wrap">
+                <span
+                  className="pj-chip is-armed"
+                  title={projectLabel(armedProject)}
+                >
+                  <ProjectIcon
+                    icon={projectsById[armedProject]?.icon}
+                    color={projectsById[armedProject]?.color}
+                    size={16}
+                  />
+                  <span className="pj-chip-name">
+                    {projectLabel(armedProject)}
+                  </span>
+                  <button
+                    type="button"
+                    className="pj-chip-x"
+                    aria-label="Cancel project"
+                    title="Cancel project"
+                    onClick={() => setArmedProject(null)}
+                  >
+                    <Ic name="x" size={11} />
+                  </button>
+                </span>
+              </span>
+            ) : null}
+            {team ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="messages-square"
+                className={"room-discuss" + (discuss ? " on" : "")}
+                aria-pressed={discuss}
+                title="Ask the lead to open a discussion"
+                disabled={sending}
+                onClick={() => setDiscuss((value) => !value)}
+              >
+                Discuss
+              </Button>
+            ) : null}
+            <span className="room-composer-spacer"></span>
+            <ContextMeter
+              sessionId={currentWebSessionId || ""}
+              refreshKey={(turnRunning ? "run-" : "idle-") + (liveTurnId || "")}
+              busy={turnRunning || sending}
+            />
             <span className="cx-send">
               {canStop && !draft.trim() && attachmentDraft.items.length === 0 ? (
                 <button
@@ -2901,265 +2996,9 @@ export function RoomView({
               )}
             </span>
           </div>
-          {team && mentionNames.length > 0 ? (
-            <MentionChips
-              names={mentionNames}
-              faces={faces}
-              onPick={insertMention}
-            />
-          ) : null}
         </div>
-          <div className="room-composer-bar cx-bar">
-            <span
-              className="room-attach"
-              title={
-                currentWebSessionId
-                  ? undefined
-                  : "Send a message first to attach files."
-              }
-            >
-              <AttachButton
-                disabled={attachDisabled}
-                onFiles={attachmentDraft.addFiles}
-              />
-            </span>
-            {/* Spec 94 REQ-PJ-035: the composer's project chip. */}
-            {hideProjectChip ? null : armedProject !== null && armedProject !== "" ? (
-              <span className="pj-chip-wrap">
-                <span
-                  className="pj-chip is-armed"
-                  title={projectLabel(armedProject)}
-                >
-                  <ProjectIcon
-                    icon={projectsById[armedProject]?.icon}
-                    color={projectsById[armedProject]?.color}
-                    size={16}
-                  />
-                  <span className="pj-chip-name">
-                    {projectLabel(armedProject)}
-                  </span>
-                  <button
-                    type="button"
-                    className="pj-chip-x"
-                    aria-label="Cancel project"
-                    title="Cancel project"
-                    onClick={() => setArmedProject(null)}
-                  >
-                    <Ic name="x" size={11} />
-                  </button>
-                </span>
-              </span>
-            ) : lockedProject ? (
-              <>
-                <span ref={chipRef} className="pj-chip-wrap">
-                  <button
-                    type="button"
-                    className="pj-chip has-project is-locked"
-                    aria-haspopup="menu"
-                    aria-expanded={chipOpen}
-                    aria-label="Project of this chat"
-                    onClick={() => {
-                      setChipStart(false);
-                      setChipOpen((value) => !value);
-                    }}
-                  >
-                    <ProjectIcon
-                      icon={projectsById[fixedProject]?.icon}
-                      color={projectsById[fixedProject]?.color}
-                      size={16}
-                    />
-                    <span className="pj-chip-name">
-                      {projectLabel(fixedProject)}
-                    </span>
-                    <Ic name="lock" size={12} />
-                  </button>
-                </span>
-                <Menu
-                  anchorRef={chipRef}
-                  open={chipOpen}
-                  onClose={() => {
-                    setChipOpen(false);
-                    setChipStart(false);
-                  }}
-                  className="pj-chip-menu"
-                >
-                  {!chipStart ? (
-                    <>
-                      <div className="pj-menu-head">
-                        <span className="pj-menu-head-title">
-                          {"This chat runs in " + projectLabel(fixedProject)}
-                        </span>
-                        <span className="pj-menu-head-sub">
-                          The project is fixed after the first message, so the
-                          agent keeps the same files and context.
-                        </span>
-                      </div>
-                      <MenuItem
-                        icon="maximize-2"
-                        onClick={() => {
-                          setChipOpen(false);
-                          window.location.hash =
-                            "#/projects/" + encodeURIComponent(fixedProject);
-                        }}
-                      >
-                        Open project
-                      </MenuItem>
-                      <MenuItem
-                        icon="plus"
-                        onClick={() => setChipStart(true)}
-                      >
-                        New chat in another project…
-                      </MenuItem>
-                      <MenuItem
-                        icon="arrow-right-left"
-                        onClick={() => {
-                          setChipOpen(false);
-                          setContinueOpen(true);
-                        }}
-                      >
-                        Continue in another project…
-                      </MenuItem>
-                    </>
-                  ) : (
-                    <>
-                      <div className="pj-menu-head">
-                        <span className="pj-menu-head-title">
-                          Start this chat in
-                        </span>
-                      </div>
-                      {agentProjects.map((entry) => (
-                        <MenuItem
-                          key={entry.id}
-                          checked={entry.id === displayProject}
-                          onClick={() => pickProject(entry.id)}
-                        >
-                          <span className="pj-menu-proj">
-                            <ProjectIcon
-                              icon={entry.icon}
-                              color={entry.color}
-                              size={22}
-                            />
-                            <span className="pj-menu-proj-text">
-                              <span className="pj-menu-proj-name">
-                                {entry.name}
-                              </span>
-                              <span className="pj-menu-proj-sub">
-                                {agentLabel(entry.lead, byName) + " answers"}
-                              </span>
-                            </span>
-                          </span>
-                        </MenuItem>
-                      ))}
-                      <MenuItem
-                        icon="plus"
-                        onClick={() => {
-                          setChipOpen(false);
-                          window.location.hash = "#/projects?new=1";
-                        }}
-                      >
-                        New project…
-                      </MenuItem>
-                    </>
-                  )}
-                </Menu>
-              </>
-            ) : null}
-            {/* Spec 94 wave 2: the composer To chip (group rooms only). */}
-            {team ? (
-              <span className="gc-chat-chip-wrap" ref={chatChipRef}>
-                <button
-                  type="button"
-                  className="gc-chat-chip"
-                  aria-label="Group chat recipients"
-                  aria-haspopup="menu"
-                  aria-expanded={chatWithOpen}
-                  onClick={() => setChatWithOpen((value) => !value)}
-                >
-                  <span className="gc-to-prefix">{"To "}</span>
-                  {draftMentions.length > 0 ? (
-                    <span className="gc-to-names">
-                      {draftMentions
-                        .map((name) => agentLabel(name, byName))
-                        .join(", ")}
-                    </span>
-                  ) : (
-                    <>
-                      <span className="gc-to-stack" aria-hidden="true">
-                        {mentionNames.slice(0, 3).map((name) => (
-                          <AgentFace
-                            key={name}
-                            name={name}
-                            color={faces[name]?.color}
-                            size={18}
-                          />
-                        ))}
-                      </span>
-                      <span className="gc-to-name">
-                        {narrow ? "Everyone" : displayLabel(room)}
-                      </span>
-                      <span className="gc-to-count">
-                        {" · " + teamAgents + " agents"}
-                      </span>
-                    </>
-                  )}
-                  <Ic name="chevron-down" size={12} />
-                </button>
-                {chatWithOpen && activeProjectForDialogs ? (
-                  <ChatWithMenu
-                    project={activeProjectForDialogs}
-                    current={room.name}
-                    open
-                    onClose={() => setChatWithOpen(false)}
-                    anchorRef={chatChipRef}
-                    onPick={pickChat}
-                    onNewGroup={() => setNewGroupOpen(true)}
-                    onAddAgent={() => {
-                      window.location.hash = "#/projects/" +
-                        encodeURIComponent(activeProjectForDialogs.id) + "/agents?add=1";
-                    }}
-                  />
-                ) : null}
-              </span>
-            ) : null}
-            {team ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon="messages-square"
-                className={"room-discuss" + (discuss ? " on" : "")}
-                aria-pressed={discuss}
-                title="Ask the lead to open a discussion"
-                disabled={sending}
-                onClick={() => setDiscuss((value) => !value)}
-              >
-                Discuss
-              </Button>
-            ) : null}
-            <span className="room-composer-spacer"></span>
-            <ContextMeter
-              sessionId={currentWebSessionId || ""}
-              refreshKey={(turnRunning ? "run-" : "idle-") + (liveTurnId || "")}
-              busy={turnRunning || sending}
-            />
-          </div>
-        </div>
-        {variant !== "dock" ? (
-          <>
-            <p className="cx-hint">
-              {canStop
-                ? "esc stops the turn · Enter queues your message"
-                : "Enter to send · Shift+Enter for a new line"}
-            </p>
-            {/* Spec 94 REQ-PJ-035: where the files of this chat land. */}
-            {hideProjectChip ? null : displayProject ? (
-              <p className="cx-hint pj-composer-note">
-                <Ic name="paperclip" size={13} />
-                {"Files you send here are saved in " +
-                  projectLabel(displayProject) +
-                  "."}
-              </p>
-            ) : null}
-          </>
+        {variant !== "dock" && canStop ? (
+          <p className="cx-hint">Esc stops the turn · Enter queues your message</p>
         ) : null}
         </div>
         )}

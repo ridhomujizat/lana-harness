@@ -307,7 +307,6 @@
     min-height: 0;
   }
 
-  .pcv .room-team-count,
   .pcv .room-empty-members {
     display: none;
   }
@@ -315,25 +314,6 @@
   .pcv .room-composer-bar,
   .pj-composer .room-composer-bar {
     flex-wrap: wrap;
-  }
-
-  .pcv .gc-to-count,
-  .pcv .gc-to-stack {
-    display: none;
-  }
-
-  .pcv .room-composer-bar .gc-chat-chip-wrap {
-    flex: 1 1 100px;
-  }
-
-  .pcv .room-composer-bar .pj-chip-wrap,
-  .pj-composer .room-composer-bar .pj-chip-wrap {
-    max-width: 32%;
-  }
-
-  .pcv .room-composer-bar .pj-chip,
-  .pj-composer .room-composer-bar .pj-chip {
-    max-width: 100%;
   }
 
   .pj-composer .gc-chat-chip-wrap {
@@ -391,10 +371,6 @@
   border-radius: 0;
   background: none;
   box-shadow: none;
-}
-
-.pj-composer .pj-chip.is-locked {
-  cursor: default;
 }
 
 .pj-composer .gc-chat-chip .pj-agent-av {

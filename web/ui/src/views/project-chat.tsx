@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Ic } from "../ui/icons";
-import { AttachButton } from "./attachments";
 import { errorMessage } from "../api/client";
 import { roomSegments, sendToRoom } from "../api/rooms";
 import type { RoomRow } from "../api/rooms";
@@ -532,7 +531,7 @@ export function ProjectComposer({
   const row = byName[agent];
   return (
     <div className="pj-composer">
-      <div className="cx">
+      <div className="cx is-compact">
         <div className="cx-shell">
           <div className="cbox cx-field">
             <div className="cx-field-row">
@@ -540,7 +539,7 @@ export function ProjectComposer({
                 rows={2}
                 aria-label={"Message " + label + " in " + project.name}
                 placeholder={
-                  placeholder || "Message " + label + " in " + project.name + "…"
+                  placeholder || "Write a message…"
                 }
                 value={draft}
                 disabled={sending}
@@ -559,19 +558,6 @@ export function ProjectComposer({
             </div>
           </div>
           <div className="room-composer-bar cx-bar">
-            <span
-              className="room-attach"
-              title="Send a message first to attach files."
-            >
-              <AttachButton disabled onFiles={() => undefined} />
-            </span>
-            <span className="pj-chip-wrap">
-              <span className="pj-chip has-project is-locked" title={project.name}>
-                <ProjectIcon icon={project.icon} color={project.color} size={16} />
-                <span className="pj-chip-name">{project.name}</span>
-                <Ic name="lock" size={12} />
-              </span>
-            </span>
             <span className="gc-chat-chip-wrap" ref={chatChipRef}>
               <button
                 type="button"

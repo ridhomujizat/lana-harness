@@ -733,33 +733,6 @@
 }
 
 /* The mention chips and the "@" listbox of REQ-ROOM-008. */
-.room-mentions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.room-mention-chip {
-  flex-shrink: 0;
-  padding: 2px 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-full);
-  background: var(--bg-secondary);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 18px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background var(--dur),
-    color var(--dur),
-    box-shadow var(--dur);
-}
-
-.room-mention-chip:hover {
-  background: var(--surface-2);
-}
-
 .room-mention-list {
   position: absolute;
   bottom: calc(100% + 8px);

@@ -440,26 +440,15 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
   const sessionId = session || hashQuery("session") || undefined;
   const crumbId = project?.id || "";
   const crumbName = project?.name || "";
-  const routeGroup = agent
-    ? projectGroups.find((entry) => entry && entry.name === agent) || null
-    : null;
-  const routeIsGroup = Boolean(
-    routeGroup || (agent && (project?.groups || []).includes(agent))
-  );
-  const routeGroupName = routeGroup
-    ? groupDisplayName(routeGroup)
-    : routeIsGroup
-      ? agent || ""
-      : "";
   const routeChat = agent
     ? sessionsChatLookup(chats, sessionId, agent)
     : null;
   const routeChatTitle = (routeChat?.title || "").trim();
-  const chatCrumb = agent
-    ? routeChatTitle || routeGroupName || labelOf(agent) || agent
-    : "";
-  const crumbLabel = agent
-    ? [crumbName, chatCrumb].filter(Boolean).join(" / ")
+  // The room header already names the recipient. Only add a distinct topic.
+  const routeGroup = projectGroups.find((entry) => entry.name === agent);
+  const roomLabel = routeGroup ? groupDisplayName(routeGroup) : agent && labelOf(agent);
+  const crumbLabel = routeChatTitle && routeChatTitle !== roomLabel && routeChatTitle !== agent
+    ? crumbName + " / " + routeChatTitle
     : crumbName;
   useEffect(() => {
     if (!crumbId) {

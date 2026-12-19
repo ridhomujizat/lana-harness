@@ -1,5 +1,5 @@
 /* Spec 94 wave 2: group chat states, roster, handoff dividers, failed parts,
-   composer agent/To chip and the mention popover. Tints only (no colored
+   new chat recipient picker and the mention popover. Tints only (no colored
    left-edge accent bars); light and dark both come from the existing tokens. */
 
 .agent-face.size-18 {
@@ -308,41 +308,12 @@
   outline-offset: 2px;
 }
 
-.gc-to-prefix {
-  color: var(--text-tertiary);
-  flex: 0 0 auto;
-}
-
-.gc-to-stack {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-}
-
-.gc-to-stack .agent-face + .agent-face {
-  margin-left: -5px;
-}
-
 .gc-to-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 500;
   min-width: 0;
-}
-
-.gc-to-names {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-  min-width: 0;
-}
-
-.gc-to-count {
-  color: var(--text-tertiary);
-  white-space: nowrap;
-  flex: 0 0 auto;
 }
 
 /* ------------------------------------------------------------------ */
@@ -378,6 +349,8 @@
 }
 
 .gc-mention-item {
+  justify-content: flex-start;
+  min-height: 36px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -456,18 +429,17 @@
 }
 
 @media (max-width: 720px) {
-  /* Spec 94 phone: the group header stacks in three clean rows:
-     avatar + name + state chip + actions, lead/project line, then the roster. */
+  /* Keep the avatar and actions beside the title and subtitle. */
   .room-head.is-team {
     display: grid;
     grid-template-columns: auto auto minmax(0, 1fr) auto;
     grid-template-areas:
       "back avatar title actions"
-      "sub sub sub sub"
+      "back avatar sub actions"
       "roster roster roster roster";
     align-items: center;
     column-gap: 8px;
-    row-gap: 4px;
+    row-gap: 2px;
     padding: 10px 12px;
   }
   .room-head.is-team .room-back {
@@ -490,6 +462,7 @@
     min-width: 0;
   }
   .room-head.is-team .room-head-name {
+    font-size: 16px;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -510,9 +483,11 @@
     white-space: nowrap;
   }
   .room-head.is-team .room-head-facts,
-  .room-head.is-team .room-head-sep,
   .room-head.is-team .room-head-project {
     display: inline;
+  }
+  .room-head.is-team .room-head-project::before {
+    content: " · ";
   }
   .room-head.is-team .gc-roster {
     grid-area: roster;
@@ -542,5 +517,17 @@
   }
   .gc-send-file-actions {
     padding-left: 0;
+  }
+}
+
+@media (max-width: 360px) {
+  .room-head.is-team {
+    column-gap: 5px;
+    padding-right: 8px;
+  }
+
+  .room-head.is-team .gc-header-chip {
+    font-size: 10px;
+    padding-inline: 4px;
   }
 }

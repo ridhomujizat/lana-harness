@@ -215,12 +215,8 @@ describe("Project chip (REQ-PJ-035)", () => {
     render(<RoomView room={room()} />);
     await screen.findByText("hello");
 
-    const chip = screen.getByRole("button", { name: "Project of this chat" });
-    await waitFor(() => expect(chip.textContent).toContain("Postmen"));
-    expect(chip.className).toContain("is-locked");
-    expect(
-      screen.getByText("Files you send here are saved in Postmen.")
-    ).toBeTruthy();
+    expect(await screen.findByText("in Postmen")).toBeTruthy();
+    expect(document.querySelector(".room-composer .pj-chip")).toBeNull();
 
     const input = screen.getByLabelText("Message dana") as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: "halo" } });
@@ -273,12 +269,8 @@ describe("Project chip (REQ-PJ-035)", () => {
       );
     });
 
-    /* After the send the chip is locked to the project. */
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Project of this chat" }).className
-      ).toContain("is-locked")
-    );
+    await waitFor(() => expect(document.querySelector(".pj-chip")).toBeNull());
+    expect(await screen.findByText("in Postmen")).toBeTruthy();
   });
 
   it("cancels an armed project from its chip before sending", async () => {
@@ -307,7 +299,7 @@ describe("Project chip (REQ-PJ-035)", () => {
     });
   });
 
-  it("locks the chip of a pinned project and offers its menu", async () => {
+  it("keeps the pinned project actions in the header and out of the composer", async () => {
     vi.mocked(roomSegments).mockResolvedValue({
       segments: [segment({ session_id: "s_web", project: "postmen" })],
       has_more: false,
@@ -320,13 +312,9 @@ describe("Project chip (REQ-PJ-035)", () => {
     render(<RoomView room={room()} project="postmen" />);
     await screen.findByText("hello");
 
-    const chip = screen.getByRole("button", { name: "Project of this chat" });
-    await waitFor(() => expect(chip.textContent).toContain("Postmen"));
-    expect(chip.className).toContain("is-locked");
-    /* A locked chip shows the lock, not the chevron. */
-    const lockedIcon = chip.querySelector('svg[width="12"]') as SVGElement;
-    expect(lockedIcon.querySelector("rect")).not.toBeNull();
-    expect(lockedIcon.innerHTML).not.toContain("m6 9 6 6 6-6");
+    expect(await screen.findByRole("button", { name: "Project · Postmen" })).toBeTruthy();
+    expect(document.querySelector(".room-composer .pj-chip")).toBeNull();
+    expect(screen.queryByText(/Files you send here/)).toBeNull();
 
     /* A pinned chat loads only that project's topics. */
     await waitFor(() => {
@@ -336,8 +324,7 @@ describe("Project chip (REQ-PJ-035)", () => {
       });
     });
 
-    fireEvent.click(chip);
-    expect(await screen.findByText("This chat runs in Postmen")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Chat actions" }));
     expect(
       screen.getByRole("menuitem", { name: /Open project/ })
     ).toBeTruthy();

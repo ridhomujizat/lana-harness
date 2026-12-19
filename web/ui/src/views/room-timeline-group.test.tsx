@@ -309,7 +309,7 @@ describe("Group room roster and header (Spec 94 wave 2)", () => {
     const lana = roster?.querySelector('[data-member="lana"]');
     expect(karin?.getAttribute("data-state")).toBe("working");
     expect(dana?.getAttribute("data-state")).toBe("waiting");
-    expect(lana?.getAttribute("data-state")).toBe("idle");
+    expect(lana).toBeNull();
     expect(karin?.textContent).toContain("Working");
     expect(dana?.textContent).toContain("Waiting");
     expect(karin?.querySelector(".agent-face.size-18")).not.toBeNull();
@@ -328,7 +328,7 @@ describe("Group room roster and header (Spec 94 wave 2)", () => {
         document
           .querySelector('.gc-roster [data-member="dana"]')
           ?.getAttribute("data-state")
-      ).toBe("idle");
+      ).toBeUndefined();
     });
 
     act(() => {
@@ -382,7 +382,7 @@ describe("Group room roster and header (Spec 94 wave 2)", () => {
 });
 
 describe("Group timeline parts (Spec 94 wave 2)", () => {
-  it("shows a handoff divider and state chips on agent parts", async () => {
+  it("keeps the handoff and shows completion only once", async () => {
     installEvents([
       ev(1, "turn/start", "t1"),
       userText(2, "t1", "Fix the bug"),
@@ -399,10 +399,9 @@ describe("Group timeline parts (Spec 94 wave 2)", () => {
     expect(handoff?.textContent).toContain("→ Handed off to dana");
     expect(handoff?.getAttribute("aria-label")).toBe("Handed off to dana");
 
-    const karinPart = document.querySelector('.gc-part[data-agent="karin"]');
-    const danaPart = document.querySelector('.gc-part[data-agent="dana"]');
-    expect(karinPart?.querySelector(".gc-chip-done")).not.toBeNull();
-    expect(danaPart?.querySelector(".gc-chip-done")).not.toBeNull();
+    expect(document.querySelector(".gc-roster")).toBeNull();
+    expect(screen.getAllByText("Done")).toHaveLength(1);
+    expect(document.querySelector(".gc-part-state")).toBeNull();
   });
 
   it("shows the failed part box and Retry sends the retry text into the project", async () => {
@@ -462,7 +461,7 @@ describe("Group timeline parts (Spec 94 wave 2)", () => {
   });
 });
 
-describe("Composer To chip and mention popover (Spec 94 wave 2)", () => {
+describe("Group composer and mentions", () => {
   it("sends Discuss to the selected project topic even when a newer topic exists", async () => {
     vi.mocked(roomSegments).mockResolvedValue({
       segments: [segment(), segment({ session_id: "newer", updated_at: 2000 })],
@@ -491,57 +490,39 @@ describe("Composer To chip and mention popover (Spec 94 wave 2)", () => {
     expect(screen.queryByLabelText("Message the team")).toBeNull();
   });
 
-  it("names the group and its agent count, then follows @mentions live", async () => {
-    render(<RoomView room={teamRoom()} />);
-    const input = (await screen.findByLabelText(
-      "Message the team"
-    )) as HTMLTextAreaElement;
-    const chip = screen.getByRole("button", { name: "Group chat recipients" });
-    expect(chip.textContent).toContain("To");
-    expect(chip.textContent).toContain("caretakers");
-    expect(chip.textContent).toContain("· 3 agents");
-
-    fireEvent.change(input, { target: { value: "@dana please check" } });
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Group chat recipients" })
-          .textContent
-      ).toContain("dana")
-    );
-    expect(chip.textContent).toContain("To");
-    expect(chip.textContent).not.toContain("· 3 agents");
+  it("keeps navigation in the header and only suggests current group members", async () => {
+    render(<RoomView room={teamRoom()} project="postmen" />);
+    await screen.findByRole("button", { name: "Project · Postmen" });
+    expect(screen.getByText("Lead: lana · 3 agents")).toBeTruthy();
+    expect(document.querySelector(".room-composer .gc-chat-chip")).toBeNull();
+    expect(document.querySelector(".room-composer .pj-chip")).toBeNull();
+    expect(screen.queryByRole("button", { name: "@karin" })).toBeNull();
+    const input = screen.getByLabelText("Message the team") as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole("button", { name: "Mention an agent" }));
+    expect(await screen.findByRole("option", { name: "@karin" })).toBeTruthy();
+    expect(document.activeElement).toBe(input);
+    expect(input.getAttribute("aria-activedescendant")).toBe(screen.getByRole("option", { selected: true }).id);
+    expect(screen.queryByRole("option", { name: "@zoe" })).toBeNull();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Chat actions" }));
+    expect(await screen.findByRole("menuitem", { name: /Switch chat/ })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: /another project/ })).toBeNull();
   });
 
-  it("opens the portalled mention popover with the three sections", async () => {
-    installEvents([
-      ev(1, "turn/start", "t1"),
-      userText(2, "t1", "hello"),
-      ev(3, "turn/end", "t1", { reason: "end_turn" }),
-    ]);
-    render(<RoomView room={teamRoom()} project="postmen" />);
-    await screen.findByText("hello");
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Project of this chat" })
-          .textContent
-      ).toContain("Postmen")
-    );
-
-    const input = screen.getByLabelText("Message the team") as HTMLTextAreaElement;
+  it("offers invitations in a direct project chat", async () => {
+    render(<RoomView room={agentRoom()} project="postmen" />);
+    await screen.findByRole("button", { name: "Project · Postmen" });
+    const input = screen.getByLabelText("Message lana") as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: "@" } });
-
     expect(await screen.findByText("IN THIS CHAT")).toBeTruthy();
     expect(screen.getByText("NOT IN THIS CHAT")).toBeTruthy();
     expect(screen.getByText("NOT IN THIS PROJECT")).toBeTruthy();
-    expect(document.body.querySelector(".gc-mention-pop")).not.toBeNull();
-
     const zoe = screen.getByRole("option", { name: "@zoe" });
     expect(zoe.textContent).toContain("Invite to this chat");
-    const milo = screen.getByRole("option", { name: "@milo" });
-    expect(milo.textContent).toContain("Add to Postmen & invite");
-
+    expect(screen.getByRole("option", { name: "@milo" }).textContent).toContain("Add to Postmen & invite");
     fireEvent.click(zoe);
-    await waitFor(() => expect(input.value).toBe("@zoe "));
+    expect(input.value).toBe("@zoe ");
   });
 
   it("picks a mention with Enter", async () => {
@@ -565,12 +546,7 @@ describe("Invite flow from a 1:1 project chat (Spec 94 wave 2)", () => {
     ]);
     render(<RoomView room={agentRoom({ name: "lana" })} project="postmen" />);
     await screen.findByText("hello");
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Project of this chat" })
-          .textContent
-      ).toContain("Postmen")
-    );
+    await screen.findByRole("button", { name: "Project · Postmen" });
 
     const input = screen.getByLabelText("Message lana") as HTMLTextAreaElement;
     const file = new File(["plan"], "plan.md", { type: "text/markdown" });

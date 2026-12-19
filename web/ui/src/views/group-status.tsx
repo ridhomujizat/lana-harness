@@ -283,6 +283,9 @@ export function groupHeaderChip(
   states: Record<string, GroupMemberState>,
   labelOf: (name: string) => string
 ): GroupHeaderInfo | null {
+  if (members.some((member) => states[member] === "needs")) {
+    return { tone: "violet", label: "Needs you" };
+  }
   const working = members.find((member) => states[member] === "working");
   if (working) {
     return {
@@ -296,6 +299,9 @@ export function groupHeaderChip(
       tone: "red",
       label: failed.length === 1 ? "1 failed" : failed.length + " failed",
     };
+  }
+  if (members.some((member) => states[member] === "waiting" || states[member] === "stopped")) {
+    return null;
   }
   if (members.some((member) => states[member] === "done")) {
     return { tone: "green", label: "Done" };
@@ -611,10 +617,14 @@ export function GroupTurn({
               {label}
             </span>
             <span className="group-msg-meta">{meta}</span>
-            <span className="gc-part-spacer" />
-            <span className="gc-part-state">
-              <GroupStateChip state={state} />
-            </span>
+            {state !== "done" && state !== "idle" ? (
+              <>
+                <span className="gc-part-spacer" />
+                <span className="gc-part-state">
+                  <GroupStateChip state={state} />
+                </span>
+              </>
+            ) : null}
           </div>
           {state === "failed" ? (
             <div className="gc-failed-box">
@@ -657,10 +667,14 @@ export function GroupTurn({
             </span>
             <span className="group-lead-pill">lead</span>
             <span className="group-msg-time">{formatClock(item.at)}</span>
-            <span className="gc-part-spacer" />
-            <span className="gc-part-state">
-              <GroupStateChip state={state} />
-            </span>
+            {state !== "done" && state !== "idle" ? (
+              <>
+                <span className="gc-part-spacer" />
+                <span className="gc-part-state">
+                  <GroupStateChip state={state} />
+                </span>
+              </>
+            ) : null}
           </div>
           {state === "failed" ? (
             <div className="gc-failed-box">

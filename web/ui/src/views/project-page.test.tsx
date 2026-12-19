@@ -615,7 +615,7 @@ describe("ProjectPage", () => {
     }
   });
 
-  it("uses the group display name in the crumb for an untitled group chat", async () => {
+  it("avoids repeating the room header in the crumb for an untitled group chat", async () => {
     const seen: { id: string; name: string }[] = [];
     const listener = (event: Event) => {
       seen.push((event as CustomEvent<{ id: string; name: string }>).detail);
@@ -634,7 +634,7 @@ describe("ProjectPage", () => {
 
       render(<ProjectPage id="postmen" tab="chats" agent="postmen-team" session="s9" />);
       await waitFor(() =>
-        expect(seen).toContainEqual({ id: "postmen", name: "Postmen / Postmen team" })
+        expect(seen).toContainEqual({ id: "postmen", name: "Postmen" })
       );
     } finally {
       window.removeEventListener("lana:project-crumb", listener);

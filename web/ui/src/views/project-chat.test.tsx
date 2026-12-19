@@ -456,7 +456,7 @@ describe("Project composer agent chip and tray (Spec 94)", () => {
     fireEvent.click(option);
 
     expect(
-      await screen.findByPlaceholderText("Message ui-designer in Postmen…")
+      await screen.findByLabelText("Message ui-designer in Postmen")
     ).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Agent of this chat" })
@@ -465,32 +465,15 @@ describe("Project composer agent chip and tray (Spec 94)", () => {
     ).toBe("ui-designer");
   });
 
-  it("orders the tray: attach, project chip, agent chip, spacer, send", () => {
+  it("only asks for a recipient when starting a chat in this project", () => {
     const { container } = render(
       <ProjectComposer project={project()} agent="ui-designer" onSent={vi.fn()} />
     );
-
-    expect(container.querySelector(".pj-composer-chips")).toBeNull();
-    const textarea = container.querySelector("textarea");
-    expect(textarea?.getAttribute("placeholder")).toBe(
-      "Message ui-designer in Postmen…"
-    );
-
-    const tray = container.querySelector(".room-composer-bar");
-    expect(tray).toBeTruthy();
-    const items = Array.from(tray?.children || []);
-    expect(items).toHaveLength(5);
-    expect(items[0]?.classList.contains("room-attach")).toBe(true);
-    expect(items[0]?.querySelector('button[aria-label="Attach files"]')).toBeTruthy();
-    expect(items[1]?.classList.contains("pj-chip-wrap")).toBe(true);
-    expect(items[1]?.querySelector(".pj-chip.is-locked")?.textContent).toContain(
-      "Postmen"
-    );
-    expect(items[2]?.classList.contains("gc-chat-chip-wrap")).toBe(true);
-    expect(items[2]?.querySelector(".gc-chat-chip .av")).toBeTruthy();
-    expect(items[2]?.querySelector(".gc-to-name")?.textContent).toBe("ui-designer");
-    expect(items[3]?.classList.contains("room-composer-spacer")).toBe(true);
-    expect(items[4]?.classList.contains("cx-send")).toBe(true);
-    expect(items[4]?.querySelector('button[aria-label="Send message"]')).toBeTruthy();
+    expect(screen.getByPlaceholderText("Write a message…")).toBeTruthy();
+    expect(container.querySelector(".pj-chip")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Attach files" })).toBeNull();
+    const recipient = screen.getByRole("button", { name: "Agent of this chat" });
+    expect(recipient.textContent).toContain("ui-designer");
+    expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy();
   });
 });

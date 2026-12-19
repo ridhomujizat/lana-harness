@@ -6,7 +6,6 @@ import type { Dispatch, KeyboardEvent as ReactKeyboardEvent, SetStateAction } fr
 import type { RoomRow } from "../api/rooms";
 import type { SessionEvent } from "../api/sessions";
 import { Markdown } from "../lib/markdown";
-import { Button } from "../ui/gr8r";
 import { AgentAvatar } from "./agent-avatar";
 import { agentFaceColors, gr8rColor, TypingDots } from "./presence";
 import type { FaceRef } from "./presence";
@@ -590,33 +589,6 @@ export function RoomGroup({ turn, room, faces, sessionId = "", onDirect, onMemor
           <AgentFiles sessionId={sessionId} files={turn.sentFiles} sender={faceLabel(faces, lead)} />
         </div>
       ) : null}
-    </div>
-  );
-}
-
-/* REQ-ROOM-008: the composer offers one mention chip per agent. The chips and
-   the "@" listbox live here; the room composer owns the textarea. */
-export interface MentionChipsProps {
-  names: string[];
-  faces: Record<string, FaceRef>;
-  onPick: (name: string) => void;
-}
-
-export function MentionChips({ names, faces, onPick }: MentionChipsProps) {
-  return (
-    <div className="room-mentions">
-      {names.map((name) => (
-        <Button
-          key={name}
-          size="sm"
-          variant="ghost"
-          className="room-mention-chip"
-          style={{ color: agentFaceColors(faces[name] ? faces[name].color : undefined).fg }}
-          onClick={() => onPick(name)}
-        >
-          {"@" + name}
-        </Button>
-      ))}
     </div>
   );
 }
