@@ -49,6 +49,10 @@ Lana's own agents have the same gap. An agent whose runtime is Claude Code (spec
   go back to <root>, run `lana workbench use .`. To create a new worktree, run
   `lana workbench use --new <branch>`; it creates it in the repo's worktree
   folder and reports it. Subagents do not need to report.
+  The Workbench chat view renders fenced ```mermaid code blocks as diagrams.
+  When a diagram explains something better than text (a flow, a sequence,
+  states, an architecture), draw it in a ```mermaid block. Keep labels
+  short; quote labels that hold punctuation.
   ```
 
   `<root>` is the worktree root of the session's start directory, or the start directory when it is not in a repo.

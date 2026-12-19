@@ -50,6 +50,9 @@ func TestCodexSessionStartInPane(t *testing.T) {
 	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "ws-7") {
 		t.Fatalf("pane id missing from %q", got.HookSpecificOutput.AdditionalContext)
 	}
+	if !strings.Contains(got.HookSpecificOutput.AdditionalContext, "renders fenced ```mermaid code blocks as diagrams") {
+		t.Fatalf("mermaid sentence missing from %q", got.HookSpecificOutput.AdditionalContext)
+	}
 }
 
 func TestCodexSessionStartOutsidePane(t *testing.T) {
