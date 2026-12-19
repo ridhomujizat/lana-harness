@@ -22,14 +22,14 @@ vi.mock("./presence", () => ({
 }));
 vi.mock("../api/projects", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/projects")>();
-  return { ...actual, listProjectChats: vi.fn() };
+  return { ...actual, listProjectChats: vi.fn(), listProjectGroups: vi.fn() };
 });
 vi.mock("../api/rooms", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/rooms")>();
   return { ...actual, sendToRoom: vi.fn(), roomSegments: vi.fn() };
 });
 
-import { listProjectChats } from "../api/projects";
+import { listProjectChats, listProjectGroups } from "../api/projects";
 import type { Project, ProjectChat } from "../api/projects";
 import { roomSegments, sendToRoom } from "../api/rooms";
 import type { Segment } from "../api/rooms";
@@ -100,6 +100,7 @@ beforeEach(() => {
     chat({ session_id: "s2", agent: "postman-creater", title: "API work", status: "running" }),
     chat({ session_id: "s3", agent: "ui-designer", title: "Older pass", status: "idle" }),
   ]);
+  vi.mocked(listProjectGroups).mockResolvedValue([]);
   vi.mocked(sendToRoom).mockResolvedValue({
     session_id: "s_new",
     created: true,
@@ -134,6 +135,32 @@ describe("Project chat view (REQ-PJ-026)", () => {
     expect(tabs.getAttribute("href")).toBe("#/projects/postmen/instructions");
     expect(tabs.querySelector("svg")).toBeNull();
     expect(screen.getAllByRole("link", { name: /^(Chats|Files|Instructions|Agents)$/ })).toHaveLength(4);
+  });
+});
+
+/* Spec 94 wave 2: the rail lists the project's group chats with avatar stacks. */
+describe("Project chat rail groups (Spec 94 wave 2)", () => {
+  it("lists a group chat with its avatar stack and links to the group room", async () => {
+    vi.mocked(listProjectGroups).mockResolvedValue([
+      {
+        name: "caretakers",
+        display_name: "Caretakers",
+        lead: "postman-creater",
+        members: ["postman-creater", "ui-designer"],
+        chats: 2,
+      },
+    ]);
+
+    render(
+      <ProjectChatView project={project()} agent="ui-designer" sessionId="s1" />
+    );
+
+    const link = await screen.findByRole("link", { name: /Caretakers/ });
+    expect(link.getAttribute("href")).toBe("#/projects/postmen/chats/caretakers");
+    expect(link.className).toContain("pcv-groupchat");
+    expect(link.textContent).toContain("2 agents · 2 chats");
+    expect(link.querySelector(".avs")).not.toBeNull();
+    expect(link.closest(".pcv-group")?.textContent).toContain("Recent");
   });
 });
 
