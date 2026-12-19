@@ -741,3 +741,124 @@ func TestWorkbenchChatCodexQuestionPendingSay(t *testing.T) {
 		t.Fatalf("say status = %d, body = %q", rr.Code, rr.Body.String())
 	}
 }
+
+const codexChildID = "66666666-6666-6666-6666-666666666666"
+
+// TestWorkbenchChatCodexBackgroundSubagent drives the chat routes with the
+// anonymized rollout excerpt: the snapshot carries the running and failed
+// background shells and the completed sub-agent task, the spawn_agent row
+// points at the child thread, and the agent route serves the child rollout.
+func TestWorkbenchChatCodexBackgroundSubagent(t *testing.T) {
+	stubChatHome(t, t.TempDir())
+	codexHome := t.TempDir()
+	writeCodexRollout(t, codexHome, codexTestID, "background-subagent.jsonl")
+	writeCodexRollout(t, codexHome, codexChildID, "subagent-child.jsonl")
+
+	s, cookie, csrf := newWorkbenchServer(t)
+	stopHubsAfter(t, s)
+	fake := newFakeWorkbench()
+	fake.sessions = []workbench.Session{{
+		ID:                "abc",
+		Agent:             "codex",
+		Cwd:               "/work",
+		ConversationAgent: "codex",
+		ConversationID:    codexTestID,
+		AgentConfigDir:    codexHome,
+	}}
+	s.SetWorkbench(fake)
+
+	rr := workbenchRequest(s, http.MethodGet, "/v1/workbench/sessions/abc/chat", "", cookie, csrf)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	var up ChatUpdate
+	if err := json.Unmarshal(rr.Body.Bytes(), &up); err != nil {
+		t.Fatal(err)
+	}
+	if !up.Available || !up.Reset || up.Agent != "codex" || up.Meta == nil {
+		t.Fatalf("snapshot = %+v", up)
+	}
+	var bg1, bg2, spawn *claudechat.Item
+	for i := range up.Items {
+		it := &up.Items[i]
+		if it.Kind != "tool" {
+			continue
+		}
+		switch it.ToolUseID {
+		case "call_bg1":
+			bg1 = it
+		case "call_bg2":
+			bg2 = it
+		case "call_spawn":
+			spawn = it
+		}
+	}
+	if bg1 == nil || bg1.Summary == nil || bg1.Summary.Target != "npm run dev" ||
+		bg1.Result == nil || !strings.Contains(bg1.Result.Text, `"chunk_id":"c1"`) {
+		t.Fatalf("running shell item = %+v", bg1)
+	}
+	if bg2 == nil || bg2.Summary == nil || bg2.Summary.Target != "go test ./..." ||
+		bg2.Result == nil || !strings.Contains(bg2.Result.Text, `"chunk_id":"c2"`) {
+		t.Fatalf("failed shell item = %+v", bg2)
+	}
+	if spawn == nil || spawn.Agent == nil || spawn.Agent.AgentID != codexChildID ||
+		spawn.Agent.AgentType != "agent" || !spawn.Agent.Background ||
+		spawn.Summary == nil || spawn.Summary.Target != "docs" {
+		t.Fatalf("spawn item = %+v", spawn)
+	}
+	if len(up.Meta.Tasks) != 3 {
+		t.Fatalf("tasks = %+v, want 3", up.Meta.Tasks)
+	}
+	var running, failed, agentTask *claudechat.Task
+	for i := range up.Meta.Tasks {
+		task := &up.Meta.Tasks[i]
+		switch task.ID {
+		case "4242":
+			running = task
+		case "4243":
+			failed = task
+		case codexChildID:
+			agentTask = task
+		}
+	}
+	if running == nil || running.Kind != "shell" || running.Status != "running" || running.Title != "npm run dev" {
+		t.Fatalf("running task = %+v", running)
+	}
+	if failed == nil || failed.Kind != "shell" || failed.Status != "failed" ||
+		failed.Title != "go test ./..." || failed.Summary != "2s · exit code 1" {
+		t.Fatalf("failed task = %+v", failed)
+	}
+	if agentTask == nil || agentTask.Kind != "agent" || agentTask.Status != "completed" ||
+		agentTask.Title != "docs" || agentTask.Summary != "Docs look consistent. Two endpoints documented." {
+		t.Fatalf("agent task = %+v", agentTask)
+	}
+
+	rr = workbenchRequest(s, http.MethodGet, "/v1/workbench/sessions/abc/chat/agents/"+codexChildID, "", cookie, csrf)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("agent status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	var body chatAgentBody
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.AgentID != codexChildID || body.AgentType != "agent" || body.Description != "docs" ||
+		body.Model != "gpt-6.2-astra" || !body.Finished || body.Steps != 1 {
+		t.Fatalf("agent body = %+v", body)
+	}
+	report := ""
+	for _, it := range body.Items {
+		if it.Kind == "tool" && it.Summary != nil && it.Summary.Target == "cat docs/api.md" &&
+			(it.Result == nil || !strings.Contains(it.Result.Text, "/v1/workbench/sessions")) {
+			t.Errorf("child step = %+v", it)
+		}
+		if it.Kind == "assistant" && it.Text != "" {
+			report = it.Text
+		}
+	}
+	if report != "Docs match the API. Two endpoints documented." {
+		t.Errorf("child report = %q", report)
+	}
+
+	rr = workbenchRequest(s, http.MethodGet, "/v1/workbench/sessions/abc/chat/agents/99999999-9999-9999-9999-999999999999", "", cookie, csrf)
+	assertAuthError(t, rr, http.StatusNotFound, "not_found")
+}

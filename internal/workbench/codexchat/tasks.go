@@ -35,12 +35,15 @@ type execChunk struct {
 // eventItem is the item of an item_completed event. Only a CommandExecution
 // item carries the background shell result the reader uses.
 type eventItem struct {
-	Type      string          `json:"type"`
-	ProcessID json.RawMessage `json:"process_id"`
-	Command   []string        `json:"command"`
-	Status    string          `json:"status"`
-	ExitCode  *int            `json:"exit_code"`
-	Duration  *execDuration   `json:"duration"`
+	Type              string                     `json:"type"`
+	ProcessID         json.RawMessage            `json:"process_id"`
+	Command           []string                   `json:"command"`
+	Status            string                     `json:"status"`
+	ExitCode          *int                       `json:"exit_code"`
+	Duration          *execDuration              `json:"duration"`
+	Tool              string                     `json:"tool"`
+	ReceiverThreadIDs []string                   `json:"receiver_thread_ids"`
+	AgentsStates      map[string]json.RawMessage `json:"agents_states"`
 }
 
 // execDuration is a CommandExecution item's elapsed time.

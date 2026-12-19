@@ -70,11 +70,13 @@ type Transcript struct {
 	skippedCalls  map[string]bool   // call ids whose output the chat hides
 	changed       map[int]bool      // positions changed by the current Poll
 
-	execCalls      map[string]execCall // call id -> exec call commands
-	waitCells      map[string]string   // wait call id -> cell id
-	cells          map[string]execCall // cell id -> exec call that yielded it
-	completedTasks map[string]bool     // task ids ended before seen running
-	completedOrder []string            // completedTasks ids oldest first
+	execCalls      map[string]execCall   // call id -> exec call commands
+	waitCells      map[string]string     // wait call id -> cell id
+	cells          map[string]execCall   // cell id -> exec call that yielded it
+	completedTasks map[string]bool       // task ids ended before seen running
+	completedOrder []string              // completedTasks ids oldest first
+	spawnCalls     map[string]*spawnCall // call id -> spawn_agent call
+	spawnOrder     []string              // spawn call ids in arrival order
 
 	meta        claudechat.Meta
 	session     SessionMeta
@@ -124,6 +126,9 @@ type eventPayload struct {
 	RateLimits     *rawRateLimits  `json:"rate_limits"`
 	ThreadSettings *threadSettings `json:"thread_settings"`
 	Item           *eventItem      `json:"item"`
+	AgentThreadID  string          `json:"agent_thread_id"`
+	AgentPath      string          `json:"agent_path"`
+	Kind           string          `json:"kind"`
 }
 
 // tokenInfo is an event_msg token_count line's info.
@@ -198,6 +203,7 @@ func Open(path, cwd string) *Transcript {
 		waitCells:      map[string]string{},
 		cells:          map[string]execCall{},
 		completedTasks: map[string]bool{},
+		spawnCalls:     map[string]*spawnCall{},
 	}
 }
 
@@ -367,6 +373,8 @@ func (t *Transcript) resetState() {
 	t.cells = map[string]execCall{}
 	t.completedTasks = map[string]bool{}
 	t.completedOrder = nil
+	t.spawnCalls = map[string]*spawnCall{}
+	t.spawnOrder = nil
 	t.meta = claudechat.Meta{}
 	t.session = SessionMeta{}
 	t.limits = RateLimits{}
@@ -533,10 +541,18 @@ func (t *Transcript) processEvent(ln rawLine) {
 	case "item_completed":
 		// The rollout repeats each message as an event; the response_item line
 		// is the one the reader maps, so this line is known and skipped. A
-		// CommandExecution item reports a background shell ending.
-		if p.Item != nil && p.Item.Type == "CommandExecution" {
-			t.applyCommandCompleted(ln, p.Item)
+		// CommandExecution item reports a background shell ending, and a
+		// CollabAgentToolCall item reports the state of a sub-agent.
+		if p.Item != nil {
+			switch p.Item.Type {
+			case "CommandExecution":
+				t.applyCommandCompleted(ln, p.Item)
+			case "CollabAgentToolCall":
+				t.applyCollabItem(ln, p.Item)
+			}
 		}
+	case "sub_agent_activity":
+		t.applySubAgentActivity(ln, p)
 	default:
 		t.bumpUnknown()
 	}
@@ -823,10 +839,11 @@ func (t *Transcript) processToolCall(ln rawLine, p responsePayload, function boo
 		Status:    "running",
 		Input:     inputRaw,
 	}
-	applyToolCall(&it, p.Name, inputText)
+	applyToolCall(&it, p.Name, p.Namespace, inputText)
 	t.addItem(it)
 	if callID != "" {
 		t.calls[callID] = id
+		t.rememberSpawnCall(callID, id, p.Name, p.Namespace, inputText)
 	}
 }
 
@@ -864,9 +881,12 @@ func objectJSON(key, value string) json.RawMessage {
 // applyToolCall fills a tool item's summary from the tool its call runs. An
 // "exec" call runs shell commands or applies a patch; the patch's file paths
 // become the summary target of an edit.
-func applyToolCall(it *claudechat.Item, name, input string) {
+func applyToolCall(it *claudechat.Item, name, namespace, input string) {
 	summary := &claudechat.ToolSummary{}
 	switch {
+	case isSpawnAgentTool(name, namespace):
+		summary.Verb = "Subagent"
+		summary.Target = spawnAgentTitle(input)
 	case name == "exec" && strings.Contains(input, "tools.apply_patch("):
 		summary.Verb = "Edit"
 		summary.Target = toolTarget(patchPaths(input), input)
@@ -1192,6 +1212,9 @@ func (t *Transcript) processToolOutput(ln rawLine, p responsePayload) {
 		it.Status = "done"
 	}
 	it.Result = &claudechat.ToolResult{Text: out, Lines: lines, Truncated: truncated, IsError: isError}
+	if _, ok := t.spawnCalls[callID]; ok {
+		t.recordSpawnOutput(callID, text)
+	}
 	t.changed[idx] = true
 }
 

@@ -1173,6 +1173,96 @@ func TestWorkbenchChatAgent(t *testing.T) {
 	assertAuthError(t, rr, http.StatusNotFound, "not_found")
 }
 
+// TestWorkbenchChatSubagentExcerpt drives the HTTP chat routes with the
+// anonymized subagent transcript excerpt: the snapshot carries the Agent tool
+// item with its agent ref and the completed task, no envelope leaks as a chat
+// item, and the agent route returns the subagent's steps and report
+// (REQ-WC-016, REQ-WC-017).
+func TestWorkbenchChatSubagentExcerpt(t *testing.T) {
+	dir := t.TempDir()
+	transcriptPath := filepath.Join(dir, "subagent.jsonl")
+	if err := os.WriteFile(transcriptPath, chatTestdata(t, "subagent.jsonl"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	subDir := filepath.Join(dir, "subagent", "subagents")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"agent-a79fa8f47f6426f7d.jsonl", "agent-a79fa8f47f6426f7d.meta.json"} {
+		if err := os.WriteFile(filepath.Join(subDir, name), chatTestdata(t, filepath.Join("subagent", "subagents", name)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stubChatLocate(t, claudechat.Conversation{PID: 7, SessionID: "00a04763-c4d8-4e86-bd0b-13d2a59e7300", Cwd: "/work", Path: transcriptPath}, true)
+	s, cookie, csrf := newWorkbenchServer(t)
+	stopHubsAfter(t, s)
+	fake := newFakeWorkbench()
+	fake.sessions = []workbench.Session{{ID: "abc", Agent: "claude"}}
+	s.SetWorkbench(fake)
+
+	rr := workbenchRequest(s, http.MethodGet, "/v1/workbench/sessions/abc/chat", "", cookie, csrf)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("snapshot status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	var up ChatUpdate
+	if err := json.Unmarshal(rr.Body.Bytes(), &up); err != nil {
+		t.Fatal(err)
+	}
+	if !up.Available || up.Meta == nil {
+		t.Fatalf("snapshot = %+v", up)
+	}
+	var agentItem *claudechat.Item
+	for i := range up.Items {
+		it := &up.Items[i]
+		if strings.Contains(it.Text, "<agent-message") || strings.Contains(it.Text, "<task-notification") {
+			t.Errorf("raw envelope leaked as item %s: %q", it.ID, it.Text)
+		}
+		if it.Kind == "tool" && it.Name == "Agent" {
+			agentItem = it
+		}
+	}
+	if agentItem == nil || agentItem.Agent == nil || agentItem.Agent.AgentID != "a79fa8f47f6426f7d" ||
+		agentItem.Agent.AgentType != "dsh-coder" || !agentItem.Agent.Background || agentItem.Status != "done" {
+		t.Fatalf("agent item = %+v", agentItem)
+	}
+	var task *claudechat.Task
+	for i := range up.Meta.Tasks {
+		if up.Meta.Tasks[i].ID == "a79fa8f47f6426f7d" {
+			task = &up.Meta.Tasks[i]
+		}
+	}
+	if task == nil || task.Kind != "agent" || task.Status != "completed" ||
+		task.Title != "dn-api: API client catch-up" || task.AgentType != "dsh-coder" {
+		t.Fatalf("agent task = %+v", task)
+	}
+
+	rr = workbenchRequest(s, http.MethodGet, "/v1/workbench/sessions/abc/chat/agents/a79fa8f47f6426f7d", "", cookie, csrf)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("agent status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	var body chatAgentBody
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.AgentID != "a79fa8f47f6426f7d" || body.AgentType != "dsh-coder" ||
+		body.Description != "dn-api: API client catch-up" || !body.Finished || body.Steps != 2 {
+		t.Fatalf("agent body = %+v", body)
+	}
+	handbacks := 0
+	for _, it := range body.Items {
+		if it.Kind == "tool" && it.Name == "SubagentHandback" {
+			handbacks++
+			if !strings.Contains(string(it.Input), "All done. Changed files") {
+				t.Errorf("handback input = %s", it.Input)
+			}
+		}
+	}
+	if handbacks != 1 {
+		t.Fatalf("handbacks = %d, want 1", handbacks)
+	}
+}
+
 func TestWorkbenchChatNotClaude(t *testing.T) {
 	stubChatLocate(t, claudechat.Conversation{}, false)
 	s, cookie, csrf := newWorkbenchServer(t)

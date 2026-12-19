@@ -461,6 +461,12 @@ func (t *Transcript) processUserString(ln rawLine, start int64, s string) {
 	if strings.HasPrefix(trimmed, "<local-command-caveat>") || strings.HasPrefix(trimmed, "Caveat:") {
 		return
 	}
+	// A subagent's report arrives in an agent-message envelope. It is not a
+	// chat message: the report is read from the subagent's own transcript
+	// (REQ-WC-017).
+	if isAgentMessage(s) {
+		return
+	}
 	t.addUserItem(Item{ID: id, Kind: "user", At: ln.Timestamp, Text: s}, true)
 }
 
@@ -508,6 +514,14 @@ func (t *Transcript) processUserArray(ln rawLine, start int64, content json.RawM
 		}
 	}
 	text := strings.Join(texts, "\n")
+	if text != "" {
+		// A task-notification inside a text block is task metadata, not a
+		// chat message (REQ-WC-016), and an agent-message envelope is the
+		// subagent's report, not a chat message (REQ-WC-017).
+		if t.processNotification(ln.Timestamp, text) || isAgentMessage(text) {
+			text = ""
+		}
+	}
 	if text != "" || len(images) > 0 {
 		t.addUserItem(Item{ID: id, Kind: "user", At: ln.Timestamp, Text: text, Images: images}, true)
 	}
@@ -1111,6 +1125,20 @@ func extractTag(s, tag string) (string, bool) {
 		return "", false
 	}
 	return s[start : start+end], true
+}
+
+// isAgentMessage reports whether s is the envelope Claude Code wraps a
+// subagent's report in: an <agent-message from="…"> block, optionally
+// preceded by the queue's "Another Claude session sent a message:" line. The
+// envelope is not a chat message; the report is read from the subagent's own
+// transcript (REQ-WC-017).
+func isAgentMessage(s string) bool {
+	t := strings.TrimSpace(s)
+	t = strings.TrimSpace(strings.TrimPrefix(t, "Another Claude session sent a message:"))
+	if !strings.HasPrefix(t, `<agent-message from="`) {
+		return false
+	}
+	return strings.Contains(t, "</agent-message>")
 }
 
 // relativePath returns p relative to cwd when p is an absolute path inside cwd,
