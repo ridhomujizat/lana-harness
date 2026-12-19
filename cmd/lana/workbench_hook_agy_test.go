@@ -53,6 +53,9 @@ func TestAgySessionStartInPane(t *testing.T) {
 	if text != workbenchHookText("ws-7", "/repo/sub-root") {
 		t.Fatalf("text = %q", text)
 	}
+	if !strings.Contains(text, "renders fenced ```mermaid code blocks as diagrams") {
+		t.Fatalf("mermaid sentence missing from %q", text)
+	}
 	// The exact wire shape agy reads.
 	if !strings.HasPrefix(out.String(), `{"injectSteps":[{"systemMessage":{"systemMessage":"You are running inside a Lana Workbench pane`) {
 		t.Fatalf("stdout = %s", out.String())

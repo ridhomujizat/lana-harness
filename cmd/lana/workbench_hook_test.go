@@ -50,6 +50,9 @@ func TestWorkbenchHookInsidePane(t *testing.T) {
 	if !strings.Contains(text, "Subagents do not need to report.") {
 		t.Errorf("context = %q, want the subagent line", text)
 	}
+	if !strings.Contains(text, "renders fenced ```mermaid code blocks as diagrams") {
+		t.Errorf("context = %q, want the mermaid sentence", text)
+	}
 }
 
 func TestWorkbenchHookOutsidePane(t *testing.T) {
