@@ -13,6 +13,7 @@ type SessionInfo struct {
 	Channel         string
 	Address         string
 	Workspace       string
+	Project         string // "", or the id of the session's project (spec 94)
 	Title           string
 	TitleSource     string // "", auto, owner, or system: who set Title (spec 40)
 	Status          string
@@ -30,6 +31,7 @@ type NewSession struct {
 	Channel         string
 	Address         string
 	Workspace       string
+	Project         string // "", or the id of the session's project (spec 94)
 	ParentSessionID string
 	ParentCallID    string
 	InheritedSeq    int64
@@ -46,6 +48,11 @@ type SessionFilter struct {
 	ParentSessionID string
 	// Agent matches sessions.agent exactly; empty means no filter (REQ-ROOM-002).
 	Agent string
+	// Project matches sessions.project exactly when non-empty; empty means no
+	// filter (spec 94).
+	Project string
+	// NoProject keeps only sessions with no project (spec 94).
+	NoProject bool
 	// ExcludeChannels leaves out sessions on these channels; empty means no
 	// filter (REQ-ROOM-002).
 	ExcludeChannels []string
@@ -83,6 +90,13 @@ type SessionStore interface {
 // process holding the session lease without taking the lease.
 type LeaseProbe interface {
 	LeaseHolder(ctx context.Context, id string) (pid int, held bool, err error)
+}
+
+// SessionProjectSetter moves a session into a project (or out with "").
+// The SQLite and in-memory stores implement it. It returns the existing
+// session-not-found error for an unknown session.
+type SessionProjectSetter interface {
+	SetSessionProject(ctx context.Context, sessionID, project string) error
 }
 
 // TurnEventReader is an optional SessionStore extension that reads only the

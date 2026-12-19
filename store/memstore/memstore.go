@@ -71,6 +71,7 @@ func (s *Store) Create(ctx context.Context, in core.NewSession) (core.SessionInf
 		Channel:         in.Channel,
 		Address:         in.Address,
 		Workspace:       workspace,
+		Project:         in.Project,
 		Status:          "idle",
 		ParentSessionID: in.ParentSessionID,
 		InheritedSeq:    in.InheritedSeq,
@@ -96,6 +97,7 @@ func (s *Store) Create(ctx context.Context, in core.NewSession) (core.SessionInf
 		Channel:         in.Channel,
 		Address:         in.Address,
 		Workspace:       workspace,
+		Project:         in.Project,
 		ParentSessionID: in.ParentSessionID,
 		ParentCallID:    in.ParentCallID,
 		InheritedSeq:    in.InheritedSeq,
@@ -157,6 +159,22 @@ func (s *Store) SetSessionTitle(ctx context.Context, sessionID, title, source st
 	}
 	sess.info.Title, sess.info.TitleSource = title, source
 	return true, nil
+}
+
+// SetSessionProject implements core.SessionProjectSetter (spec 94). It moves a
+// session into a project, or out of one with "". updated_at is not changed.
+func (s *Store) SetSessionProject(ctx context.Context, sessionID, project string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[sessionID]
+	if !ok {
+		return fmt.Errorf("%w: session %s", core.ErrNotFound, sessionID)
+	}
+	sess.info.Project = project
+	return nil
 }
 
 // Append writes drafts in one transaction.
@@ -426,6 +444,12 @@ func (s *Store) List(ctx context.Context, filter core.SessionFilter) ([]core.Ses
 		if filter.Agent != "" && info.Agent != filter.Agent {
 			continue
 		}
+		if filter.Project != "" && info.Project != filter.Project {
+			continue
+		}
+		if filter.NoProject && info.Project != "" {
+			continue
+		}
 		if len(filter.ExcludeChannels) > 0 && slices.Contains(filter.ExcludeChannels, info.Channel) {
 			continue
 		}
@@ -497,3 +521,4 @@ func (s *Store) Close() error { return nil }
 
 var _ core.SessionStore = (*Store)(nil)
 var _ core.EventScanner = (*Store)(nil)
+var _ core.SessionProjectSetter = (*Store)(nil)
