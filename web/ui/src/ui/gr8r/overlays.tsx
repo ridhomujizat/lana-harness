@@ -25,6 +25,8 @@ import {
 
 export interface PopoverProps {
   anchorRef: RefObject<HTMLElement | null>;
+  /** Autocomplete lists keep keyboard focus in the text input. */
+  keepAnchorFocus?: boolean;
   align?: "start" | "end";
   open: boolean;
   onClose: () => void;
@@ -36,6 +38,7 @@ export interface PopoverProps {
 
 export function Popover({
   anchorRef,
+  keepAnchorFocus = false,
   align,
   open,
   onClose,
@@ -61,14 +64,14 @@ export function Popover({
     const preferred = menu.querySelector<HTMLElement>(
       '[aria-checked="true"], [aria-selected="true"]'
     );
-    (preferred || items[0])?.focus({ preventScroll: true });
+    if (!keepAnchorFocus) (preferred || items[0])?.focus({ preventScroll: true });
 
     const untrack = trackAnchor(menu, place);
     return () => {
       untrack();
       hidePopover(menu);
     };
-  }, [open, anchorRef, align]);
+  }, [open, anchorRef, align, keepAnchorFocus]);
 
   useEffect(() => {
     if (!open) {
@@ -101,7 +104,7 @@ export function Popover({
 
   /* Return focus to the trigger when the popover closes or unmounts. */
   useEffect(() => {
-    if (!open) {
+    if (!open || keepAnchorFocus) {
       return undefined;
     }
     const anchor = anchorRef.current;
@@ -110,7 +113,7 @@ export function Popover({
         anchor.focus({ preventScroll: true });
       }
     };
-  }, [open, anchorRef]);
+  }, [open, anchorRef, keepAnchorFocus]);
 
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     const { key } = event;

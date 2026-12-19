@@ -283,6 +283,9 @@ func (s *Server) SetBackend(backend Backend) {
 	if port, ok := backend.(RouterBackend); ok {
 		s.SetRouterBackend(port)
 	}
+	if port, ok := backend.(ProjectBackend); ok {
+		s.projectBackend = port
+	}
 }
 
 // registerSessionRoutes registers the T-003 routes through Handle so the
@@ -306,6 +309,7 @@ type sessionJSON struct {
 	Channel   string `json:"channel"`
 	Address   string `json:"address"`
 	Agent     string `json:"agent"`
+	Project   string `json:"project,omitempty"`
 	Title     string `json:"title"`
 	Status    string `json:"status"`
 	Preview   string `json:"preview"`
@@ -898,6 +902,9 @@ func (s *Server) backendOrError(w http.ResponseWriter) Backend {
 }
 
 func (s *Server) writeBackendError(w http.ResponseWriter, operation string, err error) {
+	if writeProjectSendError(w, err) {
+		return
+	}
 	var held *core.LeaseHeldError
 	switch {
 	case errors.Is(err, ErrSessionNotFound):
@@ -1364,6 +1371,7 @@ func sessionJSONFromInfo(info core.SessionInfo, holder Holder, status string) se
 		Channel:     info.Channel,
 		Address:     info.Address,
 		Agent:       info.Agent,
+		Project:     info.Project,
 		Title:       info.Title,
 		TitleSource: info.TitleSource,
 		Status:      status,

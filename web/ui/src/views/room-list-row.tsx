@@ -170,7 +170,7 @@ export function RoomListRow({
             </button>
           ) : null}
         </span>
-        <span className="rooms-row-title">{row.title || (row.kind === "team" ? "Team" : "Agent")}</span>
+        {row.title ? <span className="rooms-row-title">{row.title}</span> : null}
         <span className="rooms-row-line">
           <RowStatus row={row} />
         </span>

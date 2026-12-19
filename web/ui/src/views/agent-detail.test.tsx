@@ -44,10 +44,21 @@ vi.mock("../api/rooms", async (importOriginal) => {
     openRoomsStream: vi.fn(),
   };
 });
+vi.mock("../api/projects", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/projects")>();
+  return {
+    ...actual,
+    getAgentDesk: vi.fn(),
+    listProjects: vi.fn(),
+    createProject: vi.fn(),
+    updateProject: vi.fn(),
+  };
+});
 
 import { deleteAgent, duplicateAgent, listAgents, loadAgentTab, updateAgent } from "../api/agents";
 import { configVersion } from "../api/teams";
 import type { Agent } from "../api/agents";
+import { getAgentDesk, listProjects } from "../api/projects";
 import { getModels } from "../api/models";
 import { createSession } from "../api/sessions";
 import type { ModelsResponse } from "../api/models";
@@ -193,8 +204,18 @@ describe("agent working folder", () => {
     vi.mocked(loadAgentTab).mockResolvedValue({
       version: "v1", agent: { workspace: "~/website" }, row: {},
     });
+    vi.mocked(getAgentDesk).mockResolvedValue({
+      path: "/Users/ridho/.lana/workspaces/coder",
+      items: [],
+      detected: [],
+      projects: [],
+    });
+    vi.mocked(listProjects).mockResolvedValue([]);
     vi.mocked(updateAgent).mockResolvedValue({ name: "coder", version: "v2", restart_required: restart });
     render(<AgentDetailPage name="coder" tab="workspace" />);
+    expect(await screen.findByRole("tab", { name: "Desk & projects" })).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "Working folder" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /Desk folder/ }));
     await screen.findByText("~/website");
     fireEvent.click(screen.getByRole("button", { name: "Use default" }));
     fireEvent.click(screen.getByRole("button", { name: "Revert" }));

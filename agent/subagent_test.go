@@ -993,3 +993,42 @@ func TestSubagentSpawnLinksChildToParent(t *testing.T) {
 		t.Fatalf("frame=%+v want child %s", frame, result.SessionID)
 	}
 }
+
+// Spec 94: a child session inherits the parent's project.
+func TestSubagentChildInheritsProject(t *testing.T) {
+	h := newSubagentHarness(t, mock.Script{Responses: []mock.Response{textResponse("child answer")}},
+		map[string]core.AgentConfig{
+			"coder":    {Provider: "mock", Model: "m", Tools: []string{"task"}, Subagents: []string{"explorer"}},
+			"explorer": {Provider: "mock", Model: "child-model"},
+		})
+	parent, err := h.store.Create(context.Background(), core.NewSession{
+		Agent: "coder", Channel: "library", Address: "chat-1", Workspace: h.ws, Project: "proj-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.info = parent
+	runner := &subagentRunner{reg: h.reg, allowed: []string{"explorer"}}
+	out, err := runner.Spawn(context.Background(), core.SpawnRequest{
+		ParentSessionID: parent.ID, ParentCallID: "call_project", Agent: "explorer", Prompt: "child task",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := decodeTaskOutput(t, out)
+	children := subagentChildren(t, h, parent.ID)
+	if len(children) != 1 || children[0].Project != "proj-1" {
+		t.Fatalf("children=%+v, want project proj-1", children)
+	}
+	events, err := h.store.ChainEvents(context.Background(), result.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var created core.SessionCreated
+	if err := json.Unmarshal(events[0].Payload, &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Project != "proj-1" {
+		t.Fatalf("session/created=%+v, want project proj-1", created)
+	}
+}

@@ -65,6 +65,8 @@ import { FloatingAgent } from "../views/floating-agent";
 
 /* Spec 55: xterm.js is large, so the Workbench page loads on first visit. */
 const WorkbenchPage = lazy(() => import("../views/workbench").then((m) => ({ default: m.WorkbenchPage })));
+const ProjectsPage = lazy(() => import("../views/projects").then((m) => ({ default: m.ProjectsPage })));
+const ProjectPage = lazy(() => import("../views/project-page").then((m) => ({ default: m.ProjectPage })));
 
 type AuthState = "checking" | "loggedIn" | "loggedOut";
 
@@ -126,6 +128,18 @@ function routeContent(
       return <ChatsPage archived />;
     case "chat":
       return <ChatsPage roomName={params.name} draft={params.draft} restartRequired={params.restart === "1"} />;
+    case "projects":
+      return (
+        <Suspense fallback={<main id="main" className="page"><p className="muted">Opening Projects.</p></main>}>
+          <ProjectsPage />
+        </Suspense>
+      );
+    case "project":
+      return (
+        <Suspense fallback={<main id="main" className="page"><p className="muted">Opening project.</p></main>}>
+          <ProjectPage key={params.id} id={params.id || ""} tab={params.tab || "chats"} agent={params.agent} />
+        </Suspense>
+      );
     case "logs":
       return <LogsPage />;
     case "tools":
@@ -230,7 +244,8 @@ function titleCase(value: string): string {
    resolver turns an agent ID into its display name. */
 export function crumbsFor(
   route: Route,
-  label: (name: string | null | undefined) => string
+  label: (name: string | null | undefined) => string,
+  projectCrumb?: { id: string; name: string } | null
 ): Crumb[] {
   const params = route.params || {};
   switch (route.view) {
@@ -244,6 +259,20 @@ export function crumbsFor(
       return [
         { label: "Chats", href: "#/chats" },
         { label: label(params.name) || "Chat" },
+      ];
+    case "projects":
+      return [{ label: "Projects" }];
+    case "project":
+      return [
+        { label: "Projects", href: "#/projects" },
+        {
+          label:
+            (projectCrumb &&
+              projectCrumb.id === params.id &&
+              projectCrumb.name) ||
+            params.id ||
+            "Project",
+        },
       ];
     case "logs":
       return [{ label: "Logs" }];
@@ -385,6 +414,10 @@ export function pageKey(route: Route): string {
     case "chats-archived":
     case "chat":
       return "chats";
+    case "projects":
+      return "projects";
+    case "project":
+      return "project:" + (params.id || "");
     case "sessions":
     case "new-session":
     case "session":
@@ -409,6 +442,7 @@ export function App() {
   }, []);
   const announce = useAnnounce();
   const label = useAgentLabel();
+  const [projectCrumb, setProjectCrumb] = useState<{ id: string; name: string } | null>(null);
   const [auth, setAuth] = useState<AuthState>("checking");
   const [theme, setTheme] = useState<ThemeChoice>(initialTheme);
   const [savedCollapsed, setSavedCollapsed] = useState(readCollapsed);
@@ -435,6 +469,19 @@ export function App() {
     const open = () => setMnav(true);
     window.addEventListener("lana:open-nav", open);
     return () => window.removeEventListener("lana:open-nav", open);
+  }, []);
+  /* Spec 94: the project page publishes its loaded name for the topbar. */
+  useEffect(() => {
+    const update = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; name?: string }>).detail;
+      if (detail && detail.id && detail.name) {
+        setProjectCrumb({ id: detail.id, name: detail.name });
+      } else {
+        setProjectCrumb(null);
+      }
+    };
+    window.addEventListener("lana:project-crumb", update);
+    return () => window.removeEventListener("lana:project-crumb", update);
   }, []);
   const [daemonInfo, setDaemonInfo] = useState<DaemonState | null>(null);
 
@@ -616,7 +663,7 @@ export function App() {
   }
 
   const daemon = daemonCard(daemonInfo);
-  const crumbs = crumbsFor(route, label);
+  const crumbs = crumbsFor(route, label, projectCrumb);
   const shell = isMacAppShell();
   return (
     <div

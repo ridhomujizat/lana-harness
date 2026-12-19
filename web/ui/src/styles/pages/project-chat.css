@@ -1,0 +1,378 @@
+.pcv {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pcv .pcv-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 300px;
+  flex: 0 0 300px;
+  height: 100%;
+  min-height: 0;
+  padding: 14px 12px;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.pcv .pcv-rail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border-bottom: 0;
+  flex-shrink: 0;
+}
+
+.pcv .pcv-back-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  color: var(--text-3);
+  text-decoration: none;
+}
+
+.pcv .pcv-back-btn:hover {
+  color: var(--text);
+}
+
+.pcv .pcv-project-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pcv .pcv-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  text-decoration: none;
+}
+
+.pcv .pcv-new:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.pcv .pcv-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.pcv .pcv-tab {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.pcv .pcv-tab:hover {
+  background: transparent;
+  color: var(--text);
+}
+
+.pcv .pcv-tab.is-on {
+  background: transparent;
+  color: var(--text);
+  font-weight: 500;
+  border-bottom-color: var(--text);
+}
+
+.pcv .pcv-chats {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+}
+
+.pcv .pcv-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
+
+.pcv .pcv-group-title {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 4px 2px 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+.pcv .pcv-group-title.needs .pcv-group-label {
+  color: var(--amber);
+}
+
+.pcv .pcv-group-title.working .pcv-group-label {
+  color: var(--violet);
+}
+
+.pcv .pcv-group-title.recent .pcv-group-label {
+  color: var(--text-3);
+}
+
+.pcv .pcv-group-count {
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.pcv .pcv-chat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.pcv .pcv-chat:hover {
+  background: var(--surface-2);
+}
+
+.pcv .pcv-chat.is-on {
+  background: var(--surface-3);
+}
+
+.pcv .pcv-chat-av {
+  flex: 0 0 auto;
+}
+
+.pcv .pcv-group-avs {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  min-width: 22px;
+}
+
+.pcv .pcv-group-avs .avs {
+  display: inline-flex;
+}
+
+.pcv .pcv-group-avs .av {
+  --sz: 16px;
+}
+
+.pcv .pcv-group-avs .av + .av {
+  margin-left: -4px;
+}
+
+.pcv .pcv-chat-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pcv .pcv-chat-title {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pcv .pcv-chat-agent {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pcv .pcv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.pcv .pcv-chip-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.pcv .pcv-chip.needs {
+  color: var(--amber);
+  background: var(--amber-soft);
+}
+
+.pcv .pcv-chip.needs .pcv-chip-dot {
+  background: var(--amber);
+}
+
+.pcv .pcv-chip.working {
+  color: var(--violet);
+  background: var(--violet-soft, color-mix(in srgb, var(--violet) 11%, transparent));
+}
+
+.pcv .pcv-chip.working .pcv-chip-dot {
+  background: var(--violet);
+}
+
+.pcv .pcv-chip.waiting {
+  color: var(--text-2);
+  background: var(--surface-3);
+}
+
+.pcv .pcv-chip.failed {
+  color: var(--red);
+  background: var(--red-soft);
+}
+
+.pcv .pcv-main {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pcv .pcv-main > .room-view {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pcv .pcv-back {
+  display: none;
+}
+
+.pcv .room-head .room-back {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .pcv {
+    flex-direction: column;
+  }
+
+  .pcv .pcv-rail {
+    display: none;
+  }
+
+  .pcv .pcv-main {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .pcv .room-empty-members {
+    display: none;
+  }
+
+  .pcv .room-composer-bar,
+  .pj-composer .room-composer-bar {
+    flex-wrap: wrap;
+  }
+
+  .pj-composer .gc-chat-chip-wrap {
+    flex: 1 1 96px;
+  }
+
+  .pcv .room-composer-bar .room-discuss {
+    flex: none;
+  }
+
+  .pcv .room-head {
+    padding-left: 46px;
+  }
+
+  .pcv .room-head.is-team {
+    padding-left: 46px;
+  }
+
+  .pcv .pcv-back {
+    position: absolute;
+    top: 10px;
+    left: 12px;
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-2);
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  .pcv .pcv-back:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  .pcv .pcv-back:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Standalone project composer: the room composer's shell and tray. */
+.pj-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.pj-composer .gc-chat-chip .pj-agent-av {
+  --sz: 16px;
+}

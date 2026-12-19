@@ -111,3 +111,51 @@ func TestMentionsIn(t *testing.T) {
 		t.Fatalf("mentions=%v", got)
 	}
 }
+
+// A two-agent group turn publishes queue after the owner message and after
+// each part, speaker/speaker_end around each part, and ends with an empty
+// queue.
+func TestGroupTurnLiveFrames(t *testing.T) {
+	h := newDiscussionHarness(t, mock.Script{Responses: []mock.Response{
+		textResponse("Lead answer."),
+		textResponse("Member answer."),
+	}}, core.TeamConfig{Mode: core.TeamModeGroup})
+	h.reg.config.Teams["career"] = core.TeamConfig{Lead: "lana", Members: []string{"karin"}, Mode: core.TeamModeGroup}
+
+	sub := h.reg.hub.Subscribe(h.info.ID)
+	defer sub.Close()
+	h.run(t, "halo semua")
+
+	var frames []core.LiveFrame
+	for sub.Len() > 0 {
+		frame := recvHubFrame(t, sub)
+		if frame.Kind == "queue" || frame.Kind == "speaker" || frame.Kind == "speaker_end" {
+			frames = append(frames, frame)
+		}
+	}
+	type wantFrame struct {
+		kind  string
+		name  string
+		queue string
+	}
+	want := []wantFrame{
+		{"queue", "", "lana,karin"},
+		{"speaker", "lana", ""},
+		{"speaker_end", "lana", ""},
+		{"queue", "", "karin"},
+		{"speaker", "karin", ""},
+		{"speaker_end", "karin", ""},
+		{"queue", "", ""},
+	}
+	if len(frames) != len(want) {
+		t.Fatalf("frames = %+v, want %d", frames, len(want))
+	}
+	for i, frame := range frames {
+		if frame.Kind != want[i].kind || frame.Name != want[i].name || strings.Join(frame.Queue, ",") != want[i].queue {
+			t.Fatalf("frame %d = %+v, want %+v", i, frame, want[i])
+		}
+		if frame.SessionID != h.info.ID || frame.TurnID == "" {
+			t.Fatalf("frame %d lacks session/turn: %+v", i, frame)
+		}
+	}
+}

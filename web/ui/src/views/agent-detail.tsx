@@ -118,7 +118,7 @@ const TABS: readonly TabEntry[] = [
   { id: "skills", label: "Skills" },
   { id: "mcp", label: "MCP" },
   { id: "rules", label: "Rules" },
-  { id: "workspace", label: "Working folder" },
+  { id: "workspace", label: "Desk & projects" },
 ];
 
 type GeneralKey =
