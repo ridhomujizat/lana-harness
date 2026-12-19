@@ -7,6 +7,22 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.33] - 2026-12-19
+
+### Added
+
+- Projects (spec 94): a project is a folder (new under `~/Lana Projects` or a linked existing folder) with a lead agent, members, group chats and its own chats. The Projects page lists them (pinned first); a project page has Chats, Files, Instructions, Agents and Settings tabs. Instructions edits the folder's `AGENTS.md` in place, and agents in a project chat read it.
+- Project chats: an agent room or group chat can work inside a project. The project's name in the chat opens a Project panel (files, instructions, agents); a send can start a new topic in the project, shown as a divider in the room timeline.
+- Project group chats: several agents in one project chat take turns from a queue (at most 10 replies, 3 per agent), with live speaker and queue states, handoffs, retry of a failed reply, a To chip, `@` mentions highlighted in drafts and messages, and shared slash commands.
+- Invite an agent to a project, send a chat to another agent, and continue a chat elsewhere.
+- Agent Desk: the agent's working folder is now called its Desk; the agent page has a Desk & projects tab that lists its projects and its Desk chats.
+- Permission: editing a file that another running chat of the same project changed in the last 15 minutes asks the owner first, even under trust.
+- Daemon renders Mermaid to SVG with Pele (`POST /v1/render/mermaid`), and Workbench pane agents are told that the chat view draws fenced `mermaid` blocks.
+
+### Fixed
+
+- Workbench chat: subagents of Claude Code, Codex and Antigravity show as subagent rows with their own transcripts instead of raw message bubbles.
+
 ## [0.6.0-beta.32] - 2026-12-19
 
 ### Added
