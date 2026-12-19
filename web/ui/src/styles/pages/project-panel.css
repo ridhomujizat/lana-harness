@@ -795,3 +795,88 @@
   }
   .pcv-main { flex: 1; min-height: 0; }
 }
+
+/* ------------------------------------------------------------------ */
+/* Phone: the project view loses the rail and the panel is a sheet     */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 720px) {
+  /* Bottom sheet: full width, 85vh cap, rounded top and a 36×4 grip. */
+  .pj-panel {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 85vh;
+    max-height: 85vh;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -18px 40px -20px rgba(0, 0, 0, 0.3);
+  }
+
+  .pj-panel.enter {
+    animation: pjPanelUp 0.3s var(--ease-drawer) both;
+  }
+
+  @keyframes pjPanelUp {
+    from {
+      transform: translateY(48px);
+      opacity: 0;
+    }
+    to {
+      transform: none;
+      opacity: 1;
+    }
+  }
+
+  .pj-panel::before {
+    content: "";
+    flex: 0 0 auto;
+    width: 36px;
+    height: 4px;
+    margin: 8px auto 0;
+    border-radius: 999px;
+    background: var(--border-strong);
+  }
+
+  .pj-head {
+    padding-top: 10px;
+  }
+
+  /* Tabs scroll sideways on a narrow sheet. */
+  .pj-tabs {
+    max-width: calc(100% - 24px);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Project chat view: the rail becomes a top bar with back + name. */
+  .pcv {
+    flex-direction: column;
+  }
+
+  .pcv-rail {
+    flex: 0 0 auto;
+    width: 100%;
+    max-height: none;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .pcv-rail-head {
+    padding: 8px 10px;
+  }
+
+  .pcv-tabs,
+  .pcv-chats {
+    display: none;
+  }
+
+  .pcv-main {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+}

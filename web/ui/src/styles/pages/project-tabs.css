@@ -702,3 +702,60 @@
     justify-content: flex-end;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Phone                                                               */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 720px) {
+  /* Files: the tree sits on top (up to 40vh), the preview fills the rest. */
+  .pt-files-body > .wbg-split {
+    flex-direction: column;
+  }
+
+  .pt-files-body .wbg-list {
+    flex: 0 0 auto;
+    width: 100%;
+    max-height: 40vh;
+    overflow: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .pt-files-body .wbg-list .wbg-rows {
+    min-height: 0;
+    max-height: calc(40vh - 52px);
+  }
+
+  .pt-files-body .wbg-viewer,
+  .pt-files-body .wbg-viewer-stack,
+  .pt-files-body .wbg-phone-diff {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  /* Settings sections stack: the copy sits above the controls. */
+  .pt-section {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .pt-instructions,
+  .pt-agents,
+  .pt-settings {
+    max-width: none;
+  }
+
+  .pt-agent-row {
+    flex-wrap: wrap;
+  }
+
+  .pt-agent-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .pt-file-body {
+    max-height: 52vh;
+  }
+}
