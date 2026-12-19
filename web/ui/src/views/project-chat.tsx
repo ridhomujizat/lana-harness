@@ -12,6 +12,7 @@ import { agentLabel } from "./agent-label";
 import { AgentAvatarStack } from "./agent-avatar";
 import { useRooms } from "./presence";
 import "../styles/pages/project-panel.css";
+import "../styles/pages/project-chat.css";
 
 /* Spec 94 REQ-PJ-026: the project chat view: the project's chats on the left,
    the agent's room timeline (only this project's topics) on the right. */
@@ -213,7 +214,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
           <a
             className="pj-icon-btn"
             href={"#/projects/" + encodeURIComponent(project.id)}
-            aria-label="Back to project"
+            aria-label="Back to project page"
           >
             <Ic name="chevron-left" size={18} />
           </a>
@@ -381,6 +382,13 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
         </div>
       </aside>
       <section className="pcv-main">
+        <a
+          className="pcv-back"
+          href={"#/projects/" + encodeURIComponent(project.id)}
+          aria-label="Back to project"
+        >
+          <Ic name="chevron-left" size={18} />
+        </a>
         <RoomView
           key={project.id + ":" + agent}
           room={room}

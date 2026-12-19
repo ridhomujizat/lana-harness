@@ -136,6 +136,17 @@ describe("Project chat view (REQ-PJ-026)", () => {
     expect(tabs.querySelector("svg")).toBeNull();
     expect(screen.getAllByRole("link", { name: /^(Chats|Files|Instructions|Agents)$/ })).toHaveLength(4);
   });
+
+  it("renders a back chevron to the project for the phone room header", () => {
+    const { container } = render(
+      <ProjectChatView project={project()} agent="ui-designer" sessionId="s1" />
+    );
+
+    const back = container.querySelector(".pcv-back");
+    expect(back?.getAttribute("href")).toBe("#/projects/postmen");
+    expect(back?.getAttribute("aria-label")).toBe("Back to project");
+    expect(container.querySelector(".pcv-rail")).toBeTruthy();
+  });
 });
 
 /* Spec 94 wave 2: the rail lists the project's group chats with avatar stacks. */

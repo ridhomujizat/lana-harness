@@ -20,12 +20,15 @@ import {
   Button,
   ErrorState,
   IconButton,
+  Menu,
+  MenuItem,
   Modal,
   Skeleton,
   Tabs,
 } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { AgentAvatar, AgentAvatarStack } from "./agent-avatar";
+import { useAgentLabel } from "./agent-label";
 import { FolderPicker } from "./agent-folder";
 import { ChatWithMenu } from "./chat-with-menu";
 import { ProjectChatView, ProjectComposer } from "./project-chat";
@@ -146,6 +149,24 @@ function readSummaryOpen(): boolean {
   }
 }
 
+function sessionsChatLookup(
+  chats: ProjectChat[],
+  sessionId: string | undefined,
+  agent: string
+): ProjectChat | null {
+  if (sessionId) {
+    const exact = chats.find((chat) => chat.session_id === sessionId);
+    if (exact) {
+      return exact;
+    }
+  }
+  return chats.find((chat) => chat.agent === agent) || null;
+}
+
+function groupDisplayName(group: ProjectGroup): string {
+  return ((group.display_name || "").trim() || group.name || "").trim();
+}
+
 function byUpdated(a: ProjectChat, b: ProjectChat): number {
   return b.updated_at - a.updated_at;
 }
@@ -160,6 +181,7 @@ interface ChatRowProps {
   variant: "attention" | "working" | "recent";
   folderMissing: boolean;
   group: ProjectGroup | null;
+  labelOf: (name: string) => string;
   onOpen: (hash: string) => void;
 }
 
@@ -169,28 +191,19 @@ function ChatRow({
   variant,
   folderMissing,
   group,
+  labelOf,
   onOpen,
 }: ChatRowProps) {
-  const groupName = group
-    ? ((group.display_name || "").trim() || group.name)
-    : "";
+  const groupName = group ? groupDisplayName(group) : "";
   const members = group
     ? Array.from(new Set([group.lead, ...(group.members || [])].filter(Boolean)))
     : [];
   const title =
     (chat.title || "").trim() || (group ? groupName : "Untitled chat");
   const when = relativeTime(chat.updated_at);
-  const agentsLabel =
-    members.length > 0
-      ? members.length + (members.length === 1 ? " agent" : " agents")
-      : "";
-  const subParts = group
-    ? [title === groupName ? agentsLabel : [groupName, agentsLabel].filter(Boolean).join(" · ")]
-    : [chat.agent];
-  if (when) {
-    subParts.push(when);
-  }
-  const sub = subParts.filter(Boolean).join(" · ");
+  const displayName = group ? groupName : labelOf(chat.agent) || chat.agent;
+  const preview = ((chat as ProjectChat & { preview?: string }).preview || "").trim();
+  const sub = [displayName, preview].filter(Boolean).join(" · ");
   const href = chatHash(projectId, chat.agent, chat.session_id);
   const open = () => onOpen(href);
   return (
@@ -227,13 +240,19 @@ function ChatRow({
           <span className="pj-chat-sub">{sub}</span>
         </span>
       </a>
-      {variant === "attention" ? (
-        <Button variant="primary" size="sm" className="pj-answer-btn" onClick={open}>
-          Answer
-        </Button>
-      ) : variant === "working" ? (
-        <span className="pj-working-chip">{folderMissing ? "Paused" : "Working"}</span>
-      ) : null}
+      <span className="pj-chat-side">
+        {variant === "attention" ? (
+          <Button variant="primary" size="sm" className="pj-answer-btn" onClick={open}>
+            Answer
+          </Button>
+        ) : null}
+        {variant === "working" ? (
+          <span className="pj-working-chip">{folderMissing ? "Paused" : "Working"}</span>
+        ) : null}
+        {variant !== "attention" && when ? (
+          <span className="pj-chat-time">{when}</span>
+        ) : null}
+      </span>
     </div>
   );
 }
@@ -309,8 +328,11 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
   const [activeTab, setActiveTab] = useState<TabId>(() => (agent ? "chats" : normalizeTab(tab)));
   const [newChatAgent, setNewChatAgent] = useState<string | null>(null);
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
+  const [phoneMenuOpen, setPhoneMenuOpen] = useState(false);
   const [groupDialogOpen, setGroupDialogOpen] = useState(false);
   const agentMenuRef = useRef<HTMLButtonElement>(null);
+  const phoneMenuRef = useRef<HTMLSpanElement>(null);
+  const labelOf = useAgentLabel();
   const [showAllRecent, setShowAllRecent] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(readSummaryOpen);
   const [relinkOpen, setRelinkOpen] = useState(false);
@@ -323,6 +345,8 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
     setStatus("loading");
     setLoadError("");
     setNewChatAgent(null);
+    setAgentMenuOpen(false);
+    setPhoneMenuOpen(false);
     setGroupDialogOpen(false);
     setShowAllRecent(false);
     setActionError("");
@@ -391,15 +415,37 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
     };
   }, [id, status, projectId, reloadKey]);
 
+  const sessionId = session || hashQuery("session") || undefined;
   const crumbId = project?.id || "";
   const crumbName = project?.name || "";
+  const routeGroup = agent
+    ? projectGroups.find((entry) => entry && entry.name === agent) || null
+    : null;
+  const routeIsGroup = Boolean(
+    routeGroup || (agent && (project?.groups || []).includes(agent))
+  );
+  const routeGroupName = routeGroup
+    ? groupDisplayName(routeGroup)
+    : routeIsGroup
+      ? agent || ""
+      : "";
+  const routeChat = agent
+    ? sessionsChatLookup(chats, sessionId, agent)
+    : null;
+  const routeChatTitle = (routeChat?.title || "").trim();
+  const chatCrumb = agent
+    ? routeChatTitle || routeGroupName || labelOf(agent) || agent
+    : "";
+  const crumbLabel = agent
+    ? [crumbName, chatCrumb].filter(Boolean).join(" / ")
+    : crumbName;
   useEffect(() => {
     if (!crumbId) {
       return undefined;
     }
-    publishProjectCrumb(crumbId, crumbName);
+    publishProjectCrumb(crumbId, crumbLabel);
     return () => publishProjectCrumb(crumbId, "");
-  }, [crumbId, crumbName]);
+  }, [crumbId, crumbLabel]);
 
   if (status === "loading") {
     return (
@@ -458,13 +504,22 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
     );
   }
 
+  if (agent) {
+    return (
+      <main id="main" className="page project-page is-chat">
+        <div className="pj-chat-view">
+          <ProjectChatView project={project} agent={agent} sessionId={sessionId} />
+        </div>
+      </main>
+    );
+  }
+
   const agents = projectAgents(project);
   const folderInfo = project.folder_info;
   const folderMissing = folderInfo?.exists === false;
   const archived = Boolean(project.archived_at);
   const newChatDisabled = folderMissing || archived;
   const chatsCount = project.stats?.chats ?? chats.length;
-  const sessionId = session || hashQuery("session") || undefined;
 
   const groupByName: Record<string, ProjectGroup> = {};
   for (const entry of projectGroups) {
@@ -722,6 +777,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                     variant="attention"
                     folderMissing={folderMissing}
                     group={groupFor(chat.agent)}
+                    labelOf={labelOf}
                     onOpen={goHash}
                   />
                 ))}
@@ -738,6 +794,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                     variant="working"
                     folderMissing={folderMissing}
                     group={groupFor(chat.agent)}
+                    labelOf={labelOf}
                     onOpen={goHash}
                   />
                 ))}
@@ -756,6 +813,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                       variant="recent"
                       folderMissing={folderMissing}
                       group={groupFor(chat.agent)}
+                      labelOf={labelOf}
                       onOpen={goHash}
                     />
                   ))}
@@ -796,6 +854,55 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
 
   return (
     <main id="main" className="page project-page">
+      <header className="pj-phone-bar">
+        <a
+          className="pj-icon-btn pj-phone-back"
+          href="#/projects"
+          aria-label="Back to projects"
+        >
+          <Ic name="chevron-left" size={18} />
+        </a>
+        <ProjectIcon icon={project.icon} color={project.color} size={26} />
+        <span className="pj-phone-name" title={project.name}>
+          {project.name}
+        </span>
+        <span ref={phoneMenuRef} className="pj-phone-more">
+          <IconButton
+            size="sm"
+            icon="ellipsis"
+            label="Project actions"
+            aria-haspopup="menu"
+            aria-expanded={phoneMenuOpen}
+            onClick={() => setPhoneMenuOpen((open) => !open)}
+          />
+        </span>
+        <Menu
+          anchorRef={phoneMenuRef}
+          open={phoneMenuOpen}
+          onClose={() => setPhoneMenuOpen(false)}
+          align="end"
+        >
+          <MenuItem
+            icon="terminal"
+            onClick={() => {
+              setPhoneMenuOpen(false);
+              goHash("#/workbench?dir=" + encodeURIComponent(project.folder));
+            }}
+          >
+            Open in Workbench
+          </MenuItem>
+          <MenuItem
+            icon="settings"
+            onClick={() => {
+              setPhoneMenuOpen(false);
+              openTab("settings");
+            }}
+          >
+            Settings
+          </MenuItem>
+        </Menu>
+      </header>
+
       <header className="ph pj-header">
         <div className="pj-identity">
           <ProjectIcon
@@ -952,6 +1059,17 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
       </div>
 
       <div className="pj-body">{tabBody}</div>
+
+      <div className="pj-phone-newbar">
+        <Button
+          variant="primary"
+          icon="plus"
+          disabled={newChatDisabled}
+          onClick={() => openNewChat(project.lead)}
+        >
+          New chat in {project.name}
+        </Button>
+      </div>
 
       {relinkOpen ? (
         <FolderPicker

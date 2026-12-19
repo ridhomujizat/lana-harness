@@ -46,6 +46,10 @@ vi.mock("./project-tabs", () => ({
   ProjectSettingsTab: () => <div className="pj-stub-settings" />,
 }));
 
+vi.mock("./presence", () => ({
+  useRooms: () => ({ rows: [], byName: {}, connected: true, loading: false }),
+}));
+
 import { ApiError } from "../api/client";
 import { listAgents } from "../api/agents";
 import {
@@ -510,15 +514,13 @@ describe("ProjectPage", () => {
     );
   });
 
-  it("renders the project chat view inside the page for an agent route", async () => {
+  it("renders the project chat view as the full page body for an agent route", async () => {
     vi.mocked(getProject).mockResolvedValue(project());
     vi.mocked(listProjectChats).mockResolvedValue([chat()]);
     vi.mocked(listProjectAttachments).mockResolvedValue([]);
 
     render(<ProjectPage id="postmen" tab="chats" agent="postman-creater" session="s9" />);
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Postmen" })).toBeTruthy();
-    expect(screen.getByRole("tablist", { name: "Project sections" })).toBeTruthy();
     const view = await waitFor(() => {
       const node = document.querySelector(".pj-stub-chat");
       expect(node).toBeTruthy();
@@ -526,6 +528,133 @@ describe("ProjectPage", () => {
     });
     expect(view?.getAttribute("data-agent")).toBe("postman-creater");
     expect(view?.getAttribute("data-session")).toBe("s9");
+    expect(screen.queryByRole("heading", { level: 1, name: "Postmen" })).toBeNull();
+    expect(screen.queryByRole("tablist", { name: "Project sections" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open in Workbench" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+    expect(document.querySelector(".project-page")?.className).toContain("is-chat");
+  });
+
+  it("publishes the project and chat title for the topbar crumb on a chat route", async () => {
+    const seen: { id: string; name: string }[] = [];
+    const listener = (event: Event) => {
+      seen.push((event as CustomEvent<{ id: string; name: string }>).detail);
+    };
+    window.addEventListener("lana:project-crumb", listener);
+    try {
+      vi.mocked(getProject).mockResolvedValue(project());
+      vi.mocked(listProjectChats).mockResolvedValue([
+        chat({
+          session_id: "s9",
+          agent: "ui-designer",
+          title: "Review the copy",
+        }),
+      ]);
+      vi.mocked(listProjectAttachments).mockResolvedValue([]);
+
+      render(<ProjectPage id="postmen" tab="chats" agent="ui-designer" session="s9" />);
+      await waitFor(() =>
+        expect(seen).toContainEqual({ id: "postmen", name: "Postmen / Review the copy" })
+      );
+    } finally {
+      window.removeEventListener("lana:project-crumb", listener);
+    }
+  });
+
+  it("uses the group display name in the crumb for an untitled group chat", async () => {
+    const seen: { id: string; name: string }[] = [];
+    const listener = (event: Event) => {
+      seen.push((event as CustomEvent<{ id: string; name: string }>).detail);
+    };
+    window.addEventListener("lana:project-crumb", listener);
+    try {
+      vi.mocked(getProject).mockResolvedValue(project({ groups: ["postmen-team"] }));
+      vi.mocked(listProjectChats).mockResolvedValue([
+        chat({
+          session_id: "s9",
+          agent: "postmen-team",
+          title: "",
+        }),
+      ]);
+      vi.mocked(listProjectAttachments).mockResolvedValue([]);
+
+      render(<ProjectPage id="postmen" tab="chats" agent="postmen-team" session="s9" />);
+      await waitFor(() =>
+        expect(seen).toContainEqual({ id: "postmen", name: "Postmen / Postmen team" })
+      );
+    } finally {
+      window.removeEventListener("lana:project-crumb", listener);
+    }
+  });
+
+  it("shows the chat preview and puts the time on the right of the row", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const previewChat = {
+      ...chat({
+        session_id: "s-done",
+        agent: "ui-designer",
+        title: "Plan the launch",
+        status: "done",
+        updated_at: now - 120,
+      }),
+      preview: "Draft the launch checklist",
+    };
+    vi.mocked(getProject).mockResolvedValue(project());
+    vi.mocked(listProjectChats).mockResolvedValue([
+      previewChat,
+      chat({
+        session_id: "s-work",
+        agent: "postman-creater",
+        title: "Build the landing page",
+        status: "running",
+        updated_at: now - 300,
+      }),
+    ]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+
+    const { container } = render(<ProjectPage id="postmen" tab="chats" />);
+
+    expect(await screen.findByText("Plan the launch")).toBeTruthy();
+    const recent = container.querySelector(".pj-chat-row.is-recent") as HTMLElement;
+    expect(recent.querySelector(".pj-chat-sub")?.textContent).toBe(
+      "ui-designer · Draft the launch checklist"
+    );
+    expect(recent.querySelector(".pj-chat-time")).toBeTruthy();
+    const working = container.querySelector(".pj-chat-row.is-working") as HTMLElement;
+    expect(working.querySelector(".pj-working-chip")?.textContent).toBe("Working");
+    expect(working.querySelector(".pj-chat-time")).toBeTruthy();
+  });
+
+  it("renders the phone compact bar, its menu and the sticky new-chat bar", async () => {
+    vi.mocked(getProject).mockResolvedValue(project());
+    vi.mocked(listProjectChats).mockResolvedValue([chat()]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+
+    render(<ProjectPage id="postmen" tab="chats" />);
+    await screen.findByRole("heading", { level: 1, name: "Postmen" });
+
+    const back = screen.getByRole("link", { name: "Back to projects" });
+    expect(back.getAttribute("href")).toBe("#/projects");
+
+    const phoneBar = document.querySelector(".pj-phone-bar") as HTMLElement;
+    expect(within(phoneBar).getByText("Postmen")).toBeTruthy();
+
+    const newBar = document.querySelector(".pj-phone-newbar") as HTMLElement;
+    const newChat = within(newBar).getByRole("button", { name: "New chat in Postmen" });
+    fireEvent.click(newChat);
+    expect(screen.getByText("Composer").getAttribute("data-agent")).toBe("postman-creater");
+    fireEvent.click(screen.getByRole("tab", { name: /^Chats/ }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Project actions" }));
+    const workbench = await screen.findByRole("menuitem", { name: "Open in Workbench" });
+    fireEvent.click(workbench);
+    expect(window.location.hash).toBe(
+      "#/workbench?dir=" + encodeURIComponent("/Users/me/Code/postmen")
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Project actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Settings" }));
+    expect(window.location.hash).toBe("#/projects/postmen/settings");
   });
 
   it("publishes the loaded project name for the topbar crumb", async () => {
@@ -598,7 +727,7 @@ describe("ProjectPage", () => {
 
     const { container } = render(<ProjectPage id="postmen" tab="chats" />);
 
-    expect(await screen.findByText("Landing team")).toBeTruthy();
+    expect((await screen.findAllByText("Landing team")).length).toBeGreaterThan(0);
     expect(screen.queryByText("Untitled chat")).toBeNull();
     const row = container.querySelector(".pj-chat-row .pj-chat-hit");
     expect(row?.textContent).toContain("Landing team");
