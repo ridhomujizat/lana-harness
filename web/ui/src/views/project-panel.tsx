@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Ic } from "../ui/icons";
 import { Badge, Button, Menu, MenuItem, Tabs } from "../ui/gr8r";
@@ -9,6 +9,7 @@ import {
   listProjectChats,
   listProjectGroups,
   listProjects,
+  projectAttachmentURL,
 } from "../api/projects";
 import type {
   Project,
@@ -18,7 +19,19 @@ import type {
 } from "../api/projects";
 import { FilesTab } from "./workbench-files";
 import { RootFilesTab } from "./workbench-root";
-import { readPlainFile } from "../api/workbench-git";
+import {
+  getGitFile,
+  isTextFile,
+  readPlainFile,
+  type GitFileChange,
+  type GitFileContent,
+} from "../api/workbench-git";
+import { errorMessage } from "../api/client";
+import { CHAR_W, Code, DiffView, LINE_H, StatusLetter } from "./workbench-changes";
+import { blockCommentStates } from "./workbench-git-model";
+import { humanSize } from "./workbench-preview";
+import { useVirtualRows } from "./workbench-virtual";
+import { formatBytes } from "../lib/attachment-blocks";
 import { agentLabel } from "./agent-label";
 import { AgentAvatarStack } from "./agent-avatar";
 import { useRooms } from "./presence";
@@ -67,6 +80,119 @@ function relativeTo(folder: string, abs: string): string {
 
 function projectRole(project: Project, name: string): "lead" | "member" {
   return project.lead === name ? "lead" : "member";
+}
+
+interface PreviewMeta {
+  language: string;
+  lines: number;
+  size: number;
+}
+
+/* The panel's Files tab has no status poll (its API calls stay the same), so
+   the tree and the preview share this empty list rather than fetching one. */
+const NO_CHANGES: GitFileChange[] = [];
+
+/* The code preview of one file, read-only, with the same line table as the
+   Workbench viewer and only the rows on screen rendered. */
+function PanelFileBody({
+  worktree,
+  path,
+  plain,
+  onMeta,
+}: {
+  worktree: string;
+  path: string;
+  plain: boolean;
+  onMeta: (meta: PreviewMeta | null) => void;
+}) {
+  const [file, setFile] = useState<GitFileContent | null>(null);
+  const [error, setError] = useState("");
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a new file starts from an empty viewer
+    setFile(null);
+    setError("");
+    (plain ? readPlainFile(path) : getGitFile(worktree, path))
+      .then((next) => !cancelled && setFile(next))
+      .catch((err) => !cancelled && setError(errorMessage(err)));
+    return () => {
+      cancelled = true;
+    };
+  }, [worktree, path, plain]);
+
+  const text = file && isTextFile(file) ? file : null;
+  const lines = useMemo(() => {
+    const all = text ? text.text.split("\n") : [];
+    if (all.length && all[all.length - 1] === "") all.pop();
+    return all;
+  }, [text]);
+  const heights = useMemo(() => lines.map(() => LINE_H), [lines]);
+  const blocks = useMemo(() => blockCommentStates(lines, text?.language ?? ""), [lines, text?.language]);
+  const longest = useMemo(() => lines.reduce((m, line) => Math.max(m, line.length), 0), [lines]);
+  const win = useVirtualRows(bodyRef, heights);
+
+  useEffect(() => {
+    if (text) {
+      onMeta({ language: text.language, lines: text.lines, size: text.size });
+      return;
+    }
+    onMeta(file ? { language: file.kind, lines: 0, size: file.size } : null);
+  }, [text, file, onMeta]);
+
+  if (error) {
+    return <p className="pj-preview-note">{error}</p>;
+  }
+  if (!file) {
+    return <p className="pj-preview-note">Loading…</p>;
+  }
+  if (!isTextFile(file)) {
+    return (
+      <div className="pj-preview-empty">
+        <Ic name="file" size={22} />
+        <b>
+          {file.name} · {humanSize(file.size)} · {file.kind}
+        </b>
+        <span>Not shown as text.</span>
+        {file.raw_url ? (
+          <a className="pj-preview-download" href={file.raw_url} download={file.name}>
+            <Ic name="download" size={14} /> Download
+          </a>
+        ) : null}
+      </div>
+    );
+  }
+  return (
+    <div className="pj-code wbg-code-view" ref={bodyRef}>
+      <table
+        className="wbg-diff-table"
+        style={{ minWidth: 46 + 3 + 10 + Math.ceil(longest * CHAR_W) + 24 }}
+      >
+        <colgroup>
+          <col className="wbg-col-ln" />
+          <col className="wbg-col-gutter" />
+          <col />
+        </colgroup>
+        <tbody>
+          {win.top ? <tr className="wbg-spacer" style={{ height: win.top }} /> : null}
+          {lines.slice(win.start, win.end).map((line, k) => {
+            const n = win.start + k + 1;
+            return (
+              <tr key={n} className="wbg-dl">
+                <td className="wbg-ln">{n}</td>
+                <td className="wbg-gutter" />
+                <td className="wbg-code">
+                  <Code text={line} language={file.language} inBlock={blocks[n - 1]} />
+                </td>
+              </tr>
+            );
+          })}
+          {win.bottom ? <tr className="wbg-spacer" style={{ height: win.bottom }} /> : null}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function chatStatus(status: string): { label: string; tone: BadgeTone } {
@@ -120,9 +246,14 @@ export function ProjectPanel({
   const [toast, setToast] = useState("");
   const [switchOpen, setSwitchOpen] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const [attOpen, setAttOpen] = useState(false);
+  const [previewMode, setPreviewMode] = useState<"file" | "diff">("file");
+  const [previewMeta, setPreviewMeta] = useState<PreviewMeta | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const switchRef = useRef<HTMLButtonElement>(null);
   const fileMenuRef = useRef<HTMLButtonElement>(null);
+  const treeScrollRef = useRef<HTMLDivElement>(null);
+  const savedTreeScroll = useRef(0);
 
   /* Esc closes, like every drawer in the app. */
   useEffect(() => {
@@ -149,7 +280,11 @@ export function ProjectPanel({
     setSelected(null);
     setSwitchOpen(false);
     setFileMenuOpen(false);
+    setAttOpen(false);
+    setPreviewMode("file");
+    setPreviewMeta(null);
     setGroups([]);
+    savedTreeScroll.current = 0;
   }, [open, projectId]);
 
   useEffect(() => {
@@ -304,6 +439,33 @@ export function ProjectPanel({
     []
   );
 
+  const reportPreviewMeta = useCallback(
+    (meta: PreviewMeta | null) => setPreviewMeta(meta),
+    []
+  );
+
+  /* The tree stays mounted behind the preview, so the filter and its loaded
+     folders survive; this also brings back the scroll position on Back. */
+  function selectFile(path: string | null) {
+    if (path) {
+      savedTreeScroll.current = treeScrollRef.current?.scrollTop ?? 0;
+      setSelected(path);
+      setPreviewMode("file");
+      setPreviewMeta(null);
+      return;
+    }
+    setSelected(null);
+  }
+
+  useLayoutEffect(() => {
+    if (!selected) {
+      const el = treeScrollRef.current;
+      if (el) {
+        el.scrollTop = savedTreeScroll.current;
+      }
+    }
+  }, [selected]);
+
   function pickProject(id: string) {
     onPick(id);
     onClose();
@@ -377,7 +539,9 @@ export function ProjectPanel({
     flash("Path copied · Reveal in Finder is not available yet");
   }
 
-  function renderFileViewer() {
+  /* Only the tree: no split pane and no empty-viewer placeholder. The preview
+     replaces it, and FilesTab stays mounted so its filter survives Back. */
+  function renderFileTree() {
     if (!project) {
       return null;
     }
@@ -385,9 +549,9 @@ export function ProjectPanel({
       return (
         <FilesTab
           worktree={filesMode.worktree}
-          changes={[]}
-          selected={selected}
-          onSelect={(path) => setSelected(path)}
+          changes={NO_CHANGES}
+          selected={null}
+          onSelect={selectFile}
         />
       );
     }
@@ -395,9 +559,138 @@ export function ProjectPanel({
       <RootFilesTab
         root={{ path: project.folder, name: baseName(project.folder), repos: 0 }}
         summary={null}
-        selected={selected}
-        onSelect={(path) => setSelected(path)}
+        selected={null}
+        onSelect={selectFile}
       />
+    );
+  }
+
+  function renderPreview() {
+    if (!project || !selected) {
+      return null;
+    }
+    const plain = filesMode.kind === "root";
+    const worktree = filesMode.kind === "worktree" ? filesMode.worktree : project.folder;
+    const change = NO_CHANGES.find((entry) => entry.path === selected);
+    return (
+      <div className="pj-preview">
+        <header className="pj-preview-head">
+          <button
+            type="button"
+            className="pj-preview-back"
+            aria-label="Back to files"
+            onClick={() => selectFile(null)}
+          >
+            <Ic name="chevron-left" size={16} />
+          </button>
+          <Ic name="file" size={14} className="pj-preview-fileicon" />
+          <span className="pj-preview-name" title={selectedRel}>
+            {baseName(selectedRel)}
+          </span>
+          {change ? <StatusLetter status={change.status} /> : null}
+          <span className="pj-spacer" />
+          {plain ? null : (
+            <span className="pj-file-seg" role="group" aria-label="View">
+              <button
+                type="button"
+                className={previewMode === "file" ? "is-on" : ""}
+                onClick={() => setPreviewMode("file")}
+              >
+                File
+              </button>
+              <button
+                type="button"
+                className={previewMode === "diff" ? "is-on" : ""}
+                onClick={() => setPreviewMode("diff")}
+              >
+                Diff
+              </button>
+            </span>
+          )}
+          <span ref={fileMenuRef} className="pj-file-more">
+            <button
+              type="button"
+              className="pj-icon-btn"
+              aria-label="File actions"
+              aria-haspopup="menu"
+              aria-expanded={fileMenuOpen}
+              onClick={() => setFileMenuOpen((value) => !value)}
+            >
+              <Ic name="ellipsis" size={16} />
+            </button>
+          </span>
+          <Menu
+            anchorRef={fileMenuRef}
+            open={fileMenuOpen}
+            onClose={() => setFileMenuOpen(false)}
+            className="pj-file-menu"
+          >
+            <MenuItem icon="at-sign" onClick={mentionSelected}>
+              Mention in chat
+            </MenuItem>
+            <MenuItem icon="external-link" onClick={openInWorkbench}>
+              Open in Workbench
+            </MenuItem>
+            <MenuItem
+              icon="copy"
+              onClick={() => {
+                setFileMenuOpen(false);
+                copyText(selectedAbs);
+                flash("Path copied");
+              }}
+            >
+              Copy path
+            </MenuItem>
+            <MenuItem
+              icon="folder-open"
+              onClick={() => {
+                setFileMenuOpen(false);
+                revealSelected();
+              }}
+            >
+              Reveal in Finder
+            </MenuItem>
+          </Menu>
+        </header>
+        <div className="pj-preview-body">
+          {previewMode === "diff" && !plain ? (
+            <div className="pj-preview-diff">
+              <DiffView
+                worktree={worktree}
+                path={selected}
+                scope="uncommitted"
+                change={change}
+              />
+            </div>
+          ) : (
+            <PanelFileBody
+              worktree={worktree}
+              path={plain ? selectedAbs : selected}
+              plain={plain}
+              onMeta={reportPreviewMeta}
+            />
+          )}
+        </div>
+        <footer className="pj-preview-foot">
+          <span className="pj-preview-meta">
+            {previewMeta
+              ? previewMeta.language +
+                " · " +
+                previewMeta.lines.toLocaleString() +
+                " lines · " +
+                humanSize(previewMeta.size)
+              : ""}
+          </span>
+          <span className="pj-spacer" />
+          <button
+            type="button"
+            className="pj-preview-mention"
+            onClick={mentionSelected}
+          >
+            Mention in chat
+          </button>
+        </footer>
+      </div>
     );
   }
 
@@ -595,75 +888,55 @@ export function ProjectPanel({
     }
     return (
       <div className="pj-files">
-        {selected ? (
-          <div className="pj-file-head">
+        <div
+          className="pj-files-tree"
+          ref={treeScrollRef}
+          hidden={!!selected}
+          aria-hidden={selected ? true : undefined}
+        >
+          {renderFileTree()}
+          <div className="pj-att">
+            <div className="pj-att-divider" />
             <button
               type="button"
-              className="pj-back"
-              onClick={() => setSelected(null)}
+              className="pj-att-row"
+              aria-expanded={attOpen}
+              onClick={() => setAttOpen((value) => !value)}
             >
-              <Ic name="chevron-left" size={16} />
-              Files
+              <Ic name="paperclip" size={14} />
+              <span className="pj-att-label">
+                {"Attachments · " + attachments.length}
+              </span>
+              <Ic
+                name={attOpen ? "chevron-down" : "chevron-right"}
+                size={13}
+                className="pj-att-chev"
+              />
             </button>
-            <span className="pj-file-name" title={selectedRel}>
-              {baseName(selectedRel)}
-            </span>
-            <span className="pj-spacer" />
-            <span ref={fileMenuRef} className="pj-file-more">
-              <button
-                type="button"
-                className="pj-icon-btn"
-                aria-label="File actions"
-                aria-haspopup="menu"
-                aria-expanded={fileMenuOpen}
-                onClick={() => setFileMenuOpen((value) => !value)}
-              >
-                <Ic name="ellipsis" size={16} />
-              </button>
-            </span>
-            <Menu
-              anchorRef={fileMenuRef}
-              open={fileMenuOpen}
-              onClose={() => setFileMenuOpen(false)}
-              className="pj-file-menu"
-            >
-              <MenuItem icon="at-sign" onClick={mentionSelected}>
-                Mention in chat
-              </MenuItem>
-              <MenuItem icon="external-link" onClick={openInWorkbench}>
-                Open in Workbench
-              </MenuItem>
-              <MenuItem
-                icon="copy"
-                onClick={() => {
-                  setFileMenuOpen(false);
-                  copyText(selectedAbs);
-                  flash("Path copied");
-                }}
-              >
-                Copy path
-              </MenuItem>
-              <MenuItem
-                icon="folder-open"
-                onClick={() => {
-                  setFileMenuOpen(false);
-                  revealSelected();
-                }}
-              >
-                Reveal in Finder
-              </MenuItem>
-            </Menu>
+            {attOpen ? (
+              attachments.length ? (
+                attachments.map((file) => (
+                  <a
+                    className="pj-att-file"
+                    key={file.path}
+                    href={projectAttachmentURL(project.id, file.path)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <Ic name="file" size={14} />
+                    <span className="pj-att-file-name">{file.name}</span>
+                    <span className="pj-att-file-size">
+                      {formatBytes(file.size)}
+                    </span>
+                  </a>
+                ))
+              ) : (
+                <p className="pj-att-empty">No attachments yet.</p>
+              )
+            ) : null}
           </div>
-        ) : null}
-        <div className="pj-files-body">{renderFileViewer()}</div>
-        <button
-          type="button"
-          className="pj-attachments"
-          onClick={() => flash("Attachments live in the project's folder")}
-        >
-          <Ic name="paperclip" size={14} />
-          {"Attachments · " + attachments.length}
-        </button>
+        </div>
+        {selected ? renderPreview() : null}
       </div>
     );
   }
@@ -686,7 +959,12 @@ export function ProjectPanel({
         {project ? (
           <>
             <header className="pj-head">
-              <span className="pj-head-project-wrap">
+              <div className="pj-head-row">
+                <ProjectIcon
+                  icon={project.icon}
+                  color={project.color}
+                  size={32}
+                />
                 <button
                   type="button"
                   ref={switchRef}
@@ -695,24 +973,54 @@ export function ProjectPanel({
                   aria-expanded={switchOpen}
                   onClick={() => setSwitchOpen((value) => !value)}
                 >
-                  <ProjectIcon
-                    icon={project.icon}
-                    color={project.color}
-                    size={32}
-                  />
-                  <span className="pj-head-title">
+                  <span className="pj-head-name-row">
                     <span className="pj-head-name">{project.name}</span>
-                    <span className="pj-head-sub">
-                      {"Project · " +
-                        agentLabel(project.lead, byName) +
-                        " leads · " +
-                        agentCount +
-                        " agents"}
+                    <Ic
+                      name="chevron-down"
+                      size={13}
+                      className="pj-head-caret"
+                    />
+                  </span>
+                  <span className="pj-head-sub">
+                    {"Project · " +
+                      agentLabel(project.lead, byName) +
+                      " leads · " +
+                      agentCount +
+                      " agents"}
+                  </span>
+                </button>
+                <span className="pj-head-actions">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="maximize-2"
+                    onClick={openProject}
+                  >
+                    Open project
+                  </Button>
+                  <button
+                    type="button"
+                    className="pj-icon-btn pj-close"
+                    aria-label="Close project panel"
+                    onClick={onClose}
+                  >
+                    <Ic name="x" size={16} />
+                  </button>
+                </span>
+              </div>
+              <div className="pj-facts">
+                {project.folder_info.git && branch ? (
+                  <span className="pj-branch" data-tip={branch + " · " + head}>
+                    <Ic name="git-branch" size={13} />
+                    <span className="mono">
+                      {branch + (head ? " · " + head : "")}
                     </span>
                   </span>
-                  <Ic name="chevron-down" size={14} />
-                </button>
-              </span>
+                ) : null}
+                <span className="pj-path mono" title={project.folder}>
+                  {shortPath(project.folder)}
+                </span>
+              </div>
               <Menu
                 anchorRef={switchRef}
                 open={switchOpen}
@@ -732,37 +1040,7 @@ export function ProjectPanel({
                   </MenuItem>
                 ))}
               </Menu>
-              <button
-                type="button"
-                className="pj-icon-btn pj-close"
-                aria-label="Close project panel"
-                onClick={onClose}
-              >
-                <Ic name="x" size={16} />
-              </button>
             </header>
-            <div className="pj-facts">
-              {project.folder_info.git && branch ? (
-                <span className="pj-branch" data-tip={branch + " · " + head}>
-                  <Ic name="git-branch" size={13} />
-                  <span className="mono">
-                    {branch + (head ? " · " + head : "")}
-                  </span>
-                </span>
-              ) : null}
-              <span className="pj-path mono" title={project.folder}>
-                {shortPath(project.folder)}
-              </span>
-              <span className="pj-spacer" />
-              <Button
-                size="sm"
-                variant="secondary"
-                icon="maximize-2"
-                onClick={openProject}
-              >
-                Open project
-              </Button>
-            </div>
             <Tabs
               className="pj-tabs"
               value={tab}
@@ -793,7 +1071,7 @@ export function ProjectPanel({
         ) : (
           <>
             <header className="pj-head">
-              <span className="pj-head-project is-plain">
+              <div className="pj-head-row">
                 <span className="pj-head-icon">
                   <Ic name="folder" size={18} />
                 </span>
@@ -803,15 +1081,17 @@ export function ProjectPanel({
                     <span className="pj-head-sub">Loading…</span>
                   ) : null}
                 </span>
-              </span>
-              <button
-                type="button"
-                className="pj-icon-btn pj-close"
-                aria-label="Close project panel"
-                onClick={onClose}
-              >
-                <Ic name="x" size={16} />
-              </button>
+                <span className="pj-head-actions">
+                  <button
+                    type="button"
+                    className="pj-icon-btn pj-close"
+                    aria-label="Close project panel"
+                    onClick={onClose}
+                  >
+                    <Ic name="x" size={16} />
+                  </button>
+                </span>
+              </div>
             </header>
             <div className="pj-body pj-noproject">
               <h2 className="pj-noproject-title">Work on a project</h2>

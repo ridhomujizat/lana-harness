@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 /* Spec 94 REQ-PJ-033/034: the Project panel opens as a slide-over, renders its
    tabs, can mention a file in the chat, and picks a project when the chat has
@@ -16,7 +16,7 @@ vi.mock("../api/projects", async (importOriginal) => {
 });
 vi.mock("../api/workbench-git", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/workbench-git")>();
-  return { ...actual, readPlainFile: vi.fn() };
+  return { ...actual, readPlainFile: vi.fn(), getGitFile: vi.fn() };
 });
 vi.mock("./presence", () => ({
   useRooms: () => ({
@@ -50,7 +50,7 @@ import {
   listProjects,
 } from "../api/projects";
 import type { Project, ProjectChat } from "../api/projects";
-import { readPlainFile } from "../api/workbench-git";
+import { getGitFile, readPlainFile } from "../api/workbench-git";
 import { ProjectPanel } from "./project-panel";
 
 function project(overrides: Partial<Project> = {}): Project {
@@ -109,6 +109,14 @@ beforeEach(() => {
   vi.mocked(readPlainFile).mockResolvedValue({
     text: "# Rules\nBe nice",
   } as unknown as Awaited<ReturnType<typeof readPlainFile>>);
+  vi.mocked(getGitFile).mockResolvedValue({
+    path: "src/app.ts",
+    kind: "text",
+    size: 42,
+    lines: 3,
+    language: "typescript",
+    text: "const x = 1;\nconst y = 2;\n",
+  });
 });
 
 afterEach(() => {
@@ -171,6 +179,85 @@ describe("Project panel (REQ-PJ-033)", () => {
     })[0] as HTMLButtonElement;
     expect(invite.disabled).toBe(true);
     expect(screen.getAllByText("soon").length).toBeGreaterThan(0);
+  });
+
+  it("shows the compact project header with the switch inline with the name", async () => {
+    renderPanel();
+    await screen.findByText("Postmen");
+    const nameRow = document.querySelector(".pj-head-name-row") as HTMLElement;
+    expect(nameRow).not.toBeNull();
+    expect(nameRow.textContent).toContain("Postmen");
+    expect(nameRow.querySelector("svg")).not.toBeNull();
+    expect(screen.getByText("Project · postman-creater leads · 2 agents")).toBeTruthy();
+
+    const actions = document.querySelector(".pj-head-actions") as HTMLElement;
+    expect(within(actions).getByRole("button", { name: "Open project" })).toBeTruthy();
+    expect(
+      within(actions).getByRole("button", { name: "Close project panel" })
+    ).toBeTruthy();
+
+    const facts = document.querySelector(".pj-facts") as HTMLElement;
+    expect(facts.textContent).toContain("main · abc1234");
+    expect(facts.textContent).toContain("~/Projects/postmen");
+  });
+
+  it("keeps the tree full width and replaces it with the file preview", async () => {
+    vi.mocked(listProjectAttachments).mockResolvedValue([
+      {
+        name: "notes.pdf",
+        path: "attachments/2026-12-19/notes.pdf",
+        size: 2048,
+        mod_time: 1,
+      },
+    ]);
+    renderPanel();
+    await screen.findByText("Postmen");
+    const tree = document.querySelector(".pj-files-tree") as HTMLElement;
+    expect(tree).not.toBeNull();
+    expect(within(tree).getByTestId("files-tab")).toBeTruthy();
+    expect(await within(tree).findByRole("button", { name: /Attachments · 1/ })).toBeTruthy();
+    expect(screen.queryByText("Pick a file to view it.")).toBeNull();
+
+    fireEvent.click(screen.getByText("open file"));
+    const preview = await waitFor(() => {
+      const el = document.querySelector(".pj-preview");
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+    expect(tree.hasAttribute("hidden")).toBe(true);
+    expect(preview.querySelector(".pj-preview-name")?.textContent).toBe("app.ts");
+    expect(within(preview).getByRole("button", { name: "Back to files" })).toBeTruthy();
+    expect(within(preview).getByRole("button", { name: "File" })).toBeTruthy();
+    expect(within(preview).getByRole("button", { name: "Diff" })).toBeTruthy();
+    expect(within(preview).getByRole("button", { name: "File actions" })).toBeTruthy();
+    await waitFor(() =>
+      expect(preview.textContent).toContain("typescript · 3 lines · 42 B")
+    );
+    expect(
+      within(preview).getByRole("button", { name: "Mention in chat" })
+    ).toBeTruthy();
+
+    fireEvent.click(within(preview).getByRole("button", { name: "Back to files" }));
+    expect(tree.hasAttribute("hidden")).toBe(false);
+    expect(document.querySelector(".pj-preview")).toBeNull();
+  });
+
+  it("expands the attachments inside the tree list as rows", async () => {
+    vi.mocked(listProjectAttachments).mockResolvedValue([
+      {
+        name: "notes.pdf",
+        path: "attachments/2026-12-19/notes.pdf",
+        size: 2048,
+        mod_time: 1,
+      },
+    ]);
+    renderPanel();
+    await screen.findByText("Postmen");
+    const tree = document.querySelector(".pj-files-tree") as HTMLElement;
+    fireEvent.click(await within(tree).findByRole("button", { name: /Attachments · 1/ }));
+    const link = await within(tree).findByRole("link", { name: /notes\.pdf/ });
+    expect(link.getAttribute("href")).toContain("attachments");
+    expect(within(tree).getByText("2 KB")).toBeTruthy();
   });
 
   it("lists this chat and the other chats of the project", async () => {
