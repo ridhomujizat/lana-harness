@@ -165,7 +165,7 @@ afterEach(() => {
 });
 
 describe("Project chip (REQ-PJ-035)", () => {
-  it("arms the next topic for a picked project and sends its id with new_topic", async () => {
+  it("hides the agent and project chips on a Desk room and sends plain messages untouched", async () => {
     vi.mocked(roomSegments).mockResolvedValue({
       segments: [segment({ session_id: "s_web", project: "" })],
       has_more: false,
@@ -178,20 +178,85 @@ describe("Project chip (REQ-PJ-035)", () => {
     render(<RoomView room={room()} />);
     await screen.findByText("hello");
 
+    expect(
+      screen.queryByRole("button", { name: "Agent of this chat" })
+    ).toBeNull();
+    expect(document.querySelector(".gc-chat-chip")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Project of this chat" })
+    ).toBeNull();
+    expect(screen.queryByText(/No project/)).toBeNull();
+    expect(document.querySelector(".pj-chip")).toBeNull();
+    expect(screen.queryByText(/Files you send here/)).toBeNull();
+
+    const input = screen.getByLabelText("Message dana") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "halo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => {
+      expect(vi.mocked(sendToRoom)).toHaveBeenCalled();
+    });
+    const payload = vi.mocked(sendToRoom).mock.calls[0]?.[1] ?? {};
+    expect(payload).toEqual({ text: "halo" });
+    expect(payload).not.toHaveProperty("project");
+    expect(payload).not.toHaveProperty("new_topic");
+  });
+
+  it("continues the newest project topic on a plain send without project or new_topic", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [segment({ session_id: "s_web", project: "postmen" })],
+      has_more: false,
+    });
+    vi.mocked(listEvents).mockResolvedValue({
+      events: [userText(1, "t1", "hello")],
+      last_seq: 1,
+    });
+
+    render(<RoomView room={room()} />);
+    await screen.findByText("hello");
+
     const chip = screen.getByRole("button", { name: "Project of this chat" });
-    expect(chip.textContent).toContain("No project");
-    expect(chip.textContent).toContain("Desk");
+    await waitFor(() => expect(chip.textContent).toContain("Postmen"));
+    expect(chip.className).toContain("is-locked");
+    expect(
+      screen.getByText("Files you send here are saved in Postmen.")
+    ).toBeTruthy();
 
-    fireEvent.click(chip);
-    expect(await screen.findByText("Start this chat in")).toBeTruthy();
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Postmen/ }));
+    const input = screen.getByLabelText("Message dana") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "halo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
 
-    /* The picked project shows on the chip as an armed change. */
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Project of this chat" }).className
-      ).toContain("is-armed")
-    );
+    await waitFor(() => {
+      expect(vi.mocked(sendToRoom)).toHaveBeenCalled();
+    });
+    const payload = vi.mocked(sendToRoom).mock.calls[0]?.[1] ?? {};
+    expect(payload).toEqual({ text: "halo" });
+    expect(payload).not.toHaveProperty("project");
+    expect(payload).not.toHaveProperty("new_topic");
+  });
+
+  it("arms the next topic for a project picked from the panel and sends its id with new_topic", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [segment({ session_id: "s_web", project: "" })],
+      has_more: false,
+    });
+    vi.mocked(listEvents).mockResolvedValue({
+      events: [userText(1, "t1", "hello")],
+      last_seq: 1,
+    });
+
+    render(<RoomView room={room()} />);
+    await screen.findByText("hello");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Project" }));
+    expect(await screen.findByText("Work on a project")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /Postmen/ }));
+
+    await waitFor(() => {
+      const chip = document.querySelector(".pj-chip.is-armed");
+      expect(chip).not.toBeNull();
+      expect(chip?.textContent).toContain("Postmen");
+    });
 
     const input = screen.getByLabelText("Message dana") as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: "halo" } });
@@ -214,6 +279,32 @@ describe("Project chip (REQ-PJ-035)", () => {
         screen.getByRole("button", { name: "Project of this chat" }).className
       ).toContain("is-locked")
     );
+  });
+
+  it("cancels an armed project from its chip before sending", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [segment({ session_id: "s_web", project: "" })],
+      has_more: false,
+    });
+    vi.mocked(listEvents).mockResolvedValue({
+      events: [userText(1, "t1", "hello")],
+      last_seq: 1,
+    });
+
+    render(<RoomView room={room()} />);
+    await screen.findByText("hello");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Project" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Postmen/ }));
+    const cancel = await screen.findByRole("button", {
+      name: "Cancel project",
+    });
+    expect(document.querySelector(".pj-chip.is-armed")).not.toBeNull();
+
+    fireEvent.click(cancel);
+    await waitFor(() => {
+      expect(document.querySelector(".pj-chip")).toBeNull();
+    });
   });
 
   it("locks the chip of a pinned project and offers its menu", async () => {

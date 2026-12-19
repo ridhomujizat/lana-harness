@@ -1715,19 +1715,21 @@ export function RoomView({
         return;
       }
     }
-    /* Spec 94 REQ-PJ-035: a picked project starts a new topic there. */
-    if (!hasProjectProp && armedProject !== null) {
+    /* Spec 94 REQ-PJ-035: a picked project starts a new topic there, and the
+       chip's project rides on the send so the server targets that project's
+       session. A plain send leaves the server to continue the newest topic,
+       and a project-pinned room always targets its own project. */
+    const armedId =
+      !hasProjectProp && armedProject !== null ? armedProject : null;
+    if (armedId !== null) {
       startNew = true;
     }
     const topic = startNew;
-    /* Spec 94 REQ-PJ-035: an armed project starts a new topic there, and the
-       chip's project rides on every message so the server targets that
-       project's session. */
     const sendProject = hasProjectProp
       ? project
-      : armedProject !== null
-        ? armedProject
-        : currentSegmentProject || undefined;
+      : armedId !== null
+        ? armedId
+        : undefined;
     /* Spec 94 REQ-PJ-034: the panel's mentions ride before the text. */
     const outgoing =
       mentionChips.map((path) => "@" + path + " ").join("") + text;
@@ -2086,7 +2088,7 @@ export function RoomView({
       ? project
       : armedProject !== null
         ? armedProject
-        : currentSegmentProject || undefined;
+        : undefined;
     if (sendProject !== undefined) {
       body.project = sendProject;
     }
@@ -2871,17 +2873,37 @@ export function RoomView({
               />
             </span>
             {/* Spec 94 REQ-PJ-035: the composer's project chip. */}
-            {hideProjectChip ? null : (
+            {hideProjectChip ? null : armedProject !== null && armedProject !== "" ? (
+              <span className="pj-chip-wrap">
+                <span
+                  className="pj-chip is-armed"
+                  title={projectLabel(armedProject)}
+                >
+                  <ProjectIcon
+                    icon={projectsById[armedProject]?.icon}
+                    color={projectsById[armedProject]?.color}
+                    size={16}
+                  />
+                  <span className="pj-chip-name">
+                    {projectLabel(armedProject)}
+                  </span>
+                  <button
+                    type="button"
+                    className="pj-chip-x"
+                    aria-label="Cancel project"
+                    title="Cancel project"
+                    onClick={() => setArmedProject(null)}
+                  >
+                    <Ic name="x" size={11} />
+                  </button>
+                </span>
+              </span>
+            ) : lockedProject ? (
               <>
                 <span ref={chipRef} className="pj-chip-wrap">
                   <button
                     type="button"
-                    className={
-                      "pj-chip" +
-                      (displayProject ? " has-project" : "") +
-                      (armedProject !== null ? " is-armed" : "") +
-                      (lockedProject ? " is-locked" : "")
-                    }
+                    className="pj-chip has-project is-locked"
                     aria-haspopup="menu"
                     aria-expanded={chipOpen}
                     aria-label="Project of this chat"
@@ -2890,28 +2912,15 @@ export function RoomView({
                       setChipOpen((value) => !value);
                     }}
                   >
-                    {displayProject ? (
-                      <ProjectIcon
-                        icon={projectsById[displayProject]?.icon}
-                        color={projectsById[displayProject]?.color}
-                        size={16}
-                      />
-                    ) : (
-                      <Ic name="hard-drive" size={14} />
-                    )}
+                    <ProjectIcon
+                      icon={projectsById[fixedProject]?.icon}
+                      color={projectsById[fixedProject]?.color}
+                      size={16}
+                    />
                     <span className="pj-chip-name">
-                      {displayProject
-                        ? projectLabel(displayProject)
-                        : "No project"}
+                      {projectLabel(fixedProject)}
                     </span>
-                    {displayProject ? null : (
-                      <span className="pj-chip-desk"> · Desk</span>
-                    )}
-                    {lockedProject ? (
-                      <Ic name="lock" size={12} />
-                    ) : (
-                      <Ic name="chevron-down" size={12} />
-                    )}
+                    <Ic name="lock" size={12} />
                   </button>
                 </span>
                 <Menu
@@ -2923,7 +2932,7 @@ export function RoomView({
                   }}
                   className="pj-chip-menu"
                 >
-                  {lockedProject && !chipStart ? (
+                  {!chipStart ? (
                     <>
                       <div className="pj-menu-head">
                         <span className="pj-menu-head-title">
@@ -2990,19 +2999,6 @@ export function RoomView({
                           </span>
                         </MenuItem>
                       ))}
-                      <MenuSeparator />
-                      <MenuItem
-                        icon="hard-drive"
-                        checked={!displayProject}
-                        onClick={() => pickProject("")}
-                      >
-                        <span className="pj-menu-2l">
-                          <span className="pj-menu-2l-title">No project</span>
-                          <span className="pj-menu-2l-sub">
-                            A personal chat with the agent
-                          </span>
-                        </span>
-                      </MenuItem>
                       <MenuItem
                         icon="plus"
                         onClick={() => {
@@ -3016,74 +3012,61 @@ export function RoomView({
                   )}
                 </Menu>
               </>
-            )}
-            {/* Spec 94 wave 2: the composer agent / To chip. */}
-            <span className="gc-chat-chip-wrap" ref={chatChipRef}>
-              <button
-                type="button"
-                className="gc-chat-chip"
-                aria-label={team ? "Group chat recipients" : "Agent of this chat"}
-                aria-haspopup="menu"
-                aria-expanded={chatWithOpen}
-                onClick={() => setChatWithOpen((value) => !value)}
-              >
-                {team ? (
-                  <>
-                    <span className="gc-to-prefix">{"To "}</span>
-                    {draftMentions.length > 0 ? (
-                      <span className="gc-to-names">
-                        {draftMentions
-                          .map((name) => agentLabel(name, byName))
-                          .join(", ")}
+            ) : null}
+            {/* Spec 94 wave 2: the composer To chip (group rooms only). */}
+            {team ? (
+              <span className="gc-chat-chip-wrap" ref={chatChipRef}>
+                <button
+                  type="button"
+                  className="gc-chat-chip"
+                  aria-label="Group chat recipients"
+                  aria-haspopup="menu"
+                  aria-expanded={chatWithOpen}
+                  onClick={() => setChatWithOpen((value) => !value)}
+                >
+                  <span className="gc-to-prefix">{"To "}</span>
+                  {draftMentions.length > 0 ? (
+                    <span className="gc-to-names">
+                      {draftMentions
+                        .map((name) => agentLabel(name, byName))
+                        .join(", ")}
+                    </span>
+                  ) : (
+                    <>
+                      <span className="gc-to-stack" aria-hidden="true">
+                        {mentionNames.slice(0, 3).map((name) => (
+                          <AgentFace
+                            key={name}
+                            name={name}
+                            color={faces[name]?.color}
+                            size={18}
+                          />
+                        ))}
                       </span>
-                    ) : (
-                      <>
-                        <span className="gc-to-stack" aria-hidden="true">
-                          {mentionNames.slice(0, 3).map((name) => (
-                            <AgentFace
-                              key={name}
-                              name={name}
-                              color={faces[name]?.color}
-                              size={18}
-                            />
-                          ))}
-                        </span>
-                        <span className="gc-to-name">
-                          {displayLabel(room)}
-                        </span>
-                        <span className="gc-to-count">
-                          {" · " + teamAgents + " agents"}
-                        </span>
-                      </>
-                    )}
-                    <Ic name="chevron-down" size={12} />
-                  </>
-                ) : (
-                  <>
-                    <AgentAvatar
-                      name={room.name}
-                      color={gr8rColor(room.color)}
-                      size="sm"
-                      aria-hidden="true"
-                    />
-                    <span className="gc-to-name">{displayLabel(room)}</span>
-                    <Ic name="chevron-down" size={12} />
-                  </>
-                )}
-              </button>
-              {chatWithOpen && activeProjectForDialogs ? (
-                <ChatWithMenu
-                  project={activeProjectForDialogs}
-                  current={room.name}
-                  open
-                  onClose={() => setChatWithOpen(false)}
-                  anchorRef={chatChipRef}
-                  onPick={pickChat}
-                  onNewGroup={() => setChatWithOpen(false)}
-                  onAddAgent={() => setChatWithOpen(false)}
-                />
-              ) : null}
-            </span>
+                      <span className="gc-to-name">
+                        {displayLabel(room)}
+                      </span>
+                      <span className="gc-to-count">
+                        {" · " + teamAgents + " agents"}
+                      </span>
+                    </>
+                  )}
+                  <Ic name="chevron-down" size={12} />
+                </button>
+                {chatWithOpen && activeProjectForDialogs ? (
+                  <ChatWithMenu
+                    project={activeProjectForDialogs}
+                    current={room.name}
+                    open
+                    onClose={() => setChatWithOpen(false)}
+                    anchorRef={chatChipRef}
+                    onPick={pickChat}
+                    onNewGroup={() => setChatWithOpen(false)}
+                    onAddAgent={() => setChatWithOpen(false)}
+                  />
+                ) : null}
+              </span>
+            ) : null}
             {team ? (
               <Button
                 size="sm"
@@ -3114,18 +3097,14 @@ export function RoomView({
                 : "Enter to send · Shift+Enter for a new line"}
             </p>
             {/* Spec 94 REQ-PJ-035: where the files of this chat land. */}
-            {hideProjectChip ? null : (
+            {hideProjectChip ? null : displayProject ? (
               <p className="cx-hint pj-composer-note">
                 <Ic name="paperclip" size={13} />
-                {displayProject
-                  ? "Files you send here are saved in " +
-                    projectLabel(displayProject) +
-                    "."
-                  : "Files you send here go to " +
-                    displayLabel(room) +
-                    "'s Desk."}
+                {"Files you send here are saved in " +
+                  projectLabel(displayProject) +
+                  "."}
               </p>
-            )}
+            ) : null}
           </>
         ) : null}
         </div>

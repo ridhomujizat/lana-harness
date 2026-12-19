@@ -23,10 +23,12 @@ import {
   getGitFile,
   isTextFile,
   readPlainFile,
+  readTextFile,
   type GitFileChange,
   type GitFileContent,
+  type GitTextFile,
 } from "../api/workbench-git";
-import { errorMessage } from "../api/client";
+import { ApiError, errorMessage } from "../api/client";
 import { CHAR_W, Code, DiffView, LINE_H, StatusLetter } from "./workbench-changes";
 import { blockCommentStates } from "./workbench-git-model";
 import { humanSize } from "./workbench-preview";
@@ -92,6 +94,37 @@ interface PreviewMeta {
    the tree and the preview share this empty list rather than fetching one. */
 const NO_CHANGES: GitFileChange[] = [];
 
+/* The plain endpoint answers markdown and text files with a preview descriptor
+   instead of their text; follow its raw_url so the preview shows the file. */
+async function readPlainPreview(path: string): Promise<GitFileContent> {
+  const content = await readPlainFile(path);
+  if (
+    !isTextFile(content) &&
+    (content.kind === "markdown" || content.kind === "text") &&
+    content.raw_url
+  ) {
+    try {
+      const text = await readTextFile(path);
+      const lines = text.split("\n");
+      if (lines.length > 0 && lines[lines.length - 1] === "") {
+        lines.pop();
+      }
+      const file: GitTextFile = {
+        path: content.path || path,
+        kind: "text",
+        size: content.size || text.length,
+        lines: lines.length,
+        language: content.kind,
+        text,
+      };
+      return file;
+    } catch {
+      return content;
+    }
+  }
+  return content;
+}
+
 /* The code preview of one file, read-only, with the same line table as the
    Workbench viewer and only the rows on screen rendered. */
 function PanelFileBody({
@@ -114,7 +147,7 @@ function PanelFileBody({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a new file starts from an empty viewer
     setFile(null);
     setError("");
-    (plain ? readPlainFile(path) : getGitFile(worktree, path))
+    (plain ? readPlainPreview(path) : getGitFile(worktree, path))
       .then((next) => !cancelled && setFile(next))
       .catch((err) => !cancelled && setError(errorMessage(err)));
     return () => {
@@ -241,8 +274,12 @@ export function ProjectPanel({
   const [attachments, setAttachments] = useState<ProjectAttachment[]>([]);
   const [chats, setChats] = useState<ProjectChat[]>([]);
   const [groups, setGroups] = useState<ProjectGroup[]>([]);
-  const [instructionsText, setInstructionsText] = useState("");
-  const [instructionsNote, setInstructionsNote] = useState("");
+  const [instructionFile, setInstructionFile] = useState<{
+    path: string;
+    status: "ready" | "error";
+    text?: string;
+    error?: string;
+  } | null>(null);
   const [toast, setToast] = useState("");
   const [switchOpen, setSwitchOpen] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
@@ -284,6 +321,7 @@ export function ProjectPanel({
     setPreviewMode("file");
     setPreviewMeta(null);
     setGroups([]);
+    setInstructionFile(null);
     savedTreeScroll.current = 0;
   }, [open, projectId]);
 
@@ -321,6 +359,19 @@ export function ProjectPanel({
   const agentCount = project ? 1 + (project.members ? project.members.length : 0) : 0;
   const branch = project?.folder_info.branch || "";
   const head = project?.folder_info.head || "";
+  const instructionFileName = project
+    ? project.folder_info.agents_md
+      ? "AGENTS.md"
+      : project.folder_info.claude_md
+        ? "CLAUDE.md"
+        : project.folder_info.project_md
+          ? "PROJECT.md"
+          : ""
+    : "";
+  const instructionPath =
+    project && instructionFileName
+      ? project.folder.replace(/\/+$/, "") + "/" + instructionFileName
+      : "";
 
   /* The agent's projects: lead or member (the same list as the chip menu). */
   const agentProjects = useMemo(
@@ -380,39 +431,48 @@ export function ProjectPanel({
     };
   }, [open, projectKey, tab]);
 
-  /* The instructions tab is read-only: the folder's AGENTS.md, or the Lana
-     text (REQ-PJ-027/028). */
+  /* The instructions tab is read-only: the folder's AGENTS.md, CLAUDE.md or
+     PROJECT.md, the first that exists (REQ-PJ-027/028). */
   useEffect(() => {
-    if (!open || tab !== "instructions" || !project) {
-      return undefined;
-    }
-    if (project.instructions.source === "lana") {
+    if (!open || tab !== "instructions" || !instructionPath) {
       return undefined;
     }
     let alive = true;
-    const path = project.folder.replace(/\/+$/, "") + "/AGENTS.md";
-    readPlainFile(path)
-      .then((file) => {
+    readTextFile(instructionPath)
+      .then((text) => {
+        if (alive) {
+          setInstructionFile({
+            path: instructionPath,
+            status: "ready",
+            text,
+          });
+        }
+      })
+      .catch((err) => {
         if (!alive) {
           return;
         }
-        const text =
-          file && typeof (file as { text?: unknown }).text === "string"
-            ? String((file as { text: string }).text)
-            : "";
-        setInstructionsText(text);
-        setInstructionsNote("");
-      })
-      .catch(() => {
-        if (alive) {
-          setInstructionsText("");
-          setInstructionsNote("No AGENTS.md in this folder.");
+        let message: string;
+        if (err instanceof ApiError) {
+          message = errorMessage(err);
+        } else if (err instanceof Error && err.message) {
+          message =
+            err.message === "not text"
+              ? "This file is not shown as text."
+              : err.message;
+        } else {
+          message = errorMessage(err);
         }
+        setInstructionFile({
+          path: instructionPath,
+          status: "error",
+          error: message,
+        });
       });
     return () => {
       alive = false;
     };
-  }, [open, tab, project]);
+  }, [open, tab, instructionPath]);
 
   useEffect(() => {
     if (!toast) {
@@ -795,42 +855,51 @@ export function ProjectPanel({
     if (!project) {
       return null;
     }
-    const fromFolder = project.instructions.source !== "lana";
-    const shown = fromFolder
-      ? instructionsText || instructionsNote
-      : project.instructions.text || "";
+    const folder = project.folder;
+    const openFolderHref = "#/workbench?dir=" + encodeURIComponent(folder);
+    const fileCurrent =
+      instructionFile && instructionFile.path === instructionPath
+        ? instructionFile
+        : null;
     return (
       <div className="pj-instructions">
-        <div className="pj-section-label">
-          {fromFolder
-            ? "Using AGENTS.md from the folder"
-            : "Written in Lana"}
-        </div>
-        <pre className="pj-instructions-text">
-          {shown || "No instructions yet."}
-        </pre>
-        <div className="pj-section-label">Extra notes</div>
-        <textarea
-          className="pj-notes"
-          readOnly
-          value={project.instructions.notes || ""}
-          placeholder="No extra notes."
-        />
-        <div className="pj-row-end">
-          <Button
-            as="a"
-            size="sm"
-            variant="secondary"
-            icon="square-pen"
-            href={
-              "#/projects/" +
-              encodeURIComponent(project.id) +
-              "/instructions"
-            }
-          >
-            Edit in project
-          </Button>
-        </div>
+        <p className="pj-instructions-note">
+          Agents read this file at the start of every chat.
+        </p>
+        {instructionFileName ? (
+          <div className="pj-instructions-box">
+            <div className="pj-instructions-head">
+              <Ic name="file-text" size={15} />
+              <span className="pj-instructions-file">
+                {baseName(folder) + "/" + instructionFileName}
+              </span>
+              <span className="pj-spacer" />
+              <Button as="a" size="sm" href={openFolderHref}>
+                Open
+              </Button>
+            </div>
+            <div className="pj-instructions-body">
+              {!fileCurrent ? (
+                <p className="pj-instructions-note">Loading…</p>
+              ) : fileCurrent.status === "error" ? (
+                <p className="pj-instructions-error" role="alert">
+                  {fileCurrent.error}
+                </p>
+              ) : (
+                <pre className="pj-instructions-text">
+                  {fileCurrent.text ?? ""}
+                </pre>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="pj-instructions-empty">
+            <p>No AGENTS.md in this folder yet.</p>
+            <Button as="a" size="sm" href={openFolderHref}>
+              Open folder
+            </Button>
+          </div>
+        )}
       </div>
     );
   }
