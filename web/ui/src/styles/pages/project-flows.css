@@ -1,0 +1,137 @@
+/* Spec 94 wave 2: the invite (PR · 5e), send-to-agent (PR · 6c) and
+   continue-in-another-project (PR · 5b) dialogs. Tokens only, so light and
+   dark both follow the theme. */
+
+.pf-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pf-text {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs);
+  line-height: 1.55;
+}
+
+.pf-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-secondary);
+  border-radius: var(--radius-md);
+}
+
+.pf-avatar-names {
+  color: var(--text-primary);
+  font-size: var(--fs);
+  font-weight: 500;
+}
+
+.pf-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.pf-note .i {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-quaternary);
+}
+
+.pf-error {
+  margin: 0;
+  color: var(--text-error-primary);
+  font-size: var(--fs-sm);
+}
+
+.pf-foot-note {
+  margin-right: auto;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+}
+
+/* The file card in the send dialog. */
+
+.pf-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-secondary);
+  border-radius: var(--radius-md);
+}
+
+.pf-file-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  color: var(--text-secondary);
+  background: var(--surface-3);
+  border-radius: var(--radius-sm);
+}
+
+.pf-file-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.pf-file-name {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--fs);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pf-file-from {
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+}
+
+/* Where to send: the two radio rows. */
+
+.pf-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pf-radio,
+.pf-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--fs);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.pf-radio span,
+.pf-check span {
+  min-width: 0;
+}
+
+/* The editable summary sits tall enough to scan without scrolling the modal. */
+
+.pf-summary {
+  min-height: 148px;
+  resize: vertical;
+  line-height: 1.5;
+}
