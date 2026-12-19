@@ -345,7 +345,7 @@ describe("Group room roster and header (Spec 94 wave 2)", () => {
     expect(screen.queryByRole("button", { name: "Members" })).toBeNull();
     expect(
       document.querySelectorAll(
-        ".room-head-actions > button, .room-head-actions .room-head-more button"
+        ".room-head-actions button"
       )
     ).toHaveLength(2);
 

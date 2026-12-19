@@ -6,6 +6,7 @@ import type {
   HTMLAttributes,
   InputHTMLAttributes,
   ReactNode,
+  Ref,
   TextareaHTMLAttributes,
 } from "react";
 import { Ic } from "../icons";
@@ -101,6 +102,7 @@ export type IconButtonSize = "md" | "sm" | "xs";
 export interface IconButtonProps
   extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: string;
+  ref?: Ref<HTMLButtonElement>;
   size?: IconButtonSize;
   tip?: string;
   tipPos?: "bottom" | "right" | "top";

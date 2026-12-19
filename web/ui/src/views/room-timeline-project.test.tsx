@@ -215,7 +215,8 @@ describe("Project chip (REQ-PJ-035)", () => {
     render(<RoomView room={room()} />);
     await screen.findByText("hello");
 
-    expect(await screen.findByText("in Postmen")).toBeTruthy();
+    const projectButton = await screen.findByRole("button", { name: "Project · Postmen" });
+    expect(projectButton.closest(".room-head-sub")).toBeTruthy();
     expect(document.querySelector(".room-composer .pj-chip")).toBeNull();
 
     const input = screen.getByLabelText("Message dana") as HTMLTextAreaElement;
@@ -246,7 +247,8 @@ describe("Project chip (REQ-PJ-035)", () => {
 
     const input = screen.getByLabelText("Message dana") as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: "halo" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Project" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Chat actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Choose a project…" }));
     expect(await screen.findByText("Choose a project")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: /Postmen/ }));
 
@@ -256,7 +258,8 @@ describe("Project chip (REQ-PJ-035)", () => {
       expect(chip?.textContent).toContain("Postmen");
     });
 
-    expect(screen.queryByText("in Postmen")).toBeNull();
+    expect(document.querySelector(".room-head-project")).toBeNull();
+    expect(document.querySelector(".pj-chip-open")?.getAttribute("aria-label")).toBe("Project · Postmen");
     expect(input.value).toBe("halo");
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
 
@@ -272,7 +275,8 @@ describe("Project chip (REQ-PJ-035)", () => {
     });
 
     await waitFor(() => expect(document.querySelector(".pj-chip")).toBeNull());
-    expect(await screen.findByText("in Postmen")).toBeTruthy();
+    const projectButton = await screen.findByRole("button", { name: "Project · Postmen" });
+    expect(projectButton.closest(".room-head-sub")).toBeTruthy();
   });
 
   it("cancels an armed project from its chip before sending", async () => {
@@ -288,7 +292,8 @@ describe("Project chip (REQ-PJ-035)", () => {
     render(<RoomView room={room()} />);
     await screen.findByText("hello");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Project" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Chat actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Choose a project…" }));
     fireEvent.click(await screen.findByRole("button", { name: /Postmen/ }));
     const cancel = await screen.findByRole("button", {
       name: "Cancel project",
@@ -399,11 +404,30 @@ describe("Project divider (REQ-PJ-036)", () => {
 });
 
 describe("Room header actions", () => {
-  it("labels the project toggle Project when the chat has no project", async () => {
+  it("keeps only Chat actions on the Desk and opens the project picker from it", async () => {
     render(<RoomView room={room()} />);
-    const toggle = await screen.findByRole("button", { name: "Project" });
-    expect(toggle.textContent).toContain("Project");
-    expect(toggle.getAttribute("aria-haspopup")).toBe("dialog");
+    const actions = await screen.findByRole("button", { name: "Chat actions" });
+    expect(document.querySelectorAll(".room-head-actions button")).toHaveLength(1);
+    fireEvent.click(actions);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Choose a project…" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(await screen.findByRole("dialog", { name: "Choose a project" })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(actions);
+  });
+
+  it("opens the active project by its name beside the status", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [segment({ session_id: "s_web", project: "postmen" })],
+      has_more: false,
+    });
+    render(<RoomView room={room()} />);
+    const project = await screen.findByRole("button", { name: "Project · Postmen" });
+    expect(project.textContent).toBe("Postmen");
+    expect(document.querySelectorAll(".room-head-actions button")).toHaveLength(1);
+    fireEvent.click(project);
+    expect(await screen.findByRole("dialog", { name: "Project" })).toBeTruthy();
   });
 
   it("puts View profile first in the chat actions menu and navigates there", async () => {
@@ -447,7 +471,7 @@ describe("Mentions from the panel (REQ-PJ-034)", () => {
     expect(toggle.querySelector("svg")?.getAttribute("width")).toBe("16");
     expect(
       document.querySelectorAll(
-        ".room-head-actions > button, .room-head-actions .room-head-more button"
+        ".room-head-actions button"
       )
     ).toHaveLength(2);
     fireEvent.click(toggle);

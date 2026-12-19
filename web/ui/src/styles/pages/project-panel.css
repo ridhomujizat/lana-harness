@@ -831,11 +831,43 @@
 /* Room header status + composer chip + divider                        */
 /* ------------------------------------------------------------------ */
 
+.room-head-project,
+.pj-chip-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
 .room-head-project {
-  color: var(--text-tertiary);
+  flex: none;
+  max-width: 50%;
+  min-height: 24px;
+  margin-block: -3px;
+  padding-inline: 4px;
+  color: var(--text-3);
   font-size: 12px;
+}
+.room-head-project svg { flex: none; }
+.room-head-project span {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
+.room-head-project:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+.pj-chip-open { min-height: 24px; }
+.pj-chip-open:hover .pj-chip-name { text-decoration: underline; }
 
 .pj-chip-wrap { display: inline-flex; flex-shrink: 0; }
 .pj-chip {
@@ -867,6 +899,7 @@
   font-weight: 500;
 }
 .pj-chip-x {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;

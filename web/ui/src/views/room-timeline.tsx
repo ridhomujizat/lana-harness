@@ -600,7 +600,7 @@ export function RoomView({
   const [cancelling, setCancelling] = useState(false);
   /* Spec 85 REQ-ARC-009: the header ⋯ menu. */
   const [menuOpen, setMenuOpen] = useState(false);
-  const roomMenuRef = useRef<HTMLSpanElement>(null);
+  const roomMenuRef = useRef<HTMLButtonElement>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   /* null = follow the current topic; a string ("" is the Desk) arms the next
@@ -831,9 +831,15 @@ export function RoomView({
     (id: string) => (id ? projectsById[id]?.name || id : ""),
     [projectsById]
   );
-  const projectTip = displayProject
-    ? "Project · " + projectLabel(displayProject)
-    : "Project";
+  const showProjectName = !project && !armedProject && Boolean(displayProject);
+  const projectTip = "Project · " + projectLabel(displayProject);
+  // The project name opens its panel wherever it is already visible.
+  const projectTrigger = {
+    "aria-label": projectTip,
+    "aria-haspopup": "dialog" as const,
+    "aria-expanded": panelOpen,
+    onClick: () => setPanelOpen(true),
+  };
   /* Spec 94 wave 2: the project room's object for dialogs, the mention
      sections of the composer popover and the roster
      states of the newest owner message. */
@@ -1865,9 +1871,10 @@ export function RoomView({
         .filter(Boolean)
         .map((name) => faces[name] || { name })
     : [];
+  const agentCount = mentionNames.length === 1 ? "1 agent" : mentionNames.length + " agents";
   const teamSubtitle = [
     room.lead ? "Lead: " + agentLabel(room.lead, byName) : "",
-    mentionNames.length === 1 ? "1 agent" : mentionNames.length + " agents",
+    narrow && showProjectName && room.lead ? "" : agentCount,
   ].filter(Boolean).join(" · ");
 
   /* Group rooms: load the agent sessions behind replies in loaded history. */
@@ -2423,8 +2430,11 @@ export function RoomView({
             ) : (
               <PresenceLabel presence={room.presence} />
             )}
-            {!project && !armedProject && displayProject ? (
-              <span className="room-head-project">{"in " + projectLabel(displayProject)}</span>
+            {showProjectName ? (
+              <button type="button" className="room-head-project" {...projectTrigger}>
+                <Ic name="folder" size={13} />
+                <span>{projectLabel(displayProject)}</span>
+              </button>
             ) : null}
           </div>
           {team && activeMembers.length > 0 ? (
@@ -2437,37 +2447,24 @@ export function RoomView({
           ) : null}
         </div>
         <div className="room-head-actions">
-          {/* Spec 94 REQ-PJ-033: the Project panel toggle, left of the rest. */}
-          {!displayProject ? (
-            <Button
-              icon="folder"
-              className="room-head-project-btn"
-              aria-label={projectTip}
-              aria-haspopup="dialog"
-              aria-expanded={panelOpen}
-              onClick={() => setPanelOpen(true)}
-            >
-              <span>Project</span>
-            </Button>
-          ) : (
+          {project ? (
             <IconButton
               icon="panel-right"
               className="room-head-project-btn"
               label={projectTip}
               tip={projectTip}
               on={panelOpen}
-              onClick={() => setPanelOpen((value) => !value)}
+              onClick={() => setPanelOpen(true)}
             />
-          )}
-          <span ref={roomMenuRef} className="room-head-more">
-            <IconButton
-              icon="ellipsis"
-              label="Chat actions"
-              aria-haspopup="menu"
-              aria-expanded={menuOpen || projectPickerOpen || chatWithOpen}
-              onClick={() => setMenuOpen((value) => !value)}
-            />
-          </span>
+          ) : null}
+          <IconButton
+            ref={roomMenuRef}
+            icon="ellipsis"
+            label="Chat actions"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen || chatWithOpen}
+            onClick={() => setMenuOpen((value) => !value)}
+          />
           {/* Spec 85 REQ-ARC-009: View profile (agents) or Members (teams),
               then Clear and Archive/Unarchive (lana disabled). */}
           <Menu
@@ -2529,7 +2526,18 @@ export function RoomView({
                   </>
                 ) : null}
               </>
-            ) : null}
+            ) : (
+              <MenuItem
+                icon="folder"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setPanelOpen(true);
+                }}
+              >
+                Choose a project…
+              </MenuItem>
+            )}
             {onClear || onArchive ? <MenuSeparator /> : null}
             {onClear ? (
               <MenuItem
@@ -2906,14 +2914,14 @@ export function RoomView({
                   className="pj-chip is-armed"
                   title={projectLabel(armedProject)}
                 >
-                  <ProjectIcon
-                    icon={projectsById[armedProject]?.icon}
-                    color={projectsById[armedProject]?.color}
-                    size={16}
-                  />
-                  <span className="pj-chip-name">
-                    {projectLabel(armedProject)}
-                  </span>
+                  <button type="button" className="pj-chip-open" {...projectTrigger}>
+                    <ProjectIcon
+                      icon={projectsById[armedProject]?.icon}
+                      color={projectsById[armedProject]?.color}
+                      size={16}
+                    />
+                    <span className="pj-chip-name">{projectLabel(armedProject)}</span>
+                  </button>
                   <button
                     type="button"
                     className="pj-chip-x"

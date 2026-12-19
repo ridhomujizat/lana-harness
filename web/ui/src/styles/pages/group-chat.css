@@ -476,18 +476,11 @@
   }
   .room-head.is-team .room-head-sub {
     grid-area: sub;
+    gap: 6px;
+  }
+  .room-head.is-team .room-head-facts {
     display: block;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .room-head.is-team .room-head-facts,
-  .room-head.is-team .room-head-project {
-    display: inline;
-  }
-  .room-head.is-team .room-head-project::before {
-    content: " · ";
   }
   .room-head.is-team .gc-roster {
     grid-area: roster;
