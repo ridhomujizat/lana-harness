@@ -1,0 +1,240 @@
+package lana
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ridhomujizat/lana-harness/agent"
+	"github.com/ridhomujizat/lana-harness/config"
+	"github.com/ridhomujizat/lana-harness/core"
+	"github.com/ridhomujizat/lana-harness/internal/projects"
+)
+
+func newProjectsTestRuntime(t *testing.T) (*Runtime, string) {
+	t.Helper()
+	home := t.TempDir()
+	cfg := "[providers.local]\nkind = \"openai_compat\"\nbase_url = \"http://127.0.0.1:1\"\n\n[agents.assistant]\ntoolset = \"custom\"\nprovider = \"local\"\nmodel = \"m\"\n\n[agents.member]\ntoolset = \"custom\"\nprovider = \"local\"\nmodel = \"m\"\n\n[agents.outsider]\ntoolset = \"custom\"\nprovider = \"local\"\nmodel = \"m\"\n\n[[routes]]\nchannel = \"library\"\nagent = \"assistant\"\n"
+	rt, err := New(context.Background(), Options{Home: home, Layers: []config.Layer{{Name: "test", TOML: []byte(cfg)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+	return rt, home
+}
+
+func makeTestProject(t *testing.T, rt *Runtime, fields projects.Project) projects.Project {
+	t.Helper()
+	if fields.Name == "" {
+		fields.Name = "Alpha"
+	}
+	if fields.Lead == "" {
+		fields.Lead = "assistant"
+	}
+	if fields.Folder == "" {
+		folder := filepath.Join(t.TempDir(), "work")
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fields.Folder = folder
+	}
+	if rt.Projects() == nil {
+		t.Fatal("project store not opened by the runtime")
+	}
+	p, err := rt.Projects().Create(fields)
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	return p
+}
+
+func TestCreateProjectSession(t *testing.T) {
+	rt, _ := newProjectsTestRuntime(t)
+	ctx := context.Background()
+	p := makeTestProject(t, rt, projects.Project{Members: []string{"member"}})
+
+	info, err := rt.CreateProjectSession(ctx, "web", "owner", "assistant", p.ID)
+	if err != nil {
+		t.Fatalf("CreateProjectSession: %v", err)
+	}
+	if info.Workspace != p.Folder || info.Project != p.ID {
+		t.Fatalf("session = %+v, want workspace %q project %q", info, p.Folder, p.ID)
+	}
+	if info.Channel != "web" || info.Address != "owner" || info.Agent != "assistant" {
+		t.Fatalf("session = %+v", info)
+	}
+	if _, err := rt.CreateProjectSession(ctx, "web", "owner", "member", p.ID); err != nil {
+		t.Fatalf("member session: %v", err)
+	}
+}
+
+func TestCreateProjectSessionErrors(t *testing.T) {
+	ctx := context.Background()
+	t.Run("unknown project", func(t *testing.T) {
+		rt, _ := newProjectsTestRuntime(t)
+		_, err := rt.CreateProjectSession(ctx, "web", "owner", "assistant", "missing")
+		if !errors.Is(err, projects.ErrNotFound) {
+			t.Fatalf("err = %v, want projects.ErrNotFound", err)
+		}
+	})
+	t.Run("archived", func(t *testing.T) {
+		rt, _ := newProjectsTestRuntime(t)
+		p := makeTestProject(t, rt, projects.Project{})
+		if _, err := rt.Projects().Update(p.ID, func(p *projects.Project) error {
+			p.ArchivedAt = 1
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := rt.CreateProjectSession(ctx, "web", "owner", "assistant", p.ID)
+		if !errors.Is(err, ErrProjectArchived) {
+			t.Fatalf("err = %v, want ErrProjectArchived", err)
+		}
+	})
+	t.Run("folder missing", func(t *testing.T) {
+		rt, _ := newProjectsTestRuntime(t)
+		p := makeTestProject(t, rt, projects.Project{})
+		if err := os.RemoveAll(p.Folder); err != nil {
+			t.Fatal(err)
+		}
+		_, err := rt.CreateProjectSession(ctx, "web", "owner", "assistant", p.ID)
+		if !errors.Is(err, ErrFolderMissing) {
+			t.Fatalf("err = %v, want ErrFolderMissing", err)
+		}
+	})
+	t.Run("not in project", func(t *testing.T) {
+		rt, _ := newProjectsTestRuntime(t)
+		p := makeTestProject(t, rt, projects.Project{})
+		_, err := rt.CreateProjectSession(ctx, "web", "owner", "outsider", p.ID)
+		if !errors.Is(err, ErrNotInProject) {
+			t.Fatalf("err = %v, want ErrNotInProject", err)
+		}
+	})
+}
+
+func TestAttachRoot(t *testing.T) {
+	rt, _ := newProjectsTestRuntime(t)
+	ctx := context.Background()
+
+	plain := core.SessionInfo{Workspace: "/plain/workspace"}
+	if got := rt.attachRoot(plain); got != plain.Workspace {
+		t.Fatalf("plain attachRoot = %q, want %q", got, plain.Workspace)
+	}
+
+	p := makeTestProject(t, rt, projects.Project{})
+	info, err := rt.CreateProjectSession(ctx, "web", "owner", "assistant", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := rt.attachRoot(info), rt.Projects().Dir(p.ID); got != want {
+		t.Fatalf("attachRoot = %q, want %q", got, want)
+	}
+
+	updated, err := rt.Projects().Update(p.ID, func(p *projects.Project) error {
+		p.AttachmentsInFolder = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := rt.attachRoot(info), updated.Folder; got != want {
+		t.Fatalf("attachRoot in folder = %q, want %q", got, want)
+	}
+}
+
+func TestProjectPrompt(t *testing.T) {
+	rt, _ := newProjectsTestRuntime(t)
+	ctx := context.Background()
+
+	p := makeTestProject(t, rt, projects.Project{
+		Members:      []string{"member"},
+		Instructions: projects.Instructions{Source: "folder", Notes: "Remember the tests."},
+	})
+	info, err := rt.CreateProjectSession(ctx, "web", "owner", "assistant", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := rt.projectPrompt(ctx, info)
+	if got.DisableContextFiles {
+		t.Fatal("folder source disabled context files")
+	}
+	root := rt.Projects().Dir(p.ID)
+	for _, want := range []string{
+		"# Project: Alpha",
+		`You are working in the project "Alpha" (folder ` + p.Folder + `).`,
+		"Lead: assistant. Members: member.",
+		"Files the owner sends in this project are saved under " + root + "/attachments/.",
+		"## Notes from the owner\nRemember the tests.",
+	} {
+		if !strings.Contains(got.Section, want) {
+			t.Fatalf("section lacks %q:\n%s", want, got.Section)
+		}
+	}
+	if strings.Contains(got.Section, "## Instructions") {
+		t.Fatalf("folder source rendered instructions:\n%s", got.Section)
+	}
+	if zero := rt.projectPrompt(ctx, core.SessionInfo{}); zero != (agent.ProjectPrompt{}) {
+		t.Fatalf("session without a project got %+v", zero)
+	}
+
+	lanaProject := makeTestProject(t, rt, projects.Project{
+		Name:         "Biscuits",
+		Instructions: projects.Instructions{Source: "lana", Text: "Use Go.", Notes: "Keep it small."},
+	})
+	lanaInfo, err := rt.CreateProjectSession(ctx, "web", "owner", "assistant", lanaProject.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lanaPrompt := rt.projectPrompt(ctx, lanaInfo)
+	if !lanaPrompt.DisableContextFiles {
+		t.Fatal("lana source did not disable context files")
+	}
+	for _, want := range []string{
+		"# Project: Biscuits",
+		"Lead: assistant. Members: none.",
+		"## Instructions\nUse Go.",
+		"## Notes from the owner\nKeep it small.",
+	} {
+		if !strings.Contains(lanaPrompt.Section, want) {
+			t.Fatalf("lana section lacks %q:\n%s", want, lanaPrompt.Section)
+		}
+	}
+}
+
+func TestProjectSendGuard(t *testing.T) {
+	rt, _ := newProjectsTestRuntime(t)
+	ctx := context.Background()
+	p := makeTestProject(t, rt, projects.Project{})
+	info, err := rt.CreateProjectSession(ctx, "web", "owner", "assistant", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Projects().Update(p.ID, func(p *projects.Project) error {
+		p.ArchivedAt = 1
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Send(ctx, info.ID, "hi"); !errors.Is(err, ErrProjectArchived) {
+		t.Fatalf("Send archived = %v, want ErrProjectArchived", err)
+	}
+	if err := rt.SendReply(ctx, info.ID, "hi", 0); !errors.Is(err, ErrProjectArchived) {
+		t.Fatalf("SendReply archived = %v, want ErrProjectArchived", err)
+	}
+
+	if _, err := rt.Projects().Update(p.ID, func(p *projects.Project) error {
+		p.ArchivedAt = 0
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(p.Folder); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Send(ctx, info.ID, "hi"); !errors.Is(err, ErrFolderMissing) {
+		t.Fatalf("Send missing folder = %v, want ErrFolderMissing", err)
+	}
+}

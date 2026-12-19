@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"iter"
 	"log/slog"
 	"net/http"
@@ -33,6 +34,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/internal/llmcall"
 	"github.com/ridhomujizat/lana-harness/internal/logring"
 	"github.com/ridhomujizat/lana-harness/internal/models"
+	"github.com/ridhomujizat/lana-harness/internal/projects"
 	"github.com/ridhomujizat/lana-harness/internal/roommemory"
 	"github.com/ridhomujizat/lana-harness/internal/stats"
 	"github.com/ridhomujizat/lana-harness/internal/usage"
@@ -1368,6 +1370,9 @@ func (b *webBackend) Send(ctx context.Context, id, text string, attachments []st
 	if err != nil {
 		return web.SendResult{}, err
 	}
+	if err := b.rt.CheckProjectSend(info); err != nil {
+		return web.SendResult{}, turnError(err)
+	}
 	id = info.ID
 	if err := b.ensureLease(ctx, id); err != nil {
 		return web.SendResult{}, err
@@ -1460,14 +1465,14 @@ func (b *webBackend) StopDiscussion(ctx context.Context, id, mode string) (bool,
 // RoomMemory implements the web discussion extension (API-RDS-012).
 func (b *webBackend) RoomMemory() *roommemory.Store { return b.rt.RoomMemory() }
 
-// SaveAttachment stores one uploaded file in the session workspace
+// SaveAttachment stores one uploaded file in the session's attachments root
 // (API-ATT-001, REQ-ATT-001).
 func (b *webBackend) SaveAttachment(ctx context.Context, id, name string, r io.Reader) (attach.Info, error) {
 	info, err := b.resolveSession(ctx, id)
 	if err != nil {
 		return attach.Info{}, err
 	}
-	saved, err := attach.Save(info.Workspace, name, r, time.Now())
+	saved, err := attach.Save(b.rt.AttachRoot(info), name, r, time.Now())
 	if err != nil {
 		return attach.Info{}, err
 	}
@@ -1481,7 +1486,7 @@ func (b *webBackend) AttachmentPath(ctx context.Context, id, rel string) (string
 	if err != nil {
 		return "", err
 	}
-	return attach.Resolve(info.Workspace, rel)
+	return attach.Resolve(b.rt.AttachRoot(info), rel)
 }
 
 // waitTurnID waits briefly for the turn/start event written by the turn.
@@ -1973,6 +1978,12 @@ func turnError(err error) error {
 		return web.ErrDraining
 	case errors.Is(err, lana.ErrInvalidReplyTo):
 		return web.ErrInvalidReplyTo
+	case errors.Is(err, lana.ErrProjectArchived):
+		return web.ErrProjectArchived
+	case errors.Is(err, lana.ErrFolderMissing):
+		return web.ErrFolderMissing
+	case errors.Is(err, lana.ErrNotInProject):
+		return web.ErrNotInProject
 	default:
 		return err
 	}
@@ -2120,4 +2131,238 @@ func sessionLookupError(err error) error {
 	default:
 		return err
 	}
+}
+
+// ProjectStore implements the web projects port (spec 94). It returns the
+// runtime's project store, or nil when the runtime has none.
+func (b *webBackend) ProjectStore() *projects.Store {
+	if b.rt == nil {
+		return nil
+	}
+	return b.rt.Projects()
+}
+
+// DefaultAgent returns the configured default agent: the agent of the first
+// cli route, else "default" when that agent exists, else "".
+func (b *webBackend) DefaultAgent() string {
+	if b.rt != nil {
+		for _, route := range b.rt.NonLiveConfig().Routes {
+			if route.Channel == "cli" {
+				return route.Agent
+			}
+		}
+	}
+	if b.AgentExists("default") {
+		return "default"
+	}
+	return ""
+}
+
+// AgentExists reports whether name is a configured agent or team.
+func (b *webBackend) AgentExists(name string) bool {
+	if name == "" || b.rt == nil {
+		return false
+	}
+	for _, agent := range b.rt.AgentNames() {
+		if agent == name {
+			return true
+		}
+	}
+	return b.rt.IsTeam(name)
+}
+
+// ProjectSessions returns the project's top-level sessions, newest first.
+func (b *webBackend) ProjectSessions(ctx context.Context, project string) ([]core.SessionInfo, error) {
+	if project == "" {
+		return []core.SessionInfo{}, nil
+	}
+	list, err := b.rt.ListAllSessions(ctx, core.SessionFilter{Project: project, TopLevelOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].UpdatedAt != list[j].UpdatedAt {
+			return list[i].UpdatedAt > list[j].UpdatedAt
+		}
+		return list[i].CreatedAt > list[j].CreatedAt
+	})
+	return list, nil
+}
+
+// folderSessionScan limits the no-project sessions read before the folder
+// filter runs in Go.
+const folderSessionScan = 500
+
+// FolderSessions returns the top-level sessions with no project that ran in
+// folder or inside it.
+func (b *webBackend) FolderSessions(ctx context.Context, folder string) ([]core.SessionInfo, error) {
+	root := canonicalPath(folder)
+	if root == "" {
+		return []core.SessionInfo{}, nil
+	}
+	list, err := b.rt.ListAllSessions(ctx, core.SessionFilter{NoProject: true, TopLevelOnly: true, Limit: folderSessionScan})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]core.SessionInfo, 0)
+	for _, info := range list {
+		if pathWithin(canonicalPath(info.Workspace), root) {
+			out = append(out, info)
+		}
+	}
+	return out, nil
+}
+
+// SetSessionProject moves a session into a project, or out with "".
+func (b *webBackend) SetSessionProject(ctx context.Context, sessionID, project string) error {
+	if err := b.rt.SetSessionProject(ctx, sessionID, project); err != nil {
+		return turnError(err)
+	}
+	return nil
+}
+
+// AgentDesk describes an agent's Desk folder: attachment, temp and script
+// counts, and git folders inside it that no project uses.
+func (b *webBackend) AgentDesk(ctx context.Context, agent string) (web.Desk, error) {
+	if !b.AgentExists(agent) {
+		return web.Desk{}, web.ErrUnknownAgent
+	}
+	deskPath := b.rt.AgentWorkspace(agent)
+	if deskPath == "" {
+		deskPath = filepath.Join(b.home, "workspaces", agent)
+	}
+	deskPath = canonicalPath(deskPath)
+	desk := web.Desk{Path: deskPath, Items: []web.DeskItem{}, Detected: []web.DeskFolder{}}
+	for _, kind := range []string{"attachments", "tmp", "scripts"} {
+		dir := filepath.Join(deskPath, kind)
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		files, total, err := dirFileStats(dir)
+		if err != nil {
+			return web.Desk{}, err
+		}
+		desk.Items = append(desk.Items, web.DeskItem{Kind: kind, Files: files, Bytes: total})
+	}
+
+	entries, err := os.ReadDir(deskPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return web.Desk{}, err
+	}
+	chats := map[string]int{}
+	if len(entries) > 0 {
+		sessions, err := b.rt.ListAllSessions(ctx, core.SessionFilter{Agent: agent, TopLevelOnly: true})
+		if err != nil {
+			return web.Desk{}, err
+		}
+		for _, info := range sessions {
+			chats[canonicalPath(info.Workspace)]++
+		}
+	}
+	store := b.ProjectStore()
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		sub := filepath.Join(deskPath, entry.Name())
+		inspect := projects.Inspect(sub)
+		if !inspect.Git || canonicalPath(inspect.GitRoot) != sub {
+			continue
+		}
+		if store != nil {
+			if _, taken := store.ByFolder(sub); taken {
+				continue
+			}
+		}
+		desk.Detected = append(desk.Detected, web.DeskFolder{
+			Name:   entry.Name(),
+			Path:   sub,
+			Branch: inspect.Branch,
+			Chats:  chats[sub],
+		})
+	}
+	sort.Slice(desk.Detected, func(i, j int) bool { return desk.Detected[i].Name < desk.Detected[j].Name })
+	return desk, nil
+}
+
+// CreateProjectSession implements the web project session creator port. It
+// maps the runtime's project sentinels to the web sentinels (spec 94).
+func (b *webBackend) CreateProjectSession(ctx context.Context, agent, project string) (core.SessionInfo, error) {
+	info, err := b.rt.CreateProjectSession(ctx, "web", "owner", agent, project)
+	if err == nil {
+		return info, nil
+	}
+	switch {
+	case errors.Is(err, projects.ErrNotFound):
+		return core.SessionInfo{}, fmt.Errorf("%w: %w", core.ErrNotFound, err)
+	case errors.Is(err, lana.ErrProjectArchived):
+		return core.SessionInfo{}, fmt.Errorf("%w: %w", web.ErrProjectArchived, err)
+	case errors.Is(err, lana.ErrFolderMissing):
+		return core.SessionInfo{}, fmt.Errorf("%w: %w", web.ErrFolderMissing, err)
+	case errors.Is(err, lana.ErrNotInProject):
+		return core.SessionInfo{}, fmt.Errorf("%w: %w", web.ErrNotInProject, err)
+	case errors.Is(err, lana.ErrUnknownAgent):
+		return core.SessionInfo{}, fmt.Errorf("%w: %w", web.ErrUnknownAgent, err)
+	default:
+		return core.SessionInfo{}, turnError(err)
+	}
+}
+
+// dirFileStats counts the regular files under dir and sums their sizes.
+func dirFileStats(dir string) (int, int64, error) {
+	files := 0
+	var total int64
+	err := filepath.WalkDir(dir, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode().IsRegular() {
+			files++
+			total += info.Size()
+		}
+		return nil
+	})
+	return files, total, err
+}
+
+// canonicalPath expands ~, makes path absolute, and resolves symlinks when
+// the path exists.
+func canonicalPath(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ""
+	}
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			path = filepath.Join(home, strings.TrimPrefix(path, "~"))
+		}
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = filepath.Clean(path)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	return abs
+}
+
+// pathWithin reports whether path is root or a descendant of root.
+func pathWithin(path, root string) bool {
+	if path == root {
+		return true
+	}
+	prefix := root
+	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+		prefix += string(filepath.Separator)
+	}
+	return strings.HasPrefix(path, prefix)
 }
