@@ -58,13 +58,14 @@ export function AgentFolder({ value, defaultFolder = "", coding, disabled, onCha
   );
 }
 
-interface FolderPickerProps {
+export interface FolderPickerProps {
   current: string;
+  title?: string;
   onCancel: () => void;
   onChoose: (path: string) => void;
 }
 
-function FolderPicker({ current, onCancel, onChoose }: FolderPickerProps) {
+export function FolderPicker({ current, title = "Choose a working folder", onCancel, onChoose }: FolderPickerProps) {
   const [path, setPath] = useState(current || "~");
   const [manual, setManual] = useState(false);
   const [typed, setTyped] = useState(current);
@@ -85,7 +86,7 @@ function FolderPicker({ current, onCancel, onChoose }: FolderPickerProps) {
   }, [path]);
 
   return (
-    <Dialog title="Choose a working folder" className="agent-folder-picker" onClose={onCancel}>
+    <Dialog title={title} className="agent-folder-picker" onClose={onCancel}>
       <p className="hint">Choose where the agent looks for files and saves its work on the computer running Lana.</p>
       {manual ? (
         <Field label="Folder path" hint="Use a full path or start with ~/ for your home folder.">

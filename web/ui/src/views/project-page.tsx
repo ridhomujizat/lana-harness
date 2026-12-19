@@ -9,14 +9,11 @@ import {
   updateProject,
 } from "../api/projects";
 import type { Project, ProjectAttachment, ProjectChat } from "../api/projects";
-import { listWorkbenchFolders } from "../api/workbench";
-import type { WorkbenchFolderList } from "../api/workbench";
 import {
   Badge,
   Button,
   ErrorState,
   IconButton,
-  Input,
   Menu,
   MenuItem,
   Modal,
@@ -25,6 +22,7 @@ import {
 } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { AgentAvatar, AgentAvatarStack } from "./agent-avatar";
+import { FolderPicker } from "./agent-folder";
 import { ProjectChatView, ProjectComposer } from "./project-chat";
 import { ProjectIcon } from "./project-icon";
 import {
@@ -238,119 +236,6 @@ function ProjectStart({ project, agent, variant, onOpenTab, onSent }: ProjectSta
         ) : null}
       </p>
     </section>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Relink folder picker (local helper until agent-folder exports one)   */
-/* ------------------------------------------------------------------ */
-
-interface FolderPickerDialogProps {
-  onCancel: () => void;
-  onChoose: (path: string) => void;
-}
-
-function FolderPickerDialog({ onCancel, onChoose }: FolderPickerDialogProps) {
-  const [path, setPath] = useState("~");
-  const [manual, setManual] = useState(false);
-  const [typed, setTyped] = useState("");
-  const [result, setResult] = useState<{ path: string; list: WorkbenchFolderList | null }>();
-  const list = result?.path === path ? result.list : undefined;
-  const selection = manual ? typed.trim() : list?.display || "";
-
-  useEffect(() => {
-    let active = true;
-    listWorkbenchFolders(path)
-      .then((next) => {
-        if (active) setResult({ path, list: next });
-      })
-      .catch(() => {
-        if (active) setResult({ path, list: null });
-      });
-    return () => {
-      active = false;
-    };
-  }, [path]);
-
-  return (
-    <Modal
-      title="Relink project folder"
-      onClose={onCancel}
-      footer={
-        <div className="pj-picker-actions">
-          <Button variant="ghost" onClick={() => setManual((value) => !value)}>
-            {manual ? "Browse folders" : "Enter path"}
-          </Button>
-          <Button onClick={onCancel}>Cancel</Button>
-          <Button variant="primary" disabled={!selection} onClick={() => selection && onChoose(selection)}>
-            Use folder
-          </Button>
-        </div>
-      }
-    >
-      {manual ? (
-        <div className="pj-picker-manual">
-          <label className="label" htmlFor="pj-picker-path">
-            Folder path
-          </label>
-          <Input
-            id="pj-picker-path"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="~/Documents/Project"
-            value={typed}
-            onChange={(event) => setTyped(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && selection) {
-                event.preventDefault();
-                onChoose(selection);
-              }
-            }}
-          />
-          <p className="hint">Use a full path or start with ~/ for your home folder.</p>
-        </div>
-      ) : (
-        <div className="pj-picker-browser">
-          <div className="pj-picker-location">
-            <IconButton
-              icon="arrow-up"
-              label="Go to parent folder"
-              disabled={!list?.parent}
-              onClick={() => list?.parent && setPath(list.parent)}
-            />
-            <span aria-live="polite">
-              {list
-                ? list.parent
-                  ? list.display
-                  : "Home"
-                : list === null
-                  ? "Folder unavailable"
-                  : "Loading folders…"}
-            </span>
-          </div>
-          <div className="pj-picker-list">
-            {list === null ? (
-              <p role="alert">Can’t open this folder. You can enter a path manually.</p>
-            ) : null}
-            {list?.entries.map((entry) => (
-              <button
-                key={entry.path}
-                type="button"
-                className="pj-picker-entry"
-                onClick={() => setPath(entry.path)}
-              >
-                <Ic name="folder" size={15} />
-                <span>{entry.name}</span>
-                <Ic name="chevron-right" size={14} />
-              </button>
-            ))}
-            {list && list.entries.length === 0 ? (
-              <p className="hint">No subfolders here.</p>
-            ) : null}
-          </div>
-        </div>
-      )}
-    </Modal>
   );
 }
 
@@ -958,7 +843,9 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
       <div className="pj-body">{tabBody}</div>
 
       {relinkOpen ? (
-        <FolderPickerDialog
+        <FolderPicker
+          current=""
+          title="Relink project folder"
           onCancel={() => setRelinkOpen(false)}
           onChoose={(folder) => void relinkFolder(folder)}
         />

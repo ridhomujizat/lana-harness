@@ -21,6 +21,24 @@ vi.mock("../api/workbench", async (importOriginal) => {
   };
 });
 
+vi.mock("./project-chat", () => ({
+  ProjectComposer: ({ agent }: { agent: string }) => (
+    <div data-testid="project-composer" data-agent={agent}>
+      Composer
+    </div>
+  ),
+  ProjectChatView: ({ agent, sessionId }: { agent: string; sessionId?: string }) => (
+    <div className="pj-stub-chat" data-agent={agent} data-session={sessionId ?? ""} />
+  ),
+}));
+
+vi.mock("./project-tabs", () => ({
+  ProjectFilesTab: () => <div className="pj-stub-files" />,
+  ProjectInstructionsTab: () => <div className="pj-stub-instructions" />,
+  ProjectAgentsTab: () => <div className="pj-stub-agents" />,
+  ProjectSettingsTab: () => <div className="pj-stub-settings" />,
+}));
+
 import { ApiError } from "../api/client";
 import {
   getProject,
@@ -84,6 +102,13 @@ function attachment(name: string): ProjectAttachment {
 
 beforeEach(() => {
   window.history.replaceState(null, "", "/");
+  /* jsdom has no modal dialog implementation; showModal only needs to set open here. */
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.open = false;
+  };
   vi.mocked(getProject).mockReset();
   vi.mocked(listProjectChats).mockReset();
   vi.mocked(listProjectAttachments).mockReset();

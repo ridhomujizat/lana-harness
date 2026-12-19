@@ -18,7 +18,6 @@ import {
   type ProjectPatch,
 } from "../api/projects";
 import { cancelTurn } from "../api/turns";
-import { listWorkbenchFolders, type WorkbenchFolderList } from "../api/workbench";
 import { isTextFile, readPlainFile } from "../api/workbench-git";
 import { formatBytes } from "../lib/attachment-blocks";
 import { agentCssColor } from "../lib/pixel-avatar";
@@ -28,7 +27,6 @@ import {
   Checkbox,
   cn,
   Field,
-  IconButton,
   Input,
   Menu,
   MenuItem,
@@ -43,6 +41,7 @@ import {
 } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { AgentAvatar } from "./agent-avatar";
+import { FolderPicker } from "./agent-folder";
 import { ProjectIcon } from "./project-icon";
 import { FilesTab } from "./workbench-files";
 import { useGitStatus } from "./workbench-git-hooks";
@@ -937,151 +936,6 @@ function chatsLine(count: number): string {
   return "Its " + count + (count === 1 ? " chat stays" : " chats stay") + " as No project.";
 }
 
-function RelinkFolderDialog({
-  current,
-  busy,
-  error,
-  onCancel,
-  onChoose,
-}: {
-  current: string;
-  busy: boolean;
-  error: string;
-  onCancel: () => void;
-  onChoose: (path: string) => void;
-}) {
-  const [path, setPath] = useState(current || "~");
-  const [manual, setManual] = useState(false);
-  const [typed, setTyped] = useState(current);
-  const [result, setResult] = useState<{ path: string; list: WorkbenchFolderList | null }>();
-
-  useEffect(() => {
-    let active = true;
-    listWorkbenchFolders(path)
-      .then((list) => {
-        if (active) setResult({ path, list });
-      })
-      .catch(() => {
-        if (active) setResult({ path, list: null });
-      });
-    return () => {
-      active = false;
-    };
-  }, [path]);
-
-  const currentResult = result?.path === path ? result : undefined;
-  const list = currentResult?.list;
-  const selection = manual ? typed.trim() : list?.display;
-
-  return (
-    <Modal
-      title="Relink project folder"
-      dismissible={!busy}
-      onClose={onCancel}
-      className="agent-folder-picker"
-      footer={
-        <>
-          <Button variant="ghost" disabled={busy} onClick={() => setManual((value) => !value)}>
-            {manual ? "Browse folders" : "Enter path"}
-          </Button>
-          <span className="pt-spacer" />
-          <Button onClick={onCancel} disabled={busy}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            loading={busy}
-            disabled={busy || !selection}
-            onClick={() => {
-              if (selection) onChoose(selection);
-            }}
-          >
-            Use folder
-          </Button>
-        </>
-      }
-    >
-      <p className="hint">Choose the folder this project should use.</p>
-      {manual ? (
-        <Field
-          label="Folder path"
-          hint="Use a full path or start with ~/ for your home folder."
-        >
-          <Input
-            autoFocus
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="~/Documents/Reports"
-            value={typed}
-            onChange={(event) => setTyped(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing && selection) {
-                event.preventDefault();
-                onChoose(selection);
-              }
-            }}
-          />
-        </Field>
-      ) : (
-        <div className="agent-folder-browser">
-          <div className="agent-folder-location">
-            <IconButton
-              icon="arrow-up"
-              label="Go to parent folder"
-              disabled={!list?.parent}
-              onClick={() => {
-                if (list?.parent) setPath(list.parent);
-              }}
-            />
-            <span aria-live="polite">
-              {list
-                ? list.parent
-                  ? list.display
-                  : "Home"
-                : list === null
-                  ? "Folder unavailable"
-                  : "Loading folders…"}
-            </span>
-          </div>
-          <div className="agent-folder-list" key={path}>
-            {list === null ? (
-              <div role="alert">
-                <p>Can’t open this folder. You can enter a path manually.</p>
-                {path !== "~" ? (
-                  <Button size="sm" onClick={() => setPath("~")}>
-                    Go to home folder
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-            {list?.entries.map((entry) => (
-              <button
-                key={entry.path}
-                className="agent-folder-entry"
-                type="button"
-                onClick={() => setPath(entry.path)}
-              >
-                <Ic name="folder" />
-                <span>{entry.name}</span>
-                <Ic name="chevron-right" size={14} />
-              </button>
-            ))}
-            {list?.entries.length === 0 ? <p className="hint">No subfolders here.</p> : null}
-            {list?.truncated ? (
-              <p className="hint">Some folders are hidden. Enter a path to use one.</p>
-            ) : null}
-          </div>
-        </div>
-      )}
-      {error ? (
-        <p className="pt-error" role="alert">
-          {error}
-        </p>
-      ) : null}
-    </Modal>
-  );
-}
-
 export function ProjectSettingsTab({
   project,
   onChange,
@@ -1155,20 +1009,17 @@ export function ProjectSettingsTab({
   };
 
   const [relinkOpen, setRelinkOpen] = useState(false);
-  const [relinkBusy, setRelinkBusy] = useState(false);
   const [folderError, setFolderError] = useState("");
 
   const chooseFolder = (path: string) => {
-    setRelinkBusy(true);
     setFolderError("");
     updateProject(project.id, { folder: path })
       .then((updated) => {
-        setRelinkBusy(false);
         setRelinkOpen(false);
         onChange(updated);
       })
       .catch((err) => {
-        setRelinkBusy(false);
+        setRelinkOpen(false);
         setFolderError(errorMessage(err));
       });
   };
@@ -1455,15 +1306,12 @@ export function ProjectSettingsTab({
       </section>
 
       {relinkOpen ? (
-        <RelinkFolderDialog
+        <FolderPicker
           current={project.folder}
-          busy={relinkBusy}
-          error={folderError}
+          title="Relink project folder"
           onCancel={() => {
-            if (!relinkBusy) {
-              setRelinkOpen(false);
-              setFolderError("");
-            }
+            setRelinkOpen(false);
+            setFolderError("");
           }}
           onChoose={chooseFolder}
         />

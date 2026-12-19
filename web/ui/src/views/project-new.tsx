@@ -19,13 +19,10 @@ import type {
   ProjectChat,
   ProjectColor,
 } from "../api/projects";
-import { listWorkbenchFolders } from "../api/workbench";
-import type { WorkbenchFolderList } from "../api/workbench";
 import {
   Button,
   Checkbox,
   Field,
-  IconButton,
   Input,
   Modal,
   Popover,
@@ -35,8 +32,8 @@ import {
   Toggle,
 } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
-import { Dialog } from "../ui/ui";
 import { AgentAvatar, agentOptionIcon } from "./agent-avatar";
+import { FolderPicker } from "./agent-folder";
 import { displayLabel } from "./agent-label";
 import { agoLabel } from "./agent-common";
 import { gr8rColor } from "./presence";
@@ -182,126 +179,6 @@ export function IconColorPopover({ icon, color, onChange }: IconColorPopoverProp
         Optional. Pick anything that helps you spot the project.
       </p>
     </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Folder picker (the same browser as views/agent-folder.tsx)          */
-/* ------------------------------------------------------------------ */
-
-interface FolderPickerProps {
-  current: string;
-  onCancel: () => void;
-  onChoose: (path: string) => void;
-}
-
-function FolderPicker({ current, onCancel, onChoose }: FolderPickerProps) {
-  const [path, setPath] = useState(current || "~");
-  const [manual, setManual] = useState(false);
-  const [typed, setTyped] = useState(current);
-  const [result, setResult] = useState<{ path: string; list: WorkbenchFolderList | null }>();
-  const list = result?.path === path ? result.list : undefined;
-  const selection = manual ? typed.trim() : list?.display;
-
-  useEffect(() => {
-    let active = true;
-    listWorkbenchFolders(path)
-      .then((value) => {
-        if (active) setResult({ path, list: value });
-      })
-      .catch(() => {
-        if (active) setResult({ path, list: null });
-      });
-    return () => {
-      active = false;
-    };
-  }, [path]);
-
-  return (
-    <Dialog title="Choose a working folder" className="agent-folder-picker" onClose={onCancel}>
-      <p className="hint">
-        Choose where the project keeps its files on the computer running Lana.
-      </p>
-      {manual ? (
-        <Field label="Folder path" hint="Use a full path or start with ~/ for your home folder.">
-          <Input
-            autoFocus
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="~/Documents/Reports"
-            value={typed}
-            onChange={(event) => setTyped(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                if (selection) onChoose(selection);
-              }
-            }}
-          />
-        </Field>
-      ) : (
-        <div className="agent-folder-browser">
-          <div className="agent-folder-location" data-autofocus tabIndex={-1}>
-            <IconButton
-              icon="arrow-up"
-              label="Go to parent folder"
-              disabled={!list?.parent}
-              onClick={() => list?.parent && setPath(list.parent)}
-            />
-            <span aria-live="polite">
-              {list
-                ? list.parent
-                  ? list.display
-                  : "Home"
-                : list === null
-                  ? "Folder unavailable"
-                  : "Loading folders…"}
-            </span>
-          </div>
-          <div className="agent-folder-list" key={path}>
-            {list === null && (
-              <div role="alert">
-                <p>Can’t open this folder. You can enter a path manually.</p>
-                {path !== "~" && (
-                  <Button size="sm" onClick={() => setPath("~")}>
-                    Go to home folder
-                  </Button>
-                )}
-              </div>
-            )}
-            {list?.entries.map((entry) => (
-              <button
-                key={entry.path}
-                className="agent-folder-entry"
-                type="button"
-                onClick={() => setPath(entry.path)}
-              >
-                <Ic name="folder" />
-                <span>{entry.name}</span>
-                <Ic name="chevron-right" size={14} />
-              </button>
-            ))}
-            {list?.entries.length === 0 && <p className="hint">No subfolders here.</p>}
-            {list?.truncated && (
-              <p className="hint">Some folders are hidden. Enter a path to use one.</p>
-            )}
-          </div>
-        </div>
-      )}
-      <div className="dialog-actions">
-        <Button variant="ghost" onClick={() => setManual(!manual)}>
-          {manual ? "Browse folders" : "Enter path"}
-        </Button>
-        <Button onClick={onCancel}>Cancel</Button>
-        <Button
-          variant="primary"
-          disabled={!selection}
-          onClick={() => selection && onChoose(selection)}
-        >
-          Use folder
-        </Button>
-      </div>
-    </Dialog>
   );
 }
 

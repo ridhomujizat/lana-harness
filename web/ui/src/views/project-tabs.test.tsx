@@ -185,6 +185,13 @@ function renderSettings(p: Project) {
 }
 
 beforeEach(() => {
+  /* jsdom has no modal dialog implementation; showModal only needs to set open here. */
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.open = false;
+  };
   vi.mocked(listProjectAttachments).mockResolvedValue([]);
   vi.mocked(listProjectChats).mockResolvedValue([]);
   vi.mocked(listAgents).mockResolvedValue({ agents: [] });
