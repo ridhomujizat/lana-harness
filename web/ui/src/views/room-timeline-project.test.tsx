@@ -253,8 +253,9 @@ describe("Project chip (REQ-PJ-035)", () => {
     const later = screen.getByRole("menuitem", {
       name: /Continue in another project/,
     }) as HTMLButtonElement;
-    expect(later.disabled).toBe(true);
-    expect(later.textContent).toContain("soon");
+    /* Spec 94 wave 2: the continue-elsewhere item is live now (no "soon"). */
+    expect(later.disabled).toBe(false);
+    expect(later.textContent).not.toContain("soon");
 
     /* New chat in another project opens the start menu. */
     fireEvent.click(

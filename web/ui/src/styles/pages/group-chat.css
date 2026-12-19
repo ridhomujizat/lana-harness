@@ -1,0 +1,468 @@
+/* Spec 94 wave 2: group chat states, roster, handoff dividers, failed parts,
+   composer agent/To chip and the mention popover. Tints only (no colored
+   left-edge accent bars); light and dark both come from the existing tokens. */
+
+.agent-face.size-18 {
+  width: 18px;
+  height: 18px;
+  font-size: 9px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Header chip + roster                                                */
+/* ------------------------------------------------------------------ */
+
+.gc-header-chip {
+  flex: 0 0 auto;
+}
+
+.gc-roster {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.gc-roster-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 2px 6px 2px 3px;
+  border-radius: var(--radius-full);
+  background: var(--surface-2, var(--bg-secondary));
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.4;
+  max-width: 100%;
+}
+
+.gc-roster-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+/* ------------------------------------------------------------------ */
+/* State chips                                                         */
+/* ------------------------------------------------------------------ */
+
+.gc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  background: var(--surface-3, var(--bg-quaternary));
+  border: 1px solid transparent;
+  flex: 0 0 auto;
+}
+
+.gc-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gc-chip-working {
+  color: var(--violet);
+  background: color-mix(in srgb, var(--violet) 12%, transparent);
+}
+
+.gc-chip-waiting {
+  color: var(--text-secondary);
+  background: var(--surface-2, var(--bg-secondary));
+  border-color: var(--border, var(--border-secondary));
+}
+
+.gc-chip-needs {
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 13%, transparent);
+}
+
+.gc-chip-done {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+}
+
+.gc-chip-failed {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+}
+
+.gc-chip-stopped {
+  color: var(--text-tertiary);
+  background: var(--surface-2, var(--bg-secondary));
+  border-color: var(--border, var(--border-secondary));
+}
+
+.gc-chip-no-reply,
+.gc-chip-idle {
+  color: var(--text-tertiary);
+  background: transparent;
+  border-color: var(--border, var(--border-secondary));
+}
+
+.gc-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: 0 0 auto;
+}
+
+.gc-chip-working .gc-dot {
+  animation: gc-pulse 1.6s ease-in-out infinite;
+}
+
+.gc-square {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 1.5px;
+  background: currentColor;
+  flex: 0 0 auto;
+}
+
+@keyframes gc-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gc-chip-working .gc-dot {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Handoff divider                                                     */
+/* ------------------------------------------------------------------ */
+
+.gc-handoff {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.gc-handoff-line {
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--divider, var(--border-secondary));
+}
+
+.gc-handoff-text {
+  flex: 0 1 auto;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--violet) 9%, transparent);
+  color: color-mix(in srgb, var(--violet) 74%, var(--text-primary));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* ------------------------------------------------------------------ */
+/* Agent parts: state chip on the right, failed box, running box       */
+/* ------------------------------------------------------------------ */
+
+.gc-part .group-msg-head {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gc-part-spacer {
+  flex: 1 1 auto;
+}
+
+.gc-part-state {
+  margin-left: auto;
+  display: inline-flex;
+}
+
+.gc-failed-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg, 10px);
+  background: color-mix(in srgb, var(--red) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--red) 28%, transparent);
+}
+
+.gc-failed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gc-failed-note {
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.gc-live-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-lg, 10px);
+  background: color-mix(in srgb, var(--violet) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--violet) 20%, transparent);
+  min-width: 0;
+}
+
+.gc-live-box .turn {
+  margin: 0;
+}
+
+.gc-live-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gc-pass-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+
+.gc-pass-row-spacer {
+  flex: 1 1 auto;
+}
+
+/* ------------------------------------------------------------------ */
+/* Project chat rail group rows                                        */
+/* ------------------------------------------------------------------ */
+
+.pcv-group-avs {
+  flex: 0 0 auto;
+}
+
+.pcv-groupchat .pcv-chat-title {
+  font-weight: 500;
+}
+
+/* ------------------------------------------------------------------ */
+/* Composer agent / To chip                                            */
+/* ------------------------------------------------------------------ */
+
+.gc-chat-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.gc-chat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 8px 0 7px;
+  border: 1px solid var(--border-primary, var(--border));
+  border-radius: var(--radius-full);
+  background: var(--bg-primary, var(--surface));
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.gc-chat-chip:hover {
+  background: var(--bg-secondary-hover, var(--surface-2));
+}
+
+.gc-chat-chip:focus-visible {
+  outline: 2px solid var(--accent, var(--bg-brand-solid));
+  outline-offset: 2px;
+}
+
+.gc-to-prefix {
+  color: var(--text-tertiary);
+  flex: 0 0 auto;
+}
+
+.gc-to-stack {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.gc-to-stack .agent-face + .agent-face {
+  margin-left: -5px;
+}
+
+.gc-to-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  min-width: 0;
+}
+
+.gc-to-names {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  min-width: 0;
+}
+
+.gc-to-count {
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+/* ------------------------------------------------------------------ */
+/* Mention popover (portal)                                            */
+/* ------------------------------------------------------------------ */
+
+.gc-mention-pop {
+  width: min(320px, calc(100vw - 24px));
+  max-height: min(360px, 60vh);
+  padding: 6px;
+  overflow-y: auto;
+}
+
+.gc-mention-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gc-mention-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gc-mention-head {
+  padding: 4px 8px 3px;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.gc-mention-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gc-mention-item:hover,
+.gc-mention-item.is-active {
+  background: var(--surface-2, var(--bg-secondary-hover));
+}
+
+.gc-mention-item:focus-visible {
+  outline: 2px solid var(--accent, var(--bg-brand-solid));
+  outline-offset: -2px;
+}
+
+.gc-mention-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.gc-mention-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gc-mention-sub {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+/* ------------------------------------------------------------------ */
+/* Project file send actions                                           */
+/* ------------------------------------------------------------------ */
+
+.gc-send-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding-left: 44px;
+}
+
+.gc-send-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--border, var(--border-secondary));
+  border-radius: var(--radius-full);
+  background: var(--surface-2, var(--bg-secondary));
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  max-width: 100%;
+}
+
+.gc-send-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+
+@media (max-width: 720px) {
+  .gc-roster {
+    gap: 4px 6px;
+  }
+  .gc-roster-name {
+    max-width: 96px;
+  }
+  .gc-send-file-actions {
+    padding-left: 0;
+  }
+}

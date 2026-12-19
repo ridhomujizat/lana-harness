@@ -37,7 +37,7 @@ import { useSessionPresence } from "../lib/session-presence";
 import { ErrorDetails } from "../ui/ui";
 import { Ic } from "../ui/icons";
 import { pinToBottom, useStickToBottom } from "./scroll-pin";
-import { Badge, Button, IconButton, Menu, MenuItem, MenuSeparator, Skeleton } from "../ui/gr8r";
+import { Badge, Button, IconButton, Menu, MenuItem, MenuSeparator, Popover, Skeleton } from "../ui/gr8r";
 import { AgentAvatar } from "./agent-avatar";
 import { JobNoticeLine } from "./job-notice";
 import { ComposerTray } from "./composer-tray";
@@ -51,7 +51,7 @@ import {
   useAttachmentDraft,
   useFileDrop,
 } from "./attachments";
-import { gr8rColor, PresenceLabel, TypingDots, useRooms } from "./presence";
+import { AgentFace, gr8rColor, PresenceLabel, TypingDots, useRooms } from "./presence";
 import type { FaceRef } from "./presence";
 import { agentLabel, displayLabel } from "./agent-label";
 import { openQuestionFromEvents, QuestionCard } from "./question";
@@ -59,10 +59,24 @@ import { SecretRequestCard, useSecretRequest, useSecretStream } from "./secret-r
 import type { OpenQuestion } from "./question";
 import {
   MentionChips,
-  MentionList,
   RoomGroup,
-  useMentions,
 } from "./room-group";
+import {
+  currentTurnEvents,
+  GroupHeaderBadge,
+  GroupRoster,
+  GroupTurn,
+  groupHeaderChip,
+  groupStates,
+  mentionedMembers,
+  ProjectFileActions,
+} from "./group-status";
+import type { GroupLive } from "./group-status";
+import { ChatWithMenu } from "./chat-with-menu";
+import type { ChatTarget } from "./chat-with-menu";
+import { InviteDialog } from "./project-invite";
+import { SendToAgentDialog } from "./project-send";
+import { ContinueElsewhereDialog } from "./project-continue";
 import { storedAttachments } from "./session";
 import { useNarrow } from "../app/Sidebar";
 import { buildTurns, ReplyChip, TurnBlock, turnMood, UserBubble } from "./turn";
@@ -216,6 +230,81 @@ function workingLabel(names: string[]): string {
 
 function stringOf(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+const EMPTY_EVENTS: SessionEvent[] = [];
+
+function uniqueNames(names: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const name of names) {
+    if (!name || seen.has(name)) {
+      continue;
+    }
+    seen.add(name);
+    out.push(name);
+  }
+  return out;
+}
+
+function emptyProject(id: string): Project {
+  return {
+    id,
+    name: id,
+    icon: "folder",
+    color: "gray",
+    folder: "",
+    linked: false,
+    lead: "",
+    members: [],
+    groups: [],
+    instructions: { source: "folder" },
+    attachments_in_folder: false,
+    pinned: false,
+    created_at: 0,
+    updated_at: 0,
+    folder_info: {
+      exists: true,
+      git: false,
+      agents_md: false,
+      project_md: false,
+      claude_md: false,
+    },
+    attach_root: "",
+    stats: { chats: 0, needs_you: 0, working: 0, last_active: 0 },
+  };
+}
+
+/* The "@query" token being typed, anywhere in the draft. */
+function mentionTokenIn(
+  value: string,
+  cursor?: number | null
+): { start: number; end: number; query: string } | null {
+  if (!value) {
+    return null;
+  }
+  const pos = cursor && cursor > 0 ? cursor : value.length;
+  const before = value.slice(0, pos);
+  const match = /(^|[^A-Za-z0-9_-])@([A-Za-z0-9_-]*)$/.exec(before);
+  if (!match) {
+    return null;
+  }
+  const query = match[2] || "";
+  return { start: pos - query.length - 1, end: pos, query };
+}
+
+interface MentionOption {
+  name: string;
+  label: string;
+  sub?: string;
+  kind: "in" | "invite" | "add";
+  index?: number;
+}
+
+interface MentionSection {
+  key: string;
+  title: string;
+  items: MentionOption[];
 }
 
 /* API-ROOM-002 orders segments by last activity: the list stays ascending by
@@ -492,6 +581,8 @@ export function RoomView({
   /* Group rooms: the agent whose turn it is, its session, and the events of
      every agent session behind the room's replies. */
   const [liveSpeaker, setLiveSpeaker] = useState("");
+  const [liveQueue, setLiveQueue] = useState<string[]>([]);
+  const [liveCancelled, setLiveCancelled] = useState(false);
   const [liveChild, setLiveChild] = useState("");
   const [childEvents, setChildEvents] = useState<Record<string, SessionEvent[]>>({});
   const [streamState, setStreamState] = useState<StreamState>("connected");
@@ -531,6 +622,22 @@ export function RoomView({
   const [armedProject, setArmedProject] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [mentionChips, setMentionChips] = useState<string[]>([]);
+  /* Spec 94 wave 2: the composer agent/To chip, the invite/send/continue
+     dialogs, and the portal mention popover. */
+  const [chatWithOpen, setChatWithOpen] = useState(false);
+  const [continueOpen, setContinueOpen] = useState(false);
+  const [invite, setInvite] = useState<{ invitee: string; inProject: boolean } | null>(null);
+  const [sendFile, setSendFile] = useState<{
+    file: { path: string; name: string };
+    fromAgent: string;
+  } | null>(null);
+  const [mentionToken, setMentionToken] = useState<{
+    start: number;
+    end: number;
+    query: string;
+  } | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState(false);
   const clearedAt = Number(room.cleared_at) || 0;
   const archived = Number(room.archived_at) > 0;
   const lana = room.name === "lana";
@@ -611,7 +718,6 @@ export function RoomView({
   }, []);
 
   const team = room.kind === "team";
-  const mentions = useMentions(draft, setDraft, team ? mentionNames : []);
   /* The slash command menu (owner 2026-11-11). */
   const slashCommands: SlashCommand[] = [
     {
@@ -746,6 +852,190 @@ export function RoomView({
     [projects, room.name]
   );
 
+  /* Spec 94 wave 2: the project room's object for dialogs, the mention
+     sections of the composer popover, the live To chip names and the roster
+     states of the newest owner message. */
+  const activeProjectForDialogs = displayProject
+    ? projectsById[displayProject] || emptyProject(displayProject)
+    : undefined;
+
+  const newestEvents = newestId ? events[newestId] || EMPTY_EVENTS : EMPTY_EVENTS;
+  const currentEvents = useMemo(
+    () => currentTurnEvents(newestEvents),
+    [newestEvents]
+  );
+  const needsYou = useMemo(() => {
+    const open = new Map<string, string>();
+    for (const list of Object.values(childEvents)) {
+      for (const event of list) {
+        const payload =
+          event.payload && typeof event.payload === "object"
+            ? (event.payload as Record<string, unknown>)
+            : {};
+        if (
+          event.kind === "question/asked" ||
+          event.kind === "approval/asked"
+        ) {
+          const agent = stringOf(event.agent) || stringOf(payload.agent);
+          const requestId = stringOf(payload.request_id) || "seq-" + event.seq;
+          if (agent) {
+            open.set(requestId, agent);
+          }
+        } else if (
+          event.kind === "question/answered" ||
+          event.kind === "approval/decided"
+        ) {
+          const requestId = stringOf(payload.request_id);
+          if (requestId) {
+            open.delete(requestId);
+          }
+        }
+      }
+    }
+    return Array.from(new Set(open.values()));
+  }, [childEvents]);
+  const rosterLive = useMemo<GroupLive>(
+    () => ({
+      speaker: liveSpeaker,
+      queue: liveQueue,
+      running: turnRunning,
+      cancelled: liveCancelled,
+      needsYou,
+    }),
+    [liveSpeaker, liveQueue, turnRunning, liveCancelled, needsYou]
+  );
+  const rosterStates = useMemo(
+    () => groupStates(mentionNames, currentEvents, rosterLive),
+    [mentionNames, currentEvents, rosterLive]
+  );
+  const headerInfo = groupHeaderChip(mentionNames, rosterStates, (name) =>
+    agentLabel(name, byName)
+  );
+
+  const draftMentions = useMemo(
+    () =>
+      team
+        ? mentionedMembers(draft, mentionNames, (name) => agentLabel(name, byName))
+        : [],
+    [draft, team, mentionNames, byName]
+  );
+
+  const inThisChat = useMemo(
+    () => (team ? mentionNames : [room.name]),
+    [team, mentionNames, room.name]
+  );
+  const projectForMentions = displayProject
+    ? projectsById[displayProject]
+    : undefined;
+  const projectAgentsForMentions = useMemo(
+    () =>
+      projectForMentions
+        ? uniqueNames([
+            projectForMentions.lead,
+            ...(projectForMentions.members || []),
+          ])
+        : [],
+    [projectForMentions]
+  );
+  const configuredAgents = useMemo(
+    () =>
+      uniqueNames([
+        ...roomRows
+          .filter((row) => row.kind !== "team")
+          .map((row) => row.name),
+        ...projectAgentsForMentions,
+        ...inThisChat,
+      ]),
+    [roomRows, projectAgentsForMentions, inThisChat]
+  );
+  const mentionSections = useMemo(() => {
+    const query = (mentionToken ? mentionToken.query : "").toLowerCase();
+    const matches = (name: string) => {
+      if (!query) {
+        return true;
+      }
+      const label = agentLabel(name, byName).toLowerCase();
+      return (
+        name.toLowerCase().startsWith(query) || label.startsWith(query)
+      );
+    };
+    const sections: MentionSection[] = [];
+    const inChat = inThisChat.filter(matches);
+    if (inChat.length > 0) {
+      sections.push({
+        key: "in",
+        title: "IN THIS CHAT",
+        items: inChat.map((name) => ({
+          name,
+          label: agentLabel(name, byName),
+          kind: "in",
+        })),
+      });
+    }
+    if (projectForMentions) {
+      const notInChat = projectAgentsForMentions.filter(
+        (name) => !inThisChat.includes(name) && matches(name)
+      );
+      if (notInChat.length > 0) {
+        sections.push({
+          key: "invite",
+          title: "NOT IN THIS CHAT",
+          items: notInChat.map((name) => ({
+            name,
+            label: agentLabel(name, byName),
+            sub: "Invite to this chat",
+            kind: "invite",
+          })),
+        });
+      }
+      const notInProject = configuredAgents.filter(
+        (name) =>
+          !projectAgentsForMentions.includes(name) &&
+          !inThisChat.includes(name) &&
+          matches(name)
+      );
+      if (notInProject.length > 0) {
+        sections.push({
+          key: "add",
+          title: "NOT IN THIS PROJECT",
+          items: notInProject.map((name) => ({
+            name,
+            label: agentLabel(name, byName),
+            sub: "Add to " + projectForMentions.name + " & invite",
+            kind: "add",
+          })),
+        });
+      }
+    }
+    let index = 0;
+    return sections.map((section) => ({
+      ...section,
+      items: section.items.map((item) => ({
+        ...item,
+        index: index++,
+      })),
+    }));
+  }, [
+    mentionToken,
+    inThisChat,
+    projectForMentions,
+    projectAgentsForMentions,
+    configuredAgents,
+    byName,
+  ]);
+  const flatMentionOptions = useMemo(
+    () => mentionSections.flatMap((section) => section.items),
+    [mentionSections]
+  );
+  const mentionActive =
+    flatMentionOptions.length > 0
+      ? Math.min(mentionIndex, flatMentionOptions.length - 1)
+      : 0;
+  const mentionOpen =
+    Boolean(mentionToken) &&
+    !mentionDismissed &&
+    flatMentionOptions.length > 0;
+
   const finishLive = useCallback(() => {
     startedRef.current = false;
     setTurnRunning(false);
@@ -753,6 +1043,8 @@ export function RoomView({
     setLiveThinking(false);
     setLiveTool("");
     setLiveSpeaker("");
+    setLiveQueue([]);
+    setLiveCancelled(false);
     setLiveChild("");
     setLiveTurnId("");
     setLiveStartedAt(0);
@@ -874,6 +1166,25 @@ export function RoomView({
         }
       },
       onFrame: (frame) => {
+        /* Spec 94 wave 2: the group room publishes its queue and speaker end
+           alongside the speaker frame. */
+        if (frame.kind === "queue") {
+          const raw = Array.isArray(frame.queue) ? frame.queue : [];
+          setLiveQueue(
+            raw.filter(
+              (value): value is string =>
+                typeof value === "string" && value.length > 0
+            )
+          );
+          return;
+        }
+        if (frame.kind === "speaker_end") {
+          const ended = stringOf(frame.name);
+          setLiveSpeaker((current) => (current === ended || !ended ? "" : current));
+          setLiveTool("");
+          setLiveText("");
+          return;
+        }
         /* A team handoff streams child frames tagged with their session id and
            agent (API-TEAM-011). The group room builds the member row from the
            delegation, so a child frame leaves the lead's live state alone. */
@@ -889,7 +1200,12 @@ export function RoomView({
           return;
         }
         if (frame.kind === "speaker") {
-          setLiveSpeaker(stringOf(frame.name));
+          const name = stringOf(frame.name);
+          setLiveSpeaker(name);
+          if (name) {
+            setLiveQueue((current) => current.filter((item) => item !== name));
+          }
+          setLiveCancelled(false);
           setLiveTool("");
           setLiveText("");
           return;
@@ -1353,6 +1669,30 @@ export function RoomView({
      session starts only from the /new command, like Hermes and Telegram
      (owner 2026-11-11): "/new" alone arms it for the next message, and
      "/new <message>" sends that message in a fresh session. */
+  function detectInvitee(text: string): { invitee: string; inProject: boolean } | null {
+    if (team || !hasProjectProp || !project) {
+      return null;
+    }
+    const projectObj = projectsById[project];
+    const projectAgents = projectObj
+      ? uniqueNames([projectObj.lead, ...(projectObj.members || [])])
+      : [];
+    const candidates = uniqueNames([
+      ...roomRows
+        .filter((row) => row.kind !== "team")
+        .map((row) => row.name),
+      ...projectAgents,
+    ]).filter((name) => name !== room.name);
+    const mentioned = mentionedMembers(text, candidates, (name) =>
+      agentLabel(name, byName)
+    );
+    if (mentioned.length === 0) {
+      return null;
+    }
+    const invitee = mentioned[0] as string;
+    return { invitee, inProject: projectAgents.includes(invitee) };
+  }
+
   async function sendMessage() {
     let text = draft.trim();
     const files = attachmentDraft.items.slice();
@@ -1374,12 +1714,6 @@ export function RoomView({
     if (!hasProjectProp && armedProject !== null) {
       startNew = true;
     }
-    setSending(true);
-    setActionError("");
-    setActionDetails([]);
-    setCommandReply("");
-    setDraft("");
-    pinToBottom(scrollRef, stickRef);
     const topic = startNew;
     /* Spec 94 REQ-PJ-035: an armed project starts a new topic there, and the
        chip's project rides on every message so the server targets that
@@ -1392,6 +1726,19 @@ export function RoomView({
     /* Spec 94 REQ-PJ-034: the panel's mentions ride before the text. */
     const outgoing =
       mentionChips.map((path) => "@" + path + " ").join("") + text;
+    /* Spec 94 wave 2: a 1:1 project chat that @mentions another agent asks to
+       invite it first; the draft stays until the dialog resolves. */
+    const inviteHit = detectInvitee(outgoing);
+    if (inviteHit) {
+      setInvite(inviteHit);
+      return;
+    }
+    setSending(true);
+    setActionError("");
+    setActionDetails([]);
+    setCommandReply("");
+    setDraft("");
+    pinToBottom(scrollRef, stickRef);
     try {
       let paths: string[] = [];
       if (files.length > 0 && currentWebSessionId) {
@@ -1475,6 +1822,9 @@ export function RoomView({
       setLiveTool("");
       setLiveText("");
       setLiveThinking(false);
+      setLiveSpeaker("");
+      setLiveQueue([]);
+      setLiveCancelled(false);
       if (result.turn_id) {
         startedRef.current = true;
         setLiveTurnId(result.turn_id);
@@ -1668,11 +2018,120 @@ export function RoomView({
     );
   }, []);
 
-  function composerKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
-    if (slash.onKeyDown(event)) {
+  /* Spec 94 wave 2: a mention pick replaces the "@query" token, or prepends
+     "@name " when a mention chip is clicked. */
+  function insertMention(name: string) {
+    if (!name) {
       return;
     }
-    if (mentions.onKeyDown(event)) {
+    const token = mentionToken;
+    setDraft((current) => {
+      if (token && current.slice(token.start, token.end).startsWith("@")) {
+        return (
+          current.slice(0, token.start) +
+          "@" +
+          name +
+          " " +
+          current.slice(token.end)
+        );
+      }
+      return "@" + name + " " + current.replace(/^@\S*\s?/, "");
+    });
+    setMentionToken(null);
+    setMentionDismissed(true);
+    setMentionIndex(0);
+    inputRef.current?.focus();
+  }
+
+  /* Spec 94 wave 2: switching rooms from the agent/To chip keeps the project. */
+  function pickChat(pick: ChatTarget) {
+    setChatWithOpen(false);
+    const pid = hasProjectProp ? project || "" : displayProject;
+    window.location.hash = pid
+      ? "#/projects/" +
+        encodeURIComponent(pid) +
+        "/chats/" +
+        encodeURIComponent(pick.name)
+      : "#/chats/" + encodeURIComponent(pick.name);
+  }
+
+  function handleInvited(roomName: string) {
+    setInvite(null);
+    if (!roomName) {
+      return;
+    }
+    const pid = project || "";
+    window.location.hash = pid
+      ? "#/projects/" +
+        encodeURIComponent(pid) +
+        "/chats/" +
+        encodeURIComponent(roomName)
+      : "#/chats/" + encodeURIComponent(roomName);
+  }
+
+  /* Spec 94 wave 2: retry only the failed agent's last step. */
+  async function retryMember(agent: string) {
+    if (!agent) {
+      return;
+    }
+    const body: SendRoomRequest = {
+      text: "@" + agent + " Retry your last step.",
+    };
+    const sendProject = hasProjectProp
+      ? project
+      : armedProject !== null
+        ? armedProject
+        : currentSegmentProject || undefined;
+    if (sendProject !== undefined) {
+      body.project = sendProject;
+    }
+    try {
+      setActionError("");
+      await sendToRoom(room.name, body);
+      setTurnRunning(true);
+      setLiveSpeaker("");
+      setLiveQueue([]);
+      setLiveCancelled(false);
+      setLiveTool("");
+      setLiveText("");
+      setLiveThinking(false);
+    } catch (failure) {
+      setActionError(errorMessage(failure));
+    }
+  }
+
+  function composerKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    if (mentionOpen) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setMentionIndex((current) => (current + 1) % flatMentionOptions.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setMentionIndex(
+          (current) =>
+            (current - 1 + flatMentionOptions.length) %
+            flatMentionOptions.length
+        );
+        return;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const pick = flatMentionOptions[mentionActive];
+        if (pick) {
+          insertMention(pick.name);
+        }
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMentionDismissed(true);
+        setMentionToken(null);
+        return;
+      }
+    }
+    if (slash.onKeyDown(event)) {
       return;
     }
     if (event.key === "Escape" && replyTarget) {
@@ -1701,6 +2160,9 @@ export function RoomView({
     setCancelling(true);
     try {
       await cancelTurn(currentWebSessionId);
+      setLiveCancelled(true);
+      setLiveQueue([]);
+      setLiveSpeaker("");
     } catch (failure: unknown) {
       setActionError(errorMessage(failure));
     } finally {
@@ -1722,6 +2184,24 @@ export function RoomView({
     const enter = heldKeysRef.current.has(key) ? "" : "msg-enter";
     const old = sessionId !== newestId ? "is-old" : "";
     return [enter, old].filter(Boolean).join(" ");
+  }
+
+  function groupStatesFor(sessionId: string, turn: ChatTurn) {
+    const list = events[sessionId] || EMPTY_EVENTS;
+    const turnEvents = turn.id
+      ? list.filter((event) => !event.turn_id || event.turn_id === turn.id)
+      : list;
+    const live: GroupLive =
+      sessionId === newestId && turn.running
+        ? {
+            speaker: liveSpeaker,
+            queue: liveQueue,
+            running: turnRunning,
+            cancelled: liveCancelled,
+            needsYou,
+          }
+        : {};
+    return groupStates(mentionNames, turnEvents, live);
   }
 
   function renderNode(node: TimelineNode) {
@@ -1822,36 +2302,80 @@ export function RoomView({
         return (
           <div className={rowClass(node.key, node.sessionId)} key={node.key}>
             {team ? (
-              <RoomGroup
-                turn={node.turn}
-                room={room}
-                faces={faces}
-                sessionId={node.sessionId}
-                onDirect={() => void stopRoomDiscussion(node.sessionId, "direct")}
-                onMemory={() => setSettingsTab("memory")}
-                can={canByName}
-                childEvents={childEvents}
-                liveChild={node.sessionId === newestId && node.turn.running ? liveChild : ""}
-              />
+              room.mode === "lead" || node.turn.discussion ? (
+                <RoomGroup
+                  turn={node.turn}
+                  room={room}
+                  faces={faces}
+                  sessionId={node.sessionId}
+                  onDirect={() => void stopRoomDiscussion(node.sessionId, "direct")}
+                  onMemory={() => setSettingsTab("memory")}
+                  can={canByName}
+                  childEvents={childEvents}
+                  liveChild={node.sessionId === newestId && node.turn.running ? liveChild : ""}
+                />
+              ) : (
+                <GroupTurn
+                  turn={node.turn}
+                  room={room}
+                  faces={faces}
+                  members={mentionNames}
+                  states={groupStatesFor(node.sessionId, node.turn)}
+                  sessionId={node.sessionId}
+                  childEvents={childEvents}
+                  liveChild={
+                    node.sessionId === newestId && node.turn.running
+                      ? liveChild
+                      : ""
+                  }
+                  liveSpeaker={
+                    node.sessionId === newestId && node.turn.running
+                      ? liveSpeaker
+                      : ""
+                  }
+                  liveActivity={activity}
+                  running={Boolean(
+                    node.sessionId === newestId && node.turn.running
+                  )}
+                  stopping={cancelling}
+                  onStop={() => void stopTurn()}
+                  onRetry={(agent) => void retryMember(agent)}
+                  onSendFile={
+                    displayProject
+                      ? (file, fromAgent) =>
+                          setSendFile({ file, fromAgent })
+                      : undefined
+                  }
+                />
+              )
             ) : (
-              <TurnBlock
-                turn={node.turn}
-                agent={room.name}
-                agentLabel={displayLabel(room)}
-                agentColor={room.color}
-                sessionId={node.sessionId}
-                onReply={setReplyTarget}
-                roomAgent
-                liveActivity={node.sessionId === newestId && node.turn.running ? activity : ""}
-                liveTool={node.sessionId === newestId && node.turn.running ? liveTool : ""}
-                waitingForInput={Boolean(activeQuestion)}
-                streamingText={
-                  node.sessionId === newestId && node.turn.running ? liveText : ""
-                }
-                thinking={
-                  node.sessionId === newestId && node.turn.running && liveThinking
-                }
-              />
+              <>
+                <TurnBlock
+                  turn={node.turn}
+                  agent={room.name}
+                  agentLabel={displayLabel(room)}
+                  agentColor={room.color}
+                  sessionId={node.sessionId}
+                  onReply={setReplyTarget}
+                  roomAgent
+                  liveActivity={node.sessionId === newestId && node.turn.running ? activity : ""}
+                  liveTool={node.sessionId === newestId && node.turn.running ? liveTool : ""}
+                  waitingForInput={Boolean(activeQuestion)}
+                  streamingText={
+                    node.sessionId === newestId && node.turn.running ? liveText : ""
+                  }
+                  thinking={
+                    node.sessionId === newestId && node.turn.running && liveThinking
+                  }
+                />
+                {displayProject && node.turn.sentFiles.length > 0 ? (
+                  <ProjectFileActions
+                    files={node.turn.sentFiles}
+                    fromAgent={room.name}
+                    onSend={(file, fromAgent) => setSendFile({ file, fromAgent })}
+                  />
+                ) : null}
+              </>
             )}
           </div>
         );
@@ -1888,7 +2412,11 @@ export function RoomView({
           <div className="room-head-title">
             <span className="room-head-name">{displayLabel(room)}</span>
             {team ? (
-              <Badge tone="violet">{"Team · " + teamAgents + " agents"}</Badge>
+              headerInfo ? (
+                <GroupHeaderBadge info={headerInfo} />
+              ) : (
+                <Badge tone="violet">{"Team · " + teamAgents + " agents"}</Badge>
+              )
             ) : room.title ? (
               <Badge>{room.title}</Badge>
             ) : null}
@@ -1909,6 +2437,14 @@ export function RoomView({
                 : "on its Desk"}
             </span>
           </div>
+          {team ? (
+            <GroupRoster
+              members={mentionNames}
+              states={rosterStates}
+              faces={faces}
+              labelOf={(name) => agentLabel(name, byName)}
+            />
+          ) : null}
         </div>
         <div className="room-head-actions">
           {/* Spec 94 REQ-PJ-033: the Project panel toggle, left of the rest. */}
@@ -2071,7 +2607,9 @@ export function RoomView({
             {/* An agent room shows its working state in the turn's foot; this
                 row is for group rooms, and for an agent room only until the
                 running turn appears. */}
-            {turnRunning && !(team && liveChild) && (team || !liveSince) ? (
+            {turnRunning &&
+            !(team && (liveChild || (room.mode !== "lead" && liveSpeaker))) &&
+            (team || !liveSince) ? (
               <div className={"room-live" + (team ? "" : " room-live-agent")} role="status">
                 {team ? null : (
                   <AgentAvatar
@@ -2192,13 +2730,55 @@ export function RoomView({
           {newTopic ? (
             <NewSessionBanner name={team ? "The team" : displayLabel(room)} onCancel={() => setNewTopic(false)} />
           ) : null}
-          {mentions.open ? (
-            <MentionList
-              names={mentions.matches}
-              active={mentions.index}
-              onPick={mentions.insert}
-            />
-          ) : null}
+          {/* Spec 94 wave 2: the "@" mention popover, portalled on body. */}
+          <Popover
+            anchorRef={inputRef}
+            open={mentionOpen}
+            onClose={() => {
+              setMentionDismissed(true);
+              setMentionToken(null);
+            }}
+            align="start"
+            role="presentation"
+            className="gc-mention-pop"
+          >
+            <div
+              className="gc-mention-list"
+              role="listbox"
+              aria-label="Mention an agent"
+            >
+              {mentionSections.map((section) => (
+                <div className="gc-mention-section" key={section.key}>
+                  <div className="gc-mention-head">{section.title}</div>
+                  {section.items.map((item) => (
+                    <button
+                      key={section.key + "-" + item.name}
+                      type="button"
+                      role="option"
+                      aria-selected={item.index === mentionActive}
+                      aria-label={"@" + item.name}
+                      tabIndex={-1}
+                      className={
+                        "gc-mention-item" +
+                        (item.index === mentionActive ? " is-active" : "")
+                      }
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => insertMention(item.name)}
+                    >
+                      <span className="gc-mention-main">
+                        <span className="gc-mention-name">
+                          {"@" + item.label}
+                        </span>
+                        {item.sub ? (
+                          <span className="gc-mention-sub">{item.sub}</span>
+                        ) : null}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </Popover>
           {mentionChips.length > 0 ? (
             <div className="pj-mention-chips">
               {mentionChips.map((path) => (
@@ -2230,8 +2810,15 @@ export function RoomView({
               value={draft}
               disabled={sending}
               onChange={(event) => {
-                setDraft(event.target.value);
-                mentions.reset();
+                const value = event.target.value;
+                setDraft(value);
+                const token = mentionTokenIn(
+                  value,
+                  event.target.selectionStart
+                );
+                setMentionToken(token);
+                setMentionDismissed(false);
+                setMentionIndex(0);
                 slash.reset();
               }}
               onKeyDown={composerKeyDown}
@@ -2267,7 +2854,7 @@ export function RoomView({
             <MentionChips
               names={mentionNames}
               faces={faces}
-              onPick={mentions.insert}
+              onPick={insertMention}
             />
           ) : null}
         </div>
@@ -2367,8 +2954,10 @@ export function RoomView({
                       </MenuItem>
                       <MenuItem
                         icon="arrow-right-left"
-                        disabled
-                        right={<span className="pj-soon">soon</span>}
+                        onClick={() => {
+                          setChipOpen(false);
+                          setContinueOpen(true);
+                        }}
                       >
                         Continue in another project…
                       </MenuItem>
@@ -2430,6 +3019,73 @@ export function RoomView({
                 </Menu>
               </>
             )}
+            {/* Spec 94 wave 2: the composer agent / To chip. */}
+            <span className="gc-chat-chip-wrap">
+              <button
+                type="button"
+                className="gc-chat-chip"
+                aria-label={team ? "Group chat recipients" : "Agent of this chat"}
+                aria-haspopup="menu"
+                aria-expanded={chatWithOpen}
+                onClick={() => setChatWithOpen((value) => !value)}
+              >
+                {team ? (
+                  <>
+                    <span className="gc-to-prefix">{"To "}</span>
+                    {draftMentions.length > 0 ? (
+                      <span className="gc-to-names">
+                        {draftMentions
+                          .map((name) => agentLabel(name, byName))
+                          .join(", ")}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="gc-to-stack" aria-hidden="true">
+                          {mentionNames.slice(0, 3).map((name) => (
+                            <AgentFace
+                              key={name}
+                              name={name}
+                              color={faces[name]?.color}
+                              size={18}
+                            />
+                          ))}
+                        </span>
+                        <span className="gc-to-name">
+                          {displayLabel(room)}
+                        </span>
+                        <span className="gc-to-count">
+                          {" · " + teamAgents + " agents"}
+                        </span>
+                      </>
+                    )}
+                    <Ic name="chevron-down" size={12} />
+                  </>
+                ) : (
+                  <>
+                    <AgentAvatar
+                      name={room.name}
+                      color={gr8rColor(room.color)}
+                      size="sm"
+                      aria-hidden="true"
+                    />
+                    <span className="gc-to-name">{displayLabel(room)}</span>
+                    <Ic name="chevron-down" size={12} />
+                  </>
+                )}
+              </button>
+              {chatWithOpen ? (
+                <ChatWithMenu
+                  project={activeProjectForDialogs}
+                  current={{
+                    kind: team ? "group" : "agent",
+                    name: room.name,
+                  }}
+                  onPick={pickChat}
+                  onNewGroup={() => setChatWithOpen(false)}
+                  onAddAgent={() => setChatWithOpen(false)}
+                />
+              ) : null}
+            </span>
             {team ? (
               <Button
                 size="sm"
@@ -2489,6 +3145,34 @@ export function RoomView({
           inputRef.current?.focus();
         }}
         onPick={pickProject}
+      />
+      {/* Spec 94 wave 2: invite, send-to-agent and continue-elsewhere dialogs. */}
+      {invite && activeProjectForDialogs ? (
+        <InviteDialog
+          project={activeProjectForDialogs}
+          fromAgent={room.name}
+          invitee={invite.invitee}
+          inProject={invite.inProject}
+          open
+          onClose={() => setInvite(null)}
+          onInvited={handleInvited}
+        />
+      ) : null}
+      {sendFile && activeProjectForDialogs ? (
+        <SendToAgentDialog
+          project={activeProjectForDialogs}
+          file={sendFile.file}
+          fromAgent={sendFile.fromAgent}
+          open
+          onClose={() => setSendFile(null)}
+        />
+      ) : null}
+      <ContinueElsewhereDialog
+        fromProject={fixedProject}
+        agent={room.name}
+        sessionId={newestId}
+        open={continueOpen}
+        onClose={() => setContinueOpen(false)}
       />
     </div>
   );

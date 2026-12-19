@@ -4,11 +4,12 @@ import { AttachButton } from "./attachments";
 import { errorMessage } from "../api/client";
 import { roomSegments, sendToRoom } from "../api/rooms";
 import type { RoomRow } from "../api/rooms";
-import { listProjectChats } from "../api/projects";
-import type { Project, ProjectChat } from "../api/projects";
+import { listProjectChats, listProjectGroups } from "../api/projects";
+import type { Project, ProjectChat, ProjectGroup } from "../api/projects";
 import { ProjectIcon } from "./project-icon";
 import { RoomView } from "./room-timeline";
 import { agentLabel } from "./agent-label";
+import { AgentAvatarStack } from "./agent-avatar";
 import { useRooms } from "./presence";
 import "../styles/pages/project-panel.css";
 
@@ -29,6 +30,19 @@ function isWorking(status: string): boolean {
   return status === "running";
 }
 
+type RailBucket = "needs" | "working" | "recent";
+
+function groupBucket(name: string, byName: Record<string, RoomRow>): RailBucket {
+  const state = byName[name]?.presence?.state || "";
+  if (state === "waiting" || state === "problem") {
+    return "needs";
+  }
+  if (state === "working") {
+    return "working";
+  }
+  return "recent";
+}
+
 function statusTone(status: string): string {
   if (isNeeds(status)) {
     return "amber";
@@ -46,6 +60,7 @@ function tabHref(project: Project, tab: string): string {
 export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewProps) {
   const { byName } = useRooms();
   const [chats, setChats] = useState<ProjectChat[]>([]);
+  const [projectGroups, setProjectGroups] = useState<ProjectGroup[]>([]);
 
   useEffect(() => {
     let alive = true;
@@ -53,6 +68,20 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
       .then((list) => {
         if (alive) {
           setChats(Array.isArray(list) ? list : []);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [project.id]);
+
+  useEffect(() => {
+    let alive = true;
+    void listProjectGroups(project.id)
+      .then((list) => {
+        if (alive) {
+          setProjectGroups(Array.isArray(list) ? list : []);
         }
       })
       .catch(() => undefined);
@@ -84,24 +113,29 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
   const groups = useMemo(
     () => [
       {
-        key: "needs",
+        key: "needs" as const,
         label: "Needs you",
         items: chats.filter((chat) => isNeeds(chat.status)),
       },
       {
-        key: "working",
+        key: "working" as const,
         label: "Working",
         items: chats.filter((chat) => isWorking(chat.status)),
       },
       {
-        key: "recent",
+        key: "recent" as const,
         label: "Recent",
         items: chats.filter(
           (chat) => !isNeeds(chat.status) && !isWorking(chat.status)
         ),
       },
-    ],
-    [chats]
+    ].map((bucket) => ({
+      ...bucket,
+      groupChats: projectGroups.filter(
+        (entry) => groupBucket(entry.name, byName) === bucket.key
+      ),
+    })),
+    [chats, projectGroups, byName]
   );
 
   function chatHref(chat: ProjectChat): string {
@@ -159,7 +193,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
         </nav>
         <div className="pcv-chats">
           {groups.map((group) =>
-            group.items.length === 0 ? null : (
+            group.items.length === 0 && group.groupChats.length === 0 ? null : (
               <div className="pcv-group" key={group.key}>
                 <div className="pj-section-label">{group.label}</div>
                 {group.items.map((chat) => (
@@ -182,6 +216,57 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
                     <span className={"pcv-chat-dot " + statusTone(chat.status)} />
                   </a>
                 ))}
+                {group.groupChats.map((entry) => {
+                  const members = Array.from(
+                    new Set(
+                      [entry.lead, ...(entry.members || [])].filter(Boolean)
+                    )
+                  );
+                  const name = entry.display_name || entry.name;
+                  const chatsCount = entry.chats || 0;
+                  return (
+                    <a
+                      key={"group-" + entry.name}
+                      className={
+                        "pcv-chat pcv-groupchat" +
+                        (agent === entry.name ? " is-on" : "")
+                      }
+                      href={
+                        "#/projects/" +
+                        encodeURIComponent(project.id) +
+                        "/chats/" +
+                        encodeURIComponent(entry.name)
+                      }
+                    >
+                      <AgentAvatarStack
+                        size="sm"
+                        max={3}
+                        className="pcv-group-avs"
+                        items={members.map((member) => ({ name: member }))}
+                      />
+                      <span className="pcv-chat-main">
+                        <span className="pcv-chat-title">{name}</span>
+                        <span className="pcv-chat-agent">
+                          {members.length +
+                            (members.length === 1 ? " agent" : " agents") +
+                            " · " +
+                            chatsCount +
+                            (chatsCount === 1 ? " chat" : " chats")}
+                        </span>
+                      </span>
+                      <span
+                        className={
+                          "pcv-chat-dot " +
+                          (group.key === "working"
+                            ? "accent"
+                            : group.key === "needs"
+                              ? "amber"
+                              : "")
+                        }
+                      />
+                    </a>
+                  );
+                })}
               </div>
             )
           )}
