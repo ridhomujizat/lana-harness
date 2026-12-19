@@ -257,3 +257,15 @@ func (rn *Runner) deferInvalidInput(call core.ToolCall, out core.ToolOutput, ena
 	}
 	return out.Output + "\n\n" + spec.Description + "\nInput schema: " + string(schema)
 }
+
+// Keep learning guidance visible without loading specialist tool schemas.
+func learningTools(active, deferred []string) []string {
+	var notes []string
+	for _, name := range deferred {
+		switch name {
+		case "memory_write", "knowledge_search", "skill_write":
+			notes = append(notes, name)
+		}
+	}
+	return enabledTools(active, notes)
+}

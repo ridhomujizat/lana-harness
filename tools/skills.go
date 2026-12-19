@@ -21,7 +21,7 @@ type skillWriteTool struct{}
 
 // skillLoadGuidance is the head-prompt note shown when skill_load is offered
 // (REQ-ECX-011). The skill list itself stays in the # Skills section.
-const skillLoadGuidance = "Call skill_load with a skill's name before following that skill; the loaded text is the current procedure, and the list in the prompt is only an index."
+const skillLoadGuidance = "Call skill_load with a skill's name before following that skill; the loaded text is the current procedure, and the list in the prompt is only an index. Load a matching skill before researching online. Check the installed version and consult external documentation for gaps or changes."
 
 // skillWriteGuidance is the head-prompt note shown when skill_write is offered
 // (REQ-DKN-052).

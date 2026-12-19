@@ -626,6 +626,9 @@ func (rn *Runner) buildPrompt(res resolvedAgent, skills []agenthome.Skill, unava
 		}
 		in.RelevantMemory = rn.relevantMemory(ownerText, in.Memory)
 	}
+	if containsString(toolNames, "skill_load") {
+		in.RelevantSkills = agenthome.MatchingSkills(ownerText, skills)
+	}
 	in.RelevantKnowledge = rn.relevantKnowledge(ownerText, res.name, toolNames)
 	slog.Debug("system prompt", "agent", res.name, "user_chars", agenthome.Size(in.User), "memory_chars", agenthome.Size(in.Memory))
 	// Spec 94 REQ-PJ-005, REQ-PJ-006: the project hook renders the project
@@ -1339,7 +1342,7 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 			resolved.deferred = deferrable
 			// Pass all enabled tools (active + deferred) for knowledge auto-recall
 			// so deferring knowledge_search never silently disables per-turn recall.
-			built, err := rn.buildPrompt(resolved, skills, unavailable, rn.toolNotes(turnTools), len(resolved.mcp) > 0, ownerText, enabledTools(turnTools, deferrable))
+			built, err := rn.buildPrompt(resolved, skills, unavailable, rn.toolNotes(learningTools(turnTools, deferrable)), len(resolved.mcp) > 0, ownerText, enabledTools(turnTools, deferrable))
 			if err != nil {
 				runErr = runtimeError(err)
 				reason = "error"
@@ -1834,7 +1837,8 @@ finished:
 	if cfg, ok := rn.reg.AgentConfig(lastResolved.name); ok && captureEligibleWithDeferred(reason, lastResolved.child, ownerMessage, lastSpecs, deferrable, cfg) {
 		if c := rn.reg.memoryCapturer(); c != nil {
 			c.Capture(core.CaptureRequest{
-				SessionID: rn.sessionID, TurnID: turnID, AgentName: lastResolved.name,
+				CaptureSkills: reason == "end_turn" && (hasToolSpec(lastSpecs, "skill_write") || containsString(deferrable, "skill_write")),
+				SessionID:     rn.sessionID, TurnID: turnID, AgentName: lastResolved.name,
 				Home: rn.reg.home, Provider: lastResolved.provider, Model: lastResolved.model,
 				Targets: lastResolved.chain, Requested: lastResolved.requested,
 				System: prompt, Tools: lastSpecs, ReasoningEffort: lastResolved.reasoningEffort,

@@ -166,9 +166,11 @@ func (s *Service) run(req core.CaptureRequest) {
 	}
 	userEntries, _ := agenthome.ReadEntries(agenthome.SharedUser(req.Home))
 	memoryEntries, _ := agenthome.ReadEntries(agenthome.Paths(req.Home, req.AgentName).Memory)
+	learn := req.CaptureSkills && reusableTurn(history)
+	instruction := captureInstruction(userEntries, memoryEntries, learn)
 	messages := []core.Message{
 		{Role: core.RoleUser, Content: []core.ContentBlock{
-			{Kind: core.BlockText, Text: "<latest-turn>\n" + transcript + "\n</latest-turn>\n\n" + captureInstruction(userEntries, memoryEntries)},
+			{Kind: core.BlockText, Text: "<latest-turn>\n" + transcript + "\n</latest-turn>\n\n" + instruction},
 		}},
 	}
 	// REQ-RTR-007: the pass goes through the turn's chain, so it gets the
@@ -200,7 +202,15 @@ func (s *Service) run(req core.CaptureRequest) {
 		return
 	}
 	valid := make([]core.MemoryOp, 0, len(ops))
-	for _, op := range ops {
+	for _, item := range ops {
+		op := item.MemoryOp
+		if op.Target == "skill" {
+			if learn && op.Action == "propose" {
+				s.stageSkill(req, item)
+				learn = false
+			}
+			continue
+		}
 		normalized, scopeErr := normalizeOpScopeErr(op)
 		if scopeErr != nil {
 			reason := "scope policy rejected"
@@ -496,12 +506,12 @@ func withoutImages(messages []core.Message) []core.Message {
 
 // parseOps strips a ```/```json fence and parses a JSON array of operations. It
 // reports false when the reply is not a JSON array (REQ-MEM-013).
-func parseOps(text string) ([]core.MemoryOp, bool) {
+func parseOps(text string) ([]captureOp, bool) {
 	trimmed := stripFence(strings.TrimSpace(text))
 	if !strings.HasPrefix(trimmed, "[") {
 		return nil, false
 	}
-	var ops []core.MemoryOp
+	var ops []captureOp
 	if err := json.Unmarshal([]byte(trimmed), &ops); err != nil {
 		return nil, false
 	}

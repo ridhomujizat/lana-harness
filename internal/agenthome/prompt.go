@@ -70,6 +70,7 @@ type PromptInput struct {
 	// of the knowledge pages picked for this turn's first user message
 	// (REQ-KNW-050).
 	RelevantKnowledge []string
+	RelevantSkills    []string
 	// Jobs is the background-jobs context line, empty when the session has no
 	// jobs (REQ-JOB-017).
 	Jobs string
@@ -280,6 +281,9 @@ func ContextBlock(in PromptInput) string {
 		for _, entry := range in.RelevantMemory {
 			lines = append(lines, "- "+entry)
 		}
+	}
+	if len(in.RelevantSkills) > 0 {
+		lines = append(lines, "Load matching skills with skill_load before web research: "+strings.Join(in.RelevantSkills, ", "))
 	}
 	if len(in.RelevantKnowledge) > 0 {
 		lines = append(lines, "relevant knowledge:")
