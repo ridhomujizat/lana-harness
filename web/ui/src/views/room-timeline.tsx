@@ -73,7 +73,6 @@ import {
 } from "./group-status";
 import type { GroupLive } from "./group-status";
 import { ChatWithMenu } from "./chat-with-menu";
-import type { ChatTarget } from "./chat-with-menu";
 import { InviteDialog } from "./project-invite";
 import { SendToAgentDialog } from "./project-send";
 import { ContinueElsewhereDialog } from "./project-continue";
@@ -85,6 +84,8 @@ import type { ChatTurn, LiveTurnState, ReplyTarget, ThreadItem } from "./turn";
 /* The room timeline of REQ-ROOM-002 to REQ-ROOM-005. It joins the room's
    segments into one bottom-anchored thread, streams the newest segment like
    the session view, and sends messages through API-ROOM-003. */
+
+type ChatTarget = { kind: "agent" | "group"; name: string };
 
 const LIMIT = 5;
 const STICK_THRESHOLD = 96;
@@ -617,6 +618,7 @@ export function RoomView({
   const [chipOpen, setChipOpen] = useState(false);
   const [chipStart, setChipStart] = useState(false);
   const chipRef = useRef<HTMLSpanElement>(null);
+  const chatChipRef = useRef<HTMLSpanElement>(null);
   /* null = follow the current topic; a string ("" is the Desk) arms the next
      message as a new topic in that project. */
   const [armedProject, setArmedProject] = useState<string | null>(null);
@@ -3020,7 +3022,7 @@ export function RoomView({
               </>
             )}
             {/* Spec 94 wave 2: the composer agent / To chip. */}
-            <span className="gc-chat-chip-wrap">
+            <span className="gc-chat-chip-wrap" ref={chatChipRef}>
               <button
                 type="button"
                 className="gc-chat-chip"
@@ -3073,13 +3075,13 @@ export function RoomView({
                   </>
                 )}
               </button>
-              {chatWithOpen ? (
+              {chatWithOpen && activeProjectForDialogs ? (
                 <ChatWithMenu
                   project={activeProjectForDialogs}
-                  current={{
-                    kind: team ? "group" : "agent",
-                    name: room.name,
-                  }}
+                  current={room.name}
+                  open
+                  onClose={() => setChatWithOpen(false)}
+                  anchorRef={chatChipRef}
                   onPick={pickChat}
                   onNewGroup={() => setChatWithOpen(false)}
                   onAddAgent={() => setChatWithOpen(false)}
@@ -3167,13 +3169,15 @@ export function RoomView({
           onClose={() => setSendFile(null)}
         />
       ) : null}
-      <ContinueElsewhereDialog
-        fromProject={fixedProject}
-        agent={room.name}
-        sessionId={newestId}
-        open={continueOpen}
-        onClose={() => setContinueOpen(false)}
-      />
+      {continueOpen && activeProjectForDialogs ? (
+        <ContinueElsewhereDialog
+          fromProject={activeProjectForDialogs}
+          agent={room.name}
+          sessionId={newestId}
+          open
+          onClose={() => setContinueOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }
