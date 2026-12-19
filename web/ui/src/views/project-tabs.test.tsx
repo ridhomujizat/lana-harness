@@ -8,6 +8,8 @@ vi.mock("../api/projects", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/projects")>();
   return {
     ...actual,
+    getProjectInstructions: vi.fn(),
+    saveProjectInstructions: vi.fn(),
     listProjectAttachments: vi.fn(),
     listProjectChats: vi.fn(),
     listProjectGroups: vi.fn(),
@@ -96,16 +98,20 @@ vi.mock("./workbench-root", () => ({
 }));
 
 import { listAgents } from "../api/agents";
+import { ApiError } from "../api/client";
 import {
   createProjectGroup,
+  getProjectInstructions,
   listProjectAttachments,
   listProjectChats,
   listProjectGroups,
   projectAttachmentURL,
   removeProject,
   removeProjectGroup,
+  saveProjectInstructions,
   updateProject,
 } from "../api/projects";
+import type { ProjectInstructionsFile } from "../api/projects";
 import { cancelTurn } from "../api/turns";
 import { listWorkbenchFolders } from "../api/workbench";
 import { getGitStatus, getGitTree, listFolder, readPlainFile } from "../api/workbench-git";
@@ -215,6 +221,8 @@ beforeEach(() => {
   vi.mocked(listProjectGroups).mockReset();
   vi.mocked(createProjectGroup).mockReset();
   vi.mocked(removeProjectGroup).mockReset();
+  vi.mocked(getProjectInstructions).mockReset();
+  vi.mocked(saveProjectInstructions).mockReset();
   vi.mocked(listProjectAttachments).mockResolvedValue([]);
   vi.mocked(listProjectChats).mockResolvedValue([]);
   vi.mocked(listProjectGroups).mockResolvedValue([]);
@@ -354,165 +362,168 @@ describe("ProjectFilesTab", () => {
 /* Instructions                                                       */
 /* ------------------------------------------------------------------ */
 
+function instructionsFile(
+  overrides: Partial<ProjectInstructionsFile> = {}
+): ProjectInstructionsFile {
+  return {
+    file: "AGENTS.md",
+    exists: true,
+    text: "# Project guide",
+    size: 15,
+    mod_time: 1766130000,
+    ...overrides,
+  };
+}
+
 describe("ProjectInstructionsTab", () => {
-  it("reads the folder instructions read-only and opens Workbench", async () => {
-    vi.mocked(readPlainFile).mockResolvedValue({
-      path: "/Users/me/Postmen/AGENTS.md",
-      kind: "text",
-      size: 15,
-      lines: 1,
-      language: "markdown",
-      text: "# Project guide",
-    });
+  it("shows the instruction file read-only with an Edit button and no Workbench links", async () => {
+    vi.mocked(getProjectInstructions).mockResolvedValue(instructionsFile());
     render(<ProjectInstructionsTab project={project()} onChange={vi.fn()} />);
     expect(
       screen.getByText("Agents read this file at the start of every chat.")
     ).toBeTruthy();
     expect(screen.getByText("Postmen/AGENTS.md")).toBeTruthy();
     expect(await screen.findByText("# Project guide")).toBeTruthy();
-    expect(readPlainFile).toHaveBeenCalledWith("/Users/me/Postmen/AGENTS.md");
-    const open = screen.getByRole("link", { name: "Open" });
-    expect(open.getAttribute("href")).toBe(
-      "#/workbench?dir=" + encodeURIComponent("/Users/me/Postmen")
-    );
+    expect(getProjectInstructions).toHaveBeenCalledWith("p1");
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Open" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open folder" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(screen.queryByText("Source")).toBeNull();
-    expect(screen.queryByLabelText("Source")).toBeNull();
     expect(screen.queryByText("Extra notes")).toBeNull();
-    expect(screen.queryByText("Write them in Lana")).toBeNull();
-    expect(screen.queryByText("Lana text")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(updateProject).not.toHaveBeenCalled();
   });
 
-  it("shows AGENTS.md text when readPlainFile returns a raw_url descriptor", async () => {
-    vi.mocked(readPlainFile).mockResolvedValue({
-      path: "/Users/me/Postmen/AGENTS.md",
-      name: "AGENTS.md",
-      dir: "/Users/me/Postmen",
-      kind: "markdown",
-      size: 28,
-      line: 0,
-      col: 0,
-      url: "/v1/workbench/preview/tok/AGENTS.md?view=1",
-      raw_url: "/v1/workbench/preview/tok/AGENTS.md?raw=1",
-    });
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      text: async () => "# Raw guide\n",
-    } as Response);
-    vi.stubGlobal("fetch", fetchMock);
+  it("edits in place and saves with the loaded mod time", async () => {
+    vi.mocked(getProjectInstructions).mockResolvedValue(instructionsFile());
+    vi.mocked(saveProjectInstructions).mockResolvedValue(
+      instructionsFile({ text: "# Updated", size: 9, mod_time: 1766130100 })
+    );
     render(<ProjectInstructionsTab project={project()} onChange={vi.fn()} />);
-    expect(await screen.findByText("# Raw guide")).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledWith("/v1/workbench/preview/tok/AGENTS.md?raw=1", {
-      credentials: "same-origin",
-    });
+    await screen.findByText("# Project guide");
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+    expect(box.value).toBe("# Project guide");
+    expect(screen.getByText("Saved to Postmen/AGENTS.md")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+
+    fireEvent.change(box, { target: { value: "# Updated" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(saveProjectInstructions).toHaveBeenCalledWith("p1", {
+        file: "AGENTS.md",
+        text: "# Updated",
+        expected_mod_time: 1766130000,
+      })
+    );
+    expect(await screen.findByText("# Updated")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("falls back to CLAUDE.md before PROJECT.md", async () => {
-    vi.mocked(readPlainFile).mockResolvedValue({
-      path: "/Users/me/Postmen/CLAUDE.md",
-      kind: "text",
-      size: 13,
-      lines: 1,
-      language: "markdown",
-      text: "Claude hints",
-    });
-    render(
-      <ProjectInstructionsTab
-        project={project({
-          folder_info: {
-            exists: true,
-            git: false,
-            agents_md: false,
-            project_md: true,
-            claude_md: true,
-          },
-        })}
-        onChange={vi.fn()}
-      />
+  it("creates AGENTS.md when the folder has no instruction file", async () => {
+    vi.mocked(getProjectInstructions).mockResolvedValue(
+      instructionsFile({ exists: false, text: "", size: 0, mod_time: 0 })
     );
-    expect(await screen.findByText("Claude hints")).toBeTruthy();
-    expect(screen.getByText("Postmen/CLAUDE.md")).toBeTruthy();
-    expect(readPlainFile).toHaveBeenCalledWith("/Users/me/Postmen/CLAUDE.md");
+    vi.mocked(saveProjectInstructions).mockResolvedValue(
+      instructionsFile({ text: "# New", size: 5, mod_time: 1766130200 })
+    );
+    render(<ProjectInstructionsTab project={project()} onChange={vi.fn()} />);
+
+    expect(await screen.findByText("No AGENTS.md in this folder yet.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Create AGENTS.md" }));
+    const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+    expect(box.value).toBe("");
+
+    fireEvent.change(box, { target: { value: "# New" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(saveProjectInstructions).toHaveBeenCalledWith("p1", {
+        file: "AGENTS.md",
+        text: "# New",
+        expected_mod_time: 0,
+      })
+    );
+    expect(await screen.findByText("# New")).toBeTruthy();
   });
 
-  it("uses PROJECT.md when it is the only instructions file", async () => {
-    vi.mocked(readPlainFile).mockResolvedValue({
-      path: "/Users/me/Postmen/PROJECT.md",
-      kind: "text",
-      size: 13,
-      lines: 1,
-      language: "markdown",
-      text: "Project hints",
-    });
-    render(
-      <ProjectInstructionsTab
-        project={project({
-          folder_info: {
-            exists: true,
-            git: false,
-            agents_md: false,
-            project_md: true,
-            claude_md: false,
-          },
-        })}
-        onChange={vi.fn()}
-      />
+  it("shows the stale file message with a Reload button", async () => {
+    vi.mocked(getProjectInstructions).mockResolvedValue(instructionsFile());
+    vi.mocked(saveProjectInstructions).mockRejectedValue(
+      new ApiError(409, "stale_file", "file changed on disk")
     );
-    expect(await screen.findByText("Project hints")).toBeTruthy();
-    expect(screen.getByText("Postmen/PROJECT.md")).toBeTruthy();
-    expect(readPlainFile).toHaveBeenCalledWith("/Users/me/Postmen/PROJECT.md");
+    render(<ProjectInstructionsTab project={project()} onChange={vi.fn()} />);
+    await screen.findByText("# Project guide");
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "# Mine" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText("The file changed on disk. Reload it?")
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+    expect(screen.getByRole("textbox")).toBeTruthy();
   });
 
-  it("shows the empty box and Open folder when the folder has no instructions file", () => {
-    render(
-      <ProjectInstructionsTab
-        project={project({
-          folder_info: {
-            exists: true,
-            git: false,
-            agents_md: false,
-            project_md: false,
-            claude_md: false,
-          },
-        })}
-        onChange={vi.fn()}
-      />
+  it("shows other save errors inline", async () => {
+    vi.mocked(getProjectInstructions).mockResolvedValue(instructionsFile());
+    vi.mocked(saveProjectInstructions).mockRejectedValue(
+      new ApiError(413, "too_large", "instructions file is larger than 256 KB")
     );
-    expect(screen.getByText("No AGENTS.md in this folder yet.")).toBeTruthy();
-    const open = screen.getByRole("link", { name: "Open folder" });
-    expect(open.getAttribute("href")).toBe(
-      "#/workbench?dir=" + encodeURIComponent("/Users/me/Postmen")
-    );
-    expect(readPlainFile).not.toHaveBeenCalled();
-    expect(screen.queryByText("Write them in Lana")).toBeNull();
-    expect(screen.queryByText("Lana text")).toBeNull();
-    expect(screen.queryByText("Extra notes")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-    expect(updateProject).not.toHaveBeenCalled();
+    render(<ProjectInstructionsTab project={project()} onChange={vi.fn()} />);
+    await screen.findByText("# Project guide");
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "# Big" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText("instructions file is larger than 256 KB")
+    ).toBeTruthy();
+    expect(screen.queryByText("The file changed on disk. Reload it?")).toBeNull();
   });
 
-  it("never shows editing controls or calls updateProject", async () => {
-    vi.mocked(readPlainFile).mockResolvedValue({
-      path: "/Users/me/Postmen/AGENTS.md",
-      kind: "text",
-      size: 15,
-      lines: 1,
-      language: "markdown",
-      text: "# Project guide",
-    });
-    const onChange = vi.fn();
-    render(<ProjectInstructionsTab project={project()} onChange={onChange} />);
-    expect(await screen.findByText("# Project guide")).toBeTruthy();
-    expect(screen.queryByText("Lana text")).toBeNull();
-    expect(screen.queryByText("Extra notes")).toBeNull();
-    expect(screen.queryByText("Write them in Lana")).toBeNull();
-    expect(screen.queryByRole("tab", { name: "Write them in Lana" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Revert" })).toBeNull();
-    expect(updateProject).not.toHaveBeenCalled();
-    expect(onChange).not.toHaveBeenCalled();
+  it("saves with Cmd/Ctrl+S and cancels with Escape, confirming when dirty", async () => {
+    vi.mocked(getProjectInstructions).mockResolvedValue(instructionsFile());
+    vi.mocked(saveProjectInstructions).mockResolvedValue(
+      instructionsFile({ text: "# Via key", size: 8, mod_time: 1766130300 })
+    );
+    render(<ProjectInstructionsTab project={project()} onChange={vi.fn()} />);
+    await screen.findByText("# Project guide");
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "# Via key" } });
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await waitFor(() =>
+      expect(saveProjectInstructions).toHaveBeenCalledWith("p1", {
+        file: "AGENTS.md",
+        text: "# Via key",
+        expected_mod_time: 1766130000,
+      })
+    );
+    expect(await screen.findByText("# Via key")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("textbox")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "# Dirty" } });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(confirm).toHaveBeenCalled();
+      expect(screen.getByRole("textbox")).toBeTruthy();
+      confirm.mockReturnValue(true);
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByRole("textbox")).toBeNull();
+    } finally {
+      confirm.mockRestore();
+    }
   });
 });
 

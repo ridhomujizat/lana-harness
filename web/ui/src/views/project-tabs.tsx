@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { listAgents, type Agent } from "../api/agents";
-import { ApiError, errorMessage } from "../api/client";
+import { errorMessage, isErrorCode } from "../api/client";
 import {
+  getProjectInstructions,
   listProjectAttachments,
   listProjectChats,
   listProjectGroups,
@@ -10,16 +11,17 @@ import {
   PROJECT_ICONS,
   projectAttachmentURL,
   removeProject,
+  saveProjectInstructions,
   updateProject,
   type Project,
   type ProjectAttachment,
   type ProjectChat,
   type ProjectColor,
   type ProjectGroup,
+  type ProjectInstructionsFile,
   type ProjectPatch,
 } from "../api/projects";
 import { cancelTurn } from "../api/turns";
-import { readTextFile } from "../api/workbench-git";
 import { formatBytes } from "../lib/attachment-blocks";
 import { agentCssColor } from "../lib/pixel-avatar";
 import {
@@ -207,6 +209,11 @@ export function ProjectFilesTab({ project }: { project: Project; onChange: (p: P
 /* Instructions (PR · 7)                                              */
 /* ------------------------------------------------------------------ */
 
+type InstructionsResult =
+  | { id: string; status: "loading" }
+  | { id: string; status: "ready"; file: ProjectInstructionsFile }
+  | { id: string; status: "error"; error: string };
+
 export function ProjectInstructionsTab({
   project,
 }: {
@@ -214,72 +221,201 @@ export function ProjectInstructionsTab({
   onChange: (p: Project) => void;
 }) {
   const folder = project.folder;
-  const info = project.folder_info;
-  const fileName = info.agents_md
-    ? "AGENTS.md"
-    : info.claude_md
-      ? "CLAUDE.md"
-      : info.project_md
-        ? "PROJECT.md"
-        : "";
-  const filePath = fileName ? folder.replace(/\/+$/, "") + "/" + fileName : "";
-  const [fileResult, setFileResult] = useState<{
-    path: string;
-    status: "ready" | "error";
-    text?: string;
-    error?: string;
-  } | null>(null);
+  const folderName = baseName(folder);
+  const [result, setResult] = useState<InstructionsResult | null>(null);
+  const [edit, setEdit] = useState<{ id: string; draft: string } | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [staleId, setStaleId] = useState<string | null>(null);
+  const [saveFailure, setSaveFailure] = useState<{ id: string; message: string } | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    if (!filePath) return;
     let cancelled = false;
-    readTextFile(filePath)
-      .then((text) => {
-        if (!cancelled) setFileResult({ path: filePath, status: "ready", text });
+    getProjectInstructions(project.id)
+      .then((next) => {
+        if (!cancelled) setResult({ id: project.id, status: "ready", file: next });
       })
       .catch((err) => {
-        if (cancelled) return;
-        let message: string;
-        if (err instanceof ApiError) {
-          message = errorMessage(err);
-        } else if (err instanceof Error && err.message) {
-          message = err.message === "not text" ? "This file is not shown as text." : err.message;
-        } else {
-          message = errorMessage(err);
+        if (!cancelled) {
+          setResult({ id: project.id, status: "error", error: errorMessage(err) });
         }
-        setFileResult({ path: filePath, status: "error", error: message });
       });
     return () => {
       cancelled = true;
     };
-  }, [filePath]);
+  }, [project.id]);
 
-  const fileCurrent = fileResult && fileResult.path === filePath ? fileResult : null;
-  const openFolderHref = "#/workbench?dir=" + encodeURIComponent(folder);
+  const current = result && result.id === project.id ? result : null;
+  const file = current && current.status === "ready" ? current.file : null;
+  const loadError = current && current.status === "error" ? current.error : "";
+  const fileName = file?.file || "AGENTS.md";
+  const editing = edit !== null && edit.id === project.id;
+  const draft = editing ? edit.draft : file?.text ?? "";
+  const saving = savingId === project.id;
+  const stale = staleId === project.id;
+  const saveError = saveFailure && saveFailure.id === project.id ? saveFailure.message : "";
+  const dirty = draft !== (file?.text ?? "");
+
+  const startEdit = () => {
+    if (!file) return;
+    setEdit({ id: project.id, draft: file.text });
+    setStaleId(null);
+    setSaveFailure(null);
+  };
+
+  const save = useCallback(() => {
+    if (!file || saving) return;
+    const id = project.id;
+    setSavingId(id);
+    setStaleId(null);
+    setSaveFailure(null);
+    saveProjectInstructions(id, {
+      file: file.file,
+      text: draft,
+      expected_mod_time: file.mod_time,
+    })
+      .then((next) => {
+        setSavingId(null);
+        setResult({ id, status: "ready", file: next });
+        setEdit(null);
+      })
+      .catch((err: unknown) => {
+        setSavingId(null);
+        if (isErrorCode(err, "stale_file")) {
+          setStaleId(id);
+        } else {
+          setSaveFailure({ id, message: errorMessage(err) });
+        }
+      });
+  }, [project.id, file, draft, saving]);
+
+  const cancel = useCallback(() => {
+    if (dirty && !window.confirm("Discard unsaved changes?")) return;
+    setEdit(null);
+    setStaleId(null);
+    setSaveFailure(null);
+  }, [dirty]);
+
+  const reload = useCallback(() => {
+    const id = project.id;
+    setStaleId(null);
+    setSaveFailure(null);
+    getProjectInstructions(id)
+      .then((next) => {
+        setResult({ id, status: "ready", file: next });
+        setEdit((cur) => (cur && cur.id === id ? { id, draft: next.text } : cur));
+      })
+      .catch((err) => {
+        setSaveFailure({ id, message: errorMessage(err) });
+      });
+  }, [project.id]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        save();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        cancel();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editing, save, cancel]);
+
+  useEffect(() => {
+    const element = textareaRef.current;
+    if (!editing || !element) return;
+    element.style.height = "auto";
+    if (element.scrollHeight > 0) {
+      element.style.height = Math.max(320, element.scrollHeight) + "px";
+    }
+  }, [editing, draft]);
 
   return (
     <div className="pt-tab pt-instructions">
       <p className="pt-note">Agents read this file at the start of every chat.</p>
 
-      {fileName ? (
-        <div className="pt-file-box">
-          <div className="pt-file-head">
-            <Ic name="file-text" size={15} />
-            <span className="pt-file-name">
-              {baseName(folder)}/{fileName}
-            </span>
-            <span className="pt-spacer" />
-            <Button as="a" size="sm" href={openFolderHref}>
-              Open
+      <div className="pt-file-box">
+        <div className="pt-file-head">
+          <Ic name="file-text" size={15} />
+          <span className="pt-file-name">
+            {folderName}/{fileName}
+          </span>
+          <span className="pt-spacer" />
+          {!editing && file ? (
+            <Button size="sm" icon="square-pen" onClick={startEdit}>
+              {file.exists ? "Edit" : `Create ${fileName}`}
             </Button>
-          </div>
+          ) : null}
+        </div>
+
+        {editing ? (
+          <>
+            <div className="pt-file-body is-editing">
+              {stale ? (
+                <div className="pt-file-stale" role="alert">
+                  <span>The file changed on disk. Reload it?</span>
+                  <Button size="sm" onClick={reload}>
+                    Reload
+                  </Button>
+                </div>
+              ) : null}
+              <textarea
+                ref={textareaRef}
+                className="textarea pt-file-textarea"
+                aria-label={fileName}
+                value={draft}
+                onChange={(event) =>
+                  setEdit((cur) =>
+                    cur && cur.id === project.id
+                      ? { id: cur.id, draft: event.target.value }
+                      : cur
+                  )
+                }
+                style={{
+                  fontFamily: "var(--mono)",
+                  fontSize: 13,
+                  lineHeight: 1.65,
+                }}
+              />
+              {saveError ? (
+                <p className="pt-error" role="alert">
+                  {saveError}
+                </p>
+              ) : null}
+            </div>
+            <div className="pt-file-foot">
+              <span className="pt-muted">
+                Saved to {folderName}/{fileName}
+              </span>
+              <span className="pt-spacer" />
+              <Button size="sm" onClick={cancel} disabled={saving}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={saving}
+                disabled={saving}
+                onClick={save}
+              >
+                Save
+              </Button>
+            </div>
+          </>
+        ) : (
           <div className="pt-file-body">
-            {!fileCurrent ? (
-              <p className="pt-note">Loading…</p>
-            ) : fileCurrent.status === "error" ? (
+            {loadError ? (
               <p className="pt-error" role="alert">
-                {fileCurrent.error}
+                {loadError}
               </p>
+            ) : !file ? (
+              <p className="pt-note">Loading…</p>
+            ) : !file.exists ? (
+              <p className="pt-file-empty-line">No {fileName} in this folder yet.</p>
             ) : (
               <pre
                 className="pt-file-text"
@@ -290,19 +426,12 @@ export function ProjectInstructionsTab({
                   whiteSpace: "pre-wrap",
                 }}
               >
-                {fileCurrent.text ?? ""}
+                {file.text}
               </pre>
             )}
           </div>
-        </div>
-      ) : (
-        <div className="pt-file-empty">
-          <p>No AGENTS.md in this folder yet.</p>
-          <Button as="a" size="sm" href={openFolderHref}>
-            Open folder
-          </Button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

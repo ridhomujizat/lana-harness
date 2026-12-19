@@ -262,3 +262,29 @@ export function createProjectGroup(id: string, input: { name?: string; display_n
 export function removeProjectGroup(id: string, name: string): Promise<void> {
   return request("DELETE", `/v1/projects/${encodeURIComponent(id)}/groups/${encodeURIComponent(name)}`);
 }
+
+export interface ProjectInstructionsFile {
+  file: string;
+  exists: boolean;
+  text: string;
+  size: number;
+  mod_time: number;
+}
+
+export function getProjectInstructions(id: string): Promise<ProjectInstructionsFile> {
+  return request<ProjectInstructionsFile>(
+    "GET",
+    `/v1/projects/${encodeURIComponent(id)}/instructions`
+  );
+}
+
+export function saveProjectInstructions(
+  id: string,
+  input: { file?: string; text: string; expected_mod_time?: number }
+): Promise<ProjectInstructionsFile> {
+  return request<ProjectInstructionsFile>(
+    "PUT",
+    `/v1/projects/${encodeURIComponent(id)}/instructions`,
+    input
+  );
+}

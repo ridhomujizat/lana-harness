@@ -7,6 +7,7 @@ import {
   getAgentDesk,
   getFolderInfo,
   getProject,
+  getProjectInstructions,
   linkProjectChats,
   listFolderCandidates,
   listProjectAttachments,
@@ -14,9 +15,10 @@ import {
   listProjects,
   projectAttachmentURL,
   removeProject,
+  saveProjectInstructions,
   updateProject,
 } from "./projects";
-import type { Project, ProjectChat } from "./projects";
+import type { Project, ProjectChat, ProjectInstructionsFile } from "./projects";
 
 function response(status: number, body: unknown): Response {
   return {
@@ -270,6 +272,35 @@ describe("api/projects", () => {
       method: "GET",
       path: "/v1/agents/postman-creater/desk",
     });
+  });
+
+  it("reads and writes project instructions", async () => {
+    const file: ProjectInstructionsFile = {
+      file: "AGENTS.md",
+      exists: true,
+      text: "# Guide",
+      size: 7,
+      mod_time: 1766130000,
+    };
+    fetchMock.mockResolvedValueOnce(response(200, file));
+    const got = await getProjectInstructions("post men");
+    expect(got).toEqual(file);
+    expect(call(0)).toMatchObject({
+      method: "GET",
+      path: "/v1/projects/post%20men/instructions",
+      body: undefined,
+    });
+
+    fetchMock.mockResolvedValueOnce(response(200, { ...file, text: "# New", mod_time: 1766130100 }));
+    const input = { file: "AGENTS.md", text: "# New", expected_mod_time: 1766130000 };
+    const saved = await saveProjectInstructions("post men", input);
+    expect(saved.text).toBe("# New");
+    expect(call(1)).toMatchObject({
+      method: "PUT",
+      path: "/v1/projects/post%20men/instructions",
+      body: input,
+    });
+    expect(call(1).headers["X-Lana-CSRF"]).toBe("csrf-1");
   });
 
   it("maps contract errors to ApiError", async () => {
