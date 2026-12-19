@@ -244,8 +244,10 @@ describe("Project chip (REQ-PJ-035)", () => {
     render(<RoomView room={room()} />);
     await screen.findByText("hello");
 
+    const input = screen.getByLabelText("Message dana") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "halo" } });
     fireEvent.click(await screen.findByRole("button", { name: "Project" }));
-    expect(await screen.findByText("Work on a project")).toBeTruthy();
+    expect(await screen.findByText("Choose a project")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: /Postmen/ }));
 
     await waitFor(() => {
@@ -254,8 +256,8 @@ describe("Project chip (REQ-PJ-035)", () => {
       expect(chip?.textContent).toContain("Postmen");
     });
 
-    const input = screen.getByLabelText("Message dana") as HTMLTextAreaElement;
-    fireEvent.change(input, { target: { value: "halo" } });
+    expect(screen.queryByText("in Postmen")).toBeNull();
+    expect(input.value).toBe("halo");
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
 
     await waitFor(() => {
@@ -335,11 +337,11 @@ describe("Project chip (REQ-PJ-035)", () => {
     expect(later.disabled).toBe(false);
     expect(later.textContent).not.toContain("soon");
 
-    /* New chat in another project opens the start menu. */
+    /* The same picker opens from an existing project. */
     fireEvent.click(
       screen.getByRole("menuitem", { name: /New chat in another project/ })
     );
-    expect(await screen.findByText("Start this chat in")).toBeTruthy();
+    expect(await screen.findByText("Choose another project")).toBeTruthy();
   });
 });
 
@@ -400,7 +402,8 @@ describe("Room header actions", () => {
   it("labels the project toggle Project when the chat has no project", async () => {
     render(<RoomView room={room()} />);
     const toggle = await screen.findByRole("button", { name: "Project" });
-    expect(toggle.getAttribute("data-tip")).toBe("Project");
+    expect(toggle.textContent).toContain("Project");
+    expect(toggle.getAttribute("aria-haspopup")).toBe("dialog");
   });
 
   it("puts View profile first in the chat actions menu and navigates there", async () => {

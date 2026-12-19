@@ -322,7 +322,7 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
               options={FILTERS.map((entry) => ({
                 value: entry.key,
                 label: entry.label + " ",
-                count: countFor(entry.key),
+                count: countFor(entry.key) || undefined,
               }))}
             />
             <div className="rooms-list-body">

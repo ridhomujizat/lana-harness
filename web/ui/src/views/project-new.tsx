@@ -282,6 +282,8 @@ function ChooseChatsDialog({
 export interface NewProjectDialogProps {
   open: boolean;
   initialMode?: "create" | "link";
+  /** Projects created from a direct chat must include its agent. */
+  chatAgent?: string;
   onClose: () => void;
   onCreated: (project: Project) => void;
 }
@@ -289,6 +291,7 @@ export interface NewProjectDialogProps {
 export function NewProjectDialog({
   open,
   initialMode = "create",
+  chatAgent,
   onClose,
   onCreated,
 }: NewProjectDialogProps) {
@@ -301,7 +304,8 @@ export function NewProjectDialog({
   const [folder, setFolder] = useState("");
   const [description, setDescription] = useState("");
   const [agents, setAgents] = useState<Agent[]>([]);
-  const [lead, setLead] = useState("");
+  const [selectedLead, setLead] = useState("");
+  const lead = chatAgent || selectedLead;
   const [members, setMembers] = useState<string[]>([]);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [info, setInfo] = useState<FolderInfo | null>(null);
@@ -547,7 +551,12 @@ export function NewProjectDialog({
     </Popover>
   );
 
-  const leadField = (
+  const leadField = chatAgent ? (
+    <div className="pj-chat-lead">
+      <AgentAvatar name={chatAgent} size="sm" />
+      <span>{displayLabel(agents.find((agent) => agent.name === chatAgent)) || chatAgent} will lead this project.</span>
+    </div>
+  ) : (
     <Field label="Lead agent">
       <Select
         value={lead}

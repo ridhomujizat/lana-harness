@@ -9,6 +9,7 @@ vi.mock("../api/projects", async (importOriginal) => {
   return {
     ...actual,
     listProjects: vi.fn(),
+    createProject: vi.fn(),
     listProjectChats: vi.fn(),
     listProjectAttachments: vi.fn(),
     listProjectGroups: vi.fn(),
@@ -36,7 +37,12 @@ vi.mock("../api/workbench-git", async (importOriginal) => {
     getGitFile: vi.fn(),
   };
 });
+vi.mock("../api/agents", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../api/agents")>(),
+  listAgents: async () => ({ agents: [{ name: "lana" }, { name: "postman-creater" }] }),
+}));
 vi.mock("./presence", () => ({
+  gr8rColor: () => "blue",
   useRooms: () => ({
     rows: [],
     byName: {},
@@ -62,6 +68,7 @@ vi.mock("./workbench-root", () => ({
 }));
 
 import {
+  createProject,
   listProjectAttachments,
   listProjectChats,
   listProjectGroups,
@@ -198,11 +205,10 @@ describe("Project panel (REQ-PJ-033)", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Agents/ }));
     expect(await screen.findByText("Lead")).toBeTruthy();
     expect(screen.getByText("Member")).toBeTruthy();
-    const invite = screen.getAllByRole("button", {
-      name: "Invite to this chat",
-    })[0] as HTMLButtonElement;
-    expect(invite.disabled).toBe(true);
-    expect(screen.getAllByText("soon").length).toBeGreaterThan(0);
+    expect(screen.getByText("This chat")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Chat" }).getAttribute("href")).toBe(
+      "#/projects/postmen/chats/ui-designer"
+    );
   });
 
   it("shows AGENTS.md text from a raw_url descriptor", async () => {
@@ -427,16 +433,67 @@ describe("Project panel (REQ-PJ-033)", () => {
 describe("Project panel without a project (CP · 3)", () => {
   it("lists the agent's projects and picks one", async () => {
     const { onClose, onPick } = renderPanel({ projectId: "" });
-    expect(await screen.findByText("Work on a project")).toBeTruthy();
-    expect(
-      screen.getByText(/Right now this chat runs on postman-creater's Desk\./)
-    ).toBeTruthy();
-
+    expect(screen.getByRole("dialog", { name: "Choose a project" })).toBeTruthy();
+    expect(screen.getByText("postman-creater's Desk")).toBeTruthy();
     const row = await screen.findByRole("button", { name: /Postmen/ });
     expect(row.textContent).toContain("4 chats · 1 needs you");
     fireEvent.click(row);
 
-    expect(onPick).toHaveBeenCalledWith("postmen");
+    expect(onPick).toHaveBeenCalledWith(project());
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("retries a failed list and leaves out archived and unrelated projects", async () => {
+    vi.mocked(listProjects).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([
+      project({ stats: { chats: 1, needs_you: 0, working: 0, last_active: 1 } }),
+      project({ id: "old", name: "Archived", archived_at: 1 }),
+      project({ id: "other", name: "Private", lead: "someone-else" }),
+    ]);
+    renderPanel({ projectId: "" });
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("1 chat")).toBeTruthy();
+    expect(screen.queryByText(/0 needs you|Archived|Private/)).toBeNull();
+  });
+
+  it("filters a long project list by name and recovers from no matches", async () => {
+    vi.mocked(listProjects).mockResolvedValueOnce(
+      Array.from({ length: 6 }, (_, i) => project({ id: String(i), name: "Site " + i }))
+    );
+    renderPanel({ projectId: "" });
+    const search = await screen.findByLabelText("Search projects");
+    fireEvent.change(search, { target: { value: "missing" } });
+    expect(screen.getByText("No matching projects.")).toBeTruthy();
+    fireEvent.change(search, { target: { value: "site 3" } });
+    expect(screen.getByText("Site 3")).toBeTruthy();
+    expect(screen.queryByText("Site 4")).toBeNull();
+  });
+
+  it("only shows projects that include the group and never assigns a group as lead", async () => {
+    vi.mocked(listProjects).mockResolvedValueOnce([
+      project({ groups: ["team"] }),
+      project({ id: "other", name: "Other" }),
+    ]);
+    renderPanel({ projectId: "", team: true, agent: "team" });
+    expect(await screen.findByText("Postmen")).toBeTruthy();
+    expect(screen.queryByText("Other")).toBeNull();
+    expect(screen.queryByRole("button", { name: "New project" })).toBeNull();
+  });
+
+  it("returns from linking and creates a project with the chat agent as lead", async () => {
+    vi.mocked(createProject).mockResolvedValue(project({ id: "new", name: "New" }));
+    const { onPick, onClose } = renderPanel({ projectId: "" });
+    fireEvent.click(await screen.findByRole("button", { name: "Use existing folder" }));
+    expect(screen.getByRole("button", { name: "Link project" })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "New project" }));
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "New" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    await waitFor(() => expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ id: "new" })));
+    expect(createProject).toHaveBeenCalledWith(expect.objectContaining({
+      lead: "postman-creater", name: "New", mode: "create",
+    }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

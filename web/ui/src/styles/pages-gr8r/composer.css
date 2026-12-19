@@ -162,7 +162,7 @@
   text-align: center;
 }
 
-/* In project and group chats the text and tools share one surface. */
+/* In page chats the text and tools share one surface. */
 .cx.is-compact .cx-shell {
   border-color: var(--cx-line-strong);
   border-radius: var(--r-lg);

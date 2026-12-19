@@ -834,18 +834,6 @@ export function RoomView({
   const projectTip = displayProject
     ? "Project · " + projectLabel(displayProject)
     : "Project";
-  /* The room agent's projects: lead or member. */
-  const agentProjects = useMemo(
-    () =>
-      projects.filter(
-        (entry) =>
-          !entry.archived_at &&
-          (entry.lead === room.name ||
-            (entry.members || []).includes(room.name))
-      ),
-    [projects, room.name]
-  );
-
   /* Spec 94 wave 2: the project room's object for dialogs, the mention
      sections of the composer popover and the roster
      states of the newest owner message. */
@@ -1868,7 +1856,6 @@ export function RoomView({
     }
   }
 
-  const facts = room.turns_7d + " turns this week";
   const placeholder = team ? "Message the team…" : "Message " + displayLabel(room) + "…";
   const attachDisabled = !currentWebSessionId || sending || uploading;
   const activity = liveTool ? activityPhrase(liveTool) : "thinking";
@@ -1987,12 +1974,12 @@ export function RoomView({
 
   /* Spec 94 REQ-PJ-035: arm the next message for another project ("" = the
      Desk). A pinned project chat has nothing to arm: open that project. */
-  function pickProject(id: string) {
+  function pickProject(entry: Project) {
+    const { id } = entry;
     const current = hasProjectProp ? project || "" : currentSegmentProject;
-    setProjectPickerOpen(false);
     if (hasProjectProp) {
       if (id !== current) {
-        window.location.hash = "#/projects/" + encodeURIComponent(id);
+        window.location.hash = "#/projects/" + encodeURIComponent(id) + "/chats/" + encodeURIComponent(room.name);
       }
       return;
     }
@@ -2000,8 +1987,10 @@ export function RoomView({
       setArmedProject(null);
       return;
     }
+    setProjects((items) => [entry, ...items.filter((item) => item.id !== id)]);
     setArmedProject(id);
-    inputRef.current?.focus();
+    // Wait for the picker to restore focus to its trigger on close.
+    requestAnimationFrame(() => inputRef.current?.focus());
   }
 
   /* Spec 94 REQ-PJ-034: a file mentioned in the panel becomes a chip that is
@@ -2432,12 +2421,9 @@ export function RoomView({
             {team ? (
               <span className="room-head-facts">{teamSubtitle}</span>
             ) : (
-              <>
-                <PresenceLabel presence={room.presence} />
-                <span className="room-head-facts">{facts}</span>
-              </>
+              <PresenceLabel presence={room.presence} />
             )}
-            {!project && displayProject ? (
+            {!project && !armedProject && displayProject ? (
               <span className="room-head-project">{"in " + projectLabel(displayProject)}</span>
             ) : null}
           </div>
@@ -2452,14 +2438,27 @@ export function RoomView({
         </div>
         <div className="room-head-actions">
           {/* Spec 94 REQ-PJ-033: the Project panel toggle, left of the rest. */}
-          <IconButton
-            icon="panel-right"
-            className="room-head-project-btn"
-            label={projectTip}
-            tip={projectTip}
-            on={panelOpen}
-            onClick={() => setPanelOpen((value) => !value)}
-          />
+          {!displayProject ? (
+            <Button
+              icon="folder"
+              className="room-head-project-btn"
+              aria-label={projectTip}
+              aria-haspopup="dialog"
+              aria-expanded={panelOpen}
+              onClick={() => setPanelOpen(true)}
+            >
+              <span>Project</span>
+            </Button>
+          ) : (
+            <IconButton
+              icon="panel-right"
+              className="room-head-project-btn"
+              label={projectTip}
+              tip={projectTip}
+              on={panelOpen}
+              onClick={() => setPanelOpen((value) => !value)}
+            />
+          )}
           <span ref={roomMenuRef} className="room-head-more">
             <IconButton
               icon="ellipsis"
@@ -2568,29 +2567,6 @@ export function RoomView({
                 </span>
               </MenuItem>
             ) : null}
-          </Menu>
-          <Menu
-            anchorRef={roomMenuRef}
-            open={projectPickerOpen}
-            onClose={() => setProjectPickerOpen(false)}
-            className="pj-chip-menu"
-            align="end"
-          >
-            <div className="pj-menu-head">
-              <span className="pj-menu-head-title">Start this chat in</span>
-            </div>
-            {agentProjects.filter((entry) => entry.id !== displayProject).map((entry) => (
-              <MenuItem key={entry.id} onClick={() => pickProject(entry.id)}>
-                <ProjectIcon icon={entry.icon} color={entry.color} size={22} />
-                {entry.name}
-              </MenuItem>
-            ))}
-            <MenuItem icon="plus" onClick={() => {
-              setProjectPickerOpen(false);
-              window.location.hash = "#/projects?new=1";
-            }}>
-              New project…
-            </MenuItem>
           </Menu>
           {chatWithOpen && activeProjectForDialogs ? (
             <ChatWithMenu
@@ -2758,7 +2734,7 @@ export function RoomView({
         {readOnlyReason ? (
           <p className="alert info" role="status">{readOnlyReason}</p>
         ) : (
-        <div className={"cx" + (team || project ? " is-compact" : "") + (turnRunning ? " is-live" : "") + (variant === "dock" ? " is-dock" : "")}>
+        <div className={"cx" + (variant !== "dock" ? " is-compact" : "") + (turnRunning ? " is-live" : "") + (variant === "dock" ? " is-dock" : "")}>
         {/* Composer redesign (owner 2026-11-25): one framed shell holds the
             background row on top, the input field with send inside it, and
             the toolbar under the field. */}
@@ -3005,8 +2981,14 @@ export function RoomView({
       </div>
       {/* Spec 94 REQ-PJ-033: the Project slide-over, on document.body. */}
       <ProjectPanel
-        open={panelOpen}
-        onClose={() => setPanelOpen(false)}
+        open={panelOpen || projectPickerOpen}
+        chooseAnother={projectPickerOpen}
+        pinned={hasProjectProp}
+        team={team}
+        onClose={() => {
+          setPanelOpen(false);
+          setProjectPickerOpen(false);
+        }}
         projectId={displayProject}
         sessionId={newestId}
         agent={room.name}

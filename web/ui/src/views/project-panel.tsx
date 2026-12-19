@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Ic } from "../ui/icons";
-import { Badge, Button, Menu, MenuItem, Tabs } from "../ui/gr8r";
+import { Badge, Button, Menu, MenuItem, Modal, SearchInput, Tabs } from "../ui/gr8r";
 import type { BadgeTone } from "../ui/gr8r";
 import { ProjectIcon } from "./project-icon";
 import {
@@ -35,7 +35,8 @@ import { humanSize } from "./workbench-preview";
 import { useVirtualRows } from "./workbench-virtual";
 import { formatBytes } from "../lib/attachment-blocks";
 import { agentLabel } from "./agent-label";
-import { AgentAvatarStack } from "./agent-avatar";
+import { NewProjectDialog } from "./project-new";
+import { AgentAvatar, AgentAvatarStack } from "./agent-avatar";
 import { useRooms } from "./presence";
 import "../styles/pages/project-panel.css";
 
@@ -49,13 +50,15 @@ type PanelTab = "files" | "chats" | "instructions" | "agents";
 export interface ProjectPanelProps {
   open: boolean;
   onClose: () => void;
-  /* "" / undefined opens the "Work on a project" state (CP · 3). */
+  team?: boolean;
+  chooseAnother?: boolean;
+  pinned?: boolean;
   projectId?: string;
   /* REQ-PJ-026: the topic this chat shows, for "This chat". */
   sessionId?: string;
   agent: string;
   onMention: (path: string) => void;
-  onPick: (projectId: string) => void;
+  onPick: (project: Project) => void;
 }
 
 /* The short home path used by the Workbench panel. */
@@ -257,8 +260,136 @@ function agentStatus(state: string): { label: string; tone: BadgeTone } {
   }
 }
 
-export function ProjectPanel({
-  open,
+function ProjectPicker({
+  agent,
+  team,
+  current,
+  pinned,
+  projects,
+  loading,
+  failed,
+  retry,
+  onClose,
+  onSelect,
+}: {
+  agent: string;
+  team?: boolean;
+  current?: string;
+  pinned?: boolean;
+  projects: Project[];
+  loading: boolean;
+  failed: boolean;
+  retry: () => void;
+  onClose: () => void;
+  onSelect: (project: Project) => void;
+}) {
+  const { byName } = useRooms();
+  const [mode, setMode] = useState<"create" | "link" | null>(null);
+  const [query, setQuery] = useState("");
+  const label = agentLabel(agent, byName);
+  const filter = query.trim().toLowerCase();
+  const matches = projects.filter((entry) =>
+    entry.name.toLowerCase().includes(filter)
+  );
+
+  if (mode) {
+    return (
+      <NewProjectDialog
+        open
+        initialMode={mode}
+        chatAgent={agent}
+        onClose={() => setMode(null)}
+        onCreated={onSelect}
+      />
+    );
+  }
+
+  return (
+    <Modal
+      className="pj-picker"
+      title={current ? "Choose another project" : "Choose a project"}
+      onClose={onClose}
+      footer={team ? null : (
+        <>
+          <Button icon="plus" onClick={() => setMode("create")}>
+            New project
+          </Button>
+          <Button icon="folder-open" variant="ghost" onClick={() => setMode("link")}>
+            Use existing folder
+          </Button>
+        </>
+      )}
+    >
+      <p className="pj-picker-help">
+        {pinned
+          ? "Open a chat with " + label + " in the selected project."
+          : "Your next message starts a topic in the selected project."}
+      </p>
+      {!current ? (
+        <div className="pj-picker-context">
+          <AgentAvatar name={agent} size="sm" />
+          <span className="pj-picker-source">{label}'s Desk</span>
+          <Badge>Current</Badge>
+        </div>
+      ) : null}
+      {projects.length > 5 ? (
+        <SearchInput
+          aria-label="Search projects"
+          placeholder="Search projects"
+          value={query}
+          kbd={null}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      ) : null}
+      {loading ? (
+        <span className="pj-muted" role="status">Loading projects…</span>
+      ) : failed ? (
+        <div className="pj-picker-error" role="alert">
+          Couldn’t load projects.
+          <Button size="sm" onClick={retry}>Try again</Button>
+        </div>
+      ) : !matches.length ? (
+        <p className="pj-muted" role="status">
+          {filter ? "No matching projects." : current
+            ? "No other projects for " + label + "."
+            : label + " isn’t in any projects yet."}
+        </p>
+      ) : (
+        <div className="pj-project-rows">
+          {matches.map((entry) => (
+            <button
+              type="button"
+              className="pj-project-row"
+              key={entry.id}
+              onClick={() => onSelect(entry)}
+            >
+              <ProjectIcon icon={entry.icon} color={entry.color} size={36} />
+              <span className="pj-project-main">
+                <span className="pj-project-name" title={entry.name}>{entry.name}</span>
+                <span className="pj-project-sub">
+                  {entry.stats.chats === 0 ? "No chats yet" :
+                    entry.stats.chats === 1 ? "1 chat" : entry.stats.chats + " chats"}
+                  {entry.stats.needs_you > 0 ? " · " + entry.stats.needs_you + " needs you" : ""}
+                </span>
+              </span>
+              {!team && entry.lead === agent ? <span className="pj-role lead">Lead</span> : null}
+              <Ic name="chevron-right" size={16} />
+            </button>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+export function ProjectPanel(props: ProjectPanelProps) {
+  return props.open ? <OpenProjectPanel key={props.projectId} {...props} /> : null;
+}
+
+function OpenProjectPanel({
+  team,
+  chooseAnother,
+  pinned,
   onClose,
   projectId,
   sessionId,
@@ -269,6 +400,8 @@ export function ProjectPanel({
   const { byName } = useRooms();
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [tab, setTab] = useState<PanelTab>("files");
   const [selected, setSelected] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<ProjectAttachment[]>([]);
@@ -291,10 +424,17 @@ export function ProjectPanel({
   const fileMenuRef = useRef<HTMLButtonElement>(null);
   const treeScrollRef = useRef<HTMLDivElement>(null);
   const savedTreeScroll = useRef(0);
+  const choosing = !projectId || chooseAnother;
+
+  function retry() {
+    setLoading(true);
+    setFailed(false);
+    setAttempt((n) => n + 1);
+  }
 
   /* Esc closes, like every drawer in the app. */
   useEffect(() => {
-    if (!open) {
+    if (choosing) {
       return undefined;
     }
     const onKey = (event: KeyboardEvent) => {
@@ -305,30 +445,9 @@ export function ProjectPanel({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  /* A fresh open (or another project) starts on Files with nothing selected. */
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- an open (or another project) starts fresh
-    setTab("files");
-    setSelected(null);
-    setSwitchOpen(false);
-    setFileMenuOpen(false);
-    setAttOpen(false);
-    setPreviewMode("file");
-    setPreviewMeta(null);
-    setGroups([]);
-    setInstructionFile(null);
-    savedTreeScroll.current = 0;
-  }, [open, projectId]);
+  }, [choosing, onClose]);
 
   useEffect(() => {
-    if (!open) {
-      return undefined;
-    }
     let alive = true;
     void listProjects()
       .then((all) => {
@@ -338,7 +457,7 @@ export function ProjectPanel({
       })
       .catch(() => {
         if (alive) {
-          setProjects([]);
+          setFailed(true);
         }
       })
       .finally(() => {
@@ -349,11 +468,11 @@ export function ProjectPanel({
     return () => {
       alive = false;
     };
-  }, [open]);
+  }, [attempt]);
 
   const project = useMemo(
-    () => (projectId ? projects.find((entry) => entry.id === projectId) || null : null),
-    [projects, projectId]
+    () => (!choosing ? projects.find((entry) => entry.id === projectId) || null : null),
+    [projects, projectId, choosing]
   );
   const projectKey = project ? project.id : "";
   const agentCount = project ? 1 + (project.members ? project.members.length : 0) : 0;
@@ -373,20 +492,22 @@ export function ProjectPanel({
       ? project.folder.replace(/\/+$/, "") + "/" + instructionFileName
       : "";
 
-  /* The agent's projects: lead or member (the same list as the chip menu). */
+  /* A group is eligible only in projects it belongs to. */
   const agentProjects = useMemo(
     () =>
       projects.filter(
         (entry) =>
           !entry.archived_at &&
-          (entry.lead === agent || (entry.members || []).includes(agent))
+          (!chooseAnother || entry.id !== projectId) &&
+          (team ? entry.groups?.includes(agent)
+            : entry.lead === agent || entry.members?.includes(agent))
       ),
-    [projects, agent]
+    [projects, agent, team, chooseAnother, projectId]
   );
 
   /* Chats and attachments are loaded per project while the panel is open. */
   useEffect(() => {
-    if (!open || !projectKey) {
+    if (!projectKey) {
       return undefined;
     }
     let alive = true;
@@ -407,11 +528,11 @@ export function ProjectPanel({
     return () => {
       alive = false;
     };
-  }, [open, projectKey]);
+  }, [projectKey]);
 
   /* Project groups name the group chats in the Chats tab. */
   useEffect(() => {
-    if (!open || !projectKey || tab !== "chats") {
+    if (!projectKey || tab !== "chats") {
       return undefined;
     }
     let alive = true;
@@ -429,12 +550,12 @@ export function ProjectPanel({
     return () => {
       alive = false;
     };
-  }, [open, projectKey, tab]);
+  }, [projectKey, tab]);
 
   /* The instructions tab is read-only: the folder's AGENTS.md, CLAUDE.md or
      PROJECT.md, the first that exists (REQ-PJ-027/028). */
   useEffect(() => {
-    if (!open || tab !== "instructions" || !instructionPath) {
+    if (tab !== "instructions" || !instructionPath) {
       return undefined;
     }
     let alive = true;
@@ -472,7 +593,7 @@ export function ProjectPanel({
     return () => {
       alive = false;
     };
-  }, [open, tab, instructionPath]);
+  }, [tab, instructionPath]);
 
   useEffect(() => {
     if (!toast) {
@@ -484,11 +605,8 @@ export function ProjectPanel({
 
   /* Focus the panel on open, so Escape and Tab act inside it. */
   useEffect(() => {
-    if (!open) {
-      return;
-    }
     panelRef.current?.focus({ preventScroll: true });
-  }, [open]);
+  }, [choosing]);
 
   const flash = useCallback((message: string) => setToast(message), []);
 
@@ -526,8 +644,8 @@ export function ProjectPanel({
     }
   }, [selected]);
 
-  function pickProject(id: string) {
-    onPick(id);
+  function pickProject(entry: Project) {
+    onPick(entry);
     onClose();
   }
 
@@ -814,6 +932,7 @@ export function ProjectPanel({
           className={className}
           key={chat.session_id}
           href={chatsHref(chat)}
+          onClick={onClose}
         >
           {group ? (
             <AgentAvatarStack
@@ -822,10 +941,10 @@ export function ProjectPanel({
               className="pj-chat-avs"
               items={members.map((name) => ({ name }))}
             />
-          ) : null}
+          ) : <AgentAvatar name={chat.agent} size="sm" />}
           <span className="pj-chat-main">
             <span className="pj-chat-title">{title}</span>
-            <span className="pj-chat-agent">{label}</span>
+            {title !== label ? <span className="pj-chat-agent">{label}</span> : null}
           </span>
           <Badge tone={status.tone}>{status.label}</Badge>
         </a>
@@ -917,24 +1036,21 @@ export function ProjectPanel({
           const status = agentStatus(row && row.presence ? row.presence.state : "");
           return (
             <div className="pj-agent-row" key={name}>
+              <AgentAvatar name={name} size="md" />
               <span className="pj-agent-main">
                 <span className="pj-agent-name">{agentLabel(name, byName)}</span>
-                <span className="pj-agent-activity">
-                  {row && row.presence && row.presence.label
-                    ? row.presence.label
-                    : status.label}
-                </span>
+                <span className="pj-agent-activity">{role === "lead" ? "Lead" : "Member"}</span>
               </span>
-              <span className="pj-agent-tags">
-                <span className={"pj-role " + role}>{role === "lead" ? "Lead" : "Member"}</span>
-                <Badge tone={status.tone}>{status.label}</Badge>
-              </span>
-              <span className="pj-agent-invite">
-                <Button size="sm" variant="ghost" disabled>
-                  Invite to this chat
+              <Badge tone={status.tone} title={row?.presence?.label}>{status.label}</Badge>
+              {name === agent ? (
+                <span className="pj-agent-activity">This chat</span>
+              ) : (
+                <Button as="a" size="sm" variant="ghost" icon="messages-square"
+                  href={"#/projects/" + encodeURIComponent(project.id) + "/chats/" + encodeURIComponent(name)}
+                  onClick={onClose}>
+                  Chat
                 </Button>
-                <span className="pj-soon">soon</span>
-              </span>
+              )}
             </div>
           );
         })}
@@ -1010,8 +1126,21 @@ export function ProjectPanel({
     );
   }
 
-  if (!open) {
-    return null;
+  if (choosing) {
+    return (
+      <ProjectPicker
+        agent={agent}
+        team={team}
+        current={projectId}
+        pinned={pinned}
+        projects={agentProjects}
+        loading={loading}
+        failed={failed}
+        retry={retry}
+        onClose={onClose}
+        onSelect={pickProject}
+      />
+    );
   }
 
   return createPortal(
@@ -1055,7 +1184,7 @@ export function ProjectPanel({
                       agentLabel(project.lead, byName) +
                       " leads · " +
                       agentCount +
-                      " agents"}
+                      (agentCount === 1 ? " agent" : " agents")}
                   </span>
                 </button>
                 <span className="pj-head-actions">
@@ -1103,7 +1232,7 @@ export function ProjectPanel({
                   <MenuItem
                     key={entry.id}
                     checked={entry.id === project.id}
-                    onClick={() => pickProject(entry.id)}
+                    onClick={() => pickProject(entry)}
                   >
                     {entry.name}
                   </MenuItem>
@@ -1120,7 +1249,7 @@ export function ProjectPanel({
                   value: "chats",
                   label: "Chats",
                   icon: "message-square",
-                  count: project.stats.chats,
+                  count: project.stats.chats || undefined,
                 },
                 {
                   value: "instructions",
@@ -1141,89 +1270,16 @@ export function ProjectPanel({
           <>
             <header className="pj-head">
               <div className="pj-head-row">
-                <span className="pj-head-icon">
-                  <Ic name="folder" size={18} />
-                </span>
-                <span className="pj-head-title">
-                  <span className="pj-head-name">Project</span>
-                  {loading ? (
-                    <span className="pj-head-sub">Loading…</span>
-                  ) : null}
-                </span>
-                <span className="pj-head-actions">
-                  <button
-                    type="button"
-                    className="pj-icon-btn pj-close"
-                    aria-label="Close project panel"
-                    onClick={onClose}
-                  >
-                    <Ic name="x" size={16} />
-                  </button>
-                </span>
+                <span className="pj-head-name">Project</span>
+                <button type="button" className="pj-icon-btn pj-close pj-head-actions"
+                  aria-label="Close project panel" onClick={onClose}>
+                  <Ic name="x" size={16} />
+                </button>
               </div>
             </header>
-            <div className="pj-body pj-noproject">
-              <h2 className="pj-noproject-title">Work on a project</h2>
-              <p className="pj-noproject-text">
-                Pick one and the next message starts a new topic in it. The agent
-                works in that project's folder.
-              </p>
-              <div className="pj-section-label">
-                {agent.toUpperCase() + "'S PROJECTS"}
-              </div>
-              {agentProjects.length === 0 ? (
-                <p className="pj-muted">
-                  {agentLabel(agent, byName)} is not in a project yet.
-                </p>
-              ) : (
-                <div className="pj-project-rows">
-                  {agentProjects.map((entry) => (
-                    <button
-                      type="button"
-                      className="pj-project-row"
-                      key={entry.id}
-                      onClick={() => pickProject(entry.id)}
-                    >
-                      <ProjectIcon
-                        icon={entry.icon}
-                        color={entry.color}
-                        size={30}
-                      />
-                      <span className="pj-project-main">
-                        <span className="pj-project-name">{entry.name}</span>
-                        <span className="pj-project-sub">
-                          {entry.stats.chats +
-                            (entry.stats.chats === 1 ? " chat" : " chats") +
-                            " · " +
-                            entry.stats.needs_you +
-                            " needs you"}
-                        </span>
-                      </span>
-                      <span className={"pj-role " + projectRole(entry, agent)}>
-                        {projectRole(entry, agent) === "lead" ? "Lead" : "Member"}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="pj-noproject-actions">
-                <Button
-                  as="a"
-                  href="#/projects?new=1"
-                  variant="secondary"
-                  icon="plus"
-                >
-                  New project
-                </Button>
-                <Button as="a" href="#/projects?new=link" icon="folder-open">
-                  Use existing folder
-                </Button>
-              </div>
-              <p className="pj-noproject-foot">
-                {"Right now this chat runs on " +
-                  agentLabel(agent, byName) +
-                  "'s Desk."}
-              </p>
+            <div className="pj-picker-error" role="status">
+              {loading ? "Loading project…" : failed ? "Couldn’t load projects." : "Project unavailable."}
+              {!loading ? <Button size="sm" onClick={retry}>Try again</Button> : null}
             </div>
           </>
         )}
