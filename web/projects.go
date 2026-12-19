@@ -20,6 +20,16 @@ import (
 // projectBodyLimit is the largest accepted POST/PATCH project body.
 const projectBodyLimit = 64 << 10
 
+// projectInstructionsLimit is the largest instruction file accepted.
+const projectInstructionsLimit = 256 << 10
+
+// projectInstructionsBodyLimit leaves room for JSON escaping of a 256 KB file.
+const projectInstructionsBodyLimit = 2 << 20
+
+// projectInstructionFiles are the instruction files agents may read, in the
+// order the project Instructions tab prefers them.
+var projectInstructionFiles = []string{"AGENTS.md", "CLAUDE.md", "PROJECT.md"}
+
 // ProjectBackend is the optional runtime port of the project routes. A backend
 // that does not implement it makes every project route answer 503
 // projects_unavailable.
@@ -145,6 +155,25 @@ type listProjectAttachmentsResponse struct {
 	Files []projectAttachmentJSON `json:"files"`
 }
 
+type projectInstructionsJSON struct {
+	File    string `json:"file"`
+	Exists  bool   `json:"exists"`
+	Text    string `json:"text"`
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mod_time"`
+}
+
+type projectInstructionsPutRequest struct {
+	File            string `json:"file"`
+	Text            string `json:"text"`
+	ExpectedModTime int64  `json:"expected_mod_time"`
+}
+
+var (
+	errProjectInstructionsFolderMissing = errors.New("project folder is missing")
+	errProjectInstructionsTooLarge      = errors.New("instructions file is too large")
+)
+
 type projectGroupCreateRequest struct {
 	Name        string   `json:"name"`
 	DisplayName string   `json:"display_name"`
@@ -186,6 +215,8 @@ func (s *Server) registerProjectRoutes() {
 	s.Handle("POST /v1/projects/{id}/chats/link", http.HandlerFunc(s.handleLinkProjectChats))
 	s.Handle("GET /v1/projects/{id}/attachments", http.HandlerFunc(s.handleListProjectAttachments))
 	s.Handle("GET /v1/projects/{id}/attachments/{path...}", http.HandlerFunc(s.handleGetProjectAttachment))
+	s.Handle("GET /v1/projects/{id}/instructions", http.HandlerFunc(s.handleGetProjectInstructions))
+	s.Handle("PUT /v1/projects/{id}/instructions", http.HandlerFunc(s.handlePutProjectInstructions))
 	s.Handle("POST /v1/projects/{id}/groups", http.HandlerFunc(s.handleCreateProjectGroup))
 	s.Handle("GET /v1/projects/{id}/groups", http.HandlerFunc(s.handleListProjectGroups))
 	s.Handle("DELETE /v1/projects/{id}/groups/{name}", http.HandlerFunc(s.handleDeleteProjectGroup))
@@ -725,6 +756,194 @@ func (s *Server) handleGetProjectAttachment(w http.ResponseWriter, r *http.Reque
 		w.Header().Set("Content-Disposition", "attachment")
 	}
 	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+}
+
+func isProjectInstructionFile(name string) bool {
+	for _, allowed := range projectInstructionFiles {
+		if name == allowed {
+			return true
+		}
+	}
+	return false
+}
+
+func checkProjectInstructionFolder(folder string) error {
+	info, err := os.Stat(folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return errProjectInstructionsFolderMissing
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errProjectInstructionsFolderMissing
+	}
+	return nil
+}
+
+func (s *Server) writeProjectInstructionsError(w http.ResponseWriter, operation string, err error) {
+	switch {
+	case errors.Is(err, errProjectInstructionsFolderMissing):
+		writeAPIError(w, http.StatusConflict, "folder_missing", "project folder is missing")
+	case errors.Is(err, errProjectInstructionsTooLarge):
+		writeAPIError(w, http.StatusRequestEntityTooLarge, "too_large", "instructions file is larger than 256 KB")
+	default:
+		s.logger.Error("web: "+operation, "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
+	}
+}
+
+func readProjectInstructions(folder string) (projectInstructionsJSON, error) {
+	if err := checkProjectInstructionFolder(folder); err != nil {
+		return projectInstructionsJSON{}, err
+	}
+	for _, name := range projectInstructionFiles {
+		path := filepath.Join(folder, name)
+		info, err := os.Stat(path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return projectInstructionsJSON{}, err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		if info.Size() > projectInstructionsLimit {
+			return projectInstructionsJSON{}, errProjectInstructionsTooLarge
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return projectInstructionsJSON{}, err
+		}
+		if len(data) > projectInstructionsLimit {
+			return projectInstructionsJSON{}, errProjectInstructionsTooLarge
+		}
+		return projectInstructionsJSON{
+			File:    name,
+			Exists:  true,
+			Text:    string(data),
+			Size:    int64(len(data)),
+			ModTime: info.ModTime().Unix(),
+		}, nil
+	}
+	return projectInstructionsJSON{File: projectInstructionFiles[0], Exists: false, Text: ""}, nil
+}
+
+func (s *Server) handleGetProjectInstructions(w http.ResponseWriter, r *http.Request) {
+	_, store := s.projectStoreOrError(w)
+	if store == nil {
+		return
+	}
+	p, err := store.Get(r.PathValue("id"))
+	if err != nil {
+		s.writeProjectError(w, "get project instructions", err)
+		return
+	}
+	out, err := readProjectInstructions(p.Folder)
+	if err != nil {
+		s.writeProjectInstructionsError(w, "read project instructions", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handlePutProjectInstructions(w http.ResponseWriter, r *http.Request) {
+	_, store := s.projectStoreOrError(w)
+	if store == nil {
+		return
+	}
+	p, err := store.Get(r.PathValue("id"))
+	if err != nil {
+		s.writeProjectError(w, "put project instructions", err)
+		return
+	}
+	if p.ArchivedAt != 0 {
+		writeAPIError(w, http.StatusConflict, "project_archived", "project is archived")
+		return
+	}
+	var body projectInstructionsPutRequest
+	if !decodeJSONObject(w, r, projectInstructionsBodyLimit, &body) {
+		return
+	}
+	name := body.File
+	if name == "" {
+		name = projectInstructionFiles[0]
+	}
+	if !isProjectInstructionFile(name) {
+		writeAPIError(w, http.StatusBadRequest, "invalid_file", "file must be AGENTS.md, CLAUDE.md or PROJECT.md")
+		return
+	}
+	if len(body.Text) > projectInstructionsLimit {
+		writeAPIError(w, http.StatusRequestEntityTooLarge, "too_large", "instructions file is larger than 256 KB")
+		return
+	}
+	if err := checkProjectInstructionFolder(p.Folder); err != nil {
+		s.writeProjectInstructionsError(w, "check project instructions folder", err)
+		return
+	}
+	target := filepath.Join(p.Folder, name)
+	mode := fs.FileMode(0o644)
+	if info, err := os.Stat(target); err == nil {
+		if !info.Mode().IsRegular() {
+			writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
+			return
+		}
+		if body.ExpectedModTime != info.ModTime().Unix() {
+			writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
+			return
+		}
+		mode = info.Mode().Perm()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		s.writeProjectInstructionsError(w, "stat project instructions", err)
+		return
+	}
+	tmp, err := os.CreateTemp(p.Folder, ".lana-instructions-*")
+	if err != nil {
+		s.writeProjectInstructionsError(w, "create project instructions temp", err)
+		return
+	}
+	tmpName := tmp.Name()
+	removeTemp := true
+	defer func() {
+		if removeTemp {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.WriteString(body.Text); err != nil {
+		_ = tmp.Close()
+		s.writeProjectInstructionsError(w, "write project instructions temp", err)
+		return
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		s.writeProjectInstructionsError(w, "chmod project instructions temp", err)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		s.writeProjectInstructionsError(w, "close project instructions temp", err)
+		return
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		s.writeProjectInstructionsError(w, "rename project instructions", err)
+		return
+	}
+	removeTemp = false
+	info, err := os.Stat(target)
+	if err != nil {
+		s.writeProjectInstructionsError(w, "stat written project instructions", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, projectInstructionsJSON{
+		File:    name,
+		Exists:  true,
+		Text:    body.Text,
+		Size:    int64(len(body.Text)),
+		ModTime: info.ModTime().Unix(),
+	})
 }
 
 func (s *Server) handleProjectFolderInfo(w http.ResponseWriter, r *http.Request) {

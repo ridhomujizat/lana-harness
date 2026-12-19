@@ -745,6 +745,251 @@ func TestProjectFolderInfo(t *testing.T) {
 	assertProjectError(t, resp, http.StatusBadRequest, "invalid_request")
 }
 
+func TestProjectInstructionsReadOrder(t *testing.T) {
+	s, _, cookie, csrf, _ := newProjectTestServer(t)
+	p := createProjectForTest(t, s, cookie, csrf, map[string]any{"mode": "create", "name": "Guides"})
+
+	if err := os.WriteFile(filepath.Join(p.Folder, "PROJECT.md"), []byte("# project\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.Folder, "CLAUDE.md"), []byte("# claude\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resp := serveProject(t, s, http.MethodGet, "/v1/projects/"+p.ID+"/instructions", "", cookie, "")
+	if resp.code != http.StatusOK {
+		t.Fatalf("GET instructions status = %d, body = %s", resp.code, resp.body)
+	}
+	var got projectInstructionsJSON
+	resp.json(t, &got)
+	if got.File != "CLAUDE.md" || !got.Exists || got.Text != "# claude\n" || got.Size != int64(len("# claude\n")) || got.ModTime <= 0 {
+		t.Fatalf("instructions = %+v, want CLAUDE.md", got)
+	}
+
+	if err := os.WriteFile(filepath.Join(p.Folder, "AGENTS.md"), []byte("# agents\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resp = serveProject(t, s, http.MethodGet, "/v1/projects/"+p.ID+"/instructions", "", cookie, "")
+	if resp.code != http.StatusOK {
+		t.Fatalf("GET instructions status = %d, body = %s", resp.code, resp.body)
+	}
+	resp.json(t, &got)
+	if got.File != "AGENTS.md" || !got.Exists || got.Text != "# agents\n" || got.Size != int64(len("# agents\n")) {
+		t.Fatalf("instructions = %+v, want AGENTS.md first", got)
+	}
+}
+
+func TestProjectInstructionsMissing(t *testing.T) {
+	s, _, cookie, csrf, _ := newProjectTestServer(t)
+	p := createProjectForTest(t, s, cookie, csrf, map[string]any{"mode": "create", "name": "Empty"})
+
+	resp := serveProject(t, s, http.MethodGet, "/v1/projects/"+p.ID+"/instructions", "", cookie, "")
+	if resp.code != http.StatusOK {
+		t.Fatalf("GET instructions status = %d, body = %s", resp.code, resp.body)
+	}
+	var got projectInstructionsJSON
+	resp.json(t, &got)
+	if got.File != "AGENTS.md" || got.Exists || got.Text != "" || got.Size != 0 || got.ModTime != 0 {
+		t.Fatalf("missing instructions = %+v, want empty AGENTS.md", got)
+	}
+
+	if err := os.RemoveAll(p.Folder); err != nil {
+		t.Fatal(err)
+	}
+	resp = serveProject(t, s, http.MethodGet, "/v1/projects/"+p.ID+"/instructions", "", cookie, "")
+	assertProjectError(t, resp, http.StatusConflict, "folder_missing")
+	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{"text": "x"}), cookie, csrf)
+	assertProjectError(t, resp, http.StatusConflict, "folder_missing")
+
+	resp = serveProject(t, s, http.MethodGet, "/v1/projects/missing/instructions", "", cookie, "")
+	assertProjectError(t, resp, http.StatusNotFound, "project_not_found")
+}
+
+func TestProjectInstructionsWrite(t *testing.T) {
+	s, _, cookie, csrf, _ := newProjectTestServer(t)
+	p := createProjectForTest(t, s, cookie, csrf, map[string]any{"mode": "create", "name": "Writable"})
+	path := "/v1/projects/" + p.ID + "/instructions"
+
+	// A new file defaults to AGENTS.md with mode 0644.
+	resp := serveProject(t, s, http.MethodPut, path, projectJSONBody(t, map[string]any{"text": "# Guide\n"}), cookie, csrf)
+	if resp.code != http.StatusOK {
+		t.Fatalf("PUT instructions status = %d, body = %s", resp.code, resp.body)
+	}
+	var got projectInstructionsJSON
+	resp.json(t, &got)
+	if got.File != "AGENTS.md" || !got.Exists || got.Text != "# Guide\n" || got.Size != int64(len("# Guide\n")) || got.ModTime <= 0 {
+		t.Fatalf("PUT instructions = %+v", got)
+	}
+	target := filepath.Join(p.Folder, "AGENTS.md")
+	data, err := os.ReadFile(target)
+	if err != nil || string(data) != "# Guide\n" {
+		t.Fatalf("file on disk = %q, err = %v", data, err)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o644 {
+		t.Fatalf("new file mode = %o, want 0644", info.Mode().Perm())
+	}
+
+	// An existing file keeps its mode and requires the current mod time.
+	if err := os.Chmod(target, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resp = serveProject(t, s, http.MethodPut, path, projectJSONBody(t, map[string]any{
+		"file": "AGENTS.md", "text": "# New\n", "expected_mod_time": got.ModTime,
+	}), cookie, csrf)
+	if resp.code != http.StatusOK {
+		t.Fatalf("PUT existing status = %d, body = %s", resp.code, resp.body)
+	}
+	resp.json(t, &got)
+	if got.Text != "# New\n" || got.Size != int64(len("# New\n")) {
+		t.Fatalf("PUT existing = %+v", got)
+	}
+	data, err = os.ReadFile(target)
+	if err != nil || string(data) != "# New\n" {
+		t.Fatalf("updated file on disk = %q, err = %v", data, err)
+	}
+	info, err = os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("existing file mode = %o, want 0600", info.Mode().Perm())
+	}
+
+	// Another accepted name writes that file.
+	resp = serveProject(t, s, http.MethodPut, path, projectJSONBody(t, map[string]any{
+		"file": "PROJECT.md", "text": "project notes", "expected_mod_time": 0,
+	}), cookie, csrf)
+	if resp.code != http.StatusOK {
+		t.Fatalf("PUT PROJECT.md status = %d, body = %s", resp.code, resp.body)
+	}
+	resp.json(t, &got)
+	if got.File != "PROJECT.md" || got.Text != "project notes" {
+		t.Fatalf("PUT PROJECT.md = %+v", got)
+	}
+
+	// Writes require CSRF.
+	resp = serveProject(t, s, http.MethodPut, path, projectJSONBody(t, map[string]any{"text": "no csrf"}), cookie, "")
+	assertProjectError(t, resp, http.StatusForbidden, "csrf_invalid")
+}
+
+func TestProjectInstructionsStale(t *testing.T) {
+	s, _, cookie, csrf, _ := newProjectTestServer(t)
+	p := createProjectForTest(t, s, cookie, csrf, map[string]any{"mode": "create", "name": "Stale"})
+	target := filepath.Join(p.Folder, "AGENTS.md")
+	if err := os.WriteFile(target, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resp := serveProject(t, s, http.MethodGet, "/v1/projects/"+p.ID+"/instructions", "", cookie, "")
+	if resp.code != http.StatusOK {
+		t.Fatalf("GET instructions status = %d, body = %s", resp.code, resp.body)
+	}
+	var got projectInstructionsJSON
+	resp.json(t, &got)
+
+	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
+		"file": "AGENTS.md", "text": "mine", "expected_mod_time": got.ModTime - 1,
+	}), cookie, csrf)
+	assertProjectError(t, resp, http.StatusConflict, "stale_file")
+	if data, err := os.ReadFile(target); err != nil || string(data) != "old" {
+		t.Fatalf("stale write changed the file: %q, err = %v", data, err)
+	}
+
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
+		"file": "AGENTS.md", "text": "mine", "expected_mod_time": info.ModTime().Unix(),
+	}), cookie, csrf)
+	if resp.code != http.StatusOK {
+		t.Fatalf("PUT current status = %d, body = %s", resp.code, resp.body)
+	}
+	resp.json(t, &got)
+	if got.Text != "mine" {
+		t.Fatalf("PUT current text = %q, want mine", got.Text)
+	}
+}
+
+func TestProjectInstructionsInvalidNames(t *testing.T) {
+	s, _, cookie, csrf, _ := newProjectTestServer(t)
+	p := createProjectForTest(t, s, cookie, csrf, map[string]any{"mode": "create", "name": "Names"})
+
+	for _, name := range []string{
+		"README.md",
+		"agents.md",
+		"../AGENTS.md",
+		"sub/AGENTS.md",
+		`..\AGENTS.md`,
+		"AGENTS.md/..",
+	} {
+		resp := serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
+			"file": name, "text": "x",
+		}), cookie, csrf)
+		assertProjectError(t, resp, http.StatusBadRequest, "invalid_file")
+	}
+	entries, err := os.ReadDir(p.Folder)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("folder entries = %v, err = %v, want none", entries, err)
+	}
+}
+
+func TestProjectInstructionsArchived(t *testing.T) {
+	s, _, cookie, csrf, _ := newProjectTestServer(t)
+	p := createProjectForTest(t, s, cookie, csrf, map[string]any{"mode": "create", "name": "Archived"})
+
+	resp := serveProject(t, s, http.MethodPatch, "/v1/projects/"+p.ID, projectJSONBody(t, map[string]any{
+		"archived": true,
+	}), cookie, csrf)
+	if resp.code != http.StatusOK {
+		t.Fatalf("archive status = %d, body = %s", resp.code, resp.body)
+	}
+	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
+		"text": "x",
+	}), cookie, csrf)
+	assertProjectError(t, resp, http.StatusConflict, "project_archived")
+	if _, err := os.Stat(filepath.Join(p.Folder, "AGENTS.md")); !os.IsNotExist(err) {
+		t.Fatalf("archived write touched the folder: %v", err)
+	}
+}
+
+func TestProjectInstructionsTooLarge(t *testing.T) {
+	s, _, cookie, csrf, _ := newProjectTestServer(t)
+	p := createProjectForTest(t, s, cookie, csrf, map[string]any{"mode": "create", "name": "Big"})
+	target := filepath.Join(p.Folder, "AGENTS.md")
+	big := strings.Repeat("a", projectInstructionsLimit+1)
+	if err := os.WriteFile(target, []byte(big), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := serveProject(t, s, http.MethodGet, "/v1/projects/"+p.ID+"/instructions", "", cookie, "")
+	assertProjectError(t, resp, http.StatusRequestEntityTooLarge, "too_large")
+
+	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
+		"text": big,
+	}), cookie, csrf)
+	assertProjectError(t, resp, http.StatusRequestEntityTooLarge, "too_large")
+
+	// Exactly 256 KB is accepted.
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	exact := strings.Repeat("b", projectInstructionsLimit)
+	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
+		"text": exact,
+	}), cookie, csrf)
+	if resp.code != http.StatusOK {
+		t.Fatalf("PUT exact limit status = %d, body = %s", resp.code, resp.body)
+	}
+	var got projectInstructionsJSON
+	resp.json(t, &got)
+	if got.Size != int64(projectInstructionsLimit) {
+		t.Fatalf("size = %d, want %d", got.Size, projectInstructionsLimit)
+	}
+}
+
 func TestProjectWriteRoutesRequireCSRF(t *testing.T) {
 	s, _, cookie, csrf, _ := newProjectTestServer(t)
 	p := createProjectForTest(t, s, cookie, csrf, map[string]any{"mode": "create", "name": "Csrf"})
@@ -757,6 +1002,7 @@ func TestProjectWriteRoutesRequireCSRF(t *testing.T) {
 		{http.MethodPatch, "/v1/projects/" + p.ID, projectJSONBody(t, map[string]any{"name": "No"})},
 		{http.MethodDelete, "/v1/projects/" + p.ID, ""},
 		{http.MethodPost, "/v1/projects/" + p.ID + "/chats/link", projectJSONBody(t, map[string]any{"session_ids": []string{}})},
+		{http.MethodPut, "/v1/projects/" + p.ID + "/instructions", projectJSONBody(t, map[string]any{"text": "x"})},
 	}
 	for _, tc := range cases {
 		resp := serveProject(t, s, tc.method, tc.target, tc.body, cookie, "")
@@ -782,6 +1028,8 @@ func TestProjectRoutesUnavailableWithoutPort(t *testing.T) {
 		{http.MethodPost, "/v1/projects/x/chats/link", "{}", csrf},
 		{http.MethodGet, "/v1/projects/x/attachments", "", ""},
 		{http.MethodGet, "/v1/projects/x/attachments/a.txt", "", ""},
+		{http.MethodGet, "/v1/projects/x/instructions", "", ""},
+		{http.MethodPut, "/v1/projects/x/instructions", "{}", csrf},
 		{http.MethodGet, "/v1/projects/folder-info?folder=/tmp", "", ""},
 		{http.MethodGet, "/v1/agents/lana/desk", "", ""},
 	}
