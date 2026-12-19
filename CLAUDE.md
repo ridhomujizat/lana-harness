@@ -21,3 +21,8 @@ Tooltips that spill out of their box are a recurring bug: they add scrollbars to
 
 - Use `nix develop -c <cmd>` for Go tooling (`go build`, `go test`, `golangci-lint`).
 - `dsh` needs `DEEPSEEK_API_KEY`, set in `~/.zshrc`.
+
+## Design (FigCraft)
+
+- Draw new screens in light mode.
+- Add one dark-mode sample per design: a single panel (one frame), not a full dark copy of every screen.
