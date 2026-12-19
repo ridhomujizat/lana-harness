@@ -9,6 +9,31 @@
   padding-bottom: 72px;
 }
 
+.page.project-page.is-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.content:has(> .page.project-page.is-chat) {
+  overflow: hidden;
+}
+
+.page.project-page.is-chat .pj-chat-view {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
 .project-page :is(button, a):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -270,6 +295,7 @@
 
 .pj-chat-text {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
@@ -287,16 +313,30 @@
 .pj-chat-sub {
   overflow: hidden;
   color: var(--text-3);
-  font-size: var(--fs-xs);
+  font-size: 12.5px;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pj-chat-side {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.pj-chat-time {
+  flex: none;
+  color: var(--text-3);
+  font-size: 12px;
   white-space: nowrap;
 }
 
 /* Waiting rows: amber tint, the Answer action on the right. */
 .pj-chat-row.is-attention {
-  margin-bottom: 6px;
-  padding-right: 8px;
-  border: 1px solid color-mix(in srgb, var(--amber) 24%, transparent);
+  margin-bottom: 8px;
+  padding-right: 10px;
+  border: 1px solid var(--border);
   border-radius: var(--r);
   background: var(--amber-soft);
 }
@@ -311,11 +351,11 @@
 
 /* Running rows: violet tint and the Working (or Paused) chip. */
 .pj-chat-row.is-working {
-  margin-bottom: 6px;
+  margin-bottom: 8px;
   padding-right: 10px;
-  border: 1px solid color-mix(in srgb, var(--violet) 20%, transparent);
+  border: 1px solid var(--border);
   border-radius: var(--r);
-  background: color-mix(in srgb, var(--violet) 9%, transparent);
+  background: var(--violet-soft, color-mix(in srgb, var(--violet) 10%, transparent));
 }
 
 .pj-chat-row.is-working .pj-chat-hit:hover {
@@ -337,7 +377,7 @@
 
 /* Other rows: simple bottom-border rows. */
 .pj-chat-row.is-recent {
-  border-bottom: 1px solid var(--divider);
+  border-bottom: 1px solid var(--border);
   border-radius: 0;
 }
 
@@ -560,7 +600,42 @@
 }
 
 .pj-chat-view {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
+}
+
+.pj-phone-bar {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pj-phone-back {
+  flex: none;
+}
+
+.pj-phone-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pj-phone-more {
+  display: inline-flex;
+  flex: none;
+}
+
+.pj-phone-newbar {
+  display: none;
 }
 
 /* ------------------------------------------------------------------ */
@@ -639,42 +714,6 @@
 /* Phone                                                               */
 /* ------------------------------------------------------------------ */
 
-@media (max-width: 720px) {
-  .pj-header-actions {
-    width: 100%;
-    justify-content: flex-start;
-  }
-
-  .pj-workbench-btn {
-    flex: 1 1 auto;
-  }
-
-  .pj-newchat {
-    margin-left: auto;
-  }
-
-  .pj-layout {
-    flex-direction: column;
-  }
-
-  .pj-chats-col {
-    order: 1;
-    width: 100%;
-  }
-
-  .pj-summary-col,
-  .pj-summary-col.is-collapsed {
-    position: static;
-    order: 2;
-    flex-basis: auto;
-    width: 100%;
-  }
-
-  .pj-summary-path {
-    max-width: 240px;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .pj-summary-col,
   .pj-chat-hit,
@@ -683,36 +722,32 @@
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Phone                                                               */
-/* ------------------------------------------------------------------ */
-
 @media (max-width: 720px) {
-  /* Header stacks: icon + name on one row, then the actions full width. */
+  .page.project-page {
+    min-height: 100%;
+    padding-top: 12px;
+    padding-bottom: 0;
+  }
+
+  .page.project-page.is-chat {
+    height: 100%;
+    padding: 0;
+  }
+
   .pj-header {
-    row-gap: 10px;
+    display: none;
   }
 
-  .pj-identity {
-    flex: 1 1 100%;
-    align-items: center;
+  .pj-phone-bar {
+    display: flex;
+    padding: 2px 0 4px;
   }
 
-  .pj-header-actions {
-    width: 100%;
-    margin-left: 0;
-    justify-content: flex-start;
+  .pj-phone-bar .pj-icon-btn {
+    width: 32px;
+    height: 32px;
   }
 
-  .pj-workbench-btn {
-    flex: 1 1 auto;
-  }
-
-  .pj-newchat {
-    margin-left: auto;
-  }
-
-  /* The tab bar scrolls sideways instead of squeezing its items. */
   .pj-tabbar {
     max-width: 100%;
     overflow: hidden;
@@ -724,7 +759,11 @@
     -webkit-overflow-scrolling: touch;
   }
 
-  /* Chats: the summary card moves below the list. */
+  .pj-body {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
   .pj-layout {
     flex-direction: column;
   }
@@ -746,7 +785,6 @@
     max-width: 240px;
   }
 
-  /* Chat rows keep a one-line title with an ellipsis. */
   .pj-chat-hit,
   .pj-chat-text {
     min-width: 0;
@@ -758,5 +796,21 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .pj-phone-newbar {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    display: block;
+    margin: 0 calc(-1 * var(--gutter));
+    padding: 10px 16px 24px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  .pj-phone-newbar .btn {
+    width: 100%;
+    justify-content: center;
   }
 }
