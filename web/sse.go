@@ -21,6 +21,7 @@ type frameJSON struct {
 	Input  json.RawMessage `json:"input,omitempty"`
 	Status string          `json:"status,omitempty"`
 	Output string          `json:"output,omitempty"`
+	Queue  []string        `json:"queue,omitempty"`
 	// ChildSessionID and Agent tag a frame of a descendant session
 	// (API-TEAM-011). Root frames leave them empty.
 	ChildSessionID string `json:"child_session_id,omitempty"`
@@ -424,6 +425,7 @@ func frameJSONFromLive(frame core.LiveFrame, rootID string, childAgents map[stri
 		Input:  frame.Input,
 		Status: status,
 		Output: frame.Output,
+		Queue:  frame.Queue,
 	}
 	// An empty SessionID is a legacy frame of the root and keeps the root shape.
 	if frame.SessionID != "" && frame.SessionID != rootID {

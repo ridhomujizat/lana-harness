@@ -130,6 +130,14 @@ func (rn *Runner) runGroupTurn(ctx context.Context, initial inboxItem, turnID st
 	}
 	people := participants(team)
 	queue := rn.storeOwnerMessage(writeCtx, events, turnID, initial, people)
+	publishQueue := func(pending []string) {
+		var pendingCopy []string
+		if len(pending) > 0 {
+			pendingCopy = append([]string{}, pending...)
+		}
+		rn.reg.hub.Publish(rn.sessionID, core.LiveFrame{SessionID: rn.sessionID, TurnID: turnID, Kind: "queue", Queue: pendingCopy})
+	}
+	publishQueue(queue)
 	turns := map[string]int{}
 	replies := 0
 	runner := &subagentRunner{reg: rn.reg, allowed: people}
@@ -150,6 +158,7 @@ func (rn *Runner) runGroupTurn(ctx context.Context, initial inboxItem, turnID st
 		speaker := queue[0]
 		queue = queue[1:]
 		if turns[speaker] >= groupMaxPerAgent {
+			publishQueue(queue)
 			continue
 		}
 		turns[speaker]++
@@ -179,16 +188,20 @@ func (rn *Runner) runGroupTurn(ctx context.Context, initial inboxItem, turnID st
 		if _, err := events.Append(writeCtx, core.EventDraft{Kind: core.KindAssistantMessage, TurnID: turnID, Payload: msg}); err != nil {
 			slog.Warn("group reply not stored", "session_id", rn.sessionID, "error", err)
 		}
-		if passed {
-			continue
-		}
-		rn.postGroupReply(writeCtx, speaker, reply)
-		// A teammate @mentioned in the reply speaks next.
-		for _, next := range rn.reg.mentionsIn(reply, people) {
-			if next != speaker && !containsString(queue, next) {
-				queue = append(queue, next)
+		if !passed {
+			rn.postGroupReply(writeCtx, speaker, reply)
+			// A teammate @mentioned in the reply speaks next.
+			for _, next := range rn.reg.mentionsIn(reply, people) {
+				if next != speaker && !containsString(queue, next) {
+					queue = append(queue, next)
+				}
 			}
 		}
+		rn.reg.hub.Publish(rn.sessionID, core.LiveFrame{SessionID: rn.sessionID, TurnID: turnID, Kind: "speaker_end", Name: speaker})
+		publishQueue(queue)
+	}
+	if len(queue) > 0 {
+		publishQueue(nil)
 	}
 	end := core.TurnEnd{V: core.PayloadVersion, TurnID: turnID, Reason: result.StopReason}
 	if err := writeTurnEnd(writeCtx, events, core.EventDraft{Kind: core.KindTurnEnd, TurnID: turnID, Payload: end}); err != nil {

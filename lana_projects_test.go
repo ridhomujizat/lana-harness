@@ -12,6 +12,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/config"
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/projects"
+	"github.com/ridhomujizat/lana-harness/providers/mock"
 )
 
 func newProjectsTestRuntime(t *testing.T) (*Runtime, string) {
@@ -68,6 +69,90 @@ func TestCreateProjectSession(t *testing.T) {
 	}
 	if _, err := rt.CreateProjectSession(ctx, "web", "owner", "member", p.ID); err != nil {
 		t.Fatalf("member session: %v", err)
+	}
+}
+
+func TestProjectGroupSessionAndChildrenInheritProject(t *testing.T) {
+	leadText, memberText, end := "Lead answer.", "Member answer.", "end_turn"
+	cfg := `
+[providers.mock]
+kind = "openai_compat"
+base_url = "mock://local"
+
+[agents.lead]
+toolset = "custom"
+provider = "mock"
+model = "m"
+
+[agents.member]
+toolset = "custom"
+provider = "mock"
+model = "m"
+
+[teams.squad]
+lead = "lead"
+members = ["member"]
+
+[[routes]]
+channel = "library"
+agent = "lead"
+`
+	rt, err := New(context.Background(), Options{
+		Home:   t.TempDir(),
+		Layers: []config.Layer{{Name: "test", TOML: []byte(cfg)}},
+		Providers: map[string]core.Provider{"mock": mock.New(mock.Script{Responses: []mock.Response{
+			{Events: []mock.Event{{Text: &leadText}, {Stop: &end}}},
+			{Events: []mock.Event{{Text: &memberText}, {Stop: &end}}},
+		}})},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+	ctx := context.Background()
+
+	folder := filepath.Join(t.TempDir(), "squad")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p, err := rt.Projects().Create(projects.Project{
+		Name:    "Squad Work",
+		Lead:    "lead",
+		Members: []string{"member"},
+		Folder:  folder,
+		Groups:  []string{"squad"},
+	})
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+
+	info, err := rt.CreateProjectSession(ctx, "web", "owner", "squad", p.ID)
+	if err != nil {
+		t.Fatalf("CreateProjectSession: %v", err)
+	}
+	if info.Agent != "squad" || info.Workspace != p.Folder || info.Project != p.ID {
+		t.Fatalf("team room session = %+v, want agent squad workspace %q project %q", info, p.Folder, p.ID)
+	}
+
+	if _, err := rt.Run(ctx, Request{Prompt: "hello squad", SessionID: info.ID}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	all, err := rt.ListAllSessions(ctx, core.SessionFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, session := range all {
+		if session.ParentSessionID != info.ID {
+			continue
+		}
+		if session.Workspace != p.Folder || session.Project != p.ID {
+			t.Fatalf("child session = %+v, want workspace %q project %q", session, p.Folder, p.ID)
+		}
+		seen[session.Agent] = true
+	}
+	if len(seen) != 2 || !seen["lead"] || !seen["member"] {
+		t.Fatalf("children agents = %v, want lead and member", seen)
 	}
 }
 

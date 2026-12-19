@@ -177,6 +177,7 @@ type LiveFrame struct {
 	Input     json.RawMessage
 	Status    string
 	Output    string
+	Queue     []string `json:"queue,omitempty"`
 }
 
 // AgentRegistry manages live agents and their inboxes.
