@@ -13,6 +13,8 @@ import {
 } from "../ui/gr8r";
 import { archiveRoom, clearRoom } from "../api/rooms";
 import type { RoomRow } from "../api/rooms";
+import { listProjects } from "../api/projects";
+import type { Project } from "../api/projects";
 import { cancelTurn } from "../api/turns";
 import { NewGroupRoom } from "./new-group-room";
 import { needsYou, RoomListRow, rowState, isArchived, rowTime } from "./room-list-row";
@@ -40,6 +42,39 @@ const FILTERS = [
 ] as const;
 
 type FilterKey = (typeof FILTERS)[number]["key"];
+
+/* Spec 94 REQ-PJ-036: the list subtitle names the newest topic's project. The
+   names are looked up once and cached for the page's lifetime. */
+let projectNamesCache: Record<string, string> | null = null;
+let projectNamesRequest: Promise<Record<string, string>> | null = null;
+
+function loadProjectNames(): Promise<Record<string, string>> {
+  if (projectNamesCache) {
+    return Promise.resolve(projectNamesCache);
+  }
+  if (!projectNamesRequest) {
+    projectNamesRequest = listProjects()
+      .then((projects: Project[]) => {
+        const names: Record<string, string> = {};
+        for (const entry of projects || []) {
+          names[entry.id] = entry.name;
+        }
+        projectNamesCache = names;
+        return names;
+      })
+      .catch(() => {
+        projectNamesRequest = null;
+        return {} as Record<string, string>;
+      });
+  }
+  return projectNamesRequest;
+}
+
+/* Tests reset the module cache between cases. */
+export function resetProjectNamesCache(): void {
+  projectNamesCache = null;
+  projectNamesRequest = null;
+}
 
 /* A module-scope helper: assigning window.location inside a component function
    trips react-hooks/immutability, so navigation goes through here. */
@@ -74,6 +109,19 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
   }, [rows]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterKey>("all");
+  /* Spec 94 REQ-PJ-036: id -> name for the row subtitles (once per page). */
+  const [projectNames, setProjectNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let alive = true;
+    void loadProjectNames().then((names) => {
+      if (alive) {
+        setProjectNames(names);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   /* REQ-ARC-007: the list, the counts, the search and the default room use only
      rooms that are not archived. */
@@ -143,6 +191,19 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
       return counts.all;
     }
     return key === "working" ? counts.working : counts.needs;
+  }
+
+  /* Spec 94 REQ-PJ-036: the newest topic's project joins the row subtitle. */
+  function subtitleRow(row: RoomRow): RoomRow {
+    const id = row.project;
+    const name = id ? projectNames[id] : "";
+    if (!id || !name) {
+      return row;
+    }
+    return {
+      ...row,
+      title: (row.title ? row.title + " · " : "") + "in " + name,
+    };
   }
 
   /* REQ-ARC-002/007/008: archive or unarchive, patch the row at once, and show
@@ -303,7 +364,7 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
                       <li key={row.name}>
                         {phone ? (
                           <PhoneChatRow
-                            row={row}
+                            row={subtitleRow(row)}
                             colors={colors}
                             active={row.name === roomName}
                             href={"#/chats/" + encodeURIComponent(row.name)}
@@ -312,7 +373,7 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
                           />
                         ) : (
                           <RoomListRow
-                            row={row}
+                            row={subtitleRow(row)}
                             colors={colors}
                             active={row.name === roomName}
                             href={"#/chats/" + encodeURIComponent(row.name)}

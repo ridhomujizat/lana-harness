@@ -40,6 +40,8 @@ export interface RoomRow {
   /* Spec 85 REQ-ARC-004: the archive/clear state of the room, 0 when unset. */
   archived_at?: number;
   cleared_at?: number;
+  /* Spec 94: the project of the room's newest top-level web session. */
+  project?: string;
 }
 
 export interface RoomLastMessage {
@@ -60,11 +62,15 @@ export interface Segment {
   updated_at: number;
   turn_count: number;
   status: string;
+  /* Spec 94: the project this topic runs in ("" = the agent's Desk). */
+  project?: string;
 }
 
 export interface RoomSegmentsParams {
   before?: number;
   limit?: number;
+  /* Spec 94: only this project's segments ("none" = no-project segments). */
+  project?: string;
 }
 
 export interface RoomSegmentsResponse {
@@ -156,6 +162,9 @@ export interface SendRoomRequest {
   reply_to?: number;
   /* API-RDS-013: ask the lead to open a discussion. */
   discuss?: boolean;
+  /* Spec 94: the project to run in ("" = the agent's Desk). Omitted keeps the
+     old behavior (the newest session, any project). */
+  project?: string;
 }
 
 export interface SendRoomResponse {
@@ -205,6 +214,10 @@ export function sendToRoom(
   }
   if (body.reply_to && body.reply_to > 0) {
     payload.reply_to = body.reply_to;
+  }
+  /* Spec 94: "" is a real target (the Desk), so only undefined is left out. */
+  if (body.project !== undefined) {
+    payload.project = body.project;
   }
   return request<SendRoomResponse>(
     "POST",
