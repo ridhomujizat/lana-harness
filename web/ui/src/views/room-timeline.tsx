@@ -842,6 +842,9 @@ export function RoomView({
     (id: string) => (id ? projectsById[id]?.name || id : ""),
     [projectsById]
   );
+  const projectTip = displayProject
+    ? "Project · " + projectLabel(displayProject)
+    : "Project";
   /* The room agent's projects: lead or member. */
   const agentProjects = useMemo(
     () =>
@@ -2457,58 +2460,53 @@ export function RoomView({
         </div>
         <div className="room-head-actions">
           {/* Spec 94 REQ-PJ-033: the Project panel toggle, left of the rest. */}
-          <Button
-            size="sm"
-            variant="ghost"
+          <IconButton
             icon="panel-right"
             className="room-head-project-btn"
-            aria-label={displayProject ? projectLabel(displayProject) : "Project"}
-            title={displayProject ? projectLabel(displayProject) : "Project"}
-            onClick={() => setPanelOpen(true)}
-          >
-            <span className="room-head-btn-label">
-              {displayProject ? projectLabel(displayProject) : "Project"}
-            </span>
-          </Button>
-          {team ? (
-            <Button
-              size="sm"
-              icon="users"
-              className="room-head-members-btn"
-              aria-label="Members"
-              onClick={() => setSettingsTab("members")}
-            >
-              <span className="room-head-btn-label">Members</span>
-            </Button>
-          ) : (
-            <Button
-              as="a"
-              size="sm"
-              icon="user-round"
-              href={"#/agents/" + encodeURIComponent(room.name)}
-              aria-label="View profile"
-            >
-              <span className="room-head-btn-label">View profile</span>
-            </Button>
-          )}
+            label={projectTip}
+            tip={projectTip}
+            on={panelOpen}
+            onClick={() => setPanelOpen((value) => !value)}
+          />
           <span ref={roomMenuRef} className="room-head-more">
             <IconButton
               icon="ellipsis"
-              size="sm"
               label="Chat actions"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((value) => !value)}
             />
           </span>
-          {/* Spec 85 REQ-ARC-009: Clear, Archive/Unarchive (lana disabled), then
-              the room settings action (teams) or View profile (agents). */}
+          {/* Spec 85 REQ-ARC-009: View profile (agents) or Members (teams),
+              then Clear and Archive/Unarchive (lana disabled). */}
           <Menu
             anchorRef={roomMenuRef}
             open={menuOpen}
             onClose={() => setMenuOpen(false)}
             className="room-head-menu"
           >
+            {team ? (
+              <MenuItem
+                icon="users"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setSettingsTab("members");
+                }}
+              >
+                Members
+              </MenuItem>
+            ) : (
+              <MenuItem
+                icon="user-round"
+                onClick={() => {
+                  setMenuOpen(false);
+                  window.location.hash = "#/agents/" + encodeURIComponent(room.name);
+                }}
+              >
+                View profile
+              </MenuItem>
+            )}
+            {onClear || onArchive ? <MenuSeparator /> : null}
             {onClear ? (
               <MenuItem
                 icon="eraser"
@@ -2545,28 +2543,6 @@ export function RoomView({
                 </span>
               </MenuItem>
             ) : null}
-            {onClear || onArchive ? <MenuSeparator /> : null}
-            {team ? (
-              <MenuItem
-                icon="settings"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setSettingsTab("members");
-                }}
-              >
-                Room settings
-              </MenuItem>
-            ) : (
-              <MenuItem
-                icon="user-round"
-                onClick={() => {
-                  setMenuOpen(false);
-                  window.location.hash = "#/agents/" + encodeURIComponent(room.name);
-                }}
-              >
-                View profile
-              </MenuItem>
-            )}
           </Menu>
         </div>
       </header>

@@ -337,6 +337,21 @@ describe("Group room roster and header (Spec 94 wave 2)", () => {
     await waitFor(() => expect(vi.mocked(cancelTurn)).toHaveBeenCalledWith("s_web"));
   });
 
+  it("puts Members first in the chat actions menu on a group room", async () => {
+    render(<RoomView room={teamRoom()} project="postmen" />);
+    await screen.findByRole("button", { name: "Project · Postmen" });
+    expect(screen.queryByRole("button", { name: "Members" })).toBeNull();
+    expect(
+      document.querySelectorAll(
+        ".room-head-actions > button, .room-head-actions .room-head-more button"
+      )
+    ).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Chat actions" }));
+    const items = await screen.findAllByRole("menuitem");
+    expect((items[0] as HTMLElement).textContent).toContain("Members");
+  });
+
   it("shows N failed and Done in the header chip", async () => {
     installEvents([
       ev(1, "turn/start", "t1"),

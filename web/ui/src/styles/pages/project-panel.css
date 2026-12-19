@@ -68,7 +68,7 @@
 .pj-head {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   padding: 14px 14px 10px 16px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -79,6 +79,7 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
+  min-height: 42px;
 }
 /* The icon component sizes its own radius; the header wants 8px at 32. */
 .pj-head-row .project-icon { border-radius: 8px !important; }
@@ -86,7 +87,9 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 1px;
+  justify-content: flex-start;
+  gap: 2px;
+  height: auto;
   flex: 1;
   min-width: 0;
   padding: 2px 4px 2px 0;
@@ -136,6 +139,7 @@
 .pj-head-name {
   font-size: 16px;
   font-weight: 600;
+  line-height: 20px;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -143,6 +147,7 @@
 }
 .pj-head-sub {
   font-size: 12px;
+  line-height: 16px;
   color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -171,6 +176,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  margin-top: 8px;
 }
 .pj-branch {
   display: inline-flex;
