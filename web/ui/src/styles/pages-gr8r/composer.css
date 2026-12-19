@@ -973,3 +973,28 @@
 .chat-user-foot .turn-foot-meta {
   font-variant-numeric: tabular-nums;
 }
+
+/* Queued owner messages waiting behind a running turn. */
+.chat-bubble.is-queued,
+.room-timeline .chat-bubble.is-queued {
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-2);
+  box-shadow: none;
+}
+
+.room-timeline .chat-bubble.is-queued:hover {
+  background: transparent;
+  box-shadow: none;
+}
+
+.chat-user-foot.is-queued {
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.room-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
