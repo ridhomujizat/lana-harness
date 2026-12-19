@@ -499,6 +499,52 @@ describe("ProjectAgentsTab", () => {
     ]);
   });
 
+  it("keeps the status chip, Chat and more actions in one right-side group", async () => {
+    vi.mocked(listAgents).mockResolvedValue({ agents });
+    vi.mocked(listProjectChats).mockResolvedValue([
+      chat({ session_id: "s1", agent: "postman", title: "Fix leak", status: "running" }),
+    ]);
+    render(<ProjectAgentsTab project={project()} onChange={vi.fn()} />);
+
+    const activity = await screen.findByText("Working · Fix leak");
+    const row = activity.closest("li.pt-agent-row") as HTMLElement;
+    expect(row).toBeTruthy();
+
+    const title = row.querySelector(".pt-agent-title") as HTMLElement;
+    expect(title).toBeTruthy();
+    expect(within(title).queryByText("Working")).toBeNull();
+
+    const actions = row.querySelector(".pt-agent-actions") as HTMLElement;
+    expect(actions).toBeTruthy();
+    expect(within(actions).getByText("Working")).toBeTruthy();
+    expect(within(actions).getByRole("link", { name: "Chat" })).toBeTruthy();
+    expect(
+      within(actions).getByRole("button", { name: "More actions for postman" })
+    ).toBeTruthy();
+  });
+
+  it("counts the project group chats a member took part in", async () => {
+    vi.mocked(listAgents).mockResolvedValue({ agents });
+    vi.mocked(listProjectGroups).mockResolvedValue([
+      {
+        name: "landing-team",
+        display_name: "Landing team",
+        lead: "ui-designer",
+        members: ["ui-designer"],
+        chats: 1,
+      },
+    ]);
+    vi.mocked(listProjectChats).mockResolvedValue([
+      chat({ session_id: "g1", agent: "landing-team", title: "", status: "running" }),
+    ]);
+    render(<ProjectAgentsTab project={project()} onChange={vi.fn()} />);
+
+    const activity = await screen.findByText("Working · Landing team");
+    const row = activity.closest("li.pt-agent-row") as HTMLElement;
+    expect(within(row).getByText("Working")).toBeTruthy();
+    expect(listProjectGroups).toHaveBeenCalledWith("p1");
+  });
+
   it("makes a member the lead and moves the old lead into members", async () => {
     vi.mocked(listAgents).mockResolvedValue({ agents });
     const onChange = vi.fn();
