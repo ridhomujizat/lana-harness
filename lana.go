@@ -32,6 +32,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/internal/jobs"
 	"github.com/ridhomujizat/lana-harness/internal/llmcall"
 	"github.com/ridhomujizat/lana-harness/internal/pattern"
+	"github.com/ridhomujizat/lana-harness/internal/projects"
 	"github.com/ridhomujizat/lana-harness/internal/question"
 	"github.com/ridhomujizat/lana-harness/internal/roommemory"
 	"github.com/ridhomujizat/lana-harness/internal/routerdb"
@@ -237,6 +238,9 @@ type Runtime struct {
 	result   *config.Result
 	registry *agent.Registry
 	store    core.SessionStore
+	// projects is the project store of spec 94; nil when the runtime has no
+	// home or the store could not be opened.
+	projects *projects.Store
 	// jobs is the background-job registry of this process (REQ-JOB-018).
 	jobs   *jobs.Registry
 	closed atomic.Bool
@@ -551,6 +555,17 @@ func New(ctx context.Context, opts Options, options ...Option) (*Runtime, error)
 		toolboxNames: map[string]bool{},
 	}
 	rt.attachRouterStores()
+	// Spec 94: the project store lives under <home>/projects; a store that
+	// cannot be opened is logged and leaves project features off.
+	if rt.home != "" {
+		projectStore, err := projects.Open(rt.home)
+		if err != nil {
+			slog.Warn("projects: cannot open store", "home", rt.home, "error", err)
+		} else {
+			rt.projects = projectStore
+		}
+	}
+	registry.SetProjectHooks(rt.projectPrompt, rt.attachRoot)
 	// Spec 47: after a discussion, members get the summary in their own room
 	// and the session's channel gets every message.
 	registry.SetDiscussionShare(&discussionShare{rt: rt, post: runtimeOpts.discussionPost})
@@ -839,10 +854,10 @@ func (rt *Runtime) newSessionWorkspace(agentName string) (string, error) {
 }
 
 // validateAttachments rejects every path that is not a regular file under the
-// session workspace's attachments/ directory, naming the path (REQ-ATT-008).
-func validateAttachments(workspace string, paths []string) error {
+// session's attachments root directory, naming the path (REQ-ATT-008).
+func validateAttachments(root string, paths []string) error {
 	for _, path := range paths {
-		if _, err := attach.Resolve(workspace, path); err != nil {
+		if _, err := attach.Resolve(root, path); err != nil {
 			return fmt.Errorf("attachment %s: %w", path, err)
 		}
 	}
@@ -854,8 +869,11 @@ func (rt *Runtime) openSession(ctx context.Context, req Request, agentName strin
 		if err != nil {
 			return core.SessionInfo{}, err
 		}
+		if err := rt.CheckProjectSend(info); err != nil {
+			return core.SessionInfo{}, err
+		}
 		// REQ-ATT-008: a rejected path is refused before the turn starts.
-		if err := validateAttachments(info.Workspace, req.Attachments); err != nil {
+		if err := validateAttachments(rt.attachRoot(info), req.Attachments); err != nil {
 			return core.SessionInfo{}, err
 		}
 		return info, nil
@@ -1806,12 +1824,15 @@ func (rt *Runtime) SendReply(ctx context.Context, sessionID, text string, replyT
 	if err != nil {
 		return err
 	}
+	info, err := rt.store.Info(ctx, sessionID)
+	if err != nil {
+		return fmt.Errorf("%w: %s", ErrSessionNotFound, sessionID)
+	}
+	if err := rt.CheckProjectSend(info); err != nil {
+		return err
+	}
 	if len(attachments) > 0 {
-		info, err := rt.SessionInfo(ctx, sessionID)
-		if err != nil {
-			return err
-		}
-		if err := validateAttachments(info.Workspace, attachments); err != nil {
+		if err := validateAttachments(rt.attachRoot(info), attachments); err != nil {
 			return err
 		}
 	}
