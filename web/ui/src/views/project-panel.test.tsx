@@ -16,7 +16,25 @@ vi.mock("../api/projects", async (importOriginal) => {
 });
 vi.mock("../api/workbench-git", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/workbench-git")>();
-  return { ...actual, readPlainFile: vi.fn(), getGitFile: vi.fn() };
+  const readPlainFile = vi.fn();
+  return {
+    ...actual,
+    readPlainFile,
+    readTextFile: async (path: string) => {
+      const content = await readPlainFile(path);
+      if (content && content.size > 262144) throw new Error("too large");
+      if ("text" in content && typeof content.text === "string") {
+        return content.text;
+      }
+      if ("raw_url" in content && content.raw_url) {
+        const res = await fetch(content.raw_url, { credentials: "same-origin" });
+        if (!res.ok) throw new Error("not text");
+        return res.text();
+      }
+      throw new Error("not text");
+    },
+    getGitFile: vi.fn(),
+  };
 });
 vi.mock("./presence", () => ({
   useRooms: () => ({
@@ -166,10 +184,18 @@ describe("Project panel (REQ-PJ-033)", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Instructions" }));
     expect(
-      await screen.findByText("Using AGENTS.md from the folder")
+      await screen.findByText("Agents read this file at the start of every chat.")
     ).toBeTruthy();
     expect(await screen.findByText(/Be nice/)).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Edit in project/ })).toBeTruthy();
+    expect(screen.getByText("postmen/AGENTS.md")).toBeTruthy();
+    const open = screen.getByRole("link", { name: "Open" });
+    expect(open.getAttribute("href")).toBe(
+      "#/workbench?dir=" + encodeURIComponent("/Users/me/Projects/postmen")
+    );
+    expect(screen.queryByText("Using AGENTS.md from the folder")).toBeNull();
+    expect(screen.queryByText("Written in Lana")).toBeNull();
+    expect(screen.queryByText("Extra notes")).toBeNull();
+    expect(screen.queryByRole("link", { name: /Edit in project/ })).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: /Agents/ }));
     expect(await screen.findByText("Lead")).toBeTruthy();
@@ -179,6 +205,94 @@ describe("Project panel (REQ-PJ-033)", () => {
     })[0] as HTMLButtonElement;
     expect(invite.disabled).toBe(true);
     expect(screen.getAllByText("soon").length).toBeGreaterThan(0);
+  });
+
+  it("shows AGENTS.md text from a raw_url descriptor", async () => {
+    vi.mocked(readPlainFile).mockResolvedValue({
+      path: "/Users/me/Projects/postmen/AGENTS.md",
+      name: "AGENTS.md",
+      dir: "/Users/me/Projects/postmen",
+      kind: "markdown",
+      size: 28,
+      line: 0,
+      col: 0,
+      url: "/v1/workbench/preview/tok/AGENTS.md?view=1",
+      raw_url: "/v1/workbench/preview/tok/AGENTS.md?raw=1",
+    });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => "# Raw guide\n",
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    renderPanel();
+    fireEvent.click(await screen.findByRole("tab", { name: "Instructions" }));
+    expect(await screen.findByText("# Raw guide")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/v1/workbench/preview/tok/AGENTS.md?raw=1",
+      { credentials: "same-origin" }
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the empty instructions state when the folder has no AGENTS.md", async () => {
+    vi.mocked(listProjects).mockResolvedValue([
+      project({
+        folder_info: {
+          exists: true,
+          git: false,
+          agents_md: false,
+          project_md: false,
+          claude_md: false,
+        },
+      }),
+    ]);
+    renderPanel();
+    fireEvent.click(await screen.findByRole("tab", { name: "Instructions" }));
+    expect(
+      await screen.findByText("No AGENTS.md in this folder yet.")
+    ).toBeTruthy();
+    expect(vi.mocked(readPlainFile)).not.toHaveBeenCalled();
+  });
+
+  it("shows markdown from a raw_url descriptor in the plain file preview", async () => {
+    vi.mocked(listProjects).mockResolvedValue([
+      project({
+        folder_info: {
+          exists: true,
+          git: false,
+          agents_md: true,
+          project_md: false,
+          claude_md: false,
+        },
+      }),
+    ]);
+    vi.mocked(readPlainFile).mockResolvedValue({
+      path: "/Users/me/Projects/postmen/README.md",
+      name: "README.md",
+      dir: "/Users/me/Projects/postmen",
+      kind: "markdown",
+      size: 18,
+      line: 0,
+      col: 0,
+      url: "/v1/workbench/preview/tok/README.md?view=1",
+      raw_url: "/v1/workbench/preview/tok/README.md?raw=1",
+    });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => "# Hello\nbody\n",
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    renderPanel();
+    fireEvent.click(await screen.findByText("open root file"));
+    expect(await screen.findByText(/Hello/)).toBeTruthy();
+    await waitFor(() =>
+      expect(document.querySelector(".pj-preview")?.textContent).toContain(
+        "markdown · 2 lines · 18 B"
+      )
+    );
+    vi.unstubAllGlobals();
   });
 
   it("shows the compact project header with the switch inline with the name", async () => {
