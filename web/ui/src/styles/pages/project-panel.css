@@ -67,34 +67,55 @@
 
 .pj-head {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
-  padding: 14px 12px 10px 16px;
+  padding: 14px 14px 10px 16px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
-}
-.pj-head-project-wrap {
-  flex: 1;
   min-width: 0;
 }
-.pj-head-project {
+.pj-head-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
   min-width: 0;
-  padding: 4px 6px;
-  margin-left: -6px;
+}
+/* The icon component sizes its own radius; the header wants 8px at 32. */
+.pj-head-row .project-icon { border-radius: 8px !important; }
+.pj-head-project {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px 2px 0;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
   cursor: pointer;
   text-align: left;
 }
 .pj-head-project:hover { background: var(--bg-secondary-hover); }
-.pj-head-project.is-plain { cursor: default; }
-.pj-head-project.is-plain:hover { background: transparent; }
+.pj-head-name-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+.pj-head-caret {
+  flex: 0 0 auto;
+  color: var(--text-3);
+}
+.pj-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
 .pj-head-icon {
   display: inline-flex;
   align-items: center;
@@ -113,7 +134,7 @@
   flex: 1;
 }
 .pj-head-name {
-  font-size: var(--fs-md, 15px);
+  font-size: 16px;
   font-weight: 600;
   color: var(--text-primary);
   overflow: hidden;
@@ -122,12 +143,13 @@
 }
 .pj-head-sub {
   font-size: 12px;
-  color: var(--text-tertiary);
+  color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  max-width: 100%;
 }
-.pj-close { margin-left: auto; flex: 0 0 auto; }
+.pj-close { flex: 0 0 auto; }
 
 .pj-icon-btn {
   display: inline-flex;
@@ -147,22 +169,20 @@
 .pj-facts {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
+  gap: 8px;
   min-width: 0;
 }
 .pj-branch {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 8px;
-  border-radius: var(--radius-full);
-  background: var(--bg-quaternary);
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--surface-2);
   color: var(--text-secondary);
   font-size: 12px;
   min-width: 0;
+  max-width: 60%;
 }
 .pj-branch .mono {
   overflow: hidden;
@@ -170,8 +190,8 @@
   white-space: nowrap;
 }
 .pj-path {
-  font-size: 12px;
-  color: var(--text-quaternary);
+  font-size: 11.5px;
+  color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -202,57 +222,276 @@
   display: flex;
   flex-direction: column;
 }
-.pj-files-body {
+
+/* The tree at the panel's full width: no split pane, no empty-viewer
+   placeholder. The attachments row is the last row of the same list. */
+.pj-files-tree {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  padding: 0 10px 10px 12px;
 }
-.pj-files-body > .wbg-split { height: 100%; }
-.pj-file-head {
+.pj-files-tree[hidden] { display: none; }
+.pj-files-tree .wbg-split {
+  display: block;
+  min-height: 0;
+}
+.pj-files-tree .wbg-list {
+  width: 100%;
+  flex: none;
+  padding: 0;
+  border-right: 0;
+  gap: 0;
+}
+.pj-files-tree .wbg-filter {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 10px 0 8px;
+  background: var(--surface);
+}
+.pj-files-tree .wbg-rows {
+  flex: 0 0 auto;
+  overflow: visible;
+  margin: 0;
+  padding: 0;
+}
+.pj-files-tree .wbg-viewer-empty { display: none; }
+
+.pj-att {
+  display: flex;
+  flex-direction: column;
+}
+.pj-att-divider {
+  height: 1px;
+  margin: 6px -10px 4px -12px;
+  background: var(--border);
+}
+.pj-att-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.pj-att-row:hover {
+  background: var(--bg-secondary-hover);
+  color: var(--text-primary);
+}
+.pj-att-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pj-att-chev {
+  flex: 0 0 auto;
+  color: var(--text-4);
+}
+.pj-att-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  padding: 0 8px 0 14px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+.pj-att-file:hover {
+  background: var(--bg-secondary-hover);
+  color: var(--text-primary);
+}
+.pj-att-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pj-att-file-size {
+  flex: 0 0 auto;
+  color: var(--text-4);
+  font-size: 11px;
+}
+.pj-att-empty {
+  margin: 4px 8px 4px 14px;
+  color: var(--text-4);
+  font-size: 12px;
+}
+
+/* Preview: replaces the tree inside the panel. */
+.pj-preview {
+  /* The Workbench code/diff tables read these; the panel sets its own so the
+     preview matches the panel surfaces instead of the Workbench page. */
+  --wb-term: var(--surface-2);
+  --wb-term-text: var(--text-primary);
+  --wb-term-dim: var(--text-4);
+  --wb-term-line: var(--border);
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+.pj-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 6px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
   min-width: 0;
 }
-.pj-back {
+.pj-preview-back {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 4px 8px 4px 4px;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12.5px;
   cursor: pointer;
 }
-.pj-back:hover { background: var(--bg-secondary-hover); color: var(--text-primary); }
-.pj-file-name {
-  font-size: 12.5px;
+.pj-preview-back:hover {
+  background: var(--bg-secondary-hover);
+  color: var(--text-primary);
+}
+.pj-preview-fileicon {
+  flex: 0 0 auto;
+  color: var(--text-4);
+}
+.pj-preview-name {
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
-.pj-attachments {
+.pj-file-seg {
+  display: inline-flex;
+  flex: 0 0 auto;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.pj-file-seg button {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.pj-file-seg button:hover { color: var(--text-primary); }
+.pj-file-seg button.is-on {
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
+}
+.pj-preview-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.pj-preview-diff {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.pj-preview-diff .wbg-viewer {
+  flex: 1;
+  min-width: 0;
+}
+.pj-preview-diff .wbg-viewer-head,
+.pj-preview-diff .wbg-viewer-foot { display: none; }
+.pj-code {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--wb-term, var(--surface-2));
+}
+.pj-preview-note {
+  margin: 0;
+  padding: 16px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+.pj-preview-empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  color: var(--text-3);
+  text-align: center;
+}
+.pj-preview-empty b {
+  color: var(--text);
+  font-weight: 550;
+}
+.pj-preview-empty span { font-size: 12.5px; }
+.pj-preview-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-brand-secondary);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+.pj-preview-download:hover { text-decoration: underline; }
+.pj-preview-foot {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px;
-  border: 0;
+  height: 32px;
+  padding: 0 10px 0 14px;
   border-top: 1px solid var(--border);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  cursor: pointer;
   flex-shrink: 0;
-  text-align: left;
+  color: var(--text-3);
+  font-size: 11.5px;
 }
-.pj-attachments:hover { background: var(--bg-secondary-hover); color: var(--text-primary); }
+.pj-preview-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pj-preview-mention {
+  flex: 0 0 auto;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-brand-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.pj-preview-mention:hover {
+  color: var(--text-brand-primary);
+  text-decoration: underline;
+}
 
 /* ------------------------------------------------------------------ */
 /* Chats tab                                                          */
@@ -845,42 +1084,8 @@
     padding-top: 10px;
   }
 
-  /* Files: the tree sits on top (at most 45% of the sheet), the preview
-     fills the rest full width with the back button above it. Never side by
-     side. */
-  .pj-files-body {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .pj-files-body > .wbg-split {
-    flex: 1 1 0%;
-    flex-direction: column;
-    height: auto;
-    min-height: 0;
-  }
-
-  .pj-files-body .wbg-list {
-    flex: 0 0 auto;
-    width: 100%;
-    max-height: 45%;
-    overflow: hidden;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .pj-files-body .wbg-list .wbg-rows {
-    min-height: 0;
-    max-height: 100%;
-  }
-
-  .pj-files-body .wbg-viewer,
-  .pj-files-body .wbg-viewer-stack,
-  .pj-files-body .wbg-phone-diff {
-    flex: 1 1 auto;
-    width: 100%;
-    min-height: 0;
-  }
+  /* Files follows the desktop rule on the sheet too: the tree at full width,
+     and the preview replaces it. Nothing sits side by side. */
 
   /* Tabs scroll sideways on a narrow sheet. */
   .pj-tabs {
