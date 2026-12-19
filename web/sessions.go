@@ -902,6 +902,9 @@ func (s *Server) backendOrError(w http.ResponseWriter) Backend {
 }
 
 func (s *Server) writeBackendError(w http.ResponseWriter, operation string, err error) {
+	if writeProjectSendError(w, err) {
+		return
+	}
 	var held *core.LeaseHeldError
 	switch {
 	case errors.Is(err, ErrSessionNotFound):

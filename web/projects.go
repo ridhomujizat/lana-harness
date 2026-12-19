@@ -281,7 +281,11 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	if p.Lead == "" {
 		p.Lead = port.DefaultAgent()
 	}
-	if p.Lead != "" && !port.AgentExists(p.Lead) {
+	if p.Lead == "" {
+		writeAPIError(w, http.StatusBadRequest, "unknown_agent", "no agent to lead the project")
+		return
+	}
+	if !port.AgentExists(p.Lead) {
 		writeAPIError(w, http.StatusBadRequest, "unknown_agent", "unknown agent")
 		return
 	}

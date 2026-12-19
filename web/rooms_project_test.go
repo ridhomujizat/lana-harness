@@ -237,6 +237,40 @@ func TestRoomSendProjectErrorMapping(t *testing.T) {
 	}
 }
 
+// Sending into an existing project session whose project became archived, lost
+// its folder, or excludes the agent answers 409 (spec 94).
+func TestRoomSendExistingProjectSessionProjectErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		code string
+	}{
+		{"archived", fmt.Errorf("project p1: %w", ErrProjectArchived), "project_archived"},
+		{"folder missing", fmt.Errorf("project p1: %w", ErrFolderMissing), "folder_missing"},
+		{"not in project", fmt.Errorf("project p1: %w", ErrNotInProject), "not_in_project"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := newProjectSessionFake()
+			backend.agentNames["dana"] = true
+			backend.agents = []Agent{{Name: "dana", Kind: "agent"}}
+			existing := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Project: "p1", CreatedAt: 1000, UpdatedAt: 1000})
+			backend.replyErr[existing.ID] = tc.err
+			s, cookie, csrf := newLoggedInSessionServer(t, backend)
+
+			rr := serveAuth(s, sessionTestRequest(http.MethodPost, "/v1/rooms/dana/messages", `{"text":"hi","project":"p1"}`, cookie, csrf))
+			assertAuthError(t, rr, http.StatusConflict, tc.code)
+
+			rr = serveAuth(s, sessionTestRequest(http.MethodPost, "/v1/sessions/"+existing.ID+"/messages", `{"text":"hi"}`, cookie, csrf))
+			assertAuthError(t, rr, http.StatusConflict, tc.code)
+
+			if calls := backend.projectCreateCalls(); len(calls) != 0 {
+				t.Fatalf("CreateProjectSession calls = %+v, want none", calls)
+			}
+		})
+	}
+}
+
 // Without the ProjectSessionCreator port a non-empty project that needs a new
 // session answers 503 projects_unavailable; reusing an existing project session
 // still works.

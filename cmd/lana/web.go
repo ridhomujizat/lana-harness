@@ -1371,7 +1371,7 @@ func (b *webBackend) Send(ctx context.Context, id, text string, attachments []st
 		return web.SendResult{}, err
 	}
 	if err := b.rt.CheckProjectSend(info); err != nil {
-		return web.SendResult{}, turnError(err)
+		return web.SendResult{}, mapProjectErr(err)
 	}
 	id = info.ID
 	if err := b.ensureLease(ctx, id); err != nil {
@@ -1381,13 +1381,13 @@ func (b *webBackend) Send(ctx context.Context, id, text string, attachments []st
 	// owner gets the error (the turn goroutine only logs its failures).
 	if replyTo > 0 {
 		if _, err := b.rt.ResolveReply(ctx, id, replyTo); err != nil {
-			return web.SendResult{}, turnError(err)
+			return web.SendResult{}, mapProjectErr(turnError(err))
 		}
 	}
 	if b.TurnActive(id) {
 		b.waitRunning(id, 2*time.Second)
 		if err := b.rt.SendReply(ctx, id, text, replyTo, attachments...); err != nil {
-			return web.SendResult{}, turnError(err)
+			return web.SendResult{}, mapProjectErr(turnError(err))
 		}
 		return web.SendResult{Turn: "queued"}, nil
 	}
@@ -1404,7 +1404,7 @@ func (b *webBackend) Send(ctx context.Context, id, text string, attachments []st
 		// inbox instead of starting a second turn.
 		b.waitRunning(id, 2*time.Second)
 		if err := b.rt.SendReply(ctx, id, text, replyTo, attachments...); err != nil {
-			return web.SendResult{}, turnError(err)
+			return web.SendResult{}, mapProjectErr(turnError(err))
 		}
 		return web.SendResult{Turn: "queued"}, nil
 	}
@@ -1965,8 +1965,30 @@ func (b *webBackend) ensureLease(ctx context.Context, id string) error {
 	return sessionLookupError(err)
 }
 
+// mapProjectErr maps the runtime's project sentinels to the web port sentinels
+// while keeping the runtime error in the chain (spec 94). Every backend method
+// that writes into a session uses it.
+func mapProjectErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	switch {
+	case errors.Is(err, lana.ErrProjectArchived):
+		return fmt.Errorf("%w: %w", web.ErrProjectArchived, err)
+	case errors.Is(err, lana.ErrFolderMissing):
+		return fmt.Errorf("%w: %w", web.ErrFolderMissing, err)
+	case errors.Is(err, lana.ErrNotInProject):
+		return fmt.Errorf("%w: %w", web.ErrNotInProject, err)
+	default:
+		return err
+	}
+}
+
 // turnError maps runtime errors that the contract names.
 func turnError(err error) error {
+	if mapped := mapProjectErr(err); mapped != err {
+		return mapped
+	}
 	switch {
 	case errors.Is(err, core.ErrNotFound), errors.Is(err, lana.ErrSessionNotFound):
 		return web.ErrSessionNotFound
@@ -1978,12 +2000,6 @@ func turnError(err error) error {
 		return web.ErrDraining
 	case errors.Is(err, lana.ErrInvalidReplyTo):
 		return web.ErrInvalidReplyTo
-	case errors.Is(err, lana.ErrProjectArchived):
-		return web.ErrProjectArchived
-	case errors.Is(err, lana.ErrFolderMissing):
-		return web.ErrFolderMissing
-	case errors.Is(err, lana.ErrNotInProject):
-		return web.ErrNotInProject
 	default:
 		return err
 	}
@@ -2143,17 +2159,29 @@ func (b *webBackend) ProjectStore() *projects.Store {
 }
 
 // DefaultAgent returns the configured default agent: the agent of the first
-// cli route, else "default" when that agent exists, else "".
+// cli route, else the agent the web UI marks as default ("default" when it
+// exists), else "lana" when it exists, else the first configured agent by name
+// (spec 94).
 func (b *webBackend) DefaultAgent() string {
 	if b.rt != nil {
 		for _, route := range b.rt.NonLiveConfig().Routes {
-			if route.Channel == "cli" {
+			if route.Channel == "cli" && route.Agent != "" {
 				return route.Agent
 			}
 		}
 	}
 	if b.AgentExists("default") {
 		return "default"
+	}
+	if b.AgentExists("lana") {
+		return "lana"
+	}
+	if b.rt != nil {
+		names := b.rt.AgentNames()
+		sort.Strings(names)
+		if len(names) > 0 {
+			return names[0]
+		}
 	}
 	return ""
 }
@@ -2293,15 +2321,12 @@ func (b *webBackend) CreateProjectSession(ctx context.Context, agent, project st
 	if err == nil {
 		return info, nil
 	}
+	if mapped := mapProjectErr(err); mapped != err {
+		return core.SessionInfo{}, mapped
+	}
 	switch {
 	case errors.Is(err, projects.ErrNotFound):
 		return core.SessionInfo{}, fmt.Errorf("%w: %w", core.ErrNotFound, err)
-	case errors.Is(err, lana.ErrProjectArchived):
-		return core.SessionInfo{}, fmt.Errorf("%w: %w", web.ErrProjectArchived, err)
-	case errors.Is(err, lana.ErrFolderMissing):
-		return core.SessionInfo{}, fmt.Errorf("%w: %w", web.ErrFolderMissing, err)
-	case errors.Is(err, lana.ErrNotInProject):
-		return core.SessionInfo{}, fmt.Errorf("%w: %w", web.ErrNotInProject, err)
 	case errors.Is(err, lana.ErrUnknownAgent):
 		return core.SessionInfo{}, fmt.Errorf("%w: %w", web.ErrUnknownAgent, err)
 	default:
