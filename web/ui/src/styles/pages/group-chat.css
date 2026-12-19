@@ -550,7 +550,7 @@
   pointer-events: none;
   user-select: none;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--prompt-size, 14px);
   line-height: 1.5;
   color: var(--text);
   scrollbar-color: transparent transparent;

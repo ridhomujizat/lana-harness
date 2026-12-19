@@ -11,7 +11,7 @@ vi.mock("../api/rooms", async (importOriginal) => {
     openRoomsStream: vi.fn(),
     roomSegments: vi.fn(),
     sendToRoom: vi.fn(),
-    markRoomRead: vi.fn(),
+    markRoomRead: vi.fn().mockResolvedValue({ read_at: 0 }),
   };
 });
 vi.mock("../api/projects", async (importOriginal) => {
@@ -29,7 +29,7 @@ vi.mock("../api/client", async (importOriginal) => {
 });
 vi.mock("../api/sessions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/sessions")>();
-  return { ...actual, listEvents: vi.fn() };
+  return { ...actual, listEvents: vi.fn(), getSessionUsage: vi.fn().mockResolvedValue(null) };
 });
 vi.mock("../api/secret-requests", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/secret-requests")>();
@@ -91,21 +91,22 @@ vi.mock("./project-send", () => ({
     ) : null,
 }));
 
-import { openStream } from "../api/client";
+import { ApiError, openStream } from "../api/client";
 import { uploadAttachments } from "../api/attachments";
 import type { StreamHandlers } from "../api/client";
 import { listProjectAttachments, listProjectChats, listProjects } from "../api/projects";
 import type { Project } from "../api/projects";
 import {
   listRooms,
+  markRoomRead,
   openRoomsStream,
   roomSegments,
   sendToRoom,
 } from "../api/rooms";
 import type { RoomRow, Segment } from "../api/rooms";
-import { listEvents } from "../api/sessions";
+import { getSessionUsage, listEvents } from "../api/sessions";
 import type { SessionEvent } from "../api/sessions";
-import { cancelTurn } from "../api/turns";
+import { cancelTurn, compactSession } from "../api/turns";
 import { RoomView } from "./room-timeline";
 
 const AGENT_ROWS: RoomRow[] = [
@@ -527,11 +528,78 @@ describe("Group composer and mentions", () => {
     expect(input.value).toBe("@zoe ");
   });
 
+  it("keeps messages unread until the room is visible", async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    try {
+      const view = render(<RoomView room={teamRoom({ unread: 1 })} />);
+      await act(() => vi.advanceTimersByTimeAsync(1100));
+      expect(markRoomRead).not.toHaveBeenCalled();
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event("visibilitychange"));
+      await act(() => vi.advanceTimersByTimeAsync(1100));
+      expect(markRoomRead).toHaveBeenCalledWith("caretakers");
+      view.unmount();
+    } finally {
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows compact progress immediately, keeps drafts and refreshes the meter", async () => {
+    installEvents([userText(1, "t1", "Earlier question")]);
+    vi.mocked(getSessionUsage).mockResolvedValueOnce({
+      context_tokens: 800, context_window: 1000, compact_at: 900,
+      input_tokens: 800, output_tokens: 0, cached_input_tokens: 0,
+    });
+    let finish!: (result: { tokens_before: number; tokens_after: number }) => void;
+    vi.mocked(compactSession).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    render(<RoomView room={teamRoom()} />);
+    const meter = await screen.findByRole("button", { name: /Context window 80%/ });
+    expect(meter.textContent).toBe("80%");
+    fireEvent.click(meter);
+    fireEvent.click(screen.getByRole("button", { name: "Compact context" }));
+    expect(screen.queryByRole("dialog", { name: "Context window" })).toBeNull();
+    expect(screen.getByText("Compacting context…")).toBeTruthy();
+    const input = screen.getByLabelText("Message the team") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "Draft during compact" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Commands" }));
+    fireEvent.click(screen.getByRole("option", { name: "Compact /compact" }));
+    expect(compactSession).toHaveBeenCalledTimes(1);
+    expect(compactSession).toHaveBeenCalledWith("s_web");
+    expect(sendToRoom).not.toHaveBeenCalled();
+    await act(async () => finish({ tokens_before: 800, tokens_after: 150 }));
+    expect(screen.getByText(/800 → 150 tokens/)).toBeTruthy();
+    expect(input.value).toBe("Draft during compact");
+    expect(getSessionUsage).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(sendToRoom).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs /compact in a direct room and recovers after an API failure", async () => {
+    installEvents([userText(1, "t1", "Earlier question")]);
+    vi.mocked(compactSession).mockRejectedValueOnce(new ApiError(409, "busy", "Could not compact"));
+    render(<RoomView room={agentRoom()} />);
+    await screen.findByText("Earlier question");
+    const input = screen.getByLabelText("Message lana");
+    fireEvent.change(input, { target: { value: "/compact" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByText("Compacting context…")).toBeTruthy();
+    expect(await screen.findByText("Could not compact")).toBeTruthy();
+    expect(screen.queryByText("Compacting context…")).toBeNull();
+    expect(sendToRoom).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss compact status" }));
+    expect(screen.queryByText("Could not compact")).toBeNull();
+  });
+
   it("uses a single group command menu and can cancel the next discussion", async () => {
     render(<RoomView room={teamRoom()} />);
     const input = await screen.findByLabelText("Message the team") as HTMLTextAreaElement;
     expect(screen.queryByRole("button", { name: "Discuss" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Mention an agent" })).toBeNull();
+    fireEvent.click(input.closest(".cx-shell")!);
+    expect(document.activeElement).toBe(input);
     fireEvent.change(input, { target: { value: "/" } });
     expect(screen.getAllByRole("option")).toHaveLength(4);
     fireEvent.change(input, { target: { value: "/di" } });

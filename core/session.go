@@ -115,7 +115,7 @@ type EventScanner interface {
 
 // AgentEventCounter is an optional SessionStore extension that counts the
 // events of one agent's sessions (REQ-ROOM-002, REQ-ROOM-005). It backs the
-// unread count and the finished-turn count of a room. The SQLite store
+// finished-turn count of a room. The SQLite store
 // implements it; the in-memory store does not.
 type AgentEventCounter interface {
 	// CountAgentEvents counts the events of the given kinds in the sessions of
@@ -123,6 +123,12 @@ type AgentEventCounter interface {
 	// top-level sessions are counted. An empty kinds slice returns 0 without
 	// querying.
 	CountAgentEvents(ctx context.Context, agent string, kinds []string, sinceMS int64, topLevelOnly bool) (int64, error)
+}
+
+// RoomUnreadCounter counts visible replies and questions independently of
+// raw event totals. A model can log many assistant steps for one answer.
+type RoomUnreadCounter interface {
+	CountRoomUnread(ctx context.Context, agent string, sinceMS int64) (int64, error)
 }
 
 // RoomReadStore is an optional SessionStore extension that stores the last read

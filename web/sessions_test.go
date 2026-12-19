@@ -695,6 +695,23 @@ func (f *fakeWebBackend) CountAgentEvents(_ context.Context, agent string, kinds
 	return count, nil
 }
 
+func (f *fakeWebBackend) CountRoomUnread(_ context.Context, agent string, sinceMS int64) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var count int64
+	for _, info := range f.sessions {
+		if info.Agent != agent || info.ParentSessionID != "" || info.Channel == channelWorkflow {
+			continue
+		}
+		for _, event := range f.events[info.ID] {
+			if event.CreatedAt > sinceMS && (event.Kind == core.KindQuestionAsked || (event.Kind == core.KindAssistantMessage && roomReplyText(event.Payload) != "")) {
+				count++
+			}
+		}
+	}
+	return count, nil
+}
+
 // RoomReadAt implements web.Backend (REQ-ROOM-005).
 func (f *fakeWebBackend) RoomReadAt(_ context.Context, room string) (int64, error) {
 	f.mu.Lock()
