@@ -25,6 +25,9 @@ type Engine struct {
 	// It is nil in production, where os.UserHomeDir is used; a test points it
 	// at a temp dir.
 	Home func() string
+	// Touches is the runtime's file-touch tracker (spec 94). Nil disables the
+	// file-in-use guard.
+	Touches FileTouches
 }
 
 // config returns the config for one tool call.
@@ -170,6 +173,11 @@ func (e *Engine) Handle(ctx context.Context, in core.ToolsPreExecuteInput, next 
 	}
 	if info.ParentSessionID != "" && parentPolicy == core.PolicyNever && in.Call.Risk != core.RiskRead {
 		return reject("policy never"), nil
+	}
+	// REQ-PJ-053: another running chat of the same project is editing this
+	// file. This asks the owner before allow rules, grants, and trust apply.
+	if decision, conflicted := e.fileConflictDecision(ctx, in, info, agentName, arg.Value, policy); conflicted {
+		return decision, nil
 	}
 	if arg.Kind == pattern.ArgCommand {
 		if commandAllowed(rules.Allow, in.Call.Name, arg.Value) {

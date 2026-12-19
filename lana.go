@@ -49,7 +49,7 @@ import (
 	_ "github.com/ridhomujizat/lana-harness/store"
 	"github.com/ridhomujizat/lana-harness/store/memstore"
 	"github.com/ridhomujizat/lana-harness/tools"
-	_ "github.com/ridhomujizat/lana-harness/tools/permission"
+	"github.com/ridhomujizat/lana-harness/tools/permission"
 )
 
 // ApprovalMode is the runtime's initial approval option.
@@ -566,6 +566,15 @@ func New(ctx context.Context, opts Options, options ...Option) (*Runtime, error)
 		}
 	}
 	registry.SetProjectHooks(rt.projectPrompt, rt.attachRoot)
+	// Spec 94 REQ-PJ-053: the permission rule asks before a project chat edits
+	// a file another running chat of the same project just wrote.
+	fileTouches := newFileTouchTracker(rt)
+	if svc, ok := coreCtx.Lookup(permission.ServiceKeyPermission); ok {
+		if engine, ok := svc.(*permission.Engine); ok {
+			engine.Touches = fileTouches
+		}
+	}
+	coreCtx.Hooks.ToolsPostExecute.Use(fileTouches.toolsPostExecute)
 	// Spec 47: after a discussion, members get the summary in their own room
 	// and the session's channel gets every message.
 	registry.SetDiscussionShare(&discussionShare{rt: rt, post: runtimeOpts.discussionPost})
