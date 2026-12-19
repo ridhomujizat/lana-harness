@@ -74,3 +74,4 @@
 @import "./pages-gr8r/floating-agent.css" layer(gr8r);
 @import "./pages-gr8r/composer.css" layer(gr8r);
 @import "./pages-gr8r/model-picker.css" layer(gr8r);
+@import "./pages/projects.css" layer(gr8r);
