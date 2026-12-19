@@ -211,11 +211,6 @@
   font-size: var(--fs-xs);
 }
 
-.pt-file-ro {
-  color: var(--text-3);
-  font-size: var(--fs-xs);
-}
-
 .pt-file-body {
   max-height: 360px;
   overflow: auto;
@@ -245,40 +240,6 @@
 
 .pt-file-empty p {
   margin: 0;
-}
-
-.pt-link {
-  color: var(--accent);
-  font-weight: 500;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-}
-
-.pt-link:hover {
-  color: color-mix(in srgb, var(--accent) 78%, var(--text));
-}
-
-.pt-save-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-
-.pt-save-state {
-  color: var(--text-3);
-  font-size: var(--fs-sm);
-}
-
-.pt-save-state.is-dirty {
-  color: var(--amber);
-}
-
-.pt-save-state.is-saved {
-  color: var(--text-3);
 }
 
 /* ------------------------------------------------------------------ */

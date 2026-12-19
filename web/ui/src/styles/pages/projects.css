@@ -407,19 +407,6 @@
   overflow-wrap: anywhere;
 }
 
-.pj-found-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-2);
-  margin-top: 2px;
-  padding-top: var(--s-2);
-  border-top: 1px solid var(--divider);
-  color: var(--text);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-}
-
 .pj-found-empty {
   margin: 0;
   color: var(--text-3);

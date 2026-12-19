@@ -16,7 +16,6 @@ import {
   type ProjectChat,
   type ProjectColor,
   type ProjectGroup,
-  type ProjectInstructions,
   type ProjectPatch,
 } from "../api/projects";
 import { cancelTurn } from "../api/turns";
@@ -36,7 +35,6 @@ import {
   Modal,
   Popover,
   SearchInput,
-  Seg,
   Textarea,
   Toggle,
   useToast,
@@ -209,61 +207,20 @@ export function ProjectFilesTab({ project }: { project: Project; onChange: (p: P
 /* Instructions (PR · 7)                                              */
 /* ------------------------------------------------------------------ */
 
-interface InstructionsDraft {
-  source: "folder" | "lana";
-  text: string;
-  notes: string;
-}
-
-function draftFrom(instructions: ProjectInstructions): InstructionsDraft {
-  return {
-    source: instructions.source === "lana" ? "lana" : "folder",
-    text: instructions.text ?? "",
-    notes: instructions.notes ?? "",
-  };
-}
-
-function instructionsPayload(draft: InstructionsDraft): ProjectInstructions {
-  return { source: draft.source, text: draft.text, notes: draft.notes };
-}
-
 export function ProjectInstructionsTab({
   project,
-  onChange,
 }: {
   project: Project;
   onChange: (p: Project) => void;
 }) {
-  const saved = project.instructions;
-  const syncKey = [
-    project.id,
-    saved.source === "lana" ? "lana" : "folder",
-    saved.text ?? "",
-    saved.notes ?? "",
-  ].join("\0");
-  const [draft, setDraft] = useState<InstructionsDraft>(() => draftFrom(saved));
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- a new saved value resets the draft
-    setDraft(draftFrom(project.instructions));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- syncKey covers the saved instructions
-  }, [syncKey]);
-
-  const dirty =
-    draft.source !== saved.source ||
-    draft.text !== (saved.text ?? "") ||
-    draft.notes !== (saved.notes ?? "");
-
   const folder = project.folder;
   const info = project.folder_info;
   const fileName = info.agents_md
     ? "AGENTS.md"
-    : info.project_md
-      ? "PROJECT.md"
-      : info.claude_md
-        ? "CLAUDE.md"
+    : info.claude_md
+      ? "CLAUDE.md"
+      : info.project_md
+        ? "PROJECT.md"
         : "";
   const filePath = fileName ? folder.replace(/\/+$/, "") + "/" + fileName : "";
   const [fileResult, setFileResult] = useState<{
@@ -298,149 +255,54 @@ export function ProjectInstructionsTab({
   }, [filePath]);
 
   const fileCurrent = fileResult && fileResult.path === filePath ? fileResult : null;
-
-  const save = () => {
-    if (saving || !dirty) return;
-    setSaving(true);
-    setError("");
-    updateProject(project.id, { instructions: instructionsPayload(draft) })
-      .then((updated) => {
-        setSaving(false);
-        onChange(updated);
-      })
-      .catch((err) => {
-        setSaving(false);
-        setError(errorMessage(err));
-      });
-  };
-
-  const revert = () => {
-    setDraft(draftFrom(project.instructions));
-    setError("");
-  };
+  const openFolderHref = "#/workbench?dir=" + encodeURIComponent(folder);
 
   return (
     <div className="pt-tab pt-instructions">
-      <Field
-        label="Source"
-        hint="Lana reads AGENTS.md each time a chat starts. It never writes to it."
-      >
-        <div>
-          <Seg
-            aria-label="Source"
-            options={[
-              { value: "folder", label: "Use AGENTS.md from the folder" },
-              { value: "lana", label: "Write them in Lana" },
-            ]}
-            value={draft.source}
-            onChange={(value) =>
-              setDraft((current) => ({
-                ...current,
-                source: value === "lana" ? "lana" : "folder",
-              }))
-            }
-          />
+      <p className="pt-note">Agents read this file at the start of every chat.</p>
+
+      {fileName ? (
+        <div className="pt-file-box">
+          <div className="pt-file-head">
+            <Ic name="file-text" size={15} />
+            <span className="pt-file-name">
+              {baseName(folder)}/{fileName}
+            </span>
+            <span className="pt-spacer" />
+            <Button as="a" size="sm" href={openFolderHref}>
+              Open
+            </Button>
+          </div>
+          <div className="pt-file-body">
+            {!fileCurrent ? (
+              <p className="pt-note">Loading…</p>
+            ) : fileCurrent.status === "error" ? (
+              <p className="pt-error" role="alert">
+                {fileCurrent.error}
+              </p>
+            ) : (
+              <pre
+                className="pt-file-text"
+                style={{
+                  fontFamily: "var(--mono)",
+                  fontSize: 13,
+                  lineHeight: 1.65,
+                  whiteSpace: "pre-wrap",
+                }}
+              >
+                {fileCurrent.text ?? ""}
+              </pre>
+            )}
+          </div>
         </div>
-      </Field>
-
-      {draft.source === "folder" ? (
-        fileName ? (
-          <div className="pt-file-box">
-            <div className="pt-file-head">
-              <Ic name="file-text" size={15} />
-              <span className="pt-file-name">
-                {baseName(folder)}/{fileName}
-              </span>
-              <span className="pt-spacer" />
-              <span className="pt-file-ro">Read-only here · edit it in the folder</span>
-              <Button
-                as="a"
-                size="sm"
-                href={"#/workbench?dir=" + encodeURIComponent(folder)}
-              >
-                Open
-              </Button>
-            </div>
-            <div className="pt-file-body">
-              {!fileCurrent ? (
-                <p className="pt-note">Loading…</p>
-              ) : fileCurrent.status === "error" ? (
-                <p className="pt-error" role="alert">
-                  {fileCurrent.error}
-                </p>
-              ) : (
-                <pre
-                  className="pt-file-text"
-                  style={{
-                    fontFamily: "var(--mono)",
-                    fontSize: 13,
-                    lineHeight: 1.65,
-                    whiteSpace: "pre-wrap",
-                  }}
-                >
-                  {fileCurrent.text ?? ""}
-                </pre>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="pt-file-empty">
-            <p>No AGENTS.md in this folder.</p>
-            <p className="hint">
-              Switch to “Write them in Lana” to write instructions in Lana instead.{" "}
-              <button
-                type="button"
-                className="pt-link"
-                onClick={() => setDraft((current) => ({ ...current, source: "lana" }))}
-              >
-                Write them in Lana
-              </button>
-            </p>
-          </div>
-        )
       ) : (
-        <Field label="Instructions">
-          <Textarea
-            rows={9}
-            value={draft.text}
-            placeholder="What should the agent know about this project?"
-            onChange={(event) =>
-              setDraft((current) => ({ ...current, text: event.target.value }))
-            }
-          />
-        </Field>
+        <div className="pt-file-empty">
+          <p>No AGENTS.md in this folder yet.</p>
+          <Button as="a" size="sm" href={openFolderHref}>
+            Open folder
+          </Button>
+        </div>
       )}
-
-      <Field
-        label="Extra notes · optional"
-        hint="Only for this project. Stored in Lana, not in the folder."
-      >
-        <Textarea
-          rows={4}
-          value={draft.notes}
-          onChange={(event) =>
-            setDraft((current) => ({ ...current, notes: event.target.value }))
-          }
-        />
-      </Field>
-
-      <div className="pt-save-bar">
-        <span className={cn("pt-save-state", dirty ? "is-dirty" : "is-saved")}>
-          {dirty ? "Unsaved changes" : "Saved"}
-        </span>
-        {error ? (
-          <span className="pt-error" role="alert">
-            {error}
-          </span>
-        ) : null}
-        <span className="pt-spacer" />
-        <Button variant="ghost" disabled={!dirty || saving} onClick={revert}>
-          Revert
-        </Button>
-        <Button variant="primary" disabled={!dirty || saving} loading={saving} onClick={save}>
-          Save
-        </Button>
-      </div>
     </div>
   );
 }

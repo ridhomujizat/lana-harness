@@ -314,11 +314,10 @@ describe("NewProjectDialog link", () => {
     expect(screen.getByText(".git")).toBeTruthy();
     expect(screen.getByText("· main")).toBeTruthy();
     expect(screen.getByText("AGENTS.md")).toBeTruthy();
+    expect(screen.queryByText("Use as instructions")).toBeNull();
     expect(
-      (screen.getByRole("checkbox", {
-        name: "Use as instructions",
-      }) as HTMLInputElement).checked
-    ).toBe(true);
+      screen.queryByRole("checkbox", { name: "Use as instructions" })
+    ).toBeNull();
     expect(
       screen.getByText(
         "Linking doesn't change this folder. Lana keeps its own data in ~/.lana/projects."
@@ -362,10 +361,12 @@ describe("NewProjectDialog link", () => {
           name: "thesis",
           folder: "/Users/me/thesis",
           sessions: ["s1", "s2"],
-          instructions: { source: "folder" },
           lead: "lana",
         })
       )
+    );
+    expect(vi.mocked(createProject).mock.calls[0]?.[0]).not.toHaveProperty(
+      "instructions"
     );
     await waitFor(() =>
       expect(onCreated).toHaveBeenCalledWith(
@@ -374,7 +375,7 @@ describe("NewProjectDialog link", () => {
     );
   });
 
-  it("turns folder instructions off into Lana instructions", async () => {
+  it("shows found files as plain facts and sends no instructions", async () => {
     vi.mocked(getFolderInfo).mockResolvedValue(
       folderInfo({ agents_md: true, project_md: true })
     );
@@ -391,8 +392,9 @@ describe("NewProjectDialog link", () => {
       target: { value: "/Users/me/thesis" },
     });
     await screen.findByText("Found in this folder");
+    expect(screen.getByText("AGENTS.md")).toBeTruthy();
     expect(screen.getByText("PROJECT.md")).toBeTruthy();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Use as instructions" }));
+    expect(screen.queryByText("Use as instructions")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Link project" }));
     await waitFor(() =>
       expect(vi.mocked(createProject)).toHaveBeenCalledWith(
@@ -401,9 +403,49 @@ describe("NewProjectDialog link", () => {
           name: "thesis",
           folder: "/Users/me/thesis",
           sessions: [],
-          instructions: { source: "lana", text: "" },
         })
       )
+    );
+    expect(vi.mocked(createProject).mock.calls[0]?.[0]).not.toHaveProperty(
+      "instructions"
+    );
+  });
+
+  it("shows advanced options without an instructions editor", async () => {
+    render(
+      <NewProjectDialog
+        open
+        initialMode="create"
+        onClose={() => {}}
+        onCreated={() => {}}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Advanced options" }));
+    expect(screen.getByLabelText("Description")).toBeTruthy();
+    expect(screen.queryByLabelText("Instructions")).toBeNull();
+    expect(screen.queryByText("Write them in Lana")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Project name"), {
+      target: { value: "Postmen" },
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Lead agent" }).textContent
+      ).toContain("Lana")
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    await waitFor(() =>
+      expect(vi.mocked(createProject)).toHaveBeenCalledWith({
+        mode: "create",
+        name: "Postmen",
+        icon: "folder",
+        color: "gray",
+        lead: "lana",
+      })
+    );
+    expect(vi.mocked(createProject).mock.calls[0]?.[0]).not.toHaveProperty(
+      "instructions"
     );
   });
 

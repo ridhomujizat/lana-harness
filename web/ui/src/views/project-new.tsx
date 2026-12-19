@@ -28,8 +28,6 @@ import {
   Popover,
   Seg,
   Select,
-  Textarea,
-  Toggle,
 } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { AgentAvatar, agentOptionIcon } from "./agent-avatar";
@@ -302,7 +300,6 @@ export function NewProjectDialog({
   const [parentFolder, setParentFolder] = useState<string | null>(null);
   const [folder, setFolder] = useState("");
   const [description, setDescription] = useState("");
-  const [instructions, setInstructions] = useState("");
   const [agents, setAgents] = useState<Agent[]>([]);
   const [lead, setLead] = useState("");
   const [members, setMembers] = useState<string[]>([]);
@@ -310,7 +307,6 @@ export function NewProjectDialog({
   const [info, setInfo] = useState<FolderInfo | null>(null);
   const [candidates, setCandidates] = useState<ProjectChat[]>([]);
   const [chosenIds, setChosenIds] = useState<string[]>([]);
-  const [useFolderInstructions, setUseFolderInstructions] = useState(true);
   const [choosingChats, setChoosingChats] = useState(false);
   const [iconOpen, setIconOpen] = useState(false);
   const [picking, setPicking] = useState<"create" | "link" | null>(null);
@@ -330,14 +326,12 @@ export function NewProjectDialog({
     setParentFolder(null);
     setFolder("");
     setDescription("");
-    setInstructions("");
     setLead("");
     setMembers([]);
     setAdvancedOpen(false);
     setInfo(null);
     setCandidates([]);
     setChosenIds([]);
-    setUseFolderInstructions(true);
     setChoosingChats(false);
     setIconOpen(false);
     setPicking(null);
@@ -469,9 +463,6 @@ export function NewProjectDialog({
         if (members.length > 0) {
           payload.members = members;
         }
-        if (instructions.trim()) {
-          payload.instructions = { source: "lana", text: instructions.trim() };
-        }
       } else {
         payload = {
           mode: "link",
@@ -480,9 +471,6 @@ export function NewProjectDialog({
           icon,
           color,
           sessions: chosenIds,
-          instructions: useFolderInstructions
-            ? { source: "folder" }
-            : { source: "lana", text: "" },
         };
         if (chosenLead) {
           payload.lead = chosenLead;
@@ -627,19 +615,6 @@ export function NewProjectDialog({
               </div>
             </div>
           ) : null}
-          {mode === "create" ? (
-            <Field
-              label="Instructions"
-              hint="Written in Lana. Left empty, the project reads instructions from its folder."
-            >
-              <Textarea
-                value={instructions}
-                rows={4}
-                placeholder="Optional"
-                onChange={(event) => setInstructions(event.target.value)}
-              />
-            </Field>
-          ) : null}
         </div>
       ) : null}
     </div>
@@ -681,16 +656,6 @@ export function NewProjectDialog({
               <Ic name="file-text" size={14} />
               <span className="pj-found-name">CLAUDE.md</span>
             </div>
-          ) : null}
-          {info.agents_md || info.project_md || info.claude_md ? (
-            <label className="pj-found-toggle">
-              <span>Use as instructions</span>
-              <Toggle
-                checked={useFolderInstructions}
-                aria-label="Use as instructions"
-                onChange={setUseFolderInstructions}
-              />
-            </label>
           ) : null}
           <p className="pj-lock-line">
             <Ic name="lock" size={13} />
