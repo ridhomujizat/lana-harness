@@ -328,6 +328,23 @@ export function readPlainFile(path: string): Promise<GitFileContent> {
   return request("GET", "/v1/workbench/files/file?" + new URLSearchParams({ path }).toString());
 }
 
+/* Instructions files may come back as a preview descriptor instead of text;
+   follow raw_url for those. */
+const MAX_TEXT_BYTES = 262144;
+
+export async function readTextFile(path: string): Promise<string> {
+  const content = await readPlainFile(path);
+  if (content.size > MAX_TEXT_BYTES) throw new Error("too large");
+  if (isTextFile(content)) return content.text;
+  const raw = (content as WorkbenchPreview).raw_url;
+  if (raw) {
+    const res = await fetch(raw, { credentials: "same-origin" });
+    if (!res.ok) throw new Error("not text");
+    return res.text();
+  }
+  throw new Error("not text");
+}
+
 /* git.root events reach the panel through this small hub: the page owns the
    one SSE connection and forwards them here. */
 type RootListener = (ev: { root: string; etag: string; repos: Record<string, string> }) => void;

@@ -26,12 +26,24 @@ vi.mock("../api/agents", async (importOriginal) => {
 
 vi.mock("../api/workbench-git", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/workbench-git")>();
+  const readPlainFile = vi.fn();
   return {
     ...actual,
     getGitStatus: vi.fn(),
     getGitTree: vi.fn(),
     listFolder: vi.fn(),
-    readPlainFile: vi.fn(),
+    readPlainFile,
+    readTextFile: async (path: string) => {
+      const content = await readPlainFile(path);
+      if (content.size > 262144) throw new Error("too large");
+      if ("text" in content && typeof content.text === "string") return content.text;
+      if ("raw_url" in content && content.raw_url) {
+        const res = await fetch(content.raw_url, { credentials: "same-origin" });
+        if (!res.ok) throw new Error("not text");
+        return res.text();
+      }
+      throw new Error("not text");
+    },
   };
 });
 
@@ -250,6 +262,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
   window.location.hash = "";
 });
 
@@ -363,6 +376,31 @@ describe("ProjectInstructionsTab", () => {
     expect(open.getAttribute("href")).toBe(
       "#/workbench?dir=" + encodeURIComponent("/Users/me/Postmen")
     );
+  });
+
+  it("shows AGENTS.md text when readPlainFile returns a raw_url descriptor", async () => {
+    vi.mocked(readPlainFile).mockResolvedValue({
+      path: "/Users/me/Postmen/AGENTS.md",
+      name: "AGENTS.md",
+      dir: "/Users/me/Postmen",
+      kind: "markdown",
+      size: 28,
+      line: 0,
+      col: 0,
+      url: "/v1/workbench/preview/tok/AGENTS.md?view=1",
+      raw_url: "/v1/workbench/preview/tok/AGENTS.md?raw=1",
+    });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => "# Raw guide\n",
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ProjectInstructionsTab project={project()} onChange={vi.fn()} />);
+    expect(await screen.findByText("# Raw guide")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith("/v1/workbench/preview/tok/AGENTS.md?raw=1", {
+      credentials: "same-origin",
+    });
   });
 
   it("falls back to PROJECT.md then CLAUDE.md", async () => {
