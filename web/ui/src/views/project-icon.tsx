@@ -3,8 +3,8 @@ import type { ProjectColor } from "../api/projects";
 import { Ic } from "../ui/icons";
 
 export interface ProjectIconProps {
-  icon: string;
-  color: ProjectColor;
+  icon?: string;
+  color?: ProjectColor;
   size?: number;
   className?: string;
 }
@@ -15,8 +15,8 @@ export function ProjectIcon({
   size = 32,
   className,
 }: ProjectIconProps) {
-  const palette = PROJECT_COLORS[color] ?? PROJECT_COLORS.gray;
-  const name = PROJECT_ICONS.includes(icon) ? icon : "folder";
+  const palette = (color && PROJECT_COLORS[color]) || PROJECT_COLORS.gray;
+  const name = icon && PROJECT_ICONS.includes(icon) ? icon : "folder";
   return (
     <span
       className={"project-icon" + (className ? " " + className : "")}
