@@ -9,7 +9,7 @@ import type { Project, ProjectChat, ProjectGroup } from "../api/projects";
 import { ProjectIcon } from "./project-icon";
 import { RoomView } from "./room-timeline";
 import { agentLabel } from "./agent-label";
-import { AgentAvatarStack } from "./agent-avatar";
+import { AgentAvatar, AgentAvatarStack } from "./agent-avatar";
 import { useRooms } from "./presence";
 import "../styles/pages/project-panel.css";
 import "../styles/pages/project-chat.css";
@@ -23,15 +23,49 @@ export interface ProjectChatViewProps {
   sessionId?: string;
 }
 
-function isNeeds(status: string): boolean {
-  return status === "waiting_input" || status === "waiting_approval";
-}
-
-function isWorking(status: string): boolean {
-  return status === "running";
-}
-
 type RailBucket = "needs" | "working" | "recent";
+type RailChip = "needs" | "working" | "waiting" | "failed";
+
+interface RailRow {
+  key: string;
+  href: string;
+  selected: boolean;
+  isGroup: boolean;
+  agent: string;
+  members: string[];
+  title: string;
+  subtitle: string;
+  chip: RailChip | null;
+  updatedAt: number;
+}
+
+function chipForStatus(status: string): RailChip | null {
+  switch (status) {
+    case "waiting_input":
+      return "needs";
+    case "running":
+      return "working";
+    case "waiting_approval":
+      return "waiting";
+    case "failed":
+      return "failed";
+    default:
+      return null;
+  }
+}
+
+function chipLabel(chip: RailChip): string {
+  switch (chip) {
+    case "needs":
+      return "Needs you";
+    case "working":
+      return "Working";
+    case "waiting":
+      return "Waiting";
+    case "failed":
+      return "Failed";
+  }
+}
 
 function groupBucket(name: string, byName: Record<string, RoomRow>): RailBucket {
   const state = byName[name]?.presence?.state || "";
@@ -44,14 +78,18 @@ function groupBucket(name: string, byName: Record<string, RoomRow>): RailBucket 
   return "recent";
 }
 
-function statusTone(status: string): string {
-  if (isNeeds(status)) {
-    return "amber";
+function groupChip(name: string, byName: Record<string, RoomRow>): RailChip | null {
+  const state = byName[name]?.presence?.state || "";
+  if (state === "waiting") {
+    return "needs";
   }
-  if (isWorking(status)) {
-    return "accent";
+  if (state === "working") {
+    return "working";
   }
-  return "gray";
+  if (state === "problem") {
+    return "failed";
+  }
+  return null;
 }
 
 function groupMembersOf(entry: ProjectGroup | null | undefined): string[] {
@@ -74,16 +112,62 @@ function groupNameOf(
   );
 }
 
-function groupAgentsLabel(count: number): string {
-  return count + (count === 1 ? " agent" : " agents");
-}
-
-function groupChatsLabel(count: number): string {
-  return count + (count === 1 ? " chat" : " chats");
-}
-
 function tabHref(project: Project, tab: string): string {
   return "#/projects/" + encodeURIComponent(project.id) + "/" + tab;
+}
+
+function chatHref(projectId: string, chat: ProjectChat): string {
+  return (
+    "#/projects/" +
+    encodeURIComponent(projectId) +
+    "/chats/" +
+    encodeURIComponent(chat.agent) +
+    "?session=" +
+    encodeURIComponent(chat.session_id)
+  );
+}
+
+function RailRowLink({ row }: { row: RailRow }) {
+  return (
+    <a
+      className={
+        "pcv-chat" +
+        (row.isGroup ? " pcv-groupchat" : "") +
+        (row.selected ? " is-on" : "")
+      }
+      href={row.href}
+    >
+      {row.isGroup ? (
+        <span className="pcv-group-avs">
+          {row.members.length > 0 ? (
+            <AgentAvatarStack
+              size="sm"
+              max={3}
+              items={row.members.map((member) => ({ name: member }))}
+            />
+          ) : null}
+        </span>
+      ) : (
+        <AgentAvatar name={row.agent} size="22" className="pcv-chat-av" />
+      )}
+      <span className="pcv-chat-main">
+        <span className="pcv-chat-title">{row.title}</span>
+        <span className="pcv-chat-agent">{row.subtitle}</span>
+      </span>
+      {row.chip ? (
+        <span className={"pcv-chip " + row.chip}>
+          {row.chip === "waiting" ? (
+            <Ic name="clock" size={11} />
+          ) : row.chip === "failed" ? (
+            <Ic name="x" size={11} />
+          ) : (
+            <span className="pcv-chip-dot" />
+          )}
+          {chipLabel(row.chip)}
+        </span>
+      ) : null}
+    </a>
+  );
 }
 
 export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewProps) {
@@ -160,75 +244,138 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
   }, [project.groups, projectGroups]);
 
   const groups = useMemo(() => {
-    const buckets = [
+    const buckets: Record<RailBucket, RailRow[]> = {
+      needs: [],
+      working: [],
+      recent: [],
+    };
+    const recentChats: RailRow[] = [];
+    const shownGroups = new Set<string>();
+    for (const chat of chats) {
+      const entry = groupByName[chat.agent] || null;
+      const isGroup = Boolean(entry) || groupNames.has(chat.agent);
+      if (isGroup) {
+        shownGroups.add(chat.agent);
+      }
+      const liveState = byName[chat.agent]?.presence?.state || "";
+      const effectiveStatus =
+        isGroup && liveState === "working" && chat.status !== "waiting_input"
+          ? "running"
+          : chat.status;
+      const bucket: RailBucket =
+        effectiveStatus === "waiting_input"
+          ? "needs"
+          : effectiveStatus === "running"
+            ? "working"
+            : "recent";
+      const name = isGroup
+        ? groupNameOf(entry, agentLabel(chat.agent, byName))
+        : agentLabel(chat.agent, byName);
+      const selected = isGroup
+        ? Boolean(
+            (sessionId && chat.session_id === sessionId) ||
+              (!sessionId && agent === chat.agent)
+          )
+        : Boolean(sessionId && chat.session_id === sessionId);
+      const row: RailRow = {
+        key: chat.session_id,
+        href: chatHref(project.id, chat),
+        selected,
+        isGroup,
+        agent: chat.agent,
+        members: isGroup ? groupMembersOf(entry) : [],
+        title: (chat.title || "").trim() || (isGroup ? name : "Untitled chat"),
+        subtitle: name,
+        chip: chipForStatus(effectiveStatus),
+        updatedAt: chat.updated_at,
+      };
+      if (bucket === "recent") {
+        recentChats.push(row);
+      } else {
+        buckets[bucket].push(row);
+      }
+    }
+    recentChats.sort((a, b) => b.updatedAt - a.updatedAt);
+    buckets.recent.push(...recentChats);
+    for (const entry of projectGroups) {
+      if (!entry || shownGroups.has(entry.name)) {
+        continue;
+      }
+      const bucket = groupBucket(entry.name, byName);
+      const name = groupNameOf(entry, entry.name);
+      buckets[bucket].push({
+        key: "group-" + entry.name,
+        href:
+          "#/projects/" +
+          encodeURIComponent(project.id) +
+          "/chats/" +
+          encodeURIComponent(entry.name),
+        selected: agent === entry.name,
+        isGroup: true,
+        agent: entry.name,
+        members: groupMembersOf(entry),
+        title: name,
+        subtitle: name,
+        chip: groupChip(entry.name, byName),
+        updatedAt: 0,
+      });
+    }
+    return [
       {
         key: "needs" as const,
         label: "Needs you",
-        items: chats.filter((chat) => isNeeds(chat.status)),
+        count: buckets.needs.length,
+        showCount: true,
+        rows: buckets.needs,
       },
       {
         key: "working" as const,
         label: "Working",
-        items: chats.filter((chat) => isWorking(chat.status)),
+        count: buckets.working.length,
+        showCount: true,
+        rows: buckets.working,
       },
       {
         key: "recent" as const,
         label: "Recent",
-        items: chats.filter(
-          (chat) => !isNeeds(chat.status) && !isWorking(chat.status)
-        ),
+        count: buckets.recent.length,
+        showCount: false,
+        rows: buckets.recent,
       },
     ];
-    const shownGroups = new Set<string>();
-    for (const chat of chats) {
-      if (groupNames.has(chat.agent)) {
-        shownGroups.add(chat.agent);
-      }
-    }
-    return buckets.map((bucket) => ({
-      ...bucket,
-      orphanGroups: projectGroups.filter(
-        (entry) =>
-          entry &&
-          !shownGroups.has(entry.name) &&
-          groupBucket(entry.name, byName) === bucket.key
-      ),
-    }));
-  }, [chats, projectGroups, groupNames, byName]);
-
-  function chatHref(chat: ProjectChat): string {
-    return (
-      "#/projects/" +
-      encodeURIComponent(project.id) +
-      "/chats/" +
-      encodeURIComponent(chat.agent) +
-      "?session=" +
-      encodeURIComponent(chat.session_id)
-    );
-  }
+  }, [
+    chats,
+    projectGroups,
+    groupByName,
+    groupNames,
+    byName,
+    sessionId,
+    agent,
+    project.id,
+  ]);
 
   return (
     <div className="pcv">
       <aside className="pcv-rail" aria-label="Project chats">
         <div className="pcv-rail-head">
           <a
-            className="pj-icon-btn"
+            className="pcv-back-btn"
             href={"#/projects/" + encodeURIComponent(project.id)}
             aria-label="Back to project page"
           >
-            <Ic name="chevron-left" size={18} />
+            <Ic name="chevron-left" size={15} />
           </a>
           <ProjectIcon icon={project.icon} color={project.color} size={22} />
           <span className="pcv-project-name" title={project.name}>
             {project.name}
           </span>
           <a
-            className="pj-icon-btn pcv-new"
+            className="pcv-new"
             href={"#/projects/" + encodeURIComponent(project.id)}
             aria-label="New chat"
             data-tip="New chat"
           >
-            <Ic name="plus" size={16} />
+            <Ic name="plus" size={15} />
           </a>
         </div>
         <nav className="pcv-tabs" aria-label="Project tabs">
@@ -251,131 +398,17 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
         </nav>
         <div className="pcv-chats">
           {groups.map((group) =>
-            group.items.length === 0 && group.orphanGroups.length === 0 ? null : (
+            group.rows.length === 0 ? null : (
               <div className="pcv-group" key={group.key}>
-                <div className="pj-section-label">{group.label}</div>
-                {group.items.map((chat) => {
-                  const entry = groupByName[chat.agent] || null;
-                  if (!entry && !groupNames.has(chat.agent)) {
-                    return (
-                      <a
-                        key={chat.session_id}
-                        className={
-                          "pcv-chat" +
-                          (sessionId && chat.session_id === sessionId
-                            ? " is-on"
-                            : "")
-                        }
-                        href={chatHref(chat)}
-                      >
-                        <span className="pcv-chat-main">
-                          <span className="pcv-chat-title">
-                            {chat.title || agentLabel(chat.agent, byName)}
-                          </span>
-                          <span className="pcv-chat-agent">
-                            {agentLabel(chat.agent, byName)}
-                          </span>
-                        </span>
-                        <span
-                          className={"pcv-chat-dot " + statusTone(chat.status)}
-                        />
-                      </a>
-                    );
-                  }
-                  const name = groupNameOf(
-                    entry,
-                    agentLabel(chat.agent, byName)
-                  );
-                  const members = groupMembersOf(entry);
-                  const title = (chat.title || "").trim() || name;
-                  const chatsCount = entry ? entry.chats || 0 : 0;
-                  const meta =
-                    title === name
-                      ? (members.length > 0
-                          ? groupAgentsLabel(members.length)
-                          : name) +
-                        (chatsCount > 0 ? " · " + groupChatsLabel(chatsCount) : "")
-                      : name +
-                        (members.length > 0
-                          ? " · " + groupAgentsLabel(members.length)
-                          : "");
-                  return (
-                    <a
-                      key={chat.session_id}
-                      className={
-                        "pcv-chat pcv-groupchat" +
-                        ((sessionId && chat.session_id === sessionId) ||
-                        (!sessionId && agent === chat.agent)
-                          ? " is-on"
-                          : "")
-                      }
-                      href={chatHref(chat)}
-                    >
-                      {members.length > 0 ? (
-                        <AgentAvatarStack
-                          size="sm"
-                          max={3}
-                          className="pcv-group-avs"
-                          items={members.map((member) => ({ name: member }))}
-                        />
-                      ) : null}
-                      <span className="pcv-chat-main">
-                        <span className="pcv-chat-title">{title}</span>
-                        <span className="pcv-chat-agent">{meta}</span>
-                      </span>
-                      <span
-                        className={"pcv-chat-dot " + statusTone(chat.status)}
-                      />
-                    </a>
-                  );
-                })}
-                {group.orphanGroups.map((entry) => {
-                  const members = groupMembersOf(entry);
-                  const name = groupNameOf(entry, entry.name);
-                  const chatsCount = entry.chats || 0;
-                  return (
-                    <a
-                      key={"group-" + entry.name}
-                      className={
-                        "pcv-chat pcv-groupchat" +
-                        (agent === entry.name ? " is-on" : "")
-                      }
-                      href={
-                        "#/projects/" +
-                        encodeURIComponent(project.id) +
-                        "/chats/" +
-                        encodeURIComponent(entry.name)
-                      }
-                    >
-                      {members.length > 0 ? (
-                        <AgentAvatarStack
-                          size="sm"
-                          max={3}
-                          className="pcv-group-avs"
-                          items={members.map((member) => ({ name: member }))}
-                        />
-                      ) : null}
-                      <span className="pcv-chat-main">
-                        <span className="pcv-chat-title">{name}</span>
-                        <span className="pcv-chat-agent">
-                          {groupAgentsLabel(members.length) +
-                            " · " +
-                            groupChatsLabel(chatsCount)}
-                        </span>
-                      </span>
-                      <span
-                        className={
-                          "pcv-chat-dot " +
-                          (group.key === "working"
-                            ? "accent"
-                            : group.key === "needs"
-                              ? "amber"
-                              : "")
-                        }
-                      />
-                    </a>
-                  );
-                })}
+                <div className={"pcv-group-title " + group.key}>
+                  <span className="pcv-group-label">{group.label}</span>
+                  {group.showCount ? (
+                    <span className="pcv-group-count">{group.count}</span>
+                  ) : null}
+                </div>
+                {group.rows.map((row) => (
+                  <RailRowLink key={row.key} row={row} />
+                ))}
               </div>
             )
           )}
