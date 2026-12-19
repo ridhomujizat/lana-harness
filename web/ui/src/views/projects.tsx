@@ -107,9 +107,15 @@ function ProjectCard({
   const stats = statsOf(project);
   const active = lastActiveLabel(project);
   const members = Array.isArray(project.members) ? project.members : [];
+  const hasLead = Boolean(project.lead);
   const roster = [project.lead, ...members].filter(Boolean);
-  const leadText =
-    project.lead + (members.length > 0 ? " +" + members.length : "");
+  const leadText = hasLead
+    ? project.lead + (members.length > 0 ? " +" + members.length : "")
+    : "";
+  const chatCount =
+    stats.chats + (stats.chats === 1 ? " chat" : " chats");
+  const metaText =
+    (hasLead ? "· " : "") + chatCount + (active ? " · " + active : "");
 
   function openCard(event: MouseEvent<HTMLElement>) {
     const target = event.target;
@@ -186,6 +192,8 @@ function ProjectCard({
         <p className="pj-card-desc">{project.description}</p>
       ) : null}
 
+      <div className="pj-card-spacer" />
+
       {stats.needs > 0 || stats.working > 0 ? (
         <div className="pj-card-chips">
           {stats.needs > 0 ? (
@@ -202,20 +210,17 @@ function ProjectCard({
       ) : null}
 
       <footer className="pj-card-foot">
-        <span className="pj-card-agents">
-          <AgentAvatarStack
-            items={roster.map((name) => ({ name }))}
-            max={4}
-            size="sm"
-          />
-          <span className="pj-card-lead">{leadText}</span>
-        </span>
-        <span className="pj-card-meta">
-          {"· " +
-            stats.chats +
-            (stats.chats === 1 ? " chat" : " chats") +
-            (active ? " · " + active : "")}
-        </span>
+        {hasLead ? (
+          <span className="pj-card-agents">
+            <AgentAvatarStack
+              items={roster.map((name) => ({ name }))}
+              max={4}
+              size="sm"
+            />
+            <span className="pj-card-lead">{leadText}</span>
+          </span>
+        ) : null}
+        <span className="pj-card-meta">{metaText}</span>
       </footer>
 
       <Menu
@@ -581,6 +586,7 @@ export function ProjectsPage() {
           value={filter}
           onChange={(value) => setFilter(value as ProjectFilter)}
         />
+        <span className="pj-toolbar-spacer" aria-hidden="true" />
         <SearchInput
           wrapClassName="pj-search"
           aria-label="Search projects"

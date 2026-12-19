@@ -136,9 +136,8 @@ describe("Desk & projects tab (REQ-PJ-032)", () => {
     render(<WorkspaceTab name="lana" />);
 
     expect(await screen.findByText("No projects yet.")).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "+ Add to project" })
-    ).toBeTruthy();
+    const addRow = screen.getByRole("button", { name: "Add to project" });
+    expect(addRow.querySelector("svg")).toBeTruthy();
   });
 
   it("adds the agent to a project the menu offers", async () => {
@@ -165,7 +164,7 @@ describe("Desk & projects tab (REQ-PJ-032)", () => {
     render(<WorkspaceTab name="lana" />);
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "+ Add to project" })
+      await screen.findByRole("button", { name: "Add to project" })
     );
     const menu = await screen.findByRole("menu");
     const items = within(menu).getAllByRole("menuitem");
@@ -315,7 +314,12 @@ describe("Desk & projects tab (REQ-PJ-032)", () => {
 
     vi.mocked(getAgentDesk).mockResolvedValue(agentDesk({ items: [] }));
     render(<WorkspaceTab name="lana" />);
-    expect(await screen.findByText("The Desk is empty")).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Agent desk" })
+    ).toBeTruthy();
+    expect(screen.getByText("The Desk is empty")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open folder" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Manage storage" })).toBeTruthy();
     expect(screen.queryByText("Attachments")).toBeNull();
   });
 

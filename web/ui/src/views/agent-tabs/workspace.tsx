@@ -396,7 +396,8 @@ export function WorkspaceTab({ name }: WorkspaceTabProps) {
                 setMenuOpen((open) => !open);
               }}
             >
-              + Add to project
+              <Ic name="plus" size={14} />
+              <span>Add to project</span>
             </button>
             <Menu
               anchorRef={addRef}

@@ -95,27 +95,32 @@
 
 .agent-desk-add-wrap {
   display: flex;
+  justify-content: flex-start;
 }
 
 .agent-desk-add-row {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 6px;
   width: 100%;
-  min-height: 38px;
-  padding: 0 12px;
+  padding: 10px 14px;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--text-2);
   font-size: var(--fs-sm);
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.3;
   text-align: left;
   cursor: pointer;
   transition:
     background var(--dur),
     color var(--dur);
+}
+
+.agent-desk-add-row .i {
+  flex: none;
 }
 
 .agent-desk-add-row:hover {
