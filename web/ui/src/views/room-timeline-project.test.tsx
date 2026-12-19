@@ -318,6 +318,30 @@ describe("Project divider (REQ-PJ-036)", () => {
   });
 });
 
+describe("Room header actions", () => {
+  it("labels the project toggle Project when the chat has no project", async () => {
+    render(<RoomView room={room()} />);
+    const toggle = await screen.findByRole("button", { name: "Project" });
+    expect(toggle.getAttribute("data-tip")).toBe("Project");
+  });
+
+  it("puts View profile first in the chat actions menu and navigates there", async () => {
+    window.location.hash = "";
+    render(<RoomView room={room()} project="postmen" />);
+    await screen.findByRole("button", { name: "Project · Postmen" });
+    expect(screen.queryByRole("link", { name: "View profile" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "View profile" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Chat actions" }));
+    const items = await screen.findAllByRole("menuitem");
+    const first = items[0] as HTMLElement;
+    expect(first.textContent).toContain("View profile");
+    fireEvent.click(first);
+    expect(window.location.hash).toBe("#/agents/dana");
+    expect(screen.queryByRole("menuitem")).toBeNull();
+  });
+});
+
 describe("Mentions from the panel (REQ-PJ-034)", () => {
   it("adds @path to the composer and prepends it on send", async () => {
     vi.mocked(roomSegments).mockResolvedValue({
@@ -332,9 +356,22 @@ describe("Mentions from the panel (REQ-PJ-034)", () => {
     render(<RoomView room={room()} project="postmen" />);
     await screen.findByText("hello");
 
-    /* The header's Project button opens the panel (the chip has its own name). */
-    fireEvent.click(await screen.findByRole("button", { name: "Postmen" }));
+    /* The header's Project toggle opens the panel; it is icon-only with a
+       tip/label and a pressed state while the panel is open. */
+    const toggle = await screen.findByRole("button", {
+      name: "Project · Postmen",
+    });
+    expect(toggle.getAttribute("data-tip")).toBe("Project · Postmen");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.querySelector("svg")?.getAttribute("width")).toBe("16");
+    expect(
+      document.querySelectorAll(
+        ".room-head-actions > button, .room-head-actions .room-head-more button"
+      )
+    ).toHaveLength(2);
+    fireEvent.click(toggle);
     expect(await screen.findByRole("dialog", { name: "Project" })).toBeTruthy();
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
 
     fireEvent.click(await screen.findByText("open file"));
     fireEvent.click(await screen.findByRole("button", { name: "File actions" }));
