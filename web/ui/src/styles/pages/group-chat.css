@@ -524,3 +524,58 @@
     padding-inline: 4px;
   }
 }
+
+/* The textarea retains selection, IME, undo and clipboard behavior. Its
+   read-only mirror must use the same line breaks, glyph widths and scroll. */
+.gc-input {
+  position: relative;
+}
+.gc-input textarea {
+  field-sizing: content;
+  width: 100%;
+  caret-color: var(--text);
+}
+.gc-input textarea,
+.gc-draft {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.gc-draft {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
+  scrollbar-color: transparent transparent;
+}
+.gc-input .gc-draft + textarea {
+  position: relative;
+  color: transparent;
+  caret-color: var(--text);
+  background: transparent;
+}
+.gc-input .gc-draft + textarea::selection {
+  background: var(--accent-line);
+  color: transparent;
+}
+.gc-tag {
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.chat-bubble .gc-tag,
+.group-msg-text .gc-tag {
+  font-weight: 600;
+  padding: 1px 3px;
+}
+@media (forced-colors: active) {
+  .gc-draft { display: none; }
+  .gc-input .gc-draft + textarea { color: CanvasText; }
+}

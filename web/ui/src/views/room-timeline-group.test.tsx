@@ -469,7 +469,8 @@ describe("Group composer and mentions", () => {
     });
     render(<RoomView room={teamRoom()} project="postmen" focusSession="s_web" />);
     fireEvent.change(await screen.findByLabelText("Message the team"), { target: { value: "Check this" } });
-    fireEvent.click(screen.getByRole("button", { name: "Discuss" }));
+    fireEvent.click(screen.getByRole("button", { name: "Commands" }));
+    fireEvent.click(screen.getByRole("option", { name: /\/discuss/ }));
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(sendToRoom).toHaveBeenCalledWith("caretakers", {
       text: "Check this", project: "postmen", session_id: "s_web", discuss: true,
@@ -498,7 +499,8 @@ describe("Group composer and mentions", () => {
     expect(document.querySelector(".room-composer .pj-chip")).toBeNull();
     expect(screen.queryByRole("button", { name: "@karin" })).toBeNull();
     const input = screen.getByLabelText("Message the team") as HTMLTextAreaElement;
-    fireEvent.click(screen.getByRole("button", { name: "Mention an agent" }));
+    fireEvent.change(input, { target: { value: "/mention" } });
+    fireEvent.keyDown(input, { key: "Enter" });
     expect(await screen.findByRole("option", { name: "@karin" })).toBeTruthy();
     expect(document.activeElement).toBe(input);
     expect(input.getAttribute("aria-activedescendant")).toBe(screen.getByRole("option", { selected: true }).id);
@@ -523,6 +525,52 @@ describe("Group composer and mentions", () => {
     expect(screen.getByRole("option", { name: "@milo" }).textContent).toContain("Add to Postmen & invite");
     fireEvent.click(zoe);
     expect(input.value).toBe("@zoe ");
+  });
+
+  it("uses a single group command menu and can cancel the next discussion", async () => {
+    render(<RoomView room={teamRoom()} />);
+    const input = await screen.findByLabelText("Message the team") as HTMLTextAreaElement;
+    expect(screen.queryByRole("button", { name: "Discuss" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mention an agent" })).toBeNull();
+    fireEvent.change(input, { target: { value: "/" } });
+    expect(screen.getAllByRole("option")).toHaveLength(4);
+    fireEvent.change(input, { target: { value: "/di" } });
+    expect(input.getAttribute("aria-activedescendant")).toBe(screen.getByRole("option").id);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("");
+    expect(sendToRoom).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "Keep this draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel discussion mode" }));
+    expect(input.value).toBe("Keep this draft");
+    expect(screen.queryByRole("button", { name: "Cancel discussion mode" })).toBeNull();
+  });
+
+  it("highlights real members without changing the message or sending /discuss as text", async () => {
+    render(<RoomView room={teamRoom()} />);
+    const input = await screen.findByLabelText("Message the team");
+    const message = "@karin, check with @dana. @stranger, name@lana.com";
+    fireEvent.change(input, { target: { value: "/discuss " + message } });
+    const tags = document.querySelectorAll(".gc-draft .gc-tag");
+    expect(Array.from(tags, (tag) => tag.textContent)).toEqual(["/discuss", "@karin", "@dana"]);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sendToRoom).toHaveBeenCalledWith("caretakers", {
+      text: message, discuss: true,
+    }));
+  });
+
+  it("decorates group handles in history but leaves inline code and ordinary text intact", async () => {
+    installEvents([
+      ev(1, "turn/start", "t1"),
+      userText(2, "t1", "@karin please review @dana"),
+      agentReply(3, "t1", "karin", "@dana take over. Keep `@lana` as code."),
+      ev(4, "turn/end", "t1", { reason: "end_turn" }),
+    ]);
+    render(<RoomView room={teamRoom()} />);
+    await waitFor(() => expect(document.querySelector(".group-msg-text .gc-tag")?.textContent).toBe("@dana"));
+    expect(document.querySelector(".chat-bubble-text")?.textContent).toBe("@karin please review @dana");
+    expect(document.querySelectorAll(".chat-bubble-text .gc-tag")).toHaveLength(2);
+    expect(document.querySelectorAll(".group-msg-text .gc-tag")).toHaveLength(1);
+    expect(document.querySelector(".group-msg-text code")?.textContent).toBe("@lana");
   });
 
   it("picks a mention with Enter", async () => {

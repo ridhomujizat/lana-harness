@@ -555,12 +555,6 @@
   font-size: var(--fs-xs);
 }
 
-/* Composer Discuss toggle (REQ-RDS-057) */
-.room-discuss.on {
-  background: color-mix(in srgb, var(--violet) 12%, var(--surface));
-  color: var(--violet);
-}
-
 /* Empty team room */
 .room-empty-members {
   display: flex;

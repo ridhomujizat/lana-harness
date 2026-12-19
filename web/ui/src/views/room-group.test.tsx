@@ -164,7 +164,8 @@ describe("Group composer mentions (REQ-ROOM-008)", () => {
     )) as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: "@lana and please check" } });
     input.setSelectionRange(10, 10);
-    fireEvent.click(screen.getByRole("button", { name: "Mention an agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Commands" }));
+    fireEvent.click(screen.getByRole("option", { name: /\/mention/ }));
     fireEvent.click(await screen.findByRole("option", { name: "@karin" }));
     expect(input.value).toBe("@lana and @karin please check");
   });

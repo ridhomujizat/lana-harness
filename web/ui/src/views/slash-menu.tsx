@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import type { Dispatch, KeyboardEvent as ReactKeyboardEvent, SetStateAction } from "react";
 import { Ic } from "../ui/icons";
 
@@ -12,7 +12,7 @@ export interface SlashCommand {
   title: string;
   description: string;
   icon: string;
-  run: () => void;
+  run: (retainedDraft: string) => void;
   /* The group heading the command sits under (composer redesign
      2026-11-25), e.g. "Session"; commands without one go under "Commands". */
   group?: string;
@@ -22,6 +22,9 @@ export interface SlashCommand {
 
 export interface SlashMenuState {
   open: boolean;
+  id: string;
+  show: () => void;
+  dismiss: () => void;
   matches: SlashCommand[];
   index: number;
   pick: (command: SlashCommand) => void;
@@ -34,10 +37,12 @@ export function useSlashMenu(
   setDraft: Dispatch<SetStateAction<string>>,
   commands: SlashCommand[]
 ): SlashMenuState {
+  const id = useId();
+  const [manual, setManual] = useState(false);
   const [index, setIndex] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const match = /^\/(\S*)$/.exec(draft);
-  const prefix = match ? (match[1] || "").toLowerCase() : null;
+  const prefix = manual ? "" : match ? (match[1] || "").toLowerCase() : null;
   const matches = useMemo(
     () => (prefix === null ? [] : commands.filter((command) => command.name.startsWith(prefix))),
     [commands, prefix]
@@ -47,15 +52,28 @@ export function useSlashMenu(
 
   const pick = useCallback(
     (command: SlashCommand) => {
-      setDraft("");
+      // The toolbar can open commands partway through an existing message.
+      if (!manual) setDraft("");
+      setManual(false);
       setDismissed(false);
       setIndex(0);
-      command.run();
+      command.run(manual ? draft : "");
     },
-    [setDraft]
+    [manual, draft, setDraft]
   );
 
+  const show = () => {
+    setManual(!match || !matches.length);
+    setDismissed(false);
+    setIndex(0);
+  };
+  const dismiss = useCallback(() => {
+    setManual(false);
+    setDismissed(true);
+  }, []);
+
   const reset = useCallback(() => {
+    setManual(false);
     setDismissed(false);
     setIndex(0);
   }, []);
@@ -85,23 +103,23 @@ export function useSlashMenu(
       }
       if (event.key === "Escape") {
         event.preventDefault();
-        setDismissed(true);
+        dismiss();
         return true;
       }
       return false;
     },
-    [open, matches, active, pick]
+    [open, matches, active, pick, dismiss]
   );
 
-  return { open, matches, index: active, pick, reset, onKeyDown };
+  return { id, open, matches, index: active, pick, reset, show, dismiss, onKeyDown };
 }
 
-export function SlashMenu({ state }: { state: SlashMenuState }) {
+export function SlashMenu({ state, compact = false }: { state: SlashMenuState; compact?: boolean }) {
   if (!state.open) {
     return null;
   }
   return (
-    <div className="slash-menu" role="listbox" aria-label="Commands">
+    <div id={state.id} className={compact ? "slash-menu is-compact" : "slash-menu"} role="listbox" aria-label="Commands">
       {state.matches.map((command, index) => {
         const group = command.group || "Commands";
         const before = index > 0 ? state.matches[index - 1] : undefined;
@@ -109,18 +127,17 @@ export function SlashMenu({ state }: { state: SlashMenuState }) {
         const active = index === state.index;
         return (
           <div key={command.name} className="slash-item">
-            {group !== previous ? <div className="slash-menu-head">{group}</div> : null}
+            {!compact && group !== previous ? <div className="slash-menu-head">{group}</div> : null}
             <button
               type="button"
               role="option"
+              id={state.id + "-" + index}
               aria-selected={active}
               aria-label={command.title + " /" + command.name}
               tabIndex={-1}
               className={"slash-option" + (active ? " is-active" : "")}
-              onMouseDown={(event) => {
-                event.preventDefault();
-                state.pick(command);
-              }}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => state.pick(command)}
             >
               <span className="slash-option-icon">
                 <Ic name={command.icon} size={15} />
@@ -135,17 +152,13 @@ export function SlashMenu({ state }: { state: SlashMenuState }) {
           </div>
         );
       })}
-      <div className="slash-menu-foot">
-        <span>
-          <kbd>↑↓</kbd> move
-        </span>
-        <span>
-          <kbd>↵</kbd> run
-        </span>
-        <span>
-          <kbd>esc</kbd> close
-        </span>
-      </div>
+      {!compact ? (
+        <div className="slash-menu-foot">
+          <span><kbd>↑↓</kbd> move</span>
+          <span><kbd>↵</kbd> run</span>
+          <span><kbd>esc</kbd> close</span>
+        </div>
+      ) : null}
     </div>
   );
 }

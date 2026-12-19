@@ -29,6 +29,7 @@ import type { RoomSettingsTab } from "./room-settings";
 import type { RoomRow, Segment, SendRoomRequest } from "../api/rooms";
 import { listEvents } from "../api/sessions";
 import { cancelTurn, compactSession } from "../api/turns";
+import { groupMentions } from "./group-mentions";
 import { NewSessionBanner, SlashMenu, useSlashMenu } from "./slash-menu";
 import { ContextMeter } from "./context-meter";
 import type { SlashCommand } from "./slash-menu";
@@ -643,6 +644,8 @@ export function RoomView({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const draftMirror = useRef<HTMLDivElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const prependRef = useRef<number | null>(null);
   const startedRef = useRef(false);
@@ -710,12 +713,23 @@ export function RoomView({
   }, []);
 
   const team = room.kind === "team";
+  const mentions = useMemo(
+    () => team ? groupMentions(mentionNames, faces) : undefined,
+    [team, mentionNames, faces]
+  );
+  const highlightedDraft = useMemo(() => mentions?.format(draft, true), [draft, mentions]);
+  useLayoutEffect(() => {
+    if (draftMirror.current && inputRef.current) {
+      draftMirror.current.scrollTop = inputRef.current.scrollTop;
+    }
+  }, [draft]);
+
   /* The slash command menu (owner 2026-11-11). */
   const slashCommands: SlashCommand[] = [
     {
       name: "new",
       title: "New session",
-      description: "Start a fresh conversation; the messages above stay but are not sent again.",
+      description: team ? "Start a fresh session" : "Start a fresh conversation; the messages above stay but are not sent again.",
       icon: "square-pen",
       group: "Session",
       run: () => setNewTopic(true),
@@ -723,17 +737,26 @@ export function RoomView({
     {
       name: "compact",
       title: "Compact",
-      description: "Summarize this session so far to save tokens, then keep going.",
+      description: team ? "Summarize and continue" : "Summarize this session so far to save tokens, then keep going.",
       icon: "minimize-2",
       group: "Session",
       run: () => void compactNow(),
     },
   ];
   if (team) {
+    if (mentionNames.length) {
+      slashCommands.push({
+        name: "mention",
+        title: "Mention an agent",
+        description: "Choose a teammate",
+        icon: "at-sign",
+        run: openMentions,
+      });
+    }
     slashCommands.push({
       name: "discuss",
       title: "Discuss",
-      description: "Ask the lead to open a discussion on your next message.",
+      description: "Discuss the next message",
       icon: "messages-square",
       group: "Work",
       run: () => setDiscuss(true),
@@ -750,6 +773,11 @@ export function RoomView({
     });
   }
   const slash = useSlashMenu(draft, setDraft, slashCommands);
+  useLayoutEffect(() => {
+    if (team && slash.open) {
+      document.getElementById(slash.id + "-" + slash.index)?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [team, slash.id, slash.index, slash.open]);
 
   const loadEvents = useCallback(async (ids: string[]) => {
     if (ids.length === 0) {
@@ -1693,10 +1721,25 @@ export function RoomView({
 
   async function sendMessage() {
     if (readOnlyReason) return;
+    if (team && slash.open) {
+      const selected = slash.matches[slash.index];
+      if (selected) slash.pick(selected);
+      inputRef.current?.focus();
+      return;
+    }
     let text = draft.trim();
     const files = attachmentDraft.items.slice();
     if ((!text && files.length === 0) || sending) {
       return;
+    }
+    const discussCommand = team && /^\/discuss(?:\s|$)/i.test(text);
+    if (discussCommand) {
+      text = text.slice("/discuss".length).trim();
+      if (!text && !files.length) {
+        setDiscuss(true);
+        setDraft("");
+        return;
+      }
     }
     let startNew = newTopic;
     const command = /^\/new(?:\s+([\s\S]*))?$/i.exec(text);
@@ -1778,7 +1821,7 @@ export function RoomView({
       if (sendProject !== undefined) {
         body.project = sendProject;
       }
-      if (discuss && team) {
+      if (team && (discuss || discussCommand)) {
         body.discuss = true;
       }
       if (replyTarget) {
@@ -1853,7 +1896,7 @@ export function RoomView({
         setLiveStartedAt(Date.now());
       }
     } catch (failure) {
-      setDraft((current) => current || text);
+      setDraft((current) => current || (discussCommand ? draft : text));
       setActionError(errorMessage(failure));
       setActionDetails(failure instanceof ApiError ? failure.details : []);
     } finally {
@@ -1862,7 +1905,9 @@ export function RoomView({
     }
   }
 
-  const placeholder = team ? "Message the team…" : "Message " + displayLabel(room) + "…";
+  const placeholder = team
+    ? discuss ? "What should the team discuss?" : "Message the team…  / commands, @ mention"
+    : "Message " + displayLabel(room) + "…";
   const attachDisabled = !currentWebSessionId || sending || uploading;
   const activity = liveTool ? activityPhrase(liveTool) : "thinking";
 
@@ -2012,12 +2057,18 @@ export function RoomView({
     );
   }, []);
 
-  function openMentions() {
+  function openMentions(retainedDraft: string) {
     const input = inputRef.current;
     if (!input) return;
     input.focus();
-    const start = input.selectionStart;
-    setMentionToken(mentionTokenIn(draft, start) || { start, end: start, query: "" });
+    if (retainedDraft) {
+      const start = input.selectionStart;
+      setMentionToken(mentionTokenIn(retainedDraft, start) || { start, end: start, query: "" });
+    } else {
+      // Let the next keystrokes filter the roster, just like typing @.
+      setDraft("@");
+      setMentionToken({ start: 0, end: 1, query: "" });
+    }
     setMentionDismissed(false);
     setMentionIndex(0);
     slash.reset();
@@ -2106,6 +2157,7 @@ export function RoomView({
   }
 
   function composerKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing) return;
     if (mentionOpen) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
@@ -2121,7 +2173,7 @@ export function RoomView({
         );
         return;
       }
-      if (event.key === "Enter") {
+      if (event.key === "Enter" || (team && event.key === "Tab" && !event.shiftKey)) {
         event.preventDefault();
         const pick = flatMentionOptions[mentionActive];
         if (pick) {
@@ -2131,6 +2183,7 @@ export function RoomView({
       }
       if (event.key === "Escape") {
         event.preventDefault();
+        if (team && draft === "@") setDraft("");
         setMentionDismissed(true);
         setMentionToken(null);
         return;
@@ -2150,7 +2203,7 @@ export function RoomView({
       void stopTurn();
       return;
     }
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void sendMessage();
     }
@@ -2290,6 +2343,7 @@ export function RoomView({
           <div className={rowClass(node.key, node.sessionId)} key={node.key}>
             <UserBubble
               text={node.item.text}
+              renderText={mentions?.format}
               continue={node.item.continue === true}
               attachments={storedAttachments(node.sessionId, node.item.attachments)}
               replyTo={node.item.replyTo || null}
@@ -2325,6 +2379,7 @@ export function RoomView({
                   room={room}
                   faces={faces}
                   members={mentionNames}
+                  mentions={mentions}
                   states={groupStatesFor(node.sessionId, node.turn)}
                   sessionId={node.sessionId}
                   childEvents={childEvents}
@@ -2756,7 +2811,7 @@ export function RoomView({
             onOpenChange={setTasksOpen}
           />
         ) : null}
-        <div className="cx-shell">
+        <div className="cx-shell" ref={shellRef}>
         <div className="cbox cx-field">
           {replyTarget ? (
             <ReplyChip target={replyTarget} onCancel={() => setReplyTarget(null)} />
@@ -2775,13 +2830,14 @@ export function RoomView({
               Uploading…
             </p>
           ) : null}
-          <SlashMenu state={slash} />
+          <SlashMenu state={slash} compact={team} />
           {newTopic ? (
             <NewSessionBanner name={team ? "The team" : displayLabel(room)} onCancel={() => setNewTopic(false)} />
           ) : null}
           {/* Spec 94 wave 2: the "@" mention popover, portalled on body. */}
           <Popover
-            anchorRef={inputRef}
+            anchorRef={team ? shellRef : inputRef}
+            width={team ? "min(390px, calc(100vw - 32px))" : undefined}
             keepAnchorFocus
             open={mentionOpen}
             onClose={() => {
@@ -2854,14 +2910,25 @@ export function RoomView({
               ))}
             </div>
           ) : null}
-          <div className="cx-field-row">
+          <div className={team ? "cx-field-row gc-input" : "cx-field-row"}>
+            {highlightedDraft && typeof highlightedDraft !== "string" ? (
+              <div aria-hidden="true" className="gc-draft" ref={draftMirror}>{highlightedDraft}{"\u200b"}</div>
+            ) : null}
             <textarea
               ref={inputRef}
               rows={variant === "dock" ? 1 : 2}
               aria-label={"Message " + (team ? "the team" : displayLabel(room))}
               aria-autocomplete="list"
-              aria-controls={mentionOpen ? mentionListId : undefined}
-              aria-activedescendant={mentionOpen ? mentionListId + "-" + mentionActive : undefined}
+              aria-controls={mentionOpen ? mentionListId : slash.open ? slash.id : undefined}
+              aria-activedescendant={mentionOpen ? mentionListId + "-" + mentionActive
+                : slash.open ? slash.id + "-" + slash.index : undefined}
+              onScroll={(event) => {
+                if (draftMirror.current) draftMirror.current.scrollTop = event.currentTarget.scrollTop;
+              }}
+              onBlur={() => {
+                if (team && slash.open) slash.dismiss();
+                if (team && mentionOpen) setMentionToken(null);
+              }}
               placeholder={placeholder}
               value={draft}
               disabled={sending}
@@ -2896,17 +2963,25 @@ export function RoomView({
                 onFiles={attachmentDraft.addFiles}
               />
             </span>
-            {team && mentionNames.length > 0 ? (
+            {team ? (
               <IconButton
-                icon="at-sign"
-                label="Mention an agent"
-                tip="Mention an agent"
+                className="gc-commands"
+                label="Commands"
+                tip="Commands (/)"
                 tipPos="top"
                 aria-haspopup="listbox"
-                aria-expanded={mentionOpen}
+                aria-expanded={slash.open}
                 disabled={sending}
-                onClick={openMentions}
-              />
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  setMentionToken(null);
+                  inputRef.current?.focus();
+                  if (slash.open) slash.dismiss();
+                  else slash.show();
+                }}
+              >
+                <span aria-hidden="true">/</span>
+              </IconButton>
             ) : null}
             {armedProject ? (
               <span className="pj-chip-wrap">
@@ -2934,19 +3009,19 @@ export function RoomView({
                 </span>
               </span>
             ) : null}
-            {team ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon="messages-square"
-                className={"room-discuss" + (discuss ? " on" : "")}
-                aria-pressed={discuss}
-                title="Ask the lead to open a discussion"
+            {team && discuss ? (
+              <button
+                type="button"
+                className="gc-discussion-mode"
+                aria-label="Cancel discussion mode"
                 disabled={sending}
-                onClick={() => setDiscuss((value) => !value)}
+                onClick={() => {
+                  setDiscuss(false);
+                  inputRef.current?.focus();
+                }}
               >
-                Discuss
-              </Button>
+                /discuss <Ic name="x" size={12} />
+              </button>
             ) : null}
             <span className="room-composer-spacer"></span>
             <ContextMeter
@@ -2970,9 +3045,10 @@ export function RoomView({
                 <button
                   type="button"
                   className="cx-send-btn"
-                  aria-label="Send message"
-                  title="Send message"
-                  disabled={sending || (!draft.trim() && attachmentDraft.items.length === 0)}
+                  aria-label={team && slash.open ? "Run command" : "Send message"}
+                  title={team && slash.open ? "Run command" : "Send message"}
+                  onMouseDown={(event) => { if (team && slash.open) event.preventDefault(); }}
+                  disabled={sending || (!draft.trim() && attachmentDraft.items.length === 0 && !(team && slash.open))}
                   onClick={() => void sendMessage()}
                 >
                   <Ic name="arrow-up" size={16} />
