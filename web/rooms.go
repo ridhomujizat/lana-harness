@@ -1001,6 +1001,24 @@ func (s *Server) roomWebSession(ctx context.Context, backend Backend, room Agent
 	return session.ID, true, nil
 }
 
+// writeProjectSendError answers the project errors of a send into a session
+// (spec 94): 409 project_archived, folder_missing, not_in_project. It reports
+// false when err is not one of them.
+func writeProjectSendError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, ErrProjectArchived):
+		writeAPIError(w, http.StatusConflict, "project_archived", "project is archived")
+		return true
+	case errors.Is(err, ErrFolderMissing):
+		writeAPIError(w, http.StatusConflict, "folder_missing", "project folder is missing")
+		return true
+	case errors.Is(err, ErrNotInProject):
+		writeAPIError(w, http.StatusConflict, "not_in_project", "agent is not in the project")
+		return true
+	}
+	return false
+}
+
 // writeRoomProjectError answers the project errors of a project room send
 // (spec 94). It reports false when err is not a project error.
 func (s *Server) writeRoomProjectError(w http.ResponseWriter, err error) bool {
@@ -1011,14 +1029,8 @@ func (s *Server) writeRoomProjectError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, core.ErrNotFound):
 		writeAPIError(w, http.StatusNotFound, "project_not_found", "project not found")
 		return true
-	case errors.Is(err, ErrProjectArchived):
-		writeAPIError(w, http.StatusConflict, "project_archived", "project is archived")
-		return true
-	case errors.Is(err, ErrFolderMissing):
-		writeAPIError(w, http.StatusConflict, "folder_missing", "project folder is missing")
-		return true
-	case errors.Is(err, ErrNotInProject):
-		writeAPIError(w, http.StatusConflict, "not_in_project", "agent is not in the project")
+	}
+	if writeProjectSendError(w, err) {
 		return true
 	}
 	// The runtime also reports these as plain messages; map them the same way.

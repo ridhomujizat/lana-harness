@@ -235,6 +235,25 @@ func TestProjectCreateDefaultFolderAndRules(t *testing.T) {
 	assertProjectError(t, resp, http.StatusBadRequest, "unknown_agent")
 }
 
+func TestProjectCreateLeadFromDefaultAgent(t *testing.T) {
+	s, backend, cookie, csrf, _ := newProjectTestServer(t)
+	backend.defaultAgent = "coder"
+	p := createProjectForTest(t, s, cookie, csrf, map[string]any{"mode": "create", "name": "Default Lead"})
+	if p.Lead != "coder" {
+		t.Fatalf("lead = %q, want coder", p.Lead)
+	}
+
+	backend.defaultAgent = ""
+	resp := serveProject(t, s, http.MethodPost, "/v1/projects", projectJSONBody(t, map[string]any{"mode": "create", "name": "No Lead"}), cookie, csrf)
+	if resp.code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body = %s", resp.code, resp.body)
+	}
+	env := decodeError(t, resp)
+	if env.Error.Code != "unknown_agent" || env.Error.Message != "no agent to lead the project" {
+		t.Fatalf("error = %+v, want unknown_agent no agent to lead the project", env.Error)
+	}
+}
+
 func TestProjectCreateLinksSessions(t *testing.T) {
 	s, backend, cookie, csrf, _ := newProjectTestServer(t)
 	backend.addProjectSession(core.SessionInfo{ID: "s1", Agent: "lana", Status: "idle", UpdatedAt: 500}, "")

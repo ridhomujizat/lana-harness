@@ -27,8 +27,8 @@ func TestWebBackendProjects(t *testing.T) {
 	if !backend.AgentExists("assistant") || backend.AgentExists("nope") {
 		t.Fatalf("AgentExists assistant=%v nope=%v", backend.AgentExists("assistant"), backend.AgentExists("nope"))
 	}
-	if got := backend.DefaultAgent(); got != "" {
-		t.Fatalf("DefaultAgent = %q, want empty without a cli route", got)
+	if got := backend.DefaultAgent(); got != "assistant" {
+		t.Fatalf("DefaultAgent = %q, want the first configured agent", got)
 	}
 
 	folder := filepath.Join(t.TempDir(), "alpha")
@@ -156,6 +156,64 @@ func TestWebBackendProjects(t *testing.T) {
 	}
 	if _, err := backend.CreateProjectSession(ctx, "assistant", other.ID); !errors.Is(err, web.ErrNotInProject) || !errors.Is(err, lana.ErrNotInProject) {
 		t.Fatalf("not in project = %v, want web.ErrNotInProject", err)
+	}
+}
+
+func TestWebBackendDefaultAgentOrder(t *testing.T) {
+	provider := `[providers.mock]
+kind = "openai_compat"
+base_url = "mock://local"
+
+`
+	agent := func(name string) string {
+		return "[agents." + name + "]\nprovider = \"mock\"\nmodel = \"m\"\n\n"
+	}
+	cases := []struct {
+		name  string
+		layer string
+		want  string
+	}{
+		{
+			name: "cli route wins",
+			layer: provider + agent("assistant") + agent("default") + agent("lana") + `[[routes]]
+channel = "cli"
+agent = "assistant"
+`,
+			want: "assistant",
+		},
+		{
+			name:  "web default agent",
+			layer: provider + agent("assistant") + agent("default") + agent("lana"),
+			want:  "default",
+		},
+		{
+			name:  "lana fallback",
+			layer: provider + agent("assistant") + agent("lana"),
+			want:  "lana",
+		},
+		{
+			name:  "first configured by name",
+			layer: provider + agent("zeta") + agent("alpha") + agent("mid"),
+			want:  "alpha",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			rt, err := lana.New(context.Background(), lana.Options{
+				Home:      home,
+				Layers:    []config.Layer{{Name: "test", TOML: []byte(tc.layer)}},
+				Providers: map[string]core.Provider{"mock": mock.New(mock.Script{})},
+			})
+			if err != nil {
+				t.Fatalf("lana.New: %v", err)
+			}
+			t.Cleanup(func() { _ = rt.Close() })
+			backend := newWebBackend(rt, home, nil, context.Background())
+			if got := backend.DefaultAgent(); got != tc.want {
+				t.Fatalf("DefaultAgent = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
