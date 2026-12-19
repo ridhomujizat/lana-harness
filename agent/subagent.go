@@ -54,6 +54,7 @@ func (s *subagentRunner) Spawn(ctx context.Context, req core.SpawnRequest) (core
 		Channel:         parent.Channel,
 		Address:         parent.Address,
 		Workspace:       parent.Workspace,
+		Project:         parent.Project,
 		ParentSessionID: parent.ID,
 		ParentCallID:    req.ParentCallID,
 	})
