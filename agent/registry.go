@@ -134,6 +134,12 @@ type Registry struct {
 	// revision 5).
 	background map[string]int
 
+	// projectMu guards the project hooks the runtime sets at boot (spec 94):
+	// the project part of a chat's system prompt and the attachment root.
+	projectMu     sync.Mutex
+	projectPrompt func(context.Context, core.SessionInfo) ProjectPrompt
+	projectAttach func(core.SessionInfo) string
+
 	// cooldownMu guards cooldowns: the external runtime accounts that rest
 	// after an early failure, until when (spec 75, REQ-PAF-004). They live in
 	// memory only.

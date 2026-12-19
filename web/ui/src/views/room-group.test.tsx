@@ -156,15 +156,18 @@ describe("Group room items (AC-ROOM-012)", () => {
 });
 
 describe("Group composer mentions (REQ-ROOM-008)", () => {
-  it("inserts a mention when a chip is clicked", async () => {
+  it("inserts a mention at the cursor without replacing existing names", async () => {
     render(<RoomView room={teamRoom()} />);
 
     const input = (await screen.findByLabelText(
       "Message the team"
     )) as HTMLTextAreaElement;
-    fireEvent.click(screen.getByRole("button", { name: "@karin" }));
-
-    expect(input.value).toBe("@karin ");
+    fireEvent.change(input, { target: { value: "@lana and please check" } });
+    input.setSelectionRange(10, 10);
+    fireEvent.click(screen.getByRole("button", { name: "Commands" }));
+    fireEvent.click(screen.getByRole("option", { name: /\/mention/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "@karin" }));
+    expect(input.value).toBe("@lana and @karin please check");
   });
 
   it("picks the member with Enter from the @ listbox", async () => {

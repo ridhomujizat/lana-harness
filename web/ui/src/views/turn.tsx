@@ -1333,6 +1333,7 @@ function TurnFoot({
 
 export interface UserBubbleProps {
   text: string;
+  renderText?: (text: string) => React.ReactNode;
   continue?: boolean;
   /* API-ATT-004: the image thumbnails and file chips of an owner message. */
   attachments?: UserAttachment[];
@@ -1388,6 +1389,7 @@ const ATTACHMENTS_PLACEHOLDER = "(attachments)";
 
 export function UserBubble({
   text,
+  renderText,
   continue: isContinue = false,
   attachments = [],
   replyTo = null,
@@ -1425,7 +1427,7 @@ export function UserBubble({
                 {replyQuoteLabel(replyTo)}
               </span>
             ) : null}
-            {shownText ? <FoldText text={shownText} /> : null}
+            {shownText ? <FoldText text={shownText}>{renderText?.(shownText)}</FoldText> : null}
           </div>
         ) : null}
         {shownText && at ? (

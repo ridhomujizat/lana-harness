@@ -139,7 +139,11 @@ func workbenchHookText(id, root string) string {
 		"you only read (no edits), run `lana workbench use <worktree path>`; to go back\n" +
 		"to " + root + ", run `lana workbench use .`. To create a new worktree, run\n" +
 		"`lana workbench use --new <branch>`; it creates it in the repo's worktree\n" +
-		"folder and reports it. Subagents do not need to report.\n"
+		"folder and reports it. Subagents do not need to report.\n" +
+		"The Workbench chat view renders fenced ```mermaid code blocks as diagrams.\n" +
+		"When a diagram explains something better than text (a flow, a sequence,\n" +
+		"states, an architecture), draw it in a ```mermaid block. Keep labels\n" +
+		"short; quote labels that hold punctuation.\n"
 }
 
 // gitTopLevel returns the root of the git worktree that holds dir, or dir

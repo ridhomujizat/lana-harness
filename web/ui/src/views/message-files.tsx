@@ -472,16 +472,16 @@ const FOLD_LINES = 12;
 const FOLD_CHARS = 1200;
 
 /* REQ-CHF-006: an owner text over 12 lines folds with a fade. */
-export function FoldText({ text }: { text: string }) {
+export function FoldText({ text, children }: { text: string; children?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const lines = lineCount(text);
   const long = lines > FOLD_LINES || text.length > FOLD_CHARS;
   if (!long) {
-    return <span className="chat-bubble-text">{text}</span>;
+    return <span className="chat-bubble-text">{children ?? text}</span>;
   }
   return (
     <>
-      <span className={"chat-bubble-text" + (open ? "" : " is-folded")}>{text}</span>
+      <span className={"chat-bubble-text" + (open ? "" : " is-folded")}>{children ?? text}</span>
       <button
         type="button"
         className="chat-bubble-more"

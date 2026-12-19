@@ -65,6 +65,7 @@ type SessionCreated struct {
 	Channel         string `json:"channel"`
 	Address         string `json:"address"`
 	Workspace       string `json:"workspace"`
+	Project         string `json:"project,omitempty"`
 	ParentSessionID string `json:"parent_session_id"`
 	ParentCallID    string `json:"parent_call_id"`
 	InheritedSeq    int64  `json:"inherited_seq"`

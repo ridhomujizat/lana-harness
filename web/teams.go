@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -197,62 +198,22 @@ func (s *Server) handleCreateTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	configWriteMu.Lock()
-	defer configWriteMu.Unlock()
-
-	file, err := store.ConfigFile(r.Context())
-	if err != nil {
-		s.logger.Error("web: read config before team create", "error", err)
-		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
-		return
-	}
-	if !file.Exists {
-		writeAPIError(w, http.StatusConflict, "config_missing", "config.toml does not exist")
-		return
-	}
-	if file.Version != body.ExpectedVersion {
-		writeAPIError(w, http.StatusConflict, "stale_version", "config.toml changed since it was loaded")
-		return
-	}
-	document, err := parseTeamDocument(file.Raw)
-	if err != nil {
-		s.logger.Error("web: parse config before team create", "error", err)
-		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
-		return
-	}
-	if _, exists := document.Teams[body.Name]; exists {
-		writeTeamNameTaken(w)
-		return
-	}
-	if _, exists := document.Agents[body.Name]; exists {
-		writeTeamNameTaken(w)
-		return
-	}
-
 	record := teamRecord{
 		Lead:        body.Lead,
 		Members:     body.Members,
 		Description: body.Description,
 	}
 	body.apply(&record)
-	candidate, changed, err := webfiles.RewriteTable(r.Context(), agentChecker(store), file.Raw, teamHeader(body.Name), renderTeamTable(body.Name, record))
+	result, err := s.createTeamConfig(r.Context(), store, body.Name, record, body.ExpectedVersion)
 	if err != nil {
-		s.writeTeamSaveError(w, "create team", err)
+		s.writeTeamConfigError(w, "create team", err)
 		return
 	}
-	if err := store.ConfigWrite(r.Context(), candidate); err != nil {
-		s.logger.Error("web: write config for team create", "error", err)
-		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
-		return
-	}
-	version := webfiles.ConfigVersion(candidate)
-	applied := s.applyLiveConfig(r.Context(), store, candidate)
-	s.auditSave("team.create", agentConfigPath(file, s.agentHome()), body.Name, changed)
 	writeJSON(w, http.StatusCreated, teamCreatedResponse{
 		Name:            body.Name,
 		Kind:            "team",
-		Version:         version,
-		RestartRequired: !applied,
+		Version:         result.Version,
+		RestartRequired: !result.Applied,
 	})
 }
 
@@ -399,55 +360,128 @@ func (s *Server) handleDeleteTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	result, err := s.deleteTeamConfig(r.Context(), store, name, expected)
+	if err != nil {
+		s.writeTeamConfigError(w, "delete team", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, teamDeletedResponse{
+		Name:            name,
+		Deleted:         true,
+		Version:         result.Version,
+		RestartRequired: !result.Applied,
+	})
+}
+
+// teamConfigWriteResult is the outcome of one team config write.
+type teamConfigWriteResult struct {
+	Version string
+	Changed []string
+	Applied bool
+}
+
+var (
+	errTeamConfigMissing = errors.New("team config missing")
+	errTeamConfigStale   = errors.New("team config stale")
+	errTeamNameTaken     = errors.New("team name taken")
+	errTeamNotConfigured = errors.New("team not configured")
+)
+
+// createTeamConfig appends [teams.<name>] through the shared config write
+// path: lock, version check, parse, name check, config.Check via RewriteTable,
+// atomic write, live apply, and audit. A non-empty expectedVersion must match
+// the current file.
+func (s *Server) createTeamConfig(ctx context.Context, store ConfigStore, name string, record teamRecord, expectedVersion string) (teamConfigWriteResult, error) {
 	configWriteMu.Lock()
 	defer configWriteMu.Unlock()
 
-	file, err := store.ConfigFile(r.Context())
+	file, err := store.ConfigFile(ctx)
 	if err != nil {
-		s.logger.Error("web: read config before team delete", "error", err)
-		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
-		return
+		return teamConfigWriteResult{}, fmt.Errorf("read config: %w", err)
 	}
 	if !file.Exists {
-		writeAPIError(w, http.StatusConflict, "config_missing", "config.toml does not exist")
-		return
+		return teamConfigWriteResult{}, errTeamConfigMissing
 	}
-	if file.Version != expected {
-		writeAPIError(w, http.StatusConflict, "stale_version", "config.toml changed since it was loaded")
-		return
+	if expectedVersion != "" && file.Version != expectedVersion {
+		return teamConfigWriteResult{}, errTeamConfigStale
 	}
 	document, err := parseTeamDocument(file.Raw)
 	if err != nil {
-		s.logger.Error("web: parse config before team delete", "error", err)
-		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
-		return
+		return teamConfigWriteResult{}, fmt.Errorf("parse config: %w", err)
+	}
+	if _, exists := document.Teams[name]; exists {
+		return teamConfigWriteResult{}, errTeamNameTaken
+	}
+	if _, exists := document.Agents[name]; exists {
+		return teamConfigWriteResult{}, errTeamNameTaken
+	}
+	candidate, changed, err := webfiles.RewriteTable(ctx, agentChecker(store), file.Raw, teamHeader(name), renderTeamTable(name, record))
+	if err != nil {
+		return teamConfigWriteResult{}, err
+	}
+	if err := store.ConfigWrite(ctx, candidate); err != nil {
+		return teamConfigWriteResult{}, fmt.Errorf("write config: %w", err)
+	}
+	version := webfiles.ConfigVersion(candidate)
+	applied := s.applyLiveConfig(ctx, store, candidate)
+	s.auditSave("team.create", agentConfigPath(file, s.agentHome()), name, changed)
+	return teamConfigWriteResult{Version: version, Changed: changed, Applied: applied}, nil
+}
+
+// deleteTeamConfig removes [teams.<name>] through the shared config write
+// path. A non-empty expectedVersion must match the current file.
+func (s *Server) deleteTeamConfig(ctx context.Context, store ConfigStore, name, expectedVersion string) (teamConfigWriteResult, error) {
+	configWriteMu.Lock()
+	defer configWriteMu.Unlock()
+
+	file, err := store.ConfigFile(ctx)
+	if err != nil {
+		return teamConfigWriteResult{}, fmt.Errorf("read config: %w", err)
+	}
+	if !file.Exists {
+		return teamConfigWriteResult{}, errTeamConfigMissing
+	}
+	if expectedVersion != "" && file.Version != expectedVersion {
+		return teamConfigWriteResult{}, errTeamConfigStale
+	}
+	document, err := parseTeamDocument(file.Raw)
+	if err != nil {
+		return teamConfigWriteResult{}, fmt.Errorf("parse config: %w", err)
 	}
 	if _, exists := document.Teams[name]; !exists {
-		writeAPIError(w, http.StatusNotFound, "not_found", "team is not configured")
-		return
+		return teamConfigWriteResult{}, errTeamNotConfigured
 	}
-	candidate, changed, err := webfiles.RewriteTable(r.Context(), agentChecker(store), file.Raw, teamHeader(name), "")
+	candidate, changed, err := webfiles.RewriteTable(ctx, agentChecker(store), file.Raw, teamHeader(name), "")
 	if err != nil {
-		s.writeTeamSaveError(w, "delete team", err)
-		return
+		return teamConfigWriteResult{}, err
 	}
 	if len(candidate) < len(file.Raw) {
 		candidate = dropBlankLineBeforeRemovedTable(file.Raw, candidate)
 	}
-	if err := store.ConfigWrite(r.Context(), candidate); err != nil {
-		s.logger.Error("web: write config for team delete", "error", err)
-		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
-		return
+	if err := store.ConfigWrite(ctx, candidate); err != nil {
+		return teamConfigWriteResult{}, fmt.Errorf("write config: %w", err)
 	}
 	version := webfiles.ConfigVersion(candidate)
-	applied := s.applyLiveConfig(r.Context(), store, candidate)
+	applied := s.applyLiveConfig(ctx, store, candidate)
 	s.auditSave("team.delete", agentConfigPath(file, s.agentHome()), name, changed)
-	writeJSON(w, http.StatusOK, teamDeletedResponse{
-		Name:            name,
-		Deleted:         true,
-		Version:         version,
-		RestartRequired: !applied,
-	})
+	return teamConfigWriteResult{Version: version, Changed: changed, Applied: applied}, nil
+}
+
+// writeTeamConfigError maps the team config write errors to their API
+// responses; validation failures use the same 422 response as before.
+func (s *Server) writeTeamConfigError(w http.ResponseWriter, operation string, err error) {
+	switch {
+	case errors.Is(err, errTeamConfigMissing):
+		writeAPIError(w, http.StatusConflict, "config_missing", "config.toml does not exist")
+	case errors.Is(err, errTeamConfigStale):
+		writeAPIError(w, http.StatusConflict, "stale_version", "config.toml changed since it was loaded")
+	case errors.Is(err, errTeamNameTaken):
+		writeTeamNameTaken(w)
+	case errors.Is(err, errTeamNotConfigured):
+		writeAPIError(w, http.StatusNotFound, "not_found", "team is not configured")
+	default:
+		s.writeTeamSaveError(w, operation, err)
+	}
 }
 
 // parseTeamDocument reads the team and agent maps used for existence and

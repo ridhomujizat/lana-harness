@@ -162,6 +162,76 @@
   text-align: center;
 }
 
+/* In page chats the text and tools share one surface. */
+.cx.is-compact .cx-shell {
+  border-color: var(--cx-line-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  padding: 6px;
+}
+
+.cx.is-compact .cx-shell:focus-within {
+  border-color: var(--accent);
+}
+
+.cx.is-compact .cx-shell > .cx-field,
+.cx.is-compact .cx-shell > .cx-field:focus-within {
+  border: 0;
+  box-shadow: none;
+  padding: 5px 6px 0 8px;
+}
+
+.cx.is-compact .cx-bar {
+  padding: 0;
+  gap: 4px;
+}
+
+.cx.is-compact .cx-bar :is(.btn, .ibtn) {
+  min-height: 32px;
+  min-width: 32px;
+  border-radius: var(--r-sm);
+}
+
+.cx .cx-bar .gc-commands span {
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  font: 600 12px/1 var(--font-mono, monospace);
+}
+.cx .cx-bar .gc-commands[aria-expanded="true"],
+.gc-discussion-mode,
+.gc-command-tag {
+  color: var(--text-brand-primary);
+  background: var(--bg-brand-primary);
+}
+.gc-discussion-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  height: 26px;
+  border: none;
+  box-shadow: none;
+  border-radius: 6px;
+  font: 500 12px var(--font-mono, monospace);
+  cursor: pointer;
+}
+
+.cx.is-compact .cx-send-btn {
+  border-radius: var(--r-md, 6px);
+}
+
+@media (max-width: 720px) {
+  .cx.is-compact .cx-bar :is(.btn, .ibtn),
+  .cx.is-compact .cx-send-btn {
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
+
 /* ---- Background row (like .wbc-tray) ---------------------------- */
 
 /* The Background tab: narrower than the shell, docked on its top edge with
@@ -579,6 +649,59 @@
 
 .slash-menu-foot kbd {
   border-radius: 3px;
+}
+
+/* Group commands sit above the whole input, clear of the focus border. */
+.slash-menu.is-compact {
+  bottom: calc(100% + 16px);
+  max-width: 390px;
+  max-height: min(40dvh, 250px);
+  gap: 2px;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: var(--shadow-pop);
+  overscroll-behavior: contain;
+}
+.slash-menu.is-compact .slash-option {
+  gap: 8px;
+  min-height: 40px;
+  padding: 7px 9px;
+  border-radius: 7px;
+}
+.slash-menu.is-compact .slash-option:is(.is-active, :hover) {
+  background: var(--surface-2);
+}
+.slash-menu.is-compact .slash-option-icon {
+  width: 20px;
+  height: 20px;
+  color: var(--text-3);
+  background: transparent;
+}
+.slash-menu.is-compact .is-active .slash-option-icon,
+.slash-menu.is-compact .is-active .slash-option-name {
+  color: var(--text-brand-primary);
+}
+.slash-menu.is-compact .slash-option-text {
+  flex-flow: row wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  line-height: 1.45;
+}
+.slash-menu.is-compact .slash-option-name {
+  min-width: 8ch;
+  font-size: 13px;
+  font-weight: 600;
+  background: transparent;
+}
+.slash-menu.is-compact .slash-option-desc {
+  white-space: normal;
+  text-overflow: clip;
+}
+@media (max-width: 440px), (pointer: coarse) {
+  .slash-menu.is-compact .slash-option-key { display: none; }
+  .slash-menu.is-compact .slash-option { min-height: 44px; }
 }
 
 .room-mention-list {

@@ -20,6 +20,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/ridhomujizat/lana-harness/core"
+	"github.com/ridhomujizat/lana-harness/internal/mermaid"
 	"github.com/ridhomujizat/lana-harness/internal/notify"
 	"github.com/ridhomujizat/lana-harness/internal/tailscale"
 	"github.com/ridhomujizat/lana-harness/internal/webfiles"
@@ -80,11 +81,19 @@ type Server struct {
 	jobBackend       JobBackend
 	dashboardBackend DashboardBackend
 	usageBackend     UsageBackend
+	// mermaidOnce builds the Mermaid renderer on first use, so a server that
+	// never renders a diagram does not load Pele's bundle.
+	mermaidOnce      sync.Once
+	mermaid          *mermaid.Renderer
 	knowledgeBackend KnowledgeBackend
 	// knowledgeDomainBackend serves the page list, page read, review queue,
 	// and the agent overview knowledge block (API-DKN-004–008); nil when the
 	// backend does not implement the port.
 	knowledgeDomainBackend KnowledgeDomainBackend
+	// projectBackend is the optional projects port of the /v1/projects and
+	// /v1/agents/{name}/desk routes (spec 94). nil makes every route answer
+	// 503 projects_unavailable.
+	projectBackend ProjectBackend
 	// workflows is the workflow port of the /v1/workflows routes (spec #33).
 	// It is guarded by workflowsMu so SetWorkflows may run after Start.
 	workflows   WorkflowBackend
@@ -299,6 +308,7 @@ func New(cfg Config) (*Server, error) {
 	s.registerSecretRoutes()
 	s.registerAgentRoutes()
 	s.registerTeamRoutes()
+	s.registerProjectRoutes()
 	s.registerProviderRoutes()
 	s.registerMCPRoutes()
 	s.registerChannelRoutes()
@@ -567,6 +577,7 @@ func (s *Server) routes() {
 	s.registerRemoteAPIRoutes()
 	s.registerDashboardRoutes()
 	s.registerUsageRoutes()
+	s.registerMermaidRoutes()
 	s.registerKnowledgeRoutes()
 }
 

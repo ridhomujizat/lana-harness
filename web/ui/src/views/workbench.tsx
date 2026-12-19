@@ -128,6 +128,16 @@ function readPhone(): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia(PHONE_QUERY).matches;
 }
 
+/* REQ-PJ-037: #/workbench?dir=<abs>. The route query arrives as a prop from
+   App; reading the hash too keeps direct links working before it is passed. */
+function deepLinkDir(prop?: string): string {
+  if (prop) return prop;
+  const hash = window.location.hash || "";
+  const index = hash.indexOf("?");
+  if (index < 0) return "";
+  return new URLSearchParams(hash.slice(index + 1)).get("dir") || "";
+}
+
 type Sessions = Record<string, WorkbenchSession>;
 
 /* ------------------------------------------------------------------ */
@@ -1715,7 +1725,8 @@ function paneAccount(s: WorkbenchSession | undefined, accounts: RouterAccounts |
   return { name: folderName(dir), tip: "Runs under " + dir.replace(/^\/Users\/[^/]+/, "~") + "\nSwitch here or open another account" };
 }
 
-export function WorkbenchPage() {
+export function WorkbenchPage({ dir }: { dir?: string } = {}) {
+  const requestedDir = deepLinkDir(dir);
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
   /* Spec 57 (REQ-RA-085): a remote browser attaches in view mode until it
      unlocks control. */
@@ -2753,6 +2764,44 @@ export function WorkbenchPage() {
       .then((s) => placeNew(sp.id, s.id, req.split))
       .catch((err) => setError(errorMessage(err)));
   };
+
+  /* REQ-PJ-037: #/workbench?dir=<abs> opens the space whose folder it is, or
+     makes one through the New space path (a shell tab), then drops the query
+     from the hash. Runs once per folder after the layout loads. */
+  const deepLinkDone = useRef<string | null>(null);
+  useEffect(() => {
+    if (!loaded || !requestedDir || deepLinkDone.current === requestedDir) return;
+    deepLinkDone.current = requestedDir;
+    const clean = requestedDir.replace(/\/+$/, "") || "/";
+    const clearQuery = () => {
+      if ((window.location.hash || "").indexOf("?") < 0) return;
+      window.history.replaceState(null, "", window.location.pathname + window.location.search + "#/workbench");
+    };
+    const match = layoutRef.current.spaces.find((sp) => {
+      const spDir = (sp.dir || "").replace(/\/+$/, "");
+      if (spDir && (spDir || "/") === clean) return true;
+      return sp.tabs.some((t) =>
+        tabSessions(t).some((id) => {
+          const s = sessionsRef.current[id];
+          const d = (s?.work_dir || s?.cwd || s?.dir || "").replace(/\/+$/, "");
+          return Boolean(d) && (d || "/") === clean;
+        })
+      );
+    });
+    if (match) {
+      update((l) => selectSpace(l, match.id));
+      setPhoneView("space");
+      clearQuery();
+      return;
+    }
+    launchSpace({ program: "shell", dir: requestedDir })
+      .then(clearQuery)
+      .catch((err) => {
+        setError(errorMessage(err));
+        clearQuery();
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per deep-link folder after the layout loads.
+  }, [loaded, requestedDir]);
 
   /* Sessions in no space. Workbench UX r2 replaces the "N unplaced terminals
      · open here" link with adopting them.

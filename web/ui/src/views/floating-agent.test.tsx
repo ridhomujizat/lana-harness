@@ -206,6 +206,17 @@ describe("FloatingAgent on a desktop", () => {
     expect(getFloating()).toMatchObject({ current: "lana", view: "room" });
   });
 
+  it("keeps the phone bubble clear of project controls without changing the saved preference", async () => {
+    setWidth(390);
+    installRows([room()]);
+    const view = render(<FloatingAgent route={route("projects", "projects")} />);
+    await screen.findByRole("button", { name: "Open the chat with dana" });
+    view.rerender(<FloatingAgent route={route("project", "projects", { id: "landing" })} />);
+    expect(document.querySelector(".fa-bubble")).toBeNull();
+    view.rerender(<FloatingAgent route={route("projects", "projects")} />);
+    expect(document.querySelector(".fa-bubble")).not.toBeNull();
+  });
+
   it("is hidden on the Chats section and follows the chat opened there", async () => {
     installRows(rows);
     const { container } = render(<FloatingAgent route={route("chat", "chats", { name: "lana" })} />);

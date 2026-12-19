@@ -921,3 +921,115 @@ func TestChatLiveAgyWrappedPermissionDialog(t *testing.T) {
 		t.Fatalf("Options =\n%+v\nwant:\n%+v", live.Dialog.Options, want)
 	}
 }
+
+const agyChildID = "33333333-3333-3333-3333-333333333333"
+
+// TestWorkbenchChatAgyBackgroundSubagent drives the chat routes with the
+// anonymized agy excerpt: the snapshot carries the running/failed shell task
+// and the spawned sub-agent task, the invoke_subagent row points at the child
+// conversation, and the agent route serves the child's own transcript.
+func TestWorkbenchChatAgyBackgroundSubagent(t *testing.T) {
+	stubChatHome(t, t.TempDir())
+	accountHome := t.TempDir()
+	writeAgyTranscript(t, accountHome, agyTestID, "background-subagent.jsonl")
+	writeAgyTranscript(t, accountHome, agyChildID, "subagent-child.jsonl")
+
+	s, cookie, csrf := newWorkbenchServer(t)
+	stopHubsAfter(t, s)
+	fake := newFakeWorkbench()
+	fake.sessions = []workbench.Session{{
+		ID:                "abc",
+		Agent:             "agy",
+		Cwd:               "/work",
+		ConversationAgent: "agy",
+		ConversationID:    agyTestID,
+		AgentConfigDir:    accountHome,
+	}}
+	s.SetWorkbench(fake)
+
+	rr := workbenchRequest(s, http.MethodGet, "/v1/workbench/sessions/abc/chat", "", cookie, csrf)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	var up ChatUpdate
+	if err := json.Unmarshal(rr.Body.Bytes(), &up); err != nil {
+		t.Fatal(err)
+	}
+	if !up.Available || !up.Reset || up.Agent != "agy" || up.Meta == nil {
+		t.Fatalf("snapshot = %+v", up)
+	}
+	var shellItem, agentItem *claudechat.Item
+	for i := range up.Items {
+		it := &up.Items[i]
+		if it.Kind != "tool" {
+			continue
+		}
+		switch it.ToolUseID {
+		case "s1-t0":
+			shellItem = it
+		case "s1-t1":
+			agentItem = it
+		}
+	}
+	if shellItem == nil || shellItem.Summary == nil || shellItem.Summary.Meta != "background" ||
+		shellItem.Result == nil || !strings.Contains(shellItem.Result.Text, "Tool is running as a background task") {
+		t.Fatalf("background shell item = %+v", shellItem)
+	}
+	if agentItem == nil || agentItem.Agent == nil || agentItem.Agent.AgentID != agyChildID ||
+		agentItem.Agent.AgentType != "research" || !agentItem.Agent.Background ||
+		agentItem.Summary == nil || agentItem.Summary.Target != "researcher" {
+		t.Fatalf("subagent item = %+v", agentItem)
+	}
+	if len(up.Meta.Tasks) != 2 {
+		t.Fatalf("tasks = %+v, want 2", up.Meta.Tasks)
+	}
+	var shellTask, agentTask *claudechat.Task
+	for i := range up.Meta.Tasks {
+		task := &up.Meta.Tasks[i]
+		switch task.ID {
+		case "task-bg-1":
+			shellTask = task
+		case agyChildID:
+			agentTask = task
+		}
+	}
+	if shellTask == nil || shellTask.Kind != "shell" || shellTask.Status != "failed" ||
+		shellTask.Title != "run the tests" || shellTask.Summary != "5s · exit code 1" {
+		t.Fatalf("shell task = %+v", shellTask)
+	}
+	if agentTask == nil || agentTask.Kind != "agent" || agentTask.Status != "completed" ||
+		agentTask.Title != "researcher" || agentTask.AgentType != "research" ||
+		agentTask.Summary != "Docs match the API. Two endpoints documented." {
+		t.Fatalf("agent task = %+v", agentTask)
+	}
+
+	rr = workbenchRequest(s, http.MethodGet, "/v1/workbench/sessions/abc/chat/agents/"+agyChildID, "", cookie, csrf)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("agent status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	var body chatAgentBody
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.AgentID != agyChildID || body.AgentType != "research" || body.Description != "researcher" ||
+		body.Model != "gemini-4-neon-xhigh" || !body.Finished || body.Steps != 1 {
+		t.Fatalf("agent body = %+v", body)
+	}
+	report := ""
+	for _, it := range body.Items {
+		if it.Kind == "tool" && it.Name == "Read" && it.Status == "done" {
+			if it.Summary == nil || it.Summary.Target != "docs/api.md" {
+				t.Errorf("child step = %+v", it)
+			}
+		}
+		if it.Kind == "assistant" && it.Text != "" {
+			report = it.Text
+		}
+	}
+	if report != "Docs match the API. Two endpoints documented." {
+		t.Errorf("child report = %q", report)
+	}
+
+	rr = workbenchRequest(s, http.MethodGet, "/v1/workbench/sessions/abc/chat/agents/99999999-9999-9999-9999-999999999999", "", cookie, csrf)
+	assertAuthError(t, rr, http.StatusNotFound, "not_found")
+}

@@ -45,7 +45,7 @@
   letter-spacing: -0.015em;
 }
 
-.rooms-list-head .btn {
+.rooms-list-head .rooms-new {
   margin-left: auto;
 }
 
@@ -329,7 +329,8 @@
 
 .room-head-sub {
   display: flex;
-  flex-wrap: wrap;
+  min-width: 0;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--s-2);
   font-size: var(--fs-sm);
@@ -344,6 +345,17 @@
   flex: 0 0 auto;
   align-items: center;
   gap: var(--s-2);
+}
+
+.room-head-sub .presence-label {
+  min-width: 0;
+}
+
+.room-head-sub .presence-label-text,
+.room-head-sub .room-head-facts {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .room-notices {
@@ -435,23 +447,6 @@
 .group-msg-meta {
   color: var(--text-4);
   font-size: var(--fs-2xs);
-}
-
-.room-mentions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.room-mention-chip {
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  font-weight: 600;
-}
-
-.room-mention-chip:hover {
-  background: var(--surface-2);
 }
 
 .room-mention-list {
@@ -670,12 +665,6 @@
   /* Room header: name and presence on one line each, no extra facts row. */
   .room-head-facts {
     display: none;
-  }
-  .room-head-sub {
-    flex-wrap: nowrap;
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
   }
   .room-head .btn {
     flex-shrink: 0;
@@ -1069,11 +1058,6 @@
 .menu-2l-sub {
   color: var(--text-3);
   font-size: var(--fs-2xs);
-}
-
-/* REQ-ARC-009: the room header's ⋯ trigger sits beside the profile button. */
-.room-head-more {
-  display: inline-flex;
 }
 
 /* REQ-ARC-008: the archived room banner over the timeline. */

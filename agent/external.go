@@ -840,7 +840,7 @@ func (rn *Runner) externalPrepare(ctx context.Context, x *externalTurn, initial 
 	// REQ-ATT-002: one block per attachment after the text; images reach the
 	// runtime as image blocks.
 	if len(initial.attachments) > 0 {
-		input.Content = append(input.Content, ownerAttachmentBlocks(res.workspace, initial.attachments)...)
+		input.Content = append(input.Content, ownerAttachmentBlocks(rn.reg.attachmentRoot(res.info), initial.attachments)...)
 	}
 
 	// REQ-CCT-005, REQ-CCT-006: the prompt head and the lana tools of a

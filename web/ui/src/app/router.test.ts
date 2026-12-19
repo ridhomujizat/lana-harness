@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AGENT_TABS,
   LEGACY_SETTINGS_TABS,
+  PROJECT_TABS,
   ROUTER_TABS,
   ROUTE_REDIRECTS,
   ROUTE_TABLE,
@@ -15,6 +16,10 @@ const ROUTES = [
   "#/home",
   "#/chats",
   "#/chats/{name}",
+  "#/projects",
+  "#/projects/{id}",
+  "#/projects/{id}/{tab}",
+  "#/projects/{id}/chats/{agent}",
   "#/history",
   "#/sessions",
   "#/sessions/new",
@@ -54,6 +59,11 @@ const SEGMENTS = [
   "connect",
   "agent",
   "ready",
+  "chats",
+  "files",
+  "instructions",
+  "agents",
+  "settings",
 ];
 
 describe("route table", () => {
@@ -222,6 +232,51 @@ describe("spec 57 remote access route", () => {
     const route = parseRoute("#/settings/remote");
     expect(route.view).toBe("settings");
     expect(route.params.tab).toBe("remote");
+  });
+});
+
+describe("spec 94 projects routes (REQ-PJ-020)", () => {
+  it("opens the projects list at #/projects", () => {
+    const route = parseRoute("#/projects");
+    expect(route.view).toBe("projects");
+    expect(route.section).toBe("projects");
+    expect(route.params).toEqual({});
+    expect(route.path).toBe("#/projects");
+  });
+
+  it("opens a project with the chats tab by default", () => {
+    const route = parseRoute("#/projects/postmen");
+    expect(route.view).toBe("project");
+    expect(route.section).toBe("projects");
+    expect(route.params).toEqual({ id: "postmen", tab: "chats" });
+  });
+
+  it("resolves every project tab and rejects an unknown one", () => {
+    expect(PROJECT_TABS).toEqual([
+      "chats",
+      "files",
+      "instructions",
+      "agents",
+      "settings",
+    ]);
+    for (const tab of PROJECT_TABS) {
+      const route = parseRoute("#/projects/postmen/" + tab);
+      expect(route.view).toBe("project");
+      expect(route.section).toBe("projects");
+      expect(route.params).toEqual({ id: "postmen", tab });
+    }
+    expect(parseRoute("#/projects/postmen/bogus").view).toBe("not-found");
+  });
+
+  it("resolves the project chat view at #/projects/{id}/chats/{agent}", () => {
+    const route = parseRoute("#/projects/postmen/chats/qa-engineer");
+    expect(route.view).toBe("project");
+    expect(route.section).toBe("projects");
+    expect(route.params).toEqual({
+      id: "postmen",
+      tab: "chats",
+      agent: "qa-engineer",
+    });
   });
 });
 

@@ -2354,14 +2354,11 @@ type chatAgentBody struct {
 }
 
 // handleWorkbenchChatAgent answers GET …/chat/agents/{agent_id}: a subagent's own
-// items, its meta and step count (REQ-WC-017).
+// items, its meta and step count (REQ-WC-017). Antigravity and Codex subagents
+// have their own transcripts too, so their rows expand the same way.
 func (s *Server) handleWorkbenchChatAgent(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.chatSession(w, r)
 	if !ok {
-		return
-	}
-	if sess.Agent == "agy" || sess.Agent == "codex" {
-		writeAPIError(w, http.StatusNotFound, "not_found", "the agent was not found")
 		return
 	}
 	agentID := r.PathValue("agent_id")
@@ -2369,7 +2366,16 @@ func (s *Server) handleWorkbenchChatAgent(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "invalid agent id")
 		return
 	}
-	conv, found := locateChat(sess.Agent, sess, chatHomeDir())
+	home := chatHomeDir()
+	switch sess.Agent {
+	case "agy":
+		s.serveAgyAgent(w, r.PathValue("id"), sess, agentID, home)
+		return
+	case "codex":
+		s.serveCodexAgent(w, r.PathValue("id"), sess, agentID, home)
+		return
+	}
+	conv, found := locateChat(sess.Agent, sess, home)
 	if !found || conv.Path == "" {
 		writeAPIError(w, http.StatusNotFound, "not_found", "the agent was not found")
 		return
@@ -2396,6 +2402,96 @@ func (s *Server) handleWorkbenchChatAgent(w http.ResponseWriter, r *http.Request
 		Items:       items,
 	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+// serveAgyAgent answers the agent route for an Antigravity subagent, whose
+// transcript is the conversation folder brain/<conversation id> of the pane's
+// agy home.
+func (s *Server) serveAgyAgent(w http.ResponseWriter, sessionID string, sess workbench.Session, agentID, home string) {
+	conv, ok := locateChat("agy", sess, home)
+	if !ok || conv.Path == "" {
+		writeAPIError(w, http.StatusNotFound, "not_found", "the agent was not found")
+		return
+	}
+	agyHome := conv.ConfigDir
+	if agyHome == "" {
+		agyHome = home
+	}
+	path := agychat.TranscriptPath(agyHome, agentID)
+	if path == "" {
+		writeAPIError(w, http.StatusNotFound, "not_found", "the agent was not found")
+		return
+	}
+	if _, err := os.Stat(path); err != nil {
+		writeAPIError(w, http.StatusNotFound, "not_found", "the agent was not found")
+		return
+	}
+	tr := agychat.Open(path, conv.Cwd)
+	if _, _, err := tr.Poll(); err != nil {
+		s.writeWorkbenchError(w, "workbench chat agent", err)
+		return
+	}
+	items, _ := tr.Snapshot(chatSnapshotItems)
+	s.writeChatAgentBody(w, sessionID, sess, home, agentID, tr.Meta().Model, items)
+}
+
+// serveCodexAgent answers the agent route for a Codex subagent, whose transcript
+// is the child thread's own rollout under the pane's CODEX_HOME.
+func (s *Server) serveCodexAgent(w http.ResponseWriter, sessionID string, sess workbench.Session, agentID, home string) {
+	conv, ok := locateChat("codex", sess, home)
+	if !ok || conv.Path == "" {
+		writeAPIError(w, http.StatusNotFound, "not_found", "the agent was not found")
+		return
+	}
+	codexHome := conv.ConfigDir
+	if codexHome == "" {
+		codexHome = codexOwnerHome(home)
+	}
+	path, found := codexchat.Locate(codexHome, agentID)
+	if !found {
+		writeAPIError(w, http.StatusNotFound, "not_found", "the agent was not found")
+		return
+	}
+	tr := codexchat.Open(path, conv.Cwd)
+	if _, _, err := tr.Poll(); err != nil {
+		s.writeWorkbenchError(w, "workbench chat agent", err)
+		return
+	}
+	items, _ := tr.Snapshot(chatSnapshotItems)
+	s.writeChatAgentBody(w, sessionID, sess, home, agentID, tr.Meta().Model, items)
+}
+
+// writeChatAgentBody builds the agent route body from the subagent's transcript
+// items and the parent conversation's task for it.
+func (s *Server) writeChatAgentBody(w http.ResponseWriter, sessionID string, sess workbench.Session, home, agentID, model string, items []claudechat.Item) {
+	body := chatAgentBody{
+		AgentID: agentID,
+		Model:   model,
+		Steps:   chatAgentSteps(items),
+		Items:   items,
+	}
+	if task := s.chatAgentTask(sessionID, sess, home, agentID); task != nil {
+		body.AgentType = task.AgentType
+		body.Description = task.Title
+		body.Finished = task.Status != "running"
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+// chatAgentTask finds the parent conversation's task naming a subagent, or nil.
+func (s *Server) chatAgentTask(sessionID string, sess workbench.Session, home, agentID string) *claudechat.Task {
+	tr := s.chatTranscript(sessionID, sess, home)
+	if tr == nil {
+		return nil
+	}
+	meta := tr.Meta()
+	for i := range meta.Tasks {
+		if meta.Tasks[i].ID == agentID {
+			task := meta.Tasks[i]
+			return &task
+		}
+	}
+	return nil
 }
 
 // chatAgentSteps counts a subagent's tool items (REQ-WC-017).

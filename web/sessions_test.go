@@ -643,6 +643,12 @@ func (f *fakeWebBackend) ListAgentSessions(_ context.Context, filter core.Sessio
 		if filter.TopLevelOnly && info.ParentSessionID != "" {
 			continue
 		}
+		if filter.Project != "" && info.Project != filter.Project {
+			continue
+		}
+		if filter.NoProject && info.Project != "" {
+			continue
+		}
 		if filter.Before > 0 && info.UpdatedAt >= filter.Before {
 			continue
 		}

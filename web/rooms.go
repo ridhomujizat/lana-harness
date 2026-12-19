@@ -45,6 +45,28 @@ const (
 	channelWorkflow = "workflow"
 )
 
+// Project room send errors (spec 94). The runtime wraps these when it refuses
+// a project session; the handler maps them to 409 codes.
+var (
+	// ErrProjectArchived reports that the target project is archived
+	// (REQ-PJ-009).
+	ErrProjectArchived = errors.New("project is archived")
+	// ErrFolderMissing reports that the project folder is missing (REQ-PJ-011).
+	ErrFolderMissing = errors.New("project folder is missing")
+	// ErrNotInProject reports that the agent is not a lead or member of the
+	// project.
+	ErrNotInProject = errors.New("agent is not in the project")
+	// errProjectsUnavailable reports that the backend has no project session
+	// port; the handler answers 503 projects_unavailable.
+	errProjectsUnavailable = errors.New("projects are not available")
+)
+
+// ProjectSessionCreator is an optional Backend extension that creates a
+// top-level session in a project folder (spec 94). The runtime implements it.
+type ProjectSessionCreator interface {
+	CreateProjectSession(ctx context.Context, agent, project string) (core.SessionInfo, error)
+}
+
 // presenceJSON is the shared presence object of API-ROOM-001 (REQ-ROOM-006).
 type presenceJSON struct {
 	State     string `json:"state"`
@@ -76,6 +98,9 @@ type roomJSON struct {
 	// DisplayName is the human name shown in the UI, "" when unset.
 	DisplayName string `json:"display_name"`
 	Color       string `json:"color"`
+	// Project is the project of the room's newest top-level web session, ""
+	// when it has none (spec 94).
+	Project string `json:"project,omitempty"`
 	// Avatar is the avatar the room shows, never empty, and AvatarSource
 	// "saved" or "default" (spec 62, API-PXA-005).
 	Avatar       avatar.Document `json:"avatar"`
@@ -103,6 +128,7 @@ type segmentJSON struct {
 	SessionID string `json:"session_id"`
 	Channel   string `json:"channel"`
 	Address   string `json:"address"`
+	Project   string `json:"project,omitempty"`
 	CreatedAt int64  `json:"created_at"`
 	UpdatedAt int64  `json:"updated_at"`
 	TurnCount int64  `json:"turn_count"`
@@ -198,14 +224,24 @@ func (s *Server) handleRoomSegments(w http.ResponseWriter, r *http.Request) {
 		s.writeBackendError(w, "room segments", err)
 		return
 	}
-	sessions, err := backend.ListAgentSessions(r.Context(), core.SessionFilter{
+	filter := core.SessionFilter{
 		Agent:           name,
 		TopLevelOnly:    true,
 		ExcludeChannels: []string{channelWorkflow},
 		Before:          before,
 		UpdatedAfter:    state.ClearedAt,
 		Limit:           limit + 1,
-	})
+	}
+	// Spec 94: ?project=<id> keeps that project's segments and
+	// ?project=none keeps the no-project ones.
+	switch project := r.URL.Query().Get("project"); project {
+	case "":
+	case "none":
+		filter.NoProject = true
+	default:
+		filter.Project = project
+	}
+	sessions, err := backend.ListAgentSessions(r.Context(), filter)
 	if err != nil {
 		s.writeBackendError(w, "room segments", err)
 		return
@@ -238,6 +274,7 @@ func (s *Server) handleRoomSegments(w http.ResponseWriter, r *http.Request) {
 			SessionID: info.ID,
 			Channel:   info.Channel,
 			Address:   info.Address,
+			Project:   info.Project,
 			CreatedAt: info.CreatedAt,
 			UpdatedAt: info.UpdatedAt,
 			TurnCount: info.TurnCount,
@@ -263,9 +300,13 @@ func (s *Server) handleRoomSend(w http.ResponseWriter, r *http.Request) {
 		Text        *string  `json:"text"`
 		Attachments []string `json:"attachments"`
 		NewTopic    bool     `json:"new_topic"`
+		SessionID   string   `json:"session_id"`
 		ReplyTo     *int64   `json:"reply_to"`
 		// Discuss asks the lead to open a discussion (API-RDS-013).
 		Discuss bool `json:"discuss"`
+		// Project is the project of the target session; nil keeps the old
+		// behavior, "" targets a no-project session (spec 94).
+		Project *string `json:"project"`
 	}
 	if !decodeJSONObject(w, r, roomSendBody, &body) {
 		return
@@ -294,8 +335,33 @@ func (s *Server) handleRoomSend(w http.ResponseWriter, r *http.Request) {
 	unlock := s.lockRoom(name)
 	defer unlock()
 
-	sessionID, created, err := s.roomWebSession(r.Context(), backend, room, body.NewTopic, state.ClearedAt)
+	// A project rail selection targets that exact topic. Never fall back to
+	// another conversation if the requested session is stale or mismatched.
+	sessionID := body.SessionID
+	created := false
+	if sessionID != "" {
+		if body.NewTopic || body.Project == nil || *body.Project == "" {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", "session_id requires an existing project topic")
+			return
+		}
+		session, lookupErr := backend.Session(r.Context(), sessionID)
+		if lookupErr != nil {
+			s.writeBackendError(w, "room topic", lookupErr)
+			return
+		}
+		if session.ID != sessionID || session.Agent != name || session.Project != *body.Project ||
+			session.Channel != "web" || session.Address != "owner" || session.ParentSessionID != "" ||
+			(state.ClearedAt > 0 && session.CreatedAt <= state.ClearedAt) {
+			writeAPIError(w, http.StatusConflict, "topic_unavailable", "This topic is unavailable. Start a new chat in this project.")
+			return
+		}
+	} else {
+		sessionID, created, err = s.roomWebSession(r.Context(), backend, room, body.NewTopic, state.ClearedAt, body.Project)
+	}
 	if err != nil {
+		if body.Project != nil && *body.Project != "" && s.writeRoomProjectError(w, err) {
+			return
+		}
 		s.writeBackendError(w, "room send", err)
 		return
 	}
@@ -543,6 +609,11 @@ func (s *Server) roomRow(ctx context.Context, agent Agent, meta map[string]agent
 			row.LastMessage = last
 		}
 	}
+	project, err := s.roomNewestWebProject(ctx, s.backend, agent.Name, newest)
+	if err != nil {
+		return roomJSON{}, err
+	}
+	row.Project = project
 
 	// Unread counts events after the later of the read mark and the clear
 	// (REQ-ARC-004). A room never read and never cleared counts only the last
@@ -584,6 +655,33 @@ func (s *Server) roomNewestSession(ctx context.Context, backend Backend, name st
 		return nil, nil, err
 	}
 	return &newest, page.Events, nil
+}
+
+// roomNewestWebProject returns the project of a room's newest top-level web
+// session, "" when it has none (spec 94). newest is the room's newest
+// top-level session of any channel; when that one is a web session it is
+// already the answer, otherwise one lookup finds the newest web session.
+func (s *Server) roomNewestWebProject(ctx context.Context, backend Backend, name string, newest *core.SessionInfo) (string, error) {
+	if newest == nil {
+		return "", nil
+	}
+	if newest.Channel == "web" {
+		return newest.Project, nil
+	}
+	sessions, err := backend.ListAgentSessions(ctx, core.SessionFilter{
+		Agent:           name,
+		Channel:         "web",
+		TopLevelOnly:    true,
+		ExcludeChannels: []string{channelWorkflow},
+		Limit:           1,
+	})
+	if err != nil {
+		return "", err
+	}
+	if len(sessions) == 0 {
+		return "", nil
+	}
+	return sessions[0].Project, nil
 }
 
 // roomLastMessage returns the newest user or assistant message of a session,
@@ -879,15 +977,28 @@ func (s *Server) roomRunningLabel(ctx context.Context, info core.SessionInfo) (s
 // second result is true when this call created the session (API-ROOM-003). A
 // session created at or before clearedAt is not reused, so the agent answers
 // the next message with an empty context (REQ-ARC-006).
-func (s *Server) roomWebSession(ctx context.Context, backend Backend, room Agent, newTopic bool, clearedAt int64) (string, bool, error) {
+//
+// When project is non-nil the target is the newest top-level web/owner session
+// of the room whose project equals it ("" = no project), and a new session is
+// created in that project (spec 94). A nil project keeps the old behavior of
+// taking the newest session of any project.
+func (s *Server) roomWebSession(ctx context.Context, backend Backend, room Agent, newTopic bool, clearedAt int64, project *string) (string, bool, error) {
 	if !newTopic {
-		sessions, err := backend.ListAgentSessions(ctx, core.SessionFilter{
+		filter := core.SessionFilter{
 			Agent:        room.Name,
 			Channel:      "web",
 			Address:      "owner",
 			TopLevelOnly: true,
 			Limit:        1,
-		})
+		}
+		if project != nil {
+			if *project == "" {
+				filter.NoProject = true
+			} else {
+				filter.Project = *project
+			}
+		}
+		sessions, err := backend.ListAgentSessions(ctx, filter)
 		if err != nil {
 			return "", false, err
 		}
@@ -895,11 +1006,70 @@ func (s *Server) roomWebSession(ctx context.Context, backend Backend, room Agent
 			return sessions[0].ID, false, nil
 		}
 	}
+	if project != nil && *project != "" {
+		creator, ok := backend.(ProjectSessionCreator)
+		if !ok {
+			return "", false, errProjectsUnavailable
+		}
+		session, err := creator.CreateProjectSession(ctx, room.Name, *project)
+		if err != nil {
+			return "", false, err
+		}
+		return session.ID, true, nil
+	}
 	session, err := backend.CreateSession(ctx, room.Name, "")
 	if err != nil {
 		return "", false, err
 	}
 	return session.ID, true, nil
+}
+
+// writeProjectSendError answers the project errors of a send into a session
+// (spec 94): 409 project_archived, folder_missing, not_in_project. It reports
+// false when err is not one of them.
+func writeProjectSendError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, ErrProjectArchived):
+		writeAPIError(w, http.StatusConflict, "project_archived", "project is archived")
+		return true
+	case errors.Is(err, ErrFolderMissing):
+		writeAPIError(w, http.StatusConflict, "folder_missing", "project folder is missing")
+		return true
+	case errors.Is(err, ErrNotInProject):
+		writeAPIError(w, http.StatusConflict, "not_in_project", "agent is not in the project")
+		return true
+	}
+	return false
+}
+
+// writeRoomProjectError answers the project errors of a project room send
+// (spec 94). It reports false when err is not a project error.
+func (s *Server) writeRoomProjectError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, errProjectsUnavailable):
+		writeAPIError(w, http.StatusServiceUnavailable, "projects_unavailable", "projects are not available")
+		return true
+	case errors.Is(err, core.ErrNotFound):
+		writeAPIError(w, http.StatusNotFound, "project_not_found", "project not found")
+		return true
+	}
+	if writeProjectSendError(w, err) {
+		return true
+	}
+	// The runtime also reports these as plain messages; map them the same way.
+	message := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(message, "archived"):
+		writeAPIError(w, http.StatusConflict, "project_archived", "project is archived")
+		return true
+	case strings.Contains(message, "folder missing"), strings.Contains(message, "folder not found"), strings.Contains(message, "folder_missing"):
+		writeAPIError(w, http.StatusConflict, "folder_missing", "project folder is missing")
+		return true
+	case strings.Contains(message, "not in project"), strings.Contains(message, "not_in_project"):
+		writeAPIError(w, http.StatusConflict, "not_in_project", "agent is not in the project")
+		return true
+	}
+	return false
 }
 
 // roomMentionNote returns the runtime note for a team room whose text starts

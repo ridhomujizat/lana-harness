@@ -74,13 +74,13 @@ export function FloatingAgent({ route }: { route: Route }) {
     }
   }, [chatName]);
 
-  if (onChats) {
+  if (onChats || (route.view === "project" && route.params.agent)) {
     return null;
   }
-  return <FloatingLive />;
+  return <FloatingLive inProject={route.view === "project"} />;
 }
 
-function FloatingLive() {
+function FloatingLive({ inProject }: { inProject: boolean }) {
   const fa = useFloatingAgent();
   const { rows, byName } = useRooms();
   const width = useViewportWidth();
@@ -96,6 +96,8 @@ function FloatingLive() {
   }
   const colors = colorMap(rows);
   if (phone) {
+    // Project pages provide their own chat actions. Keep an open sheet usable.
+    if (inProject && !fa.open) return null;
     return <FloatingPhone rows={live} byName={byName} colors={colors} current={current} fa={fa} />;
   }
   return (

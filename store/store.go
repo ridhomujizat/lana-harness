@@ -40,7 +40,7 @@ var (
 	ErrInvalidPolicy         = errors.New("invalid policy")
 )
 
-const schemaVersion = 13
+const schemaVersion = 14
 
 var validKinds = map[string]bool{
 	core.KindSessionCreated: true, core.KindTurnStart: true, core.KindTurnEnd: true,
@@ -110,7 +110,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version > schemaVersion {
 		return ErrSchemaTooNew
 	}
-	names := map[int]string{1: "session_log", 2: "session_leases", 3: "session_status_waiting_input", 4: "session_text", 5: "room_reads", 6: "workflows", 7: "calendar", 8: "router", 9: "session_title", 10: "workflow_node_via", 11: "workflow_candidates", 12: "router_call_key", 13: "room_state"}
+	names := map[int]string{1: "session_log", 2: "session_leases", 3: "session_status_waiting_input", 4: "session_text", 5: "room_reads", 6: "workflows", 7: "calendar", 8: "router", 9: "session_title", 10: "workflow_node_via", 11: "workflow_candidates", 12: "router_call_key", 13: "room_state", 14: "session_project"}
 	for v := version + 1; v <= schemaVersion; v++ {
 		name := fmt.Sprintf("migrations/%04d_%s.sql", v, names[v])
 		data, err := migrationFS.ReadFile(name)
@@ -440,7 +440,7 @@ func (s *Store) Create(ctx context.Context, in core.NewSession) (core.SessionInf
 	if title == "" || !validTitleSource(titleSource) || titleSource == "" {
 		title, titleSource = "", ""
 	}
-	info := core.SessionInfo{ID: sessionID, Agent: in.Agent, Channel: in.Channel, Address: in.Address, Workspace: workspace, Title: title, TitleSource: titleSource, Status: "idle", ParentSessionID: in.ParentSessionID, InheritedSeq: in.InheritedSeq, CreatedAt: now, UpdatedAt: now}
+	info := core.SessionInfo{ID: sessionID, Agent: in.Agent, Channel: in.Channel, Address: in.Address, Workspace: workspace, Project: in.Project, Title: title, TitleSource: titleSource, Status: "idle", ParentSessionID: in.ParentSessionID, InheritedSeq: in.InheritedSeq, CreatedAt: now, UpdatedAt: now}
 	err := s.withWrite(ctx, func(conn *sql.Conn) error {
 		if in.ParentSessionID != "" {
 			var count int
@@ -451,12 +451,12 @@ func (s *Store) Create(ctx context.Context, in core.NewSession) (core.SessionInf
 				return ErrSessionNotFound
 			}
 		}
-		created := core.SessionCreated{V: core.PayloadVersion, Agent: in.Agent, Channel: in.Channel, Address: in.Address, Workspace: workspace, ParentSessionID: in.ParentSessionID, ParentCallID: in.ParentCallID, InheritedSeq: in.InheritedSeq}
+		created := core.SessionCreated{V: core.PayloadVersion, Agent: in.Agent, Channel: in.Channel, Address: in.Address, Workspace: workspace, Project: in.Project, ParentSessionID: in.ParentSessionID, ParentCallID: in.ParentCallID, InheritedSeq: in.InheritedSeq}
 		payload, err := json.Marshal(created)
 		if err != nil {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, "INSERT INTO sessions (id, agent, channel, address, workspace, title, title_source, status, parent_session_id, inherited_seq, last_seq, turn_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'idle', NULLIF(?, ''), ?, ?, 0, ?, ?)", sessionID, in.Agent, in.Channel, in.Address, workspace, title, titleSource, in.ParentSessionID, in.InheritedSeq, firstSeq, now, now); err != nil {
+		if _, err := conn.ExecContext(ctx, "INSERT INTO sessions (id, agent, channel, address, workspace, project, title, title_source, status, parent_session_id, inherited_seq, last_seq, turn_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'idle', NULLIF(?, ''), ?, ?, 0, ?, ?)", sessionID, in.Agent, in.Channel, in.Address, workspace, in.Project, title, titleSource, in.ParentSessionID, in.InheritedSeq, firstSeq, now, now); err != nil {
 			return err
 		}
 		if _, err := conn.ExecContext(ctx, "INSERT INTO session_events (session_id, seq, kind, payload, turn_id, created_at) VALUES (?, ?, ?, ?, NULL, ?)", sessionID, firstSeq, core.KindSessionCreated, string(payload), now); err != nil {
@@ -483,8 +483,8 @@ func (s *Store) info(ctx context.Context, sessionID string) (core.SessionInfo, e
 	var info core.SessionInfo
 	var parent sql.NullString
 	var inherited sql.NullInt64
-	err := s.db.QueryRowContext(ctx, "SELECT id, agent, channel, address, workspace, title, title_source, status, parent_session_id, inherited_seq, last_seq, turn_count, created_at, updated_at FROM sessions WHERE id = ?", sessionID).
-		Scan(&info.ID, &info.Agent, &info.Channel, &info.Address, &info.Workspace, &info.Title, &info.TitleSource, &info.Status, &parent, &inherited, &info.LastSeq, &info.TurnCount, &info.CreatedAt, &info.UpdatedAt)
+	err := s.db.QueryRowContext(ctx, "SELECT id, agent, channel, address, workspace, project, title, title_source, status, parent_session_id, inherited_seq, last_seq, turn_count, created_at, updated_at FROM sessions WHERE id = ?", sessionID).
+		Scan(&info.ID, &info.Agent, &info.Channel, &info.Address, &info.Workspace, &info.Project, &info.Title, &info.TitleSource, &info.Status, &parent, &inherited, &info.LastSeq, &info.TurnCount, &info.CreatedAt, &info.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return core.SessionInfo{}, ErrSessionNotFound
 	}
@@ -546,6 +546,37 @@ func (s *Store) SetSessionTitle(ctx context.Context, sessionID, title, source st
 		return nil
 	})
 	return changed, err
+}
+
+// SetSessionProject implements core.SessionProjectSetter (spec 94). It moves a
+// session into a project, or out of one with "". It changes only the project
+// projection; updated_at stays, so moving a session does not move it in the
+// list.
+func (s *Store) SetSessionProject(ctx context.Context, sessionID, project string) error {
+	if err := s.assertOpen(); err != nil {
+		return err
+	}
+	return s.withWrite(ctx, func(conn *sql.Conn) error {
+		res, err := conn.ExecContext(ctx, "UPDATE sessions SET project = ? WHERE id = ?", project, sessionID)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return nil
+		}
+		var count int
+		if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM sessions WHERE id = ?", sessionID).Scan(&count); err != nil {
+			return err
+		}
+		if count == 0 {
+			return ErrSessionNotFound
+		}
+		return nil
+	})
 }
 
 // Append writes a batch of events atomically.
@@ -974,7 +1005,7 @@ func (s *Store) List(ctx context.Context, f core.SessionFilter) ([]core.SessionI
 	if f.Limit < 0 {
 		return nil, errors.New("negative limit")
 	}
-	query := "SELECT id, agent, channel, address, workspace, title, title_source, status, parent_session_id, inherited_seq, last_seq, turn_count, created_at, updated_at FROM sessions WHERE 1=1"
+	query := "SELECT id, agent, channel, address, workspace, project, title, title_source, status, parent_session_id, inherited_seq, last_seq, turn_count, created_at, updated_at FROM sessions WHERE 1=1"
 	args := []any{}
 	if f.Channel != "" {
 		query += " AND channel = ?"
@@ -991,6 +1022,13 @@ func (s *Store) List(ctx context.Context, f core.SessionFilter) ([]core.SessionI
 	if f.Agent != "" {
 		query += " AND agent = ?"
 		args = append(args, f.Agent)
+	}
+	if f.Project != "" {
+		query += " AND project = ?"
+		args = append(args, f.Project)
+	}
+	if f.NoProject {
+		query += " AND project = ''"
 	}
 	if len(f.ExcludeChannels) > 0 {
 		placeholders := make([]string, len(f.ExcludeChannels))
@@ -1026,7 +1064,7 @@ func (s *Store) List(ctx context.Context, f core.SessionFilter) ([]core.SessionI
 		var info core.SessionInfo
 		var parent sql.NullString
 		var inherited sql.NullInt64
-		if err := rows.Scan(&info.ID, &info.Agent, &info.Channel, &info.Address, &info.Workspace, &info.Title, &info.TitleSource, &info.Status, &parent, &inherited, &info.LastSeq, &info.TurnCount, &info.CreatedAt, &info.UpdatedAt); err != nil {
+		if err := rows.Scan(&info.ID, &info.Agent, &info.Channel, &info.Address, &info.Workspace, &info.Project, &info.Title, &info.TitleSource, &info.Status, &parent, &inherited, &info.LastSeq, &info.TurnCount, &info.CreatedAt, &info.UpdatedAt); err != nil {
 			return nil, err
 		}
 		info.ParentSessionID = parent.String
@@ -1082,10 +1120,10 @@ func (s *Store) Fork(ctx context.Context, parentID string, atSeq int64) (core.Se
 	childID := id.New()
 	now := nowMS()
 	firstSeq := atSeq + 1
-	created := core.SessionCreated{V: core.PayloadVersion, Agent: parent.Agent, Channel: parent.Channel, Address: parent.Address, Workspace: parent.Workspace, ParentSessionID: parentID, InheritedSeq: atSeq}
+	created := core.SessionCreated{V: core.PayloadVersion, Agent: parent.Agent, Channel: parent.Channel, Address: parent.Address, Workspace: parent.Workspace, Project: parent.Project, ParentSessionID: parentID, InheritedSeq: atSeq}
 	payload, _ := json.Marshal(created)
 	err = s.withWrite(ctx, func(conn *sql.Conn) error {
-		if _, err := conn.ExecContext(ctx, "INSERT INTO sessions (id, agent, channel, address, workspace, title, title_source, status, parent_session_id, inherited_seq, last_seq, turn_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?, ?, 0, ?, ?)", childID, parent.Agent, parent.Channel, parent.Address, parent.Workspace, parent.Title, parent.TitleSource, parentID, atSeq, firstSeq, now, now); err != nil {
+		if _, err := conn.ExecContext(ctx, "INSERT INTO sessions (id, agent, channel, address, workspace, project, title, title_source, status, parent_session_id, inherited_seq, last_seq, turn_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?, ?, 0, ?, ?)", childID, parent.Agent, parent.Channel, parent.Address, parent.Workspace, parent.Project, parent.Title, parent.TitleSource, parentID, atSeq, firstSeq, now, now); err != nil {
 			return err
 		}
 		_, err := conn.ExecContext(ctx, "INSERT INTO session_events (session_id, seq, kind, payload, turn_id, created_at) VALUES (?, ?, ?, ?, NULL, ?)", childID, firstSeq, core.KindSessionCreated, string(payload), now)
@@ -1436,7 +1474,7 @@ func (s *Store) SearchText(ctx context.Context, q core.TextQuery) ([]core.TextHi
 	}
 	query := "SELECT t.session_id, t.seq, t.role, t.created_at, t.text," +
 		" snippet(session_text_fts, 0, '«', '»', '…', 24)," +
-		" s.agent, s.channel, s.title, s.address, s.parent_session_id, s.inherited_seq" +
+		" s.agent, s.channel, s.title, s.address, s.parent_session_id, s.inherited_seq, s.project" +
 		" FROM session_text_fts" +
 		" JOIN session_text t ON t.rowid = session_text_fts.rowid" +
 		" JOIN sessions s ON s.id = t.session_id" +
@@ -1460,7 +1498,7 @@ func (s *Store) SearchText(ctx context.Context, q core.TextQuery) ([]core.TextHi
 		var parent sql.NullString
 		var inherited sql.NullInt64
 		if err := rows.Scan(&m.row.SessionID, &m.row.Seq, &m.row.Role, &m.row.CreatedAt, &m.row.Text, &m.snippet,
-			&m.session.Agent, &m.session.Channel, &m.session.Title, &m.session.Address, &parent, &inherited); err != nil {
+			&m.session.Agent, &m.session.Channel, &m.session.Title, &m.session.Address, &parent, &inherited, &m.session.Project); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -1553,7 +1591,7 @@ func (s *Store) TextHeads(ctx context.Context) ([]core.TextHead, error) {
 		return nil, err
 	}
 	query := "SELECT t.session_id, MAX(t.seq)," +
-		" s.agent, s.channel, s.title, s.address, s.parent_session_id, s.inherited_seq" +
+		" s.agent, s.channel, s.title, s.address, s.parent_session_id, s.inherited_seq, s.project" +
 		" FROM session_text t" +
 		" JOIN sessions s ON s.id = t.session_id" +
 		" WHERE (s.parent_session_id IS NULL OR COALESCE(s.inherited_seq, 0) > 0)" +
@@ -1570,7 +1608,7 @@ func (s *Store) TextHeads(ctx context.Context) ([]core.TextHead, error) {
 		var parent sql.NullString
 		var inherited sql.NullInt64
 		if err := rows.Scan(&head.Session.ID, &head.MaxSeq,
-			&head.Session.Agent, &head.Session.Channel, &head.Session.Title, &head.Session.Address, &parent, &inherited); err != nil {
+			&head.Session.Agent, &head.Session.Channel, &head.Session.Title, &head.Session.Address, &parent, &inherited, &head.Session.Project); err != nil {
 			return nil, err
 		}
 		head.Session.ParentSessionID = parent.String
@@ -1705,3 +1743,4 @@ var _ core.RoomReadStore = (*Store)(nil)
 var _ core.RoomStateStore = (*Store)(nil)
 var _ core.SessionSearcher = (*Store)(nil)
 var _ core.SessionTextReader = (*Store)(nil)
+var _ core.SessionProjectSetter = (*Store)(nil)
