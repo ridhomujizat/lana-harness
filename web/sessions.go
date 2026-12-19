@@ -309,6 +309,7 @@ type sessionJSON struct {
 	Channel   string `json:"channel"`
 	Address   string `json:"address"`
 	Agent     string `json:"agent"`
+	Project   string `json:"project,omitempty"`
 	Title     string `json:"title"`
 	Status    string `json:"status"`
 	Preview   string `json:"preview"`
@@ -1367,6 +1368,7 @@ func sessionJSONFromInfo(info core.SessionInfo, holder Holder, status string) se
 		Channel:     info.Channel,
 		Address:     info.Address,
 		Agent:       info.Agent,
+		Project:     info.Project,
 		Title:       info.Title,
 		TitleSource: info.TitleSource,
 		Status:      status,
