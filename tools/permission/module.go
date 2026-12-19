@@ -34,13 +34,19 @@ func (m *approvalModule) Install(b *core.Builder, cfg core.ModuleConfig) error {
 }
 func (m *approvalModule) Stop(context.Context) error { return nil }
 
+// ServiceKeyPermission exposes the permission engine so the runtime can attach
+// its file-touch tracker (spec 94).
+const ServiceKeyPermission core.ServiceKey = "permission"
+
 type permissionModule struct{}
 
 func (m *permissionModule) ID() string { return "permission" }
 func (m *permissionModule) Requires() []core.ServiceKey {
 	return []core.ServiceKey{core.ServiceSessions, core.ServiceApproval}
 }
-func (m *permissionModule) Provides() []core.ServiceKey { return nil }
+func (m *permissionModule) Provides() []core.ServiceKey {
+	return []core.ServiceKey{ServiceKeyPermission}
+}
 func (m *permissionModule) Install(b *core.Builder, cfg core.ModuleConfig) error {
 	storeAny, ok := b.Lookup(core.ServiceSessions)
 	if !ok {
@@ -59,6 +65,6 @@ func (m *permissionModule) Install(b *core.Builder, cfg core.ModuleConfig) error
 		engine.ConfigFn = svc.CurrentConfig
 	}
 	b.Hooks().ToolsPreExecute.Use(engine.Handle)
-	return nil
+	return b.Provide(ServiceKeyPermission, engine)
 }
 func (m *permissionModule) Stop(context.Context) error { return nil }
