@@ -205,7 +205,7 @@ func (rn *Runner) storeOwnerMessage(ctx context.Context, events *Events, turnID 
 	content := []core.ContentBlock{{Kind: core.BlockText, Text: ctxBlock}, {Kind: core.BlockText, Text: item.text}}
 	if len(item.attachments) > 0 {
 		if info, err := rn.reg.store.Info(ctx, rn.sessionID); err == nil {
-			content = append(content, ownerAttachmentBlocks(info.Workspace, item.attachments)...)
+			content = append(content, ownerAttachmentBlocks(rn.reg.attachmentRoot(info), item.attachments)...)
 		}
 	}
 	payload := core.UserMessage{V: core.PayloadVersion, Content: content, ContextBlocks: 1}

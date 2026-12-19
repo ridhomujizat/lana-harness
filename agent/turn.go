@@ -181,8 +181,11 @@ type resolvedAgent struct {
 	promptFile string
 	channel    string
 	workspace  string
-	tools      []string
-	disabled   []string
+	// info is the session projection the turn resolves, with workspace set to
+	// the resolved workspace. The project hooks receive it (spec 94).
+	info     core.SessionInfo
+	tools    []string
+	disabled []string
 	// deferred is the turn's deferrable MCP tool names, rendered into the
 	// prompt's deferred_tools section (REQ-DTL-003). Empty when deferral is off
 	// and for Claude Code turns.
@@ -338,6 +341,9 @@ func (rn *Runner) resolve(ctx context.Context) (resolvedAgent, error) {
 	if len(targets) > 0 {
 		primary = targets[0]
 	}
+	// The project hooks see the workspace this turn resolved, so a session
+	// without one still names its files consistently (spec 94).
+	info.Workspace = workspace
 	return resolvedAgent{
 		name:            cfgName,
 		team:            teamName,
@@ -353,6 +359,7 @@ func (rn *Runner) resolve(ctx context.Context) (resolvedAgent, error) {
 		promptFile:      cfg.PromptFile,
 		channel:         info.Channel,
 		workspace:       workspace,
+		info:            info,
 		tools:           core.EffectiveTools(cfg),
 		disabled:        cfg.DisabledTools,
 		mcp:             mcpServers,
@@ -547,6 +554,10 @@ type promptBuild struct {
 	sections     []core.PromptSection
 	context      string
 	projectFiles []string
+	// disableContextFiles reports that the project hook turned context-file
+	// discovery off for this turn (REQ-PJ-005): the turn then adds no
+	// context-file notes either.
+	disableContextFiles bool
 }
 
 // buildPrompt assembles the system prompt from the persona, the agent home
@@ -617,11 +628,14 @@ func (rn *Runner) buildPrompt(res resolvedAgent, skills []agenthome.Skill, unava
 	}
 	in.RelevantKnowledge = rn.relevantKnowledge(ownerText, res.name, toolNames)
 	slog.Debug("system prompt", "agent", res.name, "user_chars", agenthome.Size(in.User), "memory_chars", agenthome.Size(in.Memory))
+	// Spec 94 REQ-PJ-005, REQ-PJ-006: the project hook renders the project
+	// part of the prompt, and source "lana" turns context-file discovery off.
+	project := rn.reg.projectPromptFor(context.Background(), res.info)
 	// REQ-PCX-002: the context files of the workspace chain join the prompt as
 	// the project section, top-down. Their paths are returned so the turn's
 	// tracker can mark them seen.
 	var projectFiles []string
-	if len(res.contextFiles) > 0 && res.workspace != "" {
+	if !project.DisableContextFiles && len(res.contextFiles) > 0 && res.workspace != "" {
 		files := projectctx.Discover(res.workspace, userHome(), res.contextFiles)
 		in.Project = projectctx.Section(files)
 		projectFiles = make([]string, 0, len(files))
@@ -629,7 +643,12 @@ func (rn *Runner) buildPrompt(res resolvedAgent, skills []agenthome.Skill, unava
 			projectFiles = append(projectFiles, file.Path)
 		}
 	}
-	return promptBuild{text: agenthome.Build(in), sections: promptSections(in), context: agenthome.ContextBlock(in), projectFiles: projectFiles}, nil
+	// REQ-PJ-006: the project section follows the project-context section.
+	in.Project = joinNonEmpty(in.Project, project.Section)
+	return promptBuild{
+		text: agenthome.Build(in), sections: promptSections(in), context: agenthome.ContextBlock(in),
+		projectFiles: projectFiles, disableContextFiles: project.DisableContextFiles,
+	}, nil
 }
 
 // userHome returns the owner's home directory, or "" when it cannot be
@@ -1284,7 +1303,7 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 		// inputMsg above, so they carry no attachments; the item was pushed
 		// back instead.
 		if claimed && !runtimeNote && len(claimedItem.attachments) > 0 {
-			inputMsg.Content = append(inputMsg.Content, ownerAttachmentBlocks(resolved.workspace, claimedItem.attachments)...)
+			inputMsg.Content = append(inputMsg.Content, ownerAttachmentBlocks(rn.reg.attachmentRoot(resolved.info), claimedItem.attachments)...)
 		}
 		var storedSections []core.PromptSection
 		// contextBlocks is the number of leading content blocks lana injects
@@ -1328,8 +1347,9 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 			}
 			// REQ-PCX-003, REQ-PCX-004: one tracker per turn, seeded with the
 			// files already shown in the session since its last compaction and
-			// with this turn's prompt section.
-			if len(resolved.contextFiles) > 0 {
+			// with this turn's prompt section. REQ-PJ-005: the project hook's
+			// "lana" source turns the notes off too.
+			if len(resolved.contextFiles) > 0 && !built.disableContextFiles {
 				var seen []string
 				if chain != nil {
 					seen = projectctx.SeenFromEvents(chain)
