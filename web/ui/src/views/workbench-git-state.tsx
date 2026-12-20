@@ -160,17 +160,30 @@ export function useWorkbenchGit({
   }, [space, spaceIds, gitOf, sessions]);
   const shared = useMemo(() => sharedAgents(spaceIds, gitOf, (id) => hasAgent(sessions[id])), [spaceIds, gitOf, sessions]);
 
-  /* REQ-WG-072: the panel follows the focused pane unless pinned. A worktree
-     picked by hand holds until the focus moves to another pane. */
+  /* Clears any one-off path override opened via ⌘+click so Files and Changes
+     return to the active session's own repo or root folder. */
+  const clearTransientOverride = useCallback(() => {
+    setChosen(null);
+    setOutside(null);
+    setExternal(null);
+    setReveal(null);
+  }, []);
+
+  /* REQ-WG-072: the panel follows the focused pane unless pinned. Any one-off
+     override (chosen repo, outside folder, external preview, folder reveal)
+     clears when focus moves to another pane, tab, or space. */
   const focused = tab?.focus ?? (tab ? tabSessions(tab)[0] : undefined);
   const focusedInfo = focused ? gitOf(focused) : undefined;
   const lastFocus = useRef(focused);
+  const lastSpace = useRef(space?.id);
   useEffect(() => {
-    if (lastFocus.current !== focused) {
+    if (lastFocus.current !== focused || lastSpace.current !== space?.id) {
       lastFocus.current = focused;
-      setChosen(null);
+      lastSpace.current = space?.id;
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- focus or space changed, drop stale path overrides
+      clearTransientOverride();
     }
-  }, [focused]);
+  }, [focused, space?.id, clearTransientOverride]);
   /* Spec 70: a pane in a root shows the whole root until a repo is chosen;
      a repo the agent reported keeps the root view (REQ-WM-035). */
   const focusedRoot = focused ? rootOf(focused) : undefined;
@@ -224,6 +237,7 @@ export function useWorkbenchGit({
   const setOpenSaved = (next: boolean) => {
     savePref(OPEN_KEY, next ? "open" : "closed");
     clearTimeout(timer.current);
+    if (!next) clearTransientOverride();
     if (phone || reducedMotion()) {
       onOpenChange?.(next);
       setMotion(null);
@@ -467,7 +481,7 @@ export function useWorkbenchGit({
       follow={chosen ? "picked" : "follows"}
       onFollow={() => {
         setPinned(null);
-        setChosen(null);
+        clearTransientOverride();
       }}
       onClearReport={focused && focusedSession?.work_dir ? () => void clearWorktreeReport(focused).catch(() => {}) : undefined}
       file={file}
