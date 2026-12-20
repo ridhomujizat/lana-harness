@@ -38,6 +38,27 @@ func fixedClockSendFile(ws string) *sendFileTool {
 // pngHead is the 8-byte PNG signature http.DetectContentType reads.
 var pngHead = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
 
+func TestSendFileProjectAttachmentRoot(t *testing.T) {
+	ws, root := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "shot.png"), pngHead, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeFileSender{}
+	tc := core.ToolCtx{Workspace: ws, AttachmentRoot: root, Files: sender}
+	out := callToolCtx(t, fixedClockSendFile(ws), tc, `{"path":"shot.png"}`)
+	if out.Status != core.ToolStatusSuccess || len(sender.sent) != 1 {
+		t.Fatalf("out=%+v sent=%+v", out, sender.sent)
+	}
+	got := sender.sent[0]
+	path := filepath.Join(root, got.Path)
+	if data, err := os.ReadFile(path); err != nil || string(data) != string(pngHead) || got.AbsPath != path {
+		t.Fatalf("project attachment %q: sent=%+v err=%v", path, got, err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, got.Path)); !os.IsNotExist(err) {
+		t.Fatalf("unexpected workspace copy: %v", err)
+	}
+}
+
 // REQ-AGF-003: a workspace file is copied into attachments/<date>/ and the file
 // service is called with the copied path and the file's metadata.
 func TestSendFileCopiesToAttachments(t *testing.T) {

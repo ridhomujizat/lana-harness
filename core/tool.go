@@ -34,6 +34,8 @@ type ToolCtx struct {
 	CallID    string
 	AgentName string
 	Workspace string
+	// AttachmentRoot stores session attachments. Empty defaults to Workspace.
+	AttachmentRoot string
 	// WorkspaceOnly keeps the file tools inside the workspace. False (the
 	// default) lets them reach any path.
 	WorkspaceOnly bool

@@ -206,6 +206,17 @@ describe("files from an agent (spec 50)", () => {
     expect(screen.getByText("Markdown · 6 KB")).toBeTruthy();
   });
 
+  it("retries a failed gallery image without opening the viewer", () => {
+    render(<TurnBlock turn={agentTurn()} agent="omnix" agentLabel="Omnix" sessionId="s1" />);
+    fireEvent.error(screen.getByAltText("Dashboard staging"));
+    expect(screen.getByText(/Could not load staging.png/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Retry loading staging.png"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByAltText("Dashboard staging").getAttribute("src")).toContain("staging.png?retry=1");
+    fireEvent.click(screen.getByLabelText("View staging.png"));
+    expect(screen.getByRole("dialog", { name: "staging.png" })).toBeTruthy();
+  });
+
   it("opens the image viewer and moves with the keyboard", () => {
     render(<TurnBlock turn={agentTurn()} agent="omnix" agentLabel="Omnix" sessionId="s1" />);
     fireEvent.click(screen.getByLabelText("View staging.png"));

@@ -79,7 +79,11 @@ func (t *sendFileTool) Call(ctx context.Context, tc core.ToolCtx, raw json.RawMe
 	if info.Size() > attach.MaxFileBytes {
 		return errorOutput("file is larger than 20 MB")
 	}
-	sent, rejected := t.stage(workspace, abs, info, in.Caption)
+	root := tc.AttachmentRoot
+	if root == "" {
+		root = workspace
+	}
+	sent, rejected := t.stage(root, abs, info, in.Caption)
 	if rejected != nil {
 		return *rejected, nil
 	}
@@ -94,11 +98,11 @@ func (t *sendFileTool) Call(ctx context.Context, tc core.ToolCtx, raw json.RawMe
 	return successOutput(text)
 }
 
-// stage returns the SentFile for abs. A file already under the workspace's
+// stage returns the SentFile for abs. A file already under the session's
 // attachments directory is used as is; every other file is copied there with
 // the attachment naming rules (REQ-AGF-003).
-func (t *sendFileTool) stage(workspace, abs string, info os.FileInfo, caption string) (core.SentFile, *core.ToolOutput) {
-	if rel, inside := attachmentRel(workspace, abs); inside {
+func (t *sendFileTool) stage(root, abs string, info os.FileInfo, caption string) (core.SentFile, *core.ToolOutput) {
+	if rel, inside := attachmentRel(root, abs); inside {
 		mediaType, err := attach.MediaTypePath(abs)
 		if err != nil {
 			out := core.ToolOutput{Status: core.ToolStatusError, Output: err.Error()}
@@ -112,25 +116,25 @@ func (t *sendFileTool) stage(workspace, abs string, info os.FileInfo, caption st
 		return core.SentFile{}, &out
 	}
 	defer func() { _ = f.Close() }()
-	saved, err := attach.Save(workspace, info.Name(), f, t.now())
+	saved, err := attach.Save(root, info.Name(), f, t.now())
 	if err != nil {
 		out := core.ToolOutput{Status: core.ToolStatusError, Output: err.Error()}
 		return core.SentFile{}, &out
 	}
-	wsAbs, err := filepath.Abs(workspace)
+	rootAbs, err := filepath.Abs(root)
 	if err != nil {
 		out := core.ToolOutput{Status: core.ToolStatusError, Output: err.Error()}
 		return core.SentFile{}, &out
 	}
-	savedAbs := filepath.Join(wsAbs, filepath.FromSlash(saved.Path))
+	savedAbs := filepath.Join(rootAbs, filepath.FromSlash(saved.Path))
 	return core.SentFile{Path: saved.Path, AbsPath: savedAbs, Name: saved.Name, MediaType: saved.MediaType, Size: saved.Size, Caption: caption}, nil
 }
 
-// attachmentRel reports abs as a workspace-relative attachments path (for
-// example attachments/2026-11-11/x.png) when it lies under the workspace's
+// attachmentRel reports abs as a root-relative attachments path (for
+// example attachments/2026-11-11/x.png) when it lies under the session's
 // attachments directory.
-func attachmentRel(workspace, abs string) (string, bool) {
-	dir := canonicalPath(filepath.Join(workspace, attach.Dir))
+func attachmentRel(root, abs string) (string, bool) {
+	dir := canonicalPath(filepath.Join(root, attach.Dir))
 	target, inside := pathWithin(dir, abs)
 	if !inside {
 		return "", false
