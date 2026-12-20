@@ -916,3 +916,98 @@ func TestCompactNowRefusesRuntimeAgent(t *testing.T) {
 		t.Fatalf("provider calls = %d", provider.calls)
 	}
 }
+
+type stopSequenceProvider struct {
+	mu       sync.Mutex
+	stops    []string
+	texts    []string
+	calls    int
+	requests []core.ChatRequest
+}
+
+func (p *stopSequenceProvider) Stream(_ context.Context, req core.ChatRequest) (core.ChatStream, error) {
+	p.mu.Lock()
+	idx := p.calls
+	p.calls++
+	p.requests = append(p.requests, req)
+	stop := p.stops[min(idx, len(p.stops)-1)]
+	text := p.texts[min(idx, len(p.texts)-1)]
+	p.mu.Unlock()
+	return func(yield func(core.ChatEvent, error) bool) {
+		yield(core.ChatEvent{Kind: core.ChatTextDelta, Text: text}, nil)
+		yield(core.ChatEvent{Kind: core.ChatStop, StopReason: stop}, nil)
+	}, nil
+}
+
+func TestCompactRejectsTruncatedSummary(t *testing.T) {
+	provider := &stopSequenceProvider{
+		stops: []string{"max_tokens"},
+		texts: []string{"unfinished..."},
+	}
+	store, info, service := newService(t, provider, core.Config{})
+	seedTurn(t, store, info.ID)
+	appendEvents(t, store, info.ID,
+		core.EventDraft{Kind: core.KindTurnStart, TurnID: "t2", Payload: core.TurnStart{V: 1, TurnID: "t2"}},
+		core.EventDraft{Kind: core.KindUserMessage, TurnID: "t2", Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "second"}}}},
+		core.EventDraft{Kind: core.KindAssistantMessage, TurnID: "t2", Payload: core.AssistantMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "ok"}}}},
+		core.EventDraft{Kind: core.KindTurnEnd, TurnID: "t2", Payload: core.TurnEnd{V: 1, TurnID: "t2", Reason: "end_turn"}},
+	)
+	if _, err := service.CompactNow(context.Background(), info.ID); err == nil {
+		t.Fatal("expected error for max_tokens summary")
+	}
+	events, err := store.ChainEvents(context.Background(), info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range events {
+		if ev.Kind == core.KindCompactionSummary {
+			t.Fatalf("truncated summary was saved: %+v", ev)
+		}
+	}
+}
+
+func TestCompactRetriesWithSmallerSpanOnMaxTokens(t *testing.T) {
+	provider := &stopSequenceProvider{
+		stops: []string{"max_tokens", "end_turn"},
+		texts: []string{"unfinished...", "clean summary"},
+	}
+	store, info, service := newService(t, provider, core.Config{})
+	for i := 1; i <= 4; i++ {
+		tid := fmt.Sprintf("t%d", i)
+		appendEvents(t, store, info.ID,
+			core.EventDraft{Kind: core.KindTurnStart, TurnID: tid, Payload: core.TurnStart{V: 1, TurnID: tid}},
+			core.EventDraft{Kind: core.KindUserMessage, TurnID: tid, Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: fmt.Sprintf("turn %d", i)}}}},
+			core.EventDraft{Kind: core.KindAssistantMessage, TurnID: tid, Payload: core.AssistantMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: fmt.Sprintf("reply %d", i)}}}},
+			core.EventDraft{Kind: core.KindTurnEnd, TurnID: tid, Payload: core.TurnEnd{V: 1, TurnID: tid, Reason: "end_turn"}},
+		)
+	}
+	if _, err := service.CompactNow(context.Background(), info.ID); err != nil {
+		t.Fatalf("CompactNow failed after retry: %v", err)
+	}
+	if provider.calls != 2 {
+		t.Fatalf("calls = %d, want 2", provider.calls)
+	}
+	if len(provider.requests[1].Messages) >= len(provider.requests[0].Messages) {
+		t.Fatalf("retry did not shrink span: %d -> %d", len(provider.requests[0].Messages), len(provider.requests[1].Messages))
+	}
+	events, err := store.ChainEvents(context.Background(), info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved *core.CompactionSummary
+	for _, ev := range events {
+		if ev.Kind == core.KindCompactionSummary {
+			var p core.CompactionSummary
+			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+				t.Fatal(err)
+			}
+			saved = &p
+		}
+	}
+	if saved == nil || saved.Summary != "clean summary" {
+		t.Fatalf("saved = %+v, want clean summary", saved)
+	}
+	if saved.RetainedFromSeq <= saved.UptoSeq {
+		t.Fatalf("RetainedFromSeq (%d) must be after UptoSeq (%d)", saved.RetainedFromSeq, saved.UptoSeq)
+	}
+}
