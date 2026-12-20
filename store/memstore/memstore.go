@@ -164,16 +164,31 @@ func (s *Store) SetSessionTitle(ctx context.Context, sessionID, title, source st
 // SetSessionProject implements core.SessionProjectSetter (spec 94). It moves a
 // session into a project, or out of one with "". updated_at is not changed.
 func (s *Store) SetSessionProject(ctx context.Context, sessionID, project string) error {
+	return s.SetSessionsProject(ctx, []string{sessionID}, project)
+}
+
+// SetSessionsProject implements core.SessionProjectBatchSetter. It verifies
+// every non-empty session exists before mutating any session.
+func (s *Store) SetSessionsProject(ctx context.Context, sessionIDs []string, project string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sess, ok := s.sessions[sessionID]
-	if !ok {
-		return fmt.Errorf("%w: session %s", core.ErrNotFound, sessionID)
+	targets := make([]*session, 0, len(sessionIDs))
+	for _, sessionID := range sessionIDs {
+		if sessionID == "" {
+			continue
+		}
+		sess, ok := s.sessions[sessionID]
+		if !ok {
+			return fmt.Errorf("%w: session %s", core.ErrNotFound, sessionID)
+		}
+		targets = append(targets, sess)
 	}
-	sess.info.Project = project
+	for _, sess := range targets {
+		sess.info.Project = project
+	}
 	return nil
 }
 

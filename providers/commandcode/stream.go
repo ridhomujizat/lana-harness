@@ -159,7 +159,14 @@ func (a *Adapter) readStream(ctx context.Context, body io.ReadCloser) core.ChatS
 				if ev.ToolName != "" {
 					call.name = ev.ToolName
 				}
-				call.final = callInput(ev.Input)
+				if len(strings.TrimSpace(string(ev.Input))) > 0 {
+					input, err := callInput(ev.Input)
+					if err != nil {
+						yield(core.ChatEvent{}, invalidToolInputError(call.name, err))
+						return
+					}
+					call.final = input
+				}
 			case "finish-step":
 				if ev.FinishReason != "" {
 					finish = ev.FinishReason
@@ -168,7 +175,7 @@ func (a *Adapter) readStream(ctx context.Context, body io.ReadCloser) core.ChatS
 					usage = ev.Usage
 				}
 			case "finish":
-				if finish == "" {
+				if ev.FinishReason != "" && (finish == "" || ev.FinishReason == "error") {
 					finish = ev.FinishReason
 				}
 				if ev.TotalUsage != nil {
@@ -192,18 +199,31 @@ func (a *Adapter) readStream(ctx context.Context, body io.ReadCloser) core.ChatS
 			yield(core.ChatEvent{}, &core.ProviderError{Class: "network", Message: "stream disconnected before finish"})
 			return
 		}
+		if finish == "error" {
+			yield(core.ChatEvent{}, &core.ProviderError{Class: "server", Message: "Command Code stream finished with error"})
+			return
+		}
+		inputs := make([]json.RawMessage, len(calls))
+		for i, call := range calls {
+			if len(call.final) > 0 {
+				inputs[i] = call.final
+				continue
+			}
+			input, err := callInput(json.RawMessage(call.args.String()))
+			if err != nil {
+				yield(core.ChatEvent{}, invalidToolInputError(call.name, err))
+				return
+			}
+			inputs[i] = input
+		}
 		if reasoning.Len() > 0 {
 			block := core.ContentBlock{Kind: core.BlockThinking, Text: reasoning.String()}
 			if !yield(core.ChatEvent{Kind: core.ChatBlock, Block: block}, nil) {
 				return
 			}
 		}
-		for _, call := range calls {
-			input := call.final
-			if len(input) == 0 {
-				input = callInput(json.RawMessage(call.args.String()))
-			}
-			block := core.ContentBlock{Kind: core.BlockToolUse, ID: call.id, Name: call.name, Input: input}
+		for i, call := range calls {
+			block := core.ContentBlock{Kind: core.BlockToolUse, ID: call.id, Name: call.name, Input: inputs[i]}
 			if !yield(core.ChatEvent{Kind: core.ChatBlock, Block: block}, nil) {
 				return
 			}
@@ -221,28 +241,44 @@ func (a *Adapter) readStream(ctx context.Context, body io.ReadCloser) core.ChatS
 	}
 }
 
-// callInput normalises a tool call input: an object stays, a JSON string
-// holding an object is unwrapped, anything else becomes {}.
-func callInput(raw json.RawMessage) json.RawMessage {
+// callInput normalises and validates a tool call input: an empty or null input
+// becomes {}, a JSON object stays, a JSON string holding a JSON object is
+// unwrapped, and anything else returns an error instead of silently turning
+// into {}.
+func callInput(raw json.RawMessage) (json.RawMessage, error) {
 	raw = json.RawMessage(strings.TrimSpace(string(raw)))
-	if len(raw) == 0 {
-		return json.RawMessage("{}")
+	if len(raw) == 0 || string(raw) == "null" {
+		return json.RawMessage("{}"), nil
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		raw = json.RawMessage(strings.TrimSpace(s))
+		trimmed := strings.TrimSpace(s)
+		if trimmed == "" {
+			return json.RawMessage("{}"), nil
+		}
+		raw = json.RawMessage(trimmed)
 	}
 	var obj map[string]any
-	if json.Unmarshal(raw, &obj) != nil || obj == nil {
-		return json.RawMessage("{}")
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
 	}
-	return raw
+	if obj == nil {
+		return nil, fmt.Errorf("expected JSON object")
+	}
+	return raw, nil
+}
+
+func invalidToolInputError(name string, err error) *core.ProviderError {
+	if name == "" {
+		return &core.ProviderError{Class: "server", Message: fmt.Sprintf("invalid tool call input: %v", err)}
+	}
+	return &core.ProviderError{Class: "server", Message: fmt.Sprintf("invalid tool call input for %s: %v", name, err)}
 }
 
 // mapStop converts AI SDK finish reasons to lana stop reasons.
 func mapStop(reason string) string {
 	switch reason {
-	case "", "stop", "error":
+	case "", "stop":
 		return "end_turn"
 	case "tool-calls", "tool_calls", "tool_use":
 		return "tool_use"

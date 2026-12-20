@@ -94,6 +94,9 @@ type Server struct {
 	// /v1/agents/{name}/desk routes (spec 94). nil makes every route answer
 	// 503 projects_unavailable.
 	projectBackend ProjectBackend
+	// projectInstructionsMu serializes read-check-write updates to project
+	// instruction files so concurrent saves cannot clobber each other.
+	projectInstructionsMu sync.Mutex
 	// workflows is the workflow port of the /v1/workflows routes (spec #33).
 	// It is guarded by workflowsMu so SetWorkflows may run after Start.
 	workflows   WorkflowBackend
@@ -143,6 +146,7 @@ type Server struct {
 	workbenchFigcraft      figcraftBackend
 	workbenchFigcraftStore *figcraft.SettingsStore
 	figcraftOpen           func(ctx context.Context, abs string) error
+	openDesktopFile        func(ctx context.Context, abs string, reveal bool) error
 	// workbenchReports holds the worktree reports of spec 69 (REQ-WA-031),
 	// persisted under the Lana home. workbenchBus fans the session.updated
 	// events a report change publishes (REQ-WA-033) out to the open

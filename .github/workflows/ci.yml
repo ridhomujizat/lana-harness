@@ -5,6 +5,26 @@ on:
   pull_request:
 
 jobs:
+  frontend:
+    name: frontend
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: cachix/install-nix-action@v30
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Install dependencies
+        run: nix develop -c sh -c 'cd web/ui && npm ci'
+      - name: Typecheck
+        run: nix develop -c sh -c 'cd web/ui && npm run typecheck'
+      - name: Lint
+        run: nix develop -c sh -c 'cd web/ui && npm run lint'
+      - name: Test
+        run: nix develop -c sh -c 'cd web/ui && npm test'
+      - name: Embedded dashboard check
+        run: nix develop -c make web-check
+
   test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

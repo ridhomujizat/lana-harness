@@ -40,14 +40,24 @@ import { RestartDaemonDialog, useDaemonRestart } from "./restart-dialog";
    and Audit log. General lives in settings-general.js and imports the shell from
    here, so this file must not import settings-general.js. */
 
-const SETTINGS_TABS = [
-  { key: "general", label: "General", icon: "sliders-horizontal" },
-  { key: "memory", label: "Memory", icon: "brain" },
-  { key: "workbench", label: "Workbench", icon: "terminal" },
-  { key: "remote", label: "Remote access", icon: "smartphone" },
-  { key: "secrets", label: "Secrets", icon: "key-round" },
-  { key: "config", label: "Config file", icon: "file-code" },
-  { key: "audit", label: "Audit log", icon: "scroll-text" },
+const SETTINGS_NAV_GROUPS = [
+  {
+    label: "Workspace",
+    items: [
+      { key: "general", label: "General", icon: "sliders-horizontal" },
+      { key: "memory", label: "Memory", icon: "brain" },
+      { key: "workbench", label: "Workbench", icon: "terminal" },
+      { key: "remote", label: "Remote access", icon: "smartphone" },
+    ],
+  },
+  {
+    label: "Configuration",
+    items: [
+      { key: "secrets", label: "Secrets", icon: "key-round" },
+      { key: "config", label: "Config file", icon: "file-code" },
+      { key: "audit", label: "Audit log", icon: "scroll-text" },
+    ],
+  },
 ];
 
 const SECRET_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -101,12 +111,17 @@ function failureInfo(failure: unknown): {
 export function StatusLine({ text }: { text: string }) {
   return (
     <p
-      className="settings-status"
+      className={"settings-status" + (text ? "" : " is-empty")}
       role="status"
       aria-live="polite"
       aria-atomic="true"
     >
-      {text}
+      {text ? (
+        <>
+          <Ic name="info" size={14} />
+          <span>{text}</span>
+        </>
+      ) : null}
     </p>
   );
 }
@@ -216,17 +231,26 @@ export function SettingsTabs({ active }: SettingsTabsProps) {
 
   return (
     <nav className="set-nav" aria-label="Settings" onKeyDown={handleKeyDown}>
-      {SETTINGS_TABS.map((tab) => (
-        <a
-          key={tab.key}
-          id={"settings-tab-" + tab.key}
-          className={"sitem" + (active === tab.key ? " on" : "")}
-          href={"#/settings/" + tab.key}
-          aria-current={active === tab.key ? "page" : undefined}
-        >
-          <Ic name={tab.icon} size={15} />
-          <span>{tab.label}</span>
-        </a>
+      <div className="settings-nav-head">
+        <div className="settings-nav-title">Settings</div>
+        <p className="settings-nav-sub">Daemon and security</p>
+      </div>
+      {SETTINGS_NAV_GROUPS.map((group) => (
+        <div key={group.label} className="settings-nav-group">
+          <div className="settings-nav-group-label">{group.label}</div>
+          {group.items.map((tab) => (
+            <a
+              key={tab.key}
+              id={"settings-tab-" + tab.key}
+              className={"sitem" + (active === tab.key ? " on" : "")}
+              href={"#/settings/" + tab.key}
+              aria-current={active === tab.key ? "page" : undefined}
+            >
+              <Ic name={tab.icon} size={15} />
+              <span>{tab.label}</span>
+            </a>
+          ))}
+        </div>
       ))}
     </nav>
   );
@@ -236,6 +260,7 @@ export interface SettingsPanelProps {
   active: string;
   title?: ReactNode;
   description?: ReactNode;
+  actions?: ReactNode;
   children?: ReactNode;
 }
 
@@ -245,6 +270,7 @@ export function SettingsPanel({
   active,
   title,
   description,
+  actions,
   children,
 }: SettingsPanelProps) {
   return (
@@ -256,6 +282,9 @@ export function SettingsPanel({
               <h1>{title}</h1>
               {description ? <p>{description}</p> : null}
             </div>
+            {actions ? (
+              <div className="settings-page-actions">{actions}</div>
+            ) : null}
           </header>
         ) : null}
         {children}
@@ -682,17 +711,28 @@ export function SettingsSecretsPage() {
         active="secrets"
         title="Secrets"
         description="Write-only values providers, channels, and MCP servers read at start."
+        actions={
+          <Button
+            variant="primary"
+            size="sm"
+            icon="plus"
+            disabled={!data || state === "loading"}
+            onClick={() => setDialog({ secret: null })}
+          >
+            New secret
+          </Button>
+        }
       >
         <SettingsRestartBanner
           restartRequired={Boolean(data && data.restart_required)}
           onRestarted={reload}
         />
 
-        <div className="alert info settings-write-note">
+        <div className="settings-write-note">
           <Ic name="lock" size={15} />
           <p>
             Values are write-only. After you save one, nobody can read it here
-            again. You can replace or remove it, not read it.
+            again — you can replace or remove it.
           </p>
         </div>
 
@@ -708,15 +748,13 @@ export function SettingsSecretsPage() {
             onChange={(event) => setQuery(event.target.value)}
           />
           <span className="settings-toolbar-spacer" />
-          <Button
-            variant="primary"
-            size="sm"
-            icon="plus"
-            disabled={!data || state === "loading"}
-            onClick={() => setDialog({ secret: null })}
-          >
-            New secret
-          </Button>
+          {state === "ready" ? (
+            <span className="settings-count-pill">
+              {search
+                ? visible.length + " of " + secrets.length + " shown"
+                : secrets.length + (secrets.length === 1 ? " secret" : " secrets")}
+            </span>
+          ) : null}
         </div>
 
         <StatusLine text={message} />
@@ -756,6 +794,7 @@ export function SettingsSecretsPage() {
               <thead>
                 <tr>
                   <th scope="col">Name</th>
+                  <th scope="col">Status</th>
                   <th scope="col">Used by</th>
                   <th scope="col">Updated</th>
                   <th scope="col" className="settings-col-actions">
@@ -773,42 +812,46 @@ export function SettingsSecretsPage() {
                     <tr key={secret.name}>
                       <td>
                         <span className="settings-secret-name">
-                          <Ic name="lock" size={14} />
-                          <span className="settings-secret-text">
-                            <code className="mono">{secret.name}</code>
-                            <span className="settings-secret-value">
-                              {isSet ? (
-                                <>
-                                  <span
-                                    className="settings-secret-dots"
-                                    aria-hidden="true"
-                                  >
-                                    ••••••••••••
-                                  </span>
-                                  <Badge tone="green" dot>
-                                    Set
-                                  </Badge>
-                                </>
-                              ) : (
-                                <Badge tone="gray" dot>
-                                  Not set
-                                </Badge>
-                              )}
-                              {secret.overridden_by_env ? (
-                                <Badge tone="amber">From environment</Badge>
-                              ) : null}
-                            </span>
+                          <span
+                            className={"settings-secret-ic" + (isSet ? " is-set" : "")}
+                            aria-hidden="true"
+                          >
+                            <Ic name={isSet ? "lock" : "key-round"} size={13} />
                           </span>
+                          <code className="mono">{secret.name}</code>
+                        </span>
+                      </td>
+                      <td>
+                        <span className="settings-secret-value">
+                          {isSet ? (
+                            <>
+                              <Badge tone="green" dot>
+                                Set
+                              </Badge>
+                              <span
+                                className="settings-secret-dots"
+                                aria-hidden="true"
+                              >
+                                ••••••••
+                              </span>
+                            </>
+                          ) : (
+                            <Badge tone="gray" dot>
+                              Not set
+                            </Badge>
+                          )}
+                          {secret.overridden_by_env ? (
+                            <Badge tone="amber">From environment</Badge>
+                          ) : null}
                         </span>
                       </td>
                       <td>
                         {usedBy.length > 0 ? (
-                          <span className="settings-used-paths">
-                            {usedBy.map((path, index) => (
-                              <span key={path}>
-                                {index > 0 ? ", " : ""}
-                                <code className="mono">{path}</code>
-                              </span>
+                          <span className="settings-chip-list">
+                            {usedBy.map((path) => (
+                              <code key={path} className="settings-code-chip">
+                                {path}
+                              </code>
                             ))}
                           </span>
                         ) : (
@@ -878,6 +921,7 @@ export function SettingsConfigPage() {
   const [config, setConfig] = useState<GetConfigResponse | null>(null);
   const [daemon, setDaemon] = useState<DaemonInfo | null>(null);
   const [raw, setRaw] = useState("");
+  const [initialRaw, setInitialRaw] = useState("");
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
   const [details, setDetails] = useState<unknown[]>([]);
@@ -898,8 +942,10 @@ export function SettingsConfigPage() {
     let failure: unknown = null;
     if (results[0].status === "fulfilled") {
       const value = results[0].value;
+      const text = value && typeof value.raw === "string" ? value.raw : "";
       setConfig(value);
-      setRaw(value && typeof value.raw === "string" ? value.raw : "");
+      setRaw(text);
+      setInitialRaw(text);
     } else {
       failure = results[0].reason;
     }
@@ -925,6 +971,7 @@ export function SettingsConfigPage() {
 
   const lineNumbers = useMemo(() => configLineNumbers(raw), [raw]);
   const missing = Boolean(config && !config.version);
+  const dirty = state === "ready" && raw !== initialRaw;
   const validation: ConfigValidation =
     config && config.validation ? config.validation : { ok: true, errors: [] };
   const validationErrors: ConfigIssue[] = Array.isArray(validation.errors)
@@ -968,6 +1015,7 @@ export function SettingsConfigPage() {
     try {
       const result = await settingsApi.saveConfig(raw, config.version);
       markSettingsSaved();
+      setInitialRaw(raw);
       setConfig({
         ...config,
         version: result.version,
@@ -1010,7 +1058,7 @@ export function SettingsConfigPage() {
       <SettingsPanel
         active="config"
         title="Config file"
-        description="The daemon's config.toml, edited in place."
+        description="Edit the daemon's config.toml directly with validation on save."
       >
         <SettingsRestartBanner
           restartRequired={Boolean(config && config.restart_required)}
@@ -1041,20 +1089,46 @@ export function SettingsConfigPage() {
 
         <form className="settings-config-form" onSubmit={save}>
           <div className="settings-config-head">
-            <p className="settings-config-path">
-              <code className="mono">{path}</code>{" "}
-              <span className="settings-config-note">
-                · validated on save · comments kept · secret values show as ***
-              </span>
-            </p>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={busy || missing || !config || !raw.trim()}
-              loading={busy}
-            >
-              {busy ? "Saving…" : "Save config.toml"}
-            </Button>
+            <div className="settings-config-file">
+              <Ic name="file-code" size={15} />
+              <p className="settings-config-path" title={path}>
+                <code className="mono">{path}</code>
+              </p>
+              {dirty ? (
+                <Badge tone="amber" dot>
+                  Unsaved
+                </Badge>
+              ) : state === "ready" && !missing ? (
+                <Badge tone="gray">Saved</Badge>
+              ) : null}
+            </div>
+            <div className="settings-config-actions">
+              {dirty ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    setRaw(initialRaw);
+                    setError("");
+                    setDetails([]);
+                    setMessage("Changes discarded.");
+                  }}
+                >
+                  Discard
+                </Button>
+              ) : null}
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                icon="save"
+                disabled={busy || missing || !config || !raw.trim()}
+                loading={busy}
+              >
+                {busy ? "Saving…" : "Save config.toml"}
+              </Button>
+            </div>
           </div>
 
           <div className="settings-editor">
@@ -1076,6 +1150,27 @@ export function SettingsConfigPage() {
               onChange={(event) => setRaw(event.target.value)}
               onScroll={syncGutter}
             />
+          </div>
+
+          <div className="settings-config-foot">
+            <div className="settings-config-foot-group">
+              <span className="settings-config-meta">
+                {lineNumbers.length} {lineNumbers.length === 1 ? "line" : "lines"}
+              </span>
+              {validationErrors.length > 0 ? (
+                <span className="settings-config-meta is-bad">
+                  <Ic name="circle-alert" size={12} />
+                  {validationErrors.length}{" "}
+                  {validationErrors.length === 1 ? "error" : "errors"}
+                </span>
+              ) : state === "ready" ? (
+                <span className="settings-config-meta is-ok">
+                  <Ic name="check" size={12} />
+                  Validated on save
+                </span>
+              ) : null}
+            </div>
+            <span>Comments kept · Secret values shown as ***</span>
           </div>
         </form>
 
@@ -1136,6 +1231,33 @@ function matchesAudit(entry: AuditEntry, query: string): boolean {
     .includes(query);
 }
 
+function auditKindTone(kind: string): "accent" | "green" | "amber" | "red" | "gray" {
+  const value = String(kind || "").toLowerCase();
+  if (
+    value.includes("delete") ||
+    value.includes("remove") ||
+    value.includes("revoke") ||
+    value.includes("signout")
+  ) {
+    return "red";
+  }
+  if (value.includes("restart") || value.includes("disable")) {
+    return "amber";
+  }
+  if (
+    value.includes("enable") ||
+    value.includes("login") ||
+    value.includes("create") ||
+    value.includes("add")
+  ) {
+    return "green";
+  }
+  if (value.includes("save") || value.includes("update") || value.includes("set")) {
+    return "accent";
+  }
+  return "gray";
+}
+
 export function SettingsAuditPage() {
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [nextBefore, setNextBefore] = useState<number | null>(null);
@@ -1145,6 +1267,7 @@ export function SettingsAuditPage() {
   const [details, setDetails] = useState<unknown[]>([]);
   const [message, setMessage] = useState("");
   const [query, setQuery] = useState("");
+  const [kindFilter, setKindFilter] = useState("all");
   const [restartRequired, setRestartRequired] = useState(false);
 
   const loadRestartState = useCallback(() => {
@@ -1180,10 +1303,7 @@ export function SettingsAuditPage() {
               rows.length +
               " more " +
               (rows.length === 1 ? "entry." : "entries.")
-          : "Loaded " +
-              rows.length +
-              " " +
-              (rows.length === 1 ? "entry." : "entries.")
+          : ""
       );
     } catch (failure: unknown) {
       const failureState = failureInfo(failure);
@@ -1201,10 +1321,25 @@ export function SettingsAuditPage() {
     void loadPage(null, false);
   }, [loadPage, loadRestartState]);
 
+  const kinds = useMemo(() => {
+    const seen = new Set<string>();
+    entries.forEach((entry) => {
+      if (entry.kind) {
+        seen.add(entry.kind);
+      }
+    });
+    return Array.from(seen).sort();
+  }, [entries]);
+
   const search = query.trim().toLowerCase();
   const visible = useMemo(
-    () => entries.filter((entry) => matchesAudit(entry, search)),
-    [entries, search]
+    () =>
+      entries.filter(
+        (entry) =>
+          (kindFilter === "all" || entry.kind === kindFilter) &&
+          matchesAudit(entry, search)
+      ),
+    [entries, kindFilter, search]
   );
 
   return (
@@ -1234,7 +1369,39 @@ export function SettingsAuditPage() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
+          <span className="settings-toolbar-spacer" />
+          {state === "ready" ? (
+            <span className="settings-count-pill">
+              {search || kindFilter !== "all"
+                ? visible.length + " of " + entries.length + " shown"
+                : entries.length + (entries.length === 1 ? " entry" : " entries")}
+            </span>
+          ) : null}
         </div>
+
+        {state === "ready" && kinds.length > 1 ? (
+          <div className="settings-filter-pills" role="group" aria-label="Filter by event kind">
+            <button
+              type="button"
+              className={"settings-filter-pill" + (kindFilter === "all" ? " on" : "")}
+              aria-pressed={kindFilter === "all"}
+              onClick={() => setKindFilter("all")}
+            >
+              All
+            </button>
+            {kinds.map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                className={"settings-filter-pill" + (kindFilter === kind ? " on" : "")}
+                aria-pressed={kindFilter === kind}
+                onClick={() => setKindFilter(kind)}
+              >
+                {kind}
+              </button>
+            ))}
+          </div>
+        ) : null}
 
         <StatusLine text={message} />
         <Alert tone="danger" message={error} details={details} />
@@ -1262,7 +1429,7 @@ export function SettingsAuditPage() {
               icon="search-x"
               size="sm"
               title="No entries match"
-              text="No audit entries match the current search."
+              text="No audit entries match the current filter."
             />
           </div>
         ) : null}
@@ -1293,19 +1460,25 @@ export function SettingsAuditPage() {
                         </time>
                       </td>
                       <td>
-                        <Badge>{entry.kind}</Badge>
+                        <Badge tone={auditKindTone(entry.kind)}>
+                          {entry.kind}
+                        </Badge>
                       </td>
                       <td>
                         <code className="mono">{entry.target || "—"}</code>
                       </td>
-                      <td className="settings-audit-keys">
+                      <td>
                         {changed.length > 0 ? (
-                          changed.map((key, keyIndex) => (
-                            <span key={key + ":" + keyIndex}>
-                              {keyIndex > 0 ? ", " : ""}
-                              <code className="mono">{key}</code>
-                            </span>
-                          ))
+                          <span className="settings-chip-list">
+                            {changed.map((key, keyIndex) => (
+                              <code
+                                key={key + ":" + keyIndex}
+                                className="settings-code-chip"
+                              >
+                                {key}
+                              </code>
+                            ))}
+                          </span>
                         ) : (
                           <span className="hint">—</span>
                         )}

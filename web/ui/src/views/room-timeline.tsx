@@ -2723,9 +2723,15 @@ export function RoomView({
               <PresenceLabel presence={room.presence} />
             )}
             {showProjectName ? (
-              <button type="button" className="room-head-project" {...projectTrigger}>
-                <Ic name="folder" size={13} />
-                <span>{projectLabel(displayProject)}</span>
+              <button
+                type="button"
+                className="room-head-project"
+                title={projectTip}
+                {...projectTrigger}
+              >
+                <Ic name="folder" size={14} />
+                <span>Project</span>
+                <span className="room-head-project-name">{projectLabel(displayProject)}</span>
               </button>
             ) : null}
           </div>

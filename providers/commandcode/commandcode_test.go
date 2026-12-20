@@ -442,3 +442,78 @@ func TestQuotaClass(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestStreamRejectsTruncatedToolInput(t *testing.T) {
+	cases := []struct {
+		name  string
+		lines []string
+	}{
+		{
+			name: "truncated delta",
+			lines: []string{
+				`{"type":"tool-input-start","id":"call_1","toolName":"read"}`,
+				`{"type":"tool-input-delta","id":"call_1","delta":"{\"path\":\"a.go"}`,
+				`{"type":"finish","finishReason":"tool-calls"}`,
+			},
+		},
+		{
+			name: "invalid tool-call string input",
+			lines: []string{
+				`{"type":"tool-call","toolCallId":"call_1","toolName":"read","input":"{\"path\":"}`,
+				`{"type":"finish","finishReason":"tool-calls"}`,
+			},
+		},
+		{
+			name: "non-object tool-call input",
+			lines: []string{
+				`{"type":"tool-call","toolCallId":"call_1","toolName":"read","input":[1,2,3]}`,
+				`{"type":"finish","finishReason":"tool-calls"}`,
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, ndjson(tc.lines...))
+			}))
+			defer srv.Close()
+			events, err := collect(t, mustStream(t, newTestAdapter(t, srv.URL), core.ChatRequest{Model: "m", Messages: []core.Message{userText("hi")}}))
+			var pe *core.ProviderError
+			if !errors.As(err, &pe) || pe.Class != "server" {
+				t.Fatalf("err = %v, want server ProviderError", err)
+			}
+			for _, ev := range events {
+				if ev.Kind == core.ChatBlock && ev.Block.Kind == core.BlockToolUse {
+					t.Fatalf("unexpected tool_use emitted: %+v", ev.Block)
+				}
+				if ev.Kind == core.ChatStop {
+					t.Fatalf("unexpected stop emitted: %+v", ev)
+				}
+			}
+		})
+	}
+}
+
+func TestStreamRejectsFinishReasonError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, ndjson(
+			`{"type":"text-delta","text":"partial"}`,
+			`{"type":"finish-step","finishReason":"stop"}`,
+			`{"type":"finish","finishReason":"error"}`,
+		))
+	}))
+	defer srv.Close()
+	events, err := collect(t, mustStream(t, newTestAdapter(t, srv.URL), core.ChatRequest{Model: "m", Messages: []core.Message{userText("hi")}}))
+	var pe *core.ProviderError
+	if !errors.As(err, &pe) || pe.Class != "server" {
+		t.Fatalf("err = %v, want server ProviderError", err)
+	}
+	for _, ev := range events {
+		if ev.Kind == core.ChatStop {
+			t.Fatalf("unexpected stop emitted: %+v", ev)
+		}
+	}
+	if got := mapStop("error"); got == "end_turn" {
+		t.Fatalf("mapStop(error) = %q, must not be end_turn", got)
+	}
+}

@@ -273,6 +273,8 @@ export function ProjectInstructionsTab({
       file: file.file,
       text: draft,
       expected_mod_time: file.mod_time,
+      expected_sha256: file.sha256,
+      expected_exists: file.exists,
     })
       .then((next) => {
         setSavingId(null);

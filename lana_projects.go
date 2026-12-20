@@ -152,6 +152,18 @@ func (rt *Runtime) SetSessionProject(ctx context.Context, sessionID, project str
 	return setter.SetSessionProject(ctx, sessionID, project)
 }
 
+// SetSessionsProject moves multiple sessions into a project (or out with "")
+// atomically when the store supports batch updates.
+func (rt *Runtime) SetSessionsProject(ctx context.Context, sessionIDs []string, project string) error {
+	if err := rt.closedError(); err != nil {
+		return err
+	}
+	if setter, ok := rt.store.(core.SessionProjectBatchSetter); ok {
+		return setter.SetSessionsProject(ctx, sessionIDs, project)
+	}
+	return errProjectStoreUnsupported
+}
+
 // AgentWorkspace returns the configured workspace of an agent (or team lead),
 // normalized, or "" when none is configured. The web backend uses it for the
 // agent desk.

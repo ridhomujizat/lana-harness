@@ -449,53 +449,80 @@ func (s *Service) run(ctx context.Context, req core.CompactRequest) (core.Compac
 		}
 	}
 
-	// Step 2: summarize the span before the tail.
-	span := units[:tailStart]
-	if len(span) == 0 {
-		s.logSkip(req, "no span outside the retained tail", "estimate_tokens", estimate, "trigger_tokens", trigger, "units", len(units), "tail_start", tailStart)
-		return zero, nil
-	}
-	// A span that holds nothing but a prior summary cannot be condensed: a
-	// fresh summary of the checkpoint alone would not shrink it (REQ-LTC-016).
-	if onlySummary(span) {
-		s.logSkip(req, "span is only the prior summary", "estimate_tokens", estimate, "trigger_tokens", trigger, "units", len(units), "tail_start", tailStart)
-		return zero, nil
-	}
-	spanMessages := flatten(span)
-	spanChars := messagesChars(spanMessages)
-	if spanChars == 0 {
-		s.logSkip(req, "span has no text", "estimate_tokens", estimate, "trigger_tokens", trigger, "units", len(units), "tail_start", tailStart)
-		return zero, nil
-	}
-
+	// Step 2: summarize the span before the tail. If the model stops at
+	// max_tokens, reject the truncated summary and retry with half the span so
+	// no context is dropped behind an unfinished checkpoint.
 	if req.System == "" {
 		req.System = headText(events)
 	}
-	messages := append(append([]core.Message(nil), spanMessages...), core.Message{
-		Role:    core.RoleUser,
-		Content: []core.ContentBlock{{Kind: core.BlockText, Text: compactionInstruction}},
-	})
 	agentName := req.AgentName
 	if agentName == "" {
 		agentName = info.Agent
 	}
-	// REQ-RTR-007, AC-RTR-010: the summary goes through the agent's chain,
-	// so a combo agent's compaction gets the same fallback as its turns.
-	stream, served, err := llmcall.Stream(ctx, s.LLM, chain, core.ChatRequest{
-		System: req.System, Messages: messages, Tools: req.Tools, MaxTokens: summaryMaxTokens,
-		ReasoningEffort: req.ReasoningEffort,
-	}, core.LLMCallMeta{
-		Source: llmcall.SourceCompaction, Agent: agentName, SessionID: req.SessionID,
-		TurnID: req.TurnID, Requested: requested,
-	}, nil)
-	if err != nil {
-		record()
-		return zero, err
-	}
-	text, usage, err := collectSummary(stream)
-	if err != nil {
-		record()
-		return zero, err
+	spanEnd := tailStart
+	var (
+		span      []unit
+		spanChars int
+		text      string
+		usage     core.Usage
+		served    core.LLMTarget
+	)
+	const maxSummaryAttempts = 3
+	for attempt := 0; attempt < maxSummaryAttempts; attempt++ {
+		span = units[:spanEnd]
+		if len(span) == 0 {
+			s.logSkip(req, "no span outside the retained tail", "estimate_tokens", estimate, "trigger_tokens", trigger, "units", len(units), "tail_start", spanEnd)
+			return zero, nil
+		}
+		// A span that holds nothing but a prior summary cannot be condensed: a
+		// fresh summary of the checkpoint alone would not shrink it (REQ-LTC-016).
+		if onlySummary(span) {
+			s.logSkip(req, "span is only the prior summary", "estimate_tokens", estimate, "trigger_tokens", trigger, "units", len(units), "tail_start", spanEnd)
+			return zero, nil
+		}
+		spanMessages := flatten(span)
+		spanChars = messagesChars(spanMessages)
+		if spanChars == 0 {
+			s.logSkip(req, "span has no text", "estimate_tokens", estimate, "trigger_tokens", trigger, "units", len(units), "tail_start", spanEnd)
+			return zero, nil
+		}
+		messages := append(append([]core.Message(nil), spanMessages...), core.Message{
+			Role:    core.RoleUser,
+			Content: []core.ContentBlock{{Kind: core.BlockText, Text: compactionInstruction}},
+		})
+		// REQ-RTR-007, AC-RTR-010: the summary goes through the agent's chain,
+		// so a combo agent's compaction gets the same fallback as its turns.
+		stream, sTarget, err := llmcall.Stream(ctx, s.LLM, chain, core.ChatRequest{
+			System: req.System, Messages: messages, Tools: req.Tools, MaxTokens: summaryMaxTokens,
+			ReasoningEffort: req.ReasoningEffort,
+		}, core.LLMCallMeta{
+			Source: llmcall.SourceCompaction, Agent: agentName, SessionID: req.SessionID,
+			TurnID: req.TurnID, Requested: requested,
+		}, nil)
+		if err != nil {
+			record()
+			return zero, err
+		}
+		var stopReason string
+		text, usage, stopReason, err = collectSummary(stream)
+		if err != nil {
+			record()
+			return zero, err
+		}
+		if stopReason == "max_tokens" {
+			if attempt+1 < maxSummaryAttempts && spanEnd > 1 && !onlySummary(units[:spanEnd/2]) {
+				spanEnd /= 2
+				continue
+			}
+			record()
+			return zero, errors.New("summary truncated at max_tokens")
+		}
+		if stopReason == "error" {
+			record()
+			return zero, errors.New("summary stream ended with error")
+		}
+		served = sTarget
+		break
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -530,7 +557,7 @@ func (s *Service) run(ctx context.Context, req core.CompactRequest) (core.Compac
 		Summary:         text,
 		FromSeq:         span[0].startSeq,
 		UptoSeq:         span[len(span)-1].endSeq,
-		RetainedFromSeq: units[tailStart].startSeq,
+		RetainedFromSeq: units[spanEnd].startSeq,
 		TokensBefore:    tokensBefore,
 		TokensAfter:     tokensAfter,
 		Model:           served.Model,
@@ -573,14 +600,15 @@ func (s *Service) prune(ctx context.Context, sessionID string, units []unit) (in
 	return len(drafts), nil
 }
 
-// collectSummary reads text and usage from a summary stream, ignoring tool
-// calls and reasoning.
-func collectSummary(stream core.ChatStream) (string, core.Usage, error) {
+// collectSummary reads text, usage, and stop reason from a summary stream,
+// ignoring tool calls and reasoning.
+func collectSummary(stream core.ChatStream) (string, core.Usage, string, error) {
 	var text strings.Builder
 	var usage core.Usage
+	stop := ""
 	for event, err := range stream {
 		if err != nil {
-			return "", usage, err
+			return "", usage, stop, err
 		}
 		switch event.Kind {
 		case core.ChatTextDelta:
@@ -591,9 +619,11 @@ func collectSummary(stream core.ChatStream) (string, core.Usage, error) {
 			}
 		case core.ChatUsage:
 			usage = event.Usage
+		case core.ChatStop:
+			stop = event.StopReason
 		}
 	}
-	return text.String(), usage, nil
+	return text.String(), usage, stop, nil
 }
 
 // pruneOutput keeps the first pruneHeadChars and last pruneTailChars runes of

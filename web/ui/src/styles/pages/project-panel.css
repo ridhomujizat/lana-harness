@@ -847,24 +847,41 @@
   font: inherit;
   cursor: pointer;
 }
+.room-head-sub:has(.room-head-project) {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
 .room-head-project {
   flex: none;
-  max-width: 50%;
+  max-width: 100%;
   min-height: 24px;
-  margin-block: -3px;
-  padding-inline: 4px;
-  color: var(--text-3);
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--blue) 9%, transparent);
+  color: color-mix(in srgb, var(--blue) 75%, var(--text));
   font-size: 12px;
+  font-weight: 500;
 }
 .room-head-project svg { flex: none; }
-.room-head-project span {
+.room-head-project-name {
+  margin-left: 2px;
+  padding-left: 7px;
+  border-left: 1px solid color-mix(in srgb, var(--blue) 32%, transparent);
   overflow: hidden;
+  font-weight: 600;
+  line-height: 14px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.room-head-project:hover {
-  color: var(--text);
-  background: var(--surface-2);
+.room-head-project:hover,
+.room-head-project[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--blue) 16%, transparent);
+  border-color: var(--blue);
+}
+.room-head-project:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
 }
 .pj-chip-open { min-height: 24px; }
 .pj-chip-open:hover .pj-chip-name { text-decoration: underline; }

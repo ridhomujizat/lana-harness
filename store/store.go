@@ -553,27 +553,45 @@ func (s *Store) SetSessionTitle(ctx context.Context, sessionID, title, source st
 // projection; updated_at stays, so moving a session does not move it in the
 // list.
 func (s *Store) SetSessionProject(ctx context.Context, sessionID, project string) error {
+	return s.SetSessionsProject(ctx, []string{sessionID}, project)
+}
+
+// SetSessionsProject implements core.SessionProjectBatchSetter. It moves all
+// given sessions into a project (or out with "") inside one SQLite write
+// transaction. If any session does not exist, the transaction rolls back and
+// ErrSessionNotFound is returned so no session is partially moved.
+func (s *Store) SetSessionsProject(ctx context.Context, sessionIDs []string, project string) error {
 	if err := s.assertOpen(); err != nil {
 		return err
 	}
 	return s.withWrite(ctx, func(conn *sql.Conn) error {
-		res, err := conn.ExecContext(ctx, "UPDATE sessions SET project = ? WHERE id = ?", project, sessionID)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			return nil
-		}
-		var count int
-		if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM sessions WHERE id = ?", sessionID).Scan(&count); err != nil {
-			return err
-		}
-		if count == 0 {
-			return ErrSessionNotFound
+		seen := make(map[string]struct{}, len(sessionIDs))
+		for _, sessionID := range sessionIDs {
+			if sessionID == "" {
+				continue
+			}
+			if _, ok := seen[sessionID]; ok {
+				continue
+			}
+			seen[sessionID] = struct{}{}
+			res, err := conn.ExecContext(ctx, "UPDATE sessions SET project = ? WHERE id = ?", project, sessionID)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				continue
+			}
+			var count int
+			if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM sessions WHERE id = ?", sessionID).Scan(&count); err != nil {
+				return err
+			}
+			if count == 0 {
+				return ErrSessionNotFound
+			}
 		}
 		return nil
 	})
@@ -934,25 +952,60 @@ func (s *Store) TurnEvents(ctx context.Context, sessionID, turnID string) ([]cor
 	return events, nil
 }
 
+func (s *Store) loadEventsUpTo(ctx context.Context, sessionID string, maxSeq int64) ([]core.SessionEvent, error) {
+	if err := s.assertOpen(); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT session_id, seq, kind, payload, COALESCE(turn_id, ''), created_at FROM session_events WHERE session_id = ? AND seq <= ? ORDER BY seq", sessionID, maxSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []core.SessionEvent
+	for rows.Next() {
+		event, err := scanEventRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, event)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ChainEvents returns the parent chain truncated at inherited_seq.
 func (s *Store) ChainEvents(ctx context.Context, sessionID string) ([]core.SessionEvent, error) {
+	return s.chainEventsUpTo(ctx, sessionID, false, 0)
+}
+
+func (s *Store) chainEventsUpTo(ctx context.Context, sessionID string, hasLimit bool, maxSeq int64) ([]core.SessionEvent, error) {
+	if hasLimit && maxSeq <= 0 {
+		return nil, nil
+	}
 	info, err := s.info(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	var chain []core.SessionEvent
 	if info.ParentSessionID != "" {
-		parent, err := s.ChainEvents(ctx, info.ParentSessionID)
+		parentLimit := info.InheritedSeq
+		if hasLimit && maxSeq < parentLimit {
+			parentLimit = maxSeq
+		}
+		parent, err := s.chainEventsUpTo(ctx, info.ParentSessionID, true, parentLimit)
 		if err != nil {
 			return nil, err
 		}
-		for _, event := range parent {
-			if event.Seq <= info.InheritedSeq {
-				chain = append(chain, event)
-			}
-		}
+		chain = append(chain, parent...)
 	}
-	own, err := s.loadEvents(ctx, sessionID)
+	var own []core.SessionEvent
+	if hasLimit {
+		own, err = s.loadEventsUpTo(ctx, sessionID, maxSeq)
+	} else {
+		own, err = s.loadEvents(ctx, sessionID)
+	}
 	if err != nil {
 		return nil, err
 	}

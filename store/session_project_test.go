@@ -87,6 +87,14 @@ func TestSessionProjectRoundTrip(t *testing.T) {
 	if err := s.SetSessionProject(ctx, "missing-session-id", "proj-1"); !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("unknown session err=%v, want ErrSessionNotFound", err)
 	}
+
+	// Batch update rolls back when any session ID is unknown.
+	if err := s.SetSessionsProject(ctx, []string{other.ID, "missing-session-id"}, "proj-rollback"); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("batch unknown session err=%v, want ErrSessionNotFound", err)
+	}
+	if unchanged, _ := s.Info(ctx, other.ID); unchanged.Project != "" {
+		t.Fatalf("batch rollback failed: project=%q, want empty", unchanged.Project)
+	}
 }
 
 // v13Database builds a schema-version-13 database the way the previous binary

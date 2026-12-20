@@ -251,6 +251,7 @@ export function SettingsRemotePage() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [newLogin, setNewLogin] = useState("");
+  const [copiedUrl, setCopiedUrl] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async () => {
@@ -403,7 +404,11 @@ export function SettingsRemotePage() {
   function copyUrl(url: string) {
     void navigator.clipboard
       ?.writeText(url)
-      .then(() => setMessage("Address copied."))
+      .then(() => {
+        setCopiedUrl(true);
+        setMessage("Address copied.");
+        window.setTimeout(() => setCopiedUrl(false), 1800);
+      })
       .catch(() => setMessage("Copy failed. Select the address and copy it."));
   }
 
@@ -421,10 +426,12 @@ export function SettingsRemotePage() {
         description="Open Lana from your phone over your tailnet. The daemon stays on 127.0.0.1; Tailscale serves it over HTTPS."
       >
         {state === "loading" && !data ? (
-          <div className="settings-loading-inline" aria-busy="true">
-            <span className="sr">Loading remote access…</span>
-            <Skeleton width={180} height={14} />
-            <Skeleton width="70%" height={12} />
+          <div className="sblock" aria-busy="true">
+            <div className="settings-loading-inline">
+              <span className="sr">Loading remote access…</span>
+              <Skeleton width={180} height={14} />
+              <Skeleton width="70%" height={12} />
+            </div>
           </div>
         ) : null}
         {remoteBrowser ? (
@@ -447,35 +454,45 @@ export function SettingsRemotePage() {
         {config && status ? (
           <>
             <section className="sblock" aria-labelledby="remote-state-title">
-              <h2 id="remote-state-title">Remote access</h2>
-              <div className="srow">
-                <div>
-                  <div className="t remote-state">
-                    {enabled ? "On" : "Off"}
-                    {enabled ? (
-                      status.serving ? (
-                        <Badge tone="green" dot>
-                          Reachable
-                        </Badge>
+              <div className="remote-hero">
+                <div className="remote-hero-ident">
+                  <span
+                    className={
+                      "settings-daemon-glyph" +
+                      (enabled && status.serving ? " is-ok" : "")
+                    }
+                    aria-hidden="true"
+                  >
+                    <Ic name="smartphone" size={18} />
+                  </span>
+                  <div className="settings-row-stack">
+                    <div id="remote-state-title" className="settings-daemon-title remote-state">
+                      <span>Remote access · {enabled ? "On" : "Off"}</span>
+                      {enabled ? (
+                        status.serving ? (
+                          <Badge tone="green" dot>
+                            Reachable
+                          </Badge>
+                        ) : (
+                          <Badge tone="amber" dot>
+                            Serve is not running
+                          </Badge>
+                        )
+                      ) : ready ? (
+                        <Badge tone="gray">Ready</Badge>
                       ) : (
                         <Badge tone="amber" dot>
-                          Serve is not running
+                          Setup needed
                         </Badge>
-                      )
-                    ) : ready ? (
-                      <Badge tone="gray">Ready</Badge>
-                    ) : (
-                      <Badge tone="amber" dot>
-                        Setup needed
-                      </Badge>
-                    )}
-                  </div>
-                  <div className={"d" + (enabled ? " mono" : "")}>
-                    {enabled
-                      ? "tailscale serve · https:443 → " + addr
-                      : ready
-                        ? "Turn it on to serve Lana at https://" + status.dns_name + "."
-                        : "Finish the steps below, then turn it on. Nothing is reachable from other devices yet."}
+                      )}
+                    </div>
+                    <div className={"settings-daemon-sub" + (enabled ? " mono" : "")}>
+                      {enabled
+                        ? "tailscale serve https:443 → " + addr
+                        : ready
+                          ? "Turn it on to serve Lana at https://" + status.dns_name + "."
+                          : "Finish the steps below, then turn it on. Nothing is reachable from other devices yet."}
+                    </div>
                   </div>
                 </div>
                 <Toggle
@@ -489,7 +506,12 @@ export function SettingsRemotePage() {
 
             {!enabled && !ready ? (
               <section className="sblock" aria-labelledby="remote-setup-title">
-                <h2 id="remote-setup-title">Setup</h2>
+                <div className="settings-card-head">
+                  <div>
+                    <h2 id="remote-setup-title">Setup</h2>
+                    <p>Complete each Tailscale requirement on this Mac.</p>
+                  </div>
+                </div>
                 <ol className="remote-steps">
                   {setupSteps(status, addr).map((step) => (
                     <li key={step.key} className="remote-step">
@@ -566,13 +588,14 @@ export function SettingsRemotePage() {
 
             {enabled && data && data.url ? (
               <section className="sblock" aria-labelledby="remote-address-title">
-                <h2 id="remote-address-title">Address</h2>
+                <div className="settings-card-head">
+                  <div>
+                    <h2 id="remote-address-title">Address</h2>
+                    <p>Open this URL on your phone inside your tailnet.</p>
+                  </div>
+                </div>
                 <div className="remote-address">
                   <div className="grow">
-                    <p className="d">
-                      Open this on your phone. Only devices in your tailnet can
-                      reach it.
-                    </p>
                     <div className="remote-url">
                       <Input
                         className="mono"
@@ -581,8 +604,12 @@ export function SettingsRemotePage() {
                         value={data.url}
                         onFocus={(event) => event.currentTarget.select()}
                       />
-                      <Button variant="secondary" icon="copy" onClick={() => copyUrl(data.url)}>
-                        Copy
+                      <Button
+                        variant="secondary"
+                        icon={copiedUrl ? "check" : "copy"}
+                        onClick={() => copyUrl(data.url)}
+                      >
+                        {copiedUrl ? "Copied" : "Copy"}
                       </Button>
                       <a
                         className="btn btn-secondary"
@@ -640,18 +667,30 @@ export function SettingsRemotePage() {
             ) : null}
 
             <section className="sblock" aria-labelledby="remote-devices-title">
-              <h2 id="remote-devices-title">Signed-in devices</h2>
-              <p className="d remote-lead">
-                Every browser with an owner session. Signing a device out ends
-                its session at once.
-              </p>
+              <div className="settings-card-head">
+                <div>
+                  <h2 id="remote-devices-title">Signed-in devices</h2>
+                  <p>
+                    Every browser with an owner session. Signing a device out ends
+                    its session at once.
+                  </p>
+                </div>
+                <div className="settings-card-head-meta">
+                  <span className="settings-count-pill">
+                    {(sessions || []).length} total
+                  </span>
+                </div>
+              </div>
               <div className="remote-devices" role="table" aria-label="Signed-in devices">
                 {(sessions || []).map((row) => {
                   const unlocked =
                     row.remote && row.control_until && row.control_until > now;
                   return (
                     <div className="remote-device" role="row" key={row.id}>
-                      <span className="remote-device-ic" aria-hidden="true">
+                      <span
+                        className={"remote-device-ic" + (row.remote ? " is-remote" : "")}
+                        aria-hidden="true"
+                      >
                         <Ic name={row.remote ? "smartphone" : "laptop"} size={15} />
                       </span>
                       <div className="grow" role="cell">
@@ -714,6 +753,7 @@ export function SettingsRemotePage() {
                 </span>
                 <Button
                   variant="danger-ghost"
+                  size="sm"
                   disabled={busy || remoteRows.length === 0}
                   onClick={signOutRemote}
                 >
@@ -776,7 +816,12 @@ function RemoteSettings({
   return (
     <>
       <section className="sblock" aria-labelledby="remote-who-title">
-        <h2 id="remote-who-title">Who can sign in</h2>
+        <div className="settings-card-head">
+          <div>
+            <h2 id="remote-who-title">Who can sign in</h2>
+            <p>Restrict remote sessions to approved Tailscale logins.</p>
+          </div>
+        </div>
         <label className="remote-check">
           <Checkbox
             checked={config.require_identity}
@@ -830,11 +875,15 @@ function RemoteSettings({
       </section>
 
       <section className="sblock" aria-labelledby="remote-terminal-title">
-        <h2 id="remote-terminal-title">Terminal from remote</h2>
-        <p className="d remote-lead">
-          Workbench is a full shell on this Mac. Choose what a browser signed in
-          over Tailscale can do.
-        </p>
+        <div className="settings-card-head">
+          <div>
+            <h2 id="remote-terminal-title">Terminal from remote</h2>
+            <p>
+              Workbench is a full shell on this Mac. Choose what a browser signed
+              in over Tailscale can do.
+            </p>
+          </div>
+        </div>
         <div className="remote-choices" role="radiogroup" aria-label="Terminal from remote">
           {TERMINAL_CHOICES.map((choice) => {
             const on = config.terminal === choice.value;
@@ -886,11 +935,15 @@ function RemoteSettings({
       </section>
 
       <section className="sblock" aria-labelledby="remote-sessions-title">
-        <h2 id="remote-sessions-title">Remote sessions</h2>
-        <p className="d remote-lead">
-          Limits for browsers signed in over Tailscale. Browsers on this Mac keep
-          the 12 hour idle limit.
-        </p>
+        <div className="settings-card-head">
+          <div>
+            <h2 id="remote-sessions-title">Remote sessions</h2>
+            <p>
+              Limits for browsers signed in over Tailscale. Browsers on this Mac
+              keep the 12 hour idle limit.
+            </p>
+          </div>
+        </div>
         <div className="remote-limits">
           <label>
             <span className="t">Sign out after idle</span>

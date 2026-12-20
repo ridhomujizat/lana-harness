@@ -14,14 +14,14 @@ import {
   type GitTreeEntry,
 } from "../api/workbench-git";
 import { Ic } from "../ui/icons";
-import { themedUrl, usePageTheme } from "../app/theme";
+import { FileIcon, FolderIcon } from "../ui/file-icon";
 import { CHAR_W, Code, Counts, DiffView, LINE_H, StatusLetter } from "./workbench-changes";
 import { baseName, blockCommentStates, dirName, gutterMarks, type GutterMark } from "./workbench-git-model";
 import { humanSize } from "./workbench-preview";
 import { useVirtualRows } from "./workbench-virtual";
 import { FigcraftView } from "./workbench-figcraft";
 import { isFigcraftPath } from "./workbench-figcraft-model";
-import { ZoomImage, ZoomOverlay } from "./zoom-image";
+import { DesktopOpenButtons, FilePreviewBody } from "./file-preview-body";
 
 /* Spec 66 REQ-WG-064, 065: the Files tab, a lazy tree of the worktree and a
    read-only viewer with a git gutter. */
@@ -256,7 +256,7 @@ export function FilesTab({
             onClick={() => toggle(join(dir, e.name))}
           >
             <Ic name={isOpen ? "chevron-down" : "chevron-right"} size={12} className="wbg-chev" />
-            <Ic name={isOpen ? "folder-open" : "folder"} size={14} />
+            <FolderIcon name={e.name} open={isOpen} size={15} />
             <span className="wbg-tree-name">{label}</span>
             {changedDirs.has(join(dir, e.name)) ? <span className="wbg-dot" /> : null}
           </button>
@@ -273,7 +273,7 @@ export function FilesTab({
             style={{ paddingLeft: 22 + depth * 14 }}
             onClick={() => onSelect(path)}
           >
-            {isFigcraftPath(path) ? <Ic name="pen-tool" size={14} className="fv-tree-icon" /> : <Ic name="file" size={14} />}
+            <FileIcon name={e.name} size={15} />
             <span className="wbg-tree-name">{e.name}</span>
             <StatusLetter status={st} />
           </button>
@@ -306,7 +306,7 @@ export function FilesTab({
         {hits
           ? hits.map((p) => (
               <button key={p} type="button" className={"wbg-tree-row wbg-hit" + (p === selected ? " is-on" : "")} onClick={() => onSelect(p)}>
-                {isFigcraftPath(p) ? <Ic name="pen-tool" size={14} className="fv-tree-icon" /> : <Ic name="file" size={14} />}
+                <FileIcon name={p} size={15} />
                 <span className="wbg-tree-name">{baseName(p)}</span>
                 <small>{dirName(p)}</small>
               </button>
@@ -422,7 +422,7 @@ export function FileView({ worktree, path, line, change, plain }: { worktree: st
   return (
     <div className="wbg-viewer">
       <header className="wbg-viewer-head">
-        <Ic name="file" size={14} />
+        <FileIcon name={path} size={15} />
         <b className="wbg-viewer-name" title={path}>
           {baseName(path)}
         </b>
@@ -439,6 +439,7 @@ export function FileView({ worktree, path, line, change, plain }: { worktree: st
             </button>
           </span>
         ) : null}
+        <DesktopOpenButtons path={worktree.replace(/\/+$/, "") + "/" + path} compact />
         <button
           type="button"
           className="wbg-icon-btn"
@@ -497,45 +498,10 @@ export function FileView({ worktree, path, line, change, plain }: { worktree: st
   );
 }
 
-/* Kinds other than text reuse the spec 61 preview page (REQ-WG-009). */
+/* Kinds other than text reuse the rich preview body (images, PDF, Word,
+   audio, video, fonts, HTML/Markdown, and binary fallback). */
 function ExternalBody({ data }: { data: WorkbenchPreview }) {
-  const theme = usePageTheme();
-  if (data.kind === "binary") {
-    return (
-      <div className="wbg-empty">
-        <Ic name="file" size={22} />
-        <b>
-          {data.name} · {humanSize(data.size)} · binary
-        </b>
-        <span>Not shown as text.</span>
-        <a className="btn btn-ghost btn-sm" href={data.raw_url} download={data.name}>
-          <Ic name="download" size={14} /> Download
-        </a>
-      </div>
-    );
-  }
-  if (data.kind === "image") return <ImageBody data={data} />;
-  /* Never allow-same-origin (spec 61 REQ-WP-013). */
-  return <iframe className="wbg-frame" sandbox="allow-scripts allow-forms allow-popups" src={themedUrl(data.url, theme)} title={data.name} />;
-}
-
-/* An image zooms and pans in place and expands to full screen. */
-function ImageBody({ data }: { data: WorkbenchPreview }) {
-  const [expanded, setExpanded] = useState(false);
-  const [dims, setDims] = useState("");
-  const detail = [dims, humanSize(data.size)].filter(Boolean).join(" · ");
-  return (
-    <div className="wbg-image">
-      <ZoomImage
-        key={data.raw_url}
-        src={data.raw_url}
-        alt={data.name}
-        onLoad={(img) => setDims(img.naturalWidth + " × " + img.naturalHeight)}
-        onExpand={() => setExpanded(true)}
-      />
-      {expanded ? <ZoomOverlay src={data.raw_url} name={data.name} detail={detail} onClose={() => setExpanded(false)} /> : null}
-    </div>
-  );
+  return <FilePreviewBody data={data} />;
 }
 
 /* A file outside the shown repo or root, read through the preview token. */
@@ -543,12 +509,13 @@ export function ExternalView({ data }: { data: WorkbenchPreview }) {
   return (
     <div className="wbg-viewer">
       <header className="wbg-viewer-head">
-        <Ic name="file" size={14} />
+        <FileIcon name={data.name} size={15} />
         <b className="wbg-viewer-name" title={data.path}>
           {data.name}
         </b>
         <span className="wbg-viewer-dir">{data.dir}</span>
         <span className="wb-spacer" />
+        <DesktopOpenButtons path={data.path} compact />
         <a className="wbg-icon-btn" href={data.raw_url} target="_blank" rel="noopener" aria-label="Open in new tab" data-tip="Open in new tab">
           <Ic name="external-link" size={14} />
         </a>
