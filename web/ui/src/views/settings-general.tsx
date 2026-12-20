@@ -11,7 +11,7 @@ import type { BrowserSessionInfo } from "../api/auth";
 import type { DaemonInfo } from "../api/daemon";
 import type { GetConfigResponse } from "../api/settings";
 import { Ic } from "../ui/icons";
-import { Badge, Button, Field, IconButton, Input, Seg, Skeleton } from "../ui/gr8r";
+import { Badge, Button, Field, IconButton, Input, Skeleton } from "../ui/gr8r";
 import {
   Alert,
   SettingsPanel,
@@ -58,22 +58,93 @@ function failureInfo(failure: unknown): {
 function formatUptime(milliseconds: number): string {
   const value = Number(milliseconds);
   if (!Number.isFinite(value) || value < 0) {
-    return "up unknown";
+    return "Unknown";
   }
   const totalMinutes = Math.floor(value / 60000);
   if (totalMinutes < 1) {
-    return "up just now";
+    return "Just now";
   }
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   if (hours >= 24) {
     const days = Math.floor(hours / 24);
-    return "up " + days + " d " + (hours % 24) + " h";
+    return days + " d " + (hours % 24) + " h";
   }
   if (hours > 0) {
-    return "up " + hours + " h " + minutes + " min";
+    return hours + " h " + minutes + " min";
   }
-  return "up " + minutes + " min";
+  return minutes + " min";
+}
+
+function ThemePreview({ choice }: { choice: ThemeChoice }) {
+  if (choice === "system") {
+    return (
+      <span className="settings-tprev-split" aria-hidden="true">
+        <span className="settings-tprev settings-tprev-light">
+          <span className="s">
+            <i />
+            <i />
+            <i />
+          </span>
+          <span className="m">
+            <i className="settings-tprev-bar" />
+            <span className="settings-tprev-card">
+              <i />
+              <i style={{ width: "68%" }} />
+            </span>
+          </span>
+        </span>
+        <span className="settings-tprev settings-tprev-dark">
+          <span className="s">
+            <i />
+            <i />
+            <i />
+          </span>
+          <span className="m">
+            <i className="settings-tprev-bar" />
+            <span className="settings-tprev-card">
+              <i />
+              <i style={{ width: "68%" }} />
+            </span>
+          </span>
+        </span>
+      </span>
+    );
+  }
+  return (
+    <span
+      className={
+        "settings-tprev " +
+        (choice === "dark" ? "settings-tprev-dark" : "settings-tprev-light")
+      }
+      aria-hidden="true"
+    >
+      <span className="s">
+        <i />
+        <i />
+        <i />
+      </span>
+      <span className="m">
+        <i className="settings-tprev-bar" />
+        <span className="settings-tprev-card">
+          <i />
+          <i style={{ width: "74%" }} />
+          <i style={{ width: "48%" }} />
+        </span>
+      </span>
+    </span>
+  );
+}
+
+function themeIcon(choice: ThemeChoice): string {
+  switch (choice) {
+    case "light":
+      return "sun";
+    case "dark":
+      return "moon";
+    default:
+      return "monitor";
+  }
 }
 
 function browserLabel(count: number): string {
@@ -345,13 +416,8 @@ export function SettingsGeneralPage({
     : state === "error"
       ? "Unavailable"
       : "Checking";
-  const daemonMeta = daemon
-    ? "pid " +
-      daemon.pid +
-      " · " +
-      formatUptime(daemon.uptime_ms) +
-      " · " +
-      (daemon.home || "home unknown")
+  const daemonSub = daemon
+    ? "Local agent daemon is active on this machine."
     : state === "error"
       ? "The daemon status could not be read."
       : "Loading daemon status…";
@@ -362,7 +428,7 @@ export function SettingsGeneralPage({
       <SettingsPanel
         active="general"
         title="General"
-        description="The daemon, the dashboard, your password, and this browser."
+        description="Manage the daemon, appearance, dashboard access, and your account."
       >
         <SettingsRestartBanner
           restartRequired={Boolean(config && config.restart_required)}
@@ -370,10 +436,12 @@ export function SettingsGeneralPage({
         />
 
         {state === "loading" && !daemon && !config ? (
-          <div className="settings-loading-inline" aria-busy="true">
-            <span className="sr">Loading settings…</span>
-            <Skeleton width={180} height={14} />
-            <Skeleton width="70%" height={12} />
+          <div className="sblock" aria-busy="true">
+            <div className="settings-loading-inline">
+              <span className="sr">Loading settings…</span>
+              <Skeleton width={180} height={14} />
+              <Skeleton width="70%" height={12} />
+            </div>
           </div>
         ) : null}
         <Alert tone="danger" message={error} details={details} />
@@ -386,19 +454,38 @@ export function SettingsGeneralPage({
         ) : null}
         <StatusLine text={message} />
 
-        <section className="sblock" aria-labelledby="settings-daemon-title">
-          <h2 id="settings-daemon-title">Daemon</h2>
-          <div className="srow">
-            <div>
-              <div className="t">{daemonState}</div>
-              <div className="d mono">{daemonMeta}</div>
+        <section
+          className="sblock settings-daemon-hero"
+          aria-labelledby="settings-daemon-title"
+        >
+          <div className="settings-daemon-top">
+            <div className="settings-daemon-ident">
+              <span
+                className={
+                  "settings-daemon-glyph" +
+                  (daemon ? " is-ok" : state === "error" ? " is-error" : "")
+                }
+                aria-hidden="true"
+              >
+                <Ic name={daemon ? "cpu" : state === "error" ? "triangle-alert" : "activity"} size={18} />
+              </span>
+              <div className="settings-row-stack">
+                <div id="settings-daemon-title" className="settings-daemon-title">
+                  <span>Daemon · {daemonState}</span>
+                  {daemon ? (
+                    <Badge tone="green" dot>
+                      Healthy
+                    </Badge>
+                  ) : state === "error" ? (
+                    <Badge tone="red" dot>
+                      Offline
+                    </Badge>
+                  ) : null}
+                </div>
+                <div className="settings-daemon-sub">{daemonSub}</div>
+              </div>
             </div>
             <div className="settings-daemon-control">
-              {daemon ? (
-                <Badge tone="green" dot>
-                  Healthy
-                </Badge>
-              ) : null}
               <Button
                 variant="secondary"
                 icon="rotate-cw"
@@ -409,24 +496,96 @@ export function SettingsGeneralPage({
               </Button>
             </div>
           </div>
+          {daemon ? (
+            <div className="settings-daemon-facts">
+              <div className="settings-fact">
+                <span className="settings-fact-k">Process ID</span>
+                <span className="settings-fact-v mono">{daemon.pid}</span>
+              </div>
+              <div className="settings-fact">
+                <span className="settings-fact-k">Uptime</span>
+                <span className="settings-fact-v">{formatUptime(daemon.uptime_ms)}</span>
+              </div>
+              <div className="settings-fact">
+                <span className="settings-fact-k">Home directory</span>
+                <span className="settings-fact-v mono" title={daemon.home || undefined}>
+                  {daemon.home || "Unknown"}
+                </span>
+              </div>
+            </div>
+          ) : null}
           {daemon && !daemon.restart_supported ? (
-            <p className="settings-warning-text">
+            <p className="settings-warning-bar">
+              <Ic name="triangle-alert" size={13} />
               Restarting from the browser is not supported on this platform.
             </p>
           ) : null}
         </section>
 
+        <section className="sblock" aria-labelledby="settings-appearance-title">
+          <div className="settings-card-head">
+            <div>
+              <h2 id="settings-appearance-title">Appearance</h2>
+              <p>Choose how Lana looks in this browser.</p>
+            </div>
+          </div>
+          <div
+            className="settings-theme-grid"
+            role="radiogroup"
+            aria-label="Theme"
+          >
+            {THEME_CHOICES.map((choice) => {
+              const on = theme === choice;
+              return (
+                <button
+                  key={choice}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  className={"tcard" + (on ? " on" : "")}
+                  onClick={() => onThemeChange(choice)}
+                >
+                  <ThemePreview choice={choice} />
+                  <span className="settings-tcard-meta">
+                    <span className="settings-tcard-label">
+                      <Ic name={themeIcon(choice)} size={13} />
+                      {themeLabel(choice)}
+                    </span>
+                    <span className="settings-tcard-check" aria-hidden="true">
+                      <Ic name="check" size={10} />
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
         <SettingsUpdatesSection />
 
         <section className="sblock" aria-labelledby="settings-web-title">
-          <h2 id="settings-web-title">Web dashboard</h2>
-          <form className="srow" onSubmit={saveAddress}>
+          <div className="settings-card-head">
             <div>
+              <h2 id="settings-web-title">Web dashboard</h2>
+              <p>Local listen address and active browser sessions.</p>
+            </div>
+          </div>
+          <form className="srow" onSubmit={saveAddress}>
+            <div className="settings-row-stack">
               <div className="t">Address</div>
               <div className="d">
-                Where this dashboard listens. Only owners signed in on this
-                browser can use it.
+                Where this dashboard listens. Only signed-in owners on this
+                browser can access it.
               </div>
+              <span className="settings-inline-hint">
+                <Ic name="triangle-alert" size={12} />
+                Changing the address requires a daemon restart.
+              </span>
+              {savedUrl ? (
+                <p className="settings-web-saved">
+                  After the restart, open <a href={savedUrl}>{savedUrl}</a>.
+                </p>
+              ) : null}
             </div>
             <div className="settings-address">
               <Input
@@ -451,17 +610,8 @@ export function SettingsGeneralPage({
               </Button>
             </div>
           </form>
-          <p className="settings-web-note">
-            <Ic name="triangle-alert" size={13} />
-            Changing the address needs a daemon restart.
-          </p>
-          {savedUrl ? (
-            <p className="settings-web-saved">
-              After the restart, open <a href={savedUrl}>{savedUrl}</a>.
-            </p>
-          ) : null}
           <div className="srow">
-            <div>
+            <div className="settings-row-stack">
               <div className="t">Signed-in browsers</div>
               <div className="d">{browserLabel(browserCount)}</div>
             </div>
@@ -478,105 +628,111 @@ export function SettingsGeneralPage({
         </section>
 
         <section className="sblock" aria-labelledby="settings-password-title">
-          <h2 id="settings-password-title">Change password</h2>
+          <div className="settings-card-head">
+            <div>
+              <h2 id="settings-password-title">Change password</h2>
+              <p>Update your owner password. Other browsers are signed out automatically.</p>
+            </div>
+          </div>
           <form
             className="settings-password-form"
             onSubmit={changePasswordSubmit}
           >
-            <PasswordInput
-              id="settings-current-password"
-              label="Current password"
-              value={currentPassword}
-              autoComplete="current-password"
-              disabled={busy}
-              onChange={(value) => {
-                setCurrentPassword(value);
-                setPasswordError("");
-              }}
-            />
-            <PasswordInput
-              id="settings-new-password"
-              label="New password"
-              value={newPassword}
-              autoComplete="new-password"
-              disabled={busy}
-              hint="At least 8 characters."
-              onChange={(value) => {
-                setNewPassword(value);
-                setPasswordError("");
-              }}
-            />
-            <PasswordInput
-              id="settings-confirm-password"
-              label="Type it again"
-              value={confirmPassword}
-              autoComplete="new-password"
-              disabled={busy}
-              onChange={(value) => {
-                setConfirmPassword(value);
-                setPasswordError("");
-              }}
-            />
+            <div className="settings-password-current">
+              <PasswordInput
+                id="settings-current-password"
+                label="Current password"
+                value={currentPassword}
+                autoComplete="current-password"
+                disabled={busy}
+                onChange={(value) => {
+                  setCurrentPassword(value);
+                  setPasswordError("");
+                }}
+              />
+            </div>
+            <div className="settings-password-grid">
+              <PasswordInput
+                id="settings-new-password"
+                label="New password"
+                value={newPassword}
+                autoComplete="new-password"
+                disabled={busy}
+                hint="At least 8 characters."
+                onChange={(value) => {
+                  setNewPassword(value);
+                  setPasswordError("");
+                }}
+              />
+              <PasswordInput
+                id="settings-confirm-password"
+                label="Type it again"
+                value={confirmPassword}
+                autoComplete="new-password"
+                disabled={busy}
+                onChange={(value) => {
+                  setConfirmPassword(value);
+                  setPasswordError("");
+                }}
+              />
+            </div>
             {passwordError ? (
               <span className="err" role="alert">
                 <Ic name="circle-alert" size={12} />
                 {passwordError}
               </span>
             ) : null}
-            <div className="settings-password-actions">
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={busy}
-                loading={busy}
-              >
-                {busy ? "Changing…" : "Change password"}
-              </Button>
+            <div className="settings-password-footer">
+              <p className="settings-password-note">
+                You will stay signed in on this browser.
+              </p>
+              <div className="settings-password-actions">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={busy}
+                  loading={busy}
+                >
+                  {busy ? "Changing…" : "Change password"}
+                </Button>
+              </div>
             </div>
           </form>
         </section>
 
-        <section className="sblock" aria-labelledby="settings-appearance-title">
-          <h2 id="settings-appearance-title">Appearance</h2>
-          <div className="srow">
-            <div>
-              <div className="t">Theme</div>
-              <div className="d">Theme for this browser.</div>
-            </div>
-            <div>
-              <Seg
-                aria-label="Theme"
-                options={THEME_CHOICES.map((choice) => ({
-                  value: choice,
-                  label: themeLabel(choice),
-                }))}
-                value={theme}
-                onChange={(value) => onThemeChange(value as ThemeChoice)}
-              />
-            </div>
-          </div>
-        </section>
-
         <section className="sblock" aria-labelledby="settings-about-title">
-          <h2 id="settings-about-title">About</h2>
-          <div className="srow">
+          <div className="settings-card-head">
             <div>
-              <div className="t">Version</div>
-              <div className="d">This daemon build.</div>
-            </div>
-            <div className="settings-about mono">
-              {daemon
-                ? "lana " +
-                  (daemon.version || "unknown") +
-                  " · " +
-                  (daemon.go_version || "Go unknown") +
-                  " · " +
-                  (daemon.os || "?") +
-                  "/" +
-                  (daemon.arch || "?")
-                : "Loading daemon details…"}
+              <h2 id="settings-about-title">About</h2>
+              <p>Build metadata for the running daemon.</p>
             </div>
           </div>
+          {daemon ? (
+            <div className="settings-about-grid">
+              <div className="settings-about-cell">
+                <span className="settings-about-k">Version</span>
+                <span className="settings-about-v mono">
+                  lana {daemon.version || "unknown"}
+                </span>
+              </div>
+              <div className="settings-about-cell">
+                <span className="settings-about-k">Runtime</span>
+                <span className="settings-about-v mono">
+                  {daemon.go_version || "Go unknown"}
+                </span>
+              </div>
+              <div className="settings-about-cell">
+                <span className="settings-about-k">Platform</span>
+                <span className="settings-about-v mono">
+                  {(daemon.os || "?") + "/" + (daemon.arch || "?")}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="settings-card-body">
+              <span className="settings-about">Loading daemon details…</span>
+            </div>
+          )}
         </section>
 
         {showRestart ? (

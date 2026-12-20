@@ -238,17 +238,38 @@ export function SettingsUpdatesSection() {
 
   return (
     <section className="sblock" aria-labelledby="settings-updates-title">
-      <h2 id="settings-updates-title">Updates</h2>
+      <div className="settings-card-head">
+        <div>
+          <h2 id="settings-updates-title">Updates</h2>
+          <p>Release channel and automatic background checks.</p>
+        </div>
+        {status && status.supported && status.available && !isJobActive(status.job) && !view.restarting ? (
+          <div className="settings-card-head-meta">
+            <Badge tone="accent" dot>
+              Update available
+            </Badge>
+          </div>
+        ) : null}
+      </div>
       {body}
       {view.actionError ? (
-        <p className="settings-update-error" role="alert">
-          {view.actionError}
-        </p>
+        <div className="settings-card-body">
+          <p className="settings-update-error" role="alert">
+            {view.actionError}
+          </p>
+        </div>
       ) : null}
       {message ? (
-        <p className="settings-status" role="status" aria-live="polite" aria-atomic="true">
-          {message}
-        </p>
+        <div className="remote-footer">
+          <p
+            className="settings-inline-status"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {message}
+          </p>
+        </div>
       ) : null}
     </section>
   );
