@@ -34,6 +34,10 @@ var ErrForbiddenPath = errors.New("gitinfo: forbidden path")
 // (REQ-WG-002).
 var ErrNotARepo = errors.New("gitinfo: not a git repository")
 
+// ErrMissingDir is returned for a directory that does not exist or is not a
+// directory (REQ-WG-002).
+var ErrMissingDir = errors.New("gitinfo: directory does not exist")
+
 // GitError is a git run that failed (REQ-WG-001, api-contract). Code is
 // "git_failed" for a non-zero exit, "git_timeout" for a run the timeout killed;
 // Message is the first non-empty stderr line, so the caller can put it in the

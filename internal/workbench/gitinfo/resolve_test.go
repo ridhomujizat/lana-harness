@@ -133,6 +133,19 @@ func TestResolveNotARepo(t *testing.T) {
 	}
 }
 
+func TestResolveMissingDir(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(root, "gone")
+	r := NewRunner(allowPolicy(root))
+
+	if _, err := r.Resolve(context.Background(), missing); !errors.Is(err, ErrMissingDir) {
+		t.Fatalf("Resolve(missing) = %v, want ErrMissingDir", err)
+	}
+}
+
 func TestResolveForbiddenPath(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
 	initRepo(t, repo)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -36,7 +38,8 @@ type Info struct {
 }
 
 // Resolve returns where dir sits in git (REQ-WG-002). It checks the path policy
-// first: a directory outside it is ErrForbiddenPath and a directory outside any
+// first: a directory outside it is ErrForbiddenPath, a directory that does not
+// exist or is not a directory is ErrMissingDir and a directory outside any
 // repository is ErrNotARepo. Results are cached per cleaned directory for 5 s,
 // so a client that asks about the same working directory on every poll runs git
 // at most once per window.
@@ -45,6 +48,16 @@ func (r *Runner) Resolve(ctx context.Context, dir string) (Info, error) {
 		return Info{}, err
 	}
 	key := filepath.Clean(dir)
+	st, err := os.Stat(key)
+	if err != nil {
+		if os.IsNotExist(err) || errors.Is(err, fs.ErrNotExist) {
+			return Info{}, ErrMissingDir
+		}
+		return Info{}, err
+	}
+	if !st.IsDir() {
+		return Info{}, ErrMissingDir
+	}
 	if info, ok := r.lookup(key); ok {
 		return info, nil
 	}
