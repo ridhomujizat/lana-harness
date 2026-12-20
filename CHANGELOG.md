@@ -7,6 +7,24 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.34] - 2026-12-20
+
+### Added
+
+- Skills: after a turn, the agent can propose a reusable procedure as a new skill, and skills can be shared. When a message names a skill, the agent is told to load it with `skill_load` before web research.
+- Workbench: agent panes open in Chat by default on desktop too, as on a phone. Agents without a chat view still show their terminal.
+
+### Changed
+
+- Chat composer: simpler tray and background tasks, task progress stays in the toolbar, compaction feedback shows in the chat, and activity labels are readable.
+- Agent rooms: the unread count includes only delivered replies and questions, not every tool step of a turn.
+
+### Fixed
+
+- Queued messages show in the room timeline and the Workbench chat while the agent is busy.
+- Mobile Workbench tab cards show their tab titles.
+- Project Settings icon picker tiles no longer use the dark button fill, so the icons are readable.
+
 ## [0.6.0-beta.33] - 2026-12-19
 
 ### Added
