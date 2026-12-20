@@ -147,6 +147,43 @@ func TestWorkbenchGitResolve(t *testing.T) {
 	}
 }
 
+func TestWorkbenchGitResolveMissingDir(t *testing.T) {
+	s, cookie, csrf, root := newGitEnv(t, newFakeWorkbench())
+	repo := filepath.Join(root, "repo")
+	gitRepo(t, repo)
+	missing := filepath.Join(root, "gone")
+	plain := filepath.Join(root, "plain")
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	body := `{"dirs":[` + strconvQuote(repo) + `,` + strconvQuote(missing) + `,` + strconvQuote(plain) + `]}`
+	rr := workbenchRequest(s, http.MethodPost, "/v1/workbench/git/resolve", body, cookie, csrf)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	var resp struct {
+		Dirs map[string]struct {
+			Repo     *string `json:"repo"`
+			Worktree string  `json:"worktree"`
+			Error    string  `json:"error"`
+		} `json:"dirs"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	got := resp.Dirs[repo]
+	if got.Repo == nil || got.Worktree != repo {
+		t.Fatalf("repo dir = %+v", got)
+	}
+	if missingEntry, ok := resp.Dirs[missing]; !ok || missingEntry.Error != "missing_dir" {
+		t.Fatalf("missing dir = %+v, want missing_dir", missingEntry)
+	}
+	if resp.Dirs[plain].Repo != nil || resp.Dirs[plain].Error != "" {
+		t.Fatalf("plain dir = %+v, want repo null", resp.Dirs[plain])
+	}
+}
+
 func TestWorkbenchGitStatus(t *testing.T) {
 	s, cookie, _, root := newGitEnv(t, newFakeWorkbench())
 	repo := filepath.Join(root, "repo")

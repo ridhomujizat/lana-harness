@@ -32,7 +32,7 @@ import {
   type GitFileContent,
   type GitTextFile,
 } from "../api/workbench-git";
-import { openDesktopFile } from "../api/workbench";
+import { openDesktopFile, type WorkbenchPreview } from "../api/workbench";
 import { ApiError, errorMessage } from "../api/client";
 import { CHAR_W, Code, DiffView, LINE_H, StatusLetter } from "./workbench-changes";
 import { blockCommentStates } from "./workbench-git-model";
@@ -108,6 +108,15 @@ interface PreviewMeta {
 /* The panel's Files tab has no status poll (its API calls stay the same), so
    the tree and the preview share this empty list rather than fetching one. */
 const NO_CHANGES: GitFileChange[] = [];
+
+/* Files the panel opens in the rendered Markdown view by default. */
+function isMarkdownPath(path: string): boolean {
+  return /\.(md|markdown)$/i.test(path);
+}
+
+function isMarkdownDescriptor(content: GitFileContent): content is WorkbenchPreview {
+  return !isTextFile(content) && content.kind === "markdown";
+}
 
 /* The plain endpoint answers markdown and text files with a preview descriptor
    instead of their text; follow its raw_url so the preview shows the file. */
@@ -230,6 +239,70 @@ function PanelFileBody({
           {win.bottom ? <tr className="wbg-spacer" style={{ height: win.bottom }} /> : null}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/* The rendered preview of a Markdown file: the plain endpoint answers it with
+   a markdown descriptor; anything else falls back to the source view. */
+function PanelMarkdownPreview({
+  absPath,
+  worktree,
+  path,
+  plain,
+  onMeta,
+}: {
+  absPath: string;
+  worktree: string;
+  path: string;
+  plain: boolean;
+  onMeta: (meta: PreviewMeta | null) => void;
+}) {
+  const [state, setState] = useState<
+    | { status: "loading" }
+    | { status: "markdown"; file: WorkbenchPreview }
+    | { status: "source" }
+  >({ status: "loading" });
+
+  useEffect(() => {
+    let cancelled = false;
+    readPlainFile(absPath)
+      .then((content) => {
+        if (cancelled) return;
+        setState(
+          isMarkdownDescriptor(content)
+            ? { status: "markdown", file: content }
+            : { status: "source" }
+        );
+      })
+      .catch(() => !cancelled && setState({ status: "source" }));
+    return () => {
+      cancelled = true;
+    };
+  }, [absPath]);
+
+  useEffect(() => {
+    if (state.status === "markdown") {
+      onMeta({ language: "markdown", lines: 0, size: state.file.size });
+    }
+  }, [state, onMeta]);
+
+  if (state.status === "loading") {
+    return <p className="pj-preview-note">Loading…</p>;
+  }
+  if (state.status === "source") {
+    return (
+      <PanelFileBody
+        worktree={worktree}
+        path={path}
+        plain={plain}
+        onMeta={onMeta}
+      />
+    );
+  }
+  return (
+    <div className="pj-rich-preview">
+      <FilePreviewBody data={state.file} />
     </div>
   );
 }
@@ -421,6 +494,7 @@ function OpenProjectPanel({
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [attOpen, setAttOpen] = useState(false);
   const [previewMode, setPreviewMode] = useState<"file" | "diff">("file");
+  const [markdownView, setMarkdownView] = useState<"rendered" | "source">("rendered");
   const [previewMeta, setPreviewMeta] = useState<PreviewMeta | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const switchRef = useRef<HTMLButtonElement>(null);
@@ -632,6 +706,7 @@ function OpenProjectPanel({
       savedTreeScroll.current = treeScrollRef.current?.scrollTop ?? 0;
       setSelected(path);
       setPreviewMode("file");
+      setMarkdownView("rendered");
       setPreviewMeta(null);
       return;
     }
@@ -765,6 +840,7 @@ function OpenProjectPanel({
     const plain = filesMode.kind === "root";
     const worktree = filesMode.kind === "worktree" ? filesMode.worktree : project.folder;
     const change = NO_CHANGES.find((entry) => entry.path === selected);
+    const markdown = isMarkdownPath(selectedRel);
     return (
       <div className="pj-preview">
         <header className="pj-preview-head">
@@ -800,6 +876,24 @@ function OpenProjectPanel({
               </button>
             </span>
           )}
+          {markdown && previewMode === "file" ? (
+            <span className="pj-file-seg" role="group" aria-label="Markdown view">
+              <button
+                type="button"
+                className={markdownView === "rendered" ? "is-on" : ""}
+                onClick={() => setMarkdownView("rendered")}
+              >
+                Preview
+              </button>
+              <button
+                type="button"
+                className={markdownView === "source" ? "is-on" : ""}
+                onClick={() => setMarkdownView("source")}
+              >
+                Source
+              </button>
+            </span>
+          ) : null}
           <span ref={fileMenuRef} className="pj-file-more">
             <button
               type="button"
@@ -873,6 +967,15 @@ function OpenProjectPanel({
                 change={change}
               />
             </div>
+          ) : markdown && markdownView === "rendered" ? (
+            <PanelMarkdownPreview
+              key={selectedAbs}
+              absPath={selectedAbs}
+              worktree={worktree}
+              path={plain ? selectedAbs : selected}
+              plain={plain}
+              onMeta={reportPreviewMeta}
+            />
           ) : (
             <PanelFileBody
               worktree={worktree}

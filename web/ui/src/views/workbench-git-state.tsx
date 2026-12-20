@@ -1,12 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { clearWorktreeReport, type WorkbenchPreview, type WorkbenchSession } from "../api/workbench";
-import { isGitInfo, rootOfResolved, type GitInfo, type GitRootInfo } from "../api/workbench-git";
+import { isGitInfo, rootOfResolved, type GitInfo, type GitResolved, type GitRootInfo } from "../api/workbench-git";
 import { Ic } from "../ui/icons";
 import { flushSync } from "react-dom";
 
 import { LAYOUT_MOTION_MS, canViewTransition, holdLayout, reducedMotion, withViewTransition } from "../app/layout-motion";
-import { GitPanel, GIT_TABS, type GitTab, type SpaceWorktree } from "./workbench-git-panel";
+import { GitPanel, GIT_TABS, type GitEmptyState, type GitTab, type SpaceWorktree } from "./workbench-git-panel";
 import { readPref, savePref, useGitResolve, useGitStatus } from "./workbench-git-hooks";
 import { groupByWorktree, isUnder, panelWorktree, relativeTo, sessionDir, sharedAgents } from "./workbench-git-model";
 import { isFigcraftPath } from "./workbench-figcraft-model";
@@ -43,6 +43,19 @@ export function useWbGit(): WbGitContextValue | null {
 
 function hasAgent(s: WorkbenchSession | undefined): boolean {
   return !!s?.agent && s.state !== "exited";
+}
+
+/* Why the panel is empty for a folder: an answer explains it, no answer is
+   either a request still loading or one that failed and can be retried. */
+function emptyReason(dir: string, answer: GitResolved | undefined, failed: boolean, onRetry: () => void): GitEmptyState {
+  if (!answer) return failed ? { kind: "error", dir, onRetry } : { kind: "loading", dir };
+  if (isGitInfo(answer)) return { kind: "loading", dir };
+  if ("error" in answer) {
+    if (answer.error === "missing_dir") return { kind: "missing", dir };
+    if (answer.error === "forbidden_path") return { kind: "forbidden", dir };
+    return { kind: "error", dir, onRetry };
+  }
+  return { kind: "not-repo", dir };
 }
 
 /* "Tab 2 · Claude Code + zsh" for the picker (REQ-WG-072). */
@@ -131,7 +144,7 @@ export function useWorkbenchGit({
     if (chosen) list.push(chosen);
     return list;
   }, [allIds, sessions, pinned, chosen]);
-  const { map, refresh: refreshResolve } = useGitResolve(dirs);
+  const { map, refresh: refreshResolve, failed: resolveFailed } = useGitResolve(dirs);
   const gitOf = useCallback(
     (id: string): GitInfo | undefined => {
       const v = map[sessionDir(sessions[id])];
@@ -377,7 +390,8 @@ export function useWorkbenchGit({
   }, []);
 
   const count = rootMode ? (rootSummary.summary?.changed_files ?? 0) : (status.data?.totals.files ?? 0);
-  const noRepoDir = !shown && focused && !focusedRoot ? sessionDir(sessions[focused]) : undefined;
+  const focusedDir = focused ? sessionDir(sessions[focused]) : "";
+  const emptyState = !shown && focused && !focusedRoot ? emptyReason(focusedDir, map[focusedDir], resolveFailed, refreshResolve) : undefined;
 
   const worktreesTab = shown ? (
     <WorktreesTab
@@ -422,7 +436,7 @@ export function useWorkbenchGit({
       tab={gitTab}
       onTab={pickTab}
       worktree={shown}
-      noRepoDir={noRepoDir}
+      emptyState={emptyState}
       inSpace={inSpace}
       pinned={!!pinned}
       onPin={(p) => setPinned(p ? (shown?.worktree ?? null) : null)}
