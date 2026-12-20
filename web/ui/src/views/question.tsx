@@ -345,16 +345,8 @@ export interface QuestionCardProps {
   onExpire?: (question: QuestionEvent) => void;
 }
 
-export function QuestionCard({
-  question,
-  responder = "web",
-  responderPid = null,
-  readOnly = false,
-  busy = false,
-  onSubmit,
-  onSkipAll,
-  onExpire,
-}: QuestionCardProps) {
+export function QuestionCard(props: QuestionCardProps) {
+  const { question, readOnly = false, busy = false, onSubmit } = props;
   if (question && question.block) {
     return (
       <QuestionBlockCard
@@ -367,6 +359,19 @@ export function QuestionCard({
       />
     );
   }
+  return <QuestionFormCard {...props} />;
+}
+
+function QuestionFormCard({
+  question,
+  responder = "web",
+  responderPid = null,
+  readOnly = false,
+  busy = false,
+  onSubmit,
+  onSkipAll,
+  onExpire,
+}: QuestionCardProps) {
   const questions = useMemo(
     () =>
       normalizeQuestions(
