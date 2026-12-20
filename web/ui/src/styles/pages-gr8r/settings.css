@@ -132,6 +132,18 @@
   outline-offset: -1px;
 }
 
+/* gr8r/shell.css hides .sitem labels whenever the main sidebar is .collapsed,
+   using !important without scoping to .side. Keep the Settings rail expanded
+   so its tab labels stay visible and left-aligned. */
+.collapsed .settings-page .set-nav .sitem {
+  justify-content: flex-start;
+  padding: 0 10px;
+}
+
+.collapsed .settings-page .set-nav .sitem > span:not(.pico) {
+  display: inline !important;
+}
+
 .settings-page .set-body {
   overflow-y: auto;
   background: var(--bg);
