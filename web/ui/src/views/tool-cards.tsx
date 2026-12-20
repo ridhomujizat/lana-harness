@@ -343,6 +343,71 @@ export const TOOL_CARD_REGISTRY: Record<string, ToolCardRenderer> = {
   workflow: WorkflowCard,
 };
 
+/* Strips an optional mcp__<server>__ prefix so MCP-bridged calls in Claude
+   Code, Codex, and AGY panes match the same card registry. */
+export function normalizeToolName(name: string): string {
+  const raw = String(name || "").trim();
+  const match = raw.match(/^mcp__[^_]+__(.+)$/);
+  return match ? match[1] || raw : raw;
+}
+
+/* Resolves structured card metadata for a Workbench chat tool result (Claude
+   Code, Codex, or AGY): prefers explicit result.meta, else accepts a JSON
+   result.text that already matches a registered card shape. */
+export function workbenchToolMeta(
+  name: string,
+  result?: { text?: string; meta?: Record<string, unknown>; is_error?: boolean } | null
+): { name: string; meta: Record<string, unknown> } | null {
+  if (!result || result.is_error) {
+    return null;
+  }
+  const baseName = normalizeToolName(name);
+  if (!TOOL_CARD_REGISTRY[baseName]) {
+    return null;
+  }
+  if (result.meta && typeof result.meta === "object" && !Array.isArray(result.meta)) {
+    return { name: baseName, meta: result.meta };
+  }
+  const text = (result.text || "").trim();
+  if (!text.startsWith("{")) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    const obj = asObject(parsed);
+    if (!obj) {
+      return null;
+    }
+    if (obj.meta && typeof obj.meta === "object" && !Array.isArray(obj.meta)) {
+      return { name: baseName, meta: obj.meta as Record<string, unknown> };
+    }
+    if (str(obj.kind)) {
+      return { name: baseName, meta: obj };
+    }
+    if (baseName === "workflow" && Array.isArray(obj.workflows)) {
+      return { name: baseName, meta: { ...obj, kind: "workflow_list" } };
+    }
+    if (baseName === "workflow" && str(obj.id) && str(obj.status)) {
+      return {
+        name: baseName,
+        meta: {
+          kind: "workflow_run",
+          run_id: obj.id,
+          number: obj.number,
+          status: obj.status,
+          trigger: obj.trigger,
+          duration_ms: obj.duration_ms,
+          error: obj.error,
+          nodes: obj.nodes,
+        },
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function ToolResultCard({
   name,
   meta,
@@ -350,7 +415,7 @@ export function ToolResultCard({
   name: string;
   meta: unknown;
 }): ReactElement | null {
-  const renderer = TOOL_CARD_REGISTRY[name];
+  const renderer = TOOL_CARD_REGISTRY[normalizeToolName(name)];
   const parsed = asObject(meta);
   if (!renderer || !parsed) {
     return null;

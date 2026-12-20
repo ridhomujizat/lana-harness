@@ -24,6 +24,7 @@ import { BackgroundTray, SubagentRow, TasksContext } from "./workbench-chat-task
 import { CLAUDE_TESTED_VERSION, ackVersion, ackedVersion, isUntestedClaude } from "./workbench-chat-version";
 import { ChatAgentContext, agyModelLabel, chatAgentInfo, codexModelLabel, useChatAgent } from "./workbench-chat-agent";
 import { takeNativeDragPaths, type NativeDrag } from "./workbench-model";
+import { ToolResultCard, workbenchToolMeta } from "./tool-cards";
 
 /* Spec 71: the Claude Code chat view of a Workbench pane. It reads the
    daemon's chat stream (the transcript plus a mirror of the screen) and is
@@ -423,6 +424,7 @@ function ToolRow({ item }: { item: ChatItem }) {
 
 function PlainToolRow({ item: raw }: { item: ChatItem }) {
   const [open, setOpen] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
   /* A background shell's row follows its task, not the launch result. */
   const { tasks } = useContext(TasksContext);
   /* Claude marks it in the input; agy only learns it from the result, so a
@@ -439,7 +441,12 @@ function PlainToolRow({ item: raw }: { item: ChatItem }) {
     : raw;
   const s = item.summary;
   const verb = s?.verb || item.name || "Tool";
-  const has = !!(item.diff || item.result?.text);
+  const has = !!(item.diff || item.result?.text || item.result?.meta);
+  const toolCard = useMemo(
+    () => (open && !item.diff ? workbenchToolMeta(item.name || "", item.result) : null),
+    [open, item.diff, item.name, item.result]
+  );
+  const renderedCard = toolCard ? <ToolResultCard name={toolCard.name} meta={toolCard.meta} /> : null;
   const openFile = useContext(OpenFileContext);
   const fileInput = item.input?.file_path ?? item.input?.notebook_path;
   const filePath = typeof fileInput === "string" && fileInput ? fileInput : "";
@@ -465,11 +472,35 @@ function PlainToolRow({ item: raw }: { item: ChatItem }) {
       {open ? (
         item.diff ? (
           <DiffView diff={item.diff} />
+        ) : renderedCard && !showRaw ? (
+          <div className="wbc-out-card">
+            {renderedCard}
+            {item.result?.text ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm tc-raw-toggle"
+                onClick={() => setShowRaw(true)}
+              >
+                Show raw output
+              </button>
+            ) : null}
+          </div>
         ) : (
-          <pre className={"wbc-out" + (item.result?.is_error ? " is-error" : "")}>
-            {item.result?.text}
-            {item.result?.truncated ? "\n… " + item.result.lines + " lines" : ""}
-          </pre>
+          <>
+            {renderedCard ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm tc-raw-toggle"
+                onClick={() => setShowRaw(false)}
+              >
+                Show card
+              </button>
+            ) : null}
+            <pre className={"wbc-out" + (item.result?.is_error ? " is-error" : "")}>
+              {item.result?.text}
+              {item.result?.truncated ? "\n… " + item.result.lines + " lines" : ""}
+            </pre>
+          </>
         )
       ) : null}
     </div>

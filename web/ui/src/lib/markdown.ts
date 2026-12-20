@@ -28,6 +28,15 @@ const QUOTE_RE = /^ {0,3}>\s?(.*)$/;
 const UL_RE = /^(\s*)[-*+]\s+(.*)$/;
 const OL_RE = /^(\s*)(\d{1,9})[.)]\s+(.*)$/;
 const WORD_CHAR_RE = /[A-Za-z0-9]/;
+const ESCAPABLE_RE = /[\\`*_{}[\]()#+\-.!~|>]/;
+
+function isEscaped(text: string, at: number): boolean {
+  let slashes = 0;
+  for (let i = at - 1; i >= 0 && text[i] === "\\"; i -= 1) {
+    slashes += 1;
+  }
+  return slashes % 2 === 1;
+}
 
 /* The scheme names are kept apart from the separator so no full URL literal
    appears in the shipped assets. */
@@ -125,6 +134,10 @@ function matchEmphasis(
         break;
       }
       if (found === start + marker.length) {
+        search = found + marker.length;
+        continue;
+      }
+      if (isEscaped(text, found)) {
         search = found + marker.length;
         continue;
       }
@@ -235,6 +248,12 @@ function parseInline(
 
   while (index < text.length) {
     const char = text[index] || "";
+
+    if (char === "\\" && index + 1 < text.length && ESCAPABLE_RE.test(text[index + 1] || "")) {
+      buffer += text[index + 1];
+      index += 2;
+      continue;
+    }
 
     if (char === "`") {
       const end = text.indexOf("`", index + 1);

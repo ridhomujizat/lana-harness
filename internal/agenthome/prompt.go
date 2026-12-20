@@ -85,7 +85,8 @@ const blockerGeneralRules = "# When something blocks you\n" +
 	"- End each turn by telling the owner the result, including partial results, because the owner may not see the tool calls.\n" +
 	"- Talk about tools, MCP servers, or their status only when the current request needs them or the owner asks; unrelated status reports are noise."
 
-const chartRules = "# Charts\n" +
+const chartRules = "# Charts and diagrams\n" +
+	"- To draw a diagram in the web chat (a flow, sequence, states, or architecture), use a fenced ```mermaid code block. Keep labels short; quote labels that hold punctuation.\n" +
 	"- To render a chart in the web chat, use a fenced ```chart block containing valid JSON.\n" +
 	"- Supported types: area, line, bar (optional stacked:true, points:true), hbar, donut, pie, gauge, scatter, radar, heatmap, funnel.\n" +
 	"- Fields: area/line/bar/hbar/radar take {type,title,unit,labels,series:[{name,values,color}]}; donut/pie/funnel take {type,title,unit,items:[{label,value,color}]}; gauge takes {type,title,unit,value,min,max,target,label}; scatter takes {type,title,x_label,y_label,series:[{name,points:[{x,y,r,label}]}]}; heatmap takes {type,title,rows,cols,values:[[...]]}.\n" +
