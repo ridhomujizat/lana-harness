@@ -1,5 +1,6 @@
 import { createElement as h, memo, useEffect, useRef, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
+import { ChartBlock } from "./chart-block";
 import { MermaidBlock } from "./mermaid-block";
 
 /* Small, dependency-free markdown renderer for assistant text. It parses a
@@ -444,8 +445,12 @@ function parseFence(
     index += 1;
   }
   const code = content.join("\n");
-  if (language.trim().toLowerCase() === "mermaid") {
+  const langKey = language.trim().toLowerCase();
+  if (langKey === "mermaid") {
     return { node: h(MermaidBlock, { code, language }), next: index };
+  }
+  if (langKey === "chart") {
+    return { node: h(ChartBlock, { code, language }), next: index };
   }
   return { node: renderCode(code, language), next: index };
 }

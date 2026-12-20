@@ -129,9 +129,46 @@ func (t *knowledgeSearchTool) Call(ctx context.Context, tc core.ToolCtx, raw jso
 		return errorOutput(err.Error())
 	}
 	if len(hits) == 0 {
-		return successOutput(fmt.Sprintf("Nothing in knowledge matched %q.", query))
+		out, err := successOutput(fmt.Sprintf("Nothing in knowledge matched %q.", query))
+		out.Meta = knowledgeSearchMeta(query, nil)
+		return out, err
 	}
-	return successOutput(formatKnowledgeHits(query, hits))
+	out, err := successOutput(formatKnowledgeHits(query, hits))
+	out.Meta = knowledgeSearchMeta(query, hits)
+	return out, err
+}
+
+func knowledgeSearchMeta(query string, hits []core.KnowledgeHit) map[string]any {
+	items := make([]map[string]any, 0, len(hits))
+	for _, hit := range hits {
+		item := map[string]any{
+			"title":      hit.Title,
+			"path":       hit.Path,
+			"snippet":    hit.Snippet,
+			"start_line": hit.StartLine,
+		}
+		if hit.Scope != "" {
+			item["scope"] = hit.Scope
+		}
+		if hit.Type != "" {
+			item["type"] = hit.Type
+		}
+		if hit.Description != "" {
+			item["description"] = hit.Description
+		}
+		if hit.Heading != "" {
+			item["heading"] = hit.Heading
+		}
+		if hit.Updated != "" {
+			item["updated"] = hit.Updated
+		}
+		items = append(items, item)
+	}
+	return map[string]any{
+		"kind":    "knowledge_search",
+		"query":   query,
+		"results": items,
+	}
 }
 
 // searchScopes resolves the knowledge_search "scope" value to index scopes

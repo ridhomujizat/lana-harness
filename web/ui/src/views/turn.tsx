@@ -16,6 +16,7 @@ import { useAgentAvatar } from "../lib/avatar-store";
 import { AgentAvatar } from "./agent-avatar";
 import { TeamBlock } from "./team";
 import type { TeamChildRequest } from "./team";
+import { ToolResultCard } from "./tool-cards";
 
 /* One assistant turn of the chat view (REQ-WEB-038). The turn block is kept
    separate from the session view so a team block (spec #10) can wrap or
@@ -58,6 +59,7 @@ export interface TurnStep {
   input: unknown;
   status: string;
   output: unknown;
+  meta?: Record<string, unknown>;
   approval: TurnApproval | null;
   /* The model step the call ran in, from the turn's step/start events. */
   step?: number;
@@ -171,6 +173,8 @@ export interface Turn {
   lastAt?: number;
   endedAt?: number;
   running?: boolean;
+  quiet?: boolean;
+  hidden?: boolean;
   stopReason?: string;
   error?: unknown;
   userTexts?: TurnUserText[];
@@ -619,6 +623,7 @@ const FULL_DETAIL_LIMIT = 200000;
    again without the trim. */
 function StepRow({ step }: { step: TurnStep }) {
   const [open, setOpen] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
   const status = stepStatusIcon(step);
   const argument = cut(primaryArg(step.name, step.input), 120);
   const detailId =
@@ -700,24 +705,59 @@ function StepRow({ step }: { step: TurnStep }) {
               ) : null}
             </>
           ) : null}
-          {step.output ? (
-            <>
-              <span className="tp-detail-k">Output</span>
-              <pre className="tp-pre">
-                {fullOutput !== null ? cut(fullOutput, FULL_DETAIL_LIMIT) : cut(step.output, 4000)}
-              </pre>
-              {step.outputTruncated && fullOutput === null ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  disabled={loadingFull}
-                  onClick={() => void showFull("output")}
-                >
-                  {loadingFull ? "Loading…" : "Show full"}
-                </button>
-              ) : null}
-            </>
-          ) : null}
+          {step.output || step.meta ? (() => {
+            const card = step.meta ? (
+              <ToolResultCard name={step.name} meta={step.meta} />
+            ) : null;
+            return (
+              <>
+                <span className="tp-detail-k">Output</span>
+                {card && !showRaw ? (
+                  <>
+                    {card}
+                    {step.output ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm tc-raw-toggle"
+                        onClick={() => setShowRaw(true)}
+                      >
+                        Show raw output
+                      </button>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    {card ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm tc-raw-toggle"
+                        onClick={() => setShowRaw(false)}
+                      >
+                        Show card
+                      </button>
+                    ) : null}
+                    {step.output ? (
+                      <pre className="tp-pre">
+                        {fullOutput !== null
+                          ? cut(fullOutput, FULL_DETAIL_LIMIT)
+                          : cut(step.output, 4000)}
+                      </pre>
+                    ) : null}
+                    {step.outputTruncated && fullOutput === null ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        disabled={loadingFull}
+                        onClick={() => void showFull("output")}
+                      >
+                        {loadingFull ? "Loading…" : "Show full"}
+                      </button>
+                    ) : null}
+                  </>
+                )}
+              </>
+            );
+          })() : null}
           {fullError ? <p className="tp-detail-status">{fullError}</p> : null}
         </div>
       ) : null}
@@ -1064,6 +1104,10 @@ export const TurnBlock = memo(function TurnBlock({
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [turn.running]);
+
+  if (turn.quiet && turn.hidden) {
+    return null;
+  }
 
   /* A turn of a team session renders the team block; a single-agent turn
      keeps the one-avatar header and has no work panel (REQ-TEAM-019). */
@@ -1582,6 +1626,7 @@ export function buildTurns(
     {
       status: string;
       output: unknown;
+      meta?: Record<string, unknown>;
       truncated: boolean;
       outputLength: number;
       seq: number;
@@ -1598,6 +1643,10 @@ export function buildTurns(
       results.set(callId, {
         status: stringOf(payload.status),
         output: payload.output,
+        meta:
+          payload.meta && typeof payload.meta === "object" && !Array.isArray(payload.meta)
+            ? (payload.meta as Record<string, unknown>)
+            : undefined,
         truncated: payload.truncated === true,
         outputLength: Number(payload.output_length) || 0,
         seq: event.seq,
@@ -1654,8 +1703,9 @@ export function buildTurns(
       case "turn/start": {
         const id =
           event.turn_id || stringOf(payload.turn_id) || "turn-" + event.seq;
-        if (!turnIndex.has(id)) {
-          startTurn(id, createdAt);
+        const turn = turnIndex.get(id) || startTurn(id, createdAt);
+        if (payload.quiet === true) {
+          turn.quiet = true;
         }
         break;
       }
@@ -1745,6 +1795,7 @@ export function buildTurns(
           input: payload.input,
           status: result ? result.status : "running",
           output: result ? result.output : "",
+          ...(result?.meta ? { meta: result.meta } : {}),
           approval: null,
           step: turn.currentStep,
           inputTruncated: payload.input_truncated === true,
@@ -1780,6 +1831,9 @@ export function buildTurns(
         if (step) {
           step.status = stringOf(payload.status) || step.status;
           step.output = payload.output || "";
+          if (payload.meta && typeof payload.meta === "object" && !Array.isArray(payload.meta)) {
+            step.meta = payload.meta as Record<string, unknown>;
+          }
           /* view=chat: keep the flags of a trimmed output and the seq of the
              full result, so the detail can fetch it. */
           step.outputTruncated = payload.truncated === true;
@@ -1856,6 +1910,12 @@ export function buildTurns(
         turn.endedAt = createdAt;
         turn.stopReason = stringOf(payload.reason);
         turn.error = payload.error || null;
+        if (payload.quiet === true) {
+          turn.quiet = true;
+        }
+        if (payload.hidden === true) {
+          turn.hidden = true;
+        }
         break;
       }
       case "memory/captured": {

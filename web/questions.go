@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ridhomujizat/lana-harness/core"
+	"github.com/ridhomujizat/lana-harness/internal/question"
 )
 
 const (
@@ -36,13 +37,18 @@ var (
 	// errQuestionInvalidAnswers marks a body that parsed but violates the
 	// answer rules of API-ASK-005.
 	errQuestionInvalidAnswers = errors.New("invalid question answers")
+	// errQuestionConfirmOpen marks a second destructive confirm request on the
+	// same session while one is already open.
+	errQuestionConfirmOpen = errors.New("a destructive confirmation is already open in this session")
 )
 
 // questionEvent is the data of the question SSE event (API-ASK-004).
 type questionEvent struct {
-	RequestID string            `json:"request_id"`
-	Questions []questionPayload `json:"questions"`
-	ExpiresAt int64             `json:"expires_at"`
+	RequestID string              `json:"request_id"`
+	Questions []questionPayload   `json:"questions"`
+	Block     *core.QuestionBlock `json:"block,omitempty"`
+	State     string              `json:"state,omitempty"`
+	ExpiresAt int64               `json:"expires_at"`
 }
 
 // questionPayload is one question of the SSE event. It carries the tool input
@@ -64,6 +70,7 @@ type pendingQuestion struct {
 	id        string
 	sessionID string
 	questions []core.Question
+	block     *core.QuestionBlock
 	event     questionEvent
 	reply     chan core.QuestionOutcome
 	timer     approvalTimer
@@ -157,16 +164,31 @@ func (q *Questions) Ask(ctx context.Context, req core.QuestionRequest) (core.Que
 	}
 
 	questions := cloneQuestions(req.Questions)
+	event := questionEventFrom(id, questions, expiresAt)
+	if req.Block != nil {
+		event.State = core.QuestionStatePending
+		event.Block = req.Block
+	}
 	pending := &pendingQuestion{
 		id:        id,
 		sessionID: req.SessionID,
 		questions: questions,
-		event:     questionEventFrom(id, questions, expiresAt),
+		block:     req.Block,
+		event:     event,
 		reply:     make(chan core.QuestionOutcome, 1),
 		timer:     q.clock.NewTimer(wait),
 	}
 
 	q.mu.Lock()
+	if req.Block != nil && req.Block.IsDestructive() {
+		for _, open := range q.open {
+			if open.sessionID == req.SessionID && open.block != nil && open.block.IsDestructive() {
+				q.mu.Unlock()
+				pending.timer.Stop()
+				return core.QuestionOutcome{}, errQuestionConfirmOpen
+			}
+		}
+	}
 	q.pruneClosedLocked(now)
 	q.open[id] = pending
 	for ch := range q.subs[rootID] {
@@ -265,11 +287,24 @@ func (q *Questions) answerLocked(id string, body questionAnswerRequest) (core.Qu
 		}
 		return core.QuestionOutcome{}, nil, "", errQuestionNotFound
 	}
-	answers, err := validateQuestionAnswers(pending.questions, body)
-	if err != nil {
-		return core.QuestionOutcome{}, nil, "", err
+	var outcome core.QuestionOutcome
+	if pending.block != nil {
+		if err := question.ValidateBlockAnswer(pending.block, body.ActionID, body.Values); err != nil {
+			return core.QuestionOutcome{}, nil, "", questionInvalidAnswers(err.Error())
+		}
+		outcome = core.QuestionOutcome{
+			Status:   core.QuestionStatusAnswered,
+			State:    core.QuestionStateAnswered,
+			ActionID: strings.TrimSpace(body.ActionID),
+			Values:   body.Values,
+		}
+	} else {
+		answers, err := validateQuestionAnswers(pending.questions, body)
+		if err != nil {
+			return core.QuestionOutcome{}, nil, "", err
+		}
+		outcome = core.QuestionOutcome{Status: core.QuestionStatusAnswered, State: core.QuestionStateAnswered, Answers: answers}
 	}
-	outcome := core.QuestionOutcome{Status: core.QuestionStatusAnswered, Answers: answers}
 	delete(q.open, id)
 	q.closed[id] = now
 	pending.timer.Stop()
@@ -362,8 +397,10 @@ func (s *Server) registerQuestionRoutes() {
 }
 
 type questionAnswerRequest struct {
-	Answers []questionAnswerEntry `json:"answers"`
-	SkipAll bool                  `json:"skip_all"`
+	Answers  []questionAnswerEntry `json:"answers"`
+	SkipAll  bool                  `json:"skip_all"`
+	ActionID string                `json:"action_id,omitempty"`
+	Values   map[string]string     `json:"values,omitempty"`
 }
 
 type questionAnswerEntry struct {

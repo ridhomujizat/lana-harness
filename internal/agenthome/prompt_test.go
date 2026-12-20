@@ -29,6 +29,19 @@ func TestBuildRosterAfterPersona(t *testing.T) {
 	}
 }
 
+func TestBuildChartsOnlyForWeb(t *testing.T) {
+	webPrompt := Build(PromptInput{Agent: "helper", Channel: "web"})
+	if !strings.Contains(webPrompt, "# Charts") || !strings.Contains(webPrompt, "```chart") {
+		t.Fatalf("web prompt missing chart guidance:\n%s", webPrompt)
+	}
+	for _, ch := range []string{"cli", "telegram", ""} {
+		p := Build(PromptInput{Agent: "helper", Channel: ch})
+		if strings.Contains(p, "# Charts") {
+			t.Fatalf("channel %q prompt should omit chart guidance:\n%s", ch, p)
+		}
+	}
+}
+
 func TestBuildWithoutRoster(t *testing.T) {
 	got := Build(PromptInput{Persona: "You lead the team.", Agent: "lead"})
 	if strings.Contains(got, "# Your team") || strings.Contains(got, "task_continue") {

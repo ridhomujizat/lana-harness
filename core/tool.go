@@ -176,6 +176,9 @@ type ToolOutput struct {
 	// SavedChars is the number of output characters saved by smart cleaning,
 	// condensing, or spilling before storing the tool result.
 	SavedChars int `json:"saved_chars,omitempty"`
+	// Meta holds optional structured data for rich UI cards without changing
+	// Output, which remains the persisted source of truth.
+	Meta map[string]any `json:"meta,omitempty"`
 }
 
 // ToolCall is one tool call.

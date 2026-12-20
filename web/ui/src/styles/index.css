@@ -23,6 +23,7 @@
 @import "./rooms.css" layer(legacy);
 @import "./question.css" layer(legacy);
 @import "./markdown.css" layer(legacy);
+@import "./tool-cards.css" layer(legacy);
 @import "./trajectory.css" layer(legacy);
 @import "./dashboard.css" layer(legacy);
 

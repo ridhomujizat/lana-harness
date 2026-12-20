@@ -74,6 +74,9 @@ type SessionCreated struct {
 type TurnStart struct {
 	V      int    `json:"v"`
 	TurnID string `json:"turn_id"`
+	// Quiet marks a background wake turn whose reply may be hidden when it has
+	// no update to report.
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 type TurnEnd struct {
@@ -81,6 +84,10 @@ type TurnEnd struct {
 	TurnID string        `json:"turn_id"`
 	Reason string        `json:"reason"`
 	Error  *PayloadError `json:"error"`
+	// Quiet echoes TurnStart.Quiet; Hidden is true when a quiet wake turn ended
+	// without a meaningful update so chat views suppress the empty bubble.
+	Quiet  bool `json:"quiet,omitempty"`
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 type StepStart struct {
@@ -257,6 +264,9 @@ type ToolResultPayload struct {
 	Output     string         `json:"output"`
 	Images     []ContentBlock `json:"images,omitempty"`
 	SavedChars int            `json:"saved_chars,omitempty"`
+	// Meta carries optional structured metadata for web tool-result cards.
+	// Output remains the source of truth for the model and fallback display.
+	Meta map[string]any `json:"meta,omitempty"`
 }
 
 type ApprovalAsked struct {
@@ -297,21 +307,26 @@ type PermissionHardline struct {
 
 // QuestionAsked is the payload of a question/asked event.
 type QuestionAsked struct {
-	V         int    `json:"v"`
-	RequestID string `json:"request_id"`
-	CallID    string `json:"call_id"`
-	ExpiresAt int64  `json:"expires_at"`
+	V         int            `json:"v"`
+	RequestID string         `json:"request_id"`
+	CallID    string         `json:"call_id"`
+	ExpiresAt int64          `json:"expires_at"`
+	State     string         `json:"state,omitempty"` // pending
+	Block     *QuestionBlock `json:"block,omitempty"`
 }
 
 // QuestionAnswered is the payload of a question/answered event.
 type QuestionAnswered struct {
-	V         int              `json:"v"`
-	RequestID string           `json:"request_id"`
-	CallID    string           `json:"call_id"`
-	Outcome   string           `json:"outcome"`
-	Responder string           `json:"responder"`
-	Reason    string           `json:"reason,omitempty"`
-	Answers   []QuestionAnswer `json:"answers,omitempty"`
+	V         int               `json:"v"`
+	RequestID string            `json:"request_id"`
+	CallID    string            `json:"call_id"`
+	Outcome   string            `json:"outcome"`
+	State     string            `json:"state,omitempty"` // answered, expired, closed
+	Responder string            `json:"responder"`
+	Reason    string            `json:"reason,omitempty"`
+	Answers   []QuestionAnswer  `json:"answers,omitempty"`
+	ActionID  string            `json:"action_id,omitempty"`
+	Values    map[string]string `json:"values,omitempty"`
 }
 
 // FileSentPayload is the payload of a file/sent event (API-AGF-001). Path is

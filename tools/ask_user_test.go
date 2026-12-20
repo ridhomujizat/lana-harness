@@ -68,12 +68,13 @@ func TestAskUserSpecAndRisk(t *testing.T) {
 					} `json:"properties"`
 				} `json:"items"`
 			} `json:"questions"`
+			Block map[string]any `json:"block"`
 		} `json:"properties"`
 	}
 	if err := json.Unmarshal(spec.InputSchema, &schema); err != nil {
 		t.Fatal(err)
 	}
-	if schema.Type != "object" || strings.Join(schema.Required, ",") != "questions" {
+	if schema.Type != "object" || schema.Properties.Block == nil {
 		t.Fatalf("schema=%+v", schema)
 	}
 	if schema.Properties.Questions.MinItems != 1 || schema.Properties.Questions.MaxItems != 3 {

@@ -9,6 +9,7 @@ import type {
 } from "../api/questions";
 import type { SessionEvent } from "../api/sessions";
 import { Markdown } from "../lib/markdown";
+import { QuestionBlockCard } from "./question-block";
 
 /* Inline question card of REQ-ASK-012. It sits in the same slot as the
    approval card, above the composer, and is never modal: it does not take
@@ -186,8 +187,14 @@ export function openQuestionFromEvents(
       continue;
     }
     const call = calls.get(stringOf(payload.call_id));
+    const inputObj = call ? asObject(call.input) : {};
+    const rawBlock = payload.block || inputObj.block;
+    const block =
+      rawBlock && typeof rawBlock === "object" && !Array.isArray(rawBlock)
+        ? (rawBlock as QuestionEvent["block"])
+        : undefined;
     const questions = call ? questionsFromInput(call.input) : [];
-    if (questions.length === 0) {
+    if (questions.length === 0 && !block) {
       continue;
     }
     const seq = Number(event.seq) || 0;
@@ -200,6 +207,8 @@ export function openQuestionFromEvents(
       expires_at: Number(payload.expires_at) || 0,
       turn_id: event.turn_id || stringOf(payload.turn_id) || "",
       questions,
+      ...(block ? { block } : {}),
+      state: (stringOf(payload.state) as QuestionEvent["state"]) || "pending",
     };
     openSeq = seq;
   }
@@ -346,6 +355,18 @@ export function QuestionCard({
   onSkipAll,
   onExpire,
 }: QuestionCardProps) {
+  if (question && question.block) {
+    return (
+      <QuestionBlockCard
+        question={question}
+        block={question.block}
+        state={question.state || "pending"}
+        readOnly={readOnly}
+        busy={busy}
+        onSubmit={onSubmit}
+      />
+    );
+  }
   const questions = useMemo(
     () =>
       normalizeQuestions(

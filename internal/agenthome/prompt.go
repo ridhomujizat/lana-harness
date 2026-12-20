@@ -85,6 +85,12 @@ const blockerGeneralRules = "# When something blocks you\n" +
 	"- End each turn by telling the owner the result, including partial results, because the owner may not see the tool calls.\n" +
 	"- Talk about tools, MCP servers, or their status only when the current request needs them or the owner asks; unrelated status reports are noise."
 
+const chartRules = "# Charts\n" +
+	"- To render a chart in the web chat, use a fenced ```chart block containing valid JSON.\n" +
+	"- Supported types: area, line, bar (optional stacked:true, points:true), hbar, donut, pie, gauge, scatter, radar, heatmap, funnel.\n" +
+	"- Fields: area/line/bar/hbar/radar take {type,title,unit,labels,series:[{name,values,color}]}; donut/pie/funnel take {type,title,unit,items:[{label,value,color}]}; gauge takes {type,title,unit,value,min,max,target,label}; scatter takes {type,title,x_label,y_label,series:[{name,points:[{x,y,r,label}]}]}; heatmap takes {type,title,rows,cols,values:[[...]]}.\n" +
+	"- Keep charts compact: at most 400 total data points, 12 series, and 48 KB JSON. CLI and Telegram show the raw JSON block as a fallback."
+
 // blockerMCPRules is added to the blocker section only when the agent has an
 // MCP server (REQ-ECX-012).
 const blockerMCPRules = "- When an MCP server you need is unavailable or a call to it fails, say so in your answer: name it, quote the error, say what you could not do, and say what the owner can do (for example: check the server in Settings → MCP, add a secret, or retry).\n" +
@@ -109,6 +115,7 @@ const (
 	SectionToolNotes     = "tool_notes"
 	SectionDeferredTools = "deferred_tools"
 	SectionBlockers      = "blockers"
+	SectionCharts        = "charts"
 	SectionRuntime       = "runtime"
 )
 
@@ -120,6 +127,9 @@ const (
 func BuildSections(in PromptInput) []Section {
 	sections := []Section{}
 	sections = append(sections, Section{Name: SectionBlockers, Text: blockerRules(in.HasMCP)})
+	if in.Channel == "web" {
+		sections = append(sections, Section{Name: SectionCharts, Text: chartRules})
+	}
 	if notes := toolNotes(in.ToolNotes); notes != "" {
 		sections = append(sections, Section{Name: SectionToolNotes, Text: notes})
 	}
