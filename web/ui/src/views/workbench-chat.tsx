@@ -114,7 +114,7 @@ export function answerPairs(item: ChatItem): [string, string][] {
 function hhmm(at?: string): string {
   if (!at) return "";
   const d = new Date(at);
-  if (Number.isNaN(d.getTime())) return "";
+  if (Number.isNaN(d.getTime()) || d.getUTCFullYear() < 1970) return "";
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 

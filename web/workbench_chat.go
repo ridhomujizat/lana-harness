@@ -273,8 +273,44 @@ func locateCodexChat(sess workbench.Session, home string) (claudechat.Conversati
 	}
 	if path, found := codexchat.Locate(codexHome, sess.ConversationID); found {
 		conv.Path = path
+		conv.Started = codexRolloutStarted(path)
 	}
 	return conv, true
+}
+
+// codexRolloutStarted reads the timestamp of the first line of a Codex rollout
+// JSONL file (session_meta.payload.timestamp or line timestamp).
+func codexRolloutStarted(path string) time.Time {
+	f, err := os.Open(path)
+	if err != nil {
+		return time.Time{}
+	}
+	defer func() { _ = f.Close() }()
+	line, err := bufio.NewReader(f).ReadString('\n')
+	if err != nil && line == "" {
+		return time.Time{}
+	}
+	var head struct {
+		Timestamp string `json:"timestamp"`
+		Payload   struct {
+			Timestamp string `json:"timestamp"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal([]byte(strings.TrimSpace(line)), &head) != nil {
+		return time.Time{}
+	}
+	raw := head.Payload.Timestamp
+	if raw == "" {
+		raw = head.Timestamp
+	}
+	if raw == "" {
+		return time.Time{}
+	}
+	at, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}
+	}
+	return at
 }
 
 // codexOwnerHome is the built-in Codex account's home: $CODEX_HOME when set,

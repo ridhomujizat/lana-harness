@@ -18,6 +18,7 @@ import {
 } from "../api/workbench";
 import { Ic } from "../ui/icons";
 import { useSheetDrag } from "../ui/sheet-drag";
+import { useEmailText } from "../lib/mask-email";
 import {
   KEY_SEQUENCES,
   STATUS_LABEL,
@@ -1701,7 +1702,11 @@ function paneAccountDir(s: WorkbenchSession | undefined): string | undefined {
   return s?.account_switch === "ready" ? s.agent_config_dir || "" : undefined;
 }
 
-function paneAccount(s: WorkbenchSession | undefined, accounts: RouterAccounts | null): PaneAccount | null {
+function paneAccount(
+  s: WorkbenchSession | undefined,
+  accounts: RouterAccounts | null,
+  emailText: (text: string) => string = (t) => t
+): PaneAccount | null {
   const agent = accountAgent(s);
   if (!agent) return null;
   const dir = paneAccountDir(s);
@@ -1716,16 +1721,17 @@ function paneAccount(s: WorkbenchSession | undefined, accounts: RouterAccounts |
   const found = dir === "" ? list.find((a) => a.builtin) : list.find((a) => a.dir === dir);
   const where = dir ? "\n" + dir.replace(/^\/Users\/[^/]+/, "~") : "";
   if (found) {
-    const name = found.display_name || found.name;
+    const name = emailText(found.display_name || found.name);
     return { name, tip: "Runs on " + name + where + "\nSwitch here or open another account" };
   }
   /* Accounts not read yet, or a folder no account owns: a named account's
      folder is named after it (…/claude-3), the built-in one has none. */
   if (dir === "") return { name: "Built-in", tip: "Runs on the built-in account\nSwitch here or open another account" };
-  return { name: folderName(dir), tip: "Runs under " + dir.replace(/^\/Users\/[^/]+/, "~") + "\nSwitch here or open another account" };
+  return { name: emailText(folderName(dir)), tip: "Runs under " + dir.replace(/^\/Users\/[^/]+/, "~") + "\nSwitch here or open another account" };
 }
 
 export function WorkbenchPage({ dir }: { dir?: string } = {}) {
+  const emailText = useEmailText();
   const requestedDir = deepLinkDir(dir);
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
   /* Spec 57 (REQ-RA-085): a remote browser attaches in view mode until it
@@ -2296,7 +2302,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
       const t = pickTab(sp);
       if (sp && t) withViewTransition(() => flushSync(() => update((l) => movePane(l, sp.id, t.id, source, target, side))));
     },
-    accountOf: (s) => paneAccount(s, routerAccounts),
+    accountOf: (s) => paneAccount(s, routerAccounts, emailText),
     onAccounts: (id, anchor) => {
       /* The header's mousedown already focused the pane, so Switch here acts
          on it; a second click closes the popup. */

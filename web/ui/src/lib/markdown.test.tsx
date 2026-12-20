@@ -78,5 +78,10 @@ describe("markdown", () => {
     const second = render(<Markdown text={"*a \\* b* and \\\\keep"} />);
     expect(second.container.textContent).toBe("a * b and \\keep");
     expect(second.container.querySelector("em.md-em")?.textContent).toBe("a * b");
+    second.unmount();
+
+    const third = render(<Markdown text={"**\\***"} />);
+    expect(third.container.textContent).toBe("*");
+    expect(third.container.querySelector("strong.md-strong")?.textContent).toBe("*");
   });
 });

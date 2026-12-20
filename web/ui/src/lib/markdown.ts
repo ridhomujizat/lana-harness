@@ -138,7 +138,7 @@ function matchEmphasis(
         continue;
       }
       if (isEscaped(text, found)) {
-        search = found + marker.length;
+        search = found + 1;
         continue;
       }
       if (marker.length === 1 && text[found + 1] === marker) {
