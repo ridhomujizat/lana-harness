@@ -589,6 +589,15 @@
   color: var(--text-4);
 }
 
+.fi {
+  flex: none;
+  display: block;
+}
+
+.wbg-tree-row.is-ignored .fi {
+  opacity: 0.48;
+}
+
 .wbg-tree-row.is-ignored {
   color: var(--text-4);
 }

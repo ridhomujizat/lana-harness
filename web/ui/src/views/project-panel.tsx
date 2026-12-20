@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Ic } from "../ui/icons";
+import { FileIcon } from "../ui/file-icon";
+import { FilePreviewBody } from "./file-preview-body";
+import { FigcraftView } from "./workbench-figcraft";
+import { isFigcraftPath } from "./workbench-figcraft-model";
 import { Badge, Button, Menu, MenuItem, Modal, SearchInput, Tabs } from "../ui/gr8r";
 import type { BadgeTone } from "../ui/gr8r";
 import { ProjectIcon } from "./project-icon";
@@ -28,6 +32,7 @@ import {
   type GitFileContent,
   type GitTextFile,
 } from "../api/workbench-git";
+import { openDesktopFile } from "../api/workbench";
 import { ApiError, errorMessage } from "../api/client";
 import { CHAR_W, Code, DiffView, LINE_H, StatusLetter } from "./workbench-changes";
 import { blockCommentStates } from "./workbench-git-model";
@@ -69,6 +74,13 @@ function shortPath(path: string): string {
 function baseName(path: string): string {
   const clean = path.replace(/\/+$/, "");
   return clean.slice(clean.lastIndexOf("/") + 1) || clean;
+}
+
+function dirName(path: string): string {
+  const clean = path.replace(/\/+$/, "");
+  const slash = clean.lastIndexOf("/");
+  if (slash < 0) return "";
+  return slash === 0 ? "/" : clean.slice(0, slash);
 }
 
 /* Relative path of an absolute file inside the project folder, for @mentions. */
@@ -185,17 +197,8 @@ function PanelFileBody({
   }
   if (!isTextFile(file)) {
     return (
-      <div className="pj-preview-empty">
-        <Ic name="file" size={22} />
-        <b>
-          {file.name} · {humanSize(file.size)} · {file.kind}
-        </b>
-        <span>Not shown as text.</span>
-        {file.raw_url ? (
-          <a className="pj-preview-download" href={file.raw_url} download={file.name}>
-            <Ic name="download" size={14} /> Download
-          </a>
-        ) : null}
+      <div className="pj-rich-preview">
+        <FilePreviewBody data={file} />
       </div>
     );
   }
@@ -708,13 +711,25 @@ function OpenProjectPanel({
     onClose();
   }
 
+  function openWithAppSelected() {
+    if (!selectedAbs) {
+      return;
+    }
+    openDesktopFile(selectedAbs, "open")
+      .then(() => flash("Opened in default app"))
+      .catch((err) => flash(errorMessage(err)));
+  }
+
   function revealSelected() {
     if (!selectedAbs) {
       return;
     }
-    /* The daemon has no reveal call yet: copy the path and say so. */
-    copyText(selectedAbs);
-    flash("Path copied · Reveal in Finder is not available yet");
+    openDesktopFile(selectedAbs, "reveal")
+      .then(() => flash("Revealed in Finder"))
+      .catch(() => {
+        copyText(selectedAbs);
+        flash("Path copied · Reveal in Finder unavailable");
+      });
   }
 
   /* Only the tree: no split pane and no empty-viewer placeholder. The preview
@@ -761,7 +776,7 @@ function OpenProjectPanel({
           >
             <Ic name="chevron-left" size={16} />
           </button>
-          <Ic name="file" size={14} className="pj-preview-fileicon" />
+          <FileIcon name={selectedRel} size={15} className="pj-preview-fileicon" />
           <span className="pj-preview-name" title={selectedRel}>
             {baseName(selectedRel)}
           </span>
@@ -820,6 +835,15 @@ function OpenProjectPanel({
               Copy path
             </MenuItem>
             <MenuItem
+              icon="app-window"
+              onClick={() => {
+                setFileMenuOpen(false);
+                openWithAppSelected();
+              }}
+            >
+              Open with default app
+            </MenuItem>
+            <MenuItem
               icon="folder-open"
               onClick={() => {
                 setFileMenuOpen(false);
@@ -837,6 +861,15 @@ function OpenProjectPanel({
                 worktree={worktree}
                 path={selected}
                 scope="uncommitted"
+                change={change}
+              />
+            </div>
+          ) : isFigcraftPath(selectedRel) ? (
+            <div className="pj-rich-preview">
+              <FigcraftView
+                key={(plain ? dirName(selectedAbs) : worktree) + "\0" + (plain ? baseName(selectedAbs) : selected)}
+                worktree={plain ? dirName(selectedAbs) : worktree}
+                path={plain ? baseName(selectedAbs) : selected}
                 change={change}
               />
             </div>
@@ -1108,7 +1141,7 @@ function OpenProjectPanel({
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    <Ic name="file" size={14} />
+                    <FileIcon name={file.name} size={15} />
                     <span className="pj-att-file-name">{file.name}</span>
                     <span className="pj-att-file-size">
                       {formatBytes(file.size)}

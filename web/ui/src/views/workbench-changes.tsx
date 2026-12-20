@@ -3,6 +3,7 @@ import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage } from "../api/client";
 import { getGitDiff, getGitStatus, type GitDiff, type GitFileChange, type GitScope, type GitStatus } from "../api/workbench-git";
 import { Ic } from "../ui/icons";
+import { FileIcon } from "../ui/file-icon";
 import { readPref, savePref } from "./workbench-git-hooks";
 import { baseName, dirName, highlightLine, splitRows, unifiedRows, type DiffRow, type SplitRow, type Token } from "./workbench-git-model";
 import { useVirtualRows } from "./workbench-virtual";
@@ -134,7 +135,7 @@ export function DiffView({
   return (
     <div className="wbg-viewer" tabIndex={-1} onKeyDown={onKey}>
       <header className="wbg-viewer-head">
-        <Ic name="file" size={14} />
+        <FileIcon name={path} size={15} />
         <b className="wbg-viewer-name" title={path}>
           {baseName(path)}
         </b>
@@ -448,6 +449,7 @@ export function ChangesTab({
             title={f.old_path ? f.old_path + " → " + f.path : f.path}
           >
             <StatusLetter status={f.status} />
+            <FileIcon name={f.path} size={14} />
             <span className="wbg-change-text">
               {dir ? <small className="wbg-change-dir">{dir.replace(/\/?$/, "/")}</small> : null}
               <span className={"wbg-change-name" + (f.status === "D" ? " is-deleted" : "")}>{baseName(f.path)}</span>

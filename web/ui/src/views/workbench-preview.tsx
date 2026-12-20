@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 
 import type { WorkbenchPreview } from "../api/workbench";
 import { Ic } from "../ui/icons";
-import { themedUrl, usePageTheme } from "../app/theme";
+import { DesktopOpenButtons, FilePreviewBody } from "./file-preview-body";
 
 /* Spec 61 REQ-WP-012, REQ-WP-013: the file preview. On desktop it is a panel
    at the right of the panes with a draggable divider; on a phone it is a
@@ -68,7 +68,6 @@ export interface PreviewPanelProps {
 }
 
 export function WorkbenchPreview({ data, phone, onClose }: PreviewPanelProps) {
-  const theme = usePageTheme();
   const [width, setWidth] = useState(readWidth);
   const closeRef = useRef(onClose);
   useEffect(() => {
@@ -133,6 +132,7 @@ export function WorkbenchPreview({ data, phone, onClose }: PreviewPanelProps) {
           <span title={data.path}>{folder}</span>
         </div>
         <div className="wb-preview-tools">
+          <DesktopOpenButtons path={data.path} phone={phone} />
           <a className="wb-preview-btn" href={data.raw_url} target="_blank" rel="noopener">
             Open in new tab
           </a>
@@ -144,25 +144,9 @@ export function WorkbenchPreview({ data, phone, onClose }: PreviewPanelProps) {
           </button>
         </div>
       </header>
-      {data.kind === "binary" ? (
-        <div className="wb-preview-binary">
-          <Ic name="file" size={30} />
-          <b>{data.name}</b>
-          <span className="wb-preview-bin-sub">{humanSize(data.size)}</span>
-          <a className="wb-preview-btn wb-preview-download" href={data.raw_url} download={data.name}>
-            <Ic name="download" size={14} /> Download
-          </a>
-        </div>
-      ) : (
-        /* Never allow-same-origin: the preview runs in an opaque origin
-           (REQ-WP-013). */
-        <iframe
-          className="wb-preview-frame"
-          sandbox="allow-scripts allow-forms allow-popups"
-          src={themedUrl(data.url, theme)}
-          title={data.name}
-        />
-      )}
+      <div className="wb-preview-body">
+        <FilePreviewBody data={data} phone={phone} />
+      </div>
     </aside>
   );
 }

@@ -17,6 +17,7 @@ import {
 } from "../api/workbench-git";
 import type { WorkbenchPreview } from "../api/workbench";
 import { Ic } from "../ui/icons";
+import { FileIcon, FolderIcon } from "../ui/file-icon";
 import { Counts, DiffView, StatusLetter } from "./workbench-changes";
 import { FigcraftView } from "./workbench-figcraft";
 import { isFigcraftPath } from "./workbench-figcraft-model";
@@ -140,6 +141,7 @@ const RootRowView = memo(function RootRowView({
           title={row.repo.display + "/" + row.file.path}
         >
           <StatusLetter status={row.file.status} />
+          <FileIcon name={row.file.path} size={14} />
           <span className="wbg-change-text">
             <span className={"wbg-change-name" + (row.file.status === "D" ? " is-deleted" : "")}>{baseName(row.file.path)}</span>
             <small>{dirName(row.file.path)}</small>
@@ -590,10 +592,12 @@ export function RootFilesTab({
               title={n.key}
             >
               {n.kind === "dir" ? <Ic name={isOpen ? "chevron-down" : "chevron-right"} size={13} /> : <span className="wbr-indent" />}
-              {n.repo ? <RepoDot color={n.repo.color} /> : n.kind === "file" && isFigcraftPath(n.name) ? (
-                <Ic name="pen-tool" size={14} className="fv-tree-icon" />
+              {n.repo ? (
+                <RepoDot color={n.repo.color} />
+              ) : n.kind === "dir" ? (
+                <FolderIcon name={n.name} open={isOpen} size={15} />
               ) : (
-                <Ic name={n.kind === "dir" ? (isOpen ? "folder-open" : "folder") : "file"} size={14} />
+                <FileIcon name={n.name} size={15} />
               )}
               <span className="wbg-tree-name">{n.name}</span>
               {n.repo?.short ? <span className="wbr-tree-branch mono">{n.repo.short}</span> : null}

@@ -372,6 +372,12 @@ export function clearWorktreeReport(id: string): Promise<void> {
   return request("DELETE", "/v1/workbench/sessions/" + encodeURIComponent(id) + "/worktree");
 }
 
+/* Open a local file in its default macOS app or reveal it in Finder. Refused
+   for remote browsers by the daemon. */
+export function openDesktopFile(path: string, mode: "open" | "reveal"): Promise<void> {
+  return request("POST", "/v1/workbench/file/open", { path, mode });
+}
+
 /* Spec 69 REQ-WA-014: the Claude Code hooks switch (SessionStart + PreToolUse
    pre-edit). The hooks are installed only by the owner's action: "unset" means
    never asked, so the Workbench shows the install notice while needs_install.
