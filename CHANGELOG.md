@@ -7,6 +7,16 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.37] - 2026-12-20
+
+### Changed
+
+- Projects Files panel: Markdown files open in the rendered preview by default, with a Preview/Source toggle.
+
+### Fixed
+
+- Workbench: one pane whose folder no longer exists (for example a deleted worktree) made git resolve fail for every pane, so all spaces showed "is not a git repository" and lost Files, Changes and Worktrees. Each folder now gets its own answer (`missing_dir`, `git_error`, `forbidden_path`), and the empty panel names the real reason with a Retry for read errors.
+
 ## [0.6.0-beta.36] - 2026-12-20
 
 ### Added
