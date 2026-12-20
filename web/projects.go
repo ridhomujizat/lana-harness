@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -40,6 +42,7 @@ type ProjectBackend interface {
 	ProjectSessions(ctx context.Context, project string) ([]core.SessionInfo, error) // top-level, newest first
 	FolderSessions(ctx context.Context, folder string) ([]core.SessionInfo, error)   // top-level, project == "", workspace == folder or inside it
 	SetSessionProject(ctx context.Context, sessionID, project string) error
+	SetSessionsProject(ctx context.Context, sessionIDs []string, project string) error
 	AgentDesk(ctx context.Context, agent string) (Desk, error)
 }
 
@@ -161,12 +164,15 @@ type projectInstructionsJSON struct {
 	Text    string `json:"text"`
 	Size    int64  `json:"size"`
 	ModTime int64  `json:"mod_time"`
+	SHA256  string `json:"sha256,omitempty"`
 }
 
 type projectInstructionsPutRequest struct {
 	File            string `json:"file"`
 	Text            string `json:"text"`
 	ExpectedModTime int64  `json:"expected_mod_time"`
+	ExpectedSHA256  string `json:"expected_sha256,omitempty"`
+	ExpectedExists  *bool  `json:"expected_exists,omitempty"`
 }
 
 var (
@@ -399,26 +405,44 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		s.writeProjectError(w, "create project", err)
 		return
 	}
+	_, statErr := os.Stat(created.Folder)
+	createdDir := errors.Is(statErr, os.ErrNotExist)
 	if err := os.MkdirAll(created.Folder, 0o755); err != nil {
 		_ = store.Delete(created.ID)
 		s.logger.Error("web: create project folder", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 		return
 	}
-	s.writeCreatedProject(w, r.Context(), port, store, created, body.Sessions)
+	if !s.writeCreatedProject(w, r.Context(), port, store, created, body.Sessions) {
+		if createdDir {
+			_ = os.Remove(created.Folder)
+		}
+	}
 }
 
-func (s *Server) writeCreatedProject(w http.ResponseWriter, ctx context.Context, port ProjectBackend, store *projects.Store, created projects.Project, sessions []string) {
-	for _, sessionID := range sessions {
-		if sessionID == "" {
-			continue
-		}
-		if err := port.SetSessionProject(ctx, sessionID, created.ID); err != nil {
+func (s *Server) writeCreatedProject(w http.ResponseWriter, ctx context.Context, port ProjectBackend, store *projects.Store, created projects.Project, sessions []string) bool {
+	ids := nonEmptySessionIDs(sessions)
+	if len(ids) > 0 {
+		if err := port.SetSessionsProject(ctx, ids, created.ID); err != nil {
+			if delErr := store.Delete(created.ID); delErr != nil {
+				s.logger.Error("web: rollback created project", "id", created.ID, "error", delErr)
+			}
 			s.writeProjectError(w, "link project session", err)
-			return
+			return false
 		}
 	}
 	s.writeProject(w, ctx, port, store, created, http.StatusCreated)
+	return true
+}
+
+func nonEmptySessionIDs(raw []string) []string {
+	ids := make([]string, 0, len(raw))
+	for _, id := range raw {
+		if id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 func (s *Server) writeProject(w http.ResponseWriter, ctx context.Context, port ProjectBackend, store *projects.Store, p projects.Project, status int) {
@@ -569,13 +593,24 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		s.writeProjectError(w, "delete project sessions", err)
 		return
 	}
+	ids := make([]string, 0, len(sessions))
 	for _, info := range sessions {
-		if err := port.SetSessionProject(r.Context(), info.ID, ""); err != nil {
+		if info.ID != "" {
+			ids = append(ids, info.ID)
+		}
+	}
+	if len(ids) > 0 {
+		if err := port.SetSessionsProject(r.Context(), ids, ""); err != nil {
 			s.writeProjectError(w, "unlink project session", err)
 			return
 		}
 	}
 	if err := store.Delete(id); err != nil {
+		if len(ids) > 0 {
+			if restoreErr := port.SetSessionsProject(context.WithoutCancel(r.Context()), ids, id); restoreErr != nil {
+				s.logger.Error("web: restore project sessions after failed delete", "id", id, "error", restoreErr)
+			}
+		}
 		s.writeProjectError(w, "delete project", err)
 		return
 	}
@@ -654,18 +689,14 @@ func (s *Server) handleLinkProjectChats(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSONObject(w, r, projectBodyLimit, &body) {
 		return
 	}
-	linked := 0
-	for _, sessionID := range body.SessionIDs {
-		if sessionID == "" {
-			continue
-		}
-		if err := port.SetSessionProject(r.Context(), sessionID, id); err != nil {
+	ids := nonEmptySessionIDs(body.SessionIDs)
+	if len(ids) > 0 {
+		if err := port.SetSessionsProject(r.Context(), ids, id); err != nil {
 			s.writeProjectError(w, "link project chat", err)
 			return
 		}
-		linked++
 	}
-	writeJSON(w, http.StatusOK, linkProjectChatsResponse{Linked: linked})
+	writeJSON(w, http.StatusOK, linkProjectChatsResponse{Linked: len(ids)})
 }
 
 func (s *Server) handleListProjectAttachments(w http.ResponseWriter, r *http.Request) {
@@ -796,6 +827,11 @@ func (s *Server) writeProjectInstructionsError(w http.ResponseWriter, operation 
 	}
 }
 
+func instructionsSHA256(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 func readProjectInstructions(folder string) (projectInstructionsJSON, error) {
 	if err := checkProjectInstructionFolder(folder); err != nil {
 		return projectInstructionsJSON{}, err
@@ -831,6 +867,7 @@ func readProjectInstructions(folder string) (projectInstructionsJSON, error) {
 			Text:    string(data),
 			Size:    int64(len(data)),
 			ModTime: info.ModTime().Unix(),
+			SHA256:  instructionsSHA256(data),
 		}, nil
 	}
 	return projectInstructionsJSON{File: projectInstructionFiles[0], Exists: false, Text: ""}, nil
@@ -888,20 +925,56 @@ func (s *Server) handlePutProjectInstructions(w http.ResponseWriter, r *http.Req
 		s.writeProjectInstructionsError(w, "check project instructions folder", err)
 		return
 	}
+	s.projectInstructionsMu.Lock()
+	defer s.projectInstructionsMu.Unlock()
+
 	target := filepath.Join(p.Folder, name)
 	mode := fs.FileMode(0o644)
-	if info, err := os.Stat(target); err == nil {
+	info, statErr := os.Stat(target)
+	exists := false
+	switch {
+	case statErr == nil:
+		exists = true
+	case errors.Is(statErr, os.ErrNotExist):
+		exists = false
+	default:
+		s.writeProjectInstructionsError(w, "stat project instructions", statErr)
+		return
+	}
+	if body.ExpectedExists != nil && *body.ExpectedExists != exists {
+		writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
+		return
+	}
+	if exists {
 		if !info.Mode().IsRegular() {
 			writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
 			return
 		}
-		if body.ExpectedModTime != info.ModTime().Unix() {
+		if body.ExpectedSHA256 != "" {
+			if info.Size() > projectInstructionsLimit {
+				writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
+				return
+			}
+			current, err := os.ReadFile(target)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
+					return
+				}
+				s.writeProjectInstructionsError(w, "read project instructions", err)
+				return
+			}
+			if instructionsSHA256(current) != body.ExpectedSHA256 {
+				writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
+				return
+			}
+		} else if body.ExpectedModTime != info.ModTime().Unix() {
 			writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
 			return
 		}
 		mode = info.Mode().Perm()
-	} else if !errors.Is(err, os.ErrNotExist) {
-		s.writeProjectInstructionsError(w, "stat project instructions", err)
+	} else if body.ExpectedSHA256 != "" || body.ExpectedModTime > 0 {
+		writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
 		return
 	}
 	tmp, err := os.CreateTemp(p.Folder, ".lana-instructions-*")
@@ -935,7 +1008,7 @@ func (s *Server) handlePutProjectInstructions(w http.ResponseWriter, r *http.Req
 		return
 	}
 	removeTemp = false
-	info, err := os.Stat(target)
+	info, err = os.Stat(target)
 	if err != nil {
 		s.writeProjectInstructionsError(w, "stat written project instructions", err)
 		return
@@ -946,6 +1019,7 @@ func (s *Server) handlePutProjectInstructions(w http.ResponseWriter, r *http.Req
 		Text:    body.Text,
 		Size:    int64(len(body.Text)),
 		ModTime: info.ModTime().Unix(),
+		SHA256:  instructionsSHA256([]byte(body.Text)),
 	})
 }
 

@@ -416,6 +416,8 @@ describe("ProjectInstructionsTab", () => {
         file: "AGENTS.md",
         text: "# Updated",
         expected_mod_time: 1766130000,
+        expected_sha256: undefined,
+        expected_exists: true,
       })
     );
     expect(await screen.findByText("# Updated")).toBeTruthy();
@@ -445,6 +447,8 @@ describe("ProjectInstructionsTab", () => {
         file: "AGENTS.md",
         text: "# New",
         expected_mod_time: 0,
+        expected_sha256: undefined,
+        expected_exists: false,
       })
     );
     expect(await screen.findByText("# New")).toBeTruthy();
@@ -503,6 +507,8 @@ describe("ProjectInstructionsTab", () => {
         file: "AGENTS.md",
         text: "# Via key",
         expected_mod_time: 1766130000,
+        expected_sha256: undefined,
+        expected_exists: true,
       })
     );
     expect(await screen.findByText("# Via key")).toBeTruthy();

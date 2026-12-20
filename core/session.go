@@ -99,6 +99,13 @@ type SessionProjectSetter interface {
 	SetSessionProject(ctx context.Context, sessionID, project string) error
 }
 
+// SessionProjectBatchSetter moves multiple sessions into a project (or out
+// with "") atomically. If any session does not exist, no session is updated
+// and the session-not-found error is returned.
+type SessionProjectBatchSetter interface {
+	SetSessionsProject(ctx context.Context, sessionIDs []string, project string) error
+}
+
 // TurnEventReader is an optional SessionStore extension that reads only the
 // events belonging to one turn of a session, avoiding a full session chain scan
 // when only the latest turn is needed (such as background memory capture).

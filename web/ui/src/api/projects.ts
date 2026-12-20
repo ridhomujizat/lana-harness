@@ -269,6 +269,7 @@ export interface ProjectInstructionsFile {
   text: string;
   size: number;
   mod_time: number;
+  sha256?: string;
 }
 
 export function getProjectInstructions(id: string): Promise<ProjectInstructionsFile> {
@@ -280,7 +281,13 @@ export function getProjectInstructions(id: string): Promise<ProjectInstructionsF
 
 export function saveProjectInstructions(
   id: string,
-  input: { file?: string; text: string; expected_mod_time?: number }
+  input: {
+    file?: string;
+    text: string;
+    expected_mod_time?: number;
+    expected_sha256?: string;
+    expected_exists?: boolean;
+  }
 ): Promise<ProjectInstructionsFile> {
   return request<ProjectInstructionsFile>(
     "PUT",

@@ -553,27 +553,45 @@ func (s *Store) SetSessionTitle(ctx context.Context, sessionID, title, source st
 // projection; updated_at stays, so moving a session does not move it in the
 // list.
 func (s *Store) SetSessionProject(ctx context.Context, sessionID, project string) error {
+	return s.SetSessionsProject(ctx, []string{sessionID}, project)
+}
+
+// SetSessionsProject implements core.SessionProjectBatchSetter. It moves all
+// given sessions into a project (or out with "") inside one SQLite write
+// transaction. If any session does not exist, the transaction rolls back and
+// ErrSessionNotFound is returned so no session is partially moved.
+func (s *Store) SetSessionsProject(ctx context.Context, sessionIDs []string, project string) error {
 	if err := s.assertOpen(); err != nil {
 		return err
 	}
 	return s.withWrite(ctx, func(conn *sql.Conn) error {
-		res, err := conn.ExecContext(ctx, "UPDATE sessions SET project = ? WHERE id = ?", project, sessionID)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			return nil
-		}
-		var count int
-		if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM sessions WHERE id = ?", sessionID).Scan(&count); err != nil {
-			return err
-		}
-		if count == 0 {
-			return ErrSessionNotFound
+		seen := make(map[string]struct{}, len(sessionIDs))
+		for _, sessionID := range sessionIDs {
+			if sessionID == "" {
+				continue
+			}
+			if _, ok := seen[sessionID]; ok {
+				continue
+			}
+			seen[sessionID] = struct{}{}
+			res, err := conn.ExecContext(ctx, "UPDATE sessions SET project = ? WHERE id = ?", project, sessionID)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				continue
+			}
+			var count int
+			if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM sessions WHERE id = ?", sessionID).Scan(&count); err != nil {
+				return err
+			}
+			if count == 0 {
+				return ErrSessionNotFound
+			}
 		}
 		return nil
 	})
