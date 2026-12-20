@@ -56,6 +56,9 @@ vi.mock("./workbench-files", () => ({
       <button type="button" onClick={() => onSelect("src/app.ts")}>
         open file
       </button>
+      <button type="button" onClick={() => onSelect("README.md")}>
+        open readme
+      </button>
     </div>
   ),
 }));
@@ -416,6 +419,98 @@ describe("Project panel (REQ-PJ-033)", () => {
     expect(row?.textContent).toContain("Landing team");
     expect(row?.textContent).not.toContain("landing-team");
     expect(row?.querySelector(".avs")).not.toBeNull();
+  });
+
+  it("renders a Markdown file as a preview by default and switches to source", async () => {
+    vi.mocked(readPlainFile).mockResolvedValue({
+      path: "/Users/me/Projects/postmen/README.md",
+      name: "README.md",
+      dir: "/Users/me/Projects/postmen",
+      kind: "markdown",
+      size: 120,
+      line: 0,
+      col: 0,
+      url: "/v1/workbench/preview/tok/README.md?view=1",
+      raw_url: "/v1/workbench/preview/tok/README.md?raw=1",
+    });
+    vi.mocked(getGitFile).mockResolvedValue({
+      path: "README.md",
+      kind: "text",
+      size: 19,
+      lines: 1,
+      language: "markdown",
+      text: "# Heading in source",
+    });
+    renderPanel();
+    fireEvent.click(await screen.findByText("open readme"));
+
+    const frame = await waitFor(() => {
+      const el = document.querySelector('iframe[title="README.md"]');
+      expect(el).not.toBeNull();
+      return el as HTMLIFrameElement;
+    });
+    expect(frame.tagName).toBe("IFRAME");
+    expect(vi.mocked(readPlainFile)).toHaveBeenCalledWith(
+      "/Users/me/Projects/postmen/README.md"
+    );
+    expect(screen.getByRole("button", { name: "Preview" }).className).toContain("is-on");
+    await waitFor(() =>
+      expect(document.querySelector(".pj-preview")?.textContent).toContain(
+        "markdown · 0 lines · 120 B"
+      )
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
+    await waitFor(() =>
+      expect(document.querySelector(".pj-preview-body")?.textContent).toContain(
+        "# Heading in source"
+      )
+    );
+    expect(document.querySelector('iframe[title="README.md"]')).toBeNull();
+    await waitFor(() =>
+      expect(document.querySelector(".pj-preview")?.textContent).toContain(
+        "markdown · 1 lines · 19 B"
+      )
+    );
+  });
+
+  it("shows a non-Markdown file as source without the Markdown toggle", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByText("open file"));
+    await waitFor(() =>
+      expect(document.querySelector(".pj-preview-body")?.textContent).toContain(
+        "const x = 1;"
+      )
+    );
+    expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Source" })).toBeNull();
+  });
+
+  it("falls back to source when a Markdown file is not a markdown descriptor", async () => {
+    vi.mocked(readPlainFile).mockResolvedValue({
+      path: "/Users/me/Projects/postmen/README.md",
+      kind: "text",
+      size: 19,
+      lines: 1,
+      language: "markdown",
+      text: "# Heading in source",
+    });
+    vi.mocked(getGitFile).mockResolvedValue({
+      path: "README.md",
+      kind: "text",
+      size: 19,
+      lines: 1,
+      language: "markdown",
+      text: "# Heading in source",
+    });
+    renderPanel();
+    fireEvent.click(await screen.findByText("open readme"));
+    await waitFor(() =>
+      expect(document.querySelector(".pj-preview-body")?.textContent).toContain(
+        "# Heading in source"
+      )
+    );
+    expect(document.querySelector('iframe[title="README.md"]')).toBeNull();
   });
 
   it("mentions the selected file in the chat and closes", async () => {
