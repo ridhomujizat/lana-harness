@@ -78,6 +78,7 @@ export function ZoomImage({
   const [box, setBox] = useState<Size>({ w: 0, h: 0 });
   const [img, setImg] = useState<Size>({ w: 0, h: 0 });
   const [view, setView] = useState<View>({ scale: 1, x: 0, y: 0, fit: true });
+  const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   const [idle, setIdle] = useState(false);
   const idleTimer = useRef<number | undefined>(undefined);
@@ -257,10 +258,17 @@ export function ZoomImage({
       onDoubleClick={onDoubleClick}
     >
       {failed ? (
-        <p className="zi-note">Could not load the image.</p>
+        <div className="zi-note" onPointerDown={(event) => event.stopPropagation()}>
+          <p>Could not load the image.</p>
+          <button type="button" className="button-ui button-ui-secondary" onClick={() => {
+            setAttempt((n) => n + 1);
+            setFailed(false);
+          }}>Retry</button>
+        </div>
       ) : (
         <img
           className={"zi-img" + (imgClassName ? " " + imgClassName : "")}
+          key={attempt}
           src={src}
           alt={alt}
           draggable={false}

@@ -91,8 +91,14 @@ func (s *Service) Ask(ctx context.Context, req core.QuestionRequest) (core.Quest
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := Validate(req.Questions); err != nil {
-		return core.QuestionOutcome{}, err
+	if req.Block != nil {
+		if err := ValidateBlock(req.Block); err != nil {
+			return core.QuestionOutcome{}, err
+		}
+	} else {
+		if err := Validate(req.Questions); err != nil {
+			return core.QuestionOutcome{}, err
+		}
 	}
 	timeout := s.Timeout
 	if timeout <= 0 {
@@ -123,6 +129,8 @@ func (s *Service) Ask(ctx context.Context, req core.QuestionRequest) (core.Quest
 		RequestID: requestID,
 		CallID:    req.CallID,
 		ExpiresAt: req.ExpiresAt,
+		State:     core.QuestionStatePending,
+		Block:     req.Block,
 	}
 	if err := s.append(context.WithoutCancel(ctx), req.SessionID, req.TurnID, core.KindQuestionAsked, asked); err != nil {
 		return core.QuestionOutcome{}, err
@@ -140,7 +148,7 @@ func (s *Service) Ask(ctx context.Context, req core.QuestionRequest) (core.Quest
 	var outcome core.QuestionOutcome
 	select {
 	case res := <-result:
-		outcome = s.mapResult(ctx, callCtx, req.Questions, res)
+		outcome = s.mapResult(ctx, callCtx, req, res)
 	case <-requestTimer.C():
 		outcome = unavailable(core.QuestionReasonTimeout)
 	case <-callCtx.Done():
@@ -151,6 +159,7 @@ func (s *Service) Ask(ctx context.Context, req core.QuestionRequest) (core.Quest
 		}
 	}
 
+	outcome.State = OutcomeState(outcome)
 	s.writeAnswered(ctx, req, outcome)
 	return outcome, nil
 }
@@ -170,7 +179,7 @@ func (s *Service) callHook(ctx context.Context, req core.QuestionRequest) (outco
 
 // mapResult turns the responder result into a tool outcome. A missing,
 // unknown, or inconsistent responder result is unavailable no_responder.
-func (s *Service) mapResult(parent, callCtx context.Context, questions []core.Question, res hookResult) core.QuestionOutcome {
+func (s *Service) mapResult(parent, callCtx context.Context, req core.QuestionRequest, res hookResult) core.QuestionOutcome {
 	if parent.Err() != nil {
 		return unavailable(core.QuestionReasonCancelled)
 	}
@@ -185,11 +194,23 @@ func (s *Service) mapResult(parent, callCtx context.Context, questions []core.Qu
 	}
 	switch res.outcome.Status {
 	case core.QuestionStatusAnswered:
-		if !validAnswers(questions, res.outcome.Answers) {
+		if req.Block != nil {
+			if err := ValidateBlockAnswer(req.Block, res.outcome.ActionID, res.outcome.Values); err != nil {
+				slog.Warn("question responder returned invalid block answer", "error", err)
+				return unavailable(core.QuestionReasonNoResponder)
+			}
+			return core.QuestionOutcome{
+				Status:   core.QuestionStatusAnswered,
+				State:    core.QuestionStateAnswered,
+				ActionID: res.outcome.ActionID,
+				Values:   res.outcome.Values,
+			}
+		}
+		if !validAnswers(req.Questions, res.outcome.Answers) {
 			slog.Warn("question responder returned answers that do not match the request")
 			return unavailable(core.QuestionReasonNoResponder)
 		}
-		return core.QuestionOutcome{Status: core.QuestionStatusAnswered, Answers: res.outcome.Answers}
+		return core.QuestionOutcome{Status: core.QuestionStatusAnswered, State: core.QuestionStateAnswered, Answers: res.outcome.Answers}
 	case core.QuestionStatusUnavailable:
 		return unavailable(validReason(res.outcome.Reason))
 	default:
@@ -200,16 +221,23 @@ func (s *Service) mapResult(parent, callCtx context.Context, questions []core.Qu
 
 func (s *Service) writeAnswered(ctx context.Context, req core.QuestionRequest, outcome core.QuestionOutcome) {
 	responder := s.responder(ctx, req.SessionID, outcome)
+	state := outcome.State
+	if state == "" {
+		state = OutcomeState(outcome)
+	}
 	answered := core.QuestionAnswered{
 		V:         core.PayloadVersion,
 		RequestID: req.RequestID,
 		CallID:    req.CallID,
 		Outcome:   eventOutcome(outcome),
+		State:     state,
 		Responder: responder,
 		Reason:    outcome.Reason,
 	}
 	if outcome.Status == core.QuestionStatusAnswered {
 		answered.Answers = outcome.Answers
+		answered.ActionID = outcome.ActionID
+		answered.Values = outcome.Values
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 	defer cancel()

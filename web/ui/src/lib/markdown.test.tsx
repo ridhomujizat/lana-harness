@@ -68,4 +68,20 @@ describe("markdown", () => {
     rerender(<Markdown text={"[[Home]] and [[Home|start]]"} wikiLink={wiki} />);
     expect(wiki).toHaveBeenCalledTimes(2);
   });
+
+  it("unescapes backslash-escaped punctuation without leaving stray slashes", () => {
+    const first = render(<Markdown text={"\\*Desember hanya 20 hari…"} />);
+    expect(first.container.textContent).toBe("*Desember hanya 20 hari…");
+    expect(first.container.querySelector("em")).toBeNull();
+    first.unmount();
+
+    const second = render(<Markdown text={"*a \\* b* and \\\\keep"} />);
+    expect(second.container.textContent).toBe("a * b and \\keep");
+    expect(second.container.querySelector("em.md-em")?.textContent).toBe("a * b");
+    second.unmount();
+
+    const third = render(<Markdown text={"**\\***"} />);
+    expect(third.container.textContent).toBe("*");
+    expect(third.container.querySelector("strong.md-strong")?.textContent).toBe("*");
+  });
 });

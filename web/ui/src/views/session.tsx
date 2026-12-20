@@ -63,11 +63,11 @@ import type {
 } from "../api/sessions";
 import {
   cancelTurn as cancelTurnRequest,
-  compactSession as compactSessionRequest,
   continueSession as continueSessionRequest,
   forkSession as forkSessionRequest,
   sendMessage as sendMessageRequest,
 } from "../api/turns";
+import { startCompaction, useCompaction } from "./session-compaction";
 import { holderText, jobNoticeOf, stopReasonWords } from "../lib/format";
 import { ErrorNotice, Loading, useAnnounce } from "../ui/ui";
 import { Ic } from "../ui/icons";
@@ -2273,24 +2273,21 @@ export function SessionPage({ id, view }: SessionPageProps) {
     }
   }
 
-  async function compactSession() {
-    clearError();
-    try {
-      const result = await compactSessionRequest(id);
-      const text =
-        "Compacted from " +
-        result.tokens_before +
-        " to " +
-        result.tokens_after +
-        " tokens.";
-      showNotice(text, "ok");
-      announce(text);
-      if (refreshRef.current) {
-        refreshRef.current();
-      }
-    } catch (failure) {
-      reportError(failure, "Could not compact the session.");
+  const compacting = useCompaction(id, (outcome) => {
+    if ("error" in outcome) {
+      reportError(outcome.error, "Could not compact the session.");
+      return;
     }
+    const { result } = outcome;
+    const text = "Compacted from " + result.tokens_before + " to " + result.tokens_after + " tokens.";
+    showNotice(text, "ok");
+    announce(text);
+    refreshRef.current?.();
+  });
+
+  function compactSession() {
+    clearError();
+    void startCompaction(id);
   }
 
   async function forkSession() {
@@ -2657,15 +2654,15 @@ export function SessionPage({ id, view }: SessionPageProps) {
           <button
             type="button"
             className="button-ui button-ui-tertiary"
-            disabled={busySession}
+            disabled={busySession || compacting}
             title={
-              busySession
+              busySession || compacting
                 ? "Compact is available on an idle session."
                 : "Compact this session"
             }
             onClick={compactSession}
           >
-            Compact
+            {compacting ? "Compacting…" : "Compact"}
           </button>
           <button
             type="button"

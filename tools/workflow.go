@@ -250,7 +250,9 @@ func (t *workflowTool) list(ctx context.Context) (core.ToolOutput, error) {
 			Argument:     a.Argument,
 		})
 	}
-	return workflowJSON(out)
+	res, err := workflowJSON(out)
+	res.Meta = workflowListMeta(out)
+	return res, err
 }
 
 // workflowTriggerView is one trigger of the get action. Detail is the short
@@ -367,7 +369,10 @@ func (t *workflowTool) run(ctx context.Context, id, ref string) (core.ToolOutput
 	if err != nil {
 		return errorOutput(err.Error())
 	}
-	return workflowJSON(workflowRunDetailOf(detail))
+	view := workflowRunDetailOf(detail)
+	res, err := workflowJSON(view)
+	res.Meta = workflowRunDetailMeta(id, view)
+	return res, err
 }
 
 // workflowRunDetailOf renders one run with its node steps.
@@ -409,7 +414,10 @@ func (t *workflowTool) start(ctx context.Context, tc core.ToolCtx, in workflowIn
 	if err != nil {
 		return errorOutput(err.Error())
 	}
-	return workflowJSON(workflowRunViewOf(run))
+	view := workflowRunViewOf(run)
+	res, err := workflowJSON(view)
+	res.Meta = workflowRunMeta(in.ID, view)
+	return res, err
 }
 
 func (t *workflowTool) cancel(ctx context.Context, id, ref string) (core.ToolOutput, error) {
@@ -417,7 +425,90 @@ func (t *workflowTool) cancel(ctx context.Context, id, ref string) (core.ToolOut
 	if err != nil {
 		return errorOutput(err.Error())
 	}
-	return workflowJSON(workflowRunViewOf(run))
+	view := workflowRunViewOf(run)
+	res, err := workflowJSON(view)
+	res.Meta = workflowRunMeta(id, view)
+	return res, err
+}
+
+func workflowListMeta(view workflowListView) map[string]any {
+	items := make([]map[string]any, 0, len(view.Workflows))
+	for _, wf := range view.Workflows {
+		item := map[string]any{
+			"id":     wf.ID,
+			"name":   wf.Name,
+			"status": wf.Status,
+			"active": wf.Active,
+		}
+		if wf.LastRun != nil {
+			item["last_run"] = map[string]any{
+				"id":          wf.LastRun.ID,
+				"number":      wf.LastRun.Number,
+				"status":      wf.LastRun.Status,
+				"duration_ms": wf.LastRun.DurationMS,
+			}
+		}
+		items = append(items, item)
+	}
+	return map[string]any{
+		"kind":            "workflow_list",
+		"workflows":       items,
+		"attention_count": len(view.Attention),
+	}
+}
+
+func workflowRunMeta(workflowID string, run workflowRunView) map[string]any {
+	meta := map[string]any{
+		"kind":        "workflow_run",
+		"workflow_id": workflowID,
+		"run_id":      run.ID,
+		"number":      run.Number,
+		"status":      run.Status,
+		"trigger":     run.Trigger,
+		"duration_ms": run.DurationMS,
+	}
+	if run.StartedAt != "" {
+		meta["started_at"] = run.StartedAt
+	}
+	if run.Error != "" {
+		meta["error"] = run.Error
+	}
+	return meta
+}
+
+func workflowRunDetailMeta(workflowID string, detail workflowRunDetailView) map[string]any {
+	meta := map[string]any{
+		"kind":        "workflow_run",
+		"workflow_id": workflowID,
+		"run_id":      detail.ID,
+		"number":      detail.Number,
+		"status":      detail.Status,
+		"trigger":     detail.Trigger,
+		"duration_ms": detail.DurationMS,
+	}
+	if detail.StartedAt != "" {
+		meta["started_at"] = detail.StartedAt
+	}
+	if detail.Error != "" {
+		meta["error"] = detail.Error
+	}
+	if len(detail.Nodes) > 0 {
+		nodes := make([]map[string]any, 0, len(detail.Nodes))
+		for _, n := range detail.Nodes {
+			node := map[string]any{
+				"id":          n.ID,
+				"node":        n.Node,
+				"status":      n.Status,
+				"duration_ms": n.DurationMS,
+			}
+			if n.Error != "" {
+				node["error"] = n.Error
+			}
+			nodes = append(nodes, node)
+		}
+		meta["nodes"] = nodes
+	}
+	return meta
 }
 
 // workflowRunLimit resolves the runs page size: default 10, capped at 50.

@@ -544,6 +544,34 @@ function sentAttachment(sessionId: string, file: SentFile): UserAttachment {
   };
 }
 
+function AgentImage({ src, image, onOpen }: { src: string; image: SentFile; onOpen: () => void }) {
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <button
+      type="button"
+      className={"af-img" + (failed ? " is-failed" : "")}
+      aria-label={(failed ? "Retry loading " : "View ") + image.name}
+      title={image.caption || image.name}
+      onClick={failed ? () => {
+        setAttempt((n) => n + 1);
+        setFailed(false);
+      } : onOpen}
+    >
+      {failed ? (
+        <span>Could not load {image.name}. <strong>Retry</strong></span>
+      ) : (
+        <img
+          src={attempt ? src + "?retry=" + attempt : src}
+          loading="lazy"
+          alt={image.caption || image.name}
+          onError={() => setFailed(true)}
+        />
+      )}
+    </button>
+  );
+}
+
 /* AgentFiles shows the files of one agent turn under its reply: images as a
    grid, other files as cards with a download button (REQ-AGF-005). */
 export function AgentFiles({
@@ -567,16 +595,12 @@ export function AgentFiles({
       {images.length > 0 ? (
         <div className={"af-grid" + (images.length === 1 ? " is-single" : "")}>
           {images.map((image, index) => (
-            <button
-              type="button"
-              key={image.key}
-              className="af-img"
-              aria-label={"View " + image.name}
-              title={image.caption || image.name}
-              onClick={() => setOpenImage(index)}
-            >
-              <img src={attachmentURL(sessionId, image.path)} loading="lazy" alt={image.caption || image.name} />
-            </button>
+            <AgentImage
+              key={sessionId + ":" + image.key}
+              src={attachmentURL(sessionId, image.path)}
+              image={image}
+              onOpen={() => setOpenImage(index)}
+            />
           ))}
         </div>
       ) : null}

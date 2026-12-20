@@ -1,5 +1,6 @@
 import { createElement as h, memo, useEffect, useRef, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
+import { ChartBlock } from "./chart-block";
 import { MermaidBlock } from "./mermaid-block";
 
 /* Small, dependency-free markdown renderer for assistant text. It parses a
@@ -27,6 +28,15 @@ const QUOTE_RE = /^ {0,3}>\s?(.*)$/;
 const UL_RE = /^(\s*)[-*+]\s+(.*)$/;
 const OL_RE = /^(\s*)(\d{1,9})[.)]\s+(.*)$/;
 const WORD_CHAR_RE = /[A-Za-z0-9]/;
+const ESCAPABLE_RE = /[\\`*_{}[\]()#+\-.!~|>]/;
+
+function isEscaped(text: string, at: number): boolean {
+  let slashes = 0;
+  for (let i = at - 1; i >= 0 && text[i] === "\\"; i -= 1) {
+    slashes += 1;
+  }
+  return slashes % 2 === 1;
+}
 
 /* The scheme names are kept apart from the separator so no full URL literal
    appears in the shipped assets. */
@@ -125,6 +135,10 @@ function matchEmphasis(
       }
       if (found === start + marker.length) {
         search = found + marker.length;
+        continue;
+      }
+      if (isEscaped(text, found)) {
+        search = found + 1;
         continue;
       }
       if (marker.length === 1 && text[found + 1] === marker) {
@@ -234,6 +248,12 @@ function parseInline(
 
   while (index < text.length) {
     const char = text[index] || "";
+
+    if (char === "\\" && index + 1 < text.length && ESCAPABLE_RE.test(text[index + 1] || "")) {
+      buffer += text[index + 1];
+      index += 2;
+      continue;
+    }
 
     if (char === "`") {
       const end = text.indexOf("`", index + 1);
@@ -444,8 +464,12 @@ function parseFence(
     index += 1;
   }
   const code = content.join("\n");
-  if (language.trim().toLowerCase() === "mermaid") {
+  const langKey = language.trim().toLowerCase();
+  if (langKey === "mermaid") {
     return { node: h(MermaidBlock, { code, language }), next: index };
+  }
+  if (langKey === "chart") {
+    return { node: h(ChartBlock, { code, language }), next: index };
   }
   return { node: renderCode(code, language), next: index };
 }

@@ -7,6 +7,28 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.35] - 2026-12-20
+
+### Added
+
+- Chat charts: a fenced `chart` block holding JSON renders as a chart (area, line, bar, stacked bar, hbar, donut, pie, gauge, scatter, radar, heatmap, funnel), with Show source and copy. Web-channel agents are told how to write one; CLI and Telegram show the JSON.
+- Chat diagrams: web-channel agents are told that fenced `mermaid` blocks render as diagrams.
+- Tool cards: chat tool steps show as cards, in agent chats and in the Workbench chat view for Claude Code, Codex and Antigravity panes.
+- `ask_user` UI blocks: an agent can ask with a confirm, quick replies or a short form; destructive confirms need a hold to confirm.
+- Workbench: the SessionStart hook tells Claude Code, Codex and Antigravity panes that the chat view renders `chart` and `mermaid` blocks.
+
+### Changed
+
+- Quiet turns: a background turn that has nothing to report (`NO_UPDATE`) no longer adds a message to the chat.
+
+### Fixed
+
+- Markdown: backslash escapes (`\*`, `\_` and the like) render as the plain character, also inside bold and italic.
+- Workbench chat view: the taller Claude Code 2.1.353 trust prompt is read and can be answered from the chat; the Codex conversation start time shows in local time; the account chip masks the email.
+- Files an agent sends are stored in the project's storage, and an image that failed to load can be retried.
+- Team and workflow activity no longer shows up in direct agent chats.
+- Session compaction stays locked when you navigate away and back.
+
 ## [0.6.0-beta.34] - 2026-12-20
 
 ### Added

@@ -343,6 +343,14 @@
   line-height: 0;
   cursor: zoom-in;
 }
+.af-img.is-failed {
+  padding: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.af-img.is-failed strong { display: block; color: var(--accent); }
 .af-img:first-child { grid-column: 1 / -1; }
 .af-img img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; }
 .af-grid.is-single .af-img img { aspect-ratio: auto; max-height: 360px; object-fit: contain; }

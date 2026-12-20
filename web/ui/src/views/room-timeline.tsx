@@ -29,7 +29,8 @@ import { RoomSettings } from "./room-settings";
 import type { RoomSettingsTab } from "./room-settings";
 import type { RoomRow, Segment, SendRoomRequest } from "../api/rooms";
 import { listEvents } from "../api/sessions";
-import { cancelTurn, compactSession } from "../api/turns";
+import { startCompaction, useCompaction } from "./session-compaction";
+import { cancelTurn } from "../api/turns";
 import { groupMentions } from "./group-mentions";
 import { NewSessionBanner, SlashMenu, useSlashMenu } from "./slash-menu";
 import { ContextMeter } from "./context-meter";
@@ -637,10 +638,9 @@ export function RoomView({
   const [commandReply, setCommandReply] = useState("");
   const [compact, setCompact] = useState<{
     session: string;
-    phase: "pending" | "done" | "error";
+    phase: "done" | "error";
     message: string;
   } | null>(null);
-  const [usageVersion, setUsageVersion] = useState(0);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [events, setEvents] = useState<Record<string, SessionEvent[]>>({});
   const [hasMore, setHasMore] = useState(false);
@@ -1626,8 +1626,22 @@ export function RoomView({
     return "";
   }, [segments, project, focusSession]);
 
-  const compactStatus = compact?.session === currentWebSessionId ? compact : null;
-  const compacting = compactStatus?.phase === "pending";
+  const compacting = useCompaction(currentWebSessionId, (outcome) => {
+    const session = currentWebSessionId;
+    if ("error" in outcome) {
+      setCompact({ session, phase: "error", message: errorMessage(outcome.error) });
+      return;
+    }
+    const { result } = outcome;
+    setCompact({
+      session, phase: "done",
+      message: "Context compacted · " + result.tokens_before.toLocaleString() + " → " + result.tokens_after.toLocaleString() + " tokens",
+    });
+  });
+  const compactStatus = compacting
+    ? { phase: "pending", message: "Compacting context…" }
+    : compact?.session === currentWebSessionId ? compact : null;
+
   useEffect(() => {
     if (compact?.phase !== "done") return;
     const timer = window.setTimeout(() => setCompact(null), 6000);
@@ -2225,8 +2239,8 @@ export function RoomView({
     }
   }
 
-  async function compactNow() {
-    if (compact?.phase === "pending") return;
+  function compactNow() {
+    if (compacting) return;
     const session = currentWebSessionId;
     setActionError("");
     setCommandReply("");
@@ -2238,17 +2252,8 @@ export function RoomView({
       });
       return;
     }
-    setCompact({ session, phase: "pending", message: "Compacting context…" });
-    try {
-      const result = await compactSession(session);
-      setUsageVersion((version) => version + 1);
-      setCompact({
-        session, phase: "done",
-        message: "Context compacted · " + result.tokens_before.toLocaleString() + " → " + result.tokens_after.toLocaleString() + " tokens",
-      });
-    } catch (failure) {
-      setCompact({ session, phase: "error", message: errorMessage(failure) });
-    }
+    setCompact(null);
+    void startCompaction(session);
   }
 
   /* Spec 94 REQ-PJ-035: arm the next message for another project ("" = the
@@ -3301,7 +3306,7 @@ export function RoomView({
             <span className="room-composer-spacer"></span>
             <ContextMeter
               sessionId={currentWebSessionId || ""}
-              refreshKey={(turnRunning ? "run-" : "idle-") + (liveTurnId || "") + "-" + usageVersion}
+              refreshKey={(turnRunning ? "run-" : "idle-") + (liveTurnId || "")}
               busy={turnRunning || sending || compacting}
               showPercent
               onCompact={compactNow}

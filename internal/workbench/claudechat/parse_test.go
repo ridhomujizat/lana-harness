@@ -384,6 +384,32 @@ func TestParseUnnumberedTrustDialog(t *testing.T) {
 	})
 }
 
+func TestParseTrustDialogTallTerminal(t *testing.T) {
+	lines := []string{
+		"────────────────────────────────────────────────",
+		" Accessing workspace:",
+		" /tmp/project",
+		"",
+		" Quick safety check: Is this a project you created or one you trust?",
+		"",
+		" ❯ No, exit",
+		"   Yes, I trust this folder",
+		"",
+		" Enter to confirm · Esc to cancel",
+	}
+	for range 45 {
+		lines = append(lines, "")
+	}
+	s := ParseScreen(lines)
+	if s.Dialog == nil {
+		t.Fatal("Dialog = nil on tall terminal trust prompt")
+	}
+	wantOptions(t, s.Dialog.Options, []optionWant{
+		{"1", "No, exit", true},
+		{"2", "Yes, I trust this folder", false},
+	})
+}
+
 // TestParsePlanWrappedTitle covers a narrow pane whose plan approval title
 // wraps onto two lines: the join puts the sentence back together.
 func TestParsePlanWrappedTitle(t *testing.T) {

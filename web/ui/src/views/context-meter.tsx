@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage } from "../api/client";
 import { getSessionUsage } from "../api/sessions";
 import type { SessionUsage } from "../api/sessions";
-import { compactSession } from "../api/turns";
+import { startCompaction, useCompaction } from "./session-compaction";
 
 /* The chat's context meter (owner 2026-11-12): a small ring left of the send
    button shows how full the session's context window is; a click opens the
@@ -41,7 +41,6 @@ export function ContextMeter({
 }) {
   const [usage, setUsage] = useState<SessionUsage | null>(null);
   const [open, setOpen] = useState(false);
-  const [compacting, setCompacting] = useState(false);
   const [note, setNote] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -53,6 +52,18 @@ export function ContextMeter({
       .then(setUsage)
       .catch(() => setUsage(null));
   }, [sessionId]);
+
+  const compacting = useCompaction(sessionId, (outcome) => {
+    if ("error" in outcome) {
+      if (!onCompact) setNote(errorMessage(outcome.error));
+      return;
+    }
+    load();
+    if (!onCompact) {
+      const { result } = outcome;
+      setNote("Compacted: " + formatTokens(result.tokens_before) + " → " + formatTokens(result.tokens_after) + " tokens.");
+    }
+  });
 
   useEffect(() => {
     load();
@@ -92,23 +103,14 @@ export function ContextMeter({
   const c = 2 * Math.PI * r;
   const summary = percent + "% · " + formatTokens(used) + "/" + formatTokens(usage.context_window);
 
-  async function compactNow() {
+  function compactNow() {
     if (onCompact) {
       setOpen(false);
       onCompact();
       return;
     }
-    setCompacting(true);
     setNote("");
-    try {
-      const result = await compactSession(sessionId);
-      setNote("Compacted: " + formatTokens(result.tokens_before) + " → " + formatTokens(result.tokens_after) + " tokens.");
-      load();
-    } catch (failure) {
-      setNote(errorMessage(failure));
-    } finally {
-      setCompacting(false);
-    }
+    void startCompaction(sessionId);
   }
 
   return (

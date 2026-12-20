@@ -832,8 +832,16 @@ func (s *Server) openRequestRooms(ctx context.Context, request openRequest) []st
 	if root == "" {
 		root = request.SessionID
 	}
-	if info, err := lookupSessionInfo(ctx, s.backend, root); err == nil && info.Agent != "" {
-		rooms = append(rooms, info.Agent)
+	if info, err := lookupSessionInfo(ctx, s.backend, root); err == nil {
+		if info.Channel == channelWorkflow {
+			return nil
+		}
+		if root != request.SessionID && s.isTeamRoom(info.Agent) {
+			return []string{info.Agent}
+		}
+		if info.Agent != "" {
+			rooms = append(rooms, info.Agent)
+		}
 	}
 	return rooms
 }
@@ -903,7 +911,9 @@ func (s *Server) roomPresence(ctx context.Context, name string, newest *core.Ses
 // roomWorking reports the newest running session of an agent, including child
 // sessions, with its label (REQ-ROOM-006).
 func (s *Server) roomWorking(ctx context.Context, name string) (label string, since int64, sessionID string, ok bool) {
-	sessions, err := s.backend.ListAgentSessions(ctx, core.SessionFilter{Agent: name, Limit: roomWorkingScan})
+	sessions, err := s.backend.ListAgentSessions(ctx, core.SessionFilter{
+		Agent: name, ExcludeChannels: []string{channelWorkflow}, Limit: roomWorkingScan,
+	})
 	if err != nil {
 		s.logger.Debug("web: rooms working scan", "room", name, "error", err)
 		return "", 0, "", false
@@ -917,6 +927,11 @@ func (s *Server) roomWorking(ctx context.Context, name string) (label string, si
 		}
 		if info.ParentSessionID != "" {
 			if elsewhere == nil {
+				// Nested delegates may use a different channel from their root.
+				root := sessionRoot(ctx, s.backend, info.ParentSessionID)
+				if owner, err := lookupSessionInfo(ctx, s.backend, root); err == nil && (owner.Channel == channelWorkflow || s.isTeamRoom(owner.Agent)) {
+					continue
+				}
 				elsewhere = &sessions[i]
 			}
 			continue
@@ -928,35 +943,12 @@ func (s *Server) roomWorking(ctx context.Context, name string) (label string, si
 		return "", 0, "", false
 	}
 	label, since = s.roomRunningLabel(ctx, *elsewhere)
-	// An agent at work in a team room says where, so its own chat row
-	// does not look busy with the owner's chat.
-	if team := s.teamRoomOf(ctx, elsewhere.ParentSessionID); team != "" {
-		label = "Working in " + team
-	}
 	return label, since, elsewhere.ID, true
 }
 
-// teamRoomOf returns the display name of the team room a session belongs to,
-// or "" when its agent is not a team.
-func (s *Server) teamRoomOf(ctx context.Context, sessionID string) string {
-	session, err := s.backend.Session(ctx, sessionID)
-	if err != nil {
-		return ""
-	}
-	room, ok := findRoom(s.backend, session.Agent)
-	if !ok || room.Kind != "team" {
-		return ""
-	}
-	if s.configStore != nil {
-		if file, err := s.configStore.ConfigFile(ctx); err == nil && file.Exists {
-			if document, err := parseTeamDocument(file.Raw); err == nil {
-				if name := mapAgentString(document.Teams[room.Name], "display_name"); name != "" {
-					return name
-				}
-			}
-		}
-	}
-	return room.Name
+func (s *Server) isTeamRoom(name string) bool {
+	room, ok := findRoom(s.backend, name)
+	return ok && room.Kind == "team"
 }
 
 // Keep presence readable in the chat list, notification strip and header.

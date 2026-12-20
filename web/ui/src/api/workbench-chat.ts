@@ -20,6 +20,7 @@ export interface ChatToolResult {
   lines: number;
   truncated: boolean;
   is_error: boolean;
+  meta?: Record<string, unknown>;
 }
 
 export interface ChatQuestionOption {

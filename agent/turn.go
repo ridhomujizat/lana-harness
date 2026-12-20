@@ -53,6 +53,23 @@ type inboxItem struct {
 	attachments []string
 	replyTo     *core.ReplyRef
 	job         *core.JobNotice
+	// quiet marks a wake/routine turn whose reply is hidden when there is no
+	// update to report (Phase 3 quiet turn).
+	quiet bool
+}
+
+// isQuietNoUpdate reports whether a quiet wake turn's final text carries no
+// meaningful update and should be hidden from the chat surface.
+func isQuietNoUpdate(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return true
+	}
+	switch strings.ToUpper(trimmed) {
+	case "NO_UPDATE", "NO_REPLY", "[NO UPDATE]", "[NO_UPDATE]", "NO UPDATE":
+		return true
+	}
+	return false
 }
 
 // notice reports whether the item is a background-job notice. A notice is
@@ -451,21 +468,22 @@ func (rn *Runner) toolCtx(ctx context.Context, resolved resolvedAgent, turnID st
 	}
 	return core.ToolCtx{
 		SessionID: rn.sessionID, TurnID: turnID, AgentName: resolved.name, Workspace: resolved.workspace, Home: rn.reg.home,
-		WorkspaceOnly: resolved.workspaceOnly,
-		Skills:        resolved.skills,
-		SkillWrite:    resolved.cfg.SkillWrite,
-		Questions:     rn.reg.questions,
-		Files:         rn.reg.files,
-		Secrets:       rn.reg.secretReqs,
-		Subagents:     &subagentRunner{reg: rn.reg, allowed: resolved.delegates},
-		Discussions:   rn.discussionRunner(resolved),
-		MCPAdmin:      mcpAdmin,
-		MCPStatus:     rn.reg.ServerStatus,
-		AllowedAgents: resolved.delegates,
-		Depth:         sessionDepth(ctx, rn.reg.store, rn.sessionID),
-		Jobs:          rn.reg.jobs,
-		Sessions:      sessions,
-		Knowledge:     rn.reg.knowledgeService(),
+		WorkspaceOnly:  resolved.workspaceOnly,
+		Skills:         resolved.skills,
+		SkillWrite:     resolved.cfg.SkillWrite,
+		Questions:      rn.reg.questions,
+		Files:          rn.reg.files,
+		AttachmentRoot: rn.reg.attachmentRoot(resolved.info),
+		Secrets:        rn.reg.secretReqs,
+		Subagents:      &subagentRunner{reg: rn.reg, allowed: resolved.delegates},
+		Discussions:    rn.discussionRunner(resolved),
+		MCPAdmin:       mcpAdmin,
+		MCPStatus:      rn.reg.ServerStatus,
+		AllowedAgents:  resolved.delegates,
+		Depth:          sessionDepth(ctx, rn.reg.store, rn.sessionID),
+		Jobs:           rn.reg.jobs,
+		Sessions:       sessions,
+		Knowledge:      rn.reg.knowledgeService(),
 	}
 }
 
@@ -1004,7 +1022,7 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 	writeCtx := context.WithoutCancel(ctx)
 	events := &Events{Store: rn.reg.store, SessionID: rn.sessionID}
 	if !resume.started {
-		if _, err := events.Append(writeCtx, core.EventDraft{Kind: core.KindTurnStart, TurnID: turnID, Payload: core.TurnStart{V: core.PayloadVersion, TurnID: turnID}}); err != nil {
+		if _, err := events.Append(writeCtx, core.EventDraft{Kind: core.KindTurnStart, TurnID: turnID, Payload: core.TurnStart{V: core.PayloadVersion, TurnID: turnID, Quiet: initial.quiet}}); err != nil {
 			slog.Error("failed to write turn/start", "session_id", rn.sessionID, "turn_id", turnID, "error", err)
 			result.StopReason = "error"
 			result.Err = &core.ProviderError{Class: "runtime", Message: err.Error()}
@@ -1699,7 +1717,7 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 				if status == "" {
 					status = core.ToolStatusError
 				}
-				if _, err := events.Append(writeCtx, core.EventDraft{Kind: core.KindToolResult, TurnID: turnID, Payload: core.ToolResultPayload{V: core.PayloadVersion, CallID: calls[i].CallID, Status: status, Output: output.Output, Images: output.Images, SavedChars: output.SavedChars}}); err != nil {
+				if _, err := events.Append(writeCtx, core.EventDraft{Kind: core.KindToolResult, TurnID: turnID, Payload: core.ToolResultPayload{V: core.PayloadVersion, CallID: calls[i].CallID, Status: status, Output: output.Output, Images: output.Images, SavedChars: output.SavedChars, Meta: output.Meta}}); err != nil {
 					runErr = runtimeError(err)
 					reason = "error"
 					goto finished
@@ -1827,7 +1845,8 @@ finished:
 		// loop-guard end keeps its own reason.
 		reason = "max_tokens"
 	}
-	end := core.TurnEnd{V: core.PayloadVersion, TurnID: turnID, Reason: reason, Error: payloadErr}
+	hidden := initial.quiet && reason == "end_turn" && isQuietNoUpdate(lastText)
+	end := core.TurnEnd{V: core.PayloadVersion, TurnID: turnID, Reason: reason, Error: payloadErr, Quiet: initial.quiet, Hidden: hidden}
 	if err := writeTurnEnd(writeCtx, events, core.EventDraft{Kind: core.KindTurnEnd, TurnID: turnID, Payload: end}); err != nil {
 		slog.Error("failed to write turn/end", "session_id", rn.sessionID, "turn_id", turnID, "error", err)
 	}

@@ -15,9 +15,47 @@ export interface QuestionPrompt {
   options: QuestionOption[];
 }
 
+export interface BlockAction {
+  id: string;
+  label: string;
+  style?: "primary" | "danger" | "secondary";
+  hold_to_confirm?: boolean;
+}
+
+export interface QuickReply {
+  id: string;
+  label: string;
+  value?: string;
+}
+
+export interface FormField {
+  id: string;
+  label: string;
+  type: "text" | "textarea" | "select" | "checkbox" | "number";
+  required?: boolean;
+  placeholder?: string;
+  options?: string[];
+  default?: string;
+}
+
+export interface QuestionBlock {
+  kind: "confirm" | "quick_replies" | "form";
+  title?: string;
+  body?: string;
+  risk?: string;
+  destructive?: boolean;
+  actions?: BlockAction[];
+  quick_replies?: QuickReply[];
+  fields?: FormField[];
+}
+
+export type QuestionBlockState = "pending" | "answered" | "expired" | "closed";
+
 export interface QuestionEvent {
   request_id: string;
   questions: QuestionPrompt[];
+  block?: QuestionBlock;
+  state?: QuestionBlockState;
   expires_at: number;
   /* Optional on the wire: the SSE event carries request_id, questions, and
      expires_at; the session log adds call_id (and a turn id). */
@@ -37,6 +75,8 @@ export interface QuestionAnswerEntry {
 export interface QuestionAnswerRequest {
   answers?: QuestionAnswerEntry[];
   skip_all?: boolean;
+  action_id?: string;
+  values?: Record<string, string>;
 }
 
 export interface QuestionAnswerResponse {

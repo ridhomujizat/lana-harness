@@ -1361,15 +1361,32 @@ func dialogKind(lines []string, title string, titleIdx, firstOpt int) string {
 // prompt: a hint "Enter to confirm"/"Enter to select" and a ❯-marked line whose
 // siblings are the other options.
 func parseUnnumbered(lines []string, start int) *Dialog {
-	if start > len(lines) {
-		start = len(lines)
+	end := len(lines)
+	for end > 0 && strings.TrimSpace(lines[end-1]) == "" {
+		end--
 	}
-	if !containsAny(lines[start:], "Enter to confirm") && !containsAny(lines[start:], "Enter to select") {
+	if end == 0 {
+		return nil
+	}
+	if start > end {
+		start = end
+	}
+	if scoped := end - dialogScope; scoped < start {
+		if scoped < 0 {
+			scoped = 0
+		}
+		start = scoped
+	}
+	window := lines[start:end]
+	hasHint := containsAny(window, "Enter to confirm") ||
+		containsAny(window, "Enter to select") ||
+		(containsAny(window, "Esc to cancel") && (containsAny(window, "trust this folder") || containsAny(window, "No, exit")))
+	if !hasHint {
 		return nil
 	}
 	_, boxMid, hasBox := findInputBox(lines)
 	marker := -1
-	for i := start; i < len(lines); i++ {
+	for i := start; i < end; i++ {
 		if hasBox && i == boxMid {
 			continue
 		}
@@ -1389,7 +1406,7 @@ func parseUnnumbered(lines []string, start int) *Dialog {
 		}
 		group = append([]int{i}, group...)
 	}
-	for i := marker + 1; i < len(lines); i++ {
+	for i := marker + 1; i < end; i++ {
 		if !siblingOption(lines[i], mi) {
 			break
 		}
@@ -1414,14 +1431,17 @@ func parseUnnumbered(lines []string, start int) *Dialog {
 }
 
 // siblingOption reports whether a line is a sibling option of an unnumbered
-// list: a non-blank, non-rule line indented to the label column of a ❯ marker
-// (the three cells the "❯ " marker occupies, or two).
+// list: a non-blank, non-rule line indented to the label column of a ❯ marker.
 func siblingOption(line string, markerIndent int) bool {
-	if strings.TrimSpace(line) == "" || isRule(line) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || isRule(line) {
+		return false
+	}
+	if strings.HasPrefix(trimmed, "Enter to ") || strings.HasPrefix(trimmed, "Esc to ") || trimmed == "Security guide" {
 		return false
 	}
 	d := leadingIndent(line)
-	return d == markerIndent+2 || d == markerIndent+3
+	return d >= markerIndent+1 && d <= markerIndent+4
 }
 
 // isRule reports whether a line is made only of horizontal rule characters.

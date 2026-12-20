@@ -57,10 +57,11 @@ type Diff struct {
 
 // ToolResult is a tool call's output.
 type ToolResult struct {
-	Text      string `json:"text"`
-	Lines     int    `json:"lines"`
-	Truncated bool   `json:"truncated"`
-	IsError   bool   `json:"is_error"`
+	Text      string         `json:"text"`
+	Lines     int            `json:"lines"`
+	Truncated bool           `json:"truncated"`
+	IsError   bool           `json:"is_error"`
+	Meta      map[string]any `json:"meta,omitempty"`
 }
 
 // AgentRef points at the subagent an Agent / Task tool call launched

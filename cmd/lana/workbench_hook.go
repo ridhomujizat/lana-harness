@@ -143,7 +143,16 @@ func workbenchHookText(id, root string) string {
 		"The Workbench chat view renders fenced ```mermaid code blocks as diagrams.\n" +
 		"When a diagram explains something better than text (a flow, a sequence,\n" +
 		"states, an architecture), draw it in a ```mermaid block. Keep labels\n" +
-		"short; quote labels that hold punctuation.\n"
+		"short; quote labels that hold punctuation.\n" +
+		"The Workbench chat view also renders fenced ```chart code blocks that hold\n" +
+		"JSON as charts. When numbers compare or change over time, show them in a\n" +
+		"```chart block. Types: area, line, bar (stacked, points), hbar, donut, pie,\n" +
+		"gauge, scatter, radar, heatmap, funnel. area/line/bar/hbar/radar take\n" +
+		"{type,title,unit,labels,series:[{name,values,color}]}; donut/pie/funnel take\n" +
+		"{type,title,unit,items:[{label,value,color}]}; gauge takes\n" +
+		"{type,title,unit,value,min,max,target,label}; scatter takes\n" +
+		"{type,title,x_label,y_label,series:[{name,points:[{x,y,r,label}]}]}; heatmap\n" +
+		"takes {type,title,rows,cols,values:[[...]]}. Keep a chart under 400 points.\n"
 }
 
 // gitTopLevel returns the root of the git worktree that holds dir, or dir

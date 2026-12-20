@@ -53,6 +53,9 @@ func TestWorkbenchHookInsidePane(t *testing.T) {
 	if !strings.Contains(text, "renders fenced ```mermaid code blocks as diagrams") {
 		t.Errorf("context = %q, want the mermaid sentence", text)
 	}
+	if !strings.Contains(text, "renders fenced ```chart code blocks") {
+		t.Errorf("context = %q, want the chart sentence", text)
+	}
 }
 
 func TestWorkbenchHookOutsidePane(t *testing.T) {

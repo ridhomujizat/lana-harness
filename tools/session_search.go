@@ -102,9 +102,13 @@ func (t *sessionSearchTool) discovery(ctx context.Context, tc core.ToolCtx, quer
 		return errorOutput(err.Error())
 	}
 	if len(hits) == 0 {
-		return successOutput(sessionSearchNoMatch(query))
+		out, err := successOutput(sessionSearchNoMatch(query))
+		out.Meta = sessionSearchHitsMeta(query, nil)
+		return out, err
 	}
-	return successOutput(sessionSearchCut(formatSessionHits(query, hits)))
+	out, err := successOutput(sessionSearchCut(formatSessionHits(query, hits)))
+	out.Meta = sessionSearchHitsMeta(query, hits)
+	return out, err
 }
 
 // scroll runs the read-around mode (REQ-SSR-013).
@@ -113,7 +117,53 @@ func (t *sessionSearchTool) scroll(ctx context.Context, tc core.ToolCtx, session
 	if err != nil {
 		return errorOutput(err.Error())
 	}
-	return successOutput(sessionSearchCut(formatSessionWindow(info, rows, aroundSeq)))
+	out, err := successOutput(sessionSearchCut(formatSessionWindow(info, rows, aroundSeq)))
+	out.Meta = sessionSearchWindowMeta(info, rows, aroundSeq)
+	return out, err
+}
+
+func sessionSearchHitsMeta(query string, hits []core.TextHit) map[string]any {
+	items := make([]map[string]any, 0, len(hits))
+	for _, hit := range hits {
+		items = append(items, map[string]any{
+			"session_id": hit.Session.ID,
+			"agent":      hit.Session.Agent,
+			"channel":    hit.Session.Channel,
+			"title":      hit.Session.Title,
+			"seq":        hit.Row.Seq,
+			"role":       sessionSearchRole(hit.Row.Role, hit.Session.Agent),
+			"snippet":    sessionSearchClip(hit.Snippet, sessionSearchContextCut),
+			"created_at": hit.Row.CreatedAt,
+		})
+	}
+	return map[string]any{
+		"kind":    "session_search",
+		"mode":    "search",
+		"query":   query,
+		"results": items,
+	}
+}
+
+func sessionSearchWindowMeta(info core.SessionInfo, rows []core.TextRow, aroundSeq int64) map[string]any {
+	items := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, map[string]any{
+			"seq":        row.Seq,
+			"role":       sessionSearchRole(row.Role, info.Agent),
+			"text":       sessionSearchClip(row.Text, sessionSearchContextCut),
+			"created_at": row.CreatedAt,
+		})
+	}
+	return map[string]any{
+		"kind":       "session_search",
+		"mode":       "window",
+		"session_id": info.ID,
+		"agent":      info.Agent,
+		"channel":    info.Channel,
+		"title":      info.Title,
+		"around_seq": aroundSeq,
+		"rows":       items,
+	}
 }
 
 func sessionSearchNoMatch(query string) string {

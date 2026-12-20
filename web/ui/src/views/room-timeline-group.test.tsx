@@ -577,6 +577,46 @@ describe("Group composer and mentions", () => {
     expect(sendToRoom).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps compact locked only in the pending session across navigation", async () => {
+    installEvents([userText(1, "t1", "Earlier question")]);
+    const usage = {
+      context_tokens: 800, context_window: 1000, compact_at: 900,
+      input_tokens: 800, output_tokens: 0, cached_input_tokens: 0,
+    };
+    vi.mocked(getSessionUsage).mockResolvedValueOnce(usage).mockResolvedValueOnce(usage)
+      .mockResolvedValueOnce(usage).mockResolvedValueOnce({ ...usage, context_tokens: 150 });
+    let finish!: (result: { tokens_before: number; tokens_after: number }) => void;
+    vi.mocked(compactSession).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const first = render(<RoomView room={teamRoom()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Context window 80%/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Compact context" }));
+    first.unmount();
+
+    vi.mocked(roomSegments).mockResolvedValueOnce({
+      segments: [segment({ session_id: "s_other" })], has_more: false,
+    });
+    const other = render(<RoomView room={agentRoom()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Context window 80%/ }));
+    expect(screen.queryByText("Compacting context…")).toBeNull();
+    expect((screen.getByRole("button", { name: "Compact context" }) as HTMLButtonElement).disabled).toBe(false);
+    other.unmount();
+
+    render(<RoomView room={teamRoom()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Context window 80%/ }));
+    expect(screen.getByText("Compacting context…")).toBeTruthy();
+    const button = screen.getByRole("button", { name: /Compact/ }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "Commands" }));
+    fireEvent.click(screen.getByRole("option", { name: "Compact /compact" }));
+    expect(compactSession).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ tokens_before: 800, tokens_after: 150 }));
+    expect(screen.getByText(/800 → 150 tokens/)).toBeTruthy();
+    const refreshed = await screen.findByRole("button", { name: /Context window 15%/ });
+    if (!screen.queryByRole("dialog", { name: "Context window" })) fireEvent.click(refreshed);
+    expect((screen.getByRole("button", { name: "Compact context" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("runs /compact in a direct room and recovers after an API failure", async () => {
     installEvents([userText(1, "t1", "Earlier question")]);
     vi.mocked(compactSession).mockRejectedValueOnce(new ApiError(409, "busy", "Could not compact"));
