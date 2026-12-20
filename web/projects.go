@@ -950,25 +950,24 @@ func (s *Server) handlePutProjectInstructions(w http.ResponseWriter, r *http.Req
 			writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
 			return
 		}
-		if body.ExpectedSHA256 != "" {
-			if info.Size() > projectInstructionsLimit {
+		if body.ExpectedSHA256 == "" {
+			writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
+			return
+		}
+		if info.Size() > projectInstructionsLimit {
+			writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
+			return
+		}
+		current, err := os.ReadFile(target)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
 				writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
 				return
 			}
-			current, err := os.ReadFile(target)
-			if err != nil {
-				if errors.Is(err, os.ErrNotExist) {
-					writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
-					return
-				}
-				s.writeProjectInstructionsError(w, "read project instructions", err)
-				return
-			}
-			if instructionsSHA256(current) != body.ExpectedSHA256 {
-				writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
-				return
-			}
-		} else if body.ExpectedModTime != info.ModTime().Unix() {
+			s.writeProjectInstructionsError(w, "read project instructions", err)
+			return
+		}
+		if instructionsSHA256(current) != body.ExpectedSHA256 {
 			writeAPIError(w, http.StatusConflict, "stale_file", "file changed on disk")
 			return
 		}

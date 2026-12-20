@@ -851,12 +851,13 @@ func TestProjectInstructionsWrite(t *testing.T) {
 		t.Fatalf("new file mode = %o, want 0644", info.Mode().Perm())
 	}
 
-	// An existing file keeps its mode and requires the current mod time.
+	// An existing file keeps its mode and requires the current content hash.
 	if err := os.Chmod(target, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	resp = serveProject(t, s, http.MethodPut, path, projectJSONBody(t, map[string]any{
 		"file": "AGENTS.md", "text": "# New\n", "expected_mod_time": got.ModTime,
+		"expected_sha256": got.SHA256, "expected_exists": true,
 	}), cookie, csrf)
 	if resp.code != http.StatusOK {
 		t.Fatalf("PUT existing status = %d, body = %s", resp.code, resp.body)
@@ -909,19 +910,23 @@ func TestProjectInstructionsStale(t *testing.T) {
 	resp.json(t, &got)
 
 	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
-		"file": "AGENTS.md", "text": "mine", "expected_mod_time": got.ModTime - 1,
+		"file": "AGENTS.md", "text": "mine", "expected_mod_time": got.ModTime,
+	}), cookie, csrf)
+	assertProjectError(t, resp, http.StatusConflict, "stale_file")
+	if data, err := os.ReadFile(target); err != nil || string(data) != "old" {
+		t.Fatalf("legacy write without sha256 changed the file: %q, err = %v", data, err)
+	}
+
+	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
+		"file": "AGENTS.md", "text": "mine", "expected_mod_time": got.ModTime, "expected_sha256": "deadbeef", "expected_exists": true,
 	}), cookie, csrf)
 	assertProjectError(t, resp, http.StatusConflict, "stale_file")
 	if data, err := os.ReadFile(target); err != nil || string(data) != "old" {
 		t.Fatalf("stale write changed the file: %q, err = %v", data, err)
 	}
 
-	info, err := os.Stat(target)
-	if err != nil {
-		t.Fatal(err)
-	}
 	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
-		"file": "AGENTS.md", "text": "mine", "expected_mod_time": info.ModTime().Unix(),
+		"file": "AGENTS.md", "text": "mine", "expected_mod_time": got.ModTime, "expected_sha256": got.SHA256, "expected_exists": true,
 	}), cookie, csrf)
 	if resp.code != http.StatusOK {
 		t.Fatalf("PUT current status = %d, body = %s", resp.code, resp.body)
@@ -971,6 +976,17 @@ func TestProjectInstructionsSameSecondEditAndDelete(t *testing.T) {
 	assertProjectError(t, resp, http.StatusConflict, "stale_file")
 	if data, err := os.ReadFile(target); err != nil || string(data) != "external-edit" {
 		t.Fatalf("same-second conflict overwrote file: %q, err = %v", data, err)
+	}
+
+	// Legacy client sending only expected_mod_time on the same second also gets 409.
+	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
+		"file":              "AGENTS.md",
+		"text":              "legacy-overwrite",
+		"expected_mod_time": got.ModTime,
+	}), cookie, csrf)
+	assertProjectError(t, resp, http.StatusConflict, "stale_file")
+	if data, err := os.ReadFile(target); err != nil || string(data) != "external-edit" {
+		t.Fatalf("legacy same-second write overwrote file: %q, err = %v", data, err)
 	}
 
 	// Simulate the file being deleted after the editor opened.
