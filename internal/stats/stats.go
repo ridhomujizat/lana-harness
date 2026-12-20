@@ -278,11 +278,15 @@ func Aggregate(r Range, agent string, events []core.ScannedEvent, logs []logring
 			if !decode(event.Payload, &payload) {
 				continue
 			}
-			addTotals(payload.Usage)
-			addSeries(event.CreatedAt, payload.Usage)
+			// Subtract child subagent usage rolled into the parent step so
+			// global totals, series, model rows, and agent rows count every
+			// model call exactly once (the child's own step/end records it).
+			direct := directStepUsage(payload)
+			addTotals(direct)
+			addSeries(event.CreatedAt, direct)
 			row := sources["turn"]
 			row.Count++
-			addSourceTokens(row, payload.Usage)
+			addSourceTokens(row, direct)
 			key := [2]string{payload.Provider, payload.Model}
 			model, ok := modelRows[key]
 			if !ok {
@@ -290,13 +294,13 @@ func Aggregate(r Range, agent string, events []core.ScannedEvent, logs []logring
 				modelRows[key] = model
 			}
 			model.Requests++
-			model.InputTokens += payload.Usage.InputTokens
-			model.CachedInputTokens += payload.Usage.CachedInputTokens
-			model.OutputTokens += payload.Usage.OutputTokens
+			model.InputTokens += direct.InputTokens
+			model.CachedInputTokens += direct.CachedInputTokens
+			model.OutputTokens += direct.OutputTokens
 			agent := agentRow(event.Agent)
-			agent.InputTokens += payload.Usage.InputTokens
-			agent.CachedInputTokens += payload.Usage.CachedInputTokens
-			agent.OutputTokens += payload.Usage.OutputTokens
+			agent.InputTokens += direct.InputTokens
+			agent.CachedInputTokens += direct.CachedInputTokens
+			agent.OutputTokens += direct.OutputTokens
 		case core.KindCompactionSummary:
 			var payload core.CompactionSummary
 			if !decode(event.Payload, &payload) {
@@ -684,6 +688,14 @@ func cutRunes(s string, n int) string {
 		return s
 	}
 	return string(runes[:n])
+}
+
+func directStepUsage(payload core.StepEnd) core.Usage {
+	return core.Usage{
+		InputTokens:       max(0, payload.Usage.InputTokens-payload.ChildUsage.InputTokens),
+		OutputTokens:      max(0, payload.Usage.OutputTokens-payload.ChildUsage.OutputTokens),
+		CachedInputTokens: max(0, payload.Usage.CachedInputTokens-payload.ChildUsage.CachedInputTokens),
+	}
 }
 
 func decode(payload json.RawMessage, dst any) bool {

@@ -107,6 +107,10 @@ type StepEnd struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 	Usage    Usage  `json:"usage"`
+	// ChildUsage is the portion of Usage that came from child subagent turns
+	// run during this step (REQ-TEAM-013). Stats subtracts it so global
+	// dashboards count every model call once.
+	ChildUsage Usage `json:"child_usage,omitempty"`
 	// Effort is the reasoning effort sent to the model that answered the
 	// step (spec 76 REQ-MES-003); empty when none was sent.
 	Effort string `json:"effort,omitempty"`

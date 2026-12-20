@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"runtime"
 	"testing"
 
 	"github.com/ridhomujizat/lana-harness/core"
@@ -67,9 +68,34 @@ func TestStepUsageIncludesChildUsage(t *testing.T) {
 	if got := stepUsageFor(t, h, parent.ID, 1); got.InputTokens != 150 || got.OutputTokens != 30 {
 		t.Fatalf("parent step usage=%+v want 150/30", got)
 	}
+	if got := stepPayloadFor(t, h, parent.ID, 1).ChildUsage; got.InputTokens != 50 || got.OutputTokens != 10 {
+		t.Fatalf("parent step child_usage=%+v want 50/10", got)
+	}
 	if got := stepUsageFor(t, h, children[0].ID, 1); got.InputTokens != 50 || got.OutputTokens != 10 {
 		t.Fatalf("child step usage=%+v want 50/10", got)
 	}
+}
+
+func stepPayloadFor(t *testing.T, h *harness, sessionID string, step int) core.StepEnd {
+	t.Helper()
+	events, err := h.store.ChainEvents(context.Background(), sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if event.Kind != core.KindStepEnd {
+			continue
+		}
+		var payload core.StepEnd
+		if err := json.Unmarshal(event.Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Step == step {
+			return payload
+		}
+	}
+	t.Fatalf("no step/end for session %s step %d", sessionID, step)
+	return core.StepEnd{}
 }
 
 // nilUsageTool is a tool result without child usage.
@@ -105,4 +131,61 @@ func TestStepUsageIgnoresNilChildUsage(t *testing.T) {
 	if got := stepUsageFor(t, h, h.info.ID, 1); got.InputTokens != 100 || got.OutputTokens != 20 {
 		t.Fatalf("step usage=%+v want 100/20", got)
 	}
+}
+
+func TestConsumeStreamLinearAllocsAndSignedOrder(t *testing.T) {
+	h := newHarness(t, mock.Script{}, map[string]core.AgentConfig{
+		"assistant": {Provider: "mock", Model: "m"},
+	})
+	// Signed thinking interleaving preserves response order: text, thinking, text, tool_use, text.
+	var ordered []core.ContentBlock
+	signedStream := func(yield func(core.ChatEvent, error) bool) {
+		yield(core.ChatEvent{Kind: core.ChatTextDelta, Text: "ab"}, nil)
+		yield(core.ChatEvent{Kind: core.ChatTextDelta, Text: "cd"}, nil)
+		yield(core.ChatEvent{Kind: core.ChatBlock, Block: core.ContentBlock{Kind: core.BlockThinking, Text: "t1", Signature: "sig1"}}, nil)
+		yield(core.ChatEvent{Kind: core.ChatTextDelta, Text: "ef"}, nil)
+		yield(core.ChatEvent{Kind: core.ChatBlock, Block: core.ContentBlock{Kind: core.BlockToolUse, ID: "c1", Name: "read", Input: json.RawMessage(`{}`)}}, nil)
+		yield(core.ChatEvent{Kind: core.ChatTextDelta, Text: "gh"}, nil)
+		yield(core.ChatEvent{Kind: core.ChatStop, StopReason: "tool_use"}, nil)
+	}
+	runner := &Runner{reg: h.reg, sessionID: h.info.ID}
+	text, _, _, _, stop, _, err := runner.consumeStream(context.Background(), signedStream, "turn1", &ordered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != "abcdefgh" || stop != "tool_use" {
+		t.Fatalf("text=%q stop=%q", text, stop)
+	}
+	if len(ordered) != 5 || ordered[0].Text != "abcd" || ordered[1].Signature != "sig1" || ordered[2].Text != "ef" || ordered[3].Kind != core.BlockToolUse || ordered[4].Text != "gh" {
+		t.Fatalf("ordered=%+v", ordered)
+	}
+
+	// 8,000 four-byte deltas should allocate far below the old ~135 MB quadratic behavior.
+	const deltas = 8000
+	manyDeltas := func(yield func(core.ChatEvent, error) bool) {
+		yield(core.ChatEvent{Kind: core.ChatBlock, Block: core.ContentBlock{Kind: core.BlockThinking, Text: "t", Signature: "sig"}}, nil)
+		for i := 0; i < deltas; i++ {
+			if !yield(core.ChatEvent{Kind: core.ChatTextDelta, Text: "abcd"}, nil) {
+				return
+			}
+		}
+		yield(core.ChatEvent{Kind: core.ChatStop, StopReason: "end_turn"}, nil)
+	}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	var ord []core.ContentBlock
+	got, _, _, _, _, _, err := runner.consumeStream(context.Background(), manyDeltas, "turn2", &ord)
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != deltas*4 || len(ord) != 2 || len(ord[1].Text) != deltas*4 {
+		t.Fatalf("unexpected lengths: got=%d ord=%+v", len(got), len(ord))
+	}
+	allocated := after.TotalAlloc - before.TotalAlloc
+	if allocated > 16<<20 {
+		t.Fatalf("consumeStream allocated %d bytes for 8000 deltas (want << 16 MB, was ~136 MB)", allocated)
+	}
+	t.Logf("consumeStream 8000 deltas allocated %.2f MB", float64(allocated)/(1024*1024))
 }

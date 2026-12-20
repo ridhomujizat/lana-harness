@@ -362,3 +362,41 @@ func TestParseRangeCoversAPIDSH001(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateDoesNotDoubleCountChildUsage(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	r, err := ParseRange("24h", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := r.From + int64(time.Hour/time.Millisecond)
+	events := []core.ScannedEvent{
+		event(t, core.KindStepEnd, "parent", "coder", "t1", at, core.StepEnd{
+			V: 1, Step: 1, Provider: "mock", Model: "parent-model",
+			Usage:      core.Usage{InputTokens: 150, OutputTokens: 30, CachedInputTokens: 15},
+			ChildUsage: core.Usage{InputTokens: 50, OutputTokens: 10, CachedInputTokens: 5},
+		}),
+		event(t, core.KindStepEnd, "child", "explorer", "t2", at, core.StepEnd{
+			V: 1, Step: 1, Provider: "mock", Model: "child-model",
+			Usage: core.Usage{InputTokens: 50, OutputTokens: 10, CachedInputTokens: 5},
+		}),
+	}
+	d := Aggregate(r, "", events, nil)
+	if d.Summary.InputTokens != 150 || d.Summary.OutputTokens != 30 || d.Summary.CachedInputTokens != 15 {
+		t.Fatalf("summary = %+v, want 150/30/15", d.Summary)
+	}
+	wantModels := []ModelRow{
+		{Provider: "mock", Model: "child-model", Requests: 1, InputTokens: 50, CachedInputTokens: 5, OutputTokens: 10},
+		{Provider: "mock", Model: "parent-model", Requests: 1, InputTokens: 100, CachedInputTokens: 10, OutputTokens: 20},
+	}
+	if !reflect.DeepEqual(d.ByModel, wantModels) {
+		t.Fatalf("by_model = %+v, want %+v", d.ByModel, wantModels)
+	}
+	wantAgents := []AgentRow{
+		{Agent: "coder", InputTokens: 100, CachedInputTokens: 10, OutputTokens: 20},
+		{Agent: "explorer", InputTokens: 50, CachedInputTokens: 5, OutputTokens: 10},
+	}
+	if !reflect.DeepEqual(d.ByAgent, wantAgents) {
+		t.Fatalf("by_agent = %+v, want %+v", d.ByAgent, wantAgents)
+	}
+}
