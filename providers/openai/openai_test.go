@@ -265,3 +265,71 @@ func TestProviderErrorHTTP(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestSSEErrorAfterPartialText(t *testing.T) {
+	cases := []struct {
+		name      string
+		body      string
+		wantClass string
+	}{
+		{
+			name: "error object chunk",
+			body: "data: {\"choices\":[{\"delta\":{\"content\":\"part\"}}]}\n\n" +
+				"data: {\"error\":{\"message\":\"upstream failed\",\"code\":\"server_error\"}}\n\n" +
+				"data: [DONE]\n\n",
+			wantClass: "server",
+		},
+		{
+			name: "rate limit error chunk",
+			body: "data: {\"choices\":[{\"delta\":{\"content\":\"part\"}}]}\n\n" +
+				"data: {\"error\":{\"message\":\"Rate limit exceeded\",\"status\":429}}\n\n",
+			wantClass: "rate_limit",
+		},
+		{
+			name: "event error frame",
+			body: "data: {\"choices\":[{\"delta\":{\"content\":\"part\"}}]}\n\n" +
+				"event: error\n" +
+				"data: {\"error\":{\"message\":\"context length exceeded\",\"code\":\"context_length_exceeded\"}}\n\n",
+			wantClass: "context_length",
+		},
+		{
+			name: "finish_reason error",
+			body: "data: {\"choices\":[{\"delta\":{\"content\":\"part\"}}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"error\"}]}\n\n" +
+				"data: [DONE]\n\n",
+			wantClass: "server",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			adapter, _ := NewAdapter("p", Config{BaseURL: srv.URL}, nil)
+			stream, err := adapter.Stream(context.Background(), core.ChatRequest{Model: "m"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gotErr error
+			sawStop := false
+			for ev, err := range stream {
+				if err != nil {
+					gotErr = err
+					break
+				}
+				if ev.Kind == core.ChatStop {
+					sawStop = true
+				}
+			}
+			if sawStop {
+				t.Fatal("stream emitted ChatStop after error")
+			}
+			var pe *core.ProviderError
+			if !errors.As(gotErr, &pe) || pe.Class != tc.wantClass {
+				t.Fatalf("err=%v, want class %s", gotErr, tc.wantClass)
+			}
+		})
+	}
+}

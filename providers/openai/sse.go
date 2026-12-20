@@ -13,6 +13,7 @@ import (
 
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/id"
+	"github.com/ridhomujizat/lana-harness/router"
 )
 
 type chunkDelta struct {
@@ -85,8 +86,9 @@ func (u chunkUsage) cachedTokens() int64 {
 }
 
 type chunk struct {
-	Choices []chunkChoice `json:"choices"`
-	Usage   *chunkUsage   `json:"usage"`
+	Choices []chunkChoice   `json:"choices"`
+	Usage   *chunkUsage     `json:"usage"`
+	Error   json.RawMessage `json:"error"`
 }
 
 type toolAccumulator struct {
@@ -104,14 +106,23 @@ func (a *Adapter) readSSE(ctx context.Context, body io.ReadCloser) core.ChatStre
 		acc := map[int]*toolAccumulator{}
 		var finish string
 		var usage *chunkUsage
-		var reasoning strings.Builder
+		reasoning := strings.Builder{}
 		sawDone := false
+		eventType := ""
 		for scanner.Scan() {
 			if err := ctx.Err(); err != nil {
 				yield(core.ChatEvent{}, err)
 				return
 			}
 			line := strings.TrimSuffix(scanner.Text(), "\r")
+			if line == "" {
+				eventType = ""
+				continue
+			}
+			if strings.HasPrefix(line, "event:") {
+				eventType = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+				continue
+			}
 			if !strings.HasPrefix(line, "data:") {
 				continue
 			}
@@ -123,9 +134,17 @@ func (a *Adapter) readSSE(ctx context.Context, body io.ReadCloser) core.ChatStre
 				sawDone = true
 				break
 			}
+			if eventType == "error" {
+				yield(core.ChatEvent{}, streamError([]byte(data)))
+				return
+			}
 			var c chunk
 			if err := json.Unmarshal([]byte(data), &c); err != nil {
 				yield(core.ChatEvent{}, &core.ProviderError{Class: "server", Message: "invalid response"})
+				return
+			}
+			if errRaw := strings.TrimSpace(string(c.Error)); errRaw != "" && errRaw != "null" {
+				yield(core.ChatEvent{}, streamError([]byte(errRaw)))
 				return
 			}
 			if c.Usage != nil {
@@ -174,6 +193,10 @@ func (a *Adapter) readSSE(ctx context.Context, body io.ReadCloser) core.ChatStre
 			yield(core.ChatEvent{}, &core.ProviderError{Class: "network", Message: "stream disconnected before finish_reason"})
 			return
 		}
+		if finish == "error" {
+			yield(core.ChatEvent{}, &core.ProviderError{Class: "server", Message: "upstream stream finished with error"})
+			return
+		}
 		// The accumulated reasoning becomes one thinking block, emitted before
 		// the tool-use blocks so it stores first in the assistant message
 		// (REQ-MDL-003).
@@ -215,6 +238,69 @@ func (a *Adapter) readSSE(ctx context.Context, body io.ReadCloser) core.ChatStre
 			}
 		}
 	}
+}
+
+func streamError(raw []byte) *core.ProviderError {
+	message := ""
+	code := ""
+	status := 0
+	var s string
+	if json.Unmarshal(raw, &s) == nil && s != "" {
+		message = s
+	} else {
+		var obj struct {
+			Message    string `json:"message"`
+			Type       string `json:"type"`
+			Code       string `json:"code"`
+			Status     int    `json:"status"`
+			StatusCode int    `json:"statusCode"`
+			Error      struct {
+				Message    string `json:"message"`
+				Type       string `json:"type"`
+				Code       string `json:"code"`
+				Status     int    `json:"status"`
+				StatusCode int    `json:"statusCode"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(raw, &obj) == nil {
+			if obj.Error.Message != "" || obj.Error.Code != "" || obj.Error.Status != 0 || obj.Error.StatusCode != 0 {
+				obj.Message = obj.Error.Message
+				obj.Type = obj.Error.Type
+				obj.Code = obj.Error.Code
+				obj.Status = obj.Error.Status
+				obj.StatusCode = obj.Error.StatusCode
+			}
+			message = obj.Message
+			code = obj.Code
+			status = obj.Status
+			if status == 0 {
+				status = obj.StatusCode
+			}
+			if message == "" {
+				message = obj.Type
+			}
+		}
+	}
+	if message == "" {
+		message = "upstream stream error"
+	}
+	if status < 400 || status > 599 {
+		status = 0
+	}
+	class := "server"
+	switch {
+	case router.IsQuotaError(status, string(raw)):
+		class = core.ErrorClassQuota
+	case status == 401 || status == 403:
+		class = "auth"
+	case status == 429 || strings.Contains(strings.ToLower(message), "rate limit") || strings.Contains(strings.ToLower(message), "too many requests"):
+		class = "rate_limit"
+	case status == 404:
+		class = core.ErrorClassNotFound
+	case code == "context_length_exceeded" || isContextLengthMessage(message):
+		class = "context_length"
+	}
+	return &core.ProviderError{Class: class, Status: status, Message: message}
 }
 
 func mapStop(reason string) string {
