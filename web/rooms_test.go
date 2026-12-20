@@ -439,6 +439,31 @@ func TestRoomSegmentsOrderByLastActivity(t *testing.T) {
 	}
 }
 
+func TestPresenceExcludesWorkflow(t *testing.T) {
+	backend := newFakeWebBackend()
+	backend.agents = []Agent{{Name: "dana", Kind: "agent"}, {Name: "karin", Kind: "agent"}}
+	wf := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "workflow", Address: "wf1", Status: "running", UpdatedAt: 3000})
+	child := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "karin", Channel: "web", ParentSessionID: wf.ID, Status: "running", UpdatedAt: 4000})
+	s, cookie, _ := newLoggedInSessionServer(t, backend)
+
+	for _, session := range []core.SessionInfo{wf, child} {
+		row := roomRowForTest(t, s, cookie, session.Agent)
+		if row.Presence.State == "working" || row.Presence.SessionID != "" {
+			t.Fatalf("workflow activity in %s: %+v", session.Agent, row.Presence)
+		}
+		request := openRequest{Agent: session.Agent, SessionID: session.ID}
+		if rooms := s.openRequestRooms(context.Background(), request); len(rooms) != 0 {
+			t.Fatalf("workflow request marked rooms waiting: %v", rooms)
+		}
+	}
+
+	direct := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Status: "running", UpdatedAt: 2000})
+	row := roomRowForTest(t, s, cookie, direct.Agent)
+	if row.Presence.State != "working" || row.Presence.SessionID != direct.ID {
+		t.Fatalf("want direct chat activity during workflow, got %+v", row.Presence)
+	}
+}
+
 // Bug: a workflow session of an agent belongs to the Workflows page, so it is
 // neither a chat segment nor the room's last message, while its web session is.
 func TestRoomSegmentsExcludeWorkflow(t *testing.T) {
@@ -676,18 +701,24 @@ func TestRoomSendDiscussNote(t *testing.T) {
 	}
 }
 
-// An agent at work in a team room shows where in its own chat row, not a
-// bare "Thinking", so the owner's chat with it does not look busy.
 func TestPresenceWorkingInTeamRoom(t *testing.T) {
 	backend := newFakeWebBackend()
 	backend.agents = []Agent{{Name: "karin", Kind: "agent"}, {Name: "template-email", Kind: "team"}}
 	room := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "template-email", Channel: "web", Address: "owner", Status: "running", CreatedAt: 1000, UpdatedAt: 2000})
-	backend.addSession(core.SessionInfo{ID: id.New(), Agent: "karin", Channel: "web", Address: "owner", Status: "running", ParentSessionID: room.ID, CreatedAt: 1000, UpdatedAt: 2000})
+	child := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "karin", Channel: "web", Address: "owner", Status: "running", ParentSessionID: room.ID, CreatedAt: 1000, UpdatedAt: 2000})
 	s, cookie, _ := newLoggedInSessionServer(t, backend)
 
 	row := roomRowForTest(t, s, cookie, "karin")
-	if row.Presence.State != "working" || row.Presence.Label != "Working in template-email" {
-		t.Fatalf("presence = %+v, want working in template-email", row.Presence)
+	if row.Presence.State == "working" || row.Presence.SessionID != "" {
+		t.Fatalf("team activity leaked into direct chat: %+v", row.Presence)
+	}
+	group := roomRowForTest(t, s, cookie, room.Agent)
+	if group.Presence.State != "working" || group.Presence.SessionID != room.ID {
+		t.Fatalf("team presence = %+v", group.Presence)
+	}
+	rooms := s.openRequestRooms(context.Background(), openRequest{Agent: child.Agent, SessionID: child.ID})
+	if len(rooms) != 1 || rooms[0] != room.Agent {
+		t.Fatalf("waiting rooms = %v, want only %s", rooms, room.Agent)
 	}
 }
 
@@ -697,12 +728,12 @@ func TestPresenceOwnChatBeatsTeamRoom(t *testing.T) {
 	backend := newFakeWebBackend()
 	backend.agents = []Agent{{Name: "karin", Kind: "agent"}, {Name: "template-email", Kind: "team"}}
 	room := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "template-email", Channel: "web", Address: "owner", Status: "running", CreatedAt: 1000, UpdatedAt: 2000})
-	backend.addSession(core.SessionInfo{ID: id.New(), Agent: "karin", Channel: "web", Address: "owner", Status: "running", CreatedAt: 1000, UpdatedAt: 1500})
+	direct := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "karin", Channel: "web", Address: "owner", Status: "running", CreatedAt: 1000, UpdatedAt: 1500})
 	backend.addSession(core.SessionInfo{ID: id.New(), Agent: "karin", Channel: "web", Address: "owner", Status: "running", ParentSessionID: room.ID, CreatedAt: 1000, UpdatedAt: 3000})
 	s, cookie, _ := newLoggedInSessionServer(t, backend)
 
 	row := roomRowForTest(t, s, cookie, "karin")
-	if row.Presence.State != "working" || strings.HasPrefix(row.Presence.Label, "Working in") {
+	if row.Presence.State != "working" || row.Presence.SessionID != direct.ID {
 		t.Fatalf("presence = %+v, want the own chat's status", row.Presence)
 	}
 }
