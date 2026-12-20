@@ -7,6 +7,32 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.36] - 2026-12-20
+
+### Added
+
+- Settings UI redesign: grouped cards, theme previews, and a framed editor.
+- Workbench file previews: Gr8r file icons, inline Office (DOCX, XLSX, PPTX), media (audio, video), font, and FigCraft previews, plus desktop Open and Finder actions.
+- CI: added a `frontend` job running typecheck, ESLint, unit tests, and `make web-check`.
+
+### Changed
+
+- Streaming text accumulation now uses `strings.Builder` instead of quadratic string concatenation (8,000 deltas: 135.76 MB → 0.82 MB).
+- SQLite forked `ChainEvents` now pushes the inherited sequence limit into the SQLite query (5,000 post-fork parent events: 26.72 MB → 11.5 KB).
+
+### Fixed
+
+- OpenAI streaming: in-stream `error` objects, `event: error` frames, and `finish_reason: "error"` now return a classified `ProviderError` instead of `end_turn`.
+- CommandCode streaming: invalid/truncated/non-object tool call inputs now return an error instead of silently turning into `{}`, and `finishReason: "error"` returns a `ProviderError`.
+- Project instructions: saves now use SHA-256 content hashes and existence checks, serialize concurrent writes, and return HTTP 409 `stale_file` for same-second edits, deletions, or legacy overwrites missing `expected_sha256`.
+- Project session linking/unlinking now executes atomically in a single SQLite transaction, and project creation/deletion roll back on failure.
+- Stats dashboard: parent `step/end` records `child_usage` separately so global totals, series, model rows, and agent rows no longer double-count subagent tokens.
+- Context compaction: rejects summaries truncated at `max_tokens` (or `error`) and retries with a halved span before failing, preserving any prior checkpoint.
+- Room memory: deduplicates notes by normalized text on `Add` and `Prompt`, and orders decisions before facts and open questions.
+- Frontend hooks: resolved all `react-hooks` ESLint errors in `QuestionCard` and `file-preview-body.tsx`.
+- UI: kept Settings rail labels visible when the main sidebar collapses, highlighted the active project in the room header, and cleared clicked path overrides when switching pane, space, or closing Files.
+- Embedded dashboard (`web/dist`) rebuilt and synced with source.
+
 ## [0.6.0-beta.35] - 2026-12-20
 
 ### Added
