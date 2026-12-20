@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 /* Spec 94 REQ-PJ-035/036: the room's project chip arms a new topic, a pinned
    chat locks it, the divider names the project, and a file mentioned from the
@@ -417,14 +417,17 @@ describe("Room header actions", () => {
     expect(document.activeElement).toBe(actions);
   });
 
-  it("opens the active project by its name beside the status", async () => {
+  it("labels the active project in the room header and opens its panel", async () => {
     vi.mocked(roomSegments).mockResolvedValue({
       segments: [segment({ session_id: "s_web", project: "postmen" })],
       has_more: false,
     });
     render(<RoomView room={room()} />);
     const project = await screen.findByRole("button", { name: "Project · Postmen" });
-    expect(project.textContent).toBe("Postmen");
+    expect(project.closest(".room-head-sub")).toBeTruthy();
+    expect(within(project).getByText("Project")).toBeTruthy();
+    expect(within(project).getByText("Postmen")).toBeTruthy();
+    expect(project.title).toBe("Project · Postmen");
     expect(document.querySelectorAll(".room-head-actions button")).toHaveLength(1);
     fireEvent.click(project);
     expect(await screen.findByRole("dialog", { name: "Project" })).toBeTruthy();
