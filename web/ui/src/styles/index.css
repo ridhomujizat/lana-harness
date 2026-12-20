@@ -58,6 +58,7 @@
 @import "./pages-gr8r/workflows.css" layer(gr8r);
 @import "./pages-gr8r/workbench.css" layer(gr8r);
 @import "./pages-gr8r/workbench-git.css" layer(gr8r);
+@import "./pages-gr8r/file-preview.css" layer(gr8r);
 @import "./pages-gr8r/workbench-panel.css" layer(gr8r);
 @import "./pages-gr8r/workbench-launcher.css" layer(gr8r);
 @import "./pages-gr8r/workbench-usage.css" layer(gr8r);

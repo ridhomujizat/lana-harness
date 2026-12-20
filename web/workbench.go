@@ -145,6 +145,7 @@ func (s *Server) registerWorkbenchRoutes() {
 	// registered behind the host check alone (REQ-WP-004), like
 	// GET /v1/auth/state.
 	s.Handle("POST /v1/workbench/preview", http.HandlerFunc(s.handleWorkbenchPreview))
+	s.Handle("POST /v1/workbench/file/open", s.refuseRemote(http.HandlerFunc(s.handleWorkbenchFileOpen)))
 	s.mux.Handle("GET /v1/workbench/preview/{token}/{name...}", s.checkHost(http.HandlerFunc(s.handleWorkbenchPreviewFile)))
 	// The git routes of spec 66 (REQ-WG-020).
 	s.registerWorkbenchGitRoutes()

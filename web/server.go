@@ -146,6 +146,7 @@ type Server struct {
 	workbenchFigcraft      figcraftBackend
 	workbenchFigcraftStore *figcraft.SettingsStore
 	figcraftOpen           func(ctx context.Context, abs string) error
+	openDesktopFile        func(ctx context.Context, abs string, reveal bool) error
 	// workbenchReports holds the worktree reports of spec 69 (REQ-WA-031),
 	// persisted under the Lana home. workbenchBus fans the session.updated
 	// events a report change publishes (REQ-WA-033) out to the open

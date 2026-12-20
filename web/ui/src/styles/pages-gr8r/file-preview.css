@@ -1,0 +1,666 @@
+/* Unified rich file preview styles (images, PDF, Word .docx, audio, video,
+   fonts, and binary fallback). Scoped with .fp- / .pj-rich-preview /
+   .wb-preview-body and built exclusively from Gr8r tokens. */
+
+.pj-rich-preview,
+.wb-preview-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.fp-state {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+
+/* Transparency checkerboard behind PNG / SVG / ICO / GIF / WebP */
+.fp-image.is-checker {
+  background-color: var(--surface-2);
+  background-image:
+    linear-gradient(45deg, color-mix(in srgb, var(--text) 5%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in srgb, var(--text) 5%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--text) 5%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--text) 5%, transparent) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+/* Shared toolbar for PDF, Word, Video, Font */
+.fp-pdf,
+.fp-doc-wrap,
+.fp-video-wrap {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.fp-pdf-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.fp-video-wrap .fp-pdf-bar {
+  border-bottom: 0;
+  border-top: 1px solid var(--border);
+}
+
+.fp-pdf-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fp-pdf-actions,
+.fp-card-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fp-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  text-decoration: none;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+
+.fp-action:hover {
+  background: var(--surface-3);
+}
+
+.fp-action.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.fp-action.is-primary:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text));
+}
+
+.fp-action:disabled {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.fp-action.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+button.fp-action {
+  cursor: pointer;
+}
+
+/* PDF frame */
+.fp-pdf-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: var(--sunken);
+}
+
+/* Word (.docx) & Font reading sheets */
+.fp-doc-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 18px 36px;
+  background: var(--sunken);
+}
+
+.fp-doc-sheet,
+.fp-font-sheet {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 28px 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+  line-height: 1.65;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.fp-doc-sheet h1 {
+  margin: 0 0 12px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+
+.fp-doc-sheet h2 {
+  margin: 20px 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.fp-doc-sheet h3 {
+  margin: 16px 0 6px;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.fp-doc-sheet h4 {
+  margin: 14px 0 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.fp-doc-sheet p {
+  margin: 0 0 10px;
+}
+
+.fp-doc-sheet ul,
+.fp-doc-sheet ol {
+  margin: 0 0 12px;
+  padding-left: 22px;
+}
+
+.fp-doc-sheet li {
+  margin: 3px 0;
+}
+
+.fp-doc-sheet code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+
+.fp-doc-sheet a {
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.fp-doc-table-wrap {
+  margin: 12px 0;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+}
+
+.fp-doc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+
+.fp-doc-table th,
+.fp-doc-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--divider);
+  border-right: 1px solid var(--divider);
+  text-align: left;
+  vertical-align: top;
+}
+
+.fp-doc-table th:last-child,
+.fp-doc-table td:last-child {
+  border-right: 0;
+}
+
+.fp-doc-table tr:last-child td,
+.fp-doc-table tr:last-child th {
+  border-bottom: 0;
+}
+
+.fp-doc-table th {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
+.fp-doc-empty {
+  color: var(--text-3);
+  font-style: italic;
+}
+
+/* Audio & Fallback cards */
+.fp-media-stage {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--sunken);
+  overflow: auto;
+}
+
+.fp-audio-card,
+.fp-fallback-card {
+  display: flex;
+  flex: 0 1 380px;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 380px;
+  padding: 24px 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  text-align: center;
+}
+
+.fp-audio-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+}
+
+.fp-audio-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fp-audio-meta b,
+.fp-fallback-card b {
+  font-size: var(--fs);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.fp-audio-meta span,
+.fp-fallback-meta {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.fp-fallback-note {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  line-height: 1.45;
+  max-width: 300px;
+}
+
+.fp-media-glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--r);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.fp-audio {
+  width: 100%;
+  height: 36px;
+}
+
+/* Video */
+.fp-video-stage {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 16px;
+  background: #141413;
+}
+
+.fp-video {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--r);
+  background: #000;
+}
+
+/* Font specimen */
+.fp-font-hero {
+  font-size: 42px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  margin-bottom: 10px;
+}
+
+.fp-font-pangram {
+  margin: 0 0 16px;
+  font-size: 16px;
+  color: var(--text-2);
+}
+
+.fp-font-chars {
+  margin: 0 0 4px;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+}
+
+.fp-font-sizes {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--divider);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fp-font-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fp-font-px {
+  flex: none;
+  width: 24px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-4);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .fp-doc-scroll {
+    padding: 12px;
+  }
+
+  .fp-doc-sheet,
+  .fp-font-sheet {
+    padding: 18px 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp-action {
+    transition: none;
+  }
+}
+
+/* Excel (.xlsx) spreadsheet grid */
+.fp-trunc-note {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: var(--fs-2xs);
+}
+
+.fp-sheet-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: var(--surface);
+}
+
+.fp-sheet-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--fs-xs);
+  color: var(--text);
+  min-width: 100%;
+}
+
+.fp-sheet-table th,
+.fp-sheet-table td {
+  padding: 5px 10px;
+  border-right: 1px solid var(--divider);
+  border-bottom: 1px solid var(--divider);
+  white-space: nowrap;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fp-sheet-col,
+.fp-sheet-corner {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+  border-bottom-color: var(--border) !important;
+}
+
+.fp-sheet-corner {
+  left: 0;
+  z-index: 3;
+  width: 40px;
+}
+
+.fp-sheet-rowh {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 40px;
+  background: var(--surface-2);
+  color: var(--text-4);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  border-right-color: var(--border) !important;
+}
+
+.fp-sheet-tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  overflow-x: auto;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.fp-sheet-tab {
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fp-sheet-tab:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.fp-sheet-tab.is-on {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+/* PowerPoint (.pptx) slide deck */
+.fp-slide-scroll {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.fp-slide-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  max-width: 780px;
+  padding: 36px 44px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  overflow: auto;
+}
+
+.fp-slide-num {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.fp-slide-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fp-slide-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.fp-slide-subtitle {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+.fp-slide-p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.fp-slide-list {
+  margin: 0;
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.fp-slide-notes {
+  width: 100%;
+  max-width: 780px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.fp-slide-notes b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-3);
+  font-weight: 600;
+}
+
+.fp-slide-notes p {
+  margin: 0 0 4px;
+}
+
+.fp-slide-notes p:last-child {
+  margin-bottom: 0;
+}
+
+.fp-slide-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 780px;
+}
+
+.fp-slide-pill {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.fp-slide-pill:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.fp-slide-pill.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+@media (max-width: 640px) {
+  .fp-slide-card {
+    padding: 22px 20px;
+  }
+
+  .fp-slide-title {
+    font-size: 18px;
+  }
+}
