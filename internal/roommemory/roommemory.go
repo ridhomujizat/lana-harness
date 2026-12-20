@@ -158,8 +158,33 @@ func newID() string {
 	return "n_" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw[:]))
 }
 
+// normalizeText lowercases and collapses whitespace for deduplication.
+func normalizeText(s string) string {
+	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
+}
+
+func noteRecency(n Note) int64 {
+	if n.UpdatedAt > n.CreatedAt {
+		return n.UpdatedAt
+	}
+	return n.CreatedAt
+}
+
+func notePriority(kind string) int {
+	switch kind {
+	case KindDecision:
+		return 0
+	case KindFact:
+		return 1
+	default:
+		return 2
+	}
+}
+
 // Add appends a note. replaces, when set, names an existing current note by
-// id or by its text (case-insensitive); that note is marked replaced.
+// id or by its text (case-insensitive); that note is marked replaced. When
+// replaces is empty and a current note with the same normalized text already
+// exists, its confirmation timestamp is updated instead of adding a duplicate.
 func (s *Store) Add(team, kind, text, agent, source, replaces string) (Note, error) {
 	if err := Check(kind, text); err != nil {
 		return Note{}, err
@@ -171,8 +196,29 @@ func (s *Store) Add(team, kind, text, agent, source, replaces string) (Note, err
 		return Note{}, err
 	}
 	now := s.now().UnixMilli()
-	note := Note{ID: newID(), Kind: kind, Text: strings.TrimSpace(text), Agent: agent, Source: source, CreatedAt: now, UpdatedAt: now}
-	if replaces = strings.TrimSpace(replaces); replaces != "" {
+	trimmed := strings.TrimSpace(text)
+	replaces = strings.TrimSpace(replaces)
+	if replaces == "" {
+		key := normalizeText(trimmed)
+		for i := range notes {
+			if !notes[i].Current() {
+				continue
+			}
+			if normalizeText(notes[i].Text) != key {
+				continue
+			}
+			notes[i].UpdatedAt = now
+			if notePriority(kind) < notePriority(notes[i].Kind) {
+				notes[i].Kind = kind
+			}
+			if err := s.save(team, notes); err != nil {
+				return Note{}, err
+			}
+			return notes[i], nil
+		}
+	}
+	note := Note{ID: newID(), Kind: kind, Text: trimmed, Agent: agent, Source: source, CreatedAt: now, UpdatedAt: now}
+	if replaces != "" {
 		for i := range notes {
 			if !notes[i].Current() {
 				continue
@@ -240,18 +286,50 @@ func (s *Store) Delete(team, id string) error {
 	return ErrNotFound
 }
 
-// Prompt renders the current notes, newest first, as lines for a prompt, cut
-// at limit characters (REQ-RDS-041). It returns "" when there are none.
+// Prompt renders the current notes as lines for a prompt, cut at limit
+// characters (REQ-RDS-041). Duplicate notes (after normalization) are collapsed
+// so repeated facts cannot push out unique notes or decisions, and decisions
+// are ordered before facts and open questions. It returns "" when there are none.
 func (s *Store) Prompt(team string, limit int) string {
 	notes, err := s.List(team)
 	if err != nil {
 		return ""
 	}
-	var b strings.Builder
+	// Collapse duplicates keeping the most recently confirmed entry.
+	byKey := make(map[string]Note, len(notes))
+	unique := make([]Note, 0, len(notes))
 	for _, n := range notes {
 		if !n.Current() {
 			continue
 		}
+		key := normalizeText(n.Text)
+		if existing, ok := byKey[key]; ok {
+			if noteRecency(n) > noteRecency(existing) {
+				byKey[key] = n
+			} else if notePriority(n.Kind) < notePriority(existing.Kind) {
+				existing.Kind = n.Kind
+				byKey[key] = existing
+			}
+			continue
+		}
+		byKey[key] = n
+	}
+	for _, n := range byKey {
+		unique = append(unique, n)
+	}
+	sort.SliceStable(unique, func(i, j int) bool {
+		pi, pj := notePriority(unique[i].Kind), notePriority(unique[j].Kind)
+		if pi != pj {
+			return pi < pj
+		}
+		ri, rj := noteRecency(unique[i]), noteRecency(unique[j])
+		if ri != rj {
+			return ri > rj
+		}
+		return unique[i].ID < unique[j].ID
+	})
+	var b strings.Builder
+	for _, n := range unique {
 		line := fmt.Sprintf("- [%s] %s (%s, %s)\n", n.Kind, n.Text, noteAuthor(n), time.UnixMilli(n.CreatedAt).Format("2 Jan"))
 		if b.Len()+len(line) > limit {
 			break
