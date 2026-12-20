@@ -73,4 +73,11 @@ func TestMemstoreSessionProject(t *testing.T) {
 	if err := s.SetSessionProject(ctx, "missing-session-id", "proj-1"); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("unknown session err=%v, want core.ErrNotFound", err)
 	}
+
+	if err := s.SetSessionsProject(ctx, []string{proj.ID, "missing-session-id"}, "proj-rollback"); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("batch unknown session err=%v, want core.ErrNotFound", err)
+	}
+	if unchanged, _ := s.Info(ctx, proj.ID); unchanged.Project != "" {
+		t.Fatalf("batch rollback failed: project=%q, want empty", unchanged.Project)
+	}
 }

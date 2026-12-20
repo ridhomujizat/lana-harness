@@ -2257,6 +2257,15 @@ func (b *webBackend) SetSessionProject(ctx context.Context, sessionID, project s
 	return nil
 }
 
+// SetSessionsProject moves multiple sessions into a project (or out with "")
+// atomically.
+func (b *webBackend) SetSessionsProject(ctx context.Context, sessionIDs []string, project string) error {
+	if err := b.rt.SetSessionsProject(ctx, sessionIDs, project); err != nil {
+		return turnError(err)
+	}
+	return nil
+}
+
 // AgentDesk describes an agent's Desk folder: attachment, temp and script
 // counts, and git folders inside it that no project uses.
 func (b *webBackend) AgentDesk(ctx context.Context, agent string) (web.Desk, error) {

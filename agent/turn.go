@@ -1524,6 +1524,7 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 			thinking   string
 			toolBlocks []core.ContentBlock
 			usage      core.Usage
+			childUsage core.Usage
 			stop       string
 			ordered    []core.ContentBlock
 		)
@@ -1703,11 +1704,15 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 			}
 			// Child usage from task and task_continue belongs to this step's
 			// usage (REQ-TEAM-013, AC-TEAM-031). Nil usage is ignored and the
-			// child's own step/end keeps the child's model usage.
+			// child's own step/end keeps the child's model usage. childUsage is
+			// recorded separately so global stats avoid double-counting it.
 			for _, output := range outputs {
 				if output.Usage == nil {
 					continue
 				}
+				childUsage.InputTokens += output.Usage.InputTokens
+				childUsage.OutputTokens += output.Usage.OutputTokens
+				childUsage.CachedInputTokens += output.Usage.CachedInputTokens
 				usage.InputTokens += output.Usage.InputTokens
 				usage.OutputTokens += output.Usage.OutputTokens
 				usage.CachedInputTokens += output.Usage.CachedInputTokens
@@ -1761,7 +1766,7 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 				}
 			}
 		}
-		if _, err := events.Append(writeCtx, core.EventDraft{Kind: core.KindStepEnd, TurnID: turnID, Payload: core.StepEnd{V: core.PayloadVersion, Step: step, Provider: served.Provider, Model: served.Model, Usage: usage, Effort: models.EffortFor(served.Model, resolved.reasoningEffort, nil), ToolTokens: lastToolTokens}}); err != nil {
+		if _, err := events.Append(writeCtx, core.EventDraft{Kind: core.KindStepEnd, TurnID: turnID, Payload: core.StepEnd{V: core.PayloadVersion, Step: step, Provider: served.Provider, Model: served.Model, Usage: usage, ChildUsage: childUsage, Effort: models.EffortFor(served.Model, resolved.reasoningEffort, nil), ToolTokens: lastToolTokens}}); err != nil {
 			runErr = runtimeError(err)
 			reason = "error"
 			goto finished
@@ -1885,19 +1890,24 @@ finished:
 func (rn *Runner) consumeStream(ctx context.Context, stream core.ChatStream, turnID string, ordered *[]core.ContentBlock) (string, string, []core.ContentBlock, core.Usage, string, int, error) {
 	*ordered = nil
 	var inOrder []core.ContentBlock
+	var textRun strings.Builder
 	signed := false
+	flushText := func() {
+		if textRun.Len() == 0 {
+			return
+		}
+		inOrder = append(inOrder, core.ContentBlock{Kind: core.BlockText, Text: textRun.String()})
+		textRun.Reset()
+	}
 	appendText := func(s string) {
 		if s == "" {
 			return
 		}
-		if n := len(inOrder); n > 0 && inOrder[n-1].Kind == core.BlockText {
-			inOrder[n-1].Text += s
-			return
-		}
-		inOrder = append(inOrder, core.ContentBlock{Kind: core.BlockText, Text: s})
+		textRun.WriteString(s)
 	}
 	defer func() {
 		if signed {
+			flushText()
 			*ordered = inOrder
 		}
 	}()
@@ -1936,10 +1946,12 @@ func (rn *Runner) consumeStream(ctx context.Context, stream core.ChatStream, tur
 				thinkingBlock = event.Block.Text
 				if event.Block.Signature != "" {
 					signed = true
+					flushText()
 					inOrder = append(inOrder, event.Block)
 				}
 			default:
 				blocks = append(blocks, event.Block)
+				flushText()
 				inOrder = append(inOrder, event.Block)
 			}
 		case core.ChatUsage:

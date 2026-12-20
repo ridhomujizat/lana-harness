@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -79,15 +80,33 @@ func (f *fakeProjectBackend) FolderSessions(_ context.Context, folder string) ([
 }
 
 func (f *fakeProjectBackend) SetSessionProject(_ context.Context, sessionID, project string) error {
+	return f.SetSessionsProject(context.Background(), []string{sessionID}, project)
+}
+
+func (f *fakeProjectBackend) SetSessionsProject(_ context.Context, sessionIDs []string, project string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for i := range f.psessions {
-		if f.psessions[i].info.ID == sessionID {
-			f.psessions[i].project = project
-			return nil
+	indexes := make([]int, 0, len(sessionIDs))
+	for _, sessionID := range sessionIDs {
+		if sessionID == "" {
+			continue
 		}
+		found := -1
+		for i := range f.psessions {
+			if f.psessions[i].info.ID == sessionID {
+				found = i
+				break
+			}
+		}
+		if found < 0 {
+			return core.ErrNotFound
+		}
+		indexes = append(indexes, found)
 	}
-	return core.ErrNotFound
+	for _, idx := range indexes {
+		f.psessions[idx].project = project
+	}
+	return nil
 }
 
 func (f *fakeProjectBackend) AgentDesk(_ context.Context, agent string) (Desk, error) {
@@ -832,12 +851,13 @@ func TestProjectInstructionsWrite(t *testing.T) {
 		t.Fatalf("new file mode = %o, want 0644", info.Mode().Perm())
 	}
 
-	// An existing file keeps its mode and requires the current mod time.
+	// An existing file keeps its mode and requires the current content hash.
 	if err := os.Chmod(target, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	resp = serveProject(t, s, http.MethodPut, path, projectJSONBody(t, map[string]any{
 		"file": "AGENTS.md", "text": "# New\n", "expected_mod_time": got.ModTime,
+		"expected_sha256": got.SHA256, "expected_exists": true,
 	}), cookie, csrf)
 	if resp.code != http.StatusOK {
 		t.Fatalf("PUT existing status = %d, body = %s", resp.code, resp.body)
@@ -890,19 +910,23 @@ func TestProjectInstructionsStale(t *testing.T) {
 	resp.json(t, &got)
 
 	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
-		"file": "AGENTS.md", "text": "mine", "expected_mod_time": got.ModTime - 1,
+		"file": "AGENTS.md", "text": "mine", "expected_mod_time": got.ModTime,
+	}), cookie, csrf)
+	assertProjectError(t, resp, http.StatusConflict, "stale_file")
+	if data, err := os.ReadFile(target); err != nil || string(data) != "old" {
+		t.Fatalf("legacy write without sha256 changed the file: %q, err = %v", data, err)
+	}
+
+	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
+		"file": "AGENTS.md", "text": "mine", "expected_mod_time": got.ModTime, "expected_sha256": "deadbeef", "expected_exists": true,
 	}), cookie, csrf)
 	assertProjectError(t, resp, http.StatusConflict, "stale_file")
 	if data, err := os.ReadFile(target); err != nil || string(data) != "old" {
 		t.Fatalf("stale write changed the file: %q, err = %v", data, err)
 	}
 
-	info, err := os.Stat(target)
-	if err != nil {
-		t.Fatal(err)
-	}
 	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
-		"file": "AGENTS.md", "text": "mine", "expected_mod_time": info.ModTime().Unix(),
+		"file": "AGENTS.md", "text": "mine", "expected_mod_time": got.ModTime, "expected_sha256": got.SHA256, "expected_exists": true,
 	}), cookie, csrf)
 	if resp.code != http.StatusOK {
 		t.Fatalf("PUT current status = %d, body = %s", resp.code, resp.body)
@@ -910,6 +934,136 @@ func TestProjectInstructionsStale(t *testing.T) {
 	resp.json(t, &got)
 	if got.Text != "mine" {
 		t.Fatalf("PUT current text = %q, want mine", got.Text)
+	}
+}
+
+func TestProjectInstructionsSameSecondEditAndDelete(t *testing.T) {
+	s, _, cookie, csrf, _ := newProjectTestServer(t)
+	p := createProjectForTest(t, s, cookie, csrf, map[string]any{"mode": "create", "name": "Conflict"})
+	target := filepath.Join(p.Folder, "AGENTS.md")
+	if err := os.WriteFile(target, []byte("initial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resp := serveProject(t, s, http.MethodGet, "/v1/projects/"+p.ID+"/instructions", "", cookie, "")
+	if resp.code != http.StatusOK {
+		t.Fatalf("GET instructions status = %d, body = %s", resp.code, resp.body)
+	}
+	var got projectInstructionsJSON
+	resp.json(t, &got)
+	if got.SHA256 == "" {
+		t.Fatal("GET instructions missing sha256")
+	}
+	origInfo, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an external edit within the exact same second.
+	if err := os.WriteFile(target, []byte("external-edit"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(target, origInfo.ModTime(), origInfo.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	existsTrue := true
+	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
+		"file":              "AGENTS.md",
+		"text":              "mine",
+		"expected_mod_time": got.ModTime,
+		"expected_sha256":   got.SHA256,
+		"expected_exists":   existsTrue,
+	}), cookie, csrf)
+	assertProjectError(t, resp, http.StatusConflict, "stale_file")
+	if data, err := os.ReadFile(target); err != nil || string(data) != "external-edit" {
+		t.Fatalf("same-second conflict overwrote file: %q, err = %v", data, err)
+	}
+
+	// Legacy client sending only expected_mod_time on the same second also gets 409.
+	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
+		"file":              "AGENTS.md",
+		"text":              "legacy-overwrite",
+		"expected_mod_time": got.ModTime,
+	}), cookie, csrf)
+	assertProjectError(t, resp, http.StatusConflict, "stale_file")
+	if data, err := os.ReadFile(target); err != nil || string(data) != "external-edit" {
+		t.Fatalf("legacy same-second write overwrote file: %q, err = %v", data, err)
+	}
+
+	// Simulate the file being deleted after the editor opened.
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
+		"file":              "AGENTS.md",
+		"text":              "resurrected",
+		"expected_mod_time": got.ModTime,
+		"expected_sha256":   got.SHA256,
+		"expected_exists":   existsTrue,
+	}), cookie, csrf)
+	assertProjectError(t, resp, http.StatusConflict, "stale_file")
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("deleted file was recreated: err = %v", err)
+	}
+
+	// Legacy client sending only expected_mod_time > 0 also gets 409 on delete.
+	resp = serveProject(t, s, http.MethodPut, "/v1/projects/"+p.ID+"/instructions", projectJSONBody(t, map[string]any{
+		"file":              "AGENTS.md",
+		"text":              "resurrected-legacy",
+		"expected_mod_time": got.ModTime,
+	}), cookie, csrf)
+	assertProjectError(t, resp, http.StatusConflict, "stale_file")
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("deleted file was recreated by legacy client: err = %v", err)
+	}
+}
+
+func TestLinkProjectChatsAtomic(t *testing.T) {
+	s, backend, cookie, csrf, _ := newProjectTestServer(t)
+	p := createProjectForTest(t, s, cookie, csrf, map[string]any{"mode": "create", "name": "Atomic"})
+	s1 := backend.addProjectSession(core.SessionInfo{ID: "f1", Agent: "alpha", Workspace: p.Folder}, "")
+
+	resp := serveProject(t, s, http.MethodPost, "/v1/projects/"+p.ID+"/chats/link", projectJSONBody(t, map[string]any{
+		"session_ids": []string{s1.ID, "missing"},
+	}), cookie, csrf)
+	if resp.code != http.StatusNotFound {
+		t.Fatalf("link status = %d, want 404, body = %s", resp.code, resp.body)
+	}
+	sessions, err := backend.ProjectSessions(context.Background(), p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 0 {
+		t.Fatalf("project sessions after failed link = %+v, want empty", sessions)
+	}
+}
+
+func TestCreateProjectRollsBackOnLinkFailure(t *testing.T) {
+	s, backend, cookie, csrf, _ := newProjectTestServer(t)
+	store := backend.ProjectStore()
+	folder := filepath.Join(t.TempDir(), "rollback-proj")
+	s1 := backend.addProjectSession(core.SessionInfo{ID: "c1", Agent: "alpha", Workspace: folder}, "")
+
+	resp := serveProject(t, s, http.MethodPost, "/v1/projects", projectJSONBody(t, map[string]any{
+		"mode":     "create",
+		"name":     "Rollback",
+		"folder":   folder,
+		"sessions": []string{s1.ID, "missing"},
+	}), cookie, csrf)
+	if resp.code != http.StatusNotFound {
+		t.Fatalf("create status = %d, want 404, body = %s", resp.code, resp.body)
+	}
+	list, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("projects after rollback = %+v, want empty", list)
+	}
+	if _, err := os.Stat(folder); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("created folder was not removed on rollback: err = %v", err)
+	}
+	if got := backend.psessions[0].project; got != "" {
+		t.Fatalf("session c1 moved despite failed create: project = %q", got)
 	}
 }
 

@@ -187,8 +187,6 @@ function PdfPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean }
   useEffect(() => {
     let active = true;
     let created: string | null = null;
-    setBlobUrl(null);
-    setError("");
     fetch(data.raw_url)
       .then((res) => {
         if (!res.ok) throw new Error("HTTP " + res.status);
@@ -335,8 +333,6 @@ function DocxPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean 
 
   useEffect(() => {
     let active = true;
-    setDoc(null);
-    setError("");
     fetch(data.raw_url)
       .then((res) => {
         if (!res.ok) throw new Error("HTTP " + res.status);
@@ -394,9 +390,6 @@ function XlsxPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean 
 
   useEffect(() => {
     let active = true;
-    setWb(null);
-    setSheetIdx(0);
-    setError("");
     fetch(data.raw_url)
       .then((res) => {
         if (!res.ok) throw new Error("HTTP " + res.status);
@@ -596,9 +589,6 @@ function PptxPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean 
 
   useEffect(() => {
     let active = true;
-    setDeck(null);
-    setSlideIdx(0);
-    setError("");
     fetch(data.raw_url)
       .then((res) => {
         if (!res.ok) throw new Error("HTTP " + res.status);
@@ -728,11 +718,6 @@ function AudioPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean
   const [duration, setDuration] = useState("");
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    setDuration("");
-    setFailed(false);
-  }, [data.raw_url]);
-
   if (failed) {
     return (
       <FallbackCard
@@ -780,12 +765,6 @@ function VideoPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean
   const [dims, setDims] = useState("");
   const [duration, setDuration] = useState("");
   const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setDims("");
-    setDuration("");
-    setFailed(false);
-  }, [data.raw_url]);
 
   if (failed) {
     return (
@@ -838,16 +817,15 @@ function FontPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean 
   const rawId = useId().replace(/[^a-zA-Z0-9]/g, "");
   const family = "LanaPreviewFont" + rawId;
   const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() =>
+    typeof FontFace !== "function" ? "Font preview is not supported in this browser." : ""
+  );
 
   useEffect(() => {
-    let active = true;
-    setLoaded(false);
-    setError("");
     if (typeof FontFace !== "function") {
-      setError("Font preview is not supported in this browser.");
       return;
     }
+    let active = true;
     const face = new FontFace(family, `url("${data.raw_url}")`);
     face
       .load()
@@ -953,9 +931,9 @@ export function FilePreviewBody({ data, phone }: { data: WorkbenchPreview; phone
     case "image":
       return <ImagePreview data={data} phone={phone} />;
     case "pdf":
-      return <PdfPreview data={data} phone={phone} />;
+      return <PdfPreview key={data.raw_url} data={data} phone={phone} />;
     case "docx":
-      return <DocxPreview data={data} phone={phone} />;
+      return <DocxPreview key={data.raw_url} data={data} phone={phone} />;
     case "legacy-doc":
       return (
         <FallbackCard
@@ -965,7 +943,7 @@ export function FilePreviewBody({ data, phone }: { data: WorkbenchPreview; phone
         />
       );
     case "xlsx":
-      return <XlsxPreview data={data} phone={phone} />;
+      return <XlsxPreview key={data.raw_url} data={data} phone={phone} />;
     case "legacy-xls":
       return (
         <FallbackCard
@@ -975,7 +953,7 @@ export function FilePreviewBody({ data, phone }: { data: WorkbenchPreview; phone
         />
       );
     case "pptx":
-      return <PptxPreview data={data} phone={phone} />;
+      return <PptxPreview key={data.raw_url} data={data} phone={phone} />;
     case "legacy-ppt":
       return (
         <FallbackCard
@@ -985,11 +963,11 @@ export function FilePreviewBody({ data, phone }: { data: WorkbenchPreview; phone
         />
       );
     case "audio":
-      return <AudioPreview data={data} phone={phone} />;
+      return <AudioPreview key={data.raw_url} data={data} phone={phone} />;
     case "video":
-      return <VideoPreview data={data} phone={phone} />;
+      return <VideoPreview key={data.raw_url} data={data} phone={phone} />;
     case "font":
-      return <FontPreview data={data} phone={phone} />;
+      return <FontPreview key={data.raw_url} data={data} phone={phone} />;
     case "iframe":
       /* Never allow-same-origin (spec 61 REQ-WP-013). */
       return (
