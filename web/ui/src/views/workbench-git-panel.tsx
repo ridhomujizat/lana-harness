@@ -41,6 +41,15 @@ export interface SpaceWorktree {
   uses: string;
 }
 
+/* Why the panel is empty for the focused pane's folder. */
+export type GitEmptyKind = "not-repo" | "missing" | "forbidden" | "error" | "loading";
+
+export interface GitEmptyState {
+  kind: GitEmptyKind;
+  dir: string;
+  onRetry?: () => void;
+}
+
 export interface GitPanelProps {
   phone?: boolean;
   motion?: "in" | "out" | null;
@@ -49,7 +58,7 @@ export interface GitPanelProps {
   /* The worktree shown, null when the focused pane is not in a repo. */
   worktree: GitInfo | null;
   /* What the panel says when there is no worktree. */
-  noRepoDir?: string;
+  emptyState?: GitEmptyState;
   inSpace: SpaceWorktree[];
   pinned: boolean;
   onPin: (pinned: boolean) => void;
@@ -91,6 +100,43 @@ export interface GitPanelProps {
   follow?: "follows" | "picked";
   /* Back to following the focused pane (unpins, drops a hand pick). */
   onFollow?: () => void;
+}
+
+/* The empty panel says why there is no worktree to show. */
+function EmptyReason({ state }: { state: GitEmptyState }) {
+  const dir = state.dir.replace(/^\/(?:Users|home)\/[^/]+/, "~");
+  if (state.kind === "loading") return <b>Reading git info…</b>;
+  if (state.kind === "not-repo")
+    return (
+      <>
+        <b>{dir} is not a git repository</b>
+        <span>Files and Changes follow the focused pane. Focus a terminal inside a git repo.</span>
+      </>
+    );
+  if (state.kind === "missing")
+    return (
+      <>
+        <b>{dir} no longer exists</b>
+        <span>Close this terminal or start one in an existing folder.</span>
+      </>
+    );
+  if (state.kind === "forbidden")
+    return (
+      <>
+        <b>{dir} is outside the allowed folders</b>
+        <span>Focus a terminal inside an allowed folder.</span>
+      </>
+    );
+  return (
+    <>
+      <b>Couldn't read git info for {dir}</b>
+      {state.onRetry ? (
+        <button type="button" className="wbg-link" onClick={state.onRetry}>
+          Retry
+        </button>
+      ) : null}
+    </>
+  );
 }
 
 export function GitPanel(props: GitPanelProps) {
@@ -236,8 +282,14 @@ export function GitPanel(props: GitPanelProps) {
     body = (
       <div className="wbg-empty wbg-empty-full">
         <Ic name="git-branch" size={20} />
-        <b>{props.noRepoDir ? props.noRepoDir.replace(/^\/(?:Users|home)\/[^/]+/, "~") + " is not a git repository" : "No terminal in focus"}</b>
-        <span>Files and Changes follow the focused pane. Focus a terminal inside a git repo.</span>
+        {props.emptyState ? (
+          <EmptyReason state={props.emptyState} />
+        ) : (
+          <>
+            <b>No terminal in focus</b>
+            <span>Files and Changes follow the focused pane. Focus a terminal inside a git repo.</span>
+          </>
+        )}
       </div>
     );
   else if (tab === "files")

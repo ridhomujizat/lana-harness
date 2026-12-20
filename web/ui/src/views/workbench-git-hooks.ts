@@ -10,10 +10,11 @@ import { getGitStatus, resolveGitDirs, type GitResolved, type GitScope, type Git
 const RESOLVE_TTL_MS = 30_000;
 const resolved = new Map<string, { at: number; value: GitResolved }>();
 
-export function useGitResolve(dirs: string[]): { map: Record<string, GitResolved>; refresh: () => void } {
+export function useGitResolve(dirs: string[]): { map: Record<string, GitResolved>; refresh: () => void; failed: boolean } {
   const [, setTick] = useState(0);
   const key = Array.from(new Set(dirs.filter(Boolean))).sort().join("\n");
   const [nonce, setNonce] = useState(0);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     const list = key ? key.split("\n") : [];
     const now = Date.now();
@@ -32,10 +33,13 @@ export function useGitResolve(dirs: string[]): { map: Record<string, GitResolved
           if (cancelled) return;
           const at = Date.now();
           for (const a of answers) for (const [d, v] of Object.entries(a.dirs || {})) resolved.set(d, { at, value: v });
+          setFailed(false);
           setTick((t) => t + 1);
         })
         .catch(() => {
-          /* The panel shows its own errors; pane chips just stay empty. */
+          if (cancelled) return;
+          /* Nothing cached: the panel shows the reason and the next tick retries. */
+          setFailed(true);
         });
     }, 300);
     return () => {
@@ -49,12 +53,13 @@ export function useGitResolve(dirs: string[]): { map: Record<string, GitResolved
     return () => window.clearInterval(timer);
   }, []);
   const map: Record<string, GitResolved> = {};
-  for (const d of key ? key.split("\n") : []) {
+  const list = key ? key.split("\n") : [];
+  for (const d of list) {
     const hit = resolved.get(d);
     if (hit) map[d] = hit.value;
   }
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
-  return { map, refresh };
+  return { map, refresh, failed: failed && list.some((d) => !resolved.has(d)) };
 }
 
 function pageVisible(): boolean {

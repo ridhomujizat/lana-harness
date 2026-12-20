@@ -279,8 +279,11 @@ type workbenchGitResolveBody struct {
 
 // handleWorkbenchGitResolve answers the resolve route (REQ-WG-002): for each
 // dir its Info, {"repo": null, "root": {...}} for a folder of several repos
-// (REQ-WM-002), {"repo": null} for a directory outside any repo, and
-// {"error": "forbidden_path"} for one the path policy refuses.
+// (REQ-WM-002), {"repo": null} for a directory outside any repo,
+// {"error": "forbidden_path"} for one the path policy refuses,
+// {"error": "missing_dir"} for one that does not exist and
+// {"error": "git_error"} for any other git failure of that dir. One bad dir
+// never fails the whole batch.
 func (s *Server) handleWorkbenchGitResolve(w http.ResponseWriter, r *http.Request) {
 	if s.workbenchOrError(w) == nil {
 		return
@@ -308,12 +311,14 @@ func (s *Server) handleWorkbenchGitResolve(w http.ResponseWriter, r *http.Reques
 			dirs[dir] = map[string]any{"error": "forbidden_path"}
 		case errors.Is(err, gitinfo.ErrNotARepo):
 			if rerr := resolveRootAnswer(r.Context(), runner, dirs, dir); rerr != nil {
-				s.writeWorkbenchGitError(w, rerr)
-				return
+				s.logger.Warn("web: workbench git resolve", "dir", dir, "error", rerr)
+				dirs[dir] = map[string]any{"error": "git_error"}
 			}
+		case errors.Is(err, gitinfo.ErrMissingDir):
+			dirs[dir] = map[string]any{"error": "missing_dir"}
 		default:
-			s.writeWorkbenchGitError(w, err)
-			return
+			s.logger.Warn("web: workbench git resolve", "dir", dir, "error", err)
+			dirs[dir] = map[string]any{"error": "git_error"}
 		}
 	}
 	writeJSON(w, http.StatusOK, struct {
