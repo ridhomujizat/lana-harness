@@ -952,25 +952,60 @@ func (s *Store) TurnEvents(ctx context.Context, sessionID, turnID string) ([]cor
 	return events, nil
 }
 
+func (s *Store) loadEventsUpTo(ctx context.Context, sessionID string, maxSeq int64) ([]core.SessionEvent, error) {
+	if err := s.assertOpen(); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT session_id, seq, kind, payload, COALESCE(turn_id, ''), created_at FROM session_events WHERE session_id = ? AND seq <= ? ORDER BY seq", sessionID, maxSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []core.SessionEvent
+	for rows.Next() {
+		event, err := scanEventRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, event)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ChainEvents returns the parent chain truncated at inherited_seq.
 func (s *Store) ChainEvents(ctx context.Context, sessionID string) ([]core.SessionEvent, error) {
+	return s.chainEventsUpTo(ctx, sessionID, false, 0)
+}
+
+func (s *Store) chainEventsUpTo(ctx context.Context, sessionID string, hasLimit bool, maxSeq int64) ([]core.SessionEvent, error) {
+	if hasLimit && maxSeq <= 0 {
+		return nil, nil
+	}
 	info, err := s.info(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	var chain []core.SessionEvent
 	if info.ParentSessionID != "" {
-		parent, err := s.ChainEvents(ctx, info.ParentSessionID)
+		parentLimit := info.InheritedSeq
+		if hasLimit && maxSeq < parentLimit {
+			parentLimit = maxSeq
+		}
+		parent, err := s.chainEventsUpTo(ctx, info.ParentSessionID, true, parentLimit)
 		if err != nil {
 			return nil, err
 		}
-		for _, event := range parent {
-			if event.Seq <= info.InheritedSeq {
-				chain = append(chain, event)
-			}
-		}
+		chain = append(chain, parent...)
 	}
-	own, err := s.loadEvents(ctx, sessionID)
+	var own []core.SessionEvent
+	if hasLimit {
+		own, err = s.loadEventsUpTo(ctx, sessionID, maxSeq)
+	} else {
+		own, err = s.loadEvents(ctx, sessionID)
+	}
 	if err != nil {
 		return nil, err
 	}

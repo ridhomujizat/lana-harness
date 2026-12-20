@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -646,6 +647,73 @@ func assertChainEventsAfter(t *testing.T, s *Store, sessionID string, fromSeq in
 			t.Fatalf("fromSeq %d: event %d = %+v, want %+v", fromSeq, i, got[i], want[i])
 		}
 	}
+}
+
+func TestForkChainEventsPushesSeqLimit(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTest(t)
+	parent, err := s.Create(ctx, core.NewSession{Agent: "a", Channel: "web", Address: "1", Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := s.Append(ctx, parent.ID, []core.EventDraft{{
+			Kind:    core.KindUserMessage,
+			Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "before"}}},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Append(ctx, parent.ID, []core.EventDraft{{
+		Kind:    core.KindTurnEnd,
+		TurnID:  "t1",
+		Payload: core.TurnEnd{V: 1, TurnID: "t1", Reason: "end_turn"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	pInfo, err := s.Info(ctx, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := s.Fork(ctx, parent.ID, pInfo.LastSeq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Append 1,000 large events to parent after the fork point.
+	payload := strings.Repeat("x", 2048)
+	drafts := make([]core.EventDraft, 1000)
+	for i := range drafts {
+		drafts[i] = core.EventDraft{
+			Kind:    core.KindUserMessage,
+			Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: payload}}},
+		}
+	}
+	if _, err := s.Append(ctx, parent.ID, drafts); err != nil {
+		t.Fatal(err)
+	}
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	got, err := s.ChainEvents(ctx, child.ID)
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// session/created (parent) + 2 user messages + turn/end + session/created (child) = 5 events.
+	if len(got) != 5 {
+		t.Fatalf("chain len = %d, want 5", len(got))
+	}
+	for _, ev := range got {
+		if ev.SessionID == parent.ID && ev.Seq > pInfo.LastSeq {
+			t.Fatalf("leaked post-fork parent event seq=%d > inherited=%d", ev.Seq, pInfo.LastSeq)
+		}
+	}
+	allocated := after.TotalAlloc - before.TotalAlloc
+	if allocated > 1<<20 {
+		t.Fatalf("ChainEvents allocated %d bytes (want < 1 MB, was ~5.26 MB)", allocated)
+	}
+	t.Logf("fork ChainEvents (1000 post-fork parent events) allocated %.1f KB", float64(allocated)/1024)
 }
 
 func TestEventsFromSeq(t *testing.T) {
