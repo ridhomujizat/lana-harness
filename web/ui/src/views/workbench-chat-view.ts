@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from "react";
 
 /* Spec 71 REQ-WC-050, D1, D2: which view a Claude pane shows, remembered per
-   pane in this browser. A pane with no choice opens in Terminal, or in Chat on
-   a phone-width screen. */
+   pane in this browser. A pane with no choice opens in Chat, on a phone and
+   on a desktop alike (owner, 2026-12-19); callers show the terminal for an
+   agent without a chat adapter. */
 
 export type PaneView = "terminal" | "chat";
 
@@ -24,8 +25,8 @@ function read(id: string): PaneView | null {
   return null;
 }
 
-export function paneView(id: string, phone: boolean): PaneView {
-  return read(id) ?? (phone ? "chat" : "terminal");
+export function paneView(id: string, _phone: boolean): PaneView {
+  return read(id) ?? "chat";
 }
 
 export function setPaneView(id: string, view: PaneView): void {
@@ -51,7 +52,7 @@ export function usePaneView(id: string, phone: boolean): PaneView {
   return useSyncExternalStore(
     subscribe,
     () => paneView(id, phone),
-    () => "terminal",
+    () => "chat",
   );
 }
 

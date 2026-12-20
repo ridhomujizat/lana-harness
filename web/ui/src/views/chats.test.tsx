@@ -452,13 +452,17 @@ describe("Live turn (AC-ROOM-006)", () => {
       handlers?.onFrame?.({ kind: "tool_call", name: "bash", call_id: "c1", turn_id: "t1" });
     });
 
-    expect((await screen.findAllByText(/running bash/)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/running a command/)).length).toBeGreaterThan(0);
     /* An agent room shows the agent's avatar before the typing dots, in the
        running turn's foot (or the live row until that turn appears). */
     const row = document.querySelector(".turn-foot-live, .room-live.room-live-agent");
-    expect(row?.textContent).toMatch(/running bash/);
+    expect(row?.textContent).toMatch(/running a command/);
     expect(row?.querySelector(".av, .agent-avatar, .agent-face")).not.toBeNull();
     expect(row?.querySelector(".typing-dots")).not.toBeNull();
+    act(() => {
+      handlers?.onFrame?.({ kind: "tool_call", name: "job_output", call_id: "c2", turn_id: "t1" });
+    });
+    expect(row?.textContent).toMatch(/checking task progress/);
   });
 });
 

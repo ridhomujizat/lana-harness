@@ -32,7 +32,7 @@ var knowledgeIngestSpec = json.RawMessage(`{"type":"object","properties":{"path"
 
 // knowledgeSearchGuidance is the head-prompt note shown when knowledge_search
 // is offered (REQ-KNW-044).
-const knowledgeSearchGuidance = "Search knowledge_search before answering about people, projects, or things the owner shared earlier. " +
+const knowledgeSearchGuidance = "Before web research, check recalled knowledge and search knowledge_search for relevant prior work. Verify version-sensitive details. Search knowledge_search before answering about people, projects, or things the owner shared earlier. " +
 	"Save lasting knowledge with knowledge_write, or knowledge_ingest for documents, links, and long notes. " +
 	"Keep memory_write for short facts about the owner and yourself. " +
 	"Your own domain holds knowledge of your field; search scope=agent:<name> to look into another agent's field. " +

@@ -11,12 +11,14 @@ type MemoryCapturer interface {
 // prefix (System and Tools) so the capture call reuses the warm provider cache
 // (REQ-MEM-011).
 type CaptureRequest struct {
-	SessionID string
-	TurnID    string
-	AgentName string
-	Home      string
-	Provider  string
-	Model     string
+	// CaptureSkills allows reviewed proposals after a completed owner turn.
+	CaptureSkills bool
+	SessionID     string
+	TurnID        string
+	AgentName     string
+	Home          string
+	Provider      string
+	Model         string
 	// Targets is the agent's chain (primary first). When set it wins over
 	// Provider and Model.
 	Targets []LLMTarget

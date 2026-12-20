@@ -407,3 +407,23 @@ func RejectSkill(home, agent, name string) error {
 	}
 	return os.RemoveAll(dir)
 }
+
+// MatchingSkills highlights explicit mentions from the visible index only.
+// Keep bodies lazy and the per-turn reminder out of the stable system prompt.
+func MatchingSkills(text string, skills []Skill) []string {
+	if text == "" || len(skills) == 0 {
+		return nil
+	}
+	words := " " + strings.Join(Tokens(text), " ") + " "
+	var names []string
+	for _, skill := range skills {
+		key := strings.Join(Tokens(skill.Name), " ")
+		if key != "" && strings.Contains(words, " "+key+" ") {
+			names = append(names, skill.Name)
+			if len(names) == 3 {
+				break
+			}
+		}
+	}
+	return names
+}

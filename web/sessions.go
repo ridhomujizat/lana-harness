@@ -223,9 +223,9 @@ type Backend interface {
 	// service reads a room's segments and its newest web session with it
 	// (REQ-ROOM-002).
 	ListAgentSessions(ctx context.Context, filter core.SessionFilter) ([]core.SessionInfo, error)
-	// CountAgentEvents counts the events of one agent's sessions. It backs a
-	// room's unread count and its finished-turn count (REQ-ROOM-002,
-	// REQ-ROOM-005).
+	// CountRoomUnread counts visible replies and questions (REQ-ROOM-005).
+	CountRoomUnread(ctx context.Context, agent string, sinceMS int64) (int64, error)
+	// CountAgentEvents backs the room's finished-turn count (REQ-ROOM-002).
 	CountAgentEvents(ctx context.Context, agent string, kinds []string, sinceMS int64, topLevelOnly bool) (int64, error)
 	// RoomReadAt returns the last read time of a room, or 0 when it was never
 	// read (REQ-ROOM-005).

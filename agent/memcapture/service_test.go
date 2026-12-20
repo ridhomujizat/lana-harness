@@ -428,7 +428,7 @@ func TestCaptureRequestShape(t *testing.T) {
 }
 
 func TestInstructionListsEntries(t *testing.T) {
-	text := captureInstruction([]string{"Dipanggil \"boss\""}, nil)
+	text := captureInstruction([]string{"Dipanggil \"boss\""}, nil, false)
 	if !strings.Contains(text, `Dipanggil "boss"`) {
 		t.Fatalf("instruction misses the user entry:\n%s", text)
 	}
@@ -440,7 +440,7 @@ func TestInstructionListsEntries(t *testing.T) {
 // REQ-ECX-026: the capture instruction keeps memory hygienic and lets the turn
 // prove an entry wrong, not only the owner's words.
 func TestInstructionMemoryHygiene(t *testing.T) {
-	text := captureInstruction(nil, []string{"nohup server & disown"})
+	text := captureInstruction(nil, []string{"nohup server & disown"}, false)
 	for _, want := range []string{
 		agenthome.MemoryScope,
 		"Look at what the latest turn proved, not only at what the owner said",
@@ -465,10 +465,67 @@ func TestInstructionListsAllEntries(t *testing.T) {
 	for i := range entries {
 		entries[i] = fmt.Sprintf("entry %03d", i+1)
 	}
-	text := captureInstruction(nil, entries)
+	text := captureInstruction(nil, entries, false)
 	for _, entry := range entries {
 		if !strings.Contains(text, entry) {
 			t.Fatalf("instruction misses %q", entry)
 		}
+	}
+}
+
+func TestCaptureSkillReview(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		provider := &fakeProvider{text: `[{"target":"skill","action":"propose","name":"mygo","description":"Native UI","content":"Inspect go.mod, then verify using go test ./..."},{"target":"memory","action":"add","content":"Build with Go."}]`}
+		store, svc, id, home := newTestService(t, provider)
+		events := []core.EventDraft{
+			{Kind: core.KindTurnStart, TurnID: "t", Payload: core.TurnStart{V: 1, TurnID: "t"}},
+			{Kind: core.KindUserMessage, TurnID: "t", Payload: core.UserMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockText, Text: "Verify this desktop build"}}}},
+		}
+		for _, cmd := range []string{"cat go.mod", "go test ./..."} {
+			events = append(events, core.EventDraft{Kind: core.KindAssistantMessage, TurnID: "t", Payload: core.AssistantMessage{V: 1, Content: []core.ContentBlock{{Kind: core.BlockToolUse, ID: cmd, Name: "bash", Input: json.RawMessage(fmt.Sprintf(`{"command":%q}`, cmd))}}}},
+				core.EventDraft{Kind: core.KindToolResult, TurnID: "t", Payload: core.ToolResultPayload{V: 1, CallID: cmd, Status: core.ToolStatusSuccess, Output: "ok"}})
+		}
+		if _, err := store.Append(context.Background(), id, events); err != nil {
+			t.Fatal(err)
+		}
+		req := core.CaptureRequest{SessionID: id, TurnID: "t", Home: home, AgentName: "coder", Provider: "mock", Model: "m", CaptureSkills: enabled}
+		svc.run(req)
+		if len(memoryEntries(t, home, "coder")) != 1 {
+			t.Fatal("missing memory")
+		}
+		if got := strings.Contains(provider.lastRequest().Messages[0].Content[0].Text, "Optional skill proposal"); got != enabled {
+			t.Fatal("wrong capture prompt")
+		}
+		proposals, err := agenthome.SkillProposals(home)
+		if err != nil || (len(proposals) == 1) != enabled {
+			t.Fatalf("proposals %v err %v", proposals, err)
+		}
+		if visible, _ := agenthome.VisibleSkills(home, "coder", nil); len(visible) != 0 {
+			t.Fatal("unapproved skill visible")
+		}
+		if enabled {
+			if proposals[0].SessionID != id || proposals[0].Name != "mygo" {
+				t.Fatal(proposals)
+			}
+			if err := agenthome.ApproveSkill(home, "coder", "mygo"); err != nil {
+				t.Fatal(err)
+			}
+			svc.run(req)
+			if p, _ := agenthome.SkillProposals(home); len(p) != 0 {
+				t.Fatal("duplicate proposal")
+			}
+		}
+	}
+}
+
+func TestReusableTurnRequiresSuccessfulResults(t *testing.T) {
+	blocks := []core.ContentBlock{{Kind: core.BlockToolUse, ID: "1", Name: "bash"}, {Kind: core.BlockToolResult, ID: "1"}, {Kind: core.BlockToolUse, ID: "2", Name: "bash"}, {Kind: core.BlockToolResult, ID: "2", IsError: true}}
+	if reusableTurn([]core.Message{{Content: blocks}}) {
+		t.Fatal("counted failure")
+	}
+	blocks[3].IsError = false
+	blocks = append(blocks, core.ContentBlock{Kind: core.BlockToolUse, Name: "skill_write"})
+	if reusableTurn([]core.Message{{Content: blocks}}) {
+		t.Fatal("duplicate explicit write")
 	}
 }

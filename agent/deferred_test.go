@@ -195,3 +195,10 @@ func TestLoadedFromEvents(t *testing.T) {
 		}
 	})
 }
+
+func TestLearningTools(t *testing.T) {
+	got := learningTools([]string{"skill_load", "memory_write"}, []string{"memory_write", "skill_write", "knowledge_search", "web_fetch"})
+	if !reflect.DeepEqual(got, []string{"skill_load", "memory_write", "skill_write", "knowledge_search"}) {
+		t.Fatal(got)
+	}
+}

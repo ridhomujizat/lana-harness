@@ -205,11 +205,13 @@ func TestRoomUnreadAndRead(t *testing.T) {
 	backend.mu.Lock()
 	backend.roomReads["dana"] = 1000
 	backend.mu.Unlock()
-	backend.appendEvent(info.ID, core.SessionEvent{Kind: core.KindAssistantMessage, CreatedAt: 5000, Payload: json.RawMessage(`{"v":1,"content":[{"kind":"text","text":"one"}]}`)})
-	backend.appendEvent(info.ID, core.SessionEvent{Kind: core.KindAssistantMessage, CreatedAt: 5000, Payload: json.RawMessage(`{"v":1,"content":[{"kind":"text","text":"two"}]}`)})
+	backend.appendEvent(info.ID, core.SessionEvent{Kind: core.KindAssistantMessage, CreatedAt: 5000, Payload: json.RawMessage(`{"v":1,"content":[{"type":"text","text":"one"}]}`)})
+	backend.appendEvent(info.ID, core.SessionEvent{Kind: core.KindAssistantMessage, CreatedAt: 5000, Payload: json.RawMessage(`{"v":1,"content":[{"type":"text","text":"two"}]}`)})
 
+	backend.appendEvent(info.ID, core.SessionEvent{Kind: core.KindAssistantMessage, CreatedAt: 5001, Payload: json.RawMessage(`{"content":[{"type":"thinking","text":"thinking"}]}`)})
+	backend.appendEvent(info.ID, core.SessionEvent{Kind: core.KindAssistantMessage, CreatedAt: 5002, Payload: json.RawMessage(`{"content":[{"type":"text","text":"checking"},{"type":"tool_use","name":"tool_search"}]}`)})
 	s, cookie, csrf := newLoggedInSessionServer(t, backend)
-	if row := roomRowForTest(t, s, cookie, "dana"); row.Unread != 2 {
+	if row := roomRowForTest(t, s, cookie, "dana"); row.Unread != 2 || row.LastMessage == nil || row.LastMessage.Preview != "two" {
 		t.Fatalf("unread = %d, want 2", row.Unread)
 	}
 	rr := serveAuth(s, sessionTestRequest(http.MethodPost, "/v1/rooms/dana/read", "", cookie, csrf))
@@ -258,6 +260,26 @@ func TestPresenceWaitingBeatsWorking(t *testing.T) {
 	if row.Presence.State != "working" {
 		t.Fatalf("presence = %+v, want working", row.Presence)
 	}
+}
+
+func TestRoomActivityUsesPendingTasks(t *testing.T) {
+	backend := newFakeWebBackend()
+	backend.agents = []Agent{{Name: "dana", Kind: "agent"}}
+	info := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Status: "running", CreatedAt: 1000, UpdatedAt: 2000})
+	s, cookie, _ := newLoggedInSessionServer(t, backend)
+	check := func(kind, payload, want string) {
+		t.Helper()
+		backend.appendEvent(info.ID, core.SessionEvent{Kind: kind, CreatedAt: 2000, Payload: json.RawMessage(payload)})
+		if got := roomRowForTest(t, s, cookie, "dana").Presence.Label; got != want {
+			t.Fatalf("presence = %q, want %q", got, want)
+		}
+	}
+	check(core.KindToolCall, `{"call_id":"a","name":"job_output"}`, "Checking task progress")
+	check(core.KindToolCall, `{"call_id":"b","name":"tool_search"}`, "Finding the right tool")
+	check(core.KindToolResult, `{"call_id":"b"}`, "Checking task progress")
+	check(core.KindToolResult, `{"call_id":"a"}`, "Thinking")
+	check(core.KindToolCall, `{"call_id":"c","name":"custom_internal_name"}`, "Working")
+	check(core.KindTurnStart, `{}`, "Thinking")
 }
 
 // AC-ROOM-009: a failed newest turn is problem with the error summary.

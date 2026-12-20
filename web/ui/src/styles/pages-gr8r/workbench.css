@@ -938,6 +938,7 @@
   border: 1px solid var(--border);
   border-radius: 11px;
   background: var(--surface);
+  color: var(--text);
   font: inherit;
   text-align: left;
 }
@@ -974,7 +975,9 @@
 
 .wb-card-foot b {
   overflow: hidden;
+  color: var(--text);
   font-size: 12.5px;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

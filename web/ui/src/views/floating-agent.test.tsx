@@ -233,6 +233,32 @@ describe("FloatingAgent on a desktop", () => {
     expect(getFloating().tucked).toBe(true);
   });
 
+  it("only previews new assistant replies, even when the room keeps working", async () => {
+    const working = presence("working", "Running tool_search");
+    const owner = { role: "user", agent: "dana", preview: "My own message", at: 1, session_id: "s1", channel: "web" };
+    const reply = { ...owner, role: "assistant", preview: "Here is the answer", at: 2 };
+    installRows([room()]);
+    resetFloating({ current: "dana", tucked: false });
+    render(<FloatingAgent route={route("home", "home")} />);
+    await screen.findByRole("button", { name: "Open the chat with dana" });
+    const update = (unread: number, last_message: typeof owner) => {
+      act(() => handlers?.onRoom(room({ presence: working, unread, last_message })));
+    };
+    update(1, owner);
+    expect(getFloating().notif).toBeNull();
+    update(2, reply);
+    expect(screen.getByText("Here is the answer")).toBeTruthy();
+    update(0, reply);
+    expect(getFloating().notif).toBeNull();
+    update(1, reply);
+    expect(getFloating().notif).toBeNull();
+    update(2, { ...reply, at: 3 });
+    expect(getFloating().notif?.kind).toBe("reply");
+    update(2, { ...owner, at: 4 });
+    expect(getFloating().notif).toBeNull();
+    expect(screen.queryByText(owner.preview)).toBeNull();
+  });
+
   it("grows a card when a room starts waiting and opens it", async () => {
     const calm = rows.map((row) => (row.name === "scored" ? room({ name: "scored" }) : row));
     installRows(calm);

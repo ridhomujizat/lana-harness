@@ -1826,6 +1826,10 @@ func (b *webBackend) CountAgentEvents(ctx context.Context, agent string, kinds [
 	return b.rt.CountAgentEvents(ctx, agent, kinds, sinceMS, topLevelOnly)
 }
 
+func (b *webBackend) CountRoomUnread(ctx context.Context, agent string, sinceMS int64) (int64, error) {
+	return b.rt.CountRoomUnread(ctx, agent, sinceMS)
+}
+
 // RoomReadAt implements web.Backend (REQ-ROOM-005).
 func (b *webBackend) RoomReadAt(ctx context.Context, room string) (int64, error) {
 	return b.rt.RoomReadAt(ctx, room)

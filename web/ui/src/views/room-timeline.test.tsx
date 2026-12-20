@@ -41,7 +41,7 @@ import type { RoomRow, RoomsStreamHandlers, Segment } from "../api/rooms";
 import { listEvents } from "../api/sessions";
 import type { SessionEvent } from "../api/sessions";
 import { ChatsPage } from "./chats";
-import { collapseSummaries, RoomView } from "./room-timeline";
+import { collapseSummaries, reconcileQueuedMessages, RoomView } from "./room-timeline";
 
 function room(overrides: Partial<RoomRow> = {}): RoomRow {
   return {
@@ -634,5 +634,222 @@ describe("Consecutive summary pills (phone tidy)", () => {
       kind: "summary",
       sessionId: "s_4",
     });
+  });
+});
+
+describe("Queued messages while a turn is running", () => {
+  it("reconciles queued items only against newer non-job user messages FIFO", () => {
+    const queued = [
+      {
+        key: "q1",
+        sessionId: "s_web",
+        text: "ok",
+        hasAttachments: false,
+        attachments: [],
+        replyTo: null,
+        at: 1,
+        afterSeq: 1,
+        queued: true,
+      },
+      {
+        key: "q2",
+        sessionId: "s_web",
+        text: "ok",
+        hasAttachments: false,
+        attachments: [],
+        replyTo: null,
+        at: 2,
+        afterSeq: 1,
+        queued: true,
+      },
+      {
+        key: "q3",
+        sessionId: "s_web",
+        text: "(attachments)",
+        hasAttachments: true,
+        attachments: [],
+        replyTo: null,
+        at: 3,
+        afterSeq: 1,
+        queued: true,
+      },
+    ];
+    /* Earlier identical "ok", a job notice, and a runtime note must not clear q1/q2. */
+    const before = reconcileQueuedMessages(queued, {
+      s_web: [
+        userText(1, "t1", "ok"),
+        ev(2, "user/message", "t1", {
+          job: { job_id: "j1", status: "done", summary: "ok" },
+          content: [{ type: "text", text: "ok" }],
+        }),
+        ev(3, "user/message", "t1", {
+          runtime: true,
+          content: [{ type: "text", text: "ok" }],
+        }),
+      ],
+    });
+    expect(before.map((item) => item.key)).toEqual(["q1", "q2", "q3"]);
+
+    /* One new matching "ok" consumes only q1; q2 and q3 stay visible. */
+    const afterOne = reconcileQueuedMessages(queued, {
+      s_web: [userText(1, "t1", "ok"), userText(4, "t2", "ok")],
+    });
+    expect(afterOne.map((item) => item.key)).toEqual(["q2", "q3"]);
+
+    /* A second "ok" and an image message clear q2 and q3. */
+    const afterAll = reconcileQueuedMessages(queued, {
+      s_web: [
+        userText(1, "t1", "ok"),
+        userText(4, "t2", "ok"),
+        userText(5, "t3", "ok"),
+        ev(6, "user/message", "t4", {
+          content: [{ type: "image", path: "attachments/a.png" }],
+        }),
+      ],
+    });
+    expect(afterAll).toEqual([]);
+  });
+
+  it("shows queued messages immediately, numbers multiple items, keeps live text, and clears as events arrive", async () => {
+    let handlers: StreamHandlers | null = null;
+    vi.mocked(openStream).mockImplementation((_id, h) => {
+      handlers = h ?? null;
+      return { close: () => {} };
+    });
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [segment({ session_id: "s_web", status: "running" })],
+      has_more: false,
+    });
+    vi.mocked(listEvents).mockResolvedValue({
+      events: [userText(1, "t1", "first task")],
+      last_seq: 1,
+    });
+    vi.mocked(sendToRoom).mockResolvedValue({
+      session_id: "s_web",
+      created: false,
+      turn: "queued",
+    });
+
+    const { container } = render(<RoomView room={room()} />);
+    await screen.findByText("first task");
+    expect(handlers).not.toBeNull();
+    act(() => {
+      handlers?.onStatus?.({ turn_running: true });
+      handlers?.onFrame?.({
+        kind: "text_delta",
+        turn_id: "t1",
+        text: "Still working on it",
+      });
+    });
+
+    const input = screen.getByPlaceholderText("Message dana…");
+    fireEvent.change(input, { target: { value: "queued one" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(container.querySelectorAll(".room-queue-list .chat-bubble.is-queued")).toHaveLength(1)
+    );
+    expect(screen.getByText("queued one")).toBeTruthy();
+    expect(screen.getByText("Queued · waiting for dana")).toBeTruthy();
+    /* Live streaming text from the active turn must not be cleared on queue. */
+    expect(screen.getByText(/Still working on it/)).toBeTruthy();
+
+    fireEvent.change(input, { target: { value: "queued two" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(container.querySelectorAll(".room-queue-list .chat-bubble.is-queued")).toHaveLength(2)
+    );
+    expect(screen.getByText("Queued 1/2 · waiting for dana")).toBeTruthy();
+    expect(screen.getByText("Queued 2/2 · waiting for dana")).toBeTruthy();
+
+    /* First queued message lands in the event stream -> only second stays queued. */
+    act(() => {
+      handlers?.onEvent?.(userText(2, "t2", "queued one"));
+    });
+    await waitFor(() =>
+      expect(container.querySelectorAll(".room-queue-list .chat-bubble.is-queued")).toHaveLength(1)
+    );
+    expect(screen.getByText("Queued · waiting for dana")).toBeTruthy();
+    expect(container.querySelector(".room-queue-list")?.textContent).toContain("queued two");
+
+    /* Second queued message lands -> queue list clears. */
+    act(() => {
+      handlers?.onEvent?.(userText(3, "t3", "queued two"));
+    });
+    await waitFor(() =>
+      expect(container.querySelector(".room-queue-list")).toBeNull()
+    );
+  });
+
+  it("removes the optimistic queued bubble and restores the draft if sending fails", async () => {
+    let handlers: StreamHandlers | null = null;
+    vi.mocked(openStream).mockImplementation((_id, h) => {
+      handlers = h ?? null;
+      return { close: () => {} };
+    });
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [segment({ session_id: "s_web", status: "running" })],
+      has_more: false,
+    });
+    vi.mocked(listEvents).mockResolvedValue({
+      events: [userText(1, "t1", "first task")],
+      last_seq: 1,
+    });
+    let rejectSend: ((err: Error) => void) | null = null;
+    vi.mocked(sendToRoom).mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSend = reject;
+        })
+    );
+
+    const { container } = render(<RoomView room={room()} />);
+    await screen.findByText("first task");
+    act(() => {
+      handlers?.onStatus?.({ turn_running: true });
+    });
+
+    const input = screen.getByPlaceholderText("Message dana…") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "will fail" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(container.querySelectorAll(".room-queue-list .chat-bubble.is-queued")).toHaveLength(1);
+    await act(async () => {
+      rejectSend?.(new Error("network down"));
+    });
+    await waitFor(() =>
+      expect(container.querySelector(".room-queue-list")).toBeNull()
+    );
+    expect(input.value).toBe("will fail");
+  });
+
+  it("shows a queued bubble when the server returns queued even if the UI thought it was idle", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [segment({ session_id: "s_web", status: "idle" })],
+      has_more: false,
+    });
+    vi.mocked(listEvents).mockResolvedValue({
+      events: [userText(1, "t1", "hello")],
+      last_seq: 1,
+    });
+    vi.mocked(sendToRoom).mockResolvedValue({
+      session_id: "s_web",
+      created: false,
+      turn: "queued",
+    });
+
+    const { container } = render(<RoomView room={room()} />);
+    await screen.findByText("hello");
+
+    const input = screen.getByPlaceholderText("Message dana…");
+    fireEvent.change(input, { target: { value: "raced message" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(container.querySelectorAll(".room-queue-list .chat-bubble.is-queued")).toHaveLength(1)
+    );
+    expect(screen.getByText("raced message")).toBeTruthy();
+    expect(screen.getByText("Queued · waiting for dana")).toBeTruthy();
   });
 });

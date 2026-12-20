@@ -238,3 +238,15 @@ func TestFixedSectionWording(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillReminder(t *testing.T) {
+	skills := []Skill{{Name: "mygo", Body: "private body"}, {Name: "mygo-web"}}
+	in := PromptInput{Skills: skills, RelevantSkills: MatchingSkills("pakai https://MyGo.run/", skills)}
+	got := ContextBlock(in)
+	if !strings.Contains(got, "before web research: mygo") || strings.Contains(got, "private body") || strings.Contains(got, "mygo-web") {
+		t.Fatal(got)
+	}
+	if len(MatchingSkills("mygood", skills)) > 0 {
+		t.Fatal("matched part of word")
+	}
+}

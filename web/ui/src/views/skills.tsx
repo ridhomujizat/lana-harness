@@ -1023,7 +1023,8 @@ export interface SkillEditorPageProps {
 
 export function SkillEditorPage({ scope, name, isNew }: SkillEditorPageProps) {
   const announce = useAnnounce();
-  const newSkill = Boolean(isNew);
+  const [copying, setCopying] = useState(false);
+  const newSkill = Boolean(isNew) || copying;
   const [status, setStatus] = useState<"loading" | "ready" | "error">(
     "loading"
   );
@@ -1070,7 +1071,8 @@ export function SkillEditorPage({ scope, name, isNew }: SkillEditorPageProps) {
     setNameError("");
     setCreated(false);
 
-    const skillLoad: Promise<SkillContentResponse | null> = newSkill
+    setCopying(false);
+    const skillLoad: Promise<SkillContentResponse | null> = isNew
       ? Promise.resolve(null)
       : getSkill(scope || "", name || "");
     const agentsLoad: Promise<AgentLoadResult> = listAgents()
@@ -1085,7 +1087,7 @@ export function SkillEditorPage({ scope, name, isNew }: SkillEditorPageProps) {
         version: result && result.version ? String(result.version) : "",
       }))
       .catch(() => ({ ok: false, version: "" }));
-    const listLoad: Promise<ListSkillsResponse | null> = newSkill
+    const listLoad: Promise<ListSkillsResponse | null> = isNew
       ? Promise.resolve(null)
       : listSkills().catch(() => null);
 
@@ -1099,7 +1101,7 @@ export function SkillEditorPage({ scope, name, isNew }: SkillEditorPageProps) {
         setAgentsError(agentResult.ok ? "" : errorMessage(agentResult.error));
         setConfigVersion(configResult.version || "");
 
-        if (newSkill) {
+        if (isNew) {
           setFrontmatter([]);
           setSkillName("");
           setSkillScope("global");
@@ -1160,7 +1162,7 @@ export function SkillEditorPage({ scope, name, isNew }: SkillEditorPageProps) {
     return () => {
       alive = false;
     };
-  }, [scope, name, newSkill, reloadToken, announce]);
+  }, [scope, name, isNew, reloadToken, announce]);
 
   const agentsByName = useMemo(() => {
     const map = new Map<string, Agent>();
@@ -1462,7 +1464,9 @@ export function SkillEditorPage({ scope, name, isNew }: SkillEditorPageProps) {
   const headingName = newSkill ? skillName.trim() || "New skill" : name || "";
   const showGlobalAgents = skillScope === "global";
   const scopeChoices = agents.filter((agent) => !isTeam(agent));
-  const subtitle = newSkill
+  const subtitle = copying
+    ? "Review the instructions for private details before sharing. Only SKILL.md is copied. The original stays with its agent."
+    : newSkill
     ? "Write the instructions once, then choose who can load them."
     : updatedAt
       ? "Edited " + agoLabel(updatedAt) + " · loaded on demand with skill_load."
@@ -1481,6 +1485,24 @@ export function SkillEditorPage({ scope, name, isNew }: SkillEditorPageProps) {
         </div>
         <div className="acts">
           <ScopeBadge scope={skillScope} />
+          {!newSkill && !showGlobalAgents && (
+            <Button
+              variant="secondary"
+              disabled={saving}
+              onClick={() => {
+                setCopying(true);
+                setSkillScope("global");
+                setVersion("");
+                setLoadedPath("");
+                setUpdatedAt(0);
+                setSaveState(null);
+                setError("");
+                setStale(false);
+              }}
+            >
+              Copy to global
+            </Button>
+          )}
           <Button as="a" variant="secondary" href="#/skills">
             Cancel
           </Button>

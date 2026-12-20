@@ -105,19 +105,22 @@ function FloatingLive({ inProject }: { inProject: boolean }) {
   );
 }
 
-/* REQ-FA-030/031: a room that starts waiting, or gets a new message, while
-   the owner is not looking at it raises the notification card. */
+function replyPreview(row: RoomRow | undefined) {
+  const message = row?.last_message;
+  return message?.role === "assistant" ? message.preview.trim() : "";
+}
+
+/* REQ-FA-030/031: the unread count also includes questions. Only a new
+   assistant preview should produce a reply card. */
 function useNotifications(rows: RoomRow[], byName: Record<string, RoomRow>) {
-  const seenRef = useRef<Record<string, { unread: number; state: string }> | null>(null);
+  const seenRef = useRef<Record<string, RoomRow>>({});
   useEffect(() => {
-    const seen = seenRef.current;
-    const next: Record<string, { unread: number; state: string }> = {};
+    const next: Record<string, RoomRow> = {};
     const fa = getFloating();
     for (const row of rows) {
       const state = stateOf(row);
-      const unread = Number(row.unread) || 0;
-      next[row.name] = { unread, state };
-      const before = seen ? seen[row.name] : undefined;
+      next[row.name] = row;
+      const before = seenRef.current[row.name];
       if (!before) {
         continue;
       }
@@ -125,15 +128,24 @@ function useNotifications(rows: RoomRow[], byName: Record<string, RoomRow>) {
       if (looking) {
         continue;
       }
-      if (state === "waiting" && before.state !== "waiting") {
+      if (state === "waiting" && stateOf(before) !== "waiting") {
         notify(row.name, "waiting");
-      } else if (unread > before.unread) {
+      } else if (
+        row.unread > before.unread && replyPreview(row) &&
+        (row.last_message?.at !== before.last_message?.at ||
+          row.last_message?.session_id !== before.last_message?.session_id ||
+          replyPreview(row) !== replyPreview(before))
+      ) {
         notify(row.name, "reply");
       }
     }
     const notif = getFloating().notif;
-    if (notif && notif.kind === "waiting" && !isWaiting(byName[notif.name])) {
-      clearNotif(notif.name);
+    if (notif) {
+      const current = byName[notif.name];
+      const relevant = notif.kind === "waiting"
+        ? isWaiting(current)
+        : current?.unread && replyPreview(current);
+      if (!current || isArchived(current) || !relevant) clearNotif(notif.name);
     }
     seenRef.current = next;
   }, [rows, byName]);
@@ -356,7 +368,7 @@ function Pill({
 function NotifCard({ row, kind, colors }: { row: RoomRow; kind: "waiting" | "reply"; colors: Record<string, string> }) {
   const label = displayLabel(row);
   const waiting = kind === "waiting";
-  const preview = row.last_message ? row.last_message.preview : "";
+  const preview = replyPreview(row);
   const presenceLabel = row.presence ? String(row.presence.label || "").trim() : "";
   /* A waiting room's label ("Waiting on approval: bash") says what it needs;
      a bare "Needs you" repeats the kind line, so the last message shows. */

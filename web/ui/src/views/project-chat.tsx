@@ -611,7 +611,7 @@ export function ProjectComposer({
                 disabled={sending || !draft.trim()}
                 onClick={() => void send()}
               >
-                <Ic name="arrow-up" size={16} />
+                <Ic name="arrow-up" size={19} />
               </button>
             </span>
           </div>

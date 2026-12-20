@@ -625,7 +625,7 @@ func (s *Server) roomRow(ctx context.Context, agent Agent, meta map[string]agent
 	if base == 0 {
 		base = now - (24 * time.Hour).Milliseconds()
 	}
-	unread, err := s.backend.CountAgentEvents(ctx, agent.Name, []string{core.KindAssistantMessage, core.KindQuestionAsked}, base, true)
+	unread, err := s.backend.CountRoomUnread(ctx, agent.Name, base)
 	if err != nil {
 		return roomJSON{}, err
 	}
@@ -684,6 +684,21 @@ func (s *Server) roomNewestWebProject(ctx context.Context, backend Backend, name
 	return sessions[0].Project, nil
 }
 
+// Keep the room preview in sync with CountRoomUnread. Tool preambles belong
+// to the live turn, even when the model supplies text alongside the call.
+func roomReplyText(raw json.RawMessage) string {
+	var msg core.AssistantMessage
+	if json.Unmarshal(raw, &msg) != nil || msg.Passed || msg.StopReason == "tool_use" {
+		return ""
+	}
+	for _, block := range msg.Content {
+		if block.Kind == core.BlockToolUse {
+			return ""
+		}
+	}
+	return assistantText(msg.Content)
+}
+
 // roomLastMessage returns the newest user or assistant message of a session,
 // with runtime notes hidden (API-ROOM-001).
 func (s *Server) roomLastMessage(info core.SessionInfo, events []core.SessionEvent) *roomMessageJSON {
@@ -701,11 +716,7 @@ func (s *Server) roomLastMessage(info core.SessionInfo, events []core.SessionEve
 			}
 			last = &roomMessageJSON{Role: "user", Agent: info.Agent, Preview: roomPreview(text), At: event.CreatedAt, SessionID: info.ID, Channel: info.Channel}
 		case core.KindAssistantMessage:
-			var payload core.AssistantMessage
-			if json.Unmarshal(event.Payload, &payload) != nil {
-				continue
-			}
-			text := assistantText(payload.Content)
+			text := roomReplyText(event.Payload)
 			if text == "" {
 				continue
 			}
@@ -948,29 +959,82 @@ func (s *Server) teamRoomOf(ctx context.Context, sessionID string) string {
 	return room.Name
 }
 
-// roomRunningLabel returns "Running <tool>" from the newest tool call of the
-// session, else "Thinking" (REQ-ROOM-006).
+// Keep presence readable in the chat list, notification strip and header.
+// The step details retain the original tool names.
+func roomToolActivity(name string) string {
+	switch strings.ToLower(name) {
+	case "job_output":
+		return "Checking task progress"
+	case "job_list":
+		return "Checking background tasks"
+	case "job_kill":
+		return "Stopping a background task"
+	case "tool_search":
+		return "Finding the right tool"
+	case "bash", "terminal":
+		return "Running a command"
+	case "read_file":
+		return "Reading files"
+	case "glob", "grep":
+		return "Searching files"
+	case "write_file":
+		return "Writing files"
+	case "edit_file":
+		return "Editing files"
+	case "send_file":
+		return "Sending a file"
+	case "web_fetch":
+		return "Reading a web page"
+	case "web_search":
+		return "Searching the web"
+	case "task":
+		return "Delegating a task"
+	case "task_continue":
+		return "Continuing a task"
+	case "memory_read":
+		return "Reading memory"
+	case "memory_write":
+		return "Updating memory"
+	case "skill_load":
+		return "Loading a skill"
+	default:
+		return "Working"
+	}
+}
+
+// Only describe calls still pending in the current turn. Parallel calls
+// can finish out of order, so match each result to its own call.
 func (s *Server) roomRunningLabel(ctx context.Context, info core.SessionInfo) (string, int64) {
-	label := "Thinking"
-	since := info.UpdatedAt
 	page, err := s.backend.Events(ctx, info.ID, 0)
 	if err != nil {
-		return cutLabel(label), since
+		return "Thinking", info.UpdatedAt
 	}
-	for _, event := range page.Events {
-		if event.Kind != core.KindToolCall {
-			continue
-		}
-		var payload core.ToolCallPayload
-		if json.Unmarshal(event.Payload, &payload) != nil || payload.Name == "" {
-			continue
-		}
-		label = "Running " + payload.Name
-		if event.CreatedAt > 0 {
-			since = event.CreatedAt
+	finished := make(map[string]bool)
+	for i := len(page.Events) - 1; i >= 0; i-- {
+		event := page.Events[i]
+		switch event.Kind {
+		case core.KindTurnStart, core.KindTurnEnd:
+			return "Thinking", info.UpdatedAt
+		case core.KindToolResult:
+			var result struct {
+				CallID string `json:"call_id"`
+			}
+			if json.Unmarshal(event.Payload, &result) == nil {
+				finished[result.CallID] = true
+			}
+		case core.KindToolCall:
+			var call core.ToolCallPayload
+			if json.Unmarshal(event.Payload, &call) != nil || call.Name == "" || finished[call.CallID] {
+				continue
+			}
+			since := event.CreatedAt
+			if since <= 0 {
+				since = info.UpdatedAt
+			}
+			return roomToolActivity(call.Name), since
 		}
 	}
-	return cutLabel(label), since
+	return "Thinking", info.UpdatedAt
 }
 
 // roomWebSession finds the current web session of a room or creates one. The

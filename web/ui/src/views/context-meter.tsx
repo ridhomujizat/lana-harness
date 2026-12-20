@@ -27,12 +27,17 @@ export function ContextMeter({
   sessionId,
   refreshKey,
   busy,
+  onCompact,
+  showPercent = false,
 }: {
   sessionId: string;
   /* Changes when a turn ends, so the meter reloads. */
   refreshKey: string | number;
   /* A turn is running: compacting is not possible. */
   busy: boolean;
+  /* Rooms show progress in the chat. Standalone meters keep it in the popover. */
+  onCompact?: () => void;
+  showPercent?: boolean;
 }) {
   const [usage, setUsage] = useState<SessionUsage | null>(null);
   const [open, setOpen] = useState(false);
@@ -88,6 +93,11 @@ export function ContextMeter({
   const summary = percent + "% · " + formatTokens(used) + "/" + formatTokens(usage.context_window);
 
   async function compactNow() {
+    if (onCompact) {
+      setOpen(false);
+      onCompact();
+      return;
+    }
     setCompacting(true);
     setNote("");
     try {
@@ -123,6 +133,7 @@ export function ContextMeter({
             transform="rotate(-90 10 10)"
           />
         </svg>
+        {showPercent ? <span className="ctx-percent" aria-hidden="true">{percent}%</span> : null}
       </button>
       {open ? (
         <div className="ctx-pop" role="dialog" aria-label="Context window">

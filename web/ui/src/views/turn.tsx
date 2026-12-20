@@ -495,6 +495,14 @@ export function turnSummary(steps: TurnStep[] | null | undefined): string {
 export function stepIntent(name: string | null | undefined): string {
   const tool = String(name || "tool");
   switch (tool) {
+    case "job_output":
+      return "Check task progress";
+    case "job_list":
+      return "Check background tasks";
+    case "job_kill":
+      return "Stop a background task";
+    case "tool_search":
+      return "Find the right tool";
     case "read_file":
       return "Read a file";
     case "glob":
@@ -525,7 +533,7 @@ export function stepIntent(name: string | null | undefined): string {
     case "skill_load":
       return "Load a skill";
     default:
-      return "Use " + tool;
+      return "Use a tool";
   }
 }
 
@@ -798,6 +806,35 @@ export function thoughtTail(text: string, max = 160): string {
   return "…" + (space > 0 && space < 30 ? tail.slice(space + 1) : tail);
 }
 
+/* REQ-ROOM-004: the activity line maps the latest tool frame to a short verb. */
+const ACTIVITY_PHRASES: Record<string, string> = {
+  job_output: "checking task progress",
+  job_list: "checking background tasks",
+  job_kill: "stopping a background task",
+  tool_search: "finding the right tool",
+  bash: "running a command",
+  send_file: "sending a file",
+  terminal: "running a command",
+  read_file: "reading files",
+  glob: "searching files",
+  grep: "searching files",
+  write_file: "writing files",
+  edit_file: "editing files",
+  web_fetch: "reading a web page",
+  web_search: "searching the web",
+  task: "delegating a task",
+  task_continue: "continuing a task",
+  memory_read: "reading memory",
+  memory_write: "updating memory",
+  skill_load: "loading a skill",
+};
+
+export function activityPhrase(name: string): string {
+  const key = String(name || "").toLowerCase();
+  if (!key) return "thinking";
+  return Object.hasOwn(ACTIVITY_PHRASES, key) ? ACTIVITY_PHRASES[key]! : "working";
+}
+
 /* The live line while a turn runs: what is happening right now. */
 function liveText(steps: TurnStep[], thinking: boolean, waitingForInput: boolean): string {
   if (waitingForInput) {
@@ -807,6 +844,10 @@ function liveText(steps: TurnStep[], thinking: boolean, waitingForInput: boolean
   if (running) {
     if (running.approval && !running.approval.decided) {
       return "Waiting for your approval: " + (running.name || "tool");
+    }
+    if (toolCategory(running.name) === "other") {
+      const phrase = activityPhrase(running.name);
+      return phrase.charAt(0).toUpperCase() + phrase.slice(1);
     }
     const arg = cut(primaryArg(running.name, running.input), 80);
     return stepIntent(running.name) + (arg ? ": " + arg : "");
@@ -929,7 +970,7 @@ export interface TurnBlockProps {
      the time; when done, a foot under the answer has Copy and
      "worked for 8s - 03:34". */
   roomAgent?: boolean;
-  /* The room's live activity for this turn ("running bash"), "" when none. */
+  /* The room's live activity for this turn ("running a command"), "" when none. */
   liveActivity?: string;
   /* The tool the room's live stream reports running, "" when none. */
   liveTool?: string;
@@ -1343,6 +1384,10 @@ export interface UserBubbleProps {
   /* When the owner sent it (ms): shows a Copy + time line under the bubble,
      like the foot of an agent turn. */
   at?: number;
+  /* True while the message waits in the running turn's queue. */
+  queued?: boolean;
+  /* Footer text shown under a queued (or sending) owner bubble. */
+  queuedLabel?: string;
 }
 
 /* The quote line of an owner reply: "↪ workflow Daily brief: first line". */
@@ -1394,6 +1439,8 @@ export function UserBubble({
   attachments = [],
   replyTo = null,
   at = 0,
+  queued = false,
+  queuedLabel = "",
 }: UserBubbleProps) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -1421,7 +1468,7 @@ export function UserBubble({
       <div className="chat-user-stack">
         {attachments.length > 0 ? <MessageFiles attachments={attachments} /> : null}
         {shownText || replyTo ? (
-          <div className="chat-bubble">
+          <div className={"chat-bubble" + (queued ? " is-queued" : "")}>
             {replyTo ? (
               <span className="chat-bubble-quote" title={replyQuoteLabel(replyTo)}>
                 {replyQuoteLabel(replyTo)}
@@ -1430,7 +1477,12 @@ export function UserBubble({
             {shownText ? <FoldText text={shownText}>{renderText?.(shownText)}</FoldText> : null}
           </div>
         ) : null}
-        {shownText && at ? (
+        {queuedLabel ? (
+          <div className="chat-user-foot is-queued" role="status">
+            <Ic name="clock" size={12} aria-hidden="true" />
+            <span>{queuedLabel}</span>
+          </div>
+        ) : shownText && at ? (
           <div className="chat-user-foot">
             <Button
               size="sm"

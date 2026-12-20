@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("../api/skills", () => ({
   listSkills: vi.fn(),
@@ -11,7 +11,7 @@ vi.mock("../api/skills", () => ({
   getConfig: vi.fn(),
 }));
 
-import { listSkills, getSkill, getConfig, listAgents } from "../api/skills";
+import { listSkills, putSkill, getSkill, getConfig, listAgents } from "../api/skills";
 import type { GetConfigResponse } from "../api/settings";
 import type { Agent } from "../api/agents";
 import { SkillsPage, SkillEditorPage } from "./skills";
@@ -131,6 +131,23 @@ describe("skill editor", () => {
     expect(screen.getByDisplayValue(/Step one/)).toBeTruthy();
     expect(screen.getByText("$LANA_HOME/skills/deploy/")).toBeTruthy();
     expect(screen.getByText("1 of 1")).toBeTruthy();
+  });
+
+  it("copies agent instructions into a new global draft without overwriting the source", async () => {
+    vi.mocked(listAgents).mockResolvedValue({ agents: [AGENT] });
+    vi.mocked(getConfig).mockResolvedValue(CONFIG);
+    vi.mocked(listSkills).mockResolvedValue({ skills: [], invalid: [] });
+    vi.mocked(getSkill).mockResolvedValue({
+      content: "---\nname: mygo\ndescription: Native UI\n---\nCheck go.mod\n",
+      version: "v1", path: "mygo/SKILL.md",
+    });
+    vi.mocked(putSkill).mockResolvedValue({ version: "v2", path: "skills/mygo/SKILL.md" });
+    render(<SkillEditorPage scope="scout" name="mygo" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Copy to global" }));
+    expect(screen.getByDisplayValue(/Check go.mod/)).toBeTruthy();
+    expect(putSkill).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save skill" }));
+    await waitFor(() => expect(putSkill).toHaveBeenCalledWith("global", "mygo", expect.stringContaining("Check go.mod"), ""));
   });
 
   it("starts a new skill with the scope picker and editable name", async () => {
