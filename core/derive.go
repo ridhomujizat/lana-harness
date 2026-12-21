@@ -99,7 +99,107 @@ func DeriveMessages(events []SessionEvent) ([]Message, error) {
 			}
 		}
 	}
-	return messages, nil
+	return repairOrphanToolResults(messages), nil
+}
+
+// interruptedToolResultOutput is the synthetic output of a tool_use that never
+// got a tool/result, such as a call the owner cancelled.
+const interruptedToolResultOutput = "The tool call was interrupted before it returned a result."
+
+// repairOrphanToolResults makes the derived history valid: every tool_use block
+// in an assistant message whose call has no matching tool_result later in the
+// history gets a synthetic error result in the next user message, in call
+// order. Real results always win; the stored events are not changed.
+func repairOrphanToolResults(messages []Message) []Message {
+	for i := 0; i < len(messages); i++ {
+		if messages[i].Role != RoleAssistant {
+			continue
+		}
+		var calls []string
+		for _, block := range messages[i].Content {
+			if block.Kind == BlockToolUse {
+				calls = append(calls, block.ID)
+			}
+		}
+		if len(calls) == 0 {
+			continue
+		}
+		answered := map[string]bool{}
+		for _, later := range messages[i+1:] {
+			for _, block := range later.Content {
+				if block.Kind == BlockToolResult {
+					answered[block.ID] = true
+				}
+			}
+		}
+		missing := false
+		for _, id := range calls {
+			if !answered[id] {
+				missing = true
+				break
+			}
+		}
+		if !missing {
+			continue
+		}
+		if i+1 < len(messages) && messages[i+1].Role == RoleUser && allToolResults(messages[i+1].Content) {
+			messages[i+1].Content = mergeToolResults(messages[i+1].Content, calls)
+			continue
+		}
+		blocks := make([]ContentBlock, 0, len(calls))
+		added := map[string]bool{}
+		for _, id := range calls {
+			if answered[id] || added[id] {
+				continue
+			}
+			added[id] = true
+			blocks = append(blocks, syntheticToolResult(id))
+		}
+		messages = append(messages, Message{})
+		copy(messages[i+2:], messages[i+1:])
+		messages[i+1] = Message{Role: RoleUser, Content: blocks}
+	}
+	return messages
+}
+
+// mergeToolResults answers the calls of an assistant message in its next user
+// message: a real result already there is kept, and a synthetic one fills each
+// missing call, in call order.
+func mergeToolResults(existing []ContentBlock, calls []string) []ContentBlock {
+	byID := make(map[string]ContentBlock, len(existing))
+	for _, block := range existing {
+		byID[block.ID] = block
+	}
+	merged := make([]ContentBlock, 0, len(calls)+len(existing))
+	used := make(map[string]bool, len(calls)+len(existing))
+	for _, id := range calls {
+		if used[id] {
+			continue
+		}
+		used[id] = true
+		if block, ok := byID[id]; ok {
+			merged = append(merged, block)
+			continue
+		}
+		merged = append(merged, syntheticToolResult(id))
+	}
+	for _, block := range existing {
+		if used[block.ID] {
+			continue
+		}
+		used[block.ID] = true
+		merged = append(merged, block)
+	}
+	return merged
+}
+
+func syntheticToolResult(callID string) ContentBlock {
+	return ContentBlock{
+		Kind:    BlockToolResult,
+		ID:      callID,
+		Output:  interruptedToolResultOutput,
+		IsError: true,
+	}
 }
 
 // checkpointMessage frames a summary for the model view.

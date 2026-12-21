@@ -395,6 +395,10 @@ type externalTurn struct {
 	thinking    strings.Builder
 	lastText    string
 	toolNames   map[string]string
+	// toolOrder is the call ID of each runtime tool call in emission order;
+	// toolResults marks the calls that already received a RuntimeToolResult.
+	toolOrder   []string
+	toolResults map[string]bool
 
 	usage      core.Usage
 	usageSeen  bool
@@ -562,6 +566,7 @@ func (x *externalTurn) handle(ev core.RuntimeEvent) {
 		x.append(core.KindAssistantMessage, core.AssistantMessage{V: core.PayloadVersion, Content: x.assistantContent(text, &block), StopReason: "tool_use"})
 		x.append(core.KindToolCall, core.ToolCallPayload{V: core.PayloadVersion, CallID: ev.ID, Name: name, Input: input, External: external})
 		x.toolNames[ev.ID] = name
+		x.toolOrder = append(x.toolOrder, ev.ID)
 		x.publish(core.LiveFrame{Kind: "tool_call", CallID: ev.ID, Name: name, Input: input})
 	case core.RuntimeToolResult:
 		x.flushText()
@@ -570,6 +575,7 @@ func (x *externalTurn) handle(ev core.RuntimeEvent) {
 			status = core.ToolStatusError
 		}
 		output := x.storedOutput(ev.ID, ev.Output)
+		x.toolResults[ev.ID] = true
 		x.append(core.KindToolResult, core.ToolResultPayload{V: core.PayloadVersion, CallID: ev.ID, Status: status, Output: output})
 		x.publish(core.LiveFrame{Kind: "tool_result", CallID: ev.ID, Name: x.toolNames[ev.ID], Status: string(status), Output: output})
 	}
@@ -675,7 +681,8 @@ func (rn *Runner) runExternalTurn(ctx context.Context, initial inboxItem, turnID
 		return &externalTurn{
 			rn: rn, events: events, writeCtx: writeCtx, turnID: turnID, agent: res, runtime: runtime,
 			provider: target.Provider, model: target.Model, requested: res.requested,
-			toolNames: map[string]string{},
+			toolNames:   map[string]string{},
+			toolResults: map[string]bool{},
 		}
 	}
 	x := newTurn(head)
@@ -746,6 +753,9 @@ func (rn *Runner) runExternalTurn(ctx context.Context, initial inboxItem, turnID
 			reason = "cancelled"
 		}
 	}
+	if reason == "cancelled" || reason == "interrupted" || reason == "error" {
+		x.answerPendingToolCalls(reason)
+	}
 	if x.stepStarted || x.usageSeen {
 		rn.recordExternalUsage(x, reason, runErr)
 	}
@@ -777,6 +787,28 @@ func (rn *Runner) runExternalTurn(ctx context.Context, initial inboxItem, turnID
 	result.Usage = x.usage
 	result.Err = runErr
 	return result, false
+}
+
+// answerPendingToolCalls writes an error tool/result for every tool call the
+// turn appended that the runtime never answered, so a cancelled, interrupted,
+// or failed turn leaves no orphan tool_use in the log. reason is one of
+// "cancelled", "interrupted", or "error".
+func (x *externalTurn) answerPendingToolCalls(reason string) {
+	output := "Failed before the tool returned a result."
+	switch reason {
+	case "cancelled":
+		output = "Cancelled before the tool returned a result."
+	case "interrupted":
+		output = "Interrupted before the tool returned a result."
+	}
+	for _, callID := range x.toolOrder {
+		if x.toolResults[callID] {
+			continue
+		}
+		x.toolResults[callID] = true
+		x.append(core.KindToolResult, core.ToolResultPayload{V: core.PayloadVersion, CallID: callID, Status: core.ToolStatusError, Output: output})
+		x.publish(core.LiveFrame{Kind: "tool_result", CallID: callID, Name: x.toolNames[callID], Status: string(core.ToolStatusError), Output: output})
+	}
 }
 
 // externalOutcome is what an external attempt hands back to runExternalTurn.
