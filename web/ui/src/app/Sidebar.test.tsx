@@ -500,6 +500,36 @@ describe("sidebar All tools flyout (collapsed rail)", () => {
     ).toBe("#/usage");
   });
 
+  it("renders an icon before each label, including the router children", () => {
+    render(sidebarAt(CHATS, true));
+    fireEvent.click(screen.getByRole("button", { name: "All tools" }));
+    const menu = screen.getByRole("menu", { name: "All tools" });
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((node) => node.getAttribute("aria-label"))).toEqual([
+      "Workbench",
+      "Router",
+      ...ROUTER_PAGES,
+      "Agents",
+      "Knowledge",
+      "Skills",
+      "Tools & plugins",
+      "MCP",
+      "Channels",
+      "Logs",
+      "History",
+      "Usage & cost",
+    ]);
+    for (const item of items) {
+      const icon = item.children[0];
+      expect(icon?.tagName.toLowerCase()).toBe("svg");
+      expect(icon?.getAttribute("aria-hidden")).toBe("true");
+      expect(icon?.getAttribute("width")).toBe("15");
+      const label = item.children[1];
+      expect(label?.classList.contains("trunc")).toBe(true);
+      expect((label?.textContent || "").length).toBeGreaterThan(0);
+    }
+  });
+
   it("marks the active router page and closes on Escape", () => {
     render(sidebarAt(PROVIDER_PAGE, true));
     const trigger = screen.getByRole("button", { name: "All tools" });

@@ -502,6 +502,7 @@ function AllToolsRail({
                         aria-label="Router"
                         onClick={go}
                       >
+                        <Ic name={item.icon} size={15} />
                         <span className="trunc">Router</span>
                       </a>
                       {ROUTER_ITEMS.map((sub) => {
@@ -517,6 +518,7 @@ function AllToolsRail({
                             aria-label={sub.ariaLabel || sub.label}
                             onClick={go}
                           >
+                            <Ic name={sub.icon} size={15} />
                             <span className="trunc">{sub.label}</span>
                           </a>
                         );
@@ -536,6 +538,7 @@ function AllToolsRail({
                     aria-label={item.ariaLabel || item.label}
                     onClick={go}
                   >
+                    <Ic name={item.icon} size={15} />
                     <span className="trunc">{item.label}</span>
                   </a>
                 );

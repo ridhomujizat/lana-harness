@@ -260,8 +260,22 @@
 }
 
 .side-fly .mi {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-height: 28px;
   text-decoration: none;
+}
+
+.side-fly .mi .i {
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--text-3);
+}
+
+.side-fly .mi.on .i,
+.side-fly .mi:hover .i {
+  color: var(--text);
 }
 
 .side-fly .mi.on {
@@ -270,7 +284,9 @@
 }
 
 .side-fly .side-fly-child {
-  padding-left: 20px;
+  /* Keep the child icon under the Router label: 8px row padding, 15px icon,
+     8px gap. */
+  padding-left: 31px;
   font-size: var(--fs-sm);
 }
 
