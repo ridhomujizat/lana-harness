@@ -604,7 +604,7 @@ export function ConnectStep() {
           Back
         </Button>
         <span className="sp"></span>
-        <Button variant="primary" size="lg" iconRight="arrow-right" disabled={!ready} onClick={() => go("model")}>
+        <Button variant="primary" size="lg" iconRight="arrow-right" disabled={!ready} onClick={() => go("review")}>
           Continue
         </Button>
       </div>

@@ -61,6 +61,7 @@ const SEGMENTS = [
   "connect",
   "agent",
   "ready",
+  "review",
   "chats",
   "files",
   "instructions",
@@ -95,6 +96,7 @@ describe("route table", () => {
     expect(SETTINGS_TABS).toContain("remote");
     expect(LEGACY_SETTINGS_TABS).toContain("agents");
     expect(SETUP_STEPS).toContain("ready");
+    expect(SETUP_STEPS).toContain("review");
   });
 
   it("resolves agent tabs and setup steps", () => {
@@ -105,6 +107,10 @@ describe("route table", () => {
     const setup = parseRoute("#/setup/provider");
     expect(setup.view).toBe("setup");
     expect(setup.params).toEqual({ step: "provider" });
+
+    const review = parseRoute("#/setup/review");
+    expect(review.view).toBe("setup");
+    expect(review.params).toEqual({ step: "review" });
 
     const skill = parseRoute("#/skills/global/review");
     expect(skill.view).toBe("skill");
