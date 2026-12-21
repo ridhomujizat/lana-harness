@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { hasDeviceFeature, useOnlineDevices } from "../api/devices";
+import { LaptopChip } from "../components/laptop-chip";
 import { errorMessage } from "../api/client";
 import {
   getKnowledgeGraph,
@@ -70,14 +72,23 @@ function resolveTarget(doc: KnowledgePageDetail, target: string): string {
   return "";
 }
 
+type TaggedKnowledgePage = KnowledgePageInfo & {
+  deviceId?: string;
+  deviceName?: string;
+};
+
 export function PageReader({
   path,
   colors,
   defaultAgent,
+  deviceId,
+  deviceName,
 }: {
   path: string;
   colors: ScopeColors;
   defaultAgent: string;
+  deviceId?: string;
+  deviceName?: string;
 }) {
   const label = useAgentLabel();
   const [doc, setDoc] = useState<KnowledgePageDetail | null>(null);
@@ -85,7 +96,7 @@ export function PageReader({
 
   useEffect(() => {
     let alive = true;
-    getKnowledgePageDetail(path)
+    (deviceId ? getKnowledgePageDetail(path, deviceId) : getKnowledgePageDetail(path))
       .then((result) => {
         if (alive) {
           setDoc(result);
@@ -101,7 +112,7 @@ export function PageReader({
     return () => {
       alive = false;
     };
-  }, [path]);
+  }, [path, deviceId]);
 
   /* A stable renderer so Markdown re-parses only when the page changes rather
      than on every parent update. */
@@ -153,6 +164,12 @@ export function PageReader({
     <article className="kg-reader" aria-label={displayTitle(doc.path, doc.title, label)}>
       <div className="kg-reader-top">
         <code className="mono kg-reader-path trunc">{doc.path}</code>
+        {deviceName ? (
+          <span className="kg-row-meta" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <LaptopChip name={deviceName} />
+            <span>Saved on {deviceName}</span>
+          </span>
+        ) : null}
         <div className="kg-reader-acts">
           <Button
             variant="secondary"
@@ -228,17 +245,27 @@ export function PagesTab({
   defaultAgent: string;
 }) {
   const label = useAgentLabel();
+  const onlineDevices = useOnlineDevices().filter((d) =>
+    hasDeviceFeature(d, "knowledge")
+  );
+  const onlineKey = onlineDevices.map((d) => d.id).join(",");
   const [scope, setScope] = useState(initialScope || "all");
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
   const [sort, setSort] = useState<SortKey>("updated");
-  const [pages, setPages] = useState<KnowledgePageInfo[] | null>(null);
+  const [pages, setPages] = useState<TaggedKnowledgePage[] | null>(null);
+  const [selectedDevice, setSelectedDevice] = useState<{ id: string; name: string } | null>(null);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState("");
   const [degrees, setDegrees] = useState<Map<string, number> | null>(null);
   const [resolvedOpen, setResolvedOpen] = useState("");
   const colors = useMemo(() => makeScopeColors(scopes.map((item) => item.scope)), [scopes]);
-  const current = page || resolvedOpen;
+  const activeRemoteDevice =
+    selectedDevice && onlineDevices.some((d) => d.id === selectedDevice.id)
+      ? selectedDevice
+      : null;
+  const remoteWentOffline = selectedDevice !== null && activeRemoteDevice === null;
+  const current = remoteWentOffline ? "" : page || resolvedOpen;
 
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(query), SEARCH_DELAY_MS);
@@ -247,11 +274,27 @@ export function PagesTab({
 
   useEffect(() => {
     let alive = true;
-    getKnowledgePages(scope, debounced, 500)
-      .then((result) => {
+    const localPromise = getKnowledgePages(scope, debounced, 500);
+    const remotePromises = onlineDevices.map((dev) =>
+      getKnowledgePages(scope, debounced, 200, dev.id)
+        .then((res) =>
+          (Array.isArray(res.pages) ? res.pages : []).map((p): TaggedKnowledgePage => ({
+            ...p,
+            deviceId: dev.id,
+            deviceName: dev.name,
+          }))
+        )
+        .catch(() => [] as TaggedKnowledgePage[])
+    );
+    Promise.all([localPromise, ...remotePromises])
+      .then(([localRes, ...remotes]) => {
         if (!alive) return;
-        setPages(Array.isArray(result.pages) ? result.pages : []);
-        setTotal(Number(result.total) || 0);
+        const localPages: TaggedKnowledgePage[] = Array.isArray(localRes.pages)
+          ? localRes.pages
+          : [];
+        const merged = [...localPages, ...remotes.flat()];
+        setPages(merged);
+        setTotal((Number(localRes.total) || 0) + remotes.reduce((acc, r) => acc + r.length, 0));
         setError("");
       })
       .catch((failure) => {
@@ -263,7 +306,8 @@ export function PagesTab({
     return () => {
       alive = false;
     };
-  }, [scope, debounced]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope, debounced, onlineKey]);
 
   /* "Most linked" needs the graph degrees (API-KGR-001). */
   useEffect(() => {
@@ -308,7 +352,7 @@ export function PagesTab({
   }, [open, page]);
 
   const sorted = useMemo(
-    () => (pages ? sortPages(pages, sort, degrees) : null),
+    () => (pages ? (sortPages(pages, sort, degrees) as TaggedKnowledgePage[]) : null),
     [pages, sort, degrees]
   );
 
@@ -370,17 +414,33 @@ export function PagesTab({
             <>
               <ul>
                 {sorted.map((item) => {
-                  const on = item.path === current;
+                  const on = item.path === current && (item.deviceId || null) === (selectedDevice?.id || null);
+                  const rowKey = item.deviceId ? `${item.deviceId}:${item.path}` : item.path;
                   return (
-                    <li key={item.path}>
+                    <li key={rowKey}>
                       <a
                         href={pageHref(item.path)}
                         className={"kg-row" + (on ? " on" : "")}
                         aria-current={on ? "page" : undefined}
+                        onClick={() =>
+                          setSelectedDevice(
+                            item.deviceId && item.deviceName
+                              ? { id: item.deviceId, name: item.deviceName }
+                              : null
+                          )
+                        }
                       >
                         <ScopeDot color={colors(item.scope)} size={9} />
                         <span className="kg-row-main">
-                          <span className="kg-row-title trunc">{item.title}</span>
+                          <span className="kg-row-title trunc">
+                            {item.title}
+                            {item.deviceName ? (
+                              <>
+                                {" "}
+                                <LaptopChip name={item.deviceName} />
+                              </>
+                            ) : null}
+                          </span>
                           <span className="kg-row-meta trunc">
                             {scopeLabel(item.scope, label)}
                             {item.type ? " · " + item.type : ""}
@@ -409,7 +469,14 @@ export function PagesTab({
               <a className="kg-back" href={knowledgeHref({ tab: "pages" })}>
                 <Ic name="arrow-left" size={14} /> All pages
               </a>
-              <PageReader key={current} path={current} colors={colors} defaultAgent={defaultAgent} />
+              <PageReader
+                key={`${activeRemoteDevice?.id ?? "local"}:${current}`}
+                path={current}
+                colors={colors}
+                defaultAgent={defaultAgent}
+                deviceId={activeRemoteDevice?.id}
+                deviceName={activeRemoteDevice?.name}
+              />
             </>
           ) : (
             <div className="kg-reader kg-reader-empty">

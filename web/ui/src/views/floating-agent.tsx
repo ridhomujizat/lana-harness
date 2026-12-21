@@ -31,7 +31,7 @@ import {
   StatusLine,
 } from "./floating-agent-panel";
 import { FloatingPhone } from "./floating-agent-phone";
-import { useRooms } from "./presence";
+import { roomKey, useRooms } from "./presence";
 import { isArchived, needsYou } from "./room-list-row";
 
 /* Spec 72: one floating agent at the bottom right of every page but the
@@ -106,8 +106,55 @@ function FloatingLive({
      leave out archived rooms; a room already open in the panel stays open. */
   const live = useMemo(() => rows.filter((row) => !isArchived(row)), [rows]);
   useNotifications(live, byName);
-  const saved = fa.current ? rows.find((row) => row.name === fa.current) : undefined;
-  const current = saved || pickCurrent(live, "");
+
+  /* Spec 95 REQ-MDV-041: while the panel is open in a room, lock the active
+     room identity that is actually shown so a newly connected (or reconnected)
+     laptop never steals an open draft, while an explicit openRoom() click
+     (selectTick) always replaces the pin, and an open remote room stays
+     readable (offline) when its laptop disconnects. */
+  const [pinned, setPinned] = useState<{
+    room: RoomRow;
+    forCurrent: string;
+    forTick: number;
+  } | null>(null);
+  const saved = fa.current ? rows.find((row) => roomKey(row) === fa.current) : undefined;
+  const isViewingRoom = fa.open && fa.view === "room";
+  const picked = saved || pickCurrent(live, "");
+  const pinnedMatches = Boolean(
+    pinned && pinned.forCurrent === fa.current && pinned.forTick === fa.selectTick
+  );
+  const current =
+    isViewingRoom && pinnedMatches && pinned
+      ? rows.find((row) => roomKey(row) === roomKey(pinned.room)) || pinned.room
+      : picked;
+  const currentOffline = Boolean(
+    isViewingRoom &&
+      current &&
+      current.device &&
+      !rows.some((row) => roomKey(row) === roomKey(current))
+  );
+
+  if (!isViewingRoom) {
+    if (pinned !== null) {
+      setPinned(null);
+    }
+  } else if (!pinned || pinned.forCurrent !== fa.current || pinned.forTick !== fa.selectTick) {
+    if (picked) {
+      setPinned({ room: picked, forCurrent: fa.current, forTick: fa.selectTick });
+    } else if (pinned !== null) {
+      setPinned(null);
+    }
+  } else {
+    const refreshed = rows.find((row) => roomKey(row) === roomKey(pinned.room));
+    if (refreshed && refreshed !== pinned.room) {
+      setPinned({
+        room: refreshed,
+        forCurrent: pinned.forCurrent,
+        forTick: pinned.forTick,
+      });
+    }
+  }
+
   if (!current) {
     return null;
   }
@@ -115,10 +162,10 @@ function FloatingLive({
   if (phone) {
     // Project pages provide their own chat actions. Keep an open sheet usable.
     if (inProject && !fa.open) return null;
-    return <FloatingPhone rows={live} byName={byName} colors={colors} current={current} fa={fa} />;
+    return <FloatingPhone rows={live} byName={byName} colors={colors} current={current} offline={currentOffline} fa={fa} />;
   }
   return (
-    <FloatingDesktop rows={live} byName={byName} colors={colors} current={current} fa={fa} />
+    <FloatingDesktop rows={live} byName={byName} colors={colors} current={current} offline={currentOffline} fa={fa} />
   );
 }
 
@@ -135,25 +182,26 @@ function useNotifications(rows: RoomRow[], byName: Record<string, RoomRow>) {
     const next: Record<string, RoomRow> = {};
     const fa = getFloating();
     for (const row of rows) {
+      const rk = roomKey(row);
       const state = stateOf(row);
-      next[row.name] = row;
-      const before = seenRef.current[row.name];
+      next[rk] = row;
+      const before = seenRef.current[rk];
       if (!before) {
         continue;
       }
-      const looking = fa.open && fa.view === "room" && fa.current === row.name;
+      const looking = fa.open && fa.view === "room" && fa.current === rk;
       if (looking) {
         continue;
       }
       if (state === "waiting" && stateOf(before) !== "waiting") {
-        notify(row.name, "waiting");
+        notify(rk, "waiting");
       } else if (
         row.unread > before.unread && replyPreview(row) &&
         (row.last_message?.at !== before.last_message?.at ||
           row.last_message?.session_id !== before.last_message?.session_id ||
           replyPreview(row) !== replyPreview(before))
       ) {
-        notify(row.name, "reply");
+        notify(rk, "reply");
       }
     }
     const notif = getFloating().notif;
@@ -173,10 +221,11 @@ interface DesktopProps {
   byName: Record<string, RoomRow>;
   colors: Record<string, string>;
   current: RoomRow;
+  offline?: boolean;
   fa: FaState;
 }
 
-function FloatingDesktop({ rows, byName, colors, current, fa }: DesktopProps) {
+function FloatingDesktop({ rows, byName, colors, current, offline = false, fa }: DesktopProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const notifRow = fa.notif && !fa.open ? byName[fa.notif.name] : undefined;
   const tucked = fa.tucked && !fa.open && !notifRow;
@@ -238,9 +287,9 @@ function FloatingDesktop({ rows, byName, colors, current, fa }: DesktopProps) {
       {fa.open ? (
         <div className="fa-panel" ref={panelRef}>
           {roomRow ? (
-            <ChatRoom row={roomRow} rows={rows} colors={colors} onClose={closePanel} />
+            <ChatRoom row={roomRow} rows={rows} colors={colors} offline={offline} onClose={closePanel} />
           ) : (
-            <ChatList rows={rows} colors={colors} current={current.name} onClose={closePanel} />
+            <ChatList rows={rows} colors={colors} current={roomKey(current)} onClose={closePanel} />
           )}
         </div>
       ) : null}
@@ -304,7 +353,7 @@ function Pill({
   notifRow: RoomRow | undefined;
   notifKind: "waiting" | "reply";
 }) {
-  const others = attentionRooms(rows, current.name);
+  const others = attentionRooms(rows, roomKey(current));
   const label = displayLabel(current);
   const toggle = () => {
     if (open) {
@@ -339,19 +388,22 @@ function Pill({
           <>
             <span className="fa-divider" aria-hidden="true" />
             <span className="fa-others">
-              {others.map((row) => (
+              {others.map((row) => {
+                const rk = roomKey(row);
+                return (
                 <button
-                  key={row.name}
+                  key={rk}
                   type="button"
                   className="fa-mini"
                   aria-label={"Open the chat with " + displayLabel(row) + (needsYou(row) ? ", needs you" : "")}
                   title={displayLabel(row)}
-                  onClick={() => openRoom(row.name)}
+                  onClick={() => openRoom(rk)}
                 >
                   <Face row={row} colors={colors} size={30} />
                   <Count row={row} />
                 </button>
-              ))}
+                );
+              })}
             </span>
           </>
         ) : null}
@@ -414,15 +466,15 @@ function NotifCard({ row, kind, colors }: { row: RoomRow; kind: "waiting" | "rep
       {text ? <p className={"fa-card-text" + (detail ? " is-mono" : "")}>{text}</p> : null}
       <div className="fa-card-actions">
         {waiting ? (
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => openRoom(row.name)}>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => openRoom(roomKey(row))}>
             Open
           </button>
         ) : (
           <>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => openRoom(row.name, true)}>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => openRoom(roomKey(row), true)}>
               Reply
             </button>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => openRoom(row.name)}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => openRoom(roomKey(row))}>
               Open
             </button>
           </>

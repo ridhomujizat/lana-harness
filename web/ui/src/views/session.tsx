@@ -195,7 +195,8 @@ function stringOf(value: unknown): string {
    same owner bubbles as the session view (REQ-ROOM-002). */
 export function storedAttachments(
   id: string,
-  refs: UserAttachmentRef[] | undefined
+  refs: UserAttachmentRef[] | undefined,
+  device?: string
 ): UserAttachment[] {
   return (refs || []).map((ref, index) => {
     const image = !ref.file && ref.mediaType.startsWith("image/");
@@ -203,7 +204,7 @@ export function storedAttachments(
     return {
       key: ref.path + "#" + index,
       name: attachmentName(ref.path),
-      src: attachmentURL(id, ref.path),
+      src: device ? attachmentURL(id, ref.path, device) : attachmentURL(id, ref.path),
       alt: ref.path,
       isImage: image,
       path: ref.path,

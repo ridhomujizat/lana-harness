@@ -182,9 +182,11 @@ type Server struct {
 	remote core.WebRemoteConfig
 	// tailscale calls the Tailscale CLI for serve status, serve, and whois
 	// (REQ-RA-051..053). A fake replaces it in tests.
-	tailscale tailscaleClient
-	approvals *Approvals
-	questions *Questions
+	tailscale  tailscaleClient
+	devicesRT  *DevicesRuntime
+	devicesCfg core.DevicesConfig
+	approvals  *Approvals
+	questions  *Questions
 	// secretRequests is the secure secret input broker (spec 53).
 	secretRequests *SecretRequests
 	// roomHub pushes changed room rows to the room streams (REQ-ROOM-007).
@@ -294,6 +296,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.tailscale = tailscale.New()
 	s.SetRemoteConfig(cfg.Remote)
+	s.SetDevicesConfig(core.DefaultDevicesConfig())
 	// A block request's step-up method follows [web.remote] confirm_with and
 	// whether Telegram can deliver a code (API-HLF-004). The broker reads it
 	// through this func, like rootOf.
@@ -340,6 +343,8 @@ func New(cfg Config) (*Server, error) {
 	s.registerWorkbenchFolderRoutes()
 	s.registerWorkbenchNewspaceRoutes()
 	s.registerWorkbenchClaudeAccountRoutes()
+	s.registerDeviceRoutes()
+	s.registerPeerRoutes()
 	s.handler = s.remoteGate(s.securityHeaders(s.compress(s.mux)))
 	return s, nil
 }

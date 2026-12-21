@@ -45,7 +45,11 @@ import { NotFoundPage } from "../views/placeholder";
 import { SettingsGeneralPage } from "../views/settings-general";
 import { SettingsMemoryPage } from "../views/settings-memory";
 import { SettingsRemotePage } from "../views/settings-remote";
+import { SettingsDevicesPage } from "../views/settings-devices";
 import { SettingsWorkbenchPage } from "../views/settings-workbench";
+import { PairingDialog } from "./pairing-dialog";
+import { DeviceToasts } from "./device-toasts";
+import { resetDevicesStore, startDevicesStore } from "../api/devices";
 import { SessionsWorkspace } from "../views/sessions";
 import { SessionDraftProvider } from "../views/new-session";
 import { RouterPage, routerCrumbs } from "../views/router/router-page";
@@ -121,7 +125,15 @@ function routeContent(
     case "chats-archived":
       return <ChatsPage archived />;
     case "chat":
-      return <ChatsPage roomName={params.name} draft={params.draft} restartRequired={params.restart === "1"} />;
+      return (
+        <ChatsPage
+          roomName={params.name}
+          draft={params.draft}
+          project={params.project}
+          focusSession={params.session}
+          restartRequired={params.restart === "1"}
+        />
+      );
     case "usage":
       return <UsagePage />;
     case "projects":
@@ -210,6 +222,8 @@ function routeContent(
           return <SettingsWorkbenchPage />;
         case "remote":
           return <SettingsRemotePage />;
+        case "devices":
+          return <SettingsDevicesPage />;
         case "secrets":
           return <SettingsSecretsPage />;
         case "config":
@@ -592,6 +606,13 @@ export function App() {
     };
   }, [auth]);
 
+  useEffect(() => {
+    if (auth !== "loggedIn") {
+      return undefined;
+    }
+    return startDevicesStore();
+  }, [auth]);
+
   function changeTheme(choice: ThemeChoice) {
     saveTheme(choice);
     setTheme(choice);
@@ -629,6 +650,7 @@ export function App() {
       /* The cookie may already be gone; clear the page either way. */
     }
     setCSRF("");
+    resetDevicesStore();
     setAuth("loggedOut");
     window.location.hash = "#/login";
     announce("Signed out.");
@@ -738,6 +760,9 @@ export function App() {
       <FloatingAgent route={route} />
       {/* Spec 36: the self-update card floats over every signed-in page. */}
       <UpdateCard />
+      {/* Spec 95: global pairing dialog and offline toast. */}
+      <PairingDialog />
+      <DeviceToasts />
     </div>
   );
 }

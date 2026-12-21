@@ -1,4 +1,5 @@
 import { queryString, request } from "./client";
+import { devicePath } from "./devices";
 
 export type ProjectColor =
   | "gray"
@@ -43,6 +44,9 @@ export interface Project {
   color: ProjectColor;
   folder: string;
   linked: boolean;
+  /* Spec 95: set only on projects fetched from an online linked laptop. */
+  device?: string;
+  deviceName?: string;
   lead: string;
   members: string[];
   groups: string[];
@@ -174,15 +178,15 @@ export const PROJECT_COLORS: Record<ProjectColor, { fg: string; bg: string }> = 
   },
 };
 
-export function listProjects(opts?: { archived?: boolean }): Promise<Project[]> {
+export function listProjects(opts?: { archived?: boolean }, device?: string): Promise<Project[]> {
   const query = opts?.archived ? "?archived=1" : "";
-  return request<{ projects: Project[] }>("GET", "/v1/projects" + query).then(
+  return request<{ projects: Project[] }>("GET", devicePath(device, "/v1/projects" + query)).then(
     (page) => (page && page.projects) || []
   );
 }
 
-export function getProject(id: string): Promise<Project> {
-  return request<Project>("GET", "/v1/projects/" + encodeURIComponent(id));
+export function getProject(id: string, device?: string): Promise<Project> {
+  return request<Project>("GET", devicePath(device, "/v1/projects/" + encodeURIComponent(id)));
 }
 
 export function createProject(input: CreateProjectInput): Promise<Project> {
@@ -201,10 +205,10 @@ export async function removeProject(id: string): Promise<void> {
   await request<null>("DELETE", "/v1/projects/" + encodeURIComponent(id));
 }
 
-export function listProjectChats(id: string): Promise<ProjectChat[]> {
+export function listProjectChats(id: string, device?: string): Promise<ProjectChat[]> {
   return request<{ chats: ProjectChat[] }>(
     "GET",
-    "/v1/projects/" + encodeURIComponent(id) + "/chats"
+    devicePath(device, "/v1/projects/" + encodeURIComponent(id) + "/chats")
   ).then((page) => (page && page.chats) || []);
 }
 
@@ -223,25 +227,26 @@ export function linkProjectChats(id: string, sessionIds: string[]): Promise<numb
   ).then((page) => (page && page.linked) || 0);
 }
 
-export function listProjectAttachments(id: string): Promise<ProjectAttachment[]> {
+export function listProjectAttachments(id: string, device?: string): Promise<ProjectAttachment[]> {
   return request<{ files: ProjectAttachment[] }>(
     "GET",
-    "/v1/projects/" + encodeURIComponent(id) + "/attachments"
+    devicePath(device, "/v1/projects/" + encodeURIComponent(id) + "/attachments")
   ).then((page) => (page && page.files) || []);
 }
 
-export function projectAttachmentURL(id: string, path: string): string {
+export function projectAttachmentURL(id: string, path: string, device?: string): string {
   const clean = String(path || "").replace(/^\/+/, "");
   const encoded = clean.split("/").map(encodeURIComponent).join("/");
-  return (
+  return devicePath(
+    device,
     "/v1/projects/" + encodeURIComponent(id) + "/attachments/" + encoded
   );
 }
 
-export function getFolderInfo(folder: string): Promise<FolderInfo> {
+export function getFolderInfo(folder: string, device?: string): Promise<FolderInfo> {
   return request<FolderInfo>(
     "GET",
-    "/v1/projects/folder-info" + queryString({ folder })
+    devicePath(device, "/v1/projects/folder-info" + queryString({ folder }))
   );
 }
 
@@ -253,8 +258,8 @@ export function getAgentDesk(name: string): Promise<AgentDesk> {
 }
 
 export interface ProjectGroup { name: string; display_name: string; lead: string; members: string[]; chats: number }
-export function listProjectGroups(id: string): Promise<ProjectGroup[]> {
-  return request<{ groups: ProjectGroup[] }>("GET", `/v1/projects/${encodeURIComponent(id)}/groups`).then((r) => r.groups);
+export function listProjectGroups(id: string, device?: string): Promise<ProjectGroup[]> {
+  return request<{ groups: ProjectGroup[] }>("GET", devicePath(device, `/v1/projects/${encodeURIComponent(id)}/groups`)).then((r) => r.groups);
 }
 export function createProjectGroup(id: string, input: { name?: string; display_name?: string; members: string[] }): Promise<{ group: ProjectGroup; project: Project }> {
   return request("POST", `/v1/projects/${encodeURIComponent(id)}/groups`, input);
@@ -272,10 +277,10 @@ export interface ProjectInstructionsFile {
   sha256?: string;
 }
 
-export function getProjectInstructions(id: string): Promise<ProjectInstructionsFile> {
+export function getProjectInstructions(id: string, device?: string): Promise<ProjectInstructionsFile> {
   return request<ProjectInstructionsFile>(
     "GET",
-    `/v1/projects/${encodeURIComponent(id)}/instructions`
+    devicePath(device, `/v1/projects/${encodeURIComponent(id)}/instructions`)
   );
 }
 

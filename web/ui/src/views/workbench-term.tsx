@@ -91,6 +91,7 @@ export function useDocTheme(): "light" | "dark" {
 export interface TermPaneProps {
   sessionId: string;
   mode: AttachMode;
+  device?: string;
   /* The pty process id. A restart keeps the session id but changes the pid, so
      the cache rebuilds the terminal and the core replays the fresh run. */
   pid?: number;
@@ -125,6 +126,7 @@ export interface TermPaneProps {
 export function TermPane({
   sessionId,
   mode,
+  device,
   pid = 0,
   focused,
   fontSize = 13,
@@ -166,6 +168,7 @@ export function TermPane({
     const entry = getOrCreate({
       sessionId,
       mode,
+      device,
       pid,
       fontSize: next.fontSize,
       theme: next.theme,
@@ -178,7 +181,7 @@ export function TermPane({
       entryRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, mode, pid]);
+  }, [sessionId, mode, device, pid]);
 
   /* Font size, theme, callbacks and the muted/mobile refs can change while the
      entry is cached; the entry applies them to the live terminal. */

@@ -1,4 +1,5 @@
 import { request } from "./client";
+import { devicePath } from "./devices";
 
 /* Background-job calls of REQ-JOB-020. Types are written by hand from the Go
    JSON struct. */
@@ -14,23 +15,27 @@ export interface BackgroundJob {
   tail: string;
 }
 
-export function listSessionJobs(sessionId: string): Promise<BackgroundJob[]> {
+export function listSessionJobs(sessionId: string, device?: string): Promise<BackgroundJob[]> {
   return request<BackgroundJob[]>(
     "GET",
-    "/v1/sessions/" + encodeURIComponent(sessionId) + "/jobs"
+    devicePath(device, "/v1/sessions/" + encodeURIComponent(sessionId) + "/jobs")
   );
 }
 
 export function stopSessionJob(
   sessionId: string,
-  jobId: string
+  jobId: string,
+  device?: string
 ): Promise<BackgroundJob> {
   return request<BackgroundJob>(
     "POST",
-    "/v1/sessions/" +
-      encodeURIComponent(sessionId) +
-      "/jobs/" +
-      encodeURIComponent(jobId) +
-      "/stop"
+    devicePath(
+      device,
+      "/v1/sessions/" +
+        encodeURIComponent(sessionId) +
+        "/jobs/" +
+        encodeURIComponent(jobId) +
+        "/stop"
+    )
   );
 }

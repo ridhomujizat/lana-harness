@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
+import { hasDeviceFeature, useOnlineDevices } from "../api/devices";
+import { LaptopChip } from "../components/laptop-chip";
+import { RemoteWorkbenchFiles } from "./workbench-remote-files";
 import { errorMessage, ApiError } from "../api/client";
 import {
   addRecentFolder,
@@ -1732,6 +1735,110 @@ function paneAccount(
 
 export function WorkbenchPage({ dir }: { dir?: string } = {}) {
   const emailText = useEmailText();
+  const onlineWbDevices = useOnlineDevices().filter((d) =>
+    hasDeviceFeature(d, "workbench")
+  );
+  const onlineWbKey = onlineWbDevices.map((d) => d.id).join(",");
+  const [remoteSessions, setRemoteSessions] = useState<
+    Record<string, { deviceId: string; deviceName: string; sessions: WorkbenchSession[] }>
+  >({});
+  const [activeRemote, setActiveRemote] = useState<{
+    deviceId: string;
+    deviceName: string;
+    session: WorkbenchSession;
+  } | null>(null);
+  const [remoteFilesOpen, setRemoteFilesOpen] = useState(false);
+  useEffect(() => {
+    const ids = new Set(onlineWbDevices.map((d) => d.id));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- drops sessions of laptops that went offline
+    setRemoteSessions((prev) => {
+      const next: typeof prev = {};
+      let changed = false;
+      for (const [k, v] of Object.entries(prev)) {
+        if (ids.has(k)) next[k] = v;
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+    if (onlineWbDevices.length === 0) {
+      return undefined;
+    }
+    const cleanups: Array<() => void> = [];
+    for (const dev of onlineWbDevices) {
+      let alive = true;
+      const loadDev = () => {
+        listWorkbenchSessions(dev.id)
+          .then((res) => {
+            if (!alive) return;
+            setRemoteSessions((prev) => ({
+              ...prev,
+              [dev.id]: {
+                deviceId: dev.id,
+                deviceName: dev.name,
+                sessions: res.sessions || [],
+              },
+            }));
+          })
+          .catch(() => {});
+      };
+      loadDev();
+      const stop = subscribeWorkbench(
+        (ev) => {
+          if (ev.type === "session.removed") {
+            setRemoteSessions((prev) => {
+              const cur = prev[dev.id];
+              if (!cur) return prev;
+              return {
+                ...prev,
+                [dev.id]: {
+                  ...cur,
+                  sessions: cur.sessions.filter((s) => s.id !== ev.session.id),
+                },
+              };
+            });
+          } else if (ev.type === "session.created" || ev.type === "session.updated") {
+            setRemoteSessions((prev) => {
+              const cur = prev[dev.id] || {
+                deviceId: dev.id,
+                deviceName: dev.name,
+                sessions: [],
+              };
+              const exists = cur.sessions.some((s) => s.id === ev.session.id);
+              return {
+                ...prev,
+                [dev.id]: {
+                  ...cur,
+                  sessions: exists
+                    ? cur.sessions.map((s) => (s.id === ev.session.id ? ev.session : s))
+                    : [...cur.sessions, ev.session],
+                },
+              };
+            });
+          }
+        },
+        loadDev,
+        dev.id
+      );
+      cleanups.push(() => {
+        alive = false;
+        stop();
+      });
+    }
+    return () => {
+      for (const fn of cleanups) fn();
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onlineWbKey]);
+  const activeRemoteOnline = Boolean(
+    activeRemote && onlineWbDevices.some((d) => d.id === activeRemote.deviceId)
+  );
+  const currentRemoteSession = activeRemote
+    ? remoteSessions[activeRemote.deviceId]?.sessions.find((s) => s.id === activeRemote.session.id) ?? activeRemote.session
+    : null;
+  const currentRemoteDir = currentRemoteSession ? currentRemoteSession.cwd || currentRemoteSession.dir : "";
+  if (activeRemote && !activeRemoteOnline && remoteFilesOpen) {
+    setRemoteFilesOpen(false);
+  }
   const requestedDir = deepLinkDir(dir);
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
   /* Spec 57 (REQ-RA-085): a remote browser attaches in view mode until it
@@ -3042,6 +3149,108 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
     />
   );
 
+  const remotePaneEl = activeRemote ? (
+    <div className="wb-pane is-focused" style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+      <div className="wb-pane-head" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "6px 10px" }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <LaptopChip name={activeRemote.deviceName} />
+          <span>{(currentRemoteSession || activeRemote.session).title || activeRemote.session.id}</span>
+        </span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          {activeRemoteOnline && currentRemoteDir ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setRemoteFilesOpen((v) => !v)}
+            >
+              Files
+            </button>
+          ) : null}
+          <button type="button" className="btn btn-sm" onClick={() => { setRemoteFilesOpen(false); setActiveRemote(null); }}>
+            Close pane
+          </button>
+        </span>
+      </div>
+      {activeRemoteOnline ? (
+        <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+          <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+            <TermPane
+              sessionId={activeRemote.session.id}
+              mode="control"
+              device={activeRemote.deviceId}
+              pid={(currentRemoteSession || activeRemote.session).pid ?? 0}
+              focused
+              fontSize={deskFont}
+            />
+          </div>
+          {remoteFilesOpen && currentRemoteDir ? (
+            <RemoteWorkbenchFiles
+              key={`${activeRemote.deviceId}:${currentRemoteDir}`}
+              deviceId={activeRemote.deviceId}
+              deviceName={activeRemote.deviceName}
+              dir={currentRemoteDir}
+              onClose={() => setRemoteFilesOpen(false)}
+            />
+          ) : null}
+        </div>
+      ) : (
+        <div className="mdv-offline-state" style={{ flex: 1 }}>
+          <strong>{activeRemote.deviceName} went offline</strong>
+          <span>The terminal keeps running there. It shows again when the laptop is back online.</span>
+          <button type="button" className="btn" onClick={() => { setRemoteFilesOpen(false); setActiveRemote(null); }}>
+            Close pane
+          </button>
+        </div>
+      )}
+    </div>
+  ) : null;
+
+  const remoteBarEl = onlineWbDevices.length > 0 ? (
+    <div className="wb-remote-bar" style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 12px", borderTop: "1px solid var(--border)", flexWrap: "wrap", fontSize: 12 }}>
+      {onlineWbDevices.map((dev) => {
+        const group = remoteSessions[dev.id];
+        const list = group?.sessions ?? [];
+        return (
+          <div key={dev.id} style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <LaptopChip name={dev.name} />
+            <span style={{ color: "var(--text-muted)" }}>{dev.name} online</span>
+            {list.map((rs) => (
+              <button
+                key={rs.id}
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setActiveRemote({ deviceId: dev.id, deviceName: dev.name, session: rs })}
+              >
+                {rs.title || rs.id}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={`New terminal on ${dev.name}`}
+              onClick={() => {
+                void createWorkbenchSession({}, dev.id)
+                  .then((created) => {
+                    setRemoteSessions((prev) => {
+                      const cur = prev[dev.id] || { deviceId: dev.id, deviceName: dev.name, sessions: [] };
+                      return {
+                        ...prev,
+                        [dev.id]: { ...cur, sessions: [...cur.sessions, created] },
+                      };
+                    });
+                    setActiveRemote({ deviceId: dev.id, deviceName: dev.name, session: created });
+                  })
+                  .catch((err) => setError(errorMessage(err)));
+              }}
+            >
+              + New terminal
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  ) : null;
+
   if (phone) {
     return (
       <PaneAccessContext.Provider value={paneAccess}>
@@ -3053,6 +3262,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
         {accountsOverlay}
         {coreRestart.dialog}
         {launcher}
+        {activeRemote ? remotePaneEl : (
         <PhoneWorkbench
           layout={layout}
           sessions={sessions}
@@ -3074,6 +3284,8 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
           changeCount={git.changeCount}
           workingSince={actions.workingSince}
         />
+        )}
+        {remoteBarEl}
         <RemoteControlBar control={remoteControl} />
         {git.panel}
       </WbGitContext.Provider>
@@ -3254,7 +3466,9 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
           <WorkbenchUsageButton />
         </div>
         <div className="wb-workspace">
-          {!loaded ? (
+          {activeRemote ? (
+            remotePaneEl
+          ) : !loaded ? (
             <p className="wb-empty-note">Opening Workbench…</p>
           ) : tab ? (
             shownAlone ? (
@@ -3319,6 +3533,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
             </div>
           ) : null}
         </div>
+        {remoteBarEl}
         <RemoteControlBar control={remoteControl} />
       </section>
       {git.panel}

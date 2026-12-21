@@ -200,6 +200,9 @@ func (s *Server) registerRemoteControlRoutes() {
 // terminal policy is "full" or, with "confirm", the request session's control
 // has not expired. The "view" policy never allows control.
 func (s *Server) controlAllowed(r *http.Request) bool {
+	if _, ok := peerFromContext(r.Context()); ok {
+		return true
+	}
 	if _, ok := remoteFromContext(r.Context()); !ok {
 		return true
 	}
@@ -218,6 +221,9 @@ func (s *Server) controlAllowed(r *http.Request) bool {
 // of REQ-RA-035: it is remote and the terminal policy is "confirm", the only
 // policy where control can lapse while the session lives.
 func (s *Server) controlWatchable(r *http.Request) bool {
+	if _, ok := peerFromContext(r.Context()); ok {
+		return false
+	}
 	if _, ok := remoteFromContext(r.Context()); !ok {
 		return false
 	}

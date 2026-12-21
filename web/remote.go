@@ -150,6 +150,7 @@ type tailscaleClient interface {
 	Serve(ctx context.Context, daemonAddr string) error
 	Unserve(ctx context.Context) error
 	Whois(ctx context.Context, ip string) (tailscale.Peer, error)
+	Peers(ctx context.Context) ([]tailscale.TailnetDevice, error)
 }
 
 // SetTailscaleClient replaces the Tailscale client (tests).
@@ -208,6 +209,12 @@ func (s *Server) remoteGate(next http.Handler) http.Handler {
 		remote, ok := s.classify(r)
 		if !ok {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if peer, ok, handled := s.authenticateTailscalePeer(w, r, remote); handled {
+			return
+		} else if ok {
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), peerContextKey, peer)))
 			return
 		}
 		if !s.remoteAllowed(remote) {

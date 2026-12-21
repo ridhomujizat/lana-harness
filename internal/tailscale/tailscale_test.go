@@ -332,4 +332,57 @@ func TestNotInstalledErrors(t *testing.T) {
 	if _, err := c.Whois(ctx, "100.64.0.7"); !errors.Is(err, ErrNotInstalled) {
 		t.Fatalf("Whois error = %v, want ErrNotInstalled", err)
 	}
+	if _, err := c.Peers(ctx); !errors.Is(err, ErrNotInstalled) {
+		t.Fatalf("Peers error = %v, want ErrNotInstalled", err)
+	}
+}
+
+func TestPeersRunningAndExcludedSelf(t *testing.T) {
+	statusJSON := `{
+		"BackendState": "Running",
+		"Self": {"DNSName": "macbook.tail.ts.net.", "UserID": 100},
+		"User": {
+			"100": {"LoginName": "nadia@github"},
+			"200": {"LoginName": "other@github"}
+		},
+		"Peer": {
+			"node1": {"HostName": "nixos-laptop", "DNSName": "nixos-laptop.tail.ts.net.", "OS": "linux", "UserID": 100, "Online": true},
+			"node2": {"HostName": "macbook", "DNSName": "macbook.tail.ts.net.", "OS": "macOS", "UserID": 100, "Online": true},
+			"node3": {"HostName": "tagged-box", "DNSName": "tagged-box.tail.ts.net.", "OS": "linux", "UserID": 200, "Online": false, "Tags": ["tag:server"]}
+		}
+	}`
+	r := &fakeRunner{handler: func(_ string, args []string) ([]byte, []byte, error) {
+		if args[0] == "status" {
+			return []byte(statusJSON), nil, nil
+		}
+		return nil, nil, nil
+	}}
+	peers, err := newTestClient(r).Peers(context.Background())
+	if err != nil {
+		t.Fatalf("Peers error: %v", err)
+	}
+	if len(peers) != 2 {
+		t.Fatalf("len(peers) = %d, want 2: %+v", len(peers), peers)
+	}
+	var gotNix, gotTagged bool
+	for _, p := range peers {
+		if p.DNSName == "nixos-laptop.tail.ts.net" && p.Login == "nadia@github" && p.Online && !p.Tagged && p.OS == "linux" {
+			gotNix = true
+		}
+		if p.DNSName == "tagged-box.tail.ts.net" && p.Login == "other@github" && !p.Online && p.Tagged {
+			gotTagged = true
+		}
+	}
+	if !gotNix || !gotTagged {
+		t.Fatalf("unexpected peers: %+v", peers)
+	}
+}
+
+func TestPeersStoppedReturnsErrNotRunning(t *testing.T) {
+	r := &fakeRunner{handler: func(_ string, _ []string) ([]byte, []byte, error) {
+		return []byte(`{"BackendState":"Stopped"}`), nil, nil
+	}}
+	if _, err := newTestClient(r).Peers(context.Background()); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("Peers error = %v, want ErrNotRunning", err)
+	}
 }

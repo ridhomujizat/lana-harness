@@ -208,6 +208,7 @@ func load(ctx context.Context, opts Options, candidate *[]byte) (*Result, error)
 	cfg.Agents = llmcall.NormalizeAgents(cfg.Agents)
 	applyWebDefaults(&cfg, st.value)
 	applyUpdateDefaults(&cfg, st.value)
+	applyDevicesDefaults(&cfg, st.value)
 	return &Result{
 		Profile:  profile,
 		Home:     home,
@@ -350,6 +351,27 @@ func applyUpdateDefaults(cfg *core.Config, value map[string]any) {
 	}
 	if v, ok := table["check"].(bool); ok {
 		cfg.Update.Check = v
+	}
+}
+
+// applyDevicesDefaults fills [devices] defaults: use_linked true,
+// allow_inbound true, lan_port 18301 (spec 95 API §1).
+func applyDevicesDefaults(cfg *core.Config, value map[string]any) {
+	cfg.Devices = core.DefaultDevicesConfig()
+	table, ok := asMap(value["devices"])
+	if !ok {
+		return
+	}
+	if v, ok := table["use_linked"].(bool); ok {
+		cfg.Devices.UseLinked = v
+	}
+	if v, ok := table["allow_inbound"].(bool); ok {
+		cfg.Devices.AllowInbound = v
+	}
+	if v, ok := table["lan_port"]; ok {
+		if n, ok := asInt(v); ok {
+			cfg.Devices.LanPort = int(n)
+		}
 	}
 }
 

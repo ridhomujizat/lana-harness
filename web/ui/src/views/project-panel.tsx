@@ -9,6 +9,7 @@ import { Badge, Button, Menu, MenuItem, Modal, SearchInput, Tabs } from "../ui/g
 import type { BadgeTone } from "../ui/gr8r";
 import { ProjectIcon } from "./project-icon";
 import {
+  getProjectInstructions,
   listProjectAttachments,
   listProjectChats,
   listProjectGroups,
@@ -22,7 +23,9 @@ import type {
   ProjectGroup,
 } from "../api/projects";
 import { FilesTab } from "./workbench-files";
+import { RemoteWorkbenchFiles } from "./workbench-remote-files";
 import { RootFilesTab } from "./workbench-root";
+import { LaptopChip } from "../components/laptop-chip";
 import {
   getGitFile,
   isTextFile,
@@ -58,6 +61,9 @@ export interface ProjectPanelProps {
   team?: boolean;
   chooseAnother?: boolean;
   pinned?: boolean;
+  /* Spec 95: load projects from a linked laptop instead of local. */
+  device?: string;
+  deviceName?: string;
   projectId?: string;
   /* REQ-PJ-026: the topic this chat shows, for "This chat". */
   sessionId?: string;
@@ -155,11 +161,13 @@ function PanelFileBody({
   worktree,
   path,
   plain,
+  device,
   onMeta,
 }: {
   worktree: string;
   path: string;
   plain: boolean;
+  device?: string;
   onMeta: (meta: PreviewMeta | null) => void;
 }) {
   const [file, setFile] = useState<GitFileContent | null>(null);
@@ -171,13 +179,17 @@ function PanelFileBody({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a new file starts from an empty viewer
     setFile(null);
     setError("");
-    (plain ? readPlainPreview(path) : getGitFile(worktree, path))
+    (plain
+      ? readPlainPreview(path)
+      : device
+        ? getGitFile(worktree, path, device)
+        : getGitFile(worktree, path))
       .then((next) => !cancelled && setFile(next))
       .catch((err) => !cancelled && setError(errorMessage(err)));
     return () => {
       cancelled = true;
     };
-  }, [worktree, path, plain]);
+  }, [worktree, path, plain, device]);
 
   const text = file && isTextFile(file) ? file : null;
   const lines = useMemo(() => {
@@ -341,6 +353,7 @@ function ProjectPicker({
   team,
   current,
   pinned,
+  device,
   projects,
   loading,
   failed,
@@ -352,6 +365,7 @@ function ProjectPicker({
   team?: boolean;
   current?: string;
   pinned?: boolean;
+  device?: string;
   projects: Project[];
   loading: boolean;
   failed: boolean;
@@ -362,13 +376,13 @@ function ProjectPicker({
   const { byName } = useRooms();
   const [mode, setMode] = useState<"create" | "link" | null>(null);
   const [query, setQuery] = useState("");
-  const label = agentLabel(agent, byName);
+  const label = device ? agentLabel(device + "~" + agent, byName) : agentLabel(agent, byName);
   const filter = query.trim().toLowerCase();
   const matches = projects.filter((entry) =>
     entry.name.toLowerCase().includes(filter)
   );
 
-  if (mode) {
+  if (mode && !device) {
     return (
       <NewProjectDialog
         open
@@ -385,7 +399,7 @@ function ProjectPicker({
       className="pj-picker"
       title={current ? "Choose another project" : "Choose a project"}
       onClose={onClose}
-      footer={team ? null : (
+      footer={team || device ? null : (
         <>
           <Button icon="plus" onClick={() => setMode("create")}>
             New project
@@ -459,13 +473,16 @@ function ProjectPicker({
 }
 
 export function ProjectPanel(props: ProjectPanelProps) {
-  return props.open ? <OpenProjectPanel key={props.projectId} {...props} /> : null;
+  const key = props.device ? props.device + "~" + (props.projectId || "") : props.projectId;
+  return props.open ? <OpenProjectPanel key={key} {...props} /> : null;
 }
 
 function OpenProjectPanel({
   team,
   chooseAnother,
   pinned,
+  device,
+  deviceName,
   onClose,
   projectId,
   sessionId,
@@ -506,6 +523,7 @@ function OpenProjectPanel({
   function retry() {
     setLoading(true);
     setFailed(false);
+    setProjects([]);
     setAttempt((n) => n + 1);
   }
 
@@ -526,7 +544,7 @@ function OpenProjectPanel({
 
   useEffect(() => {
     let alive = true;
-    void listProjects()
+    void (device ? listProjects(undefined, device) : listProjects())
       .then((all) => {
         if (alive) {
           setProjects(Array.isArray(all) ? all : []);
@@ -545,7 +563,7 @@ function OpenProjectPanel({
     return () => {
       alive = false;
     };
-  }, [attempt]);
+  }, [attempt, device]);
 
   const project = useMemo(
     () => (!choosing ? projects.find((entry) => entry.id === projectId) || null : null),
@@ -588,14 +606,16 @@ function OpenProjectPanel({
       return undefined;
     }
     let alive = true;
-    void listProjectChats(projectKey)
+    void (device ? listProjectChats(projectKey, device) : listProjectChats(projectKey))
       .then((list) => {
         if (alive) {
           setChats(Array.isArray(list) ? list : []);
         }
       })
       .catch(() => undefined);
-    void listProjectAttachments(projectKey)
+    void (device
+      ? listProjectAttachments(projectKey, device)
+      : listProjectAttachments(projectKey))
       .then((list) => {
         if (alive) {
           setAttachments(Array.isArray(list) ? list : []);
@@ -605,7 +625,7 @@ function OpenProjectPanel({
     return () => {
       alive = false;
     };
-  }, [projectKey]);
+  }, [projectKey, device]);
 
   /* Project groups name the group chats in the Chats tab. */
   useEffect(() => {
@@ -613,7 +633,7 @@ function OpenProjectPanel({
       return undefined;
     }
     let alive = true;
-    void listProjectGroups(projectKey)
+    void (device ? listProjectGroups(projectKey, device) : listProjectGroups(projectKey))
       .then((list) => {
         if (alive) {
           setGroups(Array.isArray(list) ? list : []);
@@ -627,12 +647,44 @@ function OpenProjectPanel({
     return () => {
       alive = false;
     };
-  }, [projectKey, tab]);
+  }, [projectKey, tab, device]);
 
   /* The instructions tab is read-only: the folder's AGENTS.md, CLAUDE.md or
      PROJECT.md, the first that exists (REQ-PJ-027/028). */
   useEffect(() => {
-    if (tab !== "instructions" || !instructionPath) {
+    if (tab !== "instructions") {
+      return undefined;
+    }
+    if (device) {
+      if (!projectKey) {
+        return undefined;
+      }
+      let alive = true;
+      const keyPath = instructionPath || projectKey;
+      getProjectInstructions(projectKey, device)
+        .then((res) => {
+          if (alive) {
+            setInstructionFile({
+              path: keyPath,
+              status: "ready",
+              text: res && typeof res.text === "string" ? res.text : "",
+            });
+          }
+        })
+        .catch((err) => {
+          if (alive) {
+            setInstructionFile({
+              path: keyPath,
+              status: "error",
+              error: errorMessage(err),
+            });
+          }
+        });
+      return () => {
+        alive = false;
+      };
+    }
+    if (!instructionPath) {
       return undefined;
     }
     let alive = true;
@@ -670,7 +722,7 @@ function OpenProjectPanel({
     return () => {
       alive = false;
     };
-  }, [tab, instructionPath]);
+  }, [tab, instructionPath, device, projectKey]);
 
   useEffect(() => {
     if (!toast) {
@@ -762,7 +814,7 @@ function OpenProjectPanel({
   }, [selected, project, selectedAbs]);
 
   function openProject() {
-    if (!project) {
+    if (!project || device) {
       return;
     }
     window.location.hash = "#/projects/" + encodeURIComponent(project.id);
@@ -770,7 +822,7 @@ function OpenProjectPanel({
   }
 
   function openInWorkbench() {
-    if (!project) {
+    if (!project || device) {
       return;
     }
     window.location.hash =
@@ -787,7 +839,7 @@ function OpenProjectPanel({
   }
 
   function openWithAppSelected() {
-    if (!selectedAbs) {
+    if (!selectedAbs || device) {
       return;
     }
     openDesktopFile(selectedAbs, "open")
@@ -796,7 +848,7 @@ function OpenProjectPanel({
   }
 
   function revealSelected() {
-    if (!selectedAbs) {
+    if (!selectedAbs || device) {
       return;
     }
     openDesktopFile(selectedAbs, "reveal")
@@ -981,6 +1033,7 @@ function OpenProjectPanel({
               worktree={worktree}
               path={plain ? selectedAbs : selected}
               plain={plain}
+              device={device}
               onMeta={reportPreviewMeta}
             />
           )}
@@ -1020,12 +1073,19 @@ function OpenProjectPanel({
       (chat) => !thisChat || chat.session_id !== thisChat.session_id
     );
     const chatsHref = (chat: ProjectChat) =>
-      "#/projects/" +
-      encodeURIComponent(project.id) +
-      "/chats/" +
-      encodeURIComponent(chat.agent) +
-      "?session=" +
-      encodeURIComponent(chat.session_id);
+      device
+        ? "#/chats/" +
+          encodeURIComponent(device + "~" + chat.agent) +
+          "?project=" +
+          encodeURIComponent(project.id) +
+          "&session=" +
+          encodeURIComponent(chat.session_id)
+        : "#/projects/" +
+          encodeURIComponent(project.id) +
+          "/chats/" +
+          encodeURIComponent(chat.agent) +
+          "?session=" +
+          encodeURIComponent(chat.session_id);
     const groupsByName: Record<string, ProjectGroup> = {};
     for (const entry of groups) {
       if (entry && entry.name) {
@@ -1060,7 +1120,9 @@ function OpenProjectPanel({
             new Set([group.lead, ...(group.members || [])].filter(Boolean))
           )
         : [];
-      const label = group ? groupName : agentLabel(chat.agent, byName);
+      const label = group
+        ? groupName
+        : agentLabel(device ? device + "~" + chat.agent : chat.agent, byName);
       const title = (chat.title || "").trim() || label;
       const status = chatStatus(chat.status);
       return (
@@ -1112,26 +1174,32 @@ function OpenProjectPanel({
     }
     const folder = project.folder;
     const openFolderHref = "#/projects/" + encodeURIComponent(project.id) + "/instructions";
+    const keyPath = instructionPath || project.id;
     const fileCurrent =
-      instructionFile && instructionFile.path === instructionPath
+      instructionFile && instructionFile.path === keyPath
         ? instructionFile
         : null;
+    const remoteLaptop = deviceName || "linked laptop";
     return (
       <div className="pj-instructions">
         <p className="pj-instructions-note">
           Agents read this file at the start of every chat.
         </p>
-        {instructionFileName ? (
+        {instructionFileName || (device && fileCurrent && fileCurrent.status === "ready" && fileCurrent.text) ? (
           <div className="pj-instructions-box">
             <div className="pj-instructions-head">
               <Ic name="file-text" size={15} />
               <span className="pj-instructions-file">
-                {baseName(folder) + "/" + instructionFileName}
+                {baseName(folder) + "/" + (instructionFileName || "AGENTS.md")}
               </span>
               <span className="pj-spacer" />
-              <Button as="a" size="sm" href={openFolderHref}>
-                Edit
-              </Button>
+              {device ? (
+                <span className="pj-muted">Edit on {remoteLaptop}</span>
+              ) : (
+                <Button as="a" size="sm" href={openFolderHref}>
+                  Edit
+                </Button>
+              )}
             </div>
             <div className="pj-instructions-body">
               {!fileCurrent ? (
@@ -1150,9 +1218,13 @@ function OpenProjectPanel({
         ) : (
           <div className="pj-instructions-empty">
             <p>No AGENTS.md in this folder yet.</p>
-            <Button as="a" size="sm" href={openFolderHref}>
-              Create AGENTS.md
-            </Button>
+            {device ? (
+              <p className="pj-muted">Edit on {remoteLaptop}.</p>
+            ) : (
+              <Button as="a" size="sm" href={openFolderHref}>
+                Create AGENTS.md
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -1168,13 +1240,20 @@ function OpenProjectPanel({
       <div className="pj-agents">
         {names.map((name) => {
           const role = projectRole(project, name);
-          const row = byName[name];
+          const lookupKey = device ? device + "~" + name : name;
+          const row = byName[lookupKey];
           const status = agentStatus(row && row.presence ? row.presence.state : "");
+          const agentChatHref = device
+            ? "#/chats/" +
+              encodeURIComponent(device + "~" + name) +
+              "?project=" +
+              encodeURIComponent(project.id)
+            : "#/projects/" + encodeURIComponent(project.id) + "/chats/" + encodeURIComponent(name);
           return (
             <div className="pj-agent-row" key={name}>
               <AgentAvatar name={name} size="md" />
               <span className="pj-agent-main">
-                <span className="pj-agent-name">{agentLabel(name, byName)}</span>
+                <span className="pj-agent-name">{agentLabel(lookupKey, byName)}</span>
                 <span className="pj-agent-activity">{role === "lead" ? "Lead" : "Member"}</span>
               </span>
               <Badge tone={status.tone} title={row?.presence?.label}>{status.label}</Badge>
@@ -1182,7 +1261,7 @@ function OpenProjectPanel({
                 <span className="pj-agent-activity">This chat</span>
               ) : (
                 <Button as="a" size="sm" variant="ghost" icon="messages-square"
-                  href={"#/projects/" + encodeURIComponent(project.id) + "/chats/" + encodeURIComponent(name)}
+                  href={agentChatHref}
                   onClick={onClose}>
                   Chat
                 </Button>
@@ -1206,6 +1285,65 @@ function OpenProjectPanel({
     }
     if (tab === "agents") {
       return renderAgents();
+    }
+    if (device) {
+      return (
+        <div className="pj-files">
+          <div className="pj-files-tree">
+            {project.folder ? (
+              <div style={{ minHeight: 280, display: "flex", flex: "1 1 auto" }}>
+                <RemoteWorkbenchFiles
+                  deviceId={device}
+                  deviceName={deviceName || "Linked laptop"}
+                  dir={project.folder}
+                  fullWidth
+                  onClose={onClose}
+                />
+              </div>
+            ) : null}
+            <div className="pj-att">
+              <div className="pj-att-divider" />
+              <button
+                type="button"
+                className="pj-att-row"
+                aria-expanded={attOpen}
+                onClick={() => setAttOpen((value) => !value)}
+              >
+                <Ic name="paperclip" size={14} />
+                <span className="pj-att-label">
+                  {"Attachments · " + attachments.length}
+                </span>
+                <Ic
+                  name={attOpen ? "chevron-down" : "chevron-right"}
+                  size={13}
+                  className="pj-att-chev"
+                />
+              </button>
+              {attOpen ? (
+                attachments.length ? (
+                  attachments.map((file) => (
+                    <a
+                      className="pj-att-file"
+                      key={file.path}
+                      href={projectAttachmentURL(project.id, file.path, device)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <FileIcon name={file.name} size={15} />
+                      <span className="pj-att-file-name">{file.name}</span>
+                      <span className="pj-att-file-size">
+                        {formatBytes(file.size)}
+                      </span>
+                    </a>
+                  ))
+                ) : (
+                  <p className="pj-att-empty">No attachments yet.</p>
+                )
+              ) : null}
+            </div>
+          </div>
+        </div>
+      );
     }
     return (
       <div className="pj-files">
@@ -1269,6 +1407,7 @@ function OpenProjectPanel({
         team={team}
         current={projectId}
         pinned={pinned}
+        device={device}
         projects={agentProjects}
         loading={loading}
         failed={failed}
@@ -1309,6 +1448,7 @@ function OpenProjectPanel({
                 >
                   <span className="pj-head-name-row">
                     <span className="pj-head-name">{project.name}</span>
+                    {device && deviceName ? <LaptopChip name={deviceName} /> : null}
                     <Ic
                       name="chevron-down"
                       size={13}
@@ -1317,21 +1457,23 @@ function OpenProjectPanel({
                   </span>
                   <span className="pj-head-sub">
                     {"Project · " +
-                      agentLabel(project.lead, byName) +
+                      agentLabel(device ? device + "~" + project.lead : project.lead, byName) +
                       " leads · " +
                       agentCount +
                       (agentCount === 1 ? " agent" : " agents")}
                   </span>
                 </button>
                 <span className="pj-head-actions">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon="maximize-2"
-                    onClick={openProject}
-                  >
-                    Open project
-                  </Button>
+                  {device ? null : (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon="maximize-2"
+                      onClick={openProject}
+                    >
+                      Open project
+                    </Button>
+                  )}
                   <button
                     type="button"
                     className="pj-icon-btn pj-close"

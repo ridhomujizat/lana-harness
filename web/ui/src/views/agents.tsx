@@ -145,6 +145,7 @@ export function CreateAgentDialog({
   // Rooms are already loaded when returning from chat. The roster may still
   // be fetching, and the Router can open this dialog without a roster.
   const { rows } = useRooms();
+  const localRows = useMemo(() => rows.filter((row) => !row.device), [rows]);
   const [agent, setAgent] = useState({
     name: "", displayName: "", job: "", template: "assistant", instructions: "", workspace: "", permission: "ask",
   });
@@ -260,7 +261,7 @@ export function CreateAgentDialog({
     <Dialog title="Create agent" dismissible={!busy} onClose={onClose}>
       <AgentSetupForm
         agent={agent}
-        agents={agents?.length ? agents : rows}
+        agents={agents?.length ? agents : localRows}
         onChange={(next) => {
           setAgent(next);
           setError("");
@@ -532,6 +533,7 @@ function AgentCard({
 export function AgentsPage() {
   const announce = useAnnounce();
   const { rows, loading } = useRooms();
+  const localRows = useMemo(() => rows.filter((row) => !row.device), [rows]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [agents, setAgents] = useState<Agent[]>([]);
   const [error, setError] = useState("");
@@ -575,16 +577,16 @@ export function AgentsPage() {
 
   const byName = useMemo(() => {
     const map: Record<string, RoomRow> = {};
-    for (const row of rows) {
+    for (const row of localRows) {
       map[row.name] = row;
     }
     return map;
-  }, [rows]);
+  }, [localRows]);
 
   const pulse = useMemo(() => {
     const counts: Record<string, number> = {};
     let turns = 0;
-    for (const row of rows) {
+    for (const row of localRows) {
       const state = roomState(row);
       if (state) {
         counts[state] = (counts[state] || 0) + 1;
@@ -592,7 +594,7 @@ export function AgentsPage() {
       turns += Number(row.turns_7d) || 0;
     }
     return { counts, turns };
-  }, [rows]);
+  }, [localRows]);
 
   function openCard(event: MouseEvent<HTMLElement>, name: string) {
     const target = event.target;

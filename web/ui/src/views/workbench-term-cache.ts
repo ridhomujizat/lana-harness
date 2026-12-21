@@ -71,6 +71,7 @@ function dragHasFiles(dt: DataTransfer | null): boolean {
 export interface TermCacheInit {
   sessionId: string;
   mode: AttachMode;
+  device?: string;
   /* The session's pty process id. A restart keeps the id but changes the pid;
      that is a fresh run, so the entry is rebuilt and the core replays it (as a
      remount used to do). */
@@ -113,7 +114,7 @@ export interface TermCacheEntry {
 }
 
 function createEntry(init: TermCacheInit): TermCacheEntry {
-  const { sessionId, mode } = init;
+  const { sessionId, mode, device } = init;
   const pid = init.pid;
 
   const host = document.createElement("div");
@@ -492,7 +493,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
 
   const connect = () => {
     if (disposed) return;
-    const ws = new WebSocket(attachURL(sessionId, mode));
+    const ws = new WebSocket(attachURL(sessionId, mode, device));
     ws.binaryType = "arraybuffer";
     socket = ws;
     ws.onopen = () => {
@@ -705,6 +706,12 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
     e.stopPropagation();
     const holder = window as unknown as { lanaNativeDrag?: NativeDrag | null };
     if (dragHasFiles(dt)) {
+      // Never leak local file paths or upload dropped files to the wrong daemon
+      // when attached to a remote laptop terminal (spec 95).
+      if (device) {
+        holder.lanaNativeDrag = null;
+        return;
+      }
       const native = takeNativeDragPaths(holder, Date.now());
       if (native) {
         typeDrop(dropText(native));
@@ -842,7 +849,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
     set lastShown(value: number) {
       lastShown = value;
     },
-    matches: (i: TermCacheInit) => i.mode === mode && i.pid === pid,
+    matches: (i: TermCacheInit) => i.mode === mode && i.pid === pid && i.device === device,
     attach,
     detach,
     update,

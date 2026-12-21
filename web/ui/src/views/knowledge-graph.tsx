@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
+import { hasDeviceFeature, useOnlineDevices } from "../api/devices";
+import { LaptopChip } from "../components/laptop-chip";
 import { errorMessage } from "../api/client";
 import { getKnowledgeGraph, getKnowledgePageDetail } from "../api/knowledge";
 import type {
@@ -188,6 +190,14 @@ function ScopeChips({
 
 export { ScopeChips };
 
+function splitRemoteNodeID(id: string): { deviceId?: string; rawPath: string } {
+  const m = /^(d_[0-9a-f]+):(.+)$/i.exec(id);
+  if (m && m[1] && m[2]) {
+    return { deviceId: m[1], rawPath: m[2] };
+  }
+  return { rawPath: id };
+}
+
 /* The summary of one page: the graph side panel on desktop and the bottom
    sheet on phones (REQ-KGR-051). */
 export function PageSummary({
@@ -205,12 +215,22 @@ export function PageSummary({
 }) {
   const { attach: sheetAttach, full: sheetFull, gripProps: sheetGrip } = useSheetDrag(onClose);
   const label = useAgentLabel();
+  const onlineDevices = useOnlineDevices();
+  const { deviceId, rawPath } = splitRemoteNodeID(path);
+  const remoteDev = deviceId ? onlineDevices.find((d) => d.id === deviceId) : undefined;
+  const remoteOffline = Boolean(deviceId && !remoteDev);
   const [doc, setDoc] = useState<KnowledgePageDetail | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
+    if (remoteOffline) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clear stale remote node details immediately.
+      setDoc(null);
+      setError("");
+      return undefined;
+    }
     let alive = true;
-    getKnowledgePageDetail(path)
+    (deviceId ? getKnowledgePageDetail(rawPath, deviceId) : getKnowledgePageDetail(rawPath))
       .then((result) => {
         if (alive) {
           setDoc(result);
@@ -226,7 +246,7 @@ export function PageSummary({
     return () => {
       alive = false;
     };
-  }, [path]);
+  }, [rawPath, deviceId, remoteOffline]);
 
   const scope = doc?.scope || "";
   const agent = scope && scope !== "shared" ? scope : defaultAgent;
@@ -250,7 +270,15 @@ export function PageSummary({
       {/* Phone only (CSS): drag up for the full height, down to close. */}
       <div className="kg-panel-grip sheet-grip" {...sheetGrip} />
       <div className="kg-panel-head">
-        {doc ? (
+        {remoteDev ? (
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+            <LaptopChip name={remoteDev.name} />
+            <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Saved on {remoteDev.name}</span>
+          </div>
+        ) : null}
+        {remoteOffline ? (
+          <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>This laptop is offline.</div>
+        ) : doc ? (
           <>
             <span className="kg-scope-chip" style={{ color: colors(scope) }}>
               <ScopeDot color={colors(scope)} />
@@ -373,6 +401,10 @@ export function GraphTab({
   defaultAgent: string;
 }) {
   const label = useAgentLabel();
+  const onlineDevices = useOnlineDevices().filter((d) =>
+    hasDeviceFeature(d, "knowledge")
+  );
+  const onlineKey = onlineDevices.map((d) => d.id).join(",");
   const [scope, setScope] = useState(initialScope || "all");
   const [journals, setJournals] = useState(false);
   const [sources, setSources] = useState(false);
@@ -392,12 +424,69 @@ export function GraphTab({
 
   useEffect(() => {
     let alive = true;
-    getKnowledgeGraph(scope, journals, sources)
-      .then((result) => {
-        if (alive) {
-          setGraph(result);
-          setError("");
+    const localPromise = getKnowledgeGraph(scope, journals, sources);
+    if (onlineDevices.length === 0) {
+      localPromise
+        .then((result) => {
+          if (alive) {
+            setGraph(result);
+            setError("");
+          }
+        })
+        .catch((failure) => {
+          if (alive) {
+            setError(errorMessage(failure));
+            setGraph((current) => current || null);
+          }
+        });
+      return () => {
+        alive = false;
+      };
+    }
+    const remotePromises = onlineDevices.map((dev) =>
+      getKnowledgeGraph(scope, journals, sources, dev.id)
+        .then((g) => ({ dev, g }))
+        .catch(() => null)
+    );
+    Promise.all([localPromise, ...remotePromises])
+      .then(([localGraph, ...remotes]) => {
+        if (!alive) return;
+        const nodes = localGraph.nodes.slice();
+        const hubs = localGraph.hubs.slice();
+        const edges = localGraph.edges.slice();
+        let pages = localGraph.counts.pages;
+        let links = localGraph.counts.links;
+        let broken = localGraph.counts.broken;
+        let truncated = localGraph.truncated;
+        for (const entry of remotes) {
+          if (!entry) continue;
+          const { dev, g } = entry;
+          for (const n of g.nodes) {
+            nodes.push({
+              ...n,
+              id: `${dev.id}:${n.id}`,
+              title: `${n.title} · ${dev.name}`,
+            });
+          }
+          for (const e of g.edges) {
+            edges.push({
+              source: `${dev.id}:${e.source}`,
+              target: `${dev.id}:${e.target}`,
+            });
+          }
+          pages += g.counts.pages;
+          links += g.counts.links;
+          broken += g.counts.broken;
+          truncated = truncated || g.truncated;
         }
+        setGraph({
+          nodes,
+          hubs,
+          edges,
+          counts: { pages, links, broken },
+          truncated,
+        });
+        setError("");
       })
       .catch((failure) => {
         if (alive) {
@@ -408,7 +497,8 @@ export function GraphTab({
     return () => {
       alive = false;
     };
-  }, [scope, journals, sources]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope, journals, sources, onlineKey]);
 
   const data = useMemo(
     () => (graph ? buildGraphData(graph, labelOf) : null),

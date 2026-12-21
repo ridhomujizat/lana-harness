@@ -6,7 +6,7 @@ import { EmptyState, SearchInput, Seg } from "../ui/gr8r";
 import { AgentAvatar } from "./agent-avatar";
 import { displayLabel } from "./agent-label";
 import { TeamAvatar } from "./discussion";
-import { gr8rColor, PresenceLabel } from "./presence";
+import { gr8rColor, PresenceLabel, roomKey } from "./presence";
 import { needsYou, RoomListRow, rowState, rowTime } from "./room-list-row";
 import { RoomView } from "./room-timeline";
 
@@ -42,7 +42,7 @@ function newest(rows: RoomRow[]): RoomRow | undefined {
 /* REQ-FA-002: the saved room, else one waiting on the owner, else a working
    one, else the room with the newest message. */
 export function pickCurrent(rows: RoomRow[], saved: string): RoomRow | undefined {
-  const kept = saved ? rows.find((row) => row.name === saved) : undefined;
+  const kept = saved ? rows.find((row) => roomKey(row) === saved) : undefined;
   if (kept) {
     return kept;
   }
@@ -55,7 +55,7 @@ export function pickCurrent(rows: RoomRow[], saved: string): RoomRow | undefined
 
 /* REQ-FA-010: other rooms that want the owner, waiting ones first. */
 export function attentionRooms(rows: RoomRow[], exclude: string, max = 2): RoomRow[] {
-  const others = rows.filter((row) => row.name !== exclude);
+  const others = rows.filter((row) => roomKey(row) !== exclude);
   const waiting = others.filter((row) => needsYou(row));
   const unread = others.filter((row) => !needsYou(row) && row.unread > 0);
   return [...waiting, ...unread].slice(0, max);
@@ -74,13 +74,16 @@ export function stackRooms(rows: RoomRow[]): RoomRow[] {
 /* The count on the back button and the tucked edge: rooms other than this
    one that wait on the owner or have unread messages. */
 export function othersPending(rows: RoomRow[], exclude: string): number {
-  return rows.filter((row) => row.name !== exclude && (needsYou(row) || row.unread > 0)).length;
+  return rows.filter((row) => roomKey(row) !== exclude && (needsYou(row) || row.unread > 0)).length;
 }
 
 export function colorMap(rows: RoomRow[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const row of rows) {
-    out[row.name] = row.color;
+    out[roomKey(row)] = row.color;
+    if (!row.device || !(row.name in out)) {
+      out[row.name] = row.color;
+    }
   }
   return out;
 }
@@ -231,16 +234,19 @@ export function ChatList({
           <EmptyState size="sm" icon="search-x" title="No chats match" text="Try a different search or filter." />
         ) : (
           <ul className="rooms-rows">
-            {visible.map((row) => (
-              <li key={row.name}>
+            {visible.map((row) => {
+              const rk = roomKey(row);
+              return (
+              <li key={rk}>
                 <RoomListRow
                   row={row}
                   colors={colors}
-                  active={row.name === current}
-                  onSelect={() => openRoom(row.name)}
+                  active={rk === current}
+                  onSelect={() => openRoom(rk)}
                 />
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </div>
@@ -262,16 +268,19 @@ export function ChatRoom({
   row,
   rows,
   colors,
+  offline = false,
   onClose,
 }: {
   row: RoomRow;
   rows: RoomRow[];
   colors: Record<string, string>;
+  offline?: boolean;
   onClose: () => void;
 }) {
+  const rk = roomKey(row);
   const label = displayLabel(row);
-  const pending = othersPending(rows, row.name);
-  const asking = rows.find((other) => other.name !== row.name && isWaiting(other));
+  const pending = othersPending(rows, rk);
+  const asking = rows.find((other) => roomKey(other) !== rk && isWaiting(other));
   return (
     <div className="fa-view fa-room">
       <header className="fa-head">
@@ -295,7 +304,7 @@ export function ChatRoom({
         <span className="sp" />
         <a
           className="ibtn ibtn-sm"
-          href={"#/chats/" + encodeURIComponent(row.name)}
+          href={"#/chats/" + encodeURIComponent(rk)}
           aria-label={"Open the full chat with " + label}
           title="Open full chat"
         >
@@ -306,7 +315,7 @@ export function ChatRoom({
         </button>
       </header>
       {asking ? (
-        <button type="button" className="fa-strip" onClick={() => openRoom(asking.name)}>
+        <button type="button" className="fa-strip" onClick={() => openRoom(roomKey(asking))}>
           <Face row={asking} colors={colors} size={22} />
           <span className="fa-strip-text">{stripText(asking)}</span>
           <span className="fa-strip-go">
@@ -316,7 +325,7 @@ export function ChatRoom({
         </button>
       ) : null}
       <div className="fa-room-body">
-        <RoomView key={row.name} room={row} variant="dock" />
+        <RoomView key={rk} room={row} variant="dock" offline={offline} />
       </div>
     </div>
   );

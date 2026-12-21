@@ -13,7 +13,8 @@ import {
   presenceDecisionLabel,
   workflowDecisions,
 } from "./decisions";
-import { roomNeedsYou, useRooms } from "./presence";
+import { roomKey, roomNeedsYou, useRooms } from "./presence";
+import { LaptopChip } from "../components/laptop-chip";
 import { money } from "./usage-page";
 
 /* Home (plan step 4): the owner's decision feed. It waits on the rooms whose
@@ -34,6 +35,7 @@ interface DecisionItem {
   label: string;
   timing: string;
   href: string;
+  deviceName?: string;
 }
 
 interface WorkingItem {
@@ -41,6 +43,7 @@ interface WorkingItem {
   who: string;
   what: string;
   elapsed: string;
+  deviceName?: string;
 }
 
 interface RecentItem {
@@ -50,6 +53,7 @@ interface RecentItem {
   who: string;
   time: string;
   href: string;
+  deviceName?: string;
 }
 
 function pad2(value: number): string {
@@ -265,7 +269,8 @@ export function HomePage() {
       if (!row.presence || !roomNeedsYou(row)) {
         continue;
       }
-      const id = "chat:" + row.name;
+      const rk = roomKey(row);
+      const id = "chat:" + rk;
       if (items.has(id)) {
         continue;
       }
@@ -278,7 +283,8 @@ export function HomePage() {
         where: "Chats",
         label: presenceDecisionLabel(row.presence.label, row.presence.state),
         timing: waitingSince(row.presence.since),
-        href: "#/chats/" + encodeURIComponent(row.name),
+        href: "#/chats/" + encodeURIComponent(rk),
+        ...(row.deviceName ? { deviceName: row.deviceName } : {}),
       });
     }
 
@@ -320,10 +326,11 @@ export function HomePage() {
       activeRows
         .filter((row) => row.presence && row.presence.state === "working")
         .map((row) => ({
-          id: row.name,
+          id: roomKey(row),
           who: displayLabel(row),
           what: row.presence.label || "Working",
           elapsed: elapsedText(row.presence.since, now),
+          ...(row.deviceName ? { deviceName: row.deviceName } : {}),
         })),
     [activeRows, now]
   );
@@ -348,14 +355,16 @@ export function HomePage() {
     }
     entries.sort((a, b) => b.at - a.at);
     return entries.slice(0, 3).map((entry) => {
+      const rk = roomKey(entry.row);
       const agentId = entry.message.agent || entry.row.name;
       return {
-        id: entry.row.name + ":" + entry.message.at,
+        id: rk + ":" + entry.message.at,
         kind: entry.file ? "file" : "reply",
         preview: entry.message.preview.trim(),
-        who: labelOf(agentId),
+        who: entry.row.device ? (entry.message.agent || displayLabel(entry.row)) : labelOf(agentId),
         time: shortTime(entry.message.at, now),
-        href: "#/chats/" + encodeURIComponent(entry.row.name),
+        href: "#/chats/" + encodeURIComponent(rk),
+        ...(entry.row.deviceName ? { deviceName: entry.row.deviceName } : {}),
       };
     });
   }, [activeRows, labelOf, now]);
@@ -395,6 +404,7 @@ export function HomePage() {
                         <div className="hm-decision-who">
                           <span className="hm-decision-name">{item.who}</span>
                           <span className="hm-decision-where">· {item.where}</span>
+                          {item.deviceName ? <LaptopChip name={item.deviceName} /> : null}
                         </div>
                         <div className="hm-decision-label">{item.label}</div>
                         <div className="hm-decision-time">{item.timing}</div>
@@ -432,6 +442,7 @@ export function HomePage() {
                       Working
                     </Badge>
                     <span className="hm-working-who">{item.who}</span>
+                    {item.deviceName ? <LaptopChip name={item.deviceName} /> : null}
                     <span className="hm-working-what">{item.what}</span>
                     <span className="hm-working-elapsed">{item.elapsed}</span>
                   </li>
@@ -465,6 +476,7 @@ export function HomePage() {
                         <span className="hm-result-preview">{item.preview}</span>
                         <span className="hm-result-meta">
                           <span className="hm-result-who">{item.who}</span>
+                          {item.deviceName ? <LaptopChip name={item.deviceName} /> : null}
                           <span className="hm-result-time">{item.time}</span>
                         </span>
                       </span>
