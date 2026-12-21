@@ -70,15 +70,16 @@ type setupProviderPreset struct {
 // provider tables. Each card uses its preset kind (API-RTR-001), so the table
 // needs no base_url: the router knows the URL of every preset kind.
 var setupProviderPresets = map[string]setupProviderPreset{
-	"openai":     {name: "openai", kind: "openai", keyEnv: "OPENAI_API_KEY"},
-	"anthropic":  {name: "anthropic", kind: "anthropic", keyEnv: "ANTHROPIC_API_KEY"},
-	"deepseek":   {name: "deepseek", kind: "deepseek", keyEnv: "DEEPSEEK_API_KEY"},
-	"openrouter": {name: "openrouter", kind: "openrouter", keyEnv: "OPENROUTER_API_KEY"},
+	"openai":      {name: "openai", kind: "openai", keyEnv: "OPENAI_API_KEY"},
+	"anthropic":   {name: "anthropic", kind: "anthropic", keyEnv: "ANTHROPIC_API_KEY"},
+	"deepseek":    {name: "deepseek", kind: "deepseek", keyEnv: "DEEPSEEK_API_KEY"},
+	"openrouter":  {name: "openrouter", kind: "openrouter", keyEnv: "OPENROUTER_API_KEY"},
+	"commandcode": {name: "commandcode", kind: "commandcode", keyEnv: "COMMANDCODE_API_KEY"},
 }
 
 // setupKinds are the provider kinds a setup save accepts. Claude Code needs
 // no provider table: the built-in claude-code account is always there.
-var setupKinds = []string{"openai", "anthropic", "deepseek", "openrouter", "openai_compat"}
+var setupKinds = []string{"openai", "anthropic", "deepseek", "openrouter", "openai_compat", "commandcode"}
 
 // setupBaseURL returns the base_url a setup card writes: "" when the typed
 // URL is the kind's preset URL (or empty), the typed URL otherwise. The old
@@ -628,7 +629,7 @@ func validateSetup(body *setupRequest) (*setupPlan, *setupInputError) {
 func validateLegacySetupProvider(body *setupProviderRequest, plan *setupPlan) *setupInputError {
 	preset, ok := setupProviderPresets[body.Name]
 	if !ok {
-		return setupFieldError("provider.name", "name must be openai, anthropic, deepseek, or openrouter")
+		return setupFieldError("provider.name", "name must be openai, anthropic, deepseek, openrouter, or commandcode")
 	}
 	apiKey := strings.TrimSpace(body.APIKey)
 	if apiKey == "" {

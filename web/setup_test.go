@@ -641,6 +641,112 @@ func TestSetupSaveUserFile(t *testing.T) {
 	})
 }
 
+// TestSetupCommandCode covers the Command Code preset of the Router
+// onboarding: a setup save with kind commandcode and a main model whose id
+// contains a slash succeeds, dropping the preset URL and writing the same
+// provider table and secret env as the Router path. An unknown kind is still
+// rejected and the error lists commandcode.
+func TestSetupCommandCode(t *testing.T) {
+	const key = "sk-commandcode-key"
+	cases := []struct {
+		name     string
+		kind     string
+		baseURL  string
+		status   int
+		field    string
+		message  string
+		wantTest bool
+	}{
+		{
+			name:     "saved like the router path",
+			kind:     "commandcode",
+			baseURL:  "https://api.commandcode.ai",
+			status:   http.StatusAccepted,
+			wantTest: true,
+		},
+		{
+			name:    "unknown kind",
+			kind:    "unknown",
+			status:  http.StatusUnprocessableEntity,
+			field:   "providers.0.kind",
+			message: "kind must be one of openai, anthropic, deepseek, openrouter, openai_compat, commandcode",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := setupMissingConfigStore(t)
+			var seen []ProviderTest
+			s, cookie, csrf, _ := newSetupTestServer(t, store, func(_ context.Context, test ProviderTest) (TestResult, error) {
+				seen = append(seen, test)
+				return TestResult{OK: true}, nil
+			}, nil)
+
+			provider := map[string]any{"name": "commandcode", "kind": tc.kind, "api_key": key}
+			if tc.baseURL != "" {
+				provider["base_url"] = tc.baseURL
+			}
+			body := map[string]any{
+				"providers": []any{provider},
+				"model":     "commandcode/deepseek/deepseek-v4-flash",
+				"agent": map[string]any{
+					"name":       "default",
+					"template":   "assistant",
+					"workspace":  "~/lana/workspace",
+					"permission": "ask",
+				},
+				"persona": map[string]any{
+					"agent_md": "# default",
+					"user_md":  "",
+				},
+				"expected_version": "",
+			}
+			response := serveSetup(t, s, http.MethodPost, setupBodyJSON(t, body), cookie, csrf)
+			if response.code != tc.status {
+				t.Fatalf("status = %d, body = %q, want %d", response.code, response.body, tc.status)
+			}
+			if !tc.wantTest {
+				envelope := decodeError(t, response)
+				if envelope.Error.Code != "validation_failed" ||
+					envelope.Error.Details[0]["field"] != tc.field ||
+					envelope.Error.Details[0]["message"] != tc.message {
+					t.Fatalf("error = %+v", envelope.Error)
+				}
+				if len(seen) != 0 {
+					t.Fatalf("provider tests = %+v, want none", seen)
+				}
+				if _, err := os.Stat(store.path); !os.IsNotExist(err) {
+					t.Fatalf("config was written after invalid input: %v", err)
+				}
+				return
+			}
+			if len(seen) != 1 || seen[0].Kind != "commandcode" || seen[0].BaseURL != "" ||
+				seen[0].Model != "deepseek/deepseek-v4-flash" || seen[0].APIKeyEnv != "COMMANDCODE_API_KEY" ||
+				seen[0].APIKey.Reveal() != key {
+				t.Fatalf("provider test = %+v", seen)
+			}
+			raw := checkSavedConfig(t, store)
+			if !strings.Contains(raw, "[providers.commandcode]\nkind = 'commandcode'\napi_key_env = 'COMMANDCODE_API_KEY'\n") {
+				t.Fatalf("config provider table:\n%s", raw)
+			}
+			saved := parseSetupConfig(t, raw)
+			savedProvider := saved.Providers["commandcode"]
+			if savedProvider.Kind != "commandcode" || savedProvider.BaseURL != "" || savedProvider.APIKeyEnv != "COMMANDCODE_API_KEY" {
+				t.Fatalf("provider = %+v", savedProvider)
+			}
+			if agent := saved.Agents["default"]; agent.Provider != "" || agent.Model != "commandcode/deepseek/deepseek-v4-flash" {
+				t.Fatalf("agent = %+v", agent)
+			}
+			secrets := readSetupFile(t, filepath.Join(store.home, "secrets.env"))
+			if !strings.Contains(secrets, "COMMANDCODE_API_KEY="+key) {
+				t.Fatalf("secrets = %q", secrets)
+			}
+			if _, err := os.Stat(filepath.Join(store.home, "secrets.meta.json")); err != nil {
+				t.Fatalf("secrets meta: %v", err)
+			}
+		})
+	}
+}
+
 // TestSetupRoutesNeedLogin covers the owner-cookie authorization of both
 // operations.
 func TestSetupRoutesNeedLogin(t *testing.T) {
