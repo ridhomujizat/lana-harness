@@ -56,6 +56,7 @@
 @import "./pages-gr8r/setup.css" layer(gr8r);
 @import "./pages-gr8r/login.css" layer(gr8r);
 @import "./pages-gr8r/workflows.css" layer(gr8r);
+@import "./pages-gr8r/tasks.css" layer(gr8r);
 @import "./pages-gr8r/workbench.css" layer(gr8r);
 @import "./pages-gr8r/workbench-git.css" layer(gr8r);
 @import "./pages-gr8r/file-preview.css" layer(gr8r);

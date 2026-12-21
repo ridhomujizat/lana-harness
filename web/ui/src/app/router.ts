@@ -96,6 +96,8 @@ export type RouteView =
   | "chat"
   | "projects"
   | "project"
+  | "tasks"
+  | "usage"
   | "logs"
   | "tools"
   | "tool"
@@ -161,6 +163,8 @@ export const ROUTE_TABLE: RouteEntry[] = [
     tabs: PROJECT_TABS,
   },
   { path: "#/projects/{id}/chats/{agent}", view: "project", section: "projects" },
+  { path: "#/tasks", view: "tasks", section: "tasks" },
+  { path: "#/usage", view: "usage", section: "usage" },
   { path: "#/logs", view: "logs", section: "logs" },
   { path: "#/tools", view: "tools", section: "tools" },
   { path: "#/tools/{id}", view: "tool", section: "tools" },
