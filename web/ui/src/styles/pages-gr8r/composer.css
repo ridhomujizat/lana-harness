@@ -998,3 +998,173 @@
   flex-direction: column;
   gap: 10px;
 }
+
+/* ---- first-message attachment states (1B) ---------------------- */
+
+.attach-chip-item {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.attach-chip-item .attach-chip {
+  height: auto;
+  min-height: 52px;
+  max-width: min(100%, 420px);
+  padding: 6px 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.attach-chip-main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.attach-chip-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.attach-chip-name,
+.attach-chip-type {
+  display: block;
+  min-width: 0;
+}
+
+.attach-chip.is-uploading {
+  border-color: var(--border-strong);
+}
+
+.attach-chip.is-uploaded .attach-chip-type {
+  color: var(--green);
+}
+
+.attach-chip.is-failed {
+  border-color: color-mix(in srgb, var(--red) 55%, transparent);
+  background: color-mix(in srgb, var(--red) 8%, var(--surface));
+}
+
+.attach-chip.is-failed .attach-chip-name,
+.attach-chip.is-failed .attach-chip-type {
+  color: var(--red);
+}
+
+.attach-chip-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.attach-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-brand-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.attach-chip-btn:hover {
+  background: var(--surface-2);
+}
+
+.attach-chip-btn:focus-visible {
+  outline: 2px solid var(--text-brand-primary);
+  outline-offset: 2px;
+}
+
+.attach-chip-btn.is-danger {
+  color: var(--red);
+}
+
+.attach-chip-btn.is-danger:hover {
+  background: var(--red-soft);
+}
+
+.attach-chip .ibtn {
+  min-width: 32px;
+  min-height: 32px;
+}
+
+.cx-upload-hint {
+  margin: 6px 4px 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  /* Chips fill the composer width and scroll inside a capped area, so the
+     text field and Send stay visible when the phone keyboard is open. */
+  .attach-chips {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 8px;
+    max-height: 40vh;
+    max-height: 40dvh;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 2px;
+  }
+
+  .attach-chip-item {
+    width: 100%;
+  }
+
+  .attach-chip-item .attach-chip {
+    width: 100%;
+    max-width: 100%;
+    padding: 8px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .attach-chip-main {
+    align-items: center;
+  }
+
+  .attach-chip-actions {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-left: 0;
+  }
+
+  .attach-chip-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+
+  .attach-chip .ibtn,
+  .attach-chip .ibtn-sm {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .cx-upload-hint {
+    margin-top: 8px;
+    font-size: 12.5px;
+  }
+}

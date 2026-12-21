@@ -14,6 +14,7 @@ vi.mock("../api/rooms", async (importOriginal) => {
     roomSegments: vi.fn(),
     sendToRoom: vi.fn(),
     markRoomRead: vi.fn(),
+    uploadRoomAttachments: vi.fn(),
   };
 });
 vi.mock("../api/client", async (importOriginal) => {
@@ -401,14 +402,15 @@ describe("Drop files (REQ-CHF-009)", () => {
     expect(screen.getByText("Markdown · 4 B")).toBeTruthy();
   });
 
-  it("asks for a first message in a room with no web session", async () => {
+  it("keeps dropped files in the draft in a room with no web session", async () => {
     installRows([room({ name: "dana" })]);
     const { container } = render(<ChatsPage roomName="dana" />);
     await screen.findByLabelText("Message dana");
     const view = container.querySelector(".room-view") as Element;
     dropOn(view, [new File(["x"], "a.txt", { type: "text/plain" })]);
-    expect(await screen.findByText("Send a message first to attach files.")).toBeTruthy();
-    expect(screen.queryByText("a.txt")).toBeNull();
+    expect(await screen.findByText("a.txt")).toBeTruthy();
+    expect(container.querySelectorAll(".attach-chip").length).toBe(1);
+    expect(vi.mocked(sendToRoom)).not.toHaveBeenCalled();
   });
 });
 
