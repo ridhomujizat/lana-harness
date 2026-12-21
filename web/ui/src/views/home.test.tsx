@@ -1,251 +1,282 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { getUsage, normalizeUsage } from "../api/usage";
 import type { Usage } from "../api/usage";
-import { HomePage, money, tokensText } from "./home";
+import { listWorkflows } from "../api/workflows";
+import type { Attention, WorkflowList, WorkflowSummary } from "../api/workflows";
+import type { RoomRow } from "../api/rooms";
 
-/* Home is the usage dashboard (spec 86). The endpoint module is mocked, and
-   the Limits mode's Router quota view is stubbed: it has its own tests. */
+/* Home is the decision feed (plan step 4). The rooms store, the workflows
+   list and the month's usage estimate are mocked so the waiting items, the
+   working list, the empty state and the usage line can be observed. */
+vi.mock("../api/workflows", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/workflows")>();
+  return { ...actual, listWorkflows: vi.fn() };
+});
+
 vi.mock("../api/usage", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/usage")>();
   return { ...actual, getUsage: vi.fn() };
 });
 
-vi.mock("./router/quota", () => ({
-  RouterQuota: () => <div>Router quota stub</div>,
-}));
+let roomsState: {
+  rows: RoomRow[];
+  byName: Record<string, RoomRow>;
+  connected: boolean;
+  loading: boolean;
+} = { rows: [], byName: {}, connected: true, loading: false };
 
-const DAY = 86400000;
-const NO_DAYS = { from: "", to: "" };
+vi.mock("./presence", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./presence")>();
+  return { ...actual, useRooms: () => roomsState };
+});
 
-function makeUsage(overrides: Partial<Usage> = {}): Usage {
-  return normalizeUsage({
-    range: "30d",
-    env: "all",
-    source: "all",
-    from: 1764000000000,
-    to: 1764000000000 + 2 * DAY,
-    bucket_ms: DAY,
-    scan: { running: false, files_done: 10, files_total: 10, finished_at: 1 },
-    now: { sessions_running: 2, sessions_waiting_input: 1 },
-    totals: {
-      cost_usd: 1302.8,
-      cost_partial: false,
-      unpriced_tokens: 0,
-      sessions: 442,
-      tokens: 1800000000,
-      input_tokens: 21600000,
-      cache_read_tokens: 1710000000,
-      cache_write_tokens: 54000000,
-      output_tokens: 14200000,
-      reasoning_tokens: 0,
-      cache_savings_usd: 8412.06,
-      fast_cost_usd: 118.4,
-    },
-    cost_by_type: { input: 64.8, cache_read: 702.14, cache_write: 281.7, output: 232.66, other: 21.5 },
-    sources: [
-      { source: "claude", sessions: 318, cost_usd: 1041.22, tokens: 1420000000, cached_tokens: 1380000000, first_at: 1 },
-      { source: "lana", sessions: 84, cost_usd: 201.65, tokens: 312000000, cached_tokens: 280000000, first_at: 1 },
-    ],
-    environments: [
-      { env: "workbench", sessions: 200, cost_usd: 660.58, tokens: 900000000 },
-      { env: "lana", sessions: 84, cost_usd: 201.65, tokens: 312000000 },
-      { env: "terminal", sessions: 158, cost_usd: 440.57, tokens: 588000000 },
-    ],
-    series: [
-      { start: 1764000000000, sources: { claude: { cost_usd: 10, tokens: 1000 } } },
-      { start: 1764000000000 + DAY, sources: { claude: { cost_usd: 30, tokens: 3000 }, lana: { cost_usd: 5, tokens: 500 } } },
-    ],
-    by_model: [
-      { model: "claude-opus-5-5", source: "claude", cost_usd: 812.3, tokens: 1120000000, sessions: 200 },
-      { model: "deepseek-v4", source: "lana", cost_usd: 96.12, tokens: 188000000, sessions: 40 },
-    ],
-    by_project: [{ project: "lana-harness", source: "claude", cost_usd: 498.2, tokens: 702000000, sessions: 90 }],
-    by_day: [{ start: 1764000000000 + DAY, cost_usd: 35, tokens: 3500, sessions: 3 }],
+import { HomePage } from "./home";
+
+function room(overrides: Partial<RoomRow> = {}): RoomRow {
+  return {
+    name: "dana",
+    kind: "agent",
+    title: "Finance",
+    color: "success",
+    members: [],
+    lead: "",
+    presence: { state: "online", label: "Active 2 min ago", since: 0, session_id: "s1" },
+    last_message: null,
+    unread: 0,
+    turns_7d: 0,
+    last_active_at: 0,
     ...overrides,
-  });
+  };
+}
+
+function workflow(overrides: Partial<WorkflowSummary> = {}): WorkflowSummary {
+  return {
+    id: "pr-review-gate",
+    name: "PR review gate",
+    description: "",
+    guardian: "researcher",
+    status: "active",
+    version: 1,
+    node_count: 2,
+    triggers: [],
+    runs_7d: 1,
+    success_7d: null,
+    running: false,
+    waiting: true,
+    last_run: null,
+    bots: ["researcher"],
+    updated_at: 1,
+    ...overrides,
+  };
+}
+
+function attention(overrides: Partial<Attention> = {}): Attention {
+  return {
+    id: "ap1",
+    workflow_id: "pr-review-gate",
+    run_id: "r1",
+    run_number: 1,
+    node_id: "",
+    node_name: "",
+    item_index: -1,
+    kind: "tool_approval",
+    action: "ask",
+    reason: "researcher wants bash: ls",
+    persistent: false,
+    confidence: 0,
+    tokens: 0,
+    status: "pending",
+    choice: "",
+    created_at: Date.now() - 2 * 60000,
+    expires_at: 0,
+    resolved_at: 0,
+    workflow_name: "PR review gate",
+    ...overrides,
+  };
+}
+
+function workflowList(overrides: Partial<WorkflowList> = {}): WorkflowList {
+  return {
+    workflows: [],
+    stats: {
+      total: 0,
+      active: 0,
+      paused: 0,
+      error: 0,
+      waiting_on_you: 0,
+      approvals: 0,
+      decisions: 0,
+      success_7d: null,
+      success_prev_7d: null,
+      runs_today: 0,
+      runs_today_ok: 0,
+      runs_today_failed: 0,
+      runs_today_running: 0,
+    },
+    attention: [],
+    ...overrides,
+  };
+}
+
+function setRooms(rows: RoomRow[]): void {
+  const byName: Record<string, RoomRow> = {};
+  for (const row of rows) {
+    byName[row.name] = row;
+  }
+  roomsState = { rows, byName, connected: true, loading: false };
+}
+
+function makeUsage(cost: number): Usage {
+  return normalizeUsage({ totals: { cost_usd: cost } as Usage["totals"] });
 }
 
 beforeEach(() => {
-  window.location.hash = "#/home";
+  roomsState = { rows: [], byName: {}, connected: true, loading: false };
+  vi.mocked(listWorkflows).mockResolvedValue(workflowList());
+  vi.mocked(getUsage).mockResolvedValue(makeUsage(12.34));
 });
 
 afterEach(() => {
-  vi.mocked(getUsage).mockReset();
+  vi.clearAllMocks();
 });
 
-describe("formatting", () => {
-  it("formats money with cents and tokens with units", () => {
-    expect(money(1302.8)).toBe("$1,302.80");
-    expect(money(0)).toBe("$0.00");
-    expect(tokensText(1800000000)).toBe("1.80B");
-    expect(tokensText(21600000)).toBe("21.6M");
-    expect(tokensText(1420)).toBe("1.4K");
-  });
-});
-
-describe("usage dashboard (REQ-USG-010)", () => {
-  it("renders the total, the sources, the live line and the model breakdown", async () => {
-    vi.mocked(getUsage).mockResolvedValue(makeUsage());
-    render(<HomePage />);
-    expect(await screen.findByText("$1,302.80")).toBeTruthy();
-    expect(getUsage).toHaveBeenCalledWith("30d", "all", "all", NO_DAYS);
-    expect(screen.getByText("Claude Code")).toBeTruthy();
-    expect(screen.getByText("$1,041.22")).toBeTruthy();
-    expect(screen.getByText("2 running")).toBeTruthy();
-    expect(screen.getByText("1 waiting for you")).toBeTruthy();
-    expect(screen.getByText("claude-opus-5-5")).toBeTruthy();
-    expect(screen.getByText("Fast mode $118.40")).toBeTruthy();
-    expect(screen.getByText("Daily cost")).toBeTruthy();
-  });
-
-  it("switches to tokens without a new request", async () => {
-    vi.mocked(getUsage).mockResolvedValue(makeUsage());
-    render(<HomePage />);
-    await screen.findByText("$1,302.80");
-    fireEvent.click(screen.getByRole("tab", { name: "Tokens" }));
-    expect(await screen.findByText("Daily tokens")).toBeTruthy();
-    expect(screen.getByText("Cache hit rate")).toBeTruthy();
-    expect(getUsage).toHaveBeenCalledTimes(1);
-    expect(window.location.hash).toBe("#/home?mode=tokens");
-  });
-
-  it("shows projects in the breakdown", async () => {
-    vi.mocked(getUsage).mockResolvedValue(makeUsage());
-    render(<HomePage />);
-    await screen.findByText("$1,302.80");
-    fireEvent.click(screen.getByRole("tab", { name: "Project" }));
-    expect(await screen.findByText("lana-harness")).toBeTruthy();
-  });
-
-  it("refetches with the chosen environment and writes it to the hash", async () => {
-    vi.mocked(getUsage).mockResolvedValue(makeUsage());
-    render(<HomePage />);
-    await screen.findByText("$1,302.80");
-    fireEvent.click(screen.getByRole("button", { name: /All environments/ }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^Workbench/ }));
-    await waitFor(() => expect(getUsage).toHaveBeenLastCalledWith("30d", "workbench", "all", NO_DAYS));
-    expect(window.location.hash).toBe("#/home?env=workbench");
-  });
-
-  it("restores the range and source from the hash", async () => {
-    window.location.hash = "#/home?range=7d&source=claude";
-    vi.mocked(getUsage).mockResolvedValue(makeUsage());
-    render(<HomePage />);
-    await screen.findByText("$1,302.80");
-    expect(getUsage).toHaveBeenCalledWith("7d", "all", "claude", NO_DAYS);
-  });
-
-  it("shows Router proxy calls as their own source (REQ-USG-014)", async () => {
-    window.location.hash = "#/home?source=proxy";
-    const base = makeUsage();
-    vi.mocked(getUsage).mockResolvedValue(
-      makeUsage({
-        sources: [
-          ...base.sources,
-          { source: "proxy", sessions: 0, cost_usd: 73.4, tokens: 707000000, cached_tokens: 600000000, first_at: 1 },
+describe("Home feed (plan step 4)", () => {
+  it("lists waiting chats and a waiting workflow as decision items with Review links", async () => {
+    const since = new Date(2026, 11, 21, 9, 5).getTime();
+    setRooms([
+      room({
+        name: "researcher",
+        display_name: "Research Assistant",
+        presence: {
+          state: "waiting",
+          label: "Waiting for your answer",
+          since,
+          session_id: "s_r",
+        },
+      }),
+      room({
+        name: "dana",
+        presence: {
+          state: "waiting",
+          label: "Waiting for your approval: bash",
+          since,
+          session_id: "s_d",
+        },
+      }),
+    ]);
+    vi.mocked(listWorkflows).mockResolvedValue(
+      workflowList({
+        workflows: [workflow()],
+        attention: [
+          attention({
+            kind: "tool_approval",
+            tool: "bash",
+            argument: "./scripts/deploy.sh staging",
+            expires_at: Date.now() + 2 * 3600000,
+          }),
         ],
       })
     );
+
     render(<HomePage />);
-    expect(await screen.findAllByText("Router proxy")).not.toHaveLength(0);
-    expect(screen.getByText("$73.40")).toBeTruthy();
-    expect(getUsage).toHaveBeenCalledWith("30d", "all", "proxy", NO_DAYS);
-  });
 
-  it("lists the Codex source with the OpenAI logo (spec 88 REQ-WCX-006)", async () => {
-    window.location.hash = "#/home?source=codex";
-    vi.mocked(getUsage).mockResolvedValue(
-      makeUsage({
-        sources: [
-          { source: "codex", sessions: 4, cost_usd: 12.5, tokens: 900000, cached_tokens: 700000, first_at: 1 },
-        ],
-      }),
-    );
-    const { container } = render(<HomePage />);
-    expect(await screen.findAllByText("Codex")).not.toHaveLength(0);
-    expect(container.querySelector('[data-agent="codex"]')).toBeTruthy();
-    expect(getUsage).toHaveBeenCalledWith("30d", "all", "codex", NO_DAYS);
-
-    fireEvent.click(screen.getByRole("button", { name: /Codex/ }));
-    expect(await screen.findByRole("menuitem", { name: /Codex/ })).toBeTruthy();
-  });
-
-  it("picks a preset from the range picker", async () => {
-    vi.mocked(getUsage).mockResolvedValue(makeUsage());
-    render(<HomePage />);
-    await screen.findByText("$1,302.80");
-    fireEvent.click(screen.getByRole("button", { name: /Last 30 days/ }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Last 7 days" }));
-    await waitFor(() => expect(getUsage).toHaveBeenLastCalledWith("7d", "all", "all", NO_DAYS));
-    expect(window.location.hash).toBe("#/home?range=7d");
-  });
-
-  it("picks a custom range with two calendar clicks (REQ-USG-017)", async () => {
-    vi.mocked(getUsage).mockResolvedValue(makeUsage());
-    render(<HomePage />);
-    await screen.findByText("$1,302.80");
-    fireEvent.click(screen.getByRole("button", { name: /Last 30 days/ }));
-    const month = new Date();
-    const name = (day: number) =>
-      new Date(month.getFullYear(), month.getMonth(), day).toLocaleDateString("en-US", {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      });
-    const key = (day: number) =>
-      `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    /* The later day first: the order of the clicks does not matter. */
-    fireEvent.click(await screen.findByRole("button", { name: name(1) }));
-    fireEvent.click(screen.getByRole("button", { name: name(1) }));
     await waitFor(() =>
-      expect(getUsage).toHaveBeenLastCalledWith("custom", "all", "all", { from: key(1), to: key(1) })
+      expect(screen.getAllByRole("link", { name: "Review →" })).toHaveLength(3)
     );
-    expect(window.location.hash).toBe(`#/home?range=custom&from=${key(1)}&to=${key(1)}`);
+    const links = screen.getAllByRole("link", { name: "Review →" });
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "#/chats/researcher",
+      "#/chats/dana",
+      "#/workflows/pr-review-gate",
+    ]);
+    expect(screen.getAllByText("Research Assistant")).not.toHaveLength(0);
+    expect(screen.getAllByText("· Chats")).toHaveLength(2);
+    expect(screen.getByText("· Tasks")).toBeTruthy();
+    expect(screen.getByText("bash · ./scripts/deploy.sh staging")).toBeTruthy();
+    expect(screen.getByText("closes in 2 h")).toBeTruthy();
+    expect(screen.getAllByText("Waiting since 09:05")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /Deny|Allow/i })).toBeNull();
+    expect(screen.getByText("3 things need your decision. 0 are running.")).toBeTruthy();
   });
 
-  it("restores a custom range from the hash and drops a bad one", async () => {
-    window.location.hash = "#/home?range=custom&from=2026-12-01&to=2026-12-09";
-    vi.mocked(getUsage).mockResolvedValue(makeUsage());
-    const { unmount } = render(<HomePage />);
-    await screen.findByText("$1,302.80");
-    expect(getUsage).toHaveBeenCalledWith("custom", "all", "all", { from: "2026-12-01", to: "2026-12-09" });
-    expect(screen.getByRole("button", { name: /1 – 9 Dec 2026/ })).toBeTruthy();
-    unmount();
+  it("renders the working list, recent results and the month's usage estimate", async () => {
+    const now = Date.now();
+    setRooms([
+      room({
+        name: "cody",
+        display_name: "Cody",
+        presence: {
+          state: "working",
+          label: "Running bash",
+          since: now - 45 * 60000,
+          session_id: "s_c",
+        },
+        last_message: {
+          role: "assistant",
+          agent: "cody",
+          preview: "All tests green.",
+          at: now - 5 * 60000,
+          session_id: "s_c",
+          channel: "web",
+        },
+      }),
+    ]);
 
-    vi.mocked(getUsage).mockClear();
-    window.location.hash = "#/home?range=custom&from=2026-12-09&to=2026-12-01";
     render(<HomePage />);
-    await screen.findByText("$1,302.80");
-    expect(getUsage).toHaveBeenCalledWith("30d", "all", "all", NO_DAYS);
-  });
 
-  it("shows the scan progress while the first scan runs (REQ-USG-011)", async () => {
-    vi.mocked(getUsage).mockResolvedValue(
-      makeUsage({ scan: { running: true, files_done: 120, files_total: 3312, finished_at: 0 } })
+    expect(await screen.findByText("Running bash")).toBeTruthy();
+    expect(screen.getAllByText("Cody").length).toBeGreaterThan(0);
+    expect(screen.getByText("Working")).toBeTruthy();
+    expect(screen.getByText("45 min")).toBeTruthy();
+    expect(screen.getByText("All tests green.")).toBeTruthy();
+    expect(screen.getByText("Recent results")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "All results" }).getAttribute("href")).toBe(
+      "#/chats"
     );
-    render(<HomePage />);
-    expect(await screen.findByText(/Reading usage history… 120 of 3,312 files/)).toBeTruthy();
+    expect(
+      await screen.findByText("This month: about $12.34 in API use (estimate).")
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Usage & cost" }).getAttribute("href")
+    ).toBe("#/usage");
+    expect(screen.getByText("0 things need your decision. 1 are running.")).toBeTruthy();
   });
 
-  it("notes unpriced tokens", async () => {
-    vi.mocked(getUsage).mockResolvedValue(
-      makeUsage({ totals: { ...makeUsage().totals, cost_partial: true, unpriced_tokens: 34600000 } })
+  it("shows only the greeting and caught-up line when nothing needs the owner", async () => {
+    const { container } = render(<HomePage />);
+
+    expect(await screen.findByText("You're all caught up.")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(
+      /^Good (morning|afternoon|evening)$/
     );
-    render(<HomePage />);
-    expect(await screen.findByText("+ 34.6M unpriced tokens")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Review →" })).toBeNull();
+    expect(screen.queryByText("Needs your decision")).toBeNull();
+    expect(screen.queryByText("Working now")).toBeNull();
+    expect(screen.queryByText("Recent results")).toBeNull();
+    expect(screen.queryByText(/This month:/)).toBeNull();
+    expect(container.querySelectorAll(".hm-decision, .hm-working, .hm-result")).toHaveLength(0);
   });
 
-  it("shows the Router limits in Limits mode", async () => {
-    window.location.hash = "#/home?mode=limits";
-    render(<HomePage />);
-    expect(await screen.findByText("Router quota stub")).toBeTruthy();
-    expect(getUsage).not.toHaveBeenCalled();
-  });
-
-  it("shows an error when the first request fails", async () => {
+  it("hides the usage line when the usage API fails", async () => {
     vi.mocked(getUsage).mockRejectedValue(new Error("boom"));
+    setRooms([
+      room({
+        name: "cody",
+        presence: {
+          state: "working",
+          label: "Running bash",
+          since: Date.now() - 5 * 60000,
+          session_id: "s_c",
+        },
+      }),
+    ]);
+
     render(<HomePage />);
-    expect(await screen.findByText("Could not load usage")).toBeTruthy();
+
+    expect(await screen.findByText("Running bash")).toBeTruthy();
+    await waitFor(() => expect(getUsage).toHaveBeenCalled());
+    expect(screen.queryByText(/This month:/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Usage & cost" })).toBeNull();
   });
 });
