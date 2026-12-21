@@ -192,8 +192,10 @@
   min-width: 0;
 }
 
-.recovery > .sub {
+.recovery > .recovery-sub {
   margin: -6px 0 0;
+  text-align: center;
+  color: var(--text-2);
 }
 
 .recovery-ic {
