@@ -147,11 +147,18 @@ export function summaryLine(decisions: number, working: number): string {
   if (decisions === 0 && working === 0) {
     return "You're all caught up.";
   }
-  const need =
-    decisions === 1
-      ? "1 thing needs your decision."
-      : decisions + " things need your decision.";
-  return need + " " + working + " are running.";
+  const parts: string[] = [];
+  if (decisions > 0) {
+    parts.push(
+      decisions === 1
+        ? "1 thing needs your decision."
+        : decisions + " things need your decision."
+    );
+  }
+  if (working > 0) {
+    parts.push(working === 1 ? "1 is running." : working + " are running.");
+  }
+  return parts.join(" ");
 }
 
 /* A user message that carried files ends with "· N files" (server preview);
@@ -227,7 +234,8 @@ export function HomePage() {
   useEffect(() => {
     let alive = true;
     const days = monthRange(new Date());
-    getUsage("custom", "all", "all", days)
+    /* Lana agents only: Home is about Lana, not every coding tool on the Mac. */
+    getUsage("custom", "all", "lana", days)
       .then((data) => {
         if (alive) {
           setMonthCost(data.totals.cost_usd);

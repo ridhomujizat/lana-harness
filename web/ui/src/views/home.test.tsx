@@ -197,7 +197,7 @@ describe("Home feed (plan step 4)", () => {
     expect(screen.getByText("closes in 2 h")).toBeTruthy();
     expect(screen.getAllByText("Waiting since 09:05")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: /Deny|Allow/i })).toBeNull();
-    expect(screen.getByText("3 things need your decision. 0 are running.")).toBeTruthy();
+    expect(screen.getByText("3 things need your decision.")).toBeTruthy();
   });
 
   it("renders the working list, recent results and the month's usage estimate", async () => {
@@ -240,7 +240,7 @@ describe("Home feed (plan step 4)", () => {
     expect(
       screen.getByRole("link", { name: "Usage & cost" }).getAttribute("href")
     ).toBe("#/usage");
-    expect(screen.getByText("0 things need your decision. 1 are running.")).toBeTruthy();
+    expect(screen.getByText("1 is running.")).toBeTruthy();
   });
 
   it("shows only the greeting and caught-up line when nothing needs the owner", async () => {
