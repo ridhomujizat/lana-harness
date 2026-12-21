@@ -15,9 +15,9 @@ import (
 )
 
 type tsHeaderTransport struct {
-	base   http.RoundTripper
-	host   string
-	login  string
+	base  http.RoundTripper
+	host  string
+	login string
 }
 
 func (t tsHeaderTransport) RoundTrip(r *http.Request) (*http.Response, error) {

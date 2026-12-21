@@ -112,7 +112,7 @@ export function PageReader({
     return () => {
       alive = false;
     };
-  }, [path]);
+  }, [path, deviceId]);
 
   /* A stable renderer so Markdown re-parses only when the page changes rather
      than on every parent update. */

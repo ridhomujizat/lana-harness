@@ -33,14 +33,14 @@ func (execServiceRunner) Run(name string, args ...string) ([]byte, error) {
 }
 
 type serviceEnv struct {
-	goos       string
-	homeDir    string
-	exePath    string
-	pathEnv    string
-	runner     serviceRunner
-	stdout     io.Writer
-	stderr     io.Writer
-	getUID     func() int
+	goos    string
+	homeDir string
+	exePath string
+	pathEnv string
+	runner  serviceRunner
+	stdout  io.Writer
+	stderr  io.Writer
+	getUID  func() int
 }
 
 func defaultServiceEnv() (serviceEnv, error) {
@@ -87,30 +87,30 @@ func runService(action string, env serviceEnv) int {
 	switch env.goos {
 	case "linux", "darwin":
 	default:
-		fmt.Fprintf(env.stderr, "lana service: unsupported OS %q (linux and darwin only)\n", env.goos)
+		_, _ = fmt.Fprintf(env.stderr, "lana service: unsupported OS %q (linux and darwin only)\n", env.goos)
 		return 1
 	}
 	switch action {
 	case "install":
 		if err := serviceInstall(env); err != nil {
-			fmt.Fprintf(env.stderr, "lana service install: %v\n", err)
+			_, _ = fmt.Fprintf(env.stderr, "lana service install: %v\n", err)
 			return 1
 		}
 		return 0
 	case "uninstall":
 		if err := serviceUninstall(env); err != nil {
-			fmt.Fprintf(env.stderr, "lana service uninstall: %v\n", err)
+			_, _ = fmt.Fprintf(env.stderr, "lana service uninstall: %v\n", err)
 			return 1
 		}
 		return 0
 	case "status":
 		if err := serviceStatus(env); err != nil {
-			fmt.Fprintf(env.stderr, "lana service status: %v\n", err)
+			_, _ = fmt.Fprintf(env.stderr, "lana service status: %v\n", err)
 			return 1
 		}
 		return 0
 	default:
-		fmt.Fprintln(env.stderr, "usage: lana service install|uninstall|status")
+		_, _ = fmt.Fprintln(env.stderr, "usage: lana service install|uninstall|status")
 		return 2
 	}
 }

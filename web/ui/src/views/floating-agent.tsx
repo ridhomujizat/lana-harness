@@ -134,21 +134,17 @@ function FloatingLive({
       !rows.some((row) => roomKey(row) === roomKey(current))
   );
 
-  useEffect(() => {
-    if (!isViewingRoom) {
-      if (pinned !== null) {
-        setPinned(null);
-      }
-      return;
+  if (!isViewingRoom) {
+    if (pinned !== null) {
+      setPinned(null);
     }
-    if (!pinned || pinned.forCurrent !== fa.current || pinned.forTick !== fa.selectTick) {
-      if (picked) {
-        setPinned({ room: picked, forCurrent: fa.current, forTick: fa.selectTick });
-      } else if (pinned !== null) {
-        setPinned(null);
-      }
-      return;
+  } else if (!pinned || pinned.forCurrent !== fa.current || pinned.forTick !== fa.selectTick) {
+    if (picked) {
+      setPinned({ room: picked, forCurrent: fa.current, forTick: fa.selectTick });
+    } else if (pinned !== null) {
+      setPinned(null);
     }
+  } else {
     const refreshed = rows.find((row) => roomKey(row) === roomKey(pinned.room));
     if (refreshed && refreshed !== pinned.room) {
       setPinned({
@@ -157,7 +153,7 @@ function FloatingLive({
         forTick: pinned.forTick,
       });
     }
-  }, [isViewingRoom, fa.current, fa.selectTick, rows, picked, pinned]);
+  }
 
   if (!current) {
     return null;

@@ -523,6 +523,7 @@ function OpenProjectPanel({
   function retry() {
     setLoading(true);
     setFailed(false);
+    setProjects([]);
     setAttempt((n) => n + 1);
   }
 
@@ -543,7 +544,6 @@ function OpenProjectPanel({
 
   useEffect(() => {
     let alive = true;
-    setProjects([]);
     void (device ? listProjects(undefined, device) : listProjects())
       .then((all) => {
         if (alive) {

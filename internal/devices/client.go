@@ -88,10 +88,10 @@ type RemoteToolCaller struct {
 
 // RemoteToolRequest is the body of POST /v1/peer/tools/call (API-MDV-046).
 type RemoteToolRequest struct {
-	Tool      string           `json:"tool"`
-	Input     json.RawMessage  `json:"input"`
-	Caller    RemoteToolCaller `json:"caller"`
-	TimeoutS  int              `json:"-"`
+	Tool     string           `json:"tool"`
+	Input    json.RawMessage  `json:"input"`
+	Caller   RemoteToolCaller `json:"caller"`
+	TimeoutS int              `json:"-"`
 }
 
 // RefusalInfo describes a hardline refusal returned by the target laptop.

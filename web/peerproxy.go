@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -213,20 +214,23 @@ func (s *Server) handleDeviceProxy(w http.ResponseWriter, r *http.Request) {
 	proxy := &httputil.ReverseProxy{
 		Transport:     ep.Transport,
 		FlushInterval: -1,
-		Director: func(req *http.Request) {
-			req.URL.Scheme = target.Scheme
-			req.URL.Host = target.Host
-			req.URL.Path = "/v1/" + rel
-			req.URL.RawQuery = r.URL.RawQuery
-			req.Host = target.Host
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Scheme = target.Scheme
+			pr.Out.URL.Host = target.Host
+			pr.Out.URL.Path = "/v1/" + rel
+			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+			pr.Out.Host = target.Host
 			// Forward only allowed headers plus peer auth.
-			req.Header = http.Header{}
+			pr.Out.Header = http.Header{}
 			for _, h := range []string{"Accept", "Content-Type", "Last-Event-ID", "Range"} {
-				if v := r.Header.Get(h); v != "" {
-					req.Header.Set(h, v)
+				if v := pr.In.Header.Get(h); v != "" {
+					pr.Out.Header.Set(h, v)
 				}
 			}
-			req.Header.Set("Authorization", devices.AuthScheme+" "+peer.SecretOut)
+			pr.Out.Header.Set("Authorization", devices.AuthScheme+" "+peer.SecretOut)
+			if ip, _, err := net.SplitHostPort(pr.In.RemoteAddr); err == nil {
+				pr.Out.Header.Set("X-Forwarded-For", ip)
+			}
 		},
 		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, _ error) {
 			rt.Monitor.MarkFailed(id)
@@ -296,6 +300,6 @@ func (s *Server) proxyWebSocket(w http.ResponseWriter, r *http.Request, peer dev
 	}
 	go pump(clientConn, peerConn)
 	go pump(peerConn, clientConn)
-	<-errCh
+	<-errCh //nolint:errcheck // only waits for either pump to end before closing the client
 	_ = clientConn.Close(websocket.StatusCode(4410), "laptop offline")
 }

@@ -193,7 +193,6 @@ export function useWorkbenchGit({
     if (lastFocus.current !== focused || lastSpace.current !== space?.id) {
       lastFocus.current = focused;
       lastSpace.current = space?.id;
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- focus or space changed, drop stale path overrides
       clearTransientOverride();
     }
   }, [focused, space?.id, clearTransientOverride]);

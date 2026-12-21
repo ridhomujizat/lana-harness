@@ -120,7 +120,7 @@ func (a *MDNSAnnouncer) serve(ctx context.Context, conn *net.UDPConn, gaddr *net
 			return
 		}
 		var msg dnsmessage.Message
-		if err := msg.Unpack(buf[:n]); err != nil || msg.Header.Response {
+		if err := msg.Unpack(buf[:n]); err != nil || msg.Response {
 			continue
 		}
 		if !wantsLanaService(msg.Questions) {
@@ -229,10 +229,7 @@ func BrowseMDNS(ctx context.Context, timeout time.Duration, selfID string) ([]MD
 	}
 	byID := map[string]*MDNSRecord{}
 	buf := make([]byte, 4096)
-	for {
-		if ctx.Err() != nil {
-			break
-		}
+	for ctx.Err() == nil {
 		rem := time.Until(deadline)
 		if rem <= 0 {
 			break
@@ -249,7 +246,7 @@ func BrowseMDNS(ctx context.Context, timeout time.Duration, selfID string) ([]MD
 			break
 		}
 		var msg dnsmessage.Message
-		if err := msg.Unpack(buf[:n]); err != nil || !msg.Header.Response {
+		if err := msg.Unpack(buf[:n]); err != nil || !msg.Response {
 			continue
 		}
 		parseMDNSMessage(msg, src.IP, selfID, byID)

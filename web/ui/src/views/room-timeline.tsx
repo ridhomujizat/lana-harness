@@ -1803,6 +1803,62 @@ export function RoomView({
     }
   }, [focusSession, nodes]);
 
+  /* AC-ROOM-003: scrolling to the top loads the previous page of segments and
+     holds the visible position. */
+  const loadOlder = useCallback(async () => {
+    if (offline || loadingOlder || !hasMore || segments.length === 0) {
+      return;
+    }
+    setLoadingOlder(true);
+    setOlderError("");
+    /* The prepended rows are part of history, so they mount without animating. */
+    prependHoldRef.current = true;
+    const node = scrollRef.current;
+    prependRef.current = node ? node.scrollHeight : 0;
+    const oldest = segments[0];
+    const cursor = oldest ? oldest.updated_at : 0;
+    const knownIds = new Set(segments.map((segment) => segment.session_id));
+    try {
+      const page = await (room.device
+        ? roomSegments(room.name, {
+            before: cursor,
+            limit: LIMIT,
+            ...(projectQuery !== undefined ? { project: projectQuery } : {}),
+          }, room.device)
+        : roomSegments(room.name, {
+            before: cursor,
+            limit: LIMIT,
+            ...(projectQuery !== undefined ? { project: projectQuery } : {}),
+          }));
+      const older = page.segments || [];
+      const merged = mergeSegments(segments, older);
+      const nextOldest = merged[0];
+      const addedAny = older.some((segment) => !knownIds.has(segment.session_id));
+      const cursorMoved = Boolean(nextOldest && nextOldest.updated_at < cursor);
+      if (Boolean(page.has_more) && (!addedAny || !cursorMoved)) {
+        setAutoPageStopped(true);
+      }
+      setSegments((current) => mergeSegments(current, older));
+      setHasMore(Boolean(page.has_more));
+      await loadEvents(older.map((segment) => segment.session_id));
+    } catch (failure: unknown) {
+      /* Stop auto-paging on error; the user can retry manually or scroll again. */
+      setOlderError(errorMessage(failure));
+      setAutoPageStopped(true);
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [
+    offline,
+    loadingOlder,
+    hasMore,
+    segments,
+    room.name,
+    room.device,
+    projectQuery,
+    loadEvents,
+  ]);
+
   /* Automatically page older segments until a requested focusSession is loaded
      so scrolling, SSE, Stop, and uploads target the requested topic. Stops on
      error or stalled cursor so failed requests never spin in a retry loop. */
@@ -1828,6 +1884,7 @@ export function RoomView({
     focusedSegment,
     loading,
     loadingOlder,
+    loadOlder,
     hasMore,
     autoPageStopped,
     olderError,
@@ -1917,53 +1974,6 @@ export function RoomView({
 
   const activeApproval = approvals.find((item) => !item.decided) || null;
   const secrets = useSecretRequest(allEvents, childEvents, secretStream, room.device);
-
-  /* AC-ROOM-003: scrolling to the top loads the previous page of segments and
-     holds the visible position. */
-  async function loadOlder() {
-    if (offline || loadingOlder || !hasMore || segments.length === 0) {
-      return;
-    }
-    setLoadingOlder(true);
-    setOlderError("");
-    /* The prepended rows are part of history, so they mount without animating. */
-    prependHoldRef.current = true;
-    const node = scrollRef.current;
-    prependRef.current = node ? node.scrollHeight : 0;
-    const oldest = segments[0];
-    const cursor = oldest ? oldest.updated_at : 0;
-    const knownIds = new Set(segments.map((segment) => segment.session_id));
-    try {
-      const page = await (room.device
-        ? roomSegments(room.name, {
-            before: cursor,
-            limit: LIMIT,
-            ...(projectQuery !== undefined ? { project: projectQuery } : {}),
-          }, room.device)
-        : roomSegments(room.name, {
-            before: cursor,
-            limit: LIMIT,
-            ...(projectQuery !== undefined ? { project: projectQuery } : {}),
-          }));
-      const older = page.segments || [];
-      const merged = mergeSegments(segments, older);
-      const nextOldest = merged[0];
-      const addedAny = older.some((segment) => !knownIds.has(segment.session_id));
-      const cursorMoved = Boolean(nextOldest && nextOldest.updated_at < cursor);
-      if (Boolean(page.has_more) && (!addedAny || !cursorMoved)) {
-        setAutoPageStopped(true);
-      }
-      setSegments((current) => mergeSegments(current, older));
-      setHasMore(Boolean(page.has_more));
-      await loadEvents(older.map((segment) => segment.session_id));
-    } catch (failure: unknown) {
-      /* Stop auto-paging on error; the user can retry manually or scroll again. */
-      setOlderError(errorMessage(failure));
-      setAutoPageStopped(true);
-    } finally {
-      setLoadingOlder(false);
-    }
-  }
 
   function onScroll() {
     const node = scrollRef.current;
@@ -2121,7 +2131,7 @@ export function RoomView({
         setActionError(errorMessage(failure));
       }
     },
-    [room.name, project, focusSession]
+    [room.name, project, focusSession, room.device]
   );
 
   /* REQ-ROOM-003: send to the room's current web session; a new topic asks
@@ -3506,6 +3516,7 @@ export function RoomView({
       ) : null}
       {!offline && remoteProfileOpen && room.device && !team ? (
         <RemoteAgentProfileModal
+          key={`${room.name}\0${room.device}`}
           room={room}
           onClose={() => setRemoteProfileOpen(false)}
         />
@@ -4201,8 +4212,6 @@ function RemoteAgentProfileModal({
       return undefined;
     }
     let alive = true;
-    setLoading(true);
-    setError("");
     getAgentOverview(room.name, room.device)
       .then((data) => {
         if (alive) {

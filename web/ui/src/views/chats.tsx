@@ -187,15 +187,16 @@ export function ChatsPage({
   /* REQ-MDV-041 / MD·8: keep an open remote chat readable when its laptop goes
      offline. Clearing or navigating away drops it immediately (no cache, D8). */
   const [pinnedRemote, setPinnedRemote] = useState<RoomRow | null>(null);
-  useEffect(() => {
-    if (selected && selected.device) {
+  if (selected && selected.device) {
+    if (pinnedRemote !== selected) {
       setPinnedRemote(selected);
-      return;
     }
-    if (!roomName || (pinnedRemote && roomKey(pinnedRemote) !== roomName)) {
-      setPinnedRemote(null);
-    }
-  }, [selected, roomName, pinnedRemote]);
+  } else if (
+    pinnedRemote !== null &&
+    (!roomName || roomKey(pinnedRemote) !== roomName)
+  ) {
+    setPinnedRemote(null);
+  }
   const shownRoom =
     selected ||
     (roomName && pinnedRemote && roomKey(pinnedRemote) === roomName
