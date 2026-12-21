@@ -180,3 +180,112 @@
   flex: none;
   margin-top: 2px;
 }
+
+/* ------------------------------------------------------------------ */
+/* Recovery door cards (expired sign-in link, unreachable Lana)       */
+/* ------------------------------------------------------------------ */
+
+.recovery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  min-width: 0;
+}
+
+.recovery > .recovery-sub {
+  margin: -6px 0 0;
+  text-align: center;
+  color: var(--text-2);
+}
+
+.recovery-ic {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: 0 auto;
+  border-radius: var(--r-lg);
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.recovery-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.recovery-label {
+  margin-bottom: 2px;
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-align: left;
+}
+
+.recovery-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+  text-align: left;
+}
+
+.recovery-row-label {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.recovery-row-value {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.recovery-code {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.recovery-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.recovery-actions > .auth-foot {
+  margin: 0;
+}
+
+.recovery-note {
+  margin: -6px 0 0;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .recovery .btn {
+    height: auto;
+    min-height: 44px;
+  }
+
+  .recovery .link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}

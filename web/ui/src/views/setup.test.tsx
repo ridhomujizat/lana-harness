@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { AGENT_ID_HINT } from "./agent-label";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 /* The Router onboarding (setup wizard): connect Claude Code and API key
    providers, pick a model with an optional fallback (the default combo) and
@@ -34,10 +33,19 @@ import * as setupApi from "../api/setup";
 import type { SetupStatus } from "../api/setup";
 import * as routerApi from "../api/router";
 import type { ClaudeAccount, ClaudeAgentStatus } from "../api/router";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { SetupShell, SetupWizard } from "./setup";
-import { CLAUDE_CODE_DOCS } from "./setup-models";
-import { SIGN_IN_POLL_MS } from "./router/claude-code-page";
 import { resetSetupMemory } from "./setup-draft";
+
+const setupCss = readFileSync(
+  join(process.cwd(), "src/styles/pages-gr8r/setup.css"),
+  "utf8"
+);
+const homeCss = readFileSync(
+  join(process.cwd(), "src/styles/pages-gr8r/home.css"),
+  "utf8"
+);
 
 const DRAFT_KEY = "lana.setup";
 const SUMMARY_KEY = "lana.setup.summary";
@@ -125,11 +133,7 @@ function storedDraft(): Record<string, unknown> {
 
 const OPENAI = { id: "openai", apiKey: "sk-openai", baseUrl: "", latencyMs: 120 };
 const DEEPSEEK = { id: "deepseek", apiKey: "sk-deepseek", baseUrl: "", latencyMs: 90 };
-
-async function pick(label: string, option: string) {
-  fireEvent.click(screen.getByRole("combobox", { name: label }));
-  fireEvent.click(await screen.findByRole("option", { name: option }));
-}
+const COMMANDCODE = { id: "commandcode", apiKey: "sk-commandcode", baseUrl: "", latencyMs: 70 };
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -143,237 +147,217 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("Connect your models", () => {
-  it("shows the Router cards with real logos and the more providers", async () => {
-    const { container } = render(<SetupWizard step="connect" />);
-    expect(screen.getByRole("heading", { level: 1, name: "Connect your models" })).toBeTruthy();
-    expect(screen.getByText(/Router → Providers/)).toBeTruthy();
+describe("Review step", () => {
+  function reviewRow(label: string): HTMLElement {
+    return screen.getByText(label).closest(".review-row") as HTMLElement;
+  }
 
-    for (const [name, logo] of [
-      ["OpenAI", "openai"],
-      ["Anthropic", "anthropic"],
-      ["DeepSeek", "deepseek"],
-      ["OpenRouter", "openrouter"],
-    ]) {
-      const card = screen.getByRole("button", { name: new RegExp("^" + name) });
-      expect(card.querySelector('[data-logo="' + logo + '"]')).not.toBeNull();
-    }
-    expect(container.querySelector('.setup-cc [data-logo="claude"]')).not.toBeNull();
-    expect(screen.queryByRole("button", { name: /^Google Gemini/ })).toBeNull();
-
-    const more = screen.getByRole("button", { name: /More providers/ });
-    fireEvent.click(more);
-    expect(more.getAttribute("aria-expanded")).toBe("true");
-    for (const name of ["Google Gemini", "xAI Grok", "Groq", "Mistral", "Together AI", "Fireworks AI", "Cerebras"]) {
-      expect(screen.getByRole("button", { name: new RegExp("^" + name) })).toBeTruthy();
-    }
-    expect(screen.getByRole("button", { name: /^Google Gemini/ }).querySelector('[data-logo="gemini"]')).not.toBeNull();
-
-    // Nothing is connected or selected yet.
-    expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("Connect a provider or use Claude Code to continue.")).toBeTruthy();
-    await screen.findByText(/Signed in/);
-  });
-
-  it("connects a key inline: paste, automatic test, Connected", async () => {
-    vi.mocked(routerApi.getClaudeAgent).mockResolvedValue(claudeStatus(null));
-    vi.mocked(setupApi.testProvider).mockResolvedValue({ ok: true, latency_ms: 87 });
-    render(<SetupWizard step="connect" />);
-
-    const card = screen.getByRole("button", { name: /^OpenAI/ });
-    fireEvent.click(card);
-    expect(card.getAttribute("aria-expanded")).toBe("true");
-    const key = screen.getByLabelText("API key");
-    await waitFor(() => expect(document.activeElement).toBe(key));
-    // The base URL waits under Advanced.
-    const advanced = screen.getByText("Advanced").closest("details") as HTMLDetailsElement;
-    expect(advanced.open).toBe(false);
-    expect(within(advanced).getByLabelText("Base URL")).toBeTruthy();
-
-    fireEvent.paste(key, { clipboardData: { getData: () => " sk-openai-key " } });
-    await screen.findByText(/Connected · answered in 87 ms/);
-    expect(vi.mocked(setupApi.testProvider)).toHaveBeenCalledWith({ kind: "openai", baseUrl: "", apiKey: "sk-openai-key" });
-    expect(within(card).getByText("Connected")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(false);
-    expect(storedDraft().connections).toEqual([{ id: "openai", apiKey: "sk-openai-key", baseUrl: "", latencyMs: 87 }]);
-
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(window.location.hash).toBe("#/setup/model");
-  });
-
-  it("shows a failed key test on the card and keeps it disconnected", async () => {
-    vi.mocked(setupApi.testProvider).mockResolvedValue({ ok: false, status: 401, message: "401 Unauthorized" });
-    render(<SetupWizard step="connect" />);
-    fireEvent.click(screen.getByRole("button", { name: /^DeepSeek/ }));
-    fireEvent.change(screen.getByLabelText("API key"), { target: { value: "sk-bad" } });
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    expect(await screen.findByText("401 Unauthorized")).toBeTruthy();
-    expect(storedDraft().connections || []).toEqual([]);
-  });
-
-  it("tests a compatible preset with its base URL", async () => {
-    vi.mocked(setupApi.testProvider).mockResolvedValue({ ok: true, latency_ms: 50 });
-    render(<SetupWizard step="connect" />);
-    fireEvent.click(screen.getByRole("button", { name: /More providers/ }));
-    fireEvent.click(screen.getByRole("button", { name: /^Groq/ }));
-    fireEvent.change(screen.getByLabelText("API key"), { target: { value: "gsk-key" } });
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    await screen.findByText(/Connected · answered in 50 ms/);
-    expect(vi.mocked(setupApi.testProvider)).toHaveBeenCalledWith({
-      kind: "openai_compat",
-      baseUrl: "https://api.groq.com/openai/v1",
-      apiKey: "gsk-key",
-    });
-  });
-
-  it("offers Claude Code when it is signed in", async () => {
-    render(<SetupWizard step="connect" />);
-    expect(await screen.findByText("Signed in · me@lana.dev · Max")).toBeTruthy();
-    const toggle = screen.getByRole("checkbox", { name: "Use Claude Code" }) as HTMLInputElement;
-    expect(toggle.checked).toBe(false);
-    fireEvent.click(toggle);
-    expect(toggle.checked).toBe(true);
-    expect(storedDraft().claudeCode).toBe(true);
-    expect(storedDraft().claudeAccount).toEqual({ email: "me@lana.dev", plan: "max" });
-    expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(false);
-  });
-
-  it("signs Claude Code in with one click and selects it", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      vi.mocked(routerApi.getClaudeAgent).mockResolvedValue(
-        claudeStatus(account({ logged_in: false, email: "", plan: "", login_command: "claude auth login" }))
-      );
-      vi.mocked(routerApi.startClaudeSignIn).mockResolvedValue({ state: "running", error: "", started_at: "2026-11-08T10:00:00Z", finished_at: null });
-      vi.mocked(routerApi.getClaudeSignIn).mockResolvedValue({ state: "running", error: "", started_at: "2026-11-08T10:00:00Z", finished_at: null });
-      render(<SetupWizard step="connect" />);
-
-      fireEvent.click(await screen.findByRole("button", { name: "Sign in with Claude Code" }));
-      const card = await screen.findByRole("status", { name: "Sign-in of claude-code" });
-      expect(card.textContent).toContain("Opening Claude Code sign-in in your browser");
-      expect(vi.mocked(routerApi.startClaudeSignIn)).toHaveBeenCalledWith("claude-code");
-
-      vi.mocked(routerApi.getClaudeSignIn).mockResolvedValue({ state: "succeeded", error: "", started_at: null, finished_at: null });
-      vi.mocked(routerApi.getClaudeAgent).mockResolvedValue(claudeStatus(account({})));
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(SIGN_IN_POLL_MS);
-      });
-      expect(await screen.findByText("Signed in · me@lana.dev · Max")).toBeTruthy();
-      expect((screen.getByRole("checkbox", { name: "Use Claude Code" }) as HTMLInputElement).checked).toBe(true);
-      expect(storedDraft().claudeCode).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("falls back to the terminal command when the sign-in fails", async () => {
-    vi.mocked(routerApi.getClaudeAgent).mockResolvedValue(claudeStatus(account({ logged_in: false, email: "", login_command: "claude auth login" })));
-    vi.mocked(routerApi.startClaudeSignIn).mockResolvedValue({ state: "failed", error: "browser did not open", started_at: null, finished_at: null });
-    render(<SetupWizard step="connect" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sign in with Claude Code" }));
-    const card = await screen.findByRole("alert", { name: "Sign-in of claude-code" });
-    expect(card.textContent).toContain("browser did not open");
-    expect(within(card).getByText("Sign in from a terminal instead")).toBeTruthy();
-    expect(card.textContent).toContain("claude auth login");
-  });
-
-  it("notes when Claude Code is not installed", async () => {
-    vi.mocked(routerApi.getClaudeAgent).mockResolvedValue(claudeStatus(null));
-    render(<SetupWizard step="connect" />);
-    expect(await screen.findByText(/Not installed/)).toBeTruthy();
-    const link = screen.getByRole("link", { name: /Get Claude Code/ });
-    expect(link.getAttribute("href")).toBe(CLAUDE_CODE_DOCS);
-    expect(screen.queryByRole("checkbox", { name: "Use Claude Code" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Sign in with Claude Code" })).toBeNull();
-  });
-});
-
-describe("Pick a model", () => {
-  it("groups the connected providers with logos and refers to the Router", async () => {
-    seedDraft({ connections: [OPENAI, DEEPSEEK] });
-    render(<SetupWizard step="model" />);
-    expect(screen.getByRole("heading", { level: 1, name: "Pick a model" })).toBeTruthy();
-    expect(screen.getByText(/Change it later in Router → Providers or in the agent's settings\./)).toBeTruthy();
-    expect(document.body.textContent).not.toContain("in Settings");
-
-    const main = screen.getByRole("combobox", { name: "Main model" });
-    await waitFor(() => expect(main.textContent).toContain("GPT-5 mini"));
-    fireEvent.click(main);
-    const listbox = await screen.findByRole("listbox");
-    expect(within(listbox).getByText("OpenAI")).toBeTruthy();
-    expect(within(listbox).getByText("DeepSeek")).toBeTruthy();
-    expect(listbox.querySelector('[data-logo="deepseek"]')).not.toBeNull();
-    expect(within(listbox).queryByText("Claude Code")).toBeNull();
-  });
-
-  it("saves main + fallback as the default combo", async () => {
-    seedDraft({ connections: [OPENAI, DEEPSEEK] });
-    render(<SetupWizard step="model" />);
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Main model" }).textContent).toContain("GPT-5 mini"));
-    await pick("Main model", "GPT-5.1");
-    // The fallback lists the other providers only.
-    fireEvent.click(screen.getByRole("combobox", { name: "Fallback when it fails" }));
-    const listbox = await screen.findByRole("listbox");
-    expect(within(listbox).queryByText("GPT-5 mini")).toBeNull();
-    fireEvent.click(within(listbox).getByRole("option", { name: "DeepSeek V4 Pro" }));
-    expect(screen.getByText(/saves the pair as the combo default/)).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(window.location.hash).toBe("#/setup/agent");
-    const draft = storedDraft();
-    expect(draft.model).toBe("openai/gpt-5.1");
-    expect(draft.fallback).toBe("deepseek/deepseek-v4-pro");
-    expect(draft.background).toBe("");
-  });
-
-  it("asks for a model ID under Other model ID", async () => {
+  it("shows the assistant, service, model, and permission defaults", async () => {
     seedDraft({ connections: [OPENAI] });
-    render(<SetupWizard step="model" />);
-    await pick("Main model", "Other model ID…");
-    const field = screen.getByLabelText("Model ID on OpenAI");
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(window.location.hash).toBe("");
-    expect(screen.getByText("Pick a model or enter its ID.")).toBeTruthy();
-    fireEvent.change(field, { target: { value: "gpt-6-preview" } });
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(storedDraft().model).toBe("openai/gpt-6-preview");
+    render(<SetupWizard step="review" />);
+
+    expect(screen.getByRole("heading", { level: 1, name: "Ready to start" })).toBeTruthy();
+    expect(
+      screen.getByText("Check this once. Everything can change later in Settings.")
+    ).toBeTruthy();
+
+    const assistant = reviewRow("Assistant");
+    expect(assistant.textContent).toContain("lana · general assistant");
+    expect(assistant.textContent).toContain("Ready to use. You can rename it later.");
+    expect(within(assistant).getByRole("button", { name: "Rename" })).toBeTruthy();
+
+    const service = reviewRow("AI service");
+    expect(service.textContent).toContain("OpenAI · API key");
+    expect(within(service).getByRole("button", { name: "Change" })).toBeTruthy();
+
+    const model = reviewRow("Model");
+    await waitFor(() => expect(model.textContent).toContain("GPT-5 mini"));
+    expect(model.textContent).toContain("Recommended for OpenAI.");
+    expect(within(model).getByRole("button", { name: "Change" })).toBeTruthy();
+
+    const permissions = reviewRow("Permissions");
+    expect(permissions.textContent).toContain("Asks you first");
+    expect(permissions.textContent).toContain(
+      "Before it changes files, runs commands, or sends messages for you."
+    );
+    expect(within(permissions).getByRole("button", { name: "Change" })).toBeTruthy();
+
+    expect(
+      (screen.getByRole("button", { name: /Start chatting/ }) as HTMLButtonElement).disabled
+    ).toBe(false);
   });
 
-  it("gives a Claude Code main model a background model", async () => {
-    seedDraft({ connections: [OPENAI], claudeCode: true, claudeAccount: { email: "me@lana.dev", plan: "max" } });
-    render(<SetupWizard step="model" />);
-    const main = screen.getByRole("combobox", { name: "Main model" });
-    await waitFor(() => expect(main.textContent).toContain("Sonnet"));
-    expect(main.querySelector('[data-logo="claude"]')).not.toBeNull();
-    const note = screen.getByRole("note");
-    expect(note.textContent).toContain("Background tasks (session titles, memory, and knowledge) never run on Claude Code");
-    const background = screen.getByRole("combobox", { name: "Background model" });
-    expect(background.textContent).toContain("GPT-5 mini");
-    expect(storedDraft().background).toBe("openai/gpt-5-mini");
-
-    // A main API model needs no background model.
-    await pick("Main model", "GPT-5.1");
-    expect(screen.queryByRole("combobox", { name: "Background model" })).toBeNull();
-    expect(screen.queryByRole("note")).toBeNull();
-    expect(storedDraft().background).toBe("");
-  });
-
-  it("says background tasks are skipped without an API key", () => {
-    seedDraft({ connections: [], claudeCode: true, claudeAccount: { email: "", plan: "" } });
-    render(<SetupWizard step="model" />);
-    expect(screen.getByRole("note").textContent).toContain("Connect an API key to run them; until then they are skipped.");
-    expect(screen.queryByRole("combobox", { name: "Background model" })).toBeNull();
-    expect(screen.queryByRole("combobox", { name: "Fallback when it fails" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(window.location.hash).toBe("#/setup/agent");
-    expect(storedDraft().model).toBe("claude-code/sonnet");
-  });
-});
-
-describe("Save and ready", () => {
-  it("posts the providers, model, fallback, and background model", async () => {
+  it("shows the Claude Code plan and recommended alias", async () => {
     seedDraft({
-      connections: [OPENAI, { id: "gemini", apiKey: "g-key", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", latencyMs: 1 }],
+      connections: [],
+      claudeCode: true,
+      claudeAccount: { email: "me@lana.dev", plan: "max" },
+    });
+    render(<SetupWizard step="review" />);
+
+    expect(reviewRow("AI service").textContent).toContain("Claude Code · Max");
+    const model = reviewRow("Model");
+    await waitFor(() => expect(model.textContent).toContain("Claude Code · Sonnet"));
+    expect(model.textContent).toContain("Recommended for Claude Code.");
+  });
+
+  it("renames the assistant inline and updates its ID", () => {
+    seedDraft({ connections: [OPENAI] });
+    render(<SetupWizard step="review" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    const input = screen.getByLabelText("Assistant name");
+    fireEvent.change(input, { target: { value: "Daily editor" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(reviewRow("Assistant").textContent).toContain("Daily editor · general assistant");
+    expect(storedDraft().agent).toEqual(
+      expect.objectContaining({ name: "daily-editor", displayName: "Daily editor" })
+    );
+  });
+
+  it("changes the model and permission from the rows", async () => {
+    seedDraft({ connections: [OPENAI, DEEPSEEK] });
+    render(<SetupWizard step="review" />);
+    await waitFor(() =>
+      expect(reviewRow("Model").textContent).toContain("GPT-5 mini")
+    );
+
+    fireEvent.click(
+      within(reviewRow("Model")).getByRole("button", { name: "Change" })
+    );
+    const modelSelect = screen.getByRole("combobox", { name: "Model" });
+    fireEvent.click(modelSelect);
+    fireEvent.click(await screen.findByRole("option", { name: "GPT-5.1" }));
+    await waitFor(() => expect(reviewRow("Model").textContent).toContain("GPT-5.1"));
+    expect(storedDraft().model).toBe("openai/gpt-5.1");
+
+    fireEvent.click(
+      within(reviewRow("Permissions")).getByRole("button", { name: "Change" })
+    );
+    fireEvent.click(screen.getByRole("combobox", { name: "Permissions" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Run tools without asking" }));
+    expect(reviewRow("Permissions").textContent).toContain("Run tools without asking");
+    expect(storedDraft().agent).toEqual(
+      expect.objectContaining({ permission: "trust" })
+    );
+  });
+
+  it("opens the collapsed advanced settings with the old fields", () => {
+    seedDraft({
+      connections: [OPENAI, DEEPSEEK],
+      claudeCode: true,
+      claudeAccount: { email: "me@lana.dev", plan: "max" },
+      model: "claude-code/sonnet",
+      fallback: "deepseek/deepseek-flash",
+      background: "openai/gpt-5-mini",
+    });
+    render(<SetupWizard step="review" />);
+
+    expect(screen.queryByRole("combobox", { name: "Fallback when it fails" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
+    expect(screen.getByRole("combobox", { name: "Fallback when it fails" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Background model" })).toBeTruthy();
+    expect(screen.getByText("Working folder")).toBeTruthy();
+    expect(screen.getByLabelText("ID")).toBeTruthy();
+    expect(screen.getByText("~/lana/workspace")).toBeTruthy();
+  });
+
+  it("uses the preset default when the provider has no model list", async () => {
+    seedDraft({ connections: [COMMANDCODE] });
+    render(<SetupWizard step="review" />);
+
+    const model = reviewRow("Model");
+    await waitFor(() => expect(model.textContent).toContain("deepseek/deepseek-v4-flash"));
+    expect(model.textContent).toContain("Recommended for Command Code.");
+    expect(model.textContent).not.toContain("isn't offered by this account");
+    expect(screen.queryByText("Choose one")).toBeNull();
+    expect(storedDraft().model).toBe("commandcode/deepseek/deepseek-v4-flash");
+    expect(
+      (screen.getByRole("button", { name: /Start chatting/ }) as HTMLButtonElement).disabled
+    ).toBe(false);
+  });
+
+  it("saves a typed model ID from Other model ID…", async () => {
+    seedDraft({ connections: [OPENAI] });
+    render(<SetupWizard step="review" />);
+    await waitFor(() => expect(reviewRow("Model").textContent).toContain("GPT-5 mini"));
+
+    fireEvent.click(within(reviewRow("Model")).getByRole("button", { name: "Change" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Model" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Other model ID…" }));
+
+    const input = screen.getByLabelText("Model ID on OpenAI") as HTMLInputElement;
+    expect(input.value).toBe("");
+    fireEvent.change(input, { target: { value: "gpt-custom" } });
+    await waitFor(() => expect(storedDraft().model).toBe("openai/gpt-custom"));
+    expect(reviewRow("Model").textContent).toContain("gpt-custom");
+    expect(
+      (screen.getByRole("button", { name: /Start chatting/ }) as HTMLButtonElement).disabled
+    ).toBe(false);
+  });
+
+  it("requires a model choice and disables Start chatting when the recommendation is missing", async () => {
+    const restricted: SetupStatus = {
+      ...STATUS,
+      models: { ...STATUS.models, openai: [{ id: "gpt-5.1", name: "GPT-5.1" }] },
+    };
+    vi.mocked(setupApi.getSetup).mockResolvedValue(restricted);
+    seedDraft({ connections: [OPENAI] });
+    render(<SetupWizard step="review" />);
+
+    expect(
+      await screen.findByText(
+        "GPT-5 mini isn't offered by this account. Pick a model to use."
+      )
+    ).toBeTruthy();
+    expect(screen.getByText("Choose one")).toBeTruthy();
+    const start = screen.getByRole("button", { name: /Start chatting/ }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Model" }));
+    expect(await screen.findByRole("option", { name: "Other model ID…" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("option", { name: "GPT-5.1" }));
+    await waitFor(() => expect(start.disabled).toBe(false));
+    expect(screen.queryByText("Choose one")).toBeNull();
+    expect(storedDraft().model).toBe("openai/gpt-5.1");
+  });
+
+  it("saves a typed model ID from Other model ID… in the required-choice state", async () => {
+    const restricted: SetupStatus = {
+      ...STATUS,
+      models: { ...STATUS.models, openai: [{ id: "gpt-5.1", name: "GPT-5.1" }] },
+    };
+    vi.mocked(setupApi.getSetup).mockResolvedValue(restricted);
+    seedDraft({ connections: [OPENAI] });
+    render(<SetupWizard step="review" />);
+
+    await screen.findByText("GPT-5 mini isn't offered by this account. Pick a model to use.");
+    expect(screen.getByText("Choose one")).toBeTruthy();
+    const start = screen.getByRole("button", { name: /Start chatting/ }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Model" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Other model ID…" }));
+    const input = screen.getByLabelText("Model ID on OpenAI") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "gpt-manual" } });
+    await waitFor(() => expect(storedDraft().model).toBe("openai/gpt-manual"));
+    expect(screen.queryByText("Choose one")).toBeNull();
+    expect(reviewRow("Model").textContent).toContain("gpt-manual");
+    await waitFor(() => expect(start.disabled).toBe(false));
+  });
+
+  it("saves the old payloads and shows the restart block", async () => {
+    seedDraft({
+      connections: [
+        OPENAI,
+        {
+          id: "gemini",
+          apiKey: "g-key",
+          baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+          latencyMs: 1,
+        },
+      ],
       claudeCode: true,
       claudeAccount: { email: "me@lana.dev", plan: "max" },
       model: "claude-code/sonnet",
@@ -383,10 +367,9 @@ describe("Save and ready", () => {
     vi.mocked(setupApi.getDaemonStartedAt).mockResolvedValue(1);
     vi.mocked(setupApi.saveSetup).mockResolvedValue({ restart: "scheduled", pid: 1 });
     vi.mocked(setupApi.pollDaemonRestart).mockReturnValue(new Promise(() => {}));
-    render(<SetupWizard step="agent" />);
-    expect(screen.queryByText(/persona|\.md/i)).toBeNull();
-    expect(screen.queryByLabelText("ID")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    render(<SetupWizard step="review" />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Start chatting/ }));
     await screen.findByText("Restarting lana…");
     expect(vi.mocked(setupApi.saveSetup)).toHaveBeenCalledWith({
       providers: [
@@ -405,119 +388,64 @@ describe("Save and ready", () => {
       agent: { name: "default", template: "assistant", workspace: "~/lana/workspace", permission: "ask" },
     });
     expect(window.sessionStorage.getItem(DRAFT_KEY)).toBeNull();
-    expect(JSON.parse(window.sessionStorage.getItem(SUMMARY_KEY) || "{}").providers).toEqual(["openai", "gemini"]);
+    expect(JSON.parse(window.sessionStorage.getItem(SUMMARY_KEY) || "{}").providers).toEqual([
+      "openai",
+      "gemini",
+    ]);
   });
 
-  it("keeps a custom working style across setup steps and opens the new room after restart", async () => {
-    seedDraft({ model: "openai/gpt-5.1", connections: [OPENAI] });
+  it("loads the chat of the new assistant with a full page load after the restart", async () => {
+    seedDraft({ connections: [OPENAI], model: "openai/gpt-5-mini" });
     vi.mocked(setupApi.getDaemonStartedAt).mockResolvedValue(1);
     vi.mocked(setupApi.saveSetup).mockResolvedValue({ restart: "scheduled", pid: 1 });
     vi.mocked(setupApi.pollDaemonRestart).mockResolvedValue({ csrf: "test", expires_at: 2 });
-    const view = render(<SetupWizard step="agent" />);
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Daily editor" } });
-    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
-    fireEvent.click(screen.getByRole("radio", { name: /Custom/ }));
-    fireEvent.change(screen.getByLabelText("Custom instructions"), { target: { value: "Keep edits brief." } });
-    view.unmount();
-    resetSetupMemory();
-    render(<SetupWizard step="agent" />);
-    expect((screen.getByLabelText("Custom instructions") as HTMLTextAreaElement).value).toBe("Keep edits brief.");
-    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
-    await waitFor(() => expect(window.location.hash).toBe("#/chats/daily-editor"));
-    expect(setupApi.saveSetup).toHaveBeenCalledWith(expect.objectContaining({
-      agent: expect.objectContaining({ name: "daily-editor", template: "assistant" }),
-      persona: { agentMd: "Keep edits brief.", userMd: "" },
-    }));
-  });
+    const originalLocation = window.location;
+    const assign = vi.fn();
+    const reload = vi.fn();
+    const base = originalLocation.href.split("#")[0];
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: {
+        href: originalLocation.href,
+        origin: originalLocation.origin,
+        pathname: originalLocation.pathname,
+        search: originalLocation.search,
+        hash: originalLocation.hash,
+        assign,
+        reload,
+      },
+    });
+    try {
+      render(<SetupWizard step="review" />);
 
-  it("keeps the optional job and a custom ID when returning from model selection", async () => {
-    seedDraft({ model: "openai/gpt-5.1", connections: [OPENAI] });
-    vi.mocked(setupApi.getDaemonStartedAt).mockResolvedValue(1);
-    vi.mocked(setupApi.saveSetup).mockResolvedValue({ restart: "scheduled", pid: 1 });
-    vi.mocked(setupApi.pollDaemonRestart).mockReturnValue(new Promise(() => {}));
-    const view = render(<SetupWizard step="agent" />);
-    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
-    fireEvent.change(screen.getByLabelText("ID"), { target: { value: "weekly" } });
-    fireEvent.change(screen.getByLabelText(/What should this agent do/), { target: { value: "  Write updates.  " } });
-    view.unmount();
-    render(<SetupWizard step="persona" />);
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Editor" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
-    await screen.findByText("Restarting lana…");
-    expect(setupApi.saveSetup).toHaveBeenCalledWith(expect.objectContaining({
-      agent: expect.objectContaining({ name: "weekly", display_name: "Editor", job: "Write updates." }),
-    }));
-  });
-
-  it("summarizes providers, models, the combo, and the Claude Code account", () => {
-    window.sessionStorage.setItem(
-      SUMMARY_KEY,
-      JSON.stringify({
-        providers: ["openai", "deepseek"],
-        claudeCode: true,
-        claudeAccount: { email: "me@lana.dev", plan: "max" },
-        model: "claude-code/sonnet",
-        fallback: "deepseek/deepseek-flash",
-        background: "openai/gpt-5-mini",
-        agentName: "lana",
-        template: "coder",
-        permission: "ask",
-        workspace: "~/code",
-      })
-    );
-    const { container } = render(<SetupWizard step="ready" />);
-    expect(screen.getByRole("heading", { level: 1, name: "lana is ready" })).toBeTruthy();
-    const row = (label: string) => screen.getByText(label).closest(".ready-row") as HTMLElement;
-
-    const connected = row("Connected");
-    expect(connected.textContent).toContain("Claude Code");
-    expect(connected.textContent).toContain("OpenAI");
-    expect(connected.textContent).toContain("DeepSeek");
-    for (const logo of ["claude", "openai", "deepseek"]) {
-      expect(connected.querySelector('[data-logo="' + logo + '"]')).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+      fireEvent.change(screen.getByLabelText("Assistant name"), {
+        target: { value: "Daily editor" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      fireEvent.click(screen.getByRole("button", { name: /Start chatting/ }));
+      await waitFor(() =>
+        expect(assign).toHaveBeenCalledWith(base + "#/chats/daily-editor")
+      );
+      expect(reload).toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
     }
-    expect(row("Main model").textContent).toContain("Claude Code · sonnet");
-    expect(row("Fallback · combo default").textContent).toContain("DeepSeek · deepseek-flash");
-    expect(row("Background model").textContent).toContain("OpenAI · gpt-5-mini");
-    expect(row("Claude Code account").textContent).toContain("Signed in · me@lana.dev · Max");
-    expect(row("Agent").textContent).toContain("lana · Coding");
-    expect(row("Working folder").textContent).toContain("~/code");
-    expect(container.textContent).toContain("Router → Providers");
-
-    expect(screen.getByRole("link", { name: "Chat with lana" }).getAttribute("href")).toBe("#/chats/lana");
-    expect(screen.getByRole("link", { name: "Open Router" }).getAttribute("href")).toBe("#/router/providers");
-    expect(screen.getByRole("link", { name: "Open agent lana" }).getAttribute("href")).toBe("#/agents/lana");
   });
 });
 
-describe("Set up your agent", () => {
-  it("shows the agent validation messages and stays on the step", () => {
-    render(<SetupWizard step="agent" />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
-    const name = screen.getByLabelText("Name");
-    const id = screen.getByLabelText("ID");
-    expect(screen.getByText("~/lana/workspace")).toBeTruthy();
-    expect(screen.queryByLabelText("Folder path")).toBeNull();
-    fireEvent.change(name, { target: { value: "Omnix Lead" } });
-    /* The ID fills in from the name until the owner edits it by hand. */
-    expect((id as HTMLInputElement).value).toBe("omnix-lead");
-    fireEvent.change(id, { target: { value: "Bad Name" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
-
-    expect(
-      screen.getByText("The ID is not valid. " + AGENT_ID_HINT)
-    ).toBeTruthy();
-    expect(screen.queryByText("Enter a workspace path.")).toBeNull();
-    expect(window.location.hash).toBe("");
-    expect(screen.queryByText(/API key|Base URL|provider/i)).toBeNull();
-  });
-
-  it("goes back to the model step", () => {
-    render(<SetupWizard step="agent" />);
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(window.location.hash).toBe("#/setup/model");
-  });
+describe("Old setup routes", () => {
+  it.each(["model", "agent", "persona", "ready"])(
+    "redirects #/setup/%s to Review",
+    async (step) => {
+      window.location.hash = "";
+      render(<SetupWizard step={step} />);
+      await waitFor(() => expect(window.location.hash).toBe("#/setup/review"));
+    }
+  );
 });
 
 describe("setup shell", () => {
@@ -534,17 +462,23 @@ describe("setup shell", () => {
     expect(brand?.querySelector("img.lana-mark")).not.toBeNull();
     expect(brand?.textContent).toContain("LΛNΛ");
 
-    // Step 2 of 5: two bars filled, the second one current.
+    // Step 2 of 3: two bars filled, the second one current.
     const bars = container.querySelectorAll(".auth-card .steps i");
-    expect(bars.length).toBe(5);
+    expect(bars.length).toBe(3);
     expect(container.querySelectorAll(".steps i.on").length).toBe(2);
     expect(container.querySelectorAll(".steps i.cur").length).toBe(1);
+    expect(container.textContent).toContain("Step 2 of 3");
   });
 
-  it("counts Pick a model as step 3", () => {
-    const { container } = render(<SetupShell step="model" />);
-    expect(container.querySelectorAll(".steps i.on").length).toBe(3);
-    expect(container.textContent).toContain("Step 3 of 5");
+  it("counts old step names and Review as step 3", () => {
+    for (const step of ["review", "model", "agent", "persona", "ready"]) {
+      const { container, unmount } = render(<SetupShell step={step} />);
+      expect(container.querySelectorAll(".steps i").length).toBe(3);
+      expect(container.querySelectorAll(".steps i.on").length).toBe(3);
+      expect(container.querySelectorAll(".steps i.cur").length).toBe(1);
+      expect(container.textContent).toContain("Step 3 of 3");
+      unmount();
+    }
   });
 
   it("drops the step progress on the door variant", () => {
@@ -556,5 +490,76 @@ describe("setup shell", () => {
 
     expect(container.querySelector(".auth-card.fx-auth")).not.toBeNull();
     expect(container.querySelector(".steps")).toBeNull();
+  });
+});
+
+/* The phone rules keep every setup target at least 44 px tall. */
+function mediaBlocks(css: string, query: string): string[] {
+  const blocks: string[] = [];
+  let at = css.indexOf(query);
+  while (at >= 0) {
+    const open = css.indexOf("{", at);
+    if (open < 0) {
+      break;
+    }
+    let depth = 0;
+    let end = open;
+    for (; end < css.length; end += 1) {
+      if (css[end] === "{") {
+        depth += 1;
+      } else if (css[end] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          break;
+        }
+      }
+    }
+    blocks.push(css.slice(open + 1, end));
+    at = css.indexOf(query, end + 1);
+  }
+  return blocks;
+}
+
+function hasPhoneRule(
+  blocks: string[],
+  selector: string,
+  declaration: RegExp
+): boolean {
+  return blocks.some(
+    (block) => block.includes(selector) && declaration.test(block)
+  );
+}
+
+describe("setup touch targets on phones", () => {
+  const setupPhone = mediaBlocks(setupCss, "@media (max-width: 640px)");
+  const homePhone = mediaBlocks(homeCss, "@media (max-width: 640px)");
+
+  it("keeps the setup buttons and the Connect Change link at 44 px", () => {
+    for (const selector of [
+      ".setup-ready-card .btn",
+      ".setup-svc-list .btn",
+      ".setup-chosen .btn",
+      ".auth .setup-change",
+    ]) {
+      expect(hasPhoneRule(setupPhone, selector, /min-height:\s*44px/)).toBe(
+        true
+      );
+    }
+  });
+
+  it("grows the Review links' hit area without moving the text", () => {
+    const review = setupPhone.filter((block) => block.includes(".review-link"));
+    expect(review.length).toBeGreaterThan(0);
+    expect(review.some((block) => /min-height:\s*44px/.test(block))).toBe(true);
+    expect(review.some((block) => /padding:\s*12px 4px/.test(block))).toBe(true);
+    expect(review.some((block) => /margin:\s*-12px -4px/.test(block))).toBe(
+      true
+    );
+  });
+
+  it("keeps the Home Review button at 44 px", () => {
+    expect(
+      hasPhoneRule(homePhone, ".hm-review", /(?:min-height|height):\s*44px/)
+    ).toBe(true);
   });
 });

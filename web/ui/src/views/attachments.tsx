@@ -11,12 +11,21 @@ import { Chip, IconButton } from "../ui/gr8r";
    previews use object URLs that are revoked when a chip is removed or the
    view unmounts. */
 
+/* A chosen file moves from ready to uploading, then to uploaded or failed;
+   a failed file keeps its reason until it is retried or removed. */
+export type AttachmentStatus = "ready" | "uploading" | "uploaded" | "failed";
+
 export interface DraftAttachment {
   id: string;
   file: File;
   /* The object URL of an image preview; empty for other files. */
   url: string;
   isImage: boolean;
+  status: AttachmentStatus;
+  /* The stored path once the upload succeeded. */
+  path?: string;
+  /* Why the last upload failed. */
+  error?: string;
 }
 
 let attachmentSeq = 0;
@@ -58,6 +67,11 @@ export interface AttachmentDraft {
   remove: (id: string) => void;
   clear: () => void;
   restore: (items: DraftAttachment[]) => void;
+  markUploading: (id: string) => void;
+  markUploaded: (id: string, path: string) => void;
+  markFailed: (id: string, reason: string) => void;
+  /* The latest items, including the state changes made during an upload. */
+  getItems: () => DraftAttachment[];
 }
 
 /* useAttachmentDraft holds the chosen files. Adding checks the limits of
@@ -99,7 +113,13 @@ export function useAttachmentDraft(): AttachmentDraft {
       if (url) {
         urlsRef.current.push(url);
       }
-      next.push({ id: nextAttachmentId(), file, url, isImage });
+      next.push({
+        id: nextAttachmentId(),
+        file,
+        url,
+        isImage,
+        status: "ready",
+      });
     }
     itemsRef.current = next;
     setItems(next);
@@ -127,12 +147,82 @@ export function useAttachmentDraft(): AttachmentDraft {
   }, []);
 
   const restore = useCallback((restored: DraftAttachment[]) => {
-    itemsRef.current = restored;
-    setItems(restored);
+    const next = restored.map((item) => ({
+      ...item,
+      status: item.status || "ready",
+    }));
+    itemsRef.current = next;
+    setItems(next);
     setNotice("");
   }, []);
 
-  return { items, notice, addFiles, remove, clear, restore };
+  const patchItem = useCallback(
+    (id: string, change: (item: DraftAttachment) => DraftAttachment) => {
+      let found = false;
+      const next = itemsRef.current.map((item) => {
+        if (item.id !== id) {
+          return item;
+        }
+        found = true;
+        return change(item);
+      });
+      if (!found) {
+        return;
+      }
+      itemsRef.current = next;
+      setItems(next);
+    },
+    []
+  );
+
+  const markUploading = useCallback(
+    (id: string) => {
+      patchItem(id, (item) => ({
+        ...item,
+        status: "uploading",
+        error: undefined,
+      }));
+    },
+    [patchItem]
+  );
+
+  const markUploaded = useCallback(
+    (id: string, path: string) => {
+      patchItem(id, (item) => ({
+        ...item,
+        status: "uploaded",
+        path,
+        error: undefined,
+      }));
+    },
+    [patchItem]
+  );
+
+  const markFailed = useCallback(
+    (id: string, reason: string) => {
+      patchItem(id, (item) => ({
+        ...item,
+        status: "failed",
+        error: reason,
+      }));
+    },
+    [patchItem]
+  );
+
+  const getItems = useCallback(() => itemsRef.current.slice(), []);
+
+  return {
+    items,
+    notice,
+    addFiles,
+    remove,
+    clear,
+    restore,
+    markUploading,
+    markUploaded,
+    markFailed,
+    getItems,
+  };
 }
 
 /* draftFileMeta is the second line of a chosen file's card: its type and size
@@ -142,44 +232,108 @@ export function draftFileMeta(file: File): string {
 }
 
 /* AttachmentChips shows the chosen files above the composer. Each chip has a
-   remove button labelled with the file name. */
+   remove button labelled with the file name; an uploading chip offers Cancel
+   upload and a failed chip offers Retry and Remove. */
 export function AttachmentChips({
   items,
   onRemove,
+  onCancel,
+  onRetry,
 }: {
   items: DraftAttachment[];
   onRemove: (id: string) => void;
+  onCancel?: (id: string) => void;
+  onRetry?: (id: string) => void;
 }) {
   if (items.length === 0) {
     return null;
   }
   return (
     <ul className="attach-chips" aria-label="Attached files">
-      {items.map((item) => (
-        <li key={item.id}>
-          <Chip
-            className="attach-chip"
-            removeLabel={"Remove " + item.file.name}
-            onRemove={() => onRemove(item.id)}
-          >
-            {item.isImage && item.url ? (
-              <img
-                className="attach-chip-thumb"
-                src={item.url}
-                alt={item.file.name}
-              />
-            ) : (
-              <FileTypeTile name={item.file.name} mediaType={item.file.type} />
-            )}
-            <span className="attach-chip-text">
-              <span className="attach-chip-name" title={item.file.name}>
-                {item.file.name}
+      {items.map((item) => {
+        const status = item.status || "ready";
+        const uploading = status === "uploading";
+        const failed = status === "failed";
+        const uploaded = status === "uploaded";
+        const meta = uploading
+          ? "Uploading…"
+          : failed
+            ? "Upload failed · " + (item.error || "The request failed.")
+            : uploaded
+              ? "Uploaded"
+              : draftFileMeta(item.file);
+        const chipClass =
+          "attach-chip" +
+          (uploading
+            ? " is-uploading"
+            : failed
+              ? " is-failed"
+              : uploaded
+                ? " is-uploaded"
+                : "");
+        return (
+          <li className="attach-chip-item" key={item.id} data-status={status}>
+            <Chip
+              className={chipClass}
+              removeLabel={"Remove " + item.file.name}
+              onRemove={
+                !uploading && !failed ? () => onRemove(item.id) : undefined
+              }
+            >
+              <span className="attach-chip-main">
+                {item.isImage && item.url ? (
+                  <img
+                    className="attach-chip-thumb"
+                    src={item.url}
+                    alt={item.file.name}
+                  />
+                ) : (
+                  <FileTypeTile
+                    name={item.file.name}
+                    mediaType={item.file.type}
+                  />
+                )}
+                <span className="attach-chip-text">
+                  <span className="attach-chip-name" title={item.file.name}>
+                    {item.file.name}
+                  </span>
+                  <span className="attach-chip-type">{meta}</span>
+                </span>
               </span>
-              <span className="attach-chip-type">{draftFileMeta(item.file)}</span>
-            </span>
-          </Chip>
-        </li>
-      ))}
+              {uploading ? (
+                <span className="attach-chip-actions">
+                  <button
+                    type="button"
+                    className="attach-chip-btn"
+                    onClick={() => (onCancel ?? onRemove)(item.id)}
+                  >
+                    Cancel upload
+                  </button>
+                </span>
+              ) : failed ? (
+                <span className="attach-chip-actions">
+                  {onRetry ? (
+                    <button
+                      type="button"
+                      className="attach-chip-btn"
+                      onClick={() => onRetry(item.id)}
+                    >
+                      Retry
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="attach-chip-btn is-danger"
+                    onClick={() => onRemove(item.id)}
+                  >
+                    Remove
+                  </button>
+                </span>
+              ) : null}
+            </Chip>
+          </li>
+        );
+      })}
     </ul>
   );
 }

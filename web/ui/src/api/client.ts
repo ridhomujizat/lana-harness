@@ -90,10 +90,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+export interface RequestOptions {
+  /* Lets a caller abort an in-flight request, for example a cancelled upload. */
+  signal?: AbortSignal;
+}
+
 export async function request<T>(
   method: string,
   path: string,
-  body?: unknown
+  body?: unknown,
+  requestOptions?: RequestOptions
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   const options: RequestInit = {
@@ -101,6 +107,9 @@ export async function request<T>(
     headers,
     credentials: "same-origin",
   };
+  if (requestOptions && requestOptions.signal) {
+    options.signal = requestOptions.signal;
+  }
   if (body !== undefined) {
     /* API-ATT-001: a FormData body is sent as multipart, so the browser sets
        the boundary and the client must not set a content type. */

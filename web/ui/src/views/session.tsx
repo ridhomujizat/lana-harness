@@ -2418,7 +2418,8 @@ export function SessionPage({ id, view }: SessionPageProps) {
     async (
       approval: ApprovalEvent,
       outcome: string,
-      proof?: ApprovalProof
+      proof?: ApprovalProof,
+      reason?: string
     ): Promise<ApprovalAnswerResult> => {
       clearError();
       setApprovals((current) =>
@@ -2429,7 +2430,7 @@ export function SessionPage({ id, view }: SessionPageProps) {
         )
       );
       try {
-        await answerApproval(approval.request_id, outcome, undefined, proof);
+        await answerApproval(approval.request_id, outcome, reason, proof);
         markApprovalDecided(
           approval.request_id,
           outcome,

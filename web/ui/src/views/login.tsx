@@ -6,6 +6,7 @@ import { useAnnounce } from "../ui/ui";
 import { Ic, LanaMark } from "../ui/icons";
 import { Badge, Button, Field, IconButton, Input } from "../ui/gr8r";
 import { SetupShell } from "./setup";
+import { UnreachableCard, isDaemonUnreachable } from "./unreachable";
 
 /* Daily login (REQ-WLG-003, mockup 2). The owner types the password they set
    during setup; a wrong one answers invalid_password, too many tries answer
@@ -95,28 +96,36 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [unreachable, setUnreachable] = useState(false);
+  const [authCheck, setAuthCheck] = useState(0);
 
   useEffect(() => {
     let alive = true;
     authState()
       .then((state) => {
         if (alive) {
+          setUnreachable(false);
           setPasswordSet(Boolean(state && state.password_set));
           if (state && state.remote) {
             setRemote({ login: state.login || "", device: state.device || "" });
           }
         }
       })
-      .catch(() => {
-        /* Keep the form: the login call itself reports the real failure. */
-        if (alive) {
-          setPasswordSet(true);
+      .catch((failure) => {
+        if (!alive) {
+          return;
         }
+        if (isDaemonUnreachable(failure)) {
+          setUnreachable(true);
+          return;
+        }
+        /* Keep the form: the login call itself reports the real failure. */
+        setPasswordSet(true);
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [authCheck]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -131,6 +140,11 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
       announce("Signed in.");
       onLoggedIn(session.csrf);
     } catch (failure) {
+      if (isDaemonUnreachable(failure)) {
+        setUnreachable(true);
+        announce("Could not reach Lana.");
+        return;
+      }
       const message = loginErrorText(failure);
       setError(message);
       setPassword("");
@@ -138,6 +152,16 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (unreachable) {
+    return (
+      <SetupShell step="unlock" variant="door">
+        <UnreachableCard
+          onRetry={() => setAuthCheck((value) => value + 1)}
+        />
+      </SetupShell>
+    );
   }
 
   const noPassword = passwordSet === false;

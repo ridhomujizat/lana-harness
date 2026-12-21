@@ -16,7 +16,12 @@ import { ApiError, errorMessage, openStream } from "../api/client";
 import type { StreamState } from "../api/client";
 import { answerQuestion, skipAllQuestions } from "../api/questions";
 import type { QuestionAnswerRequest, QuestionEvent } from "../api/questions";
-import { markRoomRead, roomSegments, sendToRoom } from "../api/rooms";
+import {
+  markRoomRead,
+  roomSegments,
+  sendToRoom,
+  uploadRoomAttachments,
+} from "../api/rooms";
 import { listProjects } from "../api/projects";
 import type { Project } from "../api/projects";
 import { ProjectIcon } from "./project-icon";
@@ -93,6 +98,34 @@ import type { ChatTurn, LiveTurnState, ReplyTarget, ThreadItem } from "./turn";
    the session view, and sends messages through API-ROOM-003. */
 
 type ChatTarget = { kind: "agent" | "group"; name: string };
+
+/* 1B: what the draft upload needs to know about its target session. */
+interface DraftUploadContext {
+  /* True when the room endpoint must supply the session (no web session or a
+     new topic); otherwise the files go to sessionId. */
+  roomUpload: boolean;
+  sessionId: string;
+  newTopic: boolean;
+  project: string | undefined;
+}
+
+function uploadFailureReason(error: unknown): string {
+  const message = errorMessage(error).split("\n")[0]?.trim() || "";
+  return message || "The request failed.";
+}
+
+function uploadedFilesMessage(count: number): string {
+  if (count === 1) {
+    return "The file uploaded. Press Send to send your message.";
+  }
+  if (count === 2) {
+    return "Both files uploaded. Press Send to send your message.";
+  }
+  return "Files uploaded. Press Send to send your message.";
+}
+
+const CANCELLED_UPLOAD_NOTICE =
+  "Upload cancelled. Your message was not sent. Press Send to send it without that file.";
 
 const LIMIT = 5;
 const STICK_THRESHOLD = 96;
@@ -680,6 +713,8 @@ export function RoomView({
   const [stoppingId, setStoppingId] = useState("");
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
+  /* Set when a file chosen for the send was cancelled during the upload. */
+  const [cancelledUploadNotice, setCancelledUploadNotice] = useState("");
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const queuedSeqRef = useRef(0);
   const eventsRef = useRef<Record<string, SessionEvent[]>>({});
@@ -761,7 +796,28 @@ export function RoomView({
   const firstLoadRef = useRef(false);
   const prependHoldRef = useRef(false);
   const attachmentDraft = useAttachmentDraft();
+  /* Locks Send synchronously so a double click sends once. */
+  const sendingRef = useRef(false);
+  /* One abort controller per in-flight file upload, keyed by draft item id. */
+  const uploadControllersRef = useRef<Map<string, AbortController>>(new Map());
+  /* The web session established by uploadRoomAttachments for this draft. */
+  const uploadSessionRef = useRef("");
+  /* The target chosen when Send starts; Retry reuses it. */
+  const uploadContextRef = useRef<DraftUploadContext | null>(null);
+  /* Set when the view unmounts so an upload loop stops starting new files. */
+  const uploadClosedRef = useRef(false);
   const { byName, rows: roomRows } = useRooms();
+
+  useEffect(() => {
+    const controllers = uploadControllersRef.current;
+    return () => {
+      uploadClosedRef.current = true;
+      for (const controller of controllers.values()) {
+        controller.abort();
+      }
+      controllers.clear();
+    };
+  }, []);
 
   /* REQ-ROOM-008: the faces of the room, its lead and its members, with each
      agent's configured color for the group chat. */
@@ -1648,21 +1704,9 @@ export function RoomView({
     return () => window.clearTimeout(timer);
   }, [compact]);
 
-  /* REQ-CHF-009: files dropped anywhere on the room become draft files, like
-     the paperclip. Uploads go to the room's web session, so a room without one
-     asks for a first message instead. */
-  const addAttachmentFiles = attachmentDraft.addFiles;
-  const dropFiles = useCallback(
-    (files: File[]) => {
-      if (!currentWebSessionId) {
-        setActionError("Send a message first to attach files.");
-        return;
-      }
-      addAttachmentFiles(files);
-    },
-    [currentWebSessionId, addAttachmentFiles]
-  );
-  const fileDrop = useFileDrop(dropFiles);
+  /* REQ-CHF-009 and 1B: files dropped anywhere on the room become draft files,
+     like the paperclip. Nothing uploads until Send. */
+  const fileDrop = useFileDrop(attachmentDraft.addFiles);
 
   const allEvents = useMemo(() => {
     const out: SessionEvent[] = [];
@@ -1786,7 +1830,12 @@ export function RoomView({
   }, []);
 
   const handleApprovalAnswer = useCallback(
-    async (approval: ApprovalEvent, outcome: string, proof?: ApprovalProof) => {
+    async (
+      approval: ApprovalEvent,
+      outcome: string,
+      proof?: ApprovalProof,
+      reason?: string
+    ) => {
       setApprovals((current) =>
         current.map((item) =>
           item.request_id === approval.request_id
@@ -1795,7 +1844,7 @@ export function RoomView({
         )
       );
       try {
-        await answerApproval(approval.request_id, outcome, undefined, proof);
+        await answerApproval(approval.request_id, outcome, reason, proof);
         setApprovals((current) =>
           current.map((item) =>
             item.request_id === approval.request_id
@@ -1830,6 +1879,26 @@ export function RoomView({
     setApprovals((current) => current.filter((item) => !item.decided));
   }, []);
 
+  const handleApprovalSendMessage = useCallback(
+    async (text: string) => {
+      const body: SendRoomRequest = { text };
+      if (project !== undefined) {
+        body.project = project;
+      }
+      if (project && focusSession) {
+        body.session_id = focusSession;
+      }
+      try {
+        setActionError("");
+        await sendToRoom(room.name, body);
+        setTurnRunning(true);
+      } catch (failure) {
+        setActionError(errorMessage(failure));
+      }
+    },
+    [room.name, project, focusSession]
+  );
+
   /* REQ-ROOM-003: send to the room's current web session; a new topic asks
      the server to create a new one first (AC-ROOM-004, AC-ROOM-005). A new
      session starts only from the /new command, like Hermes and Telegram
@@ -1859,8 +1928,149 @@ export function RoomView({
     return { invitee, inProject: projectAgents.includes(invitee) };
   }
 
+  /* 1B: each file uploads in its own request. A room without a web session or
+     a new topic takes its session from the room endpoint on the first file;
+     the rest go straight to that session. */
+  async function uploadDraftItems(
+    items: DraftAttachment[],
+    context: DraftUploadContext
+  ): Promise<void> {
+    for (const item of items) {
+      if (uploadClosedRef.current) {
+        return;
+      }
+      const current = attachmentDraft
+        .getItems()
+        .find((entry) => entry.id === item.id);
+      if (!current || current.status === "uploaded") {
+        continue;
+      }
+      const controller = new AbortController();
+      uploadControllersRef.current.set(item.id, controller);
+      attachmentDraft.markUploading(item.id);
+      try {
+        if (context.roomUpload && !uploadSessionRef.current) {
+          const response = await uploadRoomAttachments(
+            room.name,
+            [item.file],
+            {
+              ...(context.newTopic ? { newTopic: true } : {}),
+              ...(context.project !== undefined
+                ? { project: context.project }
+                : {}),
+              signal: controller.signal,
+            }
+          );
+          if (!response.session_id) {
+            throw new ApiError(
+              0,
+              "invalid_response",
+              "The daemon did not return a session id.",
+              []
+            );
+          }
+          uploadSessionRef.current = response.session_id;
+          const path = response.attachments[0]?.path || "";
+          if (!path) {
+            throw new ApiError(
+              0,
+              "invalid_response",
+              "The daemon did not return the file path.",
+              []
+            );
+          }
+          attachmentDraft.markUploaded(item.id, path);
+        } else {
+          const target = context.roomUpload
+            ? uploadSessionRef.current
+            : context.sessionId;
+          if (!target) {
+            throw new ApiError(
+              0,
+              "invalid_response",
+              "No session is available for the upload.",
+              []
+            );
+          }
+          const uploaded = await uploadAttachments(target, [item.file], {
+            signal: controller.signal,
+          });
+          const path = uploaded[0]?.path || "";
+          if (!path) {
+            throw new ApiError(
+              0,
+              "invalid_response",
+              "The daemon did not return the file path.",
+              []
+            );
+          }
+          attachmentDraft.markUploaded(item.id, path);
+        }
+      } catch (failure) {
+        /* Cancelling a chip removes it from the draft; its abort is not an
+           upload failure. */
+        const stillPresent = attachmentDraft
+          .getItems()
+          .some((entry) => entry.id === item.id);
+        if (!controller.signal.aborted && stillPresent) {
+          attachmentDraft.markFailed(item.id, uploadFailureReason(failure));
+        }
+      } finally {
+        uploadControllersRef.current.delete(item.id);
+      }
+    }
+  }
+
+  function abortDraftUpload(id: string): void {
+    const controller = uploadControllersRef.current.get(id);
+    if (controller) {
+      controller.abort();
+      uploadControllersRef.current.delete(id);
+    }
+  }
+
+  function removeDraftAttachment(id: string): void {
+    abortDraftUpload(id);
+    attachmentDraft.remove(id);
+  }
+
+  /* Retry uploads only; it never sends. A failed file that already has a
+     session (from an earlier file or the room) goes to that session. */
+  async function retryDraftUpload(id: string): Promise<void> {
+    if (sendingRef.current || uploading) {
+      return;
+    }
+    const item = attachmentDraft.getItems().find((entry) => entry.id === id);
+    if (!item || item.status === "uploaded" || item.status === "uploading") {
+      return;
+    }
+    let context = uploadContextRef.current;
+    if (!context) {
+      const startNew = newTopic || armedProject !== null;
+      const projectId = hasProjectProp
+        ? project
+        : armedProject !== null
+          ? armedProject
+          : undefined;
+      context = {
+        roomUpload: !currentWebSessionId || startNew,
+        sessionId: currentWebSessionId,
+        newTopic: startNew,
+        project: projectId,
+      };
+      uploadContextRef.current = context;
+    }
+    setUploading(true);
+    try {
+      await uploadDraftItems([item], context);
+    } finally {
+      setUploading(false);
+    }
+  }
+
   async function sendMessage() {
     if (readOnlyReason || compacting) return;
+    if (sendingRef.current || uploading) return;
     if (slash.open) {
       const selected = slash.matches[slash.index];
       if (selected) slash.pick(selected);
@@ -1873,8 +2083,8 @@ export function RoomView({
       void compactNow();
       return;
     }
-    const files = attachmentDraft.items.slice();
-    if ((!text && files.length === 0) || sending) {
+    const files = attachmentDraft.getItems();
+    if ((!text && files.length === 0) || sendingRef.current) {
       return;
     }
     const discussCommand = team && /^\/discuss(?:\s|$)/i.test(text);
@@ -1937,211 +2147,268 @@ export function RoomView({
       setInvite({ ...inviteHit, outgoing, context, source });
       return;
     }
+    sendingRef.current = true;
     setSending(true);
+    setCancelledUploadNotice("");
     setActionError("");
     setActionDetails([]);
     setCommandReply("");
     setCompact(null);
-    setDraft("");
-    pinToBottom(scrollRef, stickRef);
-    const targetSession =
-      !topic && project && focusSession ? focusSession : currentWebSessionId;
-    const afterSeq = targetSession
-      ? maxEventSeq(eventsRef.current[targetSession])
-      : 0;
-    const sendReply = replyTarget;
-    const messageText = outgoing || "(attachments)";
-    const localPreviews = previewAttachments(files);
-    const optimisticallyQueued = turnRunning;
-    queuedSeqRef.current += 1;
-    const queuedKey = "queued-" + Date.now() + "-" + queuedSeqRef.current;
-    if (optimisticallyQueued) {
-      setQueuedMessages((current) =>
-        current.concat([
-          {
-            key: queuedKey,
-            sessionId: targetSession,
-            text: messageText,
-            hasAttachments: files.length > 0,
-            attachments: localPreviews,
-            replyTo: sendReply,
-            at: Date.now(),
-            afterSeq,
-            queued: true,
-          },
-        ])
-      );
-    }
+    let uploadedPaths: string[] = [];
+    let roomSessionId = "";
     try {
-      let paths: string[] = [];
-      if (files.length > 0 && currentWebSessionId) {
+      if (files.length > 0) {
         setUploading(true);
-        const uploaded = await uploadAttachments(
-          currentWebSessionId,
-          files.map((item) => item.file)
-        );
-        paths = uploaded.map((item) => item.path);
-        setUploading(false);
-      }
-      const body: SendRoomRequest = { text: messageText };
-      if (paths.length > 0) {
-        body.attachments = paths;
-      }
-      if (topic) {
-        body.new_topic = true;
-      } else if (project && focusSession) {
-        body.session_id = focusSession;
-      }
-      if (sendProject !== undefined) {
-        body.project = sendProject;
-      }
-      if (team && (discuss || discussCommand)) {
-        body.discuss = true;
-      }
-      if (sendReply) {
-        body.reply_to = sendReply.seq;
-      }
-      const result = await sendToRoom(room.name, body);
-      /* API reply: a successful send clears the target; the stored message now
-         carries its own reply_to. */
-      setReplyTarget(null);
-      setNewTopic(false);
-      setDiscuss(false);
-      setArmedProject(null);
-      setMentionChips([]);
-      attachmentDraft.clear();
-      if (result.command) {
-        /* API-WF-021: a workflow chat command started a run, not a turn. */
-        if (optimisticallyQueued) {
-          setQueuedMessages((current) =>
-            current.filter((item) => item.key !== queuedKey)
-          );
+        /* 1B: upload each file in its own request. A room without a web
+           session or a new topic gets its session from the room endpoint on
+           the first file; the rest go straight to that session. */
+        const uploadRoom = !currentWebSessionId || topic;
+        const uploadContext: DraftUploadContext = {
+          roomUpload: uploadRoom,
+          sessionId: currentWebSessionId,
+          newTopic: topic,
+          project: sendProject,
+        };
+        uploadContextRef.current = uploadContext;
+        await uploadDraftItems(files, uploadContext);
+        const remaining = attachmentDraft.getItems();
+        const remainingIds = new Set(remaining.map((item) => item.id));
+        const cancelled = files.some((item) => !remainingIds.has(item.id));
+        if (remaining.some((item) => item.status === "failed")) {
+          /* Do not send: keep the text and every file. The failed chip offers
+             Retry and Remove, and the note under the composer says it was not
+             sent. */
+          return;
         }
-        setCommandReply(result.command.reply);
-        return;
+        if (cancelled || remaining.some((item) => item.status !== "uploaded")) {
+          /* A cancelled file must stop the automatic send: never send the text
+             without a file the owner picked until they press Send again. A
+             file added during the upload waits for the same next Send. */
+          if (cancelled) {
+            setCancelledUploadNotice(CANCELLED_UPLOAD_NOTICE);
+          }
+          return;
+        }
+        uploadedPaths = remaining
+          .filter((item) => item.status === "uploaded")
+          .map((item) => item.path || "")
+          .filter(Boolean);
+        if (uploadRoom) {
+          roomSessionId = uploadSessionRef.current;
+        }
       }
-      const resolvedSession = result.session_id || targetSession;
-      const resolvedAfterSeq =
-        resolvedSession && resolvedSession !== targetSession ? 0 : afterSeq;
-      if (result.turn === "queued") {
-        setQueuedMessages((current) => {
-          const exists = current.some((item) => item.key === queuedKey);
-          if (exists) {
-            return current.map((item) =>
+      const sentFiles =
+        files.length > 0 ? attachmentDraft.getItems() : files;
+      setDraft("");
+      pinToBottom(scrollRef, stickRef);
+      const targetSession =
+        roomSessionId ||
+        (!topic && project && focusSession ? focusSession : currentWebSessionId);
+      const afterSeq = targetSession
+        ? maxEventSeq(eventsRef.current[targetSession])
+        : 0;
+      const sendReply = replyTarget;
+      const messageText = outgoing || "(attachments)";
+      const localPreviews = previewAttachments(sentFiles);
+      const optimisticallyQueued = turnRunning;
+      queuedSeqRef.current += 1;
+      const queuedKey = "queued-" + Date.now() + "-" + queuedSeqRef.current;
+      if (optimisticallyQueued) {
+        setQueuedMessages((current) =>
+          current.concat([
+            {
+              key: queuedKey,
+              sessionId: targetSession,
+              text: messageText,
+              hasAttachments: sentFiles.length > 0,
+              attachments: localPreviews,
+              replyTo: sendReply,
+              at: Date.now(),
+              afterSeq,
+              queued: true,
+            },
+          ])
+        );
+      }
+      try {
+        const body: SendRoomRequest = { text: messageText };
+        if (uploadedPaths.length > 0) {
+          body.attachments = uploadedPaths;
+        }
+        if (roomSessionId) {
+          /* The room upload already opened the session (or its new topic). */
+          body.session_id = roomSessionId;
+        } else if (topic) {
+          body.new_topic = true;
+        } else if (project && focusSession) {
+          body.session_id = focusSession;
+        }
+        if (sendProject !== undefined) {
+          body.project = sendProject;
+        }
+        if (team && (discuss || discussCommand)) {
+          body.discuss = true;
+        }
+        if (sendReply) {
+          body.reply_to = sendReply.seq;
+        }
+        const result = await sendToRoom(room.name, body);
+        /* API reply: a successful send clears the target; the stored message now
+           carries its own reply_to. */
+        setReplyTarget(null);
+        setNewTopic(false);
+        setDiscuss(false);
+        setArmedProject(null);
+        setMentionChips([]);
+        attachmentDraft.clear();
+        uploadSessionRef.current = "";
+        uploadContextRef.current = null;
+        if (result.command) {
+          /* API-WF-021: a workflow chat command started a run, not a turn. */
+          if (optimisticallyQueued) {
+            setQueuedMessages((current) =>
+              current.filter((item) => item.key !== queuedKey)
+            );
+          }
+          setCommandReply(result.command.reply);
+          return;
+        }
+        const resolvedSession = result.session_id || targetSession;
+        const resolvedAfterSeq =
+          resolvedSession && resolvedSession !== targetSession ? 0 : afterSeq;
+        if (result.turn === "queued") {
+          setQueuedMessages((current) => {
+            const exists = current.some((item) => item.key === queuedKey);
+            if (exists) {
+              return current.map((item) =>
+                item.key === queuedKey
+                  ? {
+                      ...item,
+                      sessionId: resolvedSession,
+                      afterSeq: resolvedAfterSeq,
+                      queued: true,
+                    }
+                  : item
+              );
+            }
+            return current.concat([
+              {
+                key: queuedKey,
+                sessionId: resolvedSession,
+                text: messageText,
+                hasAttachments: sentFiles.length > 0,
+                attachments: localPreviews,
+                replyTo: sendReply,
+                at: Date.now(),
+                afterSeq: resolvedAfterSeq,
+                queued: true,
+              },
+            ]);
+          });
+        } else if (optimisticallyQueued) {
+          setQueuedMessages((current) =>
+            current.map((item) =>
               item.key === queuedKey
                 ? {
                     ...item,
                     sessionId: resolvedSession,
                     afterSeq: resolvedAfterSeq,
-                    queued: true,
+                    queued: false,
                   }
                 : item
-            );
-          }
-          return current.concat([
-            {
-              key: queuedKey,
-              sessionId: resolvedSession,
-              text: messageText,
-              hasAttachments: files.length > 0,
-              attachments: localPreviews,
-              replyTo: sendReply,
-              at: Date.now(),
-              afterSeq: resolvedAfterSeq,
-              queued: true,
-            },
-          ]);
-        });
-      } else if (optimisticallyQueued) {
-        setQueuedMessages((current) =>
-          current.map((item) =>
-            item.key === queuedKey
-              ? {
-                  ...item,
-                  sessionId: resolvedSession,
-                  afterSeq: resolvedAfterSeq,
-                  queued: false,
-                }
-              : item
-          )
-        );
-      }
-      /* The sent session now has the most recent activity: move it to the end
-         and bump its updated_at so the live stream follows the session that
-         just received the message (API-ROOM-002, API-ROOM-003). */
-      if (result.session_id) {
-        if (project && topic) {
-          window.location.hash = "#/projects/" + encodeURIComponent(project) + "/chats/" +
-            encodeURIComponent(room.name) + "?session=" + encodeURIComponent(result.session_id);
-        }
-        const now = Date.now();
-        setSegments((current) => {
-          const exists = current.some(
-            (segment) => segment.session_id === result.session_id
+            )
           );
-          const next = exists
-            ? current.map((segment) =>
-                segment.session_id === result.session_id
-                  ? {
-                      ...segment,
-                      updated_at: now,
-                      status: "running",
-                      ...(sendProject !== undefined
-                        ? { project: sendProject }
-                        : {}),
-                    }
-                  : segment
-              )
-            : current.concat([
-                {
-                  session_id: result.session_id,
-                  channel: "web",
-                  address: "owner",
-                  created_at: now,
-                  updated_at: now,
-                  turn_count: 0,
-                  status: "running",
-                  project: sendProject !== undefined ? sendProject : "",
-                },
-              ]);
-          return next.slice().sort(byUpdatedAt);
-        });
-        await loadEvents([result.session_id]);
+        }
+        /* The sent session now has the most recent activity: move it to the end
+           and bump its updated_at so the live stream follows the session that
+           just received the message (API-ROOM-002, API-ROOM-003). */
+        if (result.session_id) {
+          if (project && topic) {
+            window.location.hash = "#/projects/" + encodeURIComponent(project) + "/chats/" +
+              encodeURIComponent(room.name) + "?session=" + encodeURIComponent(result.session_id);
+          }
+          const now = Date.now();
+          setSegments((current) => {
+            const exists = current.some(
+              (segment) => segment.session_id === result.session_id
+            );
+            const next = exists
+              ? current.map((segment) =>
+                  segment.session_id === result.session_id
+                    ? {
+                        ...segment,
+                        updated_at: now,
+                        status: "running",
+                        ...(sendProject !== undefined
+                          ? { project: sendProject }
+                          : {}),
+                      }
+                    : segment
+                )
+              : current.concat([
+                  {
+                    session_id: result.session_id,
+                    channel: "web",
+                    address: "owner",
+                    created_at: now,
+                    updated_at: now,
+                    turn_count: 0,
+                    status: "running",
+                    project: sendProject !== undefined ? sendProject : "",
+                  },
+                ]);
+            return next.slice().sort(byUpdatedAt);
+          });
+          await loadEvents([result.session_id]);
+        }
+        setTurnRunning(true);
+        if (result.turn === "queued") {
+          return;
+        }
+        setLiveTool("");
+        setLiveText("");
+        setLiveThinking(false);
+        setLiveSpeaker("");
+        setLiveQueue([]);
+        setLiveCancelled(false);
+        if (result.turn_id) {
+          startedRef.current = true;
+          setLiveTurnId(result.turn_id);
+          setLiveStartedAt(Date.now());
+        }
+      } catch (failure) {
+        if (optimisticallyQueued) {
+          setQueuedMessages((current) =>
+            current.filter((item) => item.key !== queuedKey)
+          );
+        }
+        setDraft((current) => current || (discussCommand ? draft : text));
+        setActionError(errorMessage(failure));
+        setActionDetails(failure instanceof ApiError ? failure.details : []);
       }
-      setTurnRunning(true);
-      if (result.turn === "queued") {
-        return;
-      }
-      setLiveTool("");
-      setLiveText("");
-      setLiveThinking(false);
-      setLiveSpeaker("");
-      setLiveQueue([]);
-      setLiveCancelled(false);
-      if (result.turn_id) {
-        startedRef.current = true;
-        setLiveTurnId(result.turn_id);
-        setLiveStartedAt(Date.now());
-      }
-    } catch (failure) {
-      if (optimisticallyQueued) {
-        setQueuedMessages((current) =>
-          current.filter((item) => item.key !== queuedKey)
-        );
-      }
-      setDraft((current) => current || (discussCommand ? draft : text));
-      setActionError(errorMessage(failure));
-      setActionDetails(failure instanceof ApiError ? failure.details : []);
     } finally {
       setUploading(false);
       setSending(false);
+      sendingRef.current = false;
     }
   }
 
   const placeholder = team
     ? discuss ? "What should the team discuss?" : "Message the team or @mention…"
     : "Message " + displayLabel(room) + "…";
-  const attachDisabled = !currentWebSessionId || sending || uploading;
+  const attachDisabled = sending || uploading;
+  const draftItems = attachmentDraft.items;
+  const uploadFailed = draftItems.some((item) => item.status === "failed");
+  const allUploaded =
+    draftItems.length > 0 &&
+    draftItems.every((item) => item.status === "uploaded");
+  const uploadHint = cancelledUploadNotice
+    ? cancelledUploadNotice
+    : uploadFailed
+      ? "Not sent yet. Retry or remove the failed file, then press Send. Your text is kept."
+      : allUploaded && !sending && !uploading
+        ? uploadedFilesMessage(draftItems.length)
+        : "";
   const activity = liveTool ? activityPhrase(liveTool) : "thinking";
 
   const teamFaces = team
@@ -3047,6 +3314,7 @@ export function RoomView({
               onAnswer={handleApprovalAnswer}
               onExpire={handleApprovalExpire}
               onDismiss={handleApprovalDismiss}
+              onSendMessage={handleApprovalSendMessage}
             />
           ) : null}
           {activeQuestion ? (
@@ -3147,16 +3415,13 @@ export function RoomView({
           ) : null}
           <AttachmentChips
             items={attachmentDraft.items}
-            onRemove={attachmentDraft.remove}
+            onRemove={removeDraftAttachment}
+            onCancel={removeDraftAttachment}
+            onRetry={(id) => void retryDraftUpload(id)}
           />
           {attachmentDraft.notice ? (
             <p className="room-composer-status" role="status">
               {attachmentDraft.notice}
-            </p>
-          ) : null}
-          {uploading ? (
-            <p className="room-composer-status" role="status">
-              Uploading…
             </p>
           ) : null}
           {newTopic ? (
@@ -3278,14 +3543,7 @@ export function RoomView({
           </div>
         </div>
           <div className="room-composer-bar cx-bar">
-            <span
-              className="room-attach"
-              title={
-                currentWebSessionId
-                  ? undefined
-                  : "Send a message first to attach files."
-              }
-            >
+            <span className="room-attach">
               <AttachButton
                 disabled={attachDisabled}
                 onFiles={attachmentDraft.addFiles}
@@ -3336,7 +3594,7 @@ export function RoomView({
                   aria-label={slash.open ? "Run command" : "Send message"}
                   title={compacting ? "Wait for compaction to finish" : slash.open ? "Run command" : "Send message"}
                   onMouseDown={(event) => { if (slash.open) event.preventDefault(); }}
-                  disabled={sending || compacting || (!draft.trim() && attachmentDraft.items.length === 0 && !slash.open)}
+                  disabled={sending || uploading || compacting || (!draft.trim() && attachmentDraft.items.length === 0 && !slash.open)}
                   onClick={() => void sendMessage()}
                 >
                   <Ic name={slash.open ? "corner-down-left" : "arrow-up"} size={19} />
@@ -3345,6 +3603,11 @@ export function RoomView({
             </span>
           </div>
         </div>
+        {uploadHint ? (
+          <p className="cx-upload-hint" role="status">
+            {uploadHint}
+          </p>
+        ) : null}
         {variant !== "dock" && canStop ? (
           <p className="cx-hint">Esc stops the turn · Enter queues your message</p>
         ) : null}

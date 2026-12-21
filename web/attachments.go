@@ -41,6 +41,79 @@ type uploadAttachmentsResponse struct {
 	Attachments []attachmentJSON `json:"attachments"`
 }
 
+// readAttachmentUpload reads a multipart upload of files parts (API-ATT-001).
+// allowedFields names the non-file form fields the caller accepts; any other
+// part is rejected with 400 invalid_request. Each files part is handed to
+// store in arrival order. It reports sawFiles and ok; ok is false after it has
+// written an error response, and a body without a files part is 400
+// invalid_request.
+func (s *Server) readAttachmentUpload(
+	w http.ResponseWriter,
+	r *http.Request,
+	allowedFields map[string]bool,
+	onField func(name, value string),
+	store func(name string, part io.Reader) error,
+) (sawFiles bool, ok bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, attachmentBodyLimit)
+	reader, err := r.MultipartReader()
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "request body must be multipart/form-data with files parts")
+		return false, false
+	}
+
+	files := 0
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			s.writeAttachmentReadError(w, "", err)
+			return false, false
+		}
+		field := part.FormName()
+		if field != "files" {
+			if allowedFields[field] && part.FileName() == "" {
+				value, readErr := io.ReadAll(part)
+				_ = part.Close()
+				if readErr != nil {
+					s.writeAttachmentReadError(w, "", readErr)
+					return false, false
+				}
+				if onField != nil {
+					onField(field, string(value))
+				}
+				continue
+			}
+			_ = part.Close()
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", "each file part must be named files")
+			return false, false
+		}
+		sawFiles = true
+		if files >= attach.MaxFiles {
+			_ = part.Close()
+			writeAPIError(w, http.StatusBadRequest, "too_many_files", fmt.Sprintf("a message may carry at most %d files", attach.MaxFiles))
+			return false, false
+		}
+		files++
+		name := part.FileName()
+		if name == "" {
+			name = "file"
+		}
+		err = store(name, part)
+		_ = part.Close()
+		if err != nil {
+			s.writeAttachmentSaveError(w, "", name, err)
+			return false, false
+		}
+	}
+	if !sawFiles {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "at least one files part is required")
+		return false, false
+	}
+	return true, true
+}
+
 // handleUploadAttachments streams each files part into the session workspace
 // (API-ATT-001, REQ-ATT-001, REQ-ATT-006). It never buffers a whole file.
 func (s *Server) handleUploadAttachments(w http.ResponseWriter, r *http.Request) {
@@ -49,44 +122,11 @@ func (s *Server) handleUploadAttachments(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	id := r.PathValue("id")
-	r.Body = http.MaxBytesReader(w, r.Body, attachmentBodyLimit)
-	reader, err := r.MultipartReader()
-	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "request body must be multipart/form-data with files parts")
-		return
-	}
-
 	uploaded := make([]attachmentJSON, 0)
-	sawFiles := false
-	for {
-		part, err := reader.NextPart()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			s.writeAttachmentReadError(w, "", err)
-			return
-		}
-		if part.FormName() != "files" {
-			_ = part.Close()
-			writeAPIError(w, http.StatusBadRequest, "invalid_request", "each file part must be named files")
-			return
-		}
-		sawFiles = true
-		if len(uploaded) >= attach.MaxFiles {
-			_ = part.Close()
-			writeAPIError(w, http.StatusBadRequest, "too_many_files", fmt.Sprintf("a message may carry at most %d files", attach.MaxFiles))
-			return
-		}
-		name := part.FileName()
-		if name == "" {
-			name = "file"
-		}
+	_, ok := s.readAttachmentUpload(w, r, nil, nil, func(name string, part io.Reader) error {
 		info, err := backend.SaveAttachment(r.Context(), id, name, part)
-		_ = part.Close()
 		if err != nil {
-			s.writeAttachmentSaveError(w, id, name, err)
-			return
+			return err
 		}
 		uploaded = append(uploaded, attachmentJSON{
 			Path:      info.Path,
@@ -94,9 +134,9 @@ func (s *Server) handleUploadAttachments(w http.ResponseWriter, r *http.Request)
 			MediaType: info.MediaType,
 			Size:      info.Size,
 		})
-	}
-	if !sawFiles {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "at least one files part is required")
+		return nil
+	})
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusCreated, uploadAttachmentsResponse{Attachments: uploaded})

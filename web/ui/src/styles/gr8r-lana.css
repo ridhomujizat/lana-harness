@@ -260,13 +260,59 @@
 }
 
 .side-fly .mi {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-height: 28px;
   text-decoration: none;
+}
+
+.side-fly .mi .i {
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--text-3);
+}
+
+.side-fly .mi.on .i,
+.side-fly .mi:hover .i {
+  color: var(--text);
 }
 
 .side-fly .mi.on {
   background: var(--surface-2);
   font-weight: 500;
+}
+
+.side-fly .side-fly-child {
+  /* Keep the child icon under the Router label: 8px row padding, 15px icon,
+     8px gap. */
+  padding-left: 31px;
+  font-size: var(--fs-sm);
+}
+
+/* lana: the compact sidebar (theme UX step 4). The main pages sit at the top
+   and the expandable All tools group stays at the foot of the scroll area,
+   above Settings. */
+.side-scroll {
+  display: flex;
+  flex-direction: column;
+}
+
+.side-scroll > * {
+  flex-shrink: 0;
+}
+
+.shell .side .side-alltools {
+  margin-top: auto;
+  padding-top: 12px;
+}
+
+.alltools-toggle .chev {
+  margin-left: auto;
+}
+
+.alltools-body {
+  margin-top: 2px;
 }
 
 @media (max-width: 900px) {
@@ -277,7 +323,8 @@
 
   /* The drawer is always the full sidebar, even when the desktop rail was
      left collapsed: undo Gr8r's icon-only hiding there. */
-  .shell.collapsed .side .sitem > span:not(.pico) {
+  .shell.collapsed .side .sitem > span:not(.pico),
+  .shell.collapsed .side .sitem .ct {
     display: block !important;
   }
 
@@ -299,9 +346,45 @@
     border-top: 0;
   }
 
+  .shell .side .side-alltools,
+  .shell.collapsed .side .side-alltools {
+    margin-top: auto;
+    padding-top: 12px;
+    border-top: 0;
+  }
+
   .shell.collapsed .side .ws {
     justify-content: flex-start;
     padding: 5px 6px;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Touch rows in the phone drawer: at least 44 px tall, badges stay on the
+     right. */
+  .shell .side .sitem,
+  .shell.collapsed .side .sitem,
+  .shell .side .sitem.stree-item {
+    height: auto;
+    min-height: 44px;
+    padding: 13px 12px;
+  }
+
+  .shell .side .sitem .ct {
+    margin-left: auto;
+  }
+}
+
+/* The icon rail keeps the count badges: a small bubble on the tile's
+   top-right corner, so Workflows and Chats still say how many wait. */
+@media (min-width: 901px) {
+  .shell.collapsed .side .sitem .ct.dotc {
+    display: block !important;
+    position: absolute;
+    top: -5px;
+    right: -6px;
+    font-size: 9px;
+    box-shadow: 0 0 0 2px var(--bg-side);
   }
 }
 

@@ -41,6 +41,10 @@ import { isArchived, needsYou } from "./room-list-row";
    pill into a card. On a phone it is a draggable
    bubble (floating-agent-phone.tsx). */
 
+/* Home at a phone width keeps its own layout: the floating bubble would sit on
+   top of the "Working now" times. */
+const HOME_PHONE_MAX = 640;
+
 function useViewportWidth(): number {
   const [width, setWidth] = useState(() => window.innerWidth);
   useEffect(() => {
@@ -66,6 +70,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 export function FloatingAgent({ route }: { route: Route }) {
   const onChats = route.section === "chats";
   const chatName = route.view === "chat" ? route.params.name || "" : "";
+  const width = useViewportWidth();
 
   /* A chat opened on the Chats page becomes the pill's agent. */
   useEffect(() => {
@@ -77,14 +82,26 @@ export function FloatingAgent({ route }: { route: Route }) {
   if (onChats || (route.view === "project" && route.params.agent)) {
     return null;
   }
-  return <FloatingLive inProject={route.view === "project"} />;
+  if (route.section === "home" && width <= HOME_PHONE_MAX) {
+    return null;
+  }
+  return (
+    <FloatingLive
+      inProject={route.view === "project"}
+      phone={width <= PHONE_MAX}
+    />
+  );
 }
 
-function FloatingLive({ inProject }: { inProject: boolean }) {
+function FloatingLive({
+  inProject,
+  phone,
+}: {
+  inProject: boolean;
+  phone: boolean;
+}) {
   const fa = useFloatingAgent();
   const { rows, byName } = useRooms();
-  const width = useViewportWidth();
-  const phone = width <= PHONE_MAX;
   /* Spec 85 REQ-ARC-012: the list, the phone stack and the notification counts
      leave out archived rooms; a room already open in the panel stays open. */
   const live = useMemo(() => rows.filter((row) => !isArchived(row)), [rows]);

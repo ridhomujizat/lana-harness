@@ -1,6 +1,7 @@
 import { queryString, request } from "./client";
 import { rememberAvatar, rememberAvatars } from "../lib/avatar-store";
 import type { AvatarDoc } from "../lib/pixel-avatar";
+import type { UploadedAttachment } from "./attachments";
 import type { WorkflowCommandReply } from "./turns";
 import { watchVisibility } from "./visibility";
 
@@ -175,6 +176,50 @@ export interface SendRoomResponse {
   turn_id?: string;
   /* API-WF-021: set when the text was a workflow chat command. */
   command?: WorkflowCommandReply;
+}
+
+export interface UploadRoomAttachmentsOptions {
+  newTopic?: boolean;
+  project?: string | null;
+  /* Aborts an in-flight upload when its chip is cancelled. */
+  signal?: AbortSignal;
+}
+
+export interface UploadRoomAttachmentsResponse {
+  session_id: string;
+  created: boolean;
+  attachments: UploadedAttachment[];
+}
+
+/* API-ROOM-009 (contract 1B): upload files into the room's current web
+   session, or create one under the room lock. The returned session_id is the
+   session the first message send targets. */
+export function uploadRoomAttachments(
+  name: string,
+  files: File[],
+  opts?: UploadRoomAttachmentsOptions
+): Promise<UploadRoomAttachmentsResponse> {
+  const form = new FormData();
+  for (const file of files) {
+    form.append("files", file, file.name);
+  }
+  if (opts && opts.newTopic) {
+    form.append("new_topic", "true");
+  }
+  /* "" is present-but-empty: the room endpoint reads it as no project. */
+  if (opts && opts.project !== undefined && opts.project !== null) {
+    form.append("project", opts.project);
+  }
+  return request<UploadRoomAttachmentsResponse>(
+    "POST",
+    "/v1/rooms/" + encodeURIComponent(name) + "/attachments",
+    form,
+    opts && opts.signal ? { signal: opts.signal } : undefined
+  ).then((response) => ({
+    session_id: (response && response.session_id) || "",
+    created: Boolean(response && response.created),
+    attachments: (response && response.attachments) || [],
+  }));
 }
 
 export interface MarkRoomReadResponse {

@@ -9,6 +9,7 @@ import {
   SETTINGS_TABS,
   SETUP_STEPS,
   parseRoute,
+  redirectHash,
   safeNextHash,
 } from "./router";
 
@@ -20,6 +21,8 @@ const ROUTES = [
   "#/projects/{id}",
   "#/projects/{id}/{tab}",
   "#/projects/{id}/chats/{agent}",
+  "#/workflows",
+  "#/usage",
   "#/history",
   "#/sessions",
   "#/sessions/new",
@@ -59,6 +62,7 @@ const SEGMENTS = [
   "connect",
   "agent",
   "ready",
+  "review",
   "chats",
   "files",
   "instructions",
@@ -93,6 +97,7 @@ describe("route table", () => {
     expect(SETTINGS_TABS).toContain("remote");
     expect(LEGACY_SETTINGS_TABS).toContain("agents");
     expect(SETUP_STEPS).toContain("ready");
+    expect(SETUP_STEPS).toContain("review");
   });
 
   it("resolves agent tabs and setup steps", () => {
@@ -103,6 +108,10 @@ describe("route table", () => {
     const setup = parseRoute("#/setup/provider");
     expect(setup.view).toBe("setup");
     expect(setup.params).toEqual({ step: "provider" });
+
+    const review = parseRoute("#/setup/review");
+    expect(review.view).toBe("setup");
+    expect(review.params).toEqual({ step: "review" });
 
     const skill = parseRoute("#/skills/global/review");
     expect(skill.view).toBe("skill");
@@ -285,5 +294,63 @@ describe("spec 89 workbench settings route", () => {
     const route = parseRoute("#/settings/workbench");
     expect(route.view).toBe("settings");
     expect(route.params.tab).toBe("workbench");
+  });
+});
+
+describe("theme UX 4 tasks and usage routes", () => {
+  it("redirects the old Tasks links to Workflows and Schedules", () => {
+    expect(ROUTE_REDIRECTS["#/tasks"]).toBe("#/workflows");
+
+    const route = parseRoute("#/tasks");
+    expect(route.view).toBe("workflows");
+    expect(route.section).toBe("workflows");
+    expect(route.params).toEqual({});
+    expect(route.path).toBe("#/workflows");
+
+    const automations = parseRoute("#/tasks?tab=automations");
+    expect(automations.view).toBe("workflows");
+    expect(automations.path).toBe("#/workflows");
+
+    const schedules = parseRoute("#/tasks?tab=schedules");
+    expect(schedules.view).toBe("schedules");
+    expect(schedules.section).toBe("schedules");
+    expect(schedules.params).toEqual({});
+    expect(schedules.path).toBe("#/schedules");
+  });
+
+  it("rewrites the old Tasks hashes in the address bar", () => {
+    expect(redirectHash("#/tasks")).toBe("#/workflows");
+    expect(redirectHash("#/tasks?tab=automations")).toBe("#/workflows");
+    expect(redirectHash("#/tasks?tab=schedules")).toBe("#/schedules");
+    expect(redirectHash("#/settings/providers?tab=x")).toBe("#/router/providers?tab=x");
+    expect(redirectHash("#/workflows")).toBe("");
+  });
+
+  it("opens Usage & cost at #/usage", () => {
+    const route = parseRoute("#/usage");
+    expect(route.view).toBe("usage");
+    expect(route.section).toBe("usage");
+    expect(route.path).toBe("#/usage");
+  });
+
+  it("resolves the workflows and schedules routes", () => {
+    const workflows = parseRoute("#/workflows");
+    expect(workflows.view).toBe("workflows");
+    expect(workflows.section).toBe("workflows");
+    expect(workflows.path).toBe("#/workflows");
+
+    const schedules = parseRoute("#/schedules");
+    expect(schedules.view).toBe("schedules");
+    expect(schedules.section).toBe("schedules");
+    expect(schedules.path).toBe("#/schedules");
+
+    const workflow = parseRoute("#/workflows/wf-1/runs/2");
+    expect(workflow.view).toBe("workflow-run");
+    expect(workflow.section).toBe("workflows");
+  });
+
+  it("keeps Chats as the default route", () => {
+    expect(parseRoute("").path).toBe("#/chats");
+    expect(parseRoute("#/").view).toBe("chats");
   });
 });
