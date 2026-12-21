@@ -20,6 +20,8 @@ const ROUTES = [
   "#/projects/{id}",
   "#/projects/{id}/{tab}",
   "#/projects/{id}/chats/{agent}",
+  "#/tasks",
+  "#/usage",
   "#/history",
   "#/sessions",
   "#/sessions/new",
@@ -285,5 +287,49 @@ describe("spec 89 workbench settings route", () => {
     const route = parseRoute("#/settings/workbench");
     expect(route.view).toBe("settings");
     expect(route.params.tab).toBe("workbench");
+  });
+});
+
+describe("theme UX 4 tasks and usage routes", () => {
+  it("opens Tasks at #/tasks and keeps the tab in the hash query", () => {
+    const route = parseRoute("#/tasks");
+    expect(route.view).toBe("tasks");
+    expect(route.section).toBe("tasks");
+    expect(route.params).toEqual({});
+    expect(route.path).toBe("#/tasks");
+
+    const schedules = parseRoute("#/tasks?tab=schedules");
+    expect(schedules.view).toBe("tasks");
+    expect(schedules.section).toBe("tasks");
+    expect(schedules.params).toEqual({ tab: "schedules" });
+    expect(schedules.path).toBe("#/tasks");
+  });
+
+  it("opens Usage & cost at #/usage", () => {
+    const route = parseRoute("#/usage");
+    expect(route.view).toBe("usage");
+    expect(route.section).toBe("usage");
+    expect(route.path).toBe("#/usage");
+  });
+
+  it("keeps the old workflows and schedules routes resolving", () => {
+    const workflows = parseRoute("#/workflows");
+    expect(workflows.view).toBe("workflows");
+    expect(workflows.section).toBe("workflows");
+    expect(workflows.path).toBe("#/workflows");
+
+    const schedules = parseRoute("#/schedules");
+    expect(schedules.view).toBe("schedules");
+    expect(schedules.section).toBe("schedules");
+    expect(schedules.path).toBe("#/schedules");
+
+    const workflow = parseRoute("#/workflows/wf-1/runs/2");
+    expect(workflow.view).toBe("workflow-run");
+    expect(workflow.section).toBe("workflows");
+  });
+
+  it("keeps Chats as the default route", () => {
+    expect(parseRoute("").path).toBe("#/chats");
+    expect(parseRoute("#/").view).toBe("chats");
   });
 });

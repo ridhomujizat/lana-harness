@@ -7,14 +7,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type {
-  FocusEvent as ReactFocusEvent,
-  KeyboardEvent as ReactKeyboardEvent,
-} from "react";
 import { createPortal } from "react-dom";
 import { Ic, LanaMark } from "../ui/icons";
 import { getKnowledge, REVIEW_CHANGED_EVENT } from "../api/knowledge";
 import { useWorkbenchAttention } from "../views/workbench-attention";
+import { useRooms } from "../views/presence";
+import { isArchived, needsYou } from "../views/room-list-row";
 import type { Route } from "./router";
 import { dragRegion, isMacAppShell } from "./shell";
 import { setHidden, useFloatingAgent } from "./floating-agent-store";
@@ -22,6 +20,8 @@ import { setHidden, useFloatingAgent } from "./floating-agent-store";
 export const SIDEBAR_KEY = "lana.sidebar";
 /* The Router tree's manual open/closed choice ("open" | "closed"). */
 export const ROUTER_TREE_KEY = "lana.sidebar.router";
+/* The All tools group's manual open/closed choice ("open" | "closed"). */
+export const ALL_TOOLS_KEY = "lana.sidebar.alltools";
 
 export interface DaemonCard {
   state: string;
@@ -64,6 +64,22 @@ export function saveRouterTreeOpen(open: boolean): void {
   }
 }
 
+export function readAllToolsOpen(): boolean {
+  try {
+    return window.localStorage.getItem(ALL_TOOLS_KEY) === "open";
+  } catch {
+    return false;
+  }
+}
+
+export function saveAllToolsOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(ALL_TOOLS_KEY, open ? "open" : "closed");
+  } catch {
+    /* The group still toggles for this page when storage is disabled. */
+  }
+}
+
 interface NavItem {
   key: string;
   label: string;
@@ -73,13 +89,18 @@ interface NavItem {
   ariaLabel?: string;
   /* A Router page: the item matches its own router tab. */
   tab?: string;
+  /* Other route sections that highlight this item (e.g. the old #/workflows
+     and #/schedules pages now live under Tasks). */
+  matchSections?: string[];
+  /* Renders the Router tree in this item's place. */
+  routerTree?: boolean;
 }
 
 interface NavSection {
   /* A missing title renders the items without a group heading. */
   title?: string;
-  /* Renders the Router tree as the section's first entry. */
-  routerTree?: boolean;
+  /* The collapsible All tools group at the bottom of the sidebar. */
+  allTools?: boolean;
   items: NavItem[];
 }
 
@@ -97,45 +118,50 @@ export const ROUTER_ITEMS: NavItem[] = [
 
 const ROUTER_HOME = "#/router/providers";
 
-/* Home and Chats sit under "Workspace" (owner request 2026-11-02, replacing
-   the untitled group of REQ-ROOM-012); Observe and Configure group the rest.
-   History is the existing Sessions page. Workflows (spec #33) and Calendar
-   (spec #35) sit in the Workspace group. Configure opens with the Router tree
-   (ROUTER_ITEMS). Settings lives in the sidebar footer. */
+/* The compact sidebar (theme UX step 4): the five everyday pages stay at the
+   top, and the technical tools sit in the expandable "All tools" group above
+   Settings. Workflows and Schedules live under Tasks; their old routes still
+   highlight the Tasks item. History is the existing Sessions page. Settings
+   lives in the sidebar footer. */
+export const ALL_TOOLS_ITEMS: NavItem[] = [
+  /* Spec 55 REQ-WB-050. */
+  { key: "workbench", label: "Workbench", icon: "terminal", href: "#/workbench" },
+  { key: "router", label: "Router", icon: "route", href: "#/router/providers", routerTree: true },
+  { key: "agents", label: "Agents", icon: "bot", href: "#/agents" },
+  { key: "knowledge", label: "Knowledge", icon: "book-open", href: "#/knowledge" },
+  { key: "skills", label: "Skills", icon: "sparkles", href: "#/skills" },
+  { key: "tools", label: "Tools & plugins", icon: "package", href: "#/tools" },
+  { key: "mcp", label: "MCP", icon: "plug", href: "#/mcp" },
+  { key: "channels", label: "Channels", icon: "radio-tower", href: "#/channels" },
+  { key: "logs", label: "Logs", icon: "scroll-text", href: "#/logs" },
+  { key: "sessions", label: "History", icon: "history", href: "#/sessions" },
+  { key: "usage", label: "Usage & cost", icon: "chart-column", href: "#/usage" },
+];
+
 export const NAV_SECTIONS: NavSection[] = [
   {
-    title: "Workspace",
     items: [
       { key: "home", label: "Home", icon: "house", href: "#/home" },
       { key: "chats", label: "Chats", icon: "messages-square", href: "#/chats" },
       { key: "projects", label: "Projects", icon: "folder", href: "#/projects" },
-      { key: "workflows", label: "Workflows", icon: "workflow", href: "#/workflows" },
-      /* Spec 55 REQ-WB-050. */
-      { key: "workbench", label: "Workbench", icon: "terminal", href: "#/workbench" },
+      {
+        key: "tasks",
+        label: "Tasks",
+        icon: "list-checks",
+        href: "#/tasks",
+        matchSections: ["workflows", "schedules"],
+      },
       { key: "calendar", label: "Calendar", icon: "calendar-days", href: "#/calendar" },
     ],
   },
   {
-    title: "Observe",
-    items: [
-      { key: "sessions", label: "History", icon: "history", href: "#/sessions" },
-      { key: "logs", label: "Logs", icon: "scroll-text", href: "#/logs" },
-      { key: "schedules", label: "Schedules", icon: "calendar-clock", href: "#/schedules" },
-    ],
-  },
-  {
-    title: "Configure",
-    routerTree: true,
-    items: [
-      { key: "agents", label: "Agents", icon: "bot", href: "#/agents" },
-      { key: "knowledge", label: "Knowledge", icon: "book-open", href: "#/knowledge" },
-      { key: "skills", label: "Skills", icon: "sparkles", href: "#/skills" },
-      { key: "tools", label: "Tools & plugins", icon: "package", href: "#/tools" },
-      { key: "mcp", label: "MCP", icon: "plug", href: "#/mcp" },
-      { key: "channels", label: "Channels", icon: "radio-tower", href: "#/channels" },
-    ],
+    title: "All tools",
+    allTools: true,
+    items: ALL_TOOLS_ITEMS,
   },
 ];
+
+const ALL_TOOLS_SECTIONS = new Set(ALL_TOOLS_ITEMS.map((item) => item.key));
 
 const SETTINGS_ITEM: NavItem = {
   key: "settings",
@@ -148,7 +174,14 @@ function isActive(item: NavItem, route: Route): boolean {
   if (item.tab) {
     return route.section === "router" && (route.params || {}).tab === item.tab;
   }
+  if (item.matchSections && item.matchSections.includes(route.section)) {
+    return true;
+  }
   return route.section === item.key;
+}
+
+function routeInAllTools(route: Route): boolean {
+  return ALL_TOOLS_SECTIONS.has(route.section);
 }
 
 /* The mobile drawer (Gr8r responsive.css, max-width 900px) always shows the
@@ -234,12 +267,14 @@ function SItem({
   collapsed,
   onNavigate,
   count,
+  countLabel,
 }: {
   item: NavItem;
   active: boolean;
   collapsed: boolean;
   onNavigate?: () => void;
   count?: number;
+  countLabel?: string;
 }) {
   return (
     <a
@@ -254,7 +289,7 @@ function SItem({
       <Ic name={item.icon} />
       <span className="trunc">{item.label}</span>
       {count && count > 0 ? (
-        <span className="ct dotc" aria-label={count + " to review"}>
+        <span className="ct dotc" aria-label={countLabel || count + " to review"}>
           {count}
         </span>
       ) : null}
@@ -354,82 +389,21 @@ function RouterTree({
   );
 }
 
-/* Delay before a hover-opened flyout closes, so the pointer can cross the
-   gap between the rail icon and the flyout. */
-const FLYOUT_CLOSE_MS = 150;
-
-function menuItems(menu: HTMLElement | null): HTMLElement[] {
-  return Array.from(menu?.querySelectorAll<HTMLElement>(".mi") || []);
-}
-
-/* Focus the current router page in the flyout, else its first page. */
-function focusCurrent(menu: HTMLElement | null): void {
-  const list = menuItems(menu);
-  const current = list.find((el) => el.getAttribute("aria-current") === "page");
-  (current || list[0])?.focus({ preventScroll: true });
-}
-
-/* Collapsed (icon-only) rail: the Router icon links to Providers; hovering or
-   focusing it shows a small flyout of the router pages. Enter, Space or
-   ArrowDown/ArrowRight open it with focus on a page; arrows move, Escape or
-   ArrowLeft close it and return focus to the icon.
-
-   Gr8r's Popover (ui/gr8r/overlays.tsx) always moves focus into the menu on
-   open and anchors below its trigger, which would steal focus on a mere
-   hover; the flyout reuses its .pop/.mi styling and keyboard model instead. */
-function RouterFlyout({
+/* Collapsed (icon-only) rail: the All tools icon opens a flyout with every
+   tool and the Router pages, so the rail keeps the full navigation. The
+   expanded sidebar and the phone drawer use the inline All tools group. */
+function AllToolsRail({
   route,
   onNavigate,
 }: {
   route: Route;
   onNavigate?: () => void;
 }) {
-  const inRouter = route.section === "router";
-  const menuId =
-    "sidebar-router-flyout-" + useId().replace(/[^A-Za-z0-9_-]/g, "");
-  const anchorRef = useRef<HTMLAnchorElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const closeTimer = useRef<number | undefined>(undefined);
-  /* Set when the keyboard opened the flyout: focus a page once it renders. */
-  const focusOnOpen = useRef(false);
-  /* Set while focus goes back to the icon, so that focus does not reopen. */
-  const refocusing = useRef(false);
   const [open, setOpen] = useState(false);
-
-  function cancelClose() {
-    if (closeTimer.current !== undefined) {
-      window.clearTimeout(closeTimer.current);
-      closeTimer.current = undefined;
-    }
-  }
-
-  function show() {
-    cancelClose();
-    setOpen(true);
-  }
-
-  function scheduleClose() {
-    cancelClose();
-    closeTimer.current = window.setTimeout(() => {
-      closeTimer.current = undefined;
-      setOpen(false);
-    }, FLYOUT_CLOSE_MS);
-  }
-
-  function close(refocus: boolean) {
-    cancelClose();
-    setOpen(false);
-    if (refocus) {
-      refocusing.current = true;
-      anchorRef.current?.focus({ preventScroll: true });
-      refocusing.current = false;
-    }
-  }
-
-  useEffect(() => {
-    const timer = closeTimer;
-    return () => window.clearTimeout(timer.current);
-  }, []);
+  const menuId =
+    "sidebar-alltools-flyout-" + useId().replace(/[^A-Za-z0-9_-]/g, "");
+  const anchorRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   /* Place the flyout beside the icon, moved up when it would run off the
      bottom of the viewport. */
@@ -450,13 +424,10 @@ function RouterFlyout({
     }
     menu.style.left = rect.right + 8 + "px";
     menu.style.top = top + "px";
-    if (focusOnOpen.current) {
-      focusOnOpen.current = false;
-      focusCurrent(menu);
-    }
   }, [open]);
 
-  /* A pointer press outside the icon and the flyout closes it. */
+  /* A pointer press outside the icon and the flyout closes it; Escape closes
+     it and returns focus to the icon. */
   useEffect(() => {
     if (!open) {
       return undefined;
@@ -469,113 +440,43 @@ function RouterFlyout({
       ) {
         return;
       }
-      window.clearTimeout(closeTimer.current);
       setOpen(false);
     };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        anchorRef.current?.focus({ preventScroll: true });
+      }
+    };
     document.addEventListener("pointerdown", onPointer, true);
-    return () => document.removeEventListener("pointerdown", onPointer, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
-  function onBlurWithin(event: ReactFocusEvent) {
-    const next = event.relatedTarget as Node | null;
-    if (menuRef.current?.contains(next) || anchorRef.current?.contains(next)) {
-      return;
-    }
-    scheduleClose();
-  }
-
-  function onAnchorKeyDown(event: ReactKeyboardEvent<HTMLAnchorElement>) {
-    const { key } = event;
-    if (
-      key === "Enter" ||
-      key === " " ||
-      key === "ArrowDown" ||
-      key === "ArrowRight"
-    ) {
-      event.preventDefault();
-      cancelClose();
-      if (open) {
-        focusCurrent(menuRef.current);
-        return;
-      }
-      focusOnOpen.current = true;
-      setOpen(true);
-    } else if (key === "Escape" && open) {
-      event.preventDefault();
-      close(false);
-    }
-  }
-
-  function onMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    const { key } = event;
-    if (key === "Escape" || key === "ArrowLeft") {
-      event.preventDefault();
-      close(true);
-      return;
-    }
-    if (key === "Tab") {
-      /* The menu is portalled to the end of the page: leave it from the
-         icon's place in the tab order. Tab then moves on past the icon. */
-      if (event.shiftKey) {
-        event.preventDefault();
-      }
-      close(true);
-      return;
-    }
-    if (
-      key !== "ArrowDown" &&
-      key !== "ArrowUp" &&
-      key !== "Home" &&
-      key !== "End"
-    ) {
-      return;
-    }
-    const list = menuItems(menuRef.current);
-    if (list.length === 0) {
-      return;
-    }
-    event.preventDefault();
-    const index = list.indexOf(document.activeElement as HTMLElement);
-    let next: number;
-    if (key === "ArrowDown") {
-      next = index < 0 ? 0 : (index + 1) % list.length;
-    } else if (key === "ArrowUp") {
-      next = index <= 0 ? list.length - 1 : index - 1;
-    } else if (key === "Home") {
-      next = 0;
-    } else {
-      next = list.length - 1;
-    }
-    list[next]?.focus({ preventScroll: true });
+  function go() {
+    setOpen(false);
+    onNavigate?.();
   }
 
   return (
     <>
-      <a
+      <button
         ref={anchorRef}
-        className={"sitem stree-parent" + (inRouter ? " on" : "")}
-        href={ROUTER_HOME}
-        aria-label="Router"
+        type="button"
+        className="sitem"
+        aria-label="All tools"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        onClick={() => {
-          close(false);
-          onNavigate?.();
-        }}
-        onMouseEnter={show}
-        onMouseLeave={scheduleClose}
-        onFocus={() => {
-          if (!refocusing.current) {
-            show();
-          }
-        }}
-        onBlur={onBlurWithin}
-        onKeyDown={onAnchorKeyDown}
+        data-tip="All tools"
+        data-tip-pos="right"
+        onClick={() => setOpen((value) => !value)}
       >
-        <Ic name="route" />
-        <span className="trunc">Router</span>
-      </a>
+        <Ic name="layout-grid" />
+      </button>
       {open
         ? createPortal(
             <div
@@ -583,17 +484,46 @@ function RouterFlyout({
               id={menuId}
               className="pop side-fly enter"
               role="menu"
-              aria-label="Router"
+              aria-label="All tools"
               style={{ left: 0, top: 0 }}
-              onMouseEnter={cancelClose}
-              onMouseLeave={scheduleClose}
-              onBlur={onBlurWithin}
-              onKeyDown={onMenuKeyDown}
             >
               <div className="side-fly-h" aria-hidden="true">
-                Router
+                All tools
               </div>
-              {ROUTER_ITEMS.map((item) => {
+              {ALL_TOOLS_ITEMS.map((item) => {
+                if (item.routerTree) {
+                  return (
+                    <Fragment key={item.key}>
+                      <a
+                        role="menuitem"
+                        tabIndex={-1}
+                        className={"mi" + (route.section === "router" ? " on" : "")}
+                        href={item.href}
+                        aria-label="Router"
+                        onClick={go}
+                      >
+                        <span className="trunc">Router</span>
+                      </a>
+                      {ROUTER_ITEMS.map((sub) => {
+                        const active = isActive(sub, route);
+                        return (
+                          <a
+                            key={sub.key}
+                            role="menuitem"
+                            tabIndex={-1}
+                            className={"mi side-fly-child" + (active ? " on" : "")}
+                            href={sub.href}
+                            aria-current={active ? "page" : undefined}
+                            aria-label={sub.ariaLabel || sub.label}
+                            onClick={go}
+                          >
+                            <span className="trunc">{sub.label}</span>
+                          </a>
+                        );
+                      })}
+                    </Fragment>
+                  );
+                }
                 const active = isActive(item, route);
                 return (
                   <a
@@ -604,10 +534,7 @@ function RouterFlyout({
                     href={item.href}
                     aria-current={active ? "page" : undefined}
                     aria-label={item.ariaLabel || item.label}
-                    onClick={() => {
-                      close(false);
-                      onNavigate?.();
-                    }}
+                    onClick={go}
                   >
                     <span className="trunc">{item.label}</span>
                   </a>
@@ -644,6 +571,50 @@ export function Sidebar({
   const rail = collapsed && !narrow;
   const reviewPending = useReviewPending();
   const workbenchAttention = useWorkbenchAttention();
+  const rooms = useRooms();
+  /* Same rule as the Chats "Needs you" filter: active rooms that are waiting
+     or have a problem. Archived rooms are not counted. */
+  const chatNeeds = rooms.rows.reduce(
+    (total, row) => total + (!isArchived(row) && needsYou(row) ? 1 : 0),
+    0
+  );
+  /* The inline All tools group opens on any route inside it; elsewhere the
+     owner's saved choice applies, closed by default. Adjusted during render
+     rather than in an effect so the first paint is already right. */
+  const inTools = routeInAllTools(route);
+  const [allTools, setAllTools] = useState(() => ({
+    open: inTools || readAllToolsOpen(),
+    inTools,
+  }));
+  if (allTools.inTools !== inTools) {
+    setAllTools({ open: inTools || readAllToolsOpen(), inTools });
+  }
+  const allToolsOpen = allTools.open;
+  const allToolsListId = "sidebar-all-tools";
+  function toggleAllTools() {
+    const next = !allToolsOpen;
+    setAllTools({ open: next, inTools });
+    saveAllToolsOpen(next);
+  }
+  /* The Tasks badge stays off: the workflow overview's approvals count is a
+     total of pending decisions, not a number of workflows waiting for the
+     owner. */
+  function countFor(item: NavItem): { count?: number; countLabel?: string } {
+    if (item.key === "chats") {
+      return {
+        count: chatNeeds,
+        countLabel:
+          chatNeeds === 1 ? "1 chat needs you" : chatNeeds + " chats need you",
+      };
+    }
+    if (item.key === "knowledge") {
+      return { count: reviewPending };
+    }
+    if (item.key === "workbench") {
+      return { count: workbenchAttention };
+    }
+    return {};
+  }
   /* Spec 72 REQ-FA-042: a phone bubble dropped on the hide target comes back
      from here. */
   const bubbleHidden = useFloatingAgent().hidden;
@@ -711,6 +682,55 @@ export function Sidebar({
         ) : null}
 
         {NAV_SECTIONS.map((section, index) => {
+          if (section.allTools) {
+            if (rail) {
+              return (
+                <div className="sgroup side-alltools" key={"section-" + index}>
+                  <AllToolsRail route={route} onNavigate={onNavigate} />
+                </div>
+              );
+            }
+            return (
+              <div className="sgroup side-alltools" key={"section-" + index}>
+                <button
+                  type="button"
+                  className="sitem alltools-toggle"
+                  aria-label="All tools"
+                  aria-expanded={allToolsOpen}
+                  aria-controls={allToolsListId}
+                  onClick={toggleAllTools}
+                >
+                  <Ic name="layout-grid" />
+                  <span className="trunc">{section.title || "All tools"}</span>
+                  <Ic
+                    name="chevron-right"
+                    size={14}
+                    className={"chev" + (allToolsOpen ? " open" : "")}
+                  />
+                </button>
+                <div
+                  id={allToolsListId}
+                  className={"sub alltools-body" + (allToolsOpen ? " open" : "")}
+                  hidden={!allToolsOpen}
+                >
+                  {section.items.map((item) =>
+                    item.routerTree ? (
+                      <RouterTree key={item.key} route={route} onNavigate={onNavigate} />
+                    ) : (
+                      <SItem
+                        key={item.key}
+                        item={item}
+                        active={isActive(item, route)}
+                        collapsed={collapsed}
+                        onNavigate={onNavigate}
+                        {...countFor(item)}
+                      />
+                    )
+                  )}
+                </div>
+              </div>
+            );
+          }
           const items = section.items.map((item) => (
             <SItem
               key={item.key}
@@ -718,18 +738,12 @@ export function Sidebar({
               active={isActive(item, route)}
               collapsed={collapsed}
               onNavigate={onNavigate}
-              count={item.key === "knowledge" ? reviewPending : item.key === "workbench" ? workbenchAttention : undefined}
+              {...countFor(item)}
             />
           ));
-          const tree = !section.routerTree ? null : rail ? (
-            <RouterFlyout route={route} onNavigate={onNavigate} />
-          ) : (
-            <RouterTree route={route} onNavigate={onNavigate} />
-          );
           if (!section.title) {
             return (
               <Fragment key={"section-" + index}>
-                {tree}
                 {items}
               </Fragment>
             );
@@ -737,7 +751,6 @@ export function Sidebar({
           return (
             <div className="sgroup" key={section.title}>
               <div className="sgroup-h">{section.title}</div>
-              {tree}
               {items}
             </div>
           );

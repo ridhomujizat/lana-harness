@@ -34,6 +34,8 @@ import { ForgotPage } from "../views/forgot";
 import { HomePage } from "../views/home";
 import { ChatsPage } from "../views/chats";
 import { WorkflowsPage } from "../views/workflows";
+import { TasksPage } from "../views/tasks";
+import { UsagePage } from "../views/usage-page";
 import { LogsPage } from "../views/logs";
 import { ToolsPage } from "../views/tools";
 import { ToolDetailPage } from "../views/tool-detail";
@@ -128,6 +130,10 @@ function routeContent(
       return <ChatsPage archived />;
     case "chat":
       return <ChatsPage roomName={params.name} draft={params.draft} restartRequired={params.restart === "1"} />;
+    case "tasks":
+      return <TasksPage tab={params.tab} />;
+    case "usage":
+      return <UsagePage />;
     case "projects":
       return (
         <Suspense fallback={<main id="main" className="page"><p className="muted">Opening Projects.</p></main>}>
@@ -260,6 +266,10 @@ export function crumbsFor(
         { label: "Chats", href: "#/chats" },
         { label: label(params.name) || "Chat" },
       ];
+    case "tasks":
+      return [{ label: "Tasks" }];
+    case "usage":
+      return [{ label: "Usage & cost" }];
     case "projects":
       return [{ label: "Projects" }];
     case "project":
