@@ -16,6 +16,7 @@ import { CLAUDE_CODE_ID, presetById } from "./router/presets";
 import { ProviderLogo } from "./router/provider-logo";
 import { planLabel } from "./router/limits";
 import { SetupShell, StepHeading, go } from "./setup-shell";
+import { UnreachableCard } from "./unreachable";
 import { AddressLabel, ConnectStep, ModelStep, ROUTER_NOTE, providerFace } from "./setup-models";
 import {
   clearDraft,
@@ -83,11 +84,10 @@ function setupBody(draft: SetupDraft) {
 
 interface RestartPanelProps {
   phase: string;
-  error: unknown;
   onRetry: () => void;
 }
 
-function RestartPanel({ phase, error, onRetry }: RestartPanelProps) {
+function RestartPanel({ phase, onRetry }: RestartPanelProps) {
   if (phase === "restarting") {
     return (
       <div
@@ -105,22 +105,7 @@ function RestartPanel({ phase, error, onRetry }: RestartPanelProps) {
       </div>
     );
   }
-  return (
-    <div className="auth-restart" role="alert">
-      <span className="auth-restart-ic" aria-hidden="true">
-        <Ic name="circle-alert" size={20} />
-      </span>
-      <h1 className="auth-restart-title">The daemon did not answer</h1>
-      <p className="auth-restart-text">{errorMessage(error)}</p>
-      <p className="hint">
-        If lana is still starting, check again. You can also restart it from the
-        terminal.
-      </p>
-      <Button variant="secondary" onClick={onRetry}>
-        Check again
-      </Button>
-    </div>
-  );
+  return <UnreachableCard onRetry={onRetry} />;
 }
 
 type SetupPhase = "edit" | "restarting" | "restart-error";
@@ -132,7 +117,6 @@ function AgentStep() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<unknown>(null);
   const [phase, setPhase] = useState<SetupPhase>("edit");
-  const [pollError, setPollError] = useState<unknown>(null);
   const [pollKey, setPollKey] = useState(0);
   const [restartStartedAt, setRestartStartedAt] = useState<number | null>(null);
 
@@ -158,11 +142,10 @@ function AgentStep() {
         announce("The daemon is running again.");
         openCreatedAgentRoom(draft.agent.name.trim());
       })
-      .catch((error) => {
+      .catch(() => {
         if (!alive) {
           return;
         }
-        setPollError(error);
         setPhase("restart-error");
         announce("The daemon did not answer. Try again.");
       });
@@ -200,7 +183,6 @@ function AgentStep() {
   }
 
   function retryPoll() {
-    setPollError(null);
     setPhase("restarting");
     setPollKey((value) => value + 1);
   }
@@ -208,7 +190,7 @@ function AgentStep() {
   if (phase === "restarting" || phase === "restart-error") {
     return (
       <SetupShell step="agent">
-        <RestartPanel phase={phase} error={pollError} onRetry={retryPoll} />
+        <RestartPanel phase={phase} onRetry={retryPoll} />
       </SetupShell>
     );
   }

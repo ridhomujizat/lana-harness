@@ -7,6 +7,8 @@ import { Ic } from "../ui/icons";
 import { Button } from "../ui/gr8r";
 import { SetupShell } from "./setup";
 import { PasswordField } from "./login";
+import { NewLinkRows, RecoveryCard } from "./recovery";
+import { UnreachableCard, isDaemonUnreachable } from "./unreachable";
 
 /* Create the password from the sign-in link (REQ-WLG-002, mockup 1). The link
    puts the one-time code in the hash (#/welcome?code=…) so it never reaches
@@ -31,6 +33,8 @@ export function WelcomePage({ code, onLoggedIn }: WelcomePageProps) {
   const [confirmError, setConfirmError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [unreachable, setUnreachable] = useState(false);
+  const [authCheck, setAuthCheck] = useState(0);
 
   useEffect(() => {
     if (!code) {
@@ -40,16 +44,20 @@ export function WelcomePage({ code, onLoggedIn }: WelcomePageProps) {
     authState()
       .then((state) => {
         if (alive) {
+          setUnreachable(false);
           setPasswordSet(Boolean(state && state.password_set));
         }
       })
-      .catch(() => {
-        /* Stay on the create screen; the claim call reports real failures. */
+      .catch((failure) => {
+        if (alive && isDaemonUnreachable(failure)) {
+          setUnreachable(true);
+        }
+        /* Otherwise stay on the create screen; the claim call reports real failures. */
       });
     return () => {
       alive = false;
     };
-  }, [code]);
+  }, [code, authCheck]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -73,6 +81,11 @@ export function WelcomePage({ code, onLoggedIn }: WelcomePageProps) {
       announce(passwordSet ? "New password set." : "Password created.");
       onLoggedIn(session.csrf);
     } catch (failure) {
+      if (isDaemonUnreachable(failure)) {
+        setUnreachable(true);
+        announce("Could not reach Lana.");
+        return;
+      }
       if (isErrorCode(failure, "link_expired")) {
         setExpired(true);
         announce("This link has expired.");
@@ -88,11 +101,38 @@ export function WelcomePage({ code, onLoggedIn }: WelcomePageProps) {
     }
   }
 
+  if (unreachable) {
+    return (
+      <SetupShell step="unlock" variant="door">
+        <UnreachableCard
+          onRetry={() => setAuthCheck((value) => value + 1)}
+        />
+      </SetupShell>
+    );
+  }
+
   if (expired) {
     return (
       <SetupShell step="unlock" variant="door">
-        <h1>This link has expired</h1>
-        <p className="sub">Restart lana to get a new one.</p>
+        <RecoveryCard
+          icon="link"
+          title="This sign-in link has expired"
+          body="Sign-in links work once and expire after a short time. Nothing in Lana changed."
+          actions={
+            <>
+              <Button variant="primary" size="lg" block as="a" href="#/login">
+                Sign in with password
+              </Button>
+              <p className="auth-foot">
+                <a className="link" href="#/forgot">
+                  Forgot password?
+                </a>
+              </p>
+            </>
+          }
+        >
+          <NewLinkRows />
+        </RecoveryCard>
       </SetupShell>
     );
   }
