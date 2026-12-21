@@ -87,6 +87,7 @@ export const SETUP_STEPS = [
   "agent",
   "persona",
   "ready",
+  "review",
 ] as const;
 
 export type RouteView =

@@ -6,17 +6,20 @@ import { cn } from "../ui/gr8r";
    in views/login.tsx. Every step is a hash route under #/setup/{step};
    app/App.tsx owns the route table. */
 
-export const STEP_TOTAL = 5;
+export const STEP_TOTAL = 3;
 
-/* "provider" is the rev 2 name of the connect step. */
+/* The old model, agent, persona, and ready steps redirect to Review; they
+   count as step 3 when an old link still renders the shell. "provider" is
+   the rev 2 name of the connect step. */
 const STEP_NUMBER: Record<string, number> = {
   unlock: 1,
   provider: 2,
   connect: 2,
+  review: 3,
   model: 3,
-  agent: 4,
-  persona: 4,
-  ready: 5,
+  agent: 3,
+  persona: 3,
+  ready: 3,
 };
 
 export function go(step: string): void {
