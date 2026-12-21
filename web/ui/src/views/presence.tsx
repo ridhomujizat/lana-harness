@@ -254,6 +254,8 @@ export interface RoomsState {
   byName: Record<string, RoomRow>;
   connected: boolean;
   loading: boolean;
+  /* The last rooms load failed and no rows arrived yet. */
+  error: boolean;
 }
 
 function indexRows(rows: RoomRow[]): Record<string, RoomRow> {
@@ -276,6 +278,7 @@ let roomsState: RoomsState = {
   byName: {},
   connected: false,
   loading: true,
+  error: false,
 };
 
 const listeners = new Set<() => void>();
@@ -319,9 +322,10 @@ function setState(patch: Partial<RoomsState>): void {
 async function poll(): Promise<void> {
   try {
     const rows = await listRooms();
-    setState({ rows, byName: indexRows(rows), loading: false });
+    setState({ rows, byName: indexRows(rows), loading: false, error: false });
   } catch {
-    /* Keep the last rows; the next tick retries. */
+    /* Keep the last rows; the next tick or Try again retries. */
+    setState({ loading: false, error: true });
   }
 }
 
@@ -360,7 +364,7 @@ function ensureStream(): void {
       roomsEventSeen = true;
       clearSlowTimer();
       stopPolling();
-      setState({ rows, byName: indexRows(rows), loading: false });
+      setState({ rows, byName: indexRows(rows), loading: false, error: false });
     },
     onRoom(row) {
       const exists = roomsState.rows.some((item) => item.name === row.name);
@@ -368,7 +372,7 @@ function ensureStream(): void {
         ? roomsState.rows.map((item) => (item.name === row.name ? row : item))
         : [...roomsState.rows, row];
       const sorted = sortRooms(rows);
-      setState({ rows: sorted, byName: indexRows(sorted), loading: false });
+      setState({ rows: sorted, byName: indexRows(sorted), loading: false, error: false });
     },
     onState(connected) {
       setState({ connected });
@@ -428,6 +432,33 @@ export function useRooms(): RoomsState {
    (spec 47 New group room, Room settings). */
 export function refreshRooms(): Promise<void> {
   return poll();
+}
+
+/* The Chats list's in-page Try again: show the loading state while the retry
+   runs, then the rows or the error card again. */
+export function retryRooms(): Promise<void> {
+  setState({ loading: true, error: false });
+  return poll();
+}
+
+/* The one rule for "Needs you": a room is waiting on the owner when its
+   presence is waiting or reports a problem. The Chats filter and count and
+   the sidebar badge read this. */
+export function roomNeedsYou(row: RoomRow): boolean {
+  const state = row.presence ? row.presence.state : "";
+  return state === "waiting" || state === "problem";
+}
+
+/* Tests reset the shared store between cases. */
+export function resetRoomsStore(): void {
+  clearSlowTimer();
+  stopPolling();
+  if (stream) {
+    stream.close();
+    stream = null;
+  }
+  roomsEventSeen = false;
+  roomsState = { rows: [], byName: {}, connected: false, loading: true, error: false };
 }
 
 /* The shared room list can still predate the new agent when the route

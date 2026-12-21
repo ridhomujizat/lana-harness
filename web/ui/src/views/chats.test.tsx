@@ -40,6 +40,7 @@ import type { StreamHandlers } from "../api/client";
 import {
   archiveRoom,
   clearRoom,
+  listRooms,
   openRoomsStream,
   roomSegments,
   sendToRoom,
@@ -49,6 +50,7 @@ import { listEvents } from "../api/sessions";
 import type { SessionEvent } from "../api/sessions";
 import { cancelTurn } from "../api/turns";
 import { ChatsPage } from "./chats";
+import { resetRoomsStore, roomNeedsYou } from "./presence";
 
 /* A room name that matches no row keeps the list rendered without mounting the
    timeline, so the list assertions are unambiguous. */
@@ -656,5 +658,101 @@ describe("Chat archive and clear (spec 85)", () => {
     render(<ChatsPage roomName={NO_ROOM} />);
 
     expect(await screen.findByText("Chat cleared")).toBeTruthy();
+  });
+});
+
+describe("Chats list History and load error (UX 4-0, 2B)", () => {
+  beforeEach(() => {
+    resetRoomsStore();
+    vi.mocked(listRooms).mockReset();
+  });
+
+  it("renders a History row pinned at the end of the list and links to sessions", async () => {
+    installRows([room()]);
+
+    const { container } = render(<ChatsPage roomName={NO_ROOM} />);
+    expect(await screen.findByText("dana")).toBeTruthy();
+
+    const history = screen.getByRole("link", { name: /Older and archived conversations/ });
+    expect(history.getAttribute("href")).toBe("#/sessions");
+    expect(history.textContent).toContain("History");
+    expect(history.textContent).toContain("Older and archived conversations");
+    expect(history.querySelectorAll("svg.i").length).toBe(2);
+    const body = container.querySelector(".rooms-list-body");
+    expect(body?.lastElementChild?.querySelector(".rooms-history")).toBe(history);
+  });
+
+  it("shows the load error card only after loading fails, and Try again retries", async () => {
+    vi.mocked(openRoomsStream).mockImplementation(() => ({ close: () => {} }));
+    vi.mocked(listRooms).mockRejectedValueOnce(new Error("offline"));
+
+    render(<ChatsPage roomName={NO_ROOM} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByText("Couldn't load chats")).toBeTruthy();
+    expect(
+      screen.getByText("The list didn't load. Try again, or reload the page.")
+    ).toBeTruthy();
+    expect(screen.queryByText("dana")).toBeNull();
+
+    vi.mocked(listRooms).mockResolvedValueOnce([room({ name: "dana" })]);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText("dana")).toBeTruthy();
+    expect(screen.queryByText("Couldn't load chats")).toBeNull();
+    expect(vi.mocked(listRooms)).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the exported Needs you rule for the filter count and the rows", async () => {
+    const rows = [
+      room({
+        name: "dana",
+        presence: {
+          state: "waiting",
+          label: "Waiting for your answer",
+          since: 0,
+          session_id: "s1",
+        },
+      }),
+      room({
+        name: "opi",
+        presence: {
+          state: "problem",
+          label: "provider returned 429",
+          since: 0,
+          session_id: "s2",
+        },
+      }),
+      room({
+        name: "cody",
+        presence: {
+          state: "working",
+          label: "Running bash",
+          since: 0,
+          session_id: "s3",
+        },
+      }),
+      room({
+        name: "ada",
+        presence: {
+          state: "online",
+          label: "Active 1 min ago",
+          since: 0,
+          session_id: "s4",
+        },
+      }),
+    ];
+    installRows(rows);
+
+    const { container } = render(<ChatsPage roomName={NO_ROOM} />);
+    expect(await screen.findByRole("tab", { name: "Needs you 2" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Needs you 2" }));
+    const shown = Array.from(container.querySelectorAll(".rooms-rows .rooms-row-name")).map(
+      (node) => node.textContent
+    );
+    expect(shown).toEqual(rows.filter(roomNeedsYou).map((row) => row.name));
+    expect(shown).toEqual(["dana", "opi"]);
   });
 });
