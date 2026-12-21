@@ -17,7 +17,7 @@ import { getUsage, type Usage } from "../api/usage";
 import { Popover } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { AgentLogo } from "./agent-logo";
-import { SOURCES, tokensText } from "./home";
+import { SOURCES, tokensText } from "./usage-page";
 import { ANTIGRAVITY_KIND, CLAUDE_CODE_KIND, familyLabel, type ProviderShape } from "./router/presets";
 import { PlanWindows, accountWindows, balanceText, creditText, planLabel, planLine } from "./router/limits";
 import { ProviderMark, providerIndex } from "./router/provider-logo";
