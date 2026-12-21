@@ -8,7 +8,7 @@ import { Badge, Button } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { AgentAvatar } from "./agent-avatar";
 import { displayLabel } from "./agent-label";
-import { useRooms } from "./presence";
+import { roomNeedsYou, useRooms } from "./presence";
 import { money } from "./usage-page";
 
 /* Home (plan step 4): the owner's decision feed. It waits on the rooms whose
@@ -256,7 +256,9 @@ export function HomePage() {
   const decisions = useMemo<DecisionItem[]>(() => {
     const items = new Map<string, DecisionItem>();
     for (const row of activeRows) {
-      if (!row.presence || row.presence.state !== "waiting") {
+      /* The same rule as the Chats pill and the sidebar badge, so the counts
+         agree: waiting on the owner, or a problem the owner should look at. */
+      if (!row.presence || !roomNeedsYou(row)) {
         continue;
       }
       const id = "chat:" + row.name;
@@ -270,7 +272,9 @@ export function HomePage() {
         color: roomColor(row),
         who: displayLabel(row),
         where: "Chats",
-        label: row.presence.label || "Waiting for you",
+        label:
+          row.presence.label ||
+          (row.presence.state === "problem" ? "Something went wrong" : "Waiting for you"),
         timing: waitingSince(row.presence.since),
         href: "#/chats/" + encodeURIComponent(row.name),
       });
