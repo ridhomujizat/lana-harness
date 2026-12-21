@@ -1,7 +1,8 @@
 # Spec 95: Multi-device (Lana on two laptops)
 
-- **Status**: Approved r1 (owner, 2026-12-21: "approve semua"). REQ-MDV-061 corrected the same day: Knowledge pages
-  have no edit action today, so remote pages are read-only.
+- **Status**: Approved r2 (2026-12-22: implemented on development in d65c910a, which the owner pushed and released). r1 approved by the owner ("approve semua"); r2 adds the home network path and
+  the per-laptop Connection setting (D2 revised, D13, D14, REQ-MDV-090…097), asked by the owner the same day.
+  REQ-MDV-061 was corrected in r1: Knowledge pages have no edit action today, so remote pages are read-only.
 - **Branch**: `docs/multi-device`, from `development` (0.6.0-beta.38, a64f1dd2).
 - **Design**: FigCraft page "Multi-device" in `design/lana-design-system.figcraft`, frames MD·0 to MD·13
   (r3, after two design audits). MD·0 holds the decisions and the rule below.
@@ -19,7 +20,7 @@ or open its web UI in a separate browser tab through spec 57.
 | # | Question | Answer |
 |---|---|---|
 | D1 | How do the two Lanas relate? | Equal peers. Each Lana is complete and keeps working when the other is off. |
-| D2 | Network | Tailscale only. No LAN discovery, no SSH. |
+| D2 | Network (revised r2) | The home network (same LAN) or Tailscale, chosen per laptop (D13). No SSH. |
 | D3 | First link | Settings › Devices › Link a laptop: pick a Lana found on the tailnet, type the 6-digit code it shows. |
 | D4 | Workbench | Terminals of both laptops in one list, grouped per laptop. A new terminal can start on either laptop. Full control, no unlock. |
 | D5 | Agents | An agent runs on the laptop where it is stored. Agents of the other laptop show in Chats with a laptop label and can be chatted with. |
@@ -30,6 +31,8 @@ or open its web UI in a separate browser tab through spec 57.
 | D10 | Router | Accounts stay per laptop. An API key can be copied to a linked laptop that is online. Sign-ins (Claude, Codex, Antigravity) cannot be copied. |
 | D11 | Install on NixOS | A NixOS module in the Lana flake, and `lana service install` for other Linux and macOS. |
 | D12 | Older Lana on the other laptop | Stay linked. Hide what the older one cannot do and say how to update. |
+| D13 | Path between laptops (r2) | Manual per laptop: Auto (home network when both are on it, Tailscale when apart), Home network only, Tailscale only. |
+| D14 | What the owner sees of the path (r2) | Only Online or Offline, never the path or latency. A toast when a laptop goes offline. |
 
 ## The baseline rule
 
@@ -41,19 +44,21 @@ or open its web UI in a separate browser tab through spec 57.
   agents, knowledge pages and tool calls, "Copy to…" in Router, the remote tools of agents.
 - **REQ-MDV-003** The local laptop is never named outside Settings › Devices. The sidebar brand stays as today.
 - **REQ-MDV-004** Offline is shown only (a) for a remote terminal or remote chat that was open when its laptop went
-  away, and (b) in Settings › Devices, which always lists every linked laptop.
+  away, (b) in Settings › Devices, which always lists every linked laptop, and (c) as one toast when a laptop goes
+  offline (REQ-MDV-097).
 
 ## Linking
 
-- **REQ-MDV-010** A Lana can be linked only to a Lana on the same tailnet whose Tailscale login is the same as the
-  local daemon's login. Requests between linked daemons travel through Tailscale Serve (spec 57) over HTTPS. The
-  daemon keeps listening on loopback only.
+- **REQ-MDV-010** A Lana can be linked to a Lana found on the same home network (REQ-MDV-093) or on the same tailnet
+  with the same Tailscale login. Over Tailscale, requests travel through Tailscale Serve (spec 57) over HTTPS. Over
+  the home network, they use the peer listener of REQ-MDV-092. Browser routes stay on loopback only.
 - **REQ-MDV-011** The Settings nav gets **Devices** in the Workspace group, after Remote access (MD·1). Its header
   has the title, one line of description and a "Link a laptop" button. It lists this laptop ("This laptop"
-  tag, host name, Lana version) and every linked laptop (name, ts.net host, version, linked date, Online or
-  "Offline · last seen …", agent and space counts while online, Unlink).
-- **REQ-MDV-012** "Link a laptop" opens a dialog (MD·2) that lists tailnet devices of the same login. A device that
-  answers as Lana is linkable. A device without Lana says so ("Lana is not running there"). A phone says "Open
+  tag, host name, Lana version) and every linked laptop (name, host, version, Online or "Offline · last seen …",
+  agent and space counts while online, the Connection select of REQ-MDV-090, Unlink).
+- **REQ-MDV-012** "Link a laptop" opens a dialog (MD·2) that lists Lanas found on this network ("On this network")
+  and tailnet devices of the same login ("On Tailscale"). A laptop found both ways is one row, under "On this
+  network", with "also on Tailscale". A device that answers as Lana is linkable. A device without Lana says so ("Lana is not running there"). A phone says "Open
   Lana there in the browser instead". The dialog has Look again and a help text naming the NixOS option.
 - **REQ-MDV-013** Pairing (MD·3): choosing Link asks the other Lana to show a 6-digit code. The other laptop shows
   it in a dialog over any Lana page and as a system notification, with "Don't link". The owner types the code on
@@ -64,8 +69,8 @@ or open its web UI in a separate browser tab through spec 57.
   valid one, even from the same tailnet login.
 - **REQ-MDV-015** Unlink on either laptop removes the link on that laptop at once and tells the other laptop when it
   is online. After an unlink, the removed laptop's secret is refused on both sides.
-- **REQ-MDV-016** Linking needs Tailscale Serve on both laptops. When Serve is off on this laptop, Link a laptop
-  turns it on the same way spec 57 Enable does. Browser remote access (spec 57 `[web.remote] enabled`) stays a
+- **REQ-MDV-016** A Tailscale path needs Tailscale Serve on both laptops. When a link may use Tailscale (Auto or
+  Tailscale only) and Serve is off on this laptop, Lana turns it on the same way spec 57 Enable does. Browser remote access (spec 57 `[web.remote] enabled`) stays a
   separate setting: with it off, browsers from the tailnet are still refused, and only requests from linked
   laptops (REQ-MDV-014) are accepted.
 - **REQ-MDV-017** The protocol works for more than two laptops. The UI is tuned for two.
@@ -84,7 +89,7 @@ or open its web UI in a separate browser tab through spec 57.
 - **REQ-MDV-030** While a laptop is online, its spaces show in the space list under a group named after that
   laptop, after Other spaces (MD·4). Its terminals show inside its spaces exactly like local ones (Needs you,
   Running, Idle, tab strip, pane header, Files, Changes), plus a laptop chip on the space switcher and the pane
-  header, and "NixOS laptop connected · <ms>" in the footer.
+  header, and "NixOS laptop online" in the footer.
 - **REQ-MDV-031** Opening a remote space shows that laptop's terminals, files, git changes and previews. Typing,
   resize, restart, close, Files, Changes and FigCraft preview all act on that laptop.
 - **REQ-MDV-032** The ⌘T launcher (MD·5) gets an "on <laptop>" chip after the folder chip, defaulting to the laptop
@@ -152,6 +157,30 @@ or open its web UI in a separate browser tab through spec 57.
 - **REQ-MDV-082** `lana service install` writes and starts a systemd user unit on Linux and a launchd agent on macOS
   for the running binary. `lana service uninstall` stops and removes it. `lana service status` prints its state.
 
+## Connection (r2)
+
+- **REQ-MDV-090** Each linked laptop has a Connection setting in Settings › Devices (MD·14): **Auto** (default),
+  **Home network only**, **Tailscale only**. A change applies at once, without a relink.
+- **REQ-MDV-091** Auto uses the home network when the other laptop answers there (its last known LAN address, or a
+  fresh discovery), and Tailscale otherwise. Lana re-checks the path on every status check (REQ-MDV-020) and after
+  any failed request. Home network only never uses Tailscale; Tailscale only never uses the home network.
+- **REQ-MDV-092** While at least one link may use the home network, or while the Link dialog is open, the daemon
+  opens a peer listener on its LAN addresses (default port 18301). It serves only the peer routes and proxied
+  targets of the API contract, over TLS with a certificate made by Lana. Browser routes are never served there.
+  When no link may use the home network, the listener is closed.
+- **REQ-MDV-093** While the peer listener is open, Lana announces itself on the home network (mDNS) with its id,
+  name and version, and finds other Lanas the same way.
+- **REQ-MDV-094** Linking over the home network uses the same code flow (REQ-MDV-013) and works without Tailscale.
+  At link time each laptop stores the other's certificate fingerprint and from then on accepts only that
+  certificate on the home network. A link made on one path can use the other path later without relinking.
+- **REQ-MDV-095** Status answers carry the laptop's current LAN addresses, so Auto can find it again after its
+  address changes.
+- **REQ-MDV-096** The owner never sees the path or latency (D14). A path switch is silent: open terminals, chats and
+  streams reconnect by themselves, and the laptop stays Online as long as one allowed path answers.
+- **REQ-MDV-097** When a linked laptop goes from Online to Offline, one toast says "<laptop> is offline" with one line
+  of what is hidden (MD·15). No toast for coming online or for a path switch. The toast shows on every open Lana
+  page, once per change.
+
 ## Non-goals
 
 - Copying chats, agents, workflows, skills or MCP settings between laptops.
@@ -159,7 +188,8 @@ or open its web UI in a separate browser tab through spec 57.
   settings.
 - System notifications for remote Needs you (the Home and chat rows are enough for r1).
 - A cache or queue for offline laptops (D9).
-- LAN or SSH transport (D2).
+- SSH transport (D2).
+- Showing the path or latency anywhere (D14).
 
 ## Acceptance
 
@@ -180,6 +210,11 @@ or open its web UI in a separate browser tab through spec 57.
 - **AC-MDV-08** A NixOS laptop with an older Lana stays linked, its remote tools are hidden, and Devices shows the
   update hint.
 - **AC-MDV-09** On NixOS, `services.lana.enable = true` and `nixos-rebuild switch` start Lana as a user service.
+- **AC-MDV-10** With Connection = Auto, at home with Tailscale stopped on both laptops, the link stays Online and a
+  remote terminal keeps working. Taking the NixOS laptop away (Tailscale on) keeps it Online with no toast; the open
+  terminal reconnects within 10 seconds.
+- **AC-MDV-11** With Connection = Home network only, away from home the laptop is Offline and one toast says so.
+  With Tailscale only, at home the link works with the LAN peer listener closed.
 
 ## Open questions
 
