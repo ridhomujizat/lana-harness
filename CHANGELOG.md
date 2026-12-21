@@ -7,6 +7,15 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.39] - 2026-12-22
+
+### Added
+
+- Multi-device (spec 95): link two Lanas from Settings › Devices with a 6-digit code shown on the other laptop. Each linked laptop has a Connection setting: Auto (home network when both laptops are on it, Tailscale when apart), Home network only, or Tailscale only. Lana shows only Online or Offline, plus one toast when a laptop goes offline.
+- While a linked laptop is online: its Workbench spaces and terminals (files, changes, previews) in the same list under its name, an "on <laptop>" choice in the ⌘T launcher, its agents in Chats and Home with a laptop label, its Knowledge pages in Pages and Graph, and "Copy to <laptop>" for Router API keys. With no laptop online, Lana looks exactly as before.
+- Agents can run commands, read and edit files, and use MCP tools on a linked laptop (`laptop_bash`, `laptop_files`, `laptop_mcp`) without an approval step; the other laptop's hardline rules still refuse dangerous calls, and each laptop can turn this off.
+- `lana service install|uninstall|status` (systemd user unit on Linux, launchd on macOS), and the flake now exports `packages.lana` and `nixosModules.lana` (`services.lana.enable`).
+
 ## [0.6.0-beta.38] - 2026-12-21
 
 ### Added
