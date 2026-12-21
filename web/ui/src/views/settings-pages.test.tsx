@@ -204,7 +204,7 @@ describe("settings pages", () => {
     render(
       <SettingsRestartDialog onClose={onClose} onRestarted={onRestarted} />
     );
-    const restart = screen.getByRole("button", { name: "Restart daemon" });
+    const restart = screen.getByRole("button", { name: "Restart Lana" });
     await waitFor(() => {
       expect((restart as HTMLButtonElement).disabled).toBe(false);
     });

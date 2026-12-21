@@ -26,6 +26,7 @@ import type { ModelOption } from "./model-picker";
 import { planLabel } from "./router/limits";
 import { CLAUDE_CODE_ID, presetById } from "./router/presets";
 import { SetupShell, StepHeading, go } from "./setup-shell";
+import { UnreachableCard } from "./unreachable";
 import { BACKGROUND_NOTE, modelOptions, providerFace } from "./setup-models";
 import {
   CLAUDE_CODE_DEFAULT,
@@ -131,22 +132,10 @@ function RestartPanel({ phase, error, onRetry }: RestartPanelProps) {
       </div>
     );
   }
-  return (
-    <div className="auth-restart" role="alert">
-      <span className="auth-restart-ic" aria-hidden="true">
-        <Ic name="circle-alert" size={20} />
-      </span>
-      <h1 className="auth-restart-title">The daemon did not answer</h1>
-      <p className="auth-restart-text">{errorMessage(error)}</p>
-      <p className="hint">
-        If lana is still starting, check again. You can also restart it from the
-        terminal.
-      </p>
-      <Button variant="secondary" onClick={onRetry}>
-        Check again
-      </Button>
-    </div>
-  );
+  /* The daemon did not answer after the restart: the shared unreachable card
+     (2B). The poll error itself is not shown to the owner. */
+  void error;
+  return <UnreachableCard onRetry={onRetry} />;
 }
 
 type SetupPhase = "edit" | "restarting" | "restart-error";
