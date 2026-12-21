@@ -7,7 +7,7 @@ import { Ic } from "../ui/icons";
 import { Button } from "../ui/gr8r";
 import { SetupShell } from "./setup";
 import { PasswordField } from "./login";
-import { NewLinkRows, RecoveryCard } from "./recovery";
+import { SetupLinkRows, RecoveryCard } from "./recovery";
 import { UnreachableCard, isDaemonUnreachable } from "./unreachable";
 
 /* Create the password from the sign-in link (REQ-WLG-002, mockup 1). The link
@@ -26,7 +26,7 @@ export interface WelcomePageProps {
 export function WelcomePage({ code, onLoggedIn }: WelcomePageProps) {
   const announce = useAnnounce();
   const [expired, setExpired] = useState(!code);
-  const [passwordSet, setPasswordSet] = useState(false);
+  const [passwordSet, setPasswordSet] = useState<boolean | null>(null);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [passwordError, setPasswordError] = useState("");
@@ -37,9 +37,6 @@ export function WelcomePage({ code, onLoggedIn }: WelcomePageProps) {
   const [authCheck, setAuthCheck] = useState(0);
 
   useEffect(() => {
-    if (!code) {
-      return undefined;
-    }
     let alive = true;
     authState()
       .then((state) => {
@@ -52,7 +49,7 @@ export function WelcomePage({ code, onLoggedIn }: WelcomePageProps) {
         if (alive && isDaemonUnreachable(failure)) {
           setUnreachable(true);
         }
-        /* Otherwise stay on the create screen; the claim call reports real failures. */
+        /* Otherwise keep the safe default: treat the password as set. */
       });
     return () => {
       alive = false;
@@ -114,25 +111,33 @@ export function WelcomePage({ code, onLoggedIn }: WelcomePageProps) {
   if (expired) {
     return (
       <SetupShell step="unlock" variant="door">
-        <RecoveryCard
-          icon="link"
-          title="This sign-in link has expired"
-          body="Sign-in links work once and expire after a short time. Nothing in Lana changed."
-          actions={
-            <>
-              <Button variant="primary" size="lg" block as="a" href="#/login">
-                Sign in with password
-              </Button>
-              <p className="auth-foot">
-                <a className="link" href="#/forgot">
-                  Forgot password?
-                </a>
-              </p>
-            </>
-          }
-        >
-          <NewLinkRows />
-        </RecoveryCard>
+        {passwordSet === false ? (
+          <RecoveryCard
+            icon="link"
+            title="This setup link has expired"
+            body="Setup links work once and expire after a short time. Nothing in Lana changed."
+          >
+            <SetupLinkRows />
+          </RecoveryCard>
+        ) : (
+          <RecoveryCard
+            icon="link"
+            title="This link has expired"
+            body="You already have a password. Sign in with it."
+            actions={
+              <>
+                <Button variant="primary" size="lg" block as="a" href="#/login">
+                  Sign in with password
+                </Button>
+                <p className="auth-foot">
+                  <a className="link" href="#/forgot">
+                    Forgot password?
+                  </a>
+                </p>
+              </>
+            }
+          />
+        )}
       </SetupShell>
     );
   }

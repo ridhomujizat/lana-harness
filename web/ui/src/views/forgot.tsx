@@ -7,12 +7,12 @@ import { Ic } from "../ui/icons";
 import { Button, Field, Input } from "../ui/gr8r";
 import { SetupShell } from "./setup";
 import { PasswordField } from "./login";
-import { NewLinkRows } from "./recovery";
+import { ResetPasswordRow } from "./recovery";
 import { UnreachableCard, isDaemonUnreachable } from "./unreachable";
 
 /* Forgot password (REQ-WLG-004, REQ-WLG-005, mockups 3 and 4). The owner picks
-   a Telegram code or follows the two rows for a new sign-in link, then sets a
-   new password. The Telegram row only appears while GET /v1/auth/state
+   a Telegram code or follows the Terminal command for a new password, then
+   sets a new password. The Telegram row only appears while GET /v1/auth/state
    reports it is available. */
 
 const MIN_PASSWORD = 8;
@@ -239,7 +239,7 @@ export function ForgotPage({ onLoggedIn }: ForgotPageProps) {
         </ul>
       ) : null}
 
-      <NewLinkRows />
+      <ResetPasswordRow />
 
       {error ? (
         <div className="alert danger" role="alert">

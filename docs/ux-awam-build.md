@@ -119,12 +119,18 @@ link under them.
 
 ## Contract: recovery (2B)
 
-- Expired sign-in link: title "This sign-in link has expired", body "Sign-in
-  links work once and expire after a short time. Nothing in Lana changed."
-  Section GET A NEW LINK with two rows: "Lana app on this Mac" → "Open Lana
-  from the Λ icon in the menu bar."; "Started from Terminal" → "Run
-  `lana web reset-login`". Primary "Sign in with password", link "Forgot
-  password?". Never offer restart on a public page.
+- Expired link: with a password set (or when the auth state cannot be loaded,
+  the safe default), title "This link has expired", body "You already have a
+  password. Sign in with it.", primary "Sign in with password", link "Forgot
+  password?", and no new-link rows. Before any password exists, title "This
+  setup link has expired", body "Setup links work once and expire after a
+  short time. Nothing in Lana changed.", section GET A NEW SETUP LINK with
+  rows "Lana app on this Mac" → "Quit Lana from the menu bar and open it again.
+  It opens a new setup link." and "Started from Terminal" → "Run
+  `lana web reset-login`", and no "Sign in with password" button. Forgot
+  password: Terminal row → "Run `lana web reset-login`", followed by "It opens
+  a page where you choose a new password. Your old password stops working once
+  you save the new one." Never offer restart on a public page.
 - Lana not reachable: title "Lana isn't answering", body "This page can't
   reach Lana on this computer. If you typed a message, copy it before you
   reload the page." Rows: "Lana app" → "Open the Lana app. It starts Lana for

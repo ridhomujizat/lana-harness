@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 describe("forgot page", () => {
-  it("hides the Telegram row and shows the new-link rows with no restart action", async () => {
+  it("hides the Telegram row and shows the Terminal reset row with the password consequence", async () => {
     mockedAuthState.mockResolvedValue({
       password_set: true,
       telegram_reset: false,
@@ -33,13 +33,15 @@ describe("forgot page", () => {
 
     expect(await screen.findByText("Reset your password")).toBeTruthy();
     expect(screen.queryByText("Send a code to Telegram")).toBeNull();
-    expect(screen.getByText("GET A NEW LINK")).toBeTruthy();
-    expect(screen.getByText("Lana app on this Mac")).toBeTruthy();
-    expect(
-      screen.getByText("Open Lana from the Λ icon in the menu bar.")
-    ).toBeTruthy();
-    expect(screen.getByText("Started from Terminal")).toBeTruthy();
+    expect(screen.getByText("Terminal")).toBeTruthy();
     expect(screen.getByText("lana web reset-login").tagName).toBe("CODE");
+    expect(
+      screen.getByText(
+        "It opens a page where you choose a new password. Your old password stops working once you save the new one."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText("GET A NEW LINK")).toBeNull();
+    expect(screen.queryByText("Lana app on this Mac")).toBeNull();
     expect(screen.queryByText(/restart/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /restart/i })).toBeNull();
     expect(

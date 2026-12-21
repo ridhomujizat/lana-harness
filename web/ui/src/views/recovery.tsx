@@ -68,18 +68,35 @@ export function RunCode({
   );
 }
 
-/* The GET A NEW LINK rows shared by the expired sign-in link and the forgot
-   password screen. Neither public page offers a restart action. */
-export function NewLinkRows() {
+/* The first-run expired setup link: there is no password yet, so the owner
+   needs a new setup link. Neither public page offers a restart action. */
+export function SetupLinkRows() {
   return (
-    <section className="recovery-rows" aria-label="GET A NEW LINK">
-      <div className="recovery-label">GET A NEW LINK</div>
+    <section className="recovery-rows" aria-label="GET A NEW SETUP LINK">
+      <div className="recovery-label">GET A NEW SETUP LINK</div>
       <RecoveryRow label="Lana app on this Mac">
-        Open Lana from the Λ icon in the menu bar.
+        Quit Lana from the menu bar and open it again. It opens a new setup
+        link.
       </RecoveryRow>
       <RecoveryRow label="Started from Terminal">
         <RunCode command="lana web reset-login" />
       </RecoveryRow>
+    </section>
+  );
+}
+
+/* Forgot password: the Terminal command opens a page that sets a new password,
+   so say plainly that the old one stops working. */
+export function ResetPasswordRow() {
+  return (
+    <section className="recovery-rows" aria-label="Reset from Terminal">
+      <RecoveryRow label="Terminal">
+        <RunCode command="lana web reset-login" />
+      </RecoveryRow>
+      <div className="recovery-row-value">
+        It opens a page where you choose a new password. Your old password
+        stops working once you save the new one.
+      </div>
     </section>
   );
 }

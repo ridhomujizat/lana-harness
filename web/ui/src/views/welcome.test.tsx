@@ -44,36 +44,97 @@ describe("welcome page", () => {
     expect(onLoggedIn).toHaveBeenCalledWith("csrf-value");
   });
 
-  it("shows the expired screen without a form when the link has no code", async () => {
+  it("shows the password variant when the link has expired and a password exists", async () => {
+    mockedAuthState.mockResolvedValue({
+      password_set: true,
+      telegram_reset: false,
+      locked_until: null,
+    });
     render(<WelcomePage onLoggedIn={vi.fn()} />);
 
     expect(
       await screen.findByRole("heading", {
         level: 1,
-        name: "This sign-in link has expired",
+        name: "This link has expired",
+      })
+    ).toBeTruthy();
+    await waitFor(() => {
+      expect(mockedAuthState).toHaveBeenCalled();
+    });
+    expect(
+      screen.getByText("You already have a password. Sign in with it.")
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: "Sign in with password" })
+        .getAttribute("href")
+    ).toBe("#/login");
+    expect(
+      screen.getByRole("link", { name: "Forgot password?" }).getAttribute("href")
+    ).toBe("#/forgot");
+    const text = document.body.textContent || "";
+    expect(text).not.toContain("lana web reset-login");
+    expect(text).not.toContain("GET A NEW SETUP LINK");
+    expect(text).not.toContain("GET A NEW LINK");
+    expect(screen.queryByRole("button", { name: "Create password" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /restart/i })).toBeNull();
+  });
+
+  it("shows the setup-link variant when the link has expired before a password exists", async () => {
+    mockedAuthState.mockResolvedValue({
+      password_set: false,
+      telegram_reset: false,
+      locked_until: null,
+    });
+    render(<WelcomePage onLoggedIn={vi.fn()} />);
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "This setup link has expired",
       })
     ).toBeTruthy();
     expect(
       screen.getByText(
-        "Sign-in links work once and expire after a short time. Nothing in Lana changed."
+        "Setup links work once and expire after a short time. Nothing in Lana changed."
       )
     ).toBeTruthy();
-    expect(screen.getByText("GET A NEW LINK")).toBeTruthy();
+    expect(screen.getByText("GET A NEW SETUP LINK")).toBeTruthy();
     expect(screen.getByText("Lana app on this Mac")).toBeTruthy();
     expect(
-      screen.getByText("Open Lana from the Λ icon in the menu bar.")
+      screen.getByText(
+        "Quit Lana from the menu bar and open it again. It opens a new setup link."
+      )
     ).toBeTruthy();
     expect(screen.getByText("Started from Terminal")).toBeTruthy();
     expect(screen.getByText("lana web reset-login").tagName).toBe("CODE");
-    expect(screen.getByRole("link", { name: "Sign in with password" }).getAttribute("href")).toBe(
-      "#/login"
-    );
-    expect(screen.getByRole("link", { name: "Forgot password?" }).getAttribute("href")).toBe(
-      "#/forgot"
-    );
+    expect(screen.queryByText("Sign in with password")).toBeNull();
     expect(screen.queryByRole("button", { name: "Create password" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /restart/i })).toBeNull();
     expect(screen.queryByText(/restart/i)).toBeNull();
+  });
+
+  it("falls back to the password variant when auth state cannot be loaded", async () => {
+    mockedAuthState.mockRejectedValueOnce(
+      new ApiError(500, "internal_error", "Something went wrong.")
+    );
+    render(<WelcomePage onLoggedIn={vi.fn()} />);
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "This link has expired",
+      })
+    ).toBeTruthy();
+    await waitFor(() => {
+      expect(mockedAuthState).toHaveBeenCalled();
+    });
+    expect(
+      screen.getByText("You already have a password. Sign in with it.")
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Sign in with password" }).getAttribute("href")
+    ).toBe("#/login");
+    expect(document.body.textContent || "").not.toContain("lana web reset-login");
   });
 
   it("shows the expired screen when the link was already used", async () => {
@@ -98,9 +159,10 @@ describe("welcome page", () => {
     expect(
       await screen.findByRole("heading", {
         level: 1,
-        name: "This sign-in link has expired",
+        name: "This setup link has expired",
       })
     ).toBeTruthy();
+    expect(screen.getByText("lana web reset-login").tagName).toBe("CODE");
     expect(screen.queryByRole("button", { name: /restart/i })).toBeNull();
   });
 
