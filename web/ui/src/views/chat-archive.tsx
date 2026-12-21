@@ -13,7 +13,7 @@ import {
 import { Ic } from "../ui/icons";
 import { useSheetDrag } from "../ui/sheet-drag";
 import { displayLabel } from "./agent-label";
-import { PresenceLabel } from "./presence";
+import { PresenceLabel, roomKey } from "./presence";
 import { RoomListRow, RowFace } from "./room-list-row";
 
 /* Spec 85: the archive and clear pieces of the Chats UI. Kept apart from
@@ -218,16 +218,19 @@ export function ArchivedChats({
           <EmptyState size="sm" icon="archive" title="No archived chats" />
         ) : (
           <ul className="rooms-rows">
-            {visible.map((row) => (
-              <li key={row.name}>
+            {visible.map((row) => {
+              const rk = roomKey(row);
+              return (
+              <li key={rk}>
                 <RoomListRow
                   row={row}
                   colors={colors}
-                  href={"#/chats/" + encodeURIComponent(row.name)}
-                  onUnarchive={() => onUnarchive(row)}
+                  href={"#/chats/" + encodeURIComponent(rk)}
+                  onUnarchive={row.device ? undefined : () => onUnarchive(row)}
                 />
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </div>
@@ -348,8 +351,8 @@ export function PhoneChatRow({
   active?: boolean;
   href: string;
   archivedView?: boolean;
-  onArchive: () => void;
-  onClear: () => void;
+  onArchive?: () => void;
+  onClear?: () => void;
   onUnarchive?: () => void;
 }) {
   const [reveal, setReveal] = useState(false);
@@ -357,8 +360,10 @@ export function PhoneChatRow({
   const start = useRef<{ x: number; y: number; time: number } | null>(null);
   const longPress = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppress = useRef(false);
+  const isRemote = Boolean(row.device);
   const archiveLabel = archivedView ? "Unarchive" : "Archive";
-  const showArchive = archivedView || row.name !== "lana";
+  const showArchive = !isRemote && (archivedView || row.name !== "lana");
+  const canOpenSheet = !isRemote && Boolean(onArchive || onClear || onUnarchive);
 
   const cancelLongPress = useCallback(() => {
     if (longPress.current !== null) {
@@ -369,6 +374,9 @@ export function PhoneChatRow({
   useEffect(() => cancelLongPress, [cancelLongPress]);
 
   function onDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!canOpenSheet) {
+      return;
+    }
     start.current = { x: event.clientX, y: event.clientY, time: Date.now() };
     suppress.current = false;
     cancelLongPress();
@@ -418,9 +426,11 @@ export function PhoneChatRow({
         <RoomListRow row={row} colors={colors} active={active} href={href} />
       </div>
       <div className="phone-row-actions" aria-hidden={!reveal}>
-        <button type="button" className="phone-act" onClick={() => setSheet(true)}>
-          More
-        </button>
+        {canOpenSheet ? (
+          <button type="button" className="phone-act" onClick={() => setSheet(true)}>
+            More
+          </button>
+        ) : null}
         {showArchive ? (
           <button
             type="button"
@@ -429,7 +439,7 @@ export function PhoneChatRow({
               if (archivedView) {
                 onUnarchive?.();
               } else {
-                onArchive();
+                onArchive?.();
               }
             }}
           >
@@ -437,7 +447,7 @@ export function PhoneChatRow({
           </button>
         ) : null}
       </div>
-      {sheet ? (
+      {sheet && canOpenSheet ? (
         <ChatSheet
           row={row}
           colors={colors}
@@ -464,13 +474,16 @@ function ChatSheet({
   row: RoomRow;
   colors: Record<string, string>;
   archivedView: boolean;
-  onArchive: () => void;
-  onClear: () => void;
+  onArchive?: () => void;
+  onClear?: () => void;
   onUnarchive?: () => void;
   onClose: () => void;
 }) {
   const { attach, full, gripProps } = useSheetDrag(onClose);
   const label = displayLabel(row);
+  if (row.device) {
+    return null;
+  }
   return (
     <div className="chat-sheet-wrap" role="dialog" aria-modal="true" aria-label={label}>
       <div className="chat-sheet-scrim" aria-hidden="true" onClick={onClose} />
@@ -489,11 +502,12 @@ function ChatSheet({
         </div>
         <div className="chat-sheet-items">
           {archivedView ? (
+            onUnarchive ? (
             <button
               type="button"
               className="chat-sheet-item"
               onClick={() => {
-                onUnarchive?.();
+                onUnarchive();
                 onClose();
               }}
             >
@@ -503,7 +517,8 @@ function ChatSheet({
                 <span className="chat-sheet-item-sub">Show it in Chats again</span>
               </span>
             </button>
-          ) : row.name === "lana" ? null : (
+            ) : null
+          ) : row.name === "lana" || !onArchive ? null : (
             <button
               type="button"
               className="chat-sheet-item"
@@ -519,6 +534,7 @@ function ChatSheet({
               </span>
             </button>
           )}
+          {onClear ? (
           <button
             type="button"
             className="chat-sheet-item"
@@ -533,6 +549,7 @@ function ChatSheet({
               <span className="chat-sheet-item-sub">Remove every message</span>
             </span>
           </button>
+          ) : null}
           <button
             type="button"
             className="chat-sheet-item"

@@ -185,8 +185,12 @@ func runDaemonLocked(ctx context.Context, stderr io.Writer, signals <-chan os.Si
 		}
 	}
 	webStarted := false
+	var stopDevices func()
 	var webOnce sync.Once
 	shutdownWeb := func(shutdownCtx context.Context) {
+		if stopDevices != nil {
+			stopDevices()
+		}
 		if webServer == nil || !webStarted {
 			return
 		}
@@ -482,6 +486,7 @@ func runDaemonLocked(ctx context.Context, stderr io.Writer, signals <-chan os.Si
 		if code := startWeb(runCtx, webServer, stderr); code != 0 {
 			return code
 		}
+		stopDevices = setupDevices(runCtx, home, result.Config.Devices, rt, webServer)
 		// The local control secret lets `lana web reset-login` reach this
 		// daemon without a browser session (API-WLG-008, REQ-WLG-006).
 		localSecret, err := newLocalSecret()

@@ -125,6 +125,12 @@ func (e *Engine) Handle(ctx context.Context, in core.ToolsPreExecuteInput, next 
 			return reject(fmt.Sprintf("deny rule: %s", raw)), nil
 		}
 	}
+	// Remote calls (spec 95 REQ-MDV-051) obey deny rules above, skip local
+	// hardline and approval, and are checked against the target laptop's
+	// hardline floor on arrival.
+	if in.Call.Risk == core.RiskRemote {
+		return allow(core.OutcomeAllowedOnce), nil
+	}
 	// The effective policy is read before the allow rules and grants so a
 	// parent's never policy binds a child even when the child allows the tool.
 	// A session's own never policy still lets its allow rules run

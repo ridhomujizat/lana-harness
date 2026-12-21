@@ -41,6 +41,10 @@ func newFakeTailscale() *fakeTailscale {
 	}}
 }
 
+func (f *fakeTailscale) Peers(context.Context) ([]tailscale.TailnetDevice, error) {
+	return nil, nil
+}
+
 func (f *fakeTailscale) Status(context.Context, string) (tailscale.Status, error) {
 	return tailscale.Status{Installed: true, Running: true}, nil
 }

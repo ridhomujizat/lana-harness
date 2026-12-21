@@ -32,6 +32,9 @@ export interface FaState {
   notif: FaNotif | null;
   /* Bumped to ask the open room's composer to take focus (Reply). */
   focusTick: number;
+  /* Bumped on every explicit openRoom() action so re-picking a room that was
+     already saved as current still replaces an offline fallback pin. */
+  selectTick: number;
 }
 
 export const FA_STORAGE_KEY = "lana.floatingAgent.v1";
@@ -50,6 +53,7 @@ function defaults(): FaState {
     hidden: false,
     notif: null,
     focusTick: 0,
+    selectTick: 0,
   };
 }
 
@@ -145,6 +149,7 @@ export function openRoom(name: string, focus = false): void {
     view: "room",
     notif,
     focusTick: focus ? state.focusTick + 1 : state.focusTick,
+    selectTick: state.selectTick + 1,
   });
 }
 

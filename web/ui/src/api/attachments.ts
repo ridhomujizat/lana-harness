@@ -1,4 +1,5 @@
 import { request } from "./client";
+import { devicePath } from "./devices";
 
 /* Attachment calls of API-ATT-001 and API-ATT-003 (REQ-ATT-006). */
 
@@ -20,7 +21,8 @@ interface UploadAttachmentsResponse {
 export function uploadAttachments(
   id: string,
   files: File[],
-  options?: { signal?: AbortSignal }
+  options?: { signal?: AbortSignal },
+  device?: string
 ): Promise<UploadedAttachment[]> {
   const form = new FormData();
   for (const file of files) {
@@ -28,7 +30,7 @@ export function uploadAttachments(
   }
   return request<UploadAttachmentsResponse>(
     "POST",
-    "/v1/sessions/" + encodeURIComponent(id) + "/attachments",
+    devicePath(device, "/v1/sessions/" + encodeURIComponent(id) + "/attachments"),
     form,
     options && options.signal ? { signal: options.signal } : undefined
   ).then((response) => (response && response.attachments) || []);
@@ -36,14 +38,14 @@ export function uploadAttachments(
 
 /* API-ATT-003: the stored path already starts with attachments/, which the
    route adds back, so it is stripped and every segment is encoded. */
-export function attachmentURL(id: string, path: string): string {
+export function attachmentURL(id: string, path: string, device?: string): string {
   const prefix = "attachments/";
   const rest = path.startsWith(prefix) ? path.slice(prefix.length) : path;
   const encoded = rest
     .split("/")
     .map((segment) => encodeURIComponent(segment))
     .join("/");
-  return "/v1/sessions/" + encodeURIComponent(id) + "/attachments/" + encoded;
+  return devicePath(device, "/v1/sessions/" + encodeURIComponent(id) + "/attachments/" + encoded);
 }
 
 export function attachmentName(path: string): string {

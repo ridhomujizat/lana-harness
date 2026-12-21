@@ -1,4 +1,5 @@
 import { request } from "./client";
+import { devicePath } from "./devices";
 import type { SessionDetail } from "./sessions";
 
 /* Turn calls of API-WEB-007, API-WEB-009, and API-WEB-010. */
@@ -54,10 +55,10 @@ export function sendMessage(
   );
 }
 
-export function cancelTurn(id: string): Promise<CancelTurnResponse> {
+export function cancelTurn(id: string, device?: string): Promise<CancelTurnResponse> {
   return request<CancelTurnResponse>(
     "POST",
-    "/v1/sessions/" + encodeURIComponent(id) + "/cancel"
+    devicePath(device, "/v1/sessions/" + encodeURIComponent(id) + "/cancel")
   );
 }
 
@@ -70,10 +71,10 @@ export function continueSession(id: string): Promise<SendMessageResponse> {
   );
 }
 
-export function compactSession(id: string): Promise<CompactSessionResponse> {
+export function compactSession(id: string, device?: string): Promise<CompactSessionResponse> {
   return request<CompactSessionResponse>(
     "POST",
-    "/v1/sessions/" + encodeURIComponent(id) + "/compact"
+    devicePath(device, "/v1/sessions/" + encodeURIComponent(id) + "/compact")
   );
 }
 

@@ -1,0 +1,270 @@
+/* Multi-device settings, pairing dialogs, and offline toast (spec 95). */
+
+.mdv-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.mdv-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 10px);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.mdv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  flex-wrap: wrap;
+}
+
+.mdv-row + .mdv-row {
+  border-top: 1px solid var(--border);
+}
+
+.mdv-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.mdv-row-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mdv-row-meta {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mdv-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mdv-conn-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.mdv-help {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin: 0;
+  line-height: 1.5;
+}
+
+.mdv-older-banner {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--warning-border, var(--border));
+  background: var(--warning-bg, var(--surface-2));
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mdv-older-banner code {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+
+.mdv-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mdv-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.mdv-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mdv-toggle-text strong {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.mdv-toggle-text span {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+/* Discover dialog (MD·2) */
+.mdv-discover-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.mdv-discover-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.mdv-discover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface);
+}
+
+.mdv-discover-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mdv-discover-info strong {
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.mdv-discover-info span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Pairing code display & input (MD·3) */
+.mdv-pair-code {
+  font-family: var(--font-mono, monospace);
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-align: center;
+  padding: 14px 16px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  margin: 12px 0;
+}
+
+.mdv-pair-expiry {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  text-align: center;
+  margin-bottom: 12px;
+}
+
+.mdv-code-input {
+  font-family: var(--font-mono, monospace);
+  font-size: 22px;
+  letter-spacing: 0.25em;
+  text-align: center;
+}
+
+/* Offline toast (MD·15) */
+.mdv-toast-stack {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 340px;
+}
+
+.mdv-toast {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg, 10px);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+}
+
+.mdv-toast-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mdv-toast-body strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mdv-toast-body span {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+/* Shared inline laptop chip for Workbench, Chats, Knowledge */
+.mdv-laptop-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.mdv-offline-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px 20px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.mdv-offline-state strong {
+  font-size: 14px;
+  color: var(--text);
+}

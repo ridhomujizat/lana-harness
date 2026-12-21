@@ -1,4 +1,5 @@
 import { ApiError, request } from "./client";
+import { devicePath } from "./devices";
 
 /* Spec 55: the Workbench API. Sessions live in the workbench core process;
    the daemon proxies them under /v1/workbench (REQ-WB-040, REQ-WB-041). */
@@ -79,20 +80,20 @@ export interface CreateSessionInput {
 
 export type AttachMode = "control" | "view";
 
-export function listWorkbenchSessions(): Promise<{ sessions: WorkbenchSession[] }> {
-  return request("GET", "/v1/workbench/sessions");
+export function listWorkbenchSessions(device?: string): Promise<{ sessions: WorkbenchSession[] }> {
+  return request("GET", devicePath(device, "/v1/workbench/sessions"));
 }
 
-export function createWorkbenchSession(input: CreateSessionInput): Promise<WorkbenchSession> {
-  return request("POST", "/v1/workbench/sessions", input);
+export function createWorkbenchSession(input: CreateSessionInput, device?: string): Promise<WorkbenchSession> {
+  return request("POST", devicePath(device, "/v1/workbench/sessions"), input);
 }
 
-export function killWorkbenchSession(id: string): Promise<unknown> {
-  return request("DELETE", "/v1/workbench/sessions/" + encodeURIComponent(id));
+export function killWorkbenchSession(id: string, device?: string): Promise<unknown> {
+  return request("DELETE", devicePath(device, "/v1/workbench/sessions/" + encodeURIComponent(id)));
 }
 
-export function restartWorkbenchSession(id: string): Promise<WorkbenchSession> {
-  return request("POST", "/v1/workbench/sessions/" + encodeURIComponent(id) + "/restart");
+export function restartWorkbenchSession(id: string, device?: string): Promise<WorkbenchSession> {
+  return request("POST", devicePath(device, "/v1/workbench/sessions/" + encodeURIComponent(id) + "/restart"));
 }
 
 /* Spec 82 REQ-WAS-002, spec 83 REQ-WAG-003, spec 88 REQ-WCX-004: stops the
@@ -288,17 +289,17 @@ export interface WorkbenchPreview {
   root?: string;
 }
 
-export function previewWorkbenchFile(session: string, link: string, dir?: string): Promise<WorkbenchPreview> {
-  return request("POST", "/v1/workbench/preview", { session, link, dir: dir || undefined });
+export function previewWorkbenchFile(session: string, link: string, dir?: string, device?: string): Promise<WorkbenchPreview> {
+  return request("POST", devicePath(device, "/v1/workbench/preview"), { session, link, dir: dir || undefined });
 }
 
 /* The WebSocket URL of one attachment (REQ-WB-041). Same origin, so the
    session cookie goes with it. */
-export function attachURL(id: string, mode: AttachMode): string {
+export function attachURL(id: string, mode: AttachMode, device?: string): string {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
   return (
-    scheme + "//" + window.location.host + "/v1/workbench/sessions/" +
-    encodeURIComponent(id) + "/attach?mode=" + mode
+    scheme + "//" + window.location.host +
+    devicePath(device, "/v1/workbench/sessions/" + encodeURIComponent(id) + "/attach?mode=" + mode)
   );
 }
 
@@ -316,12 +317,13 @@ const EVENT_TYPES = ["session.created", "session.updated", "session.removed", "l
    (re)connect so the caller can reload the full list. */
 export function subscribeWorkbench(
   onEvent: (event: WorkbenchEvent) => void,
-  onOpen?: () => void
+  onOpen?: () => void,
+  device?: string
 ): () => void {
   if (typeof EventSource === "undefined") {
     return () => {};
   }
-  const source = new EventSource("/v1/workbench/events", { withCredentials: true });
+  const source = new EventSource(devicePath(device, "/v1/workbench/events"), { withCredentials: true });
   const handlers = EVENT_TYPES.map((type) => {
     const handler = (message: MessageEvent) => {
       try {

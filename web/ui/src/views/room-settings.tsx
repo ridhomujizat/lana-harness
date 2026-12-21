@@ -416,6 +416,10 @@ export function RoomSettings({
   const [team, setTeam] = useState<TeamResponse | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
+    if (room.device) {
+      setError("Team settings are managed on " + (room.deviceName || "the linked laptop") + ".");
+      return undefined;
+    }
     let live = true;
     getTeam(room.name)
       .then((t) => live && setTeam(t))
@@ -423,13 +427,14 @@ export function RoomSettings({
     return () => {
       live = false;
     };
-  }, [room.name]);
-  const byName = useMemo(() => new Map(rows.map((row) => [row.name, row])), [rows]);
+  }, [room.name, room.device, room.deviceName]);
+  const localRows = useMemo(() => rows.filter((row) => !row.device), [rows]);
+  const byName = useMemo(() => new Map(localRows.map((row) => [row.name, row])), [localRows]);
   const label = (name: string) => {
     const row = byName.get(name);
     return row ? displayLabel(row) : name;
   };
-  const agents = rows.filter((row) => row.kind !== "team");
+  const agents = localRows.filter((row) => row.kind !== "team");
   const lead = team ? team.lead : room.lead;
   const members = team ? team.members : room.members || [];
   const avatarItems = [lead, ...members].map((name) => ({ name, color: gr8rColor(byName.get(name)?.color) }));

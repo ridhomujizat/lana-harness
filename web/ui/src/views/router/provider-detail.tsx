@@ -8,6 +8,7 @@ import type {
   ProviderTestRequest,
   UsageProviderRow,
 } from "../../api/router";
+import { copyProvider, hasDeviceFeature, useOnlineDevices } from "../../api/devices";
 import { Badge, Button, EmptyState, ErrorState, IconButton, Input, Panel, Toggle } from "../../ui/gr8r";
 import { Ic } from "../../ui/icons";
 import { Alert, SettingsRestartBanner, StatusLine, markSettingsSaved } from "../settings-pages";
@@ -368,6 +369,38 @@ function ConnectionTest({ test }: { test: RowTest | undefined }) {
 
 /* The buttons of a connection: on/off, Test, Edit, Delete, or the delete
    confirm. */
+function CopyToLaptopButtons({ name }: { name: string }) {
+  const online = useOnlineDevices().filter((d) =>
+    hasDeviceFeature(d, "router_copy")
+  );
+  const [status, setStatus] = useState<string | null>(null);
+  if (online.length === 0) {
+    return null;
+  }
+  return (
+    <>
+      {online.map((dev) => (
+        <Button
+          key={dev.id}
+          size="sm"
+          variant="ghost"
+          icon="laptop"
+          aria-label={`Copy ${name} to ${dev.name}`}
+          onClick={() => {
+            setStatus(null);
+            copyProvider(dev.id, name)
+              .then((res) => setStatus(`Copied as ${res.name} on ${dev.name}`))
+              .catch(() => setStatus(`Could not copy to ${dev.name}`));
+          }}
+        >
+          {`Copy to ${dev.name}…`}
+        </Button>
+      ))}
+      {status ? <span className="hint">{status}</span> : null}
+    </>
+  );
+}
+
 function ConnectionActions({ row, handlers }: { row: ProviderRow; handlers: ConnectionHandlers }) {
   const { busy, test, confirming } = handlers;
   const enabled = !row.disabled;
@@ -402,6 +435,7 @@ function ConnectionActions({ row, handlers }: { row: ProviderRow; handlers: Conn
         Test
       </Button>
       <IconButton icon="pencil" size="sm" label={"Edit " + row.name} disabled={busy} onClick={handlers.onEdit} />
+      <CopyToLaptopButtons name={row.name} />
       <IconButton icon="trash-2" size="sm" label={"Delete " + row.name} disabled={busy} onClick={handlers.onAskDelete} />
     </>
   );

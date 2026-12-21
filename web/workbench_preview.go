@@ -103,7 +103,16 @@ func setPreviewHeaders(w http.ResponseWriter) {
 // carry the sandbox CSP of setPreviewHeaders (REQ-WP-006), so securityHeaders
 // must not apply the shell policy with frame-ancestors 'none' to them.
 func isPreviewPath(path string) bool {
-	return path == "/v1/workbench/preview" || strings.HasPrefix(path, previewBasePath)
+	if path == "/v1/workbench/preview" || strings.HasPrefix(path, previewBasePath) {
+		return true
+	}
+	if strings.HasPrefix(path, "/v1/devices/") {
+		if _, after, ok := strings.Cut(strings.TrimPrefix(path, "/v1/devices/"), "/api/"); ok {
+			rel := "/v1/" + after
+			return rel == "/v1/workbench/preview" || strings.HasPrefix(rel, previewBasePath)
+		}
+	}
+	return false
 }
 
 // workbenchPreviewResponse is the POST /v1/workbench/preview answer of

@@ -40,6 +40,7 @@ export const SETTINGS_TABS = [
   /* Spec 89 REQ-WLR-020. */
   "workbench",
   "remote",
+  "devices",
   "secrets",
   "config",
   "audit",

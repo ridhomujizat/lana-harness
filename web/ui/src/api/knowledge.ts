@@ -1,4 +1,5 @@
 import { ApiError, request } from "./client";
+import { devicePath } from "./devices";
 
 /* Knowledge upkeep calls of spec 31 (API-KNU-003 to API-KNU-006). The types are
    written by hand from the Go JSON struct; times are Unix milliseconds and 0
@@ -153,7 +154,8 @@ export interface KnowledgePageDoc {
 export function getKnowledgePages(
   scope: string,
   q: string,
-  limit = 200
+  limit = 200,
+  device?: string
 ): Promise<KnowledgePageList> {
   const params = new URLSearchParams();
   params.set("scope", scope || "all");
@@ -163,14 +165,14 @@ export function getKnowledgePages(
   params.set("limit", String(limit));
   return request<KnowledgePageList>(
     "GET",
-    "/v1/knowledge/pages?" + params.toString()
+    devicePath(device, "/v1/knowledge/pages?" + params.toString())
   );
 }
 
-export function getKnowledgePage(path: string): Promise<KnowledgePageDoc> {
+export function getKnowledgePage(path: string, device?: string): Promise<KnowledgePageDoc> {
   return request<KnowledgePageDoc>(
     "GET",
-    "/v1/knowledge/page?path=" + encodeURIComponent(path)
+    devicePath(device, "/v1/knowledge/page?path=" + encodeURIComponent(path))
   );
 }
 
@@ -259,7 +261,8 @@ export interface KnowledgeGraph {
 export async function getKnowledgeGraph(
   scope: string,
   journals = false,
-  sources = false
+  sources = false,
+  device?: string
 ): Promise<KnowledgeGraph> {
   const params = new URLSearchParams();
   params.set("scope", scope || "all");
@@ -267,7 +270,7 @@ export async function getKnowledgeGraph(
   if (sources) params.set("sources", "1");
   const g = await request<KnowledgeGraph>(
     "GET",
-    "/v1/knowledge/graph?" + params.toString()
+    devicePath(device, "/v1/knowledge/graph?" + params.toString())
   );
   return {
     nodes: g?.nodes ?? [],
@@ -301,11 +304,12 @@ export interface KnowledgePageDetail extends KnowledgePageDoc {
 }
 
 export function getKnowledgePageDetail(
-  path: string
+  path: string,
+  device?: string
 ): Promise<KnowledgePageDetail> {
   return request<KnowledgePageDetail>(
     "GET",
-    "/v1/knowledge/page?path=" + encodeURIComponent(path)
+    devicePath(device, "/v1/knowledge/page?path=" + encodeURIComponent(path))
   );
 }
 

@@ -2277,6 +2277,22 @@ type KnowledgeReport struct {
 	Markdown string
 }
 
+// ToolRegistry returns the runtime's tool registry, or nil if it is not a *tools.Registry.
+func (rt *Runtime) ToolRegistry() *tools.Registry {
+	reg, _ := rt.coreCtx.Tools.(*tools.Registry)
+	return reg
+}
+
+// KnowledgeService returns the runtime's knowledge service, or nil when absent.
+func (rt *Runtime) KnowledgeService() core.Knowledge {
+	service, ok := rt.coreCtx.Lookup(core.ServiceKnowledge)
+	if !ok || service == nil {
+		return nil
+	}
+	k, _ := service.(core.Knowledge)
+	return k
+}
+
 // knowledgeAdmin returns the knowledge upkeep service, or nil when the runtime
 // has none (design §9).
 func (rt *Runtime) knowledgeAdmin() core.KnowledgeAdmin {

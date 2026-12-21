@@ -1,9 +1,19 @@
 /* eslint-disable react-hooks/set-state-in-effect -- the projects lists reset their load state before each request, as on the other pages. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent } from "react";
+import { useOnlineDevices } from "../api/devices";
+import { LaptopChip } from "../components/laptop-chip";
+import { RemoteWorkbenchFiles } from "./workbench-remote-files";
 import { errorMessage } from "../api/client";
-import { listProjects, removeProject, updateProject } from "../api/projects";
-import type { Project, ProjectColor } from "../api/projects";
+import {
+  getProjectInstructions,
+  listProjectAttachments,
+  listProjects,
+  projectAttachmentURL,
+  removeProject,
+  updateProject,
+} from "../api/projects";
+import type { Project, ProjectAttachment, ProjectColor } from "../api/projects";
 import {
   Badge,
   Button,
@@ -386,7 +396,74 @@ export function ProjectsPage() {
   const [archivedToken, setArchivedToken] = useState(0);
   const [sortOpen, setSortOpen] = useState(false);
   const sortRef = useRef<HTMLButtonElement>(null);
+  const onlineDevices = useOnlineDevices();
+  const onlineKey = onlineDevices.map((d) => d.id).join(",");
+  const [remoteProjects, setRemoteProjects] = useState<Project[]>([]);
+  const [openRemoteProject, setOpenRemoteProject] = useState<Project | null>(null);
+  const [remoteFiles, setRemoteFiles] = useState<ProjectAttachment[]>([]);
+  const [remoteInstr, setRemoteInstr] = useState<string>("");
   const [dialog, setDialog] = useState<{ mode: "create" | "link" } | null>(null);
+
+  useEffect(() => {
+    if (onlineDevices.length === 0) {
+      setRemoteProjects([]);
+      setOpenRemoteProject(null);
+      return undefined;
+    }
+    let alive = true;
+    Promise.all(
+      onlineDevices.map((dev) =>
+        listProjects(undefined, dev.id)
+          .then((list) =>
+            (Array.isArray(list) ? list : []).map((p): Project => ({
+              ...p,
+              device: dev.id,
+              deviceName: dev.name,
+            }))
+          )
+          .catch(() => [] as Project[])
+      )
+    ).then((groups) => {
+      if (alive) setRemoteProjects(groups.flat());
+    });
+    return () => {
+      alive = false;
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onlineKey]);
+
+  const activeOpenRemote =
+    openRemoteProject &&
+    onlineDevices.some((d) => d.id === openRemoteProject.device)
+      ? openRemoteProject
+      : null;
+
+  useEffect(() => {
+    if (!activeOpenRemote || !activeOpenRemote.device) {
+      setRemoteFiles([]);
+      setRemoteInstr("");
+      return undefined;
+    }
+    let alive = true;
+    const devId = activeOpenRemote.device;
+    listProjectAttachments(activeOpenRemote.id, devId)
+      .then((list) => {
+        if (alive) setRemoteFiles(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (alive) setRemoteFiles([]);
+      });
+    getProjectInstructions(activeOpenRemote.id, devId)
+      .then((res) => {
+        if (alive) setRemoteInstr(res?.text || "");
+      })
+      .catch(() => {
+        if (alive) setRemoteInstr("");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeOpenRemote]);
 
   useEffect(() => {
     let alive = true;
@@ -768,6 +845,104 @@ export function ProjectsPage() {
             />
           ))}
         </div>
+      ) : null}
+
+      {filter !== "archived" && remoteProjects.length > 0 ? (
+        <section style={{ marginTop: 20 }}>
+          <div className="projects-grid">
+            {remoteProjects
+              .filter((p) => {
+                const s = query.trim().toLowerCase();
+                return !s || matchesQuery(p, s);
+              })
+              .map((project) => (
+                <article
+                  key={`${project.device}:${project.id}`}
+                  className="pj-card"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => setOpenRemoteProject(project)}
+                >
+                  <div className="pj-card-head">
+                    <ProjectIcon icon={project.icon} color={project.color} size={34} />
+                    <div className="pj-card-id">
+                      <strong>{project.name}</strong>
+                      {project.deviceName ? (
+                        <div style={{ marginTop: 2 }}>
+                          <LaptopChip name={project.deviceName} />
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                  {project.description ? (
+                    <p style={{ margin: 0, fontSize: 12.5, color: "var(--text-muted)" }}>
+                      {project.description}
+                    </p>
+                  ) : null}
+                  {project.folder ? (
+                    <code style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                      {project.folder}
+                    </code>
+                  ) : null}
+                </article>
+              ))}
+          </div>
+        </section>
+      ) : null}
+
+      {activeOpenRemote && activeOpenRemote.device ? (
+        <Modal
+          title={
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <span>{activeOpenRemote.name}</span>
+              {activeOpenRemote.deviceName ? (
+                <LaptopChip name={activeOpenRemote.deviceName} />
+              ) : null}
+            </span>
+          }
+          size="lg"
+          onClose={() => setOpenRemoteProject(null)}
+        >
+          <p style={{ marginTop: 0, fontSize: 12.5, color: "var(--text-muted)" }}>
+            Read-only view from {activeOpenRemote.deviceName || "linked laptop"}.
+          </p>
+          {activeOpenRemote.folder ? (
+            <div style={{ height: 320, display: "flex", border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", marginBottom: 12 }}>
+              <RemoteWorkbenchFiles
+                deviceId={activeOpenRemote.device}
+                deviceName={activeOpenRemote.deviceName || "Remote"}
+                dir={activeOpenRemote.folder}
+                fullWidth
+                onClose={() => setOpenRemoteProject(null)}
+              />
+            </div>
+          ) : null}
+          {remoteFiles.length > 0 ? (
+            <div style={{ marginBottom: 12 }}>
+              <strong style={{ fontSize: 12.5 }}>Attachments</strong>
+              <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 12.5 }}>
+                {remoteFiles.map((f) => (
+                  <li key={f.path}>
+                    <a
+                      href={projectAttachmentURL(activeOpenRemote.id, f.path, activeOpenRemote.device)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {f.path}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {remoteInstr ? (
+            <div>
+              <strong style={{ fontSize: 12.5 }}>Instructions</strong>
+              <pre style={{ margin: "6px 0 0", padding: 10, maxHeight: 180, overflow: "auto", fontSize: 11.5, background: "var(--surface-2)", borderRadius: 8 }}>
+                {remoteInstr}
+              </pre>
+            </div>
+          ) : null}
+        </Modal>
       ) : null}
 
       {dialog ? (

@@ -1,4 +1,5 @@
 import { queryString, request } from "./client";
+import { devicePath } from "./devices";
 import { rememberAvatar, rememberAvatars } from "../lib/avatar-store";
 import type { AvatarDoc } from "../lib/pixel-avatar";
 import type { UploadedAttachment } from "./attachments";
@@ -43,6 +44,9 @@ export interface RoomRow {
   cleared_at?: number;
   /* Spec 94: the project of the room's newest top-level web session. */
   project?: string;
+  /* Spec 95: set only on rooms loaded from a linked online laptop. */
+  device?: string;
+  deviceName?: string;
 }
 
 export interface RoomLastMessage {
@@ -197,7 +201,8 @@ export interface UploadRoomAttachmentsResponse {
 export function uploadRoomAttachments(
   name: string,
   files: File[],
-  opts?: UploadRoomAttachmentsOptions
+  opts?: UploadRoomAttachmentsOptions,
+  device?: string
 ): Promise<UploadRoomAttachmentsResponse> {
   const form = new FormData();
   for (const file of files) {
@@ -212,7 +217,7 @@ export function uploadRoomAttachments(
   }
   return request<UploadRoomAttachmentsResponse>(
     "POST",
-    "/v1/rooms/" + encodeURIComponent(name) + "/attachments",
+    devicePath(device, "/v1/rooms/" + encodeURIComponent(name) + "/attachments"),
     form,
     opts && opts.signal ? { signal: opts.signal } : undefined
   ).then((response) => ({
@@ -226,21 +231,24 @@ export interface MarkRoomReadResponse {
   read_at: number;
 }
 
-export function listRooms(): Promise<RoomRow[]> {
-  return request<{ rooms: RoomRow[] }>("GET", "/v1/rooms").then((response) => {
+export function listRooms(device?: string): Promise<RoomRow[]> {
+  return request<{ rooms: RoomRow[] }>("GET", devicePath(device, "/v1/rooms")).then((response) => {
     const rows = (response && response.rooms) || [];
-    rememberAvatars(rows);
+    if (!device) {
+      rememberAvatars(rows);
+    }
     return rows;
   });
 }
 
 export function roomSegments(
   name: string,
-  params?: RoomSegmentsParams
+  params?: RoomSegmentsParams,
+  device?: string
 ): Promise<RoomSegmentsResponse> {
   return request<RoomSegmentsResponse>(
     "GET",
-    "/v1/rooms/" + encodeURIComponent(name) + "/segments" + queryString(params)
+    devicePath(device, "/v1/rooms/" + encodeURIComponent(name) + "/segments" + queryString(params))
   );
 }
 
@@ -248,7 +256,8 @@ export function roomSegments(
    sent only when there are paths, as in sendMessage. */
 export function sendToRoom(
   name: string,
-  body: SendRoomRequest
+  body: SendRoomRequest,
+  device?: string
 ): Promise<SendRoomResponse> {
   const attachments = body.attachments || [];
   const payload: SendRoomRequest = { text: body.text };
@@ -269,15 +278,15 @@ export function sendToRoom(
   }
   return request<SendRoomResponse>(
     "POST",
-    "/v1/rooms/" + encodeURIComponent(name) + "/messages",
+    devicePath(device, "/v1/rooms/" + encodeURIComponent(name) + "/messages"),
     payload
   );
 }
 
-export function markRoomRead(name: string): Promise<MarkRoomReadResponse> {
+export function markRoomRead(name: string, device?: string): Promise<MarkRoomReadResponse> {
   return request<MarkRoomReadResponse>(
     "POST",
-    "/v1/rooms/" + encodeURIComponent(name) + "/read"
+    devicePath(device, "/v1/rooms/" + encodeURIComponent(name) + "/read")
   );
 }
 
@@ -320,12 +329,14 @@ export function clearRoom(
   );
 }
 
-export function getAgentOverview(name: string): Promise<AgentOverview> {
+export function getAgentOverview(name: string, device?: string): Promise<AgentOverview> {
   return request<AgentOverview>(
     "GET",
-    "/v1/agents/" + encodeURIComponent(name) + "/overview"
+    devicePath(device, "/v1/agents/" + encodeURIComponent(name) + "/overview")
   ).then((data) => {
-    rememberAvatar(data);
+    if (!device) {
+      rememberAvatar(data);
+    }
     return data;
   });
 }
@@ -334,6 +345,8 @@ export interface RoomsStreamHandlers {
   onRooms: (rows: RoomRow[]) => void;
   onRoom: (row: RoomRow) => void;
   onState?: (connected: boolean) => void;
+  /* Spec 95: open the rooms SSE stream on a linked laptop through the proxy. */
+  device?: string;
 }
 
 export interface RoomsStream {
@@ -410,14 +423,18 @@ export function openRoomsStream(handlers: RoomsStreamHandlers): RoomsStream {
           ? (payload as { rooms?: RoomRow[] }).rooms
           : undefined;
       if (Array.isArray(rows)) {
-        rememberAvatars(rows);
+        if (!handlers.device) {
+          rememberAvatars(rows);
+        }
         handlers.onRooms(rows);
       }
       return;
     }
     if (eventName === "room") {
       if (payload && typeof payload === "object") {
-        rememberAvatar(payload as RoomRow);
+        if (!handlers.device) {
+          rememberAvatar(payload as RoomRow);
+        }
         handlers.onRoom(payload as RoomRow);
       }
       return;
@@ -473,7 +490,7 @@ export function openRoomsStream(handlers: RoomsStreamHandlers): RoomsStream {
     controller = new AbortController();
     let response: Response;
     try {
-      response = await fetch("/v1/rooms/stream", {
+      response = await fetch(devicePath(handlers.device, "/v1/rooms/stream"), {
         method: "GET",
         headers: { Accept: "text/event-stream" },
         credentials: "same-origin",

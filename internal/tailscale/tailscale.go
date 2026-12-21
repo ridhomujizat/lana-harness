@@ -23,6 +23,9 @@ import (
 // ErrNotInstalled reports that no Tailscale binary was found.
 var ErrNotInstalled = errors.New("tailscale: the CLI is not installed")
 
+// ErrNotRunning reports that Tailscale is installed but not running.
+var ErrNotRunning = errors.New("tailscale: daemon is not running")
+
 const (
 	// callTimeout bounds every CLI call (REQ-RA-050).
 	callTimeout = 5 * time.Second
@@ -171,6 +174,64 @@ func (c *Client) Status(ctx context.Context, daemonAddr string) (Status, error) 
 	return status, nil
 }
 
+// TailnetDevice is one peer reported by `tailscale status --json` (spec 95).
+type TailnetDevice struct {
+	HostName string `json:"host_name"`
+	DNSName  string `json:"dns_name"`
+	OS       string `json:"os"`
+	Login    string `json:"login"`
+	Online   bool   `json:"online"`
+	Tagged   bool   `json:"tagged"`
+}
+
+// Peers lists the tailnet devices from `tailscale status --json`, excluding
+// this machine (spec 95 design). DNSName has its trailing dot dropped.
+func (c *Client) Peers(ctx context.Context) ([]TailnetDevice, error) {
+	path, ok := c.lookPath()
+	if !ok {
+		return nil, ErrNotInstalled
+	}
+	out, stderr, err := c.run(ctx, path, "status", "--json")
+	data := bytes.TrimSpace(out)
+	if len(data) == 0 {
+		if err != nil {
+			return nil, ErrNotRunning
+		}
+		return nil, ErrNotRunning
+	}
+	var raw statusJSON
+	if uerr := json.Unmarshal(data, &raw); uerr != nil {
+		if err != nil {
+			return nil, cliError("status", stderr, err)
+		}
+		return nil, fmt.Errorf("tailscale status: %w", uerr)
+	}
+	if raw.BackendState != "Running" {
+		return nil, ErrNotRunning
+	}
+	selfDNS := strings.TrimSuffix(raw.Self.DNSName, ".")
+	devices := make([]TailnetDevice, 0, len(raw.Peer))
+	for _, p := range raw.Peer {
+		dns := strings.TrimSuffix(p.DNSName, ".")
+		if dns != "" && dns == selfDNS {
+			continue
+		}
+		login := ""
+		if user, ok := raw.User[strconv.FormatInt(p.UserID, 10)]; ok {
+			login = user.LoginName
+		}
+		devices = append(devices, TailnetDevice{
+			HostName: p.HostName,
+			DNSName:  dns,
+			OS:       p.OS,
+			Login:    login,
+			Online:   p.Online,
+			Tagged:   len(p.Tags) > 0,
+		})
+	}
+	return devices, nil
+}
+
 // statusJSON is the shape of `tailscale status --json`. User is keyed by the
 // decimal user id.
 type statusJSON struct {
@@ -179,6 +240,14 @@ type statusJSON struct {
 		DNSName string `json:"DNSName"`
 		UserID  int64  `json:"UserID"`
 	} `json:"Self"`
+	Peer map[string]struct {
+		HostName string   `json:"HostName"`
+		DNSName  string   `json:"DNSName"`
+		OS       string   `json:"OS"`
+		UserID   int64    `json:"UserID"`
+		Online   bool     `json:"Online"`
+		Tags     []string `json:"Tags"`
+	} `json:"Peer"`
 	User map[string]struct {
 		LoginName string `json:"LoginName"`
 	} `json:"User"`

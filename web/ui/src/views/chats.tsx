@@ -88,11 +88,21 @@ export interface ChatsPageProps {
   restartRequired?: boolean;
   /* Spec 48: prefilled composer text for the opened room. */
   draft?: string;
+  /* Spec 95: optional remote project/session target from a remote ProjectPanel. */
+  project?: string;
+  focusSession?: string;
   /* Spec 85 REQ-ARC-008: the #/chats/archived view. */
   archived?: boolean;
 }
 
-export function ChatsPage({ roomName, draft, archived = false, restartRequired }: ChatsPageProps) {
+export function ChatsPage({
+  roomName,
+  draft,
+  project,
+  focusSession,
+  archived = false,
+  restartRequired,
+}: ChatsPageProps) {
   const { rows, loading, error } = useRooms();
   const phone = useIsPhone();
   const { toast, show, dismiss } = useListToast();
@@ -124,6 +134,8 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
     };
   }, []);
 
+  /* Spec 95: local-only rows for local group creation and settings. */
+  const localRows = useMemo(() => rows.filter((row) => !row.device), [rows]);
   /* REQ-ARC-007: the list, the counts, the search and the default room use only
      rooms that are not archived. */
   const activeRows = useMemo(() => rows.filter((row) => !isArchived(row)), [rows]);
@@ -168,9 +180,28 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
     });
   }, [activeRows, query, filter]);
 
+  const roomKey = (row: RoomRow) => (row.device ? `${row.device}~${row.name}` : row.name);
   const selected = roomName
-    ? rows.find((row) => row.name === roomName) || null
+    ? rows.find((row) => roomKey(row) === roomName) || null
     : null;
+  /* REQ-MDV-041 / MD·8: keep an open remote chat readable when its laptop goes
+     offline. Clearing or navigating away drops it immediately (no cache, D8). */
+  const [pinnedRemote, setPinnedRemote] = useState<RoomRow | null>(null);
+  useEffect(() => {
+    if (selected && selected.device) {
+      setPinnedRemote(selected);
+      return;
+    }
+    if (!roomName || (pinnedRemote && roomKey(pinnedRemote) !== roomName)) {
+      setPinnedRemote(null);
+    }
+  }, [selected, roomName, pinnedRemote]);
+  const shownRoom =
+    selected ||
+    (roomName && pinnedRemote && roomKey(pinnedRemote) === roomName
+      ? pinnedRemote
+      : null);
+  const shownOffline = Boolean(!selected && shownRoom && shownRoom.device);
 
   /* REQ-ROOM-001 and REQ-ARC-008: with no room in the URL, open the first room.
      The archived view opens the first archived row instead (or stays on the list
@@ -184,7 +215,7 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
     if (!first) {
       return;
     }
-    window.location.hash = "#/chats/" + encodeURIComponent(first.name);
+    window.location.hash = "#/chats/" + encodeURIComponent(roomKey(first));
   }, [roomName, archived, activeRows, archivedRows, phone]);
 
   function countFor(key: FilterKey): number {
@@ -194,22 +225,30 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
     return key === "working" ? counts.working : counts.needs;
   }
 
-  /* Spec 94 REQ-PJ-036: the newest topic's project joins the row subtitle. */
+  /* Spec 94 REQ-PJ-036: the newest topic's project joins the row subtitle.
+     Spec 95 REQ-MDV-040: remote agents show their laptop label. */
   function subtitleRow(row: RoomRow): RoomRow {
     const id = row.project;
     const name = id ? projectNames[id] : "";
-    if (!id || !name) {
+    const parts: string[] = [];
+    if (row.title) parts.push(row.title);
+    if (id && name) parts.push("in " + name);
+    if (row.deviceName) parts.push(row.deviceName);
+    if (parts.length === 0) {
       return row;
     }
     return {
       ...row,
-      title: (row.title ? row.title + " · " : "") + "in " + name,
+      title: parts.join(" · "),
     };
   }
 
   /* REQ-ARC-002/007/008: archive or unarchive, patch the row at once, and show
      the toast with Undo. quiet skips the toast (the Undo itself). */
   async function setArchived(row: RoomRow, next: boolean, quiet = false) {
+    if (row.device) {
+      return;
+    }
     try {
       const result = await archiveRoom(row.name, next);
       patchRoom(row.name, { archived_at: result.archived_at });
@@ -229,7 +268,7 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
   /* REQ-ARC-003/010/011: stop the running turn first when the room is working,
      then clear; the toast Undo restores the previous cleared_at. */
   async function confirmClear(row: RoomRow) {
-    if (clearing) {
+    if (row.device || clearing) {
       return;
     }
     setClearing(true);
@@ -303,7 +342,7 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
                   New group room
                 </MenuItem>
               </Menu>
-              {creating ? <NewGroupRoom rows={rows} defaultLead="lana" onClose={() => setCreating(false)} /> : null}
+              {creating ? <NewGroupRoom rows={localRows} defaultLead="lana" onClose={() => setCreating(false)} /> : null}
             </header>
             <SearchInput
               wrapClassName="rooms-search"
@@ -376,34 +415,39 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
               ) : (
                 <>
                   <ul className="rooms-rows">
-                    {visible.map((row) => (
-                      <li key={row.name}>
+                    {visible.map((row) => {
+                      const rk = roomKey(row);
+                      return (
+                      <li key={rk}>
                         {phone ? (
                           <PhoneChatRow
                             row={subtitleRow(row)}
                             colors={colors}
-                            active={row.name === roomName}
-                            href={"#/chats/" + encodeURIComponent(row.name)}
-                            onArchive={() => void setArchived(row, true)}
-                            onClear={() => setClearTarget(row)}
+                            active={rk === roomName}
+                            href={"#/chats/" + encodeURIComponent(rk)}
+                            onArchive={row.device ? undefined : () => void setArchived(row, true)}
+                            onClear={row.device ? undefined : () => setClearTarget(row)}
                           />
                         ) : (
                           <RoomListRow
                             row={subtitleRow(row)}
                             colors={colors}
-                            active={row.name === roomName}
-                            href={"#/chats/" + encodeURIComponent(row.name)}
+                            active={rk === roomName}
+                            href={"#/chats/" + encodeURIComponent(rk)}
                             menu={
+                              row.device ? undefined : (
                               <ChatMenuItems
                                 row={row}
                                 onArchive={() => void setArchived(row, true)}
                                 onClear={() => setClearTarget(row)}
                               />
+                              )
                             }
                           />
                         )}
                       </li>
-                    ))}
+                      );
+                    })}
                   </ul>
                   {/* REQ-ARC-007: the Archived row ends the list under every
                       filter, but not while a search has text. */}
@@ -434,13 +478,16 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
         {toast ? <ListToast toast={toast} onClose={dismiss} /> : null}
       </aside>
       <section className="rooms-panel">
-        {selected ? (
+        {shownRoom ? (
           <RoomView
-            key={selected.name}
-            room={selected}
+            key={[roomKey(shownRoom), project || "", focusSession || ""].join("\0")}
+            room={shownRoom}
+            offline={shownOffline}
             initialDraft={draft}
-            onArchive={(next) => void setArchived(selected, next)}
-            onClear={() => setClearTarget(selected)}
+            project={project}
+            focusSession={focusSession}
+            onArchive={shownRoom.device ? undefined : (next) => void setArchived(shownRoom, next)}
+            onClear={shownRoom.device ? undefined : () => setClearTarget(shownRoom)}
           />
         ) : restartRequired && !loading ? (
           <div className="rooms-placeholder">

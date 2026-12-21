@@ -1,11 +1,16 @@
 import { request } from "./client";
+import { devicePath } from "./devices";
 
 /* Spec 47: Stop (API-RDS-011) and room memory (API-RDS-012). */
 
-export function stopDiscussion(sessionId: string, mode: "stop" | "direct"): Promise<{ stopped: boolean }> {
+export function stopDiscussion(
+  sessionId: string,
+  mode: "stop" | "direct",
+  device?: string
+): Promise<{ stopped: boolean }> {
   return request<{ stopped: boolean }>(
     "POST",
-    "/v1/sessions/" + encodeURIComponent(sessionId) + "/discussion/stop",
+    devicePath(device, "/v1/sessions/" + encodeURIComponent(sessionId) + "/discussion/stop"),
     { mode }
   );
 }

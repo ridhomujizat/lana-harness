@@ -17,11 +17,13 @@ import type { StreamState } from "../api/client";
 import { answerQuestion, skipAllQuestions } from "../api/questions";
 import type { QuestionAnswerRequest, QuestionEvent } from "../api/questions";
 import {
+  getAgentOverview,
   markRoomRead,
   roomSegments,
   sendToRoom,
   uploadRoomAttachments,
 } from "../api/rooms";
+import type { AgentOverview } from "../api/rooms";
 import { listProjects } from "../api/projects";
 import type { Project } from "../api/projects";
 import { ProjectIcon } from "./project-icon";
@@ -46,7 +48,8 @@ import { useSessionPresence } from "../lib/session-presence";
 import { ErrorDetails } from "../ui/ui";
 import { Ic } from "../ui/icons";
 import { pinToBottom, useStickToBottom } from "./scroll-pin";
-import { Badge, Button, IconButton, Menu, MenuItem, MenuSeparator, Popover, Skeleton } from "../ui/gr8r";
+import { Badge, Button, IconButton, Menu, MenuItem, MenuSeparator, Modal, Popover, Skeleton } from "../ui/gr8r";
+import { LaptopChip } from "../components/laptop-chip";
 import { AgentAvatar } from "./agent-avatar";
 import { JobNoticeLine } from "./job-notice";
 import { ComposerTray } from "./composer-tray";
@@ -89,6 +92,7 @@ import { buildContextBlock, InviteDialog, type ContextMessage } from "./project-
 import { SendToAgentDialog } from "./project-send";
 import { ContinueElsewhereDialog } from "./project-continue";
 import { storedAttachments } from "./session";
+import { SessionDeviceContext } from "./session-device";
 import { useNarrow } from "../app/Sidebar";
 import { activityPhrase, buildTurns, ReplyChip, TurnBlock, turnMood, UserBubble } from "./turn";
 import type { ChatTurn, LiveTurnState, ReplyTarget, ThreadItem } from "./turn";
@@ -344,6 +348,33 @@ function mergeEvent(list: SessionEvent[], event: SessionEvent): SessionEvent[] {
     return list;
   }
   return list.concat([event]).sort((left, right) => left.seq - right.seq);
+}
+
+function mergeEvents(
+  existing: SessionEvent[] | undefined,
+  incoming: SessionEvent[]
+): SessionEvent[] {
+  if (!existing || existing.length === 0) {
+    return incoming;
+  }
+  if (incoming.length === 0) {
+    return existing;
+  }
+  const bySeq = new Map<number, SessionEvent>();
+  for (const event of existing) {
+    bySeq.set(event.seq, event);
+  }
+  let added = false;
+  for (const event of incoming) {
+    if (!bySeq.has(event.seq)) {
+      bySeq.set(event.seq, event);
+      added = true;
+    }
+  }
+  if (!added) {
+    return existing;
+  }
+  return Array.from(bySeq.values()).sort((left, right) => left.seq - right.seq);
 }
 
 /* The visible items of one segment: its turns (built from the event log plus
@@ -654,6 +685,9 @@ export interface RoomViewProps {
   /* Spec 94 REQ-PJ-026: bring this topic into view once it loads. */
   focusSession?: string;
   readOnlyReason?: string;
+  /* Spec 95 REQ-MDV-041 / MD·8: keep an open remote chat readable when its
+     linked laptop goes offline, with its composer disabled. */
+  offline?: boolean;
 }
 
 export function RoomView({
@@ -665,6 +699,7 @@ export function RoomView({
   project,
   focusSession,
   readOnlyReason,
+  offline = false,
 }: RoomViewProps) {
   const narrow = useNarrow();
   /* API-WF-021: the reply of a workflow chat command shown above the composer. */
@@ -679,6 +714,8 @@ export function RoomView({
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState("");
+  const [autoPageStopped, setAutoPageStopped] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
   const [actionDetails, setActionDetails] = useState<unknown[]>([]);
@@ -710,6 +747,7 @@ export function RoomView({
   /* Spec 47 REQ-RDS-020: Discuss on for the next message. */
   const [discuss, setDiscuss] = useState(false);
   const [settingsTab, setSettingsTab] = useState<RoomSettingsTab | null>(null);
+  const [remoteProfileOpen, setRemoteProfileOpen] = useState(false);
   const [stoppingId, setStoppingId] = useState("");
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -806,6 +844,8 @@ export function RoomView({
   const uploadContextRef = useRef<DraftUploadContext | null>(null);
   /* Set when the view unmounts so an upload loop stops starting new files. */
   const uploadClosedRef = useRef(false);
+  const offlineRef = useRef(offline);
+  offlineRef.current = offline;
   const { byName, rows: roomRows } = useRooms();
 
   useEffect(() => {
@@ -846,8 +886,12 @@ export function RoomView({
 
   /* One project list per room for the header, dividers and project panel. */
   useEffect(() => {
+    if (offline) {
+      return undefined;
+    }
     let alive = true;
-    void listProjects()
+    setProjects([]);
+    void (room.device ? listProjects(undefined, room.device) : listProjects())
       .then((all) => {
         if (alive) {
           setProjects(Array.isArray(all) ? all : []);
@@ -857,7 +901,7 @@ export function RoomView({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [room.device, offline]);
 
   const team = room.kind === "team";
   const mentions = useMemo(
@@ -930,38 +974,76 @@ export function RoomView({
     if (ids.length === 0) {
       return;
     }
-    const loaded: Record<string, SessionEvent[]> = {};
-    await Promise.all(
+    const fetched = await Promise.all(
       ids.map(async (id) => {
         try {
-          const page = await listEvents(id, 0, { view: "chat" });
-          loaded[id] = page.events || [];
-          /* Remember the page's last seq so the live stream can open from it. */
-          loadedSeqRef.current[id] = Number(page.last_seq) || 0;
+          const page = await (room.device
+            ? listEvents(id, 0, { view: "chat" }, room.device)
+            : listEvents(id, 0, { view: "chat" }));
+          const list = Array.isArray(page?.events) ? page.events : [];
+          /* Never move the stream resume cursor backwards when a slower GET
+             finishes after newer SSE events already arrived. */
+          const pageSeq = Number(page?.last_seq) || 0;
+          loadedSeqRef.current[id] = Math.max(loadedSeqRef.current[id] || 0, pageSeq);
+          return { id, ok: true as const, events: list };
         } catch {
-          loaded[id] = [];
+          return { id, ok: false as const, events: [] as SessionEvent[] };
         }
       })
     );
-    setEvents((current) => ({ ...current, ...loaded }));
-  }, []);
+    setEvents((current) => {
+      let next: Record<string, SessionEvent[]> | null = null;
+      for (const entry of fetched) {
+        const prev = current[entry.id];
+        if (!entry.ok) {
+          /* Preserve any already-loaded transcript when a reconnect GET fails. */
+          if (prev === undefined) {
+            if (!next) next = { ...current };
+            next[entry.id] = [];
+          }
+          continue;
+        }
+        const merged = mergeEvents(prev, entry.events);
+        if (merged !== prev) {
+          if (!next) next = { ...current };
+          next[entry.id] = merged;
+        }
+      }
+      return next || current;
+    });
+  }, [room.device]);
 
   /* REQ-ROOM-002: the newest page of segments loads first, ascending by
      updated_at so the last segment is the most recently active. Spec 85
      REQ-ARC-011: the page also reloads when the room's cleared_at changes, so
      the server's now-filtered segments replace the cleared ones at once. */
   useEffect(() => {
+    if (offline) {
+      return undefined;
+    }
     let alive = true;
-    roomSegments(room.name, {
-      limit: LIMIT,
-      ...(projectQuery !== undefined ? { project: projectQuery } : {}),
-    })
+    (room.device
+      ? roomSegments(room.name, {
+          limit: LIMIT,
+          ...(projectQuery !== undefined ? { project: projectQuery } : {}),
+        }, room.device)
+      : roomSegments(room.name, {
+          limit: LIMIT,
+          ...(projectQuery !== undefined ? { project: projectQuery } : {}),
+        }))
       .then((page) => {
         if (!alive) {
           return undefined;
         }
+        setLoadError("");
+        setOlderError("");
+        setAutoPageStopped(false);
         const list = (page.segments || []).slice().sort(byUpdatedAt);
-        setSegments(list);
+        setSegments((current) =>
+          current.length > 0 && project && focusSession
+            ? mergeSegments(current, list)
+            : list
+        );
         setHasMore(Boolean(page.has_more));
         return loadEvents(list.map((segment) => segment.session_id));
       })
@@ -979,16 +1061,51 @@ export function RoomView({
     return () => {
       alive = false;
     };
-  }, [room.name, loadEvents, clearedAt, projectQuery]);
+  }, [room.name, room.device, offline, loadEvents, clearedAt, projectQuery, project, focusSession]);
 
   const lastSegment =
     segments.length > 0 ? segments[segments.length - 1] : null;
   const newestId = lastSegment ? lastSegment.session_id : "";
-  /* The newest session's events are loaded (an empty page also counts, so the
+  const focusedSegment =
+    project && focusSession
+      ? segments.find((item) => item.session_id === focusSession) || null
+      : null;
+  /* One active session id drives SSE, live status, Stop, ContextMeter,
+     background tasks, and session presence. When a project chat is opened on
+     an older topic, it targets that topic rather than the newest segment. */
+  const activeSessionId =
+    project && focusSession
+      ? focusedSegment
+        ? focusedSegment.session_id
+        : ""
+      : newestId;
+  const activeSessionIdRef = useRef(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
+  /* Wait for a pinned focusSession to page in before allowing sends/uploads
+     so attachments cannot accidentally land on the newest segment. */
+  const focusResolving = Boolean(
+    project &&
+      focusSession &&
+      !focusedSegment &&
+      !olderError &&
+      !autoPageStopped &&
+      (loading || loadingOlder || hasMore)
+  );
+  /* When paging completes (or stops on error) without finding the requested
+     focusSession, block uploads/sends to that target instead of guessing. */
+  const focusUnavailable = Boolean(
+    project &&
+      focusSession &&
+      !focusedSegment &&
+      !focusResolving
+  );
+  /* The active session's events are loaded (an empty page also counts, so the
      stream is not held back by a session with no events). */
-  const newestLoaded = newestId ? events[newestId] !== undefined : false;
-  /* Spec #42: the newest segment is the session this room shows. */
-  useSessionPresence(newestId);
+  const activeLoaded = activeSessionId
+    ? events[activeSessionId] !== undefined
+    : false;
+  /* Spec #42: report tab presence only for local sessions. */
+  useSessionPresence(room.device || offline ? "" : activeSessionId);
 
   /* Spec 94 REQ-PJ-035: the room follows the newest topic's project unless the
      caller pins one; picking another project arms the next send. */
@@ -1015,14 +1132,16 @@ export function RoomView({
     "aria-expanded": panelOpen,
     onClick: () => setPanelOpen(true),
   };
-  /* Spec 94 wave 2: the project room's object for dialogs, the mention
-     sections of the composer popover and the roster
-     states of the newest owner message. */
-  const activeProjectForDialogs = displayProject
-    ? projectsById[displayProject] || emptyProject(displayProject)
-    : undefined;
+  /* Spec 94 wave 2: local project dialogs only; remote projects are read-only
+     until the peer proxy allows project mutations. */
+  const activeProjectForDialogs =
+    !room.device && displayProject
+      ? projectsById[displayProject] || emptyProject(displayProject)
+      : undefined;
 
-  const newestEvents = newestId ? events[newestId] || EMPTY_EVENTS : EMPTY_EVENTS;
+  const newestEvents = activeSessionId
+    ? events[activeSessionId] || EMPTY_EVENTS
+    : EMPTY_EVENTS;
   const currentEvents = useMemo(
     () => currentTurnEvents(newestEvents),
     [newestEvents]
@@ -1131,8 +1250,8 @@ export function RoomView({
         })),
       });
     }
-    // Only a one-to-one project chat supports inviting an outside agent.
-    if (projectForMentions && !team && project) {
+    // Only a local one-to-one project chat supports inviting an outside agent.
+    if (!room.device && projectForMentions && !team && project) {
       const notInChat = projectAgentsForMentions.filter(
         (name) => !inThisChat.includes(name) && matches(name)
       );
@@ -1177,6 +1296,7 @@ export function RoomView({
     }));
   }, [
     mentionToken,
+    room.device,
     team,
     project,
     inThisChat,
@@ -1223,15 +1343,20 @@ export function RoomView({
      working state when that segment is already settled. */
   const lastSession = room.last_message ? room.last_message.session_id : "";
   useEffect(() => {
-    if (!lastSession || handledSessionRef.current === lastSession) {
+    if (offline || !lastSession || handledSessionRef.current === lastSession) {
       return;
     }
     handledSessionRef.current = lastSession;
     let alive = true;
-    roomSegments(room.name, {
-      limit: LIMIT,
-      ...(projectQuery !== undefined ? { project: projectQuery } : {}),
-    })
+    (room.device
+      ? roomSegments(room.name, {
+          limit: LIMIT,
+          ...(projectQuery !== undefined ? { project: projectQuery } : {}),
+        }, room.device)
+      : roomSegments(room.name, {
+          limit: LIMIT,
+          ...(projectQuery !== undefined ? { project: projectQuery } : {}),
+        }))
       .then((page) => {
         if (!alive) {
           return undefined;
@@ -1241,7 +1366,11 @@ export function RoomView({
         const target = list.find(
           (segment) => segment.session_id === lastSession
         );
-        if (target && !isActiveStatus(target.status)) {
+        if (
+          target &&
+          !isActiveStatus(target.status) &&
+          target.session_id === activeSessionIdRef.current
+        ) {
           finishLive();
         }
         return loadEvents(list.map((segment) => segment.session_id));
@@ -1250,7 +1379,7 @@ export function RoomView({
     return () => {
       alive = false;
     };
-  }, [lastSession, room.name, loadEvents, finishLive, projectQuery]);
+  }, [lastSession, room.name, room.device, offline, loadEvents, finishLive, projectQuery]);
 
   /* The live tail streams the newest segment exactly like the session view. It
      opens only once that segment's events have loaded and resumes from the
@@ -1259,13 +1388,14 @@ export function RoomView({
      approval, question, secret_request) are sent regardless of from_seq, so
      the running state and the open cards still arrive (see web/sse.go). */
   useEffect(() => {
-    if (!newestId || !newestLoaded) {
+    if (!activeSessionId || !activeLoaded || offline) {
       return undefined;
     }
-    const id = newestId;
+    const id = activeSessionId;
     const stream = openStream(id, {
       fromSeq: loadedSeqRef.current[id] || 0,
       view: "chat",
+      ...(room.device ? { device: room.device } : {}),
       onState: (state) => setStreamState(state),
       onEvent: (event) => {
         /* Child sessions (a member's own session in a team room) stream their
@@ -1453,20 +1583,24 @@ export function RoomView({
     });
     return () => {
       stream.close();
+      finishLive();
     };
-  }, [newestId, newestLoaded, finishLive, receiveSecret]);
+  }, [activeSessionId, activeLoaded, room.device, offline, finishLive, receiveSecret]);
 
   /* REQ-ROOM-005: debounce visible reads. A question can increase unread
      without changing last_message. A background tab should never clear it. */
   const lastMessageAt = room.last_message?.at;
   const lastMessageSession = room.last_message?.session_id;
   useEffect(() => {
+    if (offline) {
+      return undefined;
+    }
     let timer: number | undefined;
     const schedule = () => {
       window.clearTimeout(timer);
       if (document.hidden) return;
       timer = window.setTimeout(() => {
-        void markRoomRead(room.name).catch(() => undefined);
+        void (room.device ? markRoomRead(room.name, room.device) : markRoomRead(room.name)).catch(() => undefined);
       }, 1000);
     };
     schedule();
@@ -1475,7 +1609,7 @@ export function RoomView({
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", schedule);
     };
-  }, [room.name, lastMessageAt, lastMessageSession, room.unread]);
+  }, [room.name, room.device, offline, lastMessageAt, lastMessageSession, room.unread]);
 
   const nodes = useMemo<TimelineNode[]>(() => {
     /* REQ-ROOM-002: build the visible items of each segment first, so a segment
@@ -1505,7 +1639,7 @@ export function RoomView({
       }
       const id = segment.session_id;
       const segEvents = events[id] || [];
-      const isNewest = id === newestId;
+      const isNewest = id === activeSessionId;
       const key = clearedAt + (isNewest ? "|" + liveKey : "");
       liveIds.add(id);
       let cached = cache.get(id);
@@ -1607,7 +1741,7 @@ export function RoomView({
       }
     }
     return finalNodes;
-  }, [segments, events, newestId, turnRunning, liveTurnId, liveStartedAt, clearedAt]);
+  }, [segments, events, activeSessionId, turnRunning, liveTurnId, liveStartedAt, clearedAt]);
 
   useStickToBottom(scrollRef, stickRef);
 
@@ -1669,6 +1803,36 @@ export function RoomView({
     }
   }, [focusSession, nodes]);
 
+  /* Automatically page older segments until a requested focusSession is loaded
+     so scrolling, SSE, Stop, and uploads target the requested topic. Stops on
+     error or stalled cursor so failed requests never spin in a retry loop. */
+  useEffect(() => {
+    if (
+      offline ||
+      !project ||
+      !focusSession ||
+      focusedSegment ||
+      loading ||
+      loadingOlder ||
+      !hasMore ||
+      autoPageStopped ||
+      Boolean(olderError)
+    ) {
+      return;
+    }
+    void loadOlder();
+  }, [
+    offline,
+    project,
+    focusSession,
+    focusedSegment,
+    loading,
+    loadingOlder,
+    hasMore,
+    autoPageStopped,
+    olderError,
+  ]);
+
   const currentWebSessionId = useMemo(() => {
     if (project && focusSession) {
       return segments.find((item) => item.session_id === focusSession && item.channel === "web")?.session_id || "";
@@ -1682,18 +1846,39 @@ export function RoomView({
     return "";
   }, [segments, project, focusSession]);
 
-  const compacting = useCompaction(currentWebSessionId, (outcome) => {
-    const session = currentWebSessionId;
-    if ("error" in outcome) {
-      setCompact({ session, phase: "error", message: errorMessage(outcome.error) });
+  const compacting = useCompaction(
+    currentWebSessionId,
+    (outcome) => {
+      const session = currentWebSessionId;
+      if ("error" in outcome) {
+        setCompact({ session, phase: "error", message: errorMessage(outcome.error) });
+        return;
+      }
+      const { result } = outcome;
+      setCompact({
+        session, phase: "done",
+        message: "Context compacted · " + result.tokens_before.toLocaleString() + " → " + result.tokens_after.toLocaleString() + " tokens",
+      });
+    },
+    room.device
+  );
+  /* Spec 95 MD·8: close remote side panels, menus, and abort any in-flight
+     uploads immediately when the linked laptop goes offline, keeping only the
+     readable transcript open. */
+  useEffect(() => {
+    if (!offline) {
       return;
     }
-    const { result } = outcome;
-    setCompact({
-      session, phase: "done",
-      message: "Context compacted · " + result.tokens_before.toLocaleString() + " → " + result.tokens_after.toLocaleString() + " tokens",
-    });
-  });
+    setPanelOpen(false);
+    setProjectPickerOpen(false);
+    setRemoteProfileOpen(false);
+    setMenuOpen(false);
+    setTasksOpen(false);
+    for (const controller of uploadControllersRef.current.values()) {
+      controller.abort();
+    }
+    uploadControllersRef.current.clear();
+  }, [offline]);
   const compactStatus = compacting
     ? { phase: "pending", message: "Compacting context…" }
     : compact?.session === currentWebSessionId ? compact : null;
@@ -1706,7 +1891,7 @@ export function RoomView({
 
   /* REQ-CHF-009 and 1B: files dropped anywhere on the room become draft files,
      like the paperclip. Nothing uploads until Send. */
-  const fileDrop = useFileDrop(attachmentDraft.addFiles);
+  const fileDrop = useFileDrop(offline ? () => undefined : attachmentDraft.addFiles);
 
   const allEvents = useMemo(() => {
     const out: SessionEvent[] = [];
@@ -1731,32 +1916,50 @@ export function RoomView({
   }, [allEvents, question, closedQuestionIds]);
 
   const activeApproval = approvals.find((item) => !item.decided) || null;
-  const secrets = useSecretRequest(allEvents, childEvents, secretStream);
+  const secrets = useSecretRequest(allEvents, childEvents, secretStream, room.device);
 
   /* AC-ROOM-003: scrolling to the top loads the previous page of segments and
      holds the visible position. */
   async function loadOlder() {
-    if (loadingOlder || !hasMore || segments.length === 0) {
+    if (offline || loadingOlder || !hasMore || segments.length === 0) {
       return;
     }
     setLoadingOlder(true);
+    setOlderError("");
     /* The prepended rows are part of history, so they mount without animating. */
     prependHoldRef.current = true;
     const node = scrollRef.current;
     prependRef.current = node ? node.scrollHeight : 0;
     const oldest = segments[0];
+    const cursor = oldest ? oldest.updated_at : 0;
+    const knownIds = new Set(segments.map((segment) => segment.session_id));
     try {
-      const page = await roomSegments(room.name, {
-        before: oldest ? oldest.updated_at : 0,
-        limit: LIMIT,
-        ...(projectQuery !== undefined ? { project: projectQuery } : {}),
-      });
+      const page = await (room.device
+        ? roomSegments(room.name, {
+            before: cursor,
+            limit: LIMIT,
+            ...(projectQuery !== undefined ? { project: projectQuery } : {}),
+          }, room.device)
+        : roomSegments(room.name, {
+            before: cursor,
+            limit: LIMIT,
+            ...(projectQuery !== undefined ? { project: projectQuery } : {}),
+          }));
       const older = page.segments || [];
+      const merged = mergeSegments(segments, older);
+      const nextOldest = merged[0];
+      const addedAny = older.some((segment) => !knownIds.has(segment.session_id));
+      const cursorMoved = Boolean(nextOldest && nextOldest.updated_at < cursor);
+      if (Boolean(page.has_more) && (!addedAny || !cursorMoved)) {
+        setAutoPageStopped(true);
+      }
       setSegments((current) => mergeSegments(current, older));
       setHasMore(Boolean(page.has_more));
       await loadEvents(older.map((segment) => segment.session_id));
-    } catch {
-      /* Keep the current page; a later scroll retries. */
+    } catch (failure: unknown) {
+      /* Stop auto-paging on error; the user can retry manually or scroll again. */
+      setOlderError(errorMessage(failure));
+      setAutoPageStopped(true);
     } finally {
       setLoadingOlder(false);
     }
@@ -1794,30 +1997,50 @@ export function RoomView({
         );
         return { ok: true };
       } catch (failure) {
-        if (failure instanceof ApiError && failure.status === 409) {
+        if (
+          failure instanceof ApiError &&
+          failure.status === 409 &&
+          failure.code === "question_closed"
+        ) {
           setClosedQuestionIds((current) =>
             current.includes(requestId) ? current : current.concat([requestId])
           );
           return { ok: true };
+        }
+        if (
+          failure instanceof ApiError &&
+          failure.status === 409 &&
+          failure.code === "laptop_offline"
+        ) {
+          return {
+            ok: false,
+            message:
+              (room.deviceName || "This laptop") +
+              " is offline. Try again when it reconnects.",
+          };
         }
         return { ok: false, message: "Could not send. Try again." };
       } finally {
         setQuestionBusy(false);
       }
     },
-    []
+    [room.deviceName]
   );
 
   const handleQuestionSubmit = useCallback(
     (request: QuestionEvent, body: QuestionAnswerRequest) =>
-      submitQuestion(request, (requestId) => answerQuestion(requestId, body)),
-    [submitQuestion]
+      submitQuestion(request, (requestId) =>
+        room.device ? answerQuestion(requestId, body, room.device) : answerQuestion(requestId, body)
+      ),
+    [submitQuestion, room.device]
   );
 
   const handleQuestionSkipAll = useCallback(
     (request: QuestionEvent) =>
-      submitQuestion(request, (requestId) => skipAllQuestions(requestId)),
-    [submitQuestion]
+      submitQuestion(request, (requestId) =>
+        room.device ? skipAllQuestions(requestId, room.device) : skipAllQuestions(requestId)
+      ),
+    [submitQuestion, room.device]
   );
 
   const handleQuestionExpire = useCallback((request: QuestionEvent) => {
@@ -1844,7 +2067,9 @@ export function RoomView({
         )
       );
       try {
-        await answerApproval(approval.request_id, outcome, reason, proof);
+        await (room.device
+          ? answerApproval(approval.request_id, outcome, reason, proof, room.device)
+          : answerApproval(approval.request_id, outcome, reason, proof));
         setApprovals((current) =>
           current.map((item) =>
             item.request_id === approval.request_id
@@ -1862,7 +2087,7 @@ export function RoomView({
         );
       }
     },
-    []
+    [room.device]
   );
 
   const handleApprovalExpire = useCallback((approval: ApprovalEvent) => {
@@ -1890,7 +2115,7 @@ export function RoomView({
       }
       try {
         setActionError("");
-        await sendToRoom(room.name, body);
+        await (room.device ? sendToRoom(room.name, body, room.device) : sendToRoom(room.name, body));
         setTurnRunning(true);
       } catch (failure) {
         setActionError(errorMessage(failure));
@@ -1936,7 +2161,7 @@ export function RoomView({
     context: DraftUploadContext
   ): Promise<void> {
     for (const item of items) {
-      if (uploadClosedRef.current) {
+      if (uploadClosedRef.current || offlineRef.current) {
         return;
       }
       const current = attachmentDraft
@@ -1950,17 +2175,30 @@ export function RoomView({
       attachmentDraft.markUploading(item.id);
       try {
         if (context.roomUpload && !uploadSessionRef.current) {
-          const response = await uploadRoomAttachments(
-            room.name,
-            [item.file],
-            {
-              ...(context.newTopic ? { newTopic: true } : {}),
-              ...(context.project !== undefined
-                ? { project: context.project }
-                : {}),
-              signal: controller.signal,
-            }
-          );
+          const response = await (room.device
+            ? uploadRoomAttachments(
+                room.name,
+                [item.file],
+                {
+                  ...(context.newTopic ? { newTopic: true } : {}),
+                  ...(context.project !== undefined
+                    ? { project: context.project }
+                    : {}),
+                  signal: controller.signal,
+                },
+                room.device
+              )
+            : uploadRoomAttachments(
+                room.name,
+                [item.file],
+                {
+                  ...(context.newTopic ? { newTopic: true } : {}),
+                  ...(context.project !== undefined
+                    ? { project: context.project }
+                    : {}),
+                  signal: controller.signal,
+                }
+              ));
           if (!response.session_id) {
             throw new ApiError(
               0,
@@ -1992,9 +2230,9 @@ export function RoomView({
               []
             );
           }
-          const uploaded = await uploadAttachments(target, [item.file], {
-            signal: controller.signal,
-          });
+          const uploaded = await (room.device
+            ? uploadAttachments(target, [item.file], { signal: controller.signal }, room.device)
+            : uploadAttachments(target, [item.file], { signal: controller.signal }));
           const path = uploaded[0]?.path || "";
           if (!path) {
             throw new ApiError(
@@ -2037,7 +2275,13 @@ export function RoomView({
   /* Retry uploads only; it never sends. A failed file that already has a
      session (from an earlier file or the room) goes to that session. */
   async function retryDraftUpload(id: string): Promise<void> {
-    if (sendingRef.current || uploading) {
+    if (
+      offline ||
+      focusResolving ||
+      focusUnavailable ||
+      sendingRef.current ||
+      uploading
+    ) {
       return;
     }
     const item = attachmentDraft.getItems().find((entry) => entry.id === id);
@@ -2069,7 +2313,7 @@ export function RoomView({
   }
 
   async function sendMessage() {
-    if (readOnlyReason || compacting) return;
+    if (offline || readOnlyReason || compacting) return;
     if (sendingRef.current || uploading) return;
     if (slash.open) {
       const selected = slash.matches[slash.index];
@@ -2125,9 +2369,9 @@ export function RoomView({
     /* Spec 94 REQ-PJ-034: the panel's mentions ride before the text. */
     const outgoing =
       mentionChips.map((path) => "@" + path + " ").join("") + text;
-    /* Spec 94 wave 2: a 1:1 project chat that @mentions another agent asks to
-       invite it first; the draft stays until the dialog resolves. */
-    const inviteHit = detectInvitee(text);
+    /* Spec 94 wave 2: a local 1:1 project chat that @mentions another agent
+       asks to invite it first; remote projects keep mutations disabled. */
+    const inviteHit = room.device ? null : detectInvitee(text);
     if (inviteHit) {
       // Freeze the visible topic when the dialog opens, excluding tools and reasoning.
       const source = currentWebSessionId;
@@ -2147,6 +2391,12 @@ export function RoomView({
       setInvite({ ...inviteHit, outgoing, context, source });
       return;
     }
+    if ((focusResolving || focusUnavailable) && !topic) {
+      return;
+    }
+    if (offlineRef.current) {
+      return;
+    }
     sendingRef.current = true;
     setSending(true);
     setCancelledUploadNotice("");
@@ -2161,8 +2411,13 @@ export function RoomView({
         setUploading(true);
         /* 1B: upload each file in its own request. A room without a web
            session or a new topic gets its session from the room endpoint on
-           the first file; the rest go straight to that session. */
-        const uploadRoom = !currentWebSessionId || topic;
+           the first file; the rest go straight to that session. When a project
+           chat pins focusSession, require a verified session in segments; never
+           fall back to an unverified URL id or the newest segment. */
+        if (!topic && project && focusSession && !currentWebSessionId) {
+          return;
+        }
+        const uploadRoom = topic || !currentWebSessionId;
         const uploadContext: DraftUploadContext = {
           roomUpload: uploadRoom,
           sessionId: currentWebSessionId,
@@ -2171,6 +2426,9 @@ export function RoomView({
         };
         uploadContextRef.current = uploadContext;
         await uploadDraftItems(files, uploadContext);
+        if (offlineRef.current || uploadClosedRef.current) {
+          return;
+        }
         const remaining = attachmentDraft.getItems();
         const remainingIds = new Set(remaining.map((item) => item.id));
         const cancelled = files.some((item) => !remainingIds.has(item.id));
@@ -2252,7 +2510,7 @@ export function RoomView({
         if (sendReply) {
           body.reply_to = sendReply.seq;
         }
-        const result = await sendToRoom(room.name, body);
+        const result = await (room.device ? sendToRoom(room.name, body, room.device) : sendToRoom(room.name, body));
         /* API reply: a successful send clears the target; the stored message now
            carries its own reply_to. */
         setReplyTarget(null);
@@ -2324,8 +2582,7 @@ export function RoomView({
            just received the message (API-ROOM-002, API-ROOM-003). */
         if (result.session_id) {
           if (project && topic) {
-            window.location.hash = "#/projects/" + encodeURIComponent(project) + "/chats/" +
-              encodeURIComponent(room.name) + "?session=" + encodeURIComponent(result.session_id);
+            window.location.hash = chatRouteHash(room.name, project, result.session_id);
           }
           const now = Date.now();
           setSegments((current) => {
@@ -2396,7 +2653,8 @@ export function RoomView({
   const placeholder = team
     ? discuss ? "What should the team discuss?" : "Message the team or @mention…"
     : "Message " + displayLabel(room) + "…";
-  const attachDisabled = sending || uploading;
+  const attachDisabled =
+    sending || uploading || offline || focusResolving || focusUnavailable;
   const draftItems = attachmentDraft.items;
   const uploadFailed = draftItems.some((item) => item.status === "failed");
   const allUploaded =
@@ -2439,6 +2697,9 @@ export function RoomView({
     return Array.from(ids);
   }, [events]);
   useEffect(() => {
+    if (offline) {
+      return undefined;
+    }
     const missing = childIds.filter((id) => !childEvents[id]);
     if (missing.length === 0) {
       return undefined;
@@ -2446,7 +2707,9 @@ export function RoomView({
     let live = true;
     void Promise.all(
       missing.map((id) =>
-        listEvents(id, 0, { view: "chat" })
+        (room.device
+          ? listEvents(id, 0, { view: "chat" }, room.device)
+          : listEvents(id, 0, { view: "chat" }))
           .then((page) => [id, page && Array.isArray(page.events) ? page.events : []] as const)
           .catch(() => [id, [] as SessionEvent[]] as const)
       )
@@ -2467,7 +2730,7 @@ export function RoomView({
     return () => {
       live = false;
     };
-  }, [childIds, childEvents]);
+  }, [childIds, childEvents, room.device, offline]);
 
   /* Spec 47 team work: what each agent can do, for the handoff rows. */
   const canByName = useMemo(() => {
@@ -2496,18 +2759,23 @@ export function RoomView({
   }, [nodes, team]);
 
   async function stopRoomDiscussion(sessionId: string, mode: "stop" | "direct") {
+    if (offline) {
+      return;
+    }
     if (openDiscussion) {
       setStoppingId(openDiscussion.log.id);
     }
     try {
-      await stopDiscussion(sessionId, mode);
+      await (room.device
+        ? stopDiscussion(sessionId, mode, room.device)
+        : stopDiscussion(sessionId, mode));
     } catch (error) {
       setActionError(errorMessage(error));
     }
   }
 
   function compactNow() {
-    if (compacting) return;
+    if (offline || compacting) return;
     const session = currentWebSessionId;
     setActionError("");
     setCommandReply("");
@@ -2520,7 +2788,35 @@ export function RoomView({
       return;
     }
     setCompact(null);
-    void startCompaction(session);
+    void (room.device ? startCompaction(session, room.device) : startCompaction(session));
+  }
+
+  function chatRouteHash(
+    targetAgent: string,
+    nextProject?: string,
+    nextSession?: string
+  ): string {
+    if (room.device) {
+      const q = new URLSearchParams();
+      if (nextProject) q.set("project", nextProject);
+      if (nextSession) q.set("session", nextSession);
+      const qs = q.toString();
+      return (
+        "#/chats/" +
+        encodeURIComponent(room.device + "~" + targetAgent) +
+        (qs ? "?" + qs : "")
+      );
+    }
+    if (nextProject) {
+      return (
+        "#/projects/" +
+        encodeURIComponent(nextProject) +
+        "/chats/" +
+        encodeURIComponent(targetAgent) +
+        (nextSession ? "?session=" + encodeURIComponent(nextSession) : "")
+      );
+    }
+    return "#/chats/" + encodeURIComponent(targetAgent);
   }
 
   /* Spec 94 REQ-PJ-035: arm the next message for another project ("" = the
@@ -2530,7 +2826,7 @@ export function RoomView({
     const current = hasProjectProp ? project || "" : currentSegmentProject;
     if (hasProjectProp) {
       if (id !== current) {
-        window.location.hash = "#/projects/" + encodeURIComponent(id) + "/chats/" + encodeURIComponent(room.name);
+        window.location.hash = chatRouteHash(room.name, id);
       }
       return;
     }
@@ -2592,16 +2888,11 @@ export function RoomView({
   function pickChat(pick: ChatTarget) {
     setChatWithOpen(false);
     const pid = hasProjectProp ? project || "" : displayProject;
-    window.location.hash = pid
-      ? "#/projects/" +
-        encodeURIComponent(pid) +
-        "/chats/" +
-        encodeURIComponent(pick.name)
-      : "#/chats/" + encodeURIComponent(pick.name);
+    window.location.hash = chatRouteHash(pick.name, pid || undefined);
   }
 
   async function handleInvited(roomName: string) {
-    if (!invite || !project || !roomName) return;
+    if (room.device || !invite || !project || !roomName) return;
     const body: SendRoomRequest = {
       project,
       new_topic: true,
@@ -2614,7 +2905,7 @@ export function RoomView({
       );
       body.attachments = uploaded.map((item) => item.path);
     }
-    const result = await sendToRoom(roomName, body);
+    const result = await (room.device ? sendToRoom(roomName, body, room.device) : sendToRoom(roomName, body));
     setDraft("");
     setMentionChips([]);
     attachmentDraft.clear();
@@ -2642,7 +2933,7 @@ export function RoomView({
     }
     try {
       setActionError("");
-      await sendToRoom(room.name, body);
+      await (room.device ? sendToRoom(room.name, body, room.device) : sendToRoom(room.name, body));
       setTurnRunning(true);
       setLiveSpeaker("");
       setLiveQueue([]);
@@ -2714,14 +3005,16 @@ export function RoomView({
   }
 
   /* A one-agent room can stop its running turn from the composer. */
-  const canStop = !team && turnRunning && Boolean(currentWebSessionId);
+  const canStop = !offline && !team && turnRunning && Boolean(currentWebSessionId);
   async function stopTurn() {
-    if (!currentWebSessionId || cancelling) {
+    if (offline || !currentWebSessionId || cancelling) {
       return;
     }
     setCancelling(true);
     try {
-      await cancelTurn(currentWebSessionId);
+      await (room.device
+        ? cancelTurn(currentWebSessionId, room.device)
+        : cancelTurn(currentWebSessionId));
       setLiveCancelled(true);
       setLiveQueue([]);
       setLiveSpeaker("");
@@ -2744,7 +3037,7 @@ export function RoomView({
      (`msg-enter`). */
   function rowClass(key: string, sessionId: string): string {
     const enter = heldKeysRef.current.has(key) ? "" : "msg-enter";
-    const old = sessionId !== newestId ? "is-old" : "";
+    const old = sessionId !== activeSessionId ? "is-old" : "";
     return [enter, old].filter(Boolean).join(" ");
   }
 
@@ -2754,7 +3047,7 @@ export function RoomView({
       ? list.filter((event) => !event.turn_id || event.turn_id === turn.id)
       : list;
     const live: GroupLive =
-      sessionId === newestId && turn.running
+      sessionId === activeSessionId && turn.running
         ? {
             speaker: liveSpeaker,
             queue: liveQueue,
@@ -2823,7 +3116,7 @@ export function RoomView({
       case "summary":
         return (
           <div
-            className={"room-summary" + (node.sessionId !== newestId ? " is-old" : "")}
+            className={"room-summary" + (node.sessionId !== activeSessionId ? " is-old" : "")}
             key={node.key}
           >
             <BookIcon />
@@ -2849,7 +3142,11 @@ export function RoomView({
               text={node.item.text}
               renderText={mentions?.format}
               continue={node.item.continue === true}
-              attachments={storedAttachments(node.sessionId, node.item.attachments)}
+              attachments={
+                room.device
+                  ? storedAttachments(node.sessionId, node.item.attachments, room.device)
+                  : storedAttachments(node.sessionId, node.item.attachments)
+              }
               replyTo={node.item.replyTo || null}
               at={node.at}
             />
@@ -2875,7 +3172,7 @@ export function RoomView({
                   onMemory={() => setSettingsTab("memory")}
                   can={canByName}
                   childEvents={childEvents}
-                  liveChild={node.sessionId === newestId && node.turn.running ? liveChild : ""}
+                  liveChild={node.sessionId === activeSessionId && node.turn.running ? liveChild : ""}
                 />
               ) : (
                 <GroupTurn
@@ -2888,24 +3185,24 @@ export function RoomView({
                   sessionId={node.sessionId}
                   childEvents={childEvents}
                   liveChild={
-                    node.sessionId === newestId && node.turn.running
+                    node.sessionId === activeSessionId && node.turn.running
                       ? liveChild
                       : ""
                   }
                   liveSpeaker={
-                    node.sessionId === newestId && node.turn.running
+                    node.sessionId === activeSessionId && node.turn.running
                       ? liveSpeaker
                       : ""
                   }
                   liveActivity={activity}
                   running={Boolean(
-                    node.sessionId === newestId && node.turn.running
+                    node.sessionId === activeSessionId && node.turn.running
                   )}
                   stopping={cancelling}
                   onStop={() => void stopTurn()}
                   onRetry={readOnlyReason ? undefined : (agent) => void retryMember(agent, node.sessionId)}
                   onSendFile={
-                    displayProject
+                    !room.device && displayProject
                       ? (file, fromAgent) =>
                           setSendFile({ file, fromAgent })
                       : undefined
@@ -2922,17 +3219,17 @@ export function RoomView({
                   sessionId={node.sessionId}
                   onReply={setReplyTarget}
                   roomAgent
-                  liveActivity={node.sessionId === newestId && node.turn.running ? activity : ""}
-                  liveTool={node.sessionId === newestId && node.turn.running ? liveTool : ""}
+                  liveActivity={node.sessionId === activeSessionId && node.turn.running ? activity : ""}
+                  liveTool={node.sessionId === activeSessionId && node.turn.running ? liveTool : ""}
                   waitingForInput={Boolean(activeQuestion)}
                   streamingText={
-                    node.sessionId === newestId && node.turn.running ? liveText : ""
+                    node.sessionId === activeSessionId && node.turn.running ? liveText : ""
                   }
                   thinking={
-                    node.sessionId === newestId && node.turn.running && liveThinking
+                    node.sessionId === activeSessionId && node.turn.running && liveThinking
                   }
                 />
-                {displayProject && node.turn.sentFiles.length > 0 ? (
+                {!room.device && displayProject && node.turn.sentFiles.length > 0 ? (
                   <ProjectFileActions
                     files={node.turn.sentFiles}
                     fromAgent={room.name}
@@ -2949,6 +3246,7 @@ export function RoomView({
   }
 
   return (
+    <SessionDeviceContext.Provider value={room.device}>
     <div className={variant === "dock" ? "room-view is-dock" : "room-view"} {...fileDrop.handlers}>
       <AttachmentDropOverlay active={fileDrop.active} />
       {variant === "dock" ? null : (
@@ -3018,8 +3316,11 @@ export function RoomView({
               className="room-head-project-btn"
               label={projectTip}
               tip={projectTip}
-              on={panelOpen}
-              onClick={() => setPanelOpen(true)}
+              disabled={Boolean(room.device && offline)}
+              on={!offline && panelOpen}
+              onClick={() => {
+                if (!offline) setPanelOpen(true);
+              }}
             />
           ) : null}
           <IconButton
@@ -3038,7 +3339,29 @@ export function RoomView({
             onClose={() => setMenuOpen(false)}
             className="room-head-menu"
           >
-            {team ? (
+            {room.device ? (
+              team ? (
+                <MenuItem
+                  icon="users"
+                  disabled
+                  onClick={() => undefined}
+                >
+                  {"Team on " + (room.deviceName || "linked laptop") + " (read-only)"}
+                </MenuItem>
+              ) : (
+                <MenuItem
+                  icon="user-round"
+                  disabled={offline}
+                  onClick={() => {
+                    if (offline) return;
+                    setMenuOpen(false);
+                    setRemoteProfileOpen(true);
+                  }}
+                >
+                  View profile
+                </MenuItem>
+              )
+            ) : team ? (
               <MenuItem
                 icon="users"
                 onClick={() => {
@@ -3059,7 +3382,20 @@ export function RoomView({
                 View profile
               </MenuItem>
             )}
-            {activeProjectForDialogs ? (
+            {room.device ? (
+              <MenuItem
+                icon="folder"
+                aria-haspopup="dialog"
+                disabled={offline}
+                onClick={() => {
+                  if (offline) return;
+                  setMenuOpen(false);
+                  setPanelOpen(true);
+                }}
+              >
+                Choose a project…
+              </MenuItem>
+            ) : activeProjectForDialogs ? (
               <>
                 <MenuItem icon="messages-square" onClick={() => {
                   setMenuOpen(false);
@@ -3160,8 +3496,19 @@ export function RoomView({
         </div>
       </header>
       )}
-      {settingsTab && team ? (
-        <RoomSettings room={room} rows={roomRows} initialTab={settingsTab} onClose={() => setSettingsTab(null)} />
+      {settingsTab && team && !room.device ? (
+        <RoomSettings
+          room={room}
+          rows={roomRows.filter((row) => !row.device)}
+          initialTab={settingsTab}
+          onClose={() => setSettingsTab(null)}
+        />
+      ) : null}
+      {!offline && remoteProfileOpen && room.device && !team ? (
+        <RemoteAgentProfileModal
+          room={room}
+          onClose={() => setRemoteProfileOpen(false)}
+        />
       ) : null}
       {openDiscussion ? (
         <DiscussionBar
@@ -3334,6 +3681,7 @@ export function RoomView({
               key={"secret-" + secrets.request.request_id}
               request={secrets.request}
               agentLabel={displayLabel(room)}
+              remoteDeviceName={room.device ? (room.deviceName || "the other laptop") : undefined}
               onSave={secrets.save}
               onCancel={secrets.cancel}
               onExpire={secrets.expire}
@@ -3342,10 +3690,38 @@ export function RoomView({
           ) : null}
         </div>
 
+        {offline ? (
+          <p className="alert warn room-offline-notice" role="status">
+            {(room.deviceName || "This laptop") + " is offline"}
+          </p>
+        ) : null}
+        {!offline && focusUnavailable ? (
+          <div className="alert warn room-focus-unavailable" role="status">
+            <Ic name="triangle-alert" size={15} />
+            <div>
+              {olderError
+                ? "Could not load this topic: " + olderError
+                : "This topic is no longer available in this project."}
+            </div>
+            {olderError ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setOlderError("");
+                  setAutoPageStopped(false);
+                  void loadOlder();
+                }}
+              >
+                Retry
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
         {readOnlyReason ? (
           <p className="alert info" role="status">{readOnlyReason}</p>
         ) : (
-        <div className={"cx is-compact" + (turnRunning ? " is-live" : "") + (variant === "dock" ? " is-dock" : "")}>
+        <div className={"cx is-compact" + (turnRunning ? " is-live" : "") + (variant === "dock" ? " is-dock" : "") + (offline ? " is-disabled" : "")}>
         {!team ? (
           <ComposerTray
             sessionId={currentWebSessionId || ""}
@@ -3353,6 +3729,7 @@ export function RoomView({
             open={tasksOpen}
             onOpenChange={setTasksOpen}
             taskSlot={taskSlot}
+            offline={offline}
           />
         ) : null}
         <div
@@ -3524,7 +3901,7 @@ export function RoomView({
               }}
               placeholder={placeholder}
               value={draft}
-              disabled={sending}
+              disabled={sending || offline}
               onChange={(event) => {
                 const value = event.target.value;
                 setDraft(value);
@@ -3554,7 +3931,7 @@ export function RoomView({
               label="Commands"
               aria-haspopup="listbox"
               aria-expanded={slash.open}
-              disabled={sending}
+              disabled={sending || offline}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 setMentionToken(null);
@@ -3573,6 +3950,7 @@ export function RoomView({
               refreshKey={(turnRunning ? "run-" : "idle-") + (liveTurnId || "")}
               busy={turnRunning || sending || compacting}
               showPercent
+              offline={offline}
               onCompact={compactNow}
             />
             <span className="cx-send">
@@ -3594,7 +3972,7 @@ export function RoomView({
                   aria-label={slash.open ? "Run command" : "Send message"}
                   title={compacting ? "Wait for compaction to finish" : slash.open ? "Run command" : "Send message"}
                   onMouseDown={(event) => { if (slash.open) event.preventDefault(); }}
-                  disabled={sending || uploading || compacting || (!draft.trim() && attachmentDraft.items.length === 0 && !slash.open)}
+                  disabled={offline || focusResolving || focusUnavailable || sending || uploading || compacting || (!draft.trim() && attachmentDraft.items.length === 0 && !slash.open)}
                   onClick={() => void sendMessage()}
                 >
                   <Ic name={slash.open ? "corner-down-left" : "arrow-up"} size={19} />
@@ -3616,16 +3994,18 @@ export function RoomView({
       </div>
       {/* Spec 94 REQ-PJ-033: the Project slide-over, on document.body. */}
       <ProjectPanel
-        open={panelOpen || projectPickerOpen}
+        open={!offline && (panelOpen || projectPickerOpen)}
         chooseAnother={projectPickerOpen}
         pinned={hasProjectProp}
         team={team}
+        device={room.device}
+        deviceName={room.deviceName}
         onClose={() => {
           setPanelOpen(false);
           setProjectPickerOpen(false);
         }}
         projectId={displayProject}
-        sessionId={newestId}
+        sessionId={activeSessionId}
         agent={room.name}
         onMention={(path) => {
           addMention(path);
@@ -3672,12 +4052,13 @@ export function RoomView({
         <ContinueElsewhereDialog
           fromProject={activeProjectForDialogs}
           agent={room.name}
-          sessionId={newestId}
+          sessionId={activeSessionId}
           open
           onClose={() => setContinueOpen(false)}
         />
       ) : null}
     </div>
+    </SessionDeviceContext.Provider>
   );
 }
 
@@ -3798,5 +4179,97 @@ function SkeletonHint() {
       <Skeleton width="100%" height={56} />
       <Skeleton width="100%" height={32} />
     </div>
+  );
+}
+
+/* Spec 95 REQ-MDV-043: read-only profile modal for an agent on a linked laptop.
+   Never navigates to the local agent editor and never mutates remote config. */
+function RemoteAgentProfileModal({
+  room,
+  onClose,
+}: {
+  room: RoomRow;
+  onClose: () => void;
+}) {
+  const [overview, setOverview] = useState<AgentOverview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const laptopName = room.deviceName || "linked laptop";
+
+  useEffect(() => {
+    if (!room.device) {
+      return undefined;
+    }
+    let alive = true;
+    setLoading(true);
+    setError("");
+    getAgentOverview(room.name, room.device)
+      .then((data) => {
+        if (alive) {
+          setOverview(data);
+        }
+      })
+      .catch((failure: unknown) => {
+        if (alive) {
+          setError(errorMessage(failure));
+        }
+      })
+      .finally(() => {
+        if (alive) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [room.name, room.device]);
+
+  return (
+    <Modal
+      title={
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <span>{displayLabel(room)}</span>
+          <LaptopChip name={laptopName} />
+        </span>
+      }
+      subtitle={overview?.title || room.title || "Remote agent"}
+      onClose={onClose}
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="alert info" role="note">
+          <Ic name="info" size={15} />
+          <div>Edit on {laptopName}.</div>
+        </div>
+        {loading ? (
+          <p className="muted">Loading profile…</p>
+        ) : error ? (
+          <p className="alert danger" role="alert">{error}</p>
+        ) : overview ? (
+          <>
+            {overview.persona_line ? <p style={{ margin: 0 }}>{overview.persona_line}</p> : null}
+            {overview.job ? (
+              <div>
+                <div className="muted" style={{ fontSize: 12 }}>Role</div>
+                <div>{overview.job}</div>
+              </div>
+            ) : null}
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {overview.presence?.label ? <Badge>{overview.presence.label}</Badge> : null}
+              {overview.week ? <Badge tone="gray">{overview.week.turns} turns this week</Badge> : null}
+              {overview.memory ? <Badge tone="gray">{overview.memory.total} memories</Badge> : null}
+              {overview.knowledge?.available ? (
+                <Badge tone="gray">{overview.knowledge.pages} knowledge pages</Badge>
+              ) : null}
+            </div>
+            {overview.looks_after?.teams?.length ? (
+              <div>
+                <div className="muted" style={{ fontSize: 12 }}>Teams</div>
+                <div>{overview.looks_after.teams.join(", ")}</div>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+    </Modal>
   );
 }

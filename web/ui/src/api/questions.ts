@@ -1,4 +1,5 @@
 import { request } from "./client";
+import { devicePath } from "./devices";
 
 /* Question answer calls of API-ASK-005 and the question SSE event of
    API-ASK-004. */
@@ -83,21 +84,23 @@ export interface QuestionAnswerResponse {
   outcome: string;
 }
 
-function questionPath(requestId: string): string {
-  return "/v1/questions/" + encodeURIComponent(requestId);
+function questionPath(requestId: string, device?: string): string {
+  return devicePath(device, "/v1/questions/" + encodeURIComponent(requestId));
 }
 
 export function answerQuestion(
   requestId: string,
-  body: QuestionAnswerRequest
+  body: QuestionAnswerRequest,
+  device?: string
 ): Promise<QuestionAnswerResponse> {
-  return request<QuestionAnswerResponse>("POST", questionPath(requestId), body);
+  return request<QuestionAnswerResponse>("POST", questionPath(requestId, device), body);
 }
 
 export function skipAllQuestions(
-  requestId: string
+  requestId: string,
+  device?: string
 ): Promise<QuestionAnswerResponse> {
-  return request<QuestionAnswerResponse>("POST", questionPath(requestId), {
+  return request<QuestionAnswerResponse>("POST", questionPath(requestId, device), {
     skip_all: true,
   });
 }

@@ -1,4 +1,5 @@
 import { request } from "./client";
+import { devicePath } from "./devices";
 import type { WorkbenchPreview } from "./workbench";
 
 /* Spec 66: git data for the Workbench panel (Files, Changes, Worktrees).
@@ -35,8 +36,8 @@ export function isGitInfo(value: GitResolved | undefined): value is GitInfo {
   return !!value && typeof (value as GitInfo).repo === "string" && !!(value as GitInfo).worktree;
 }
 
-export function resolveGitDirs(dirs: string[]): Promise<{ dirs: Record<string, GitResolved> }> {
-  return request("POST", "/v1/workbench/git/resolve", { dirs });
+export function resolveGitDirs(dirs: string[], device?: string): Promise<{ dirs: Record<string, GitResolved> }> {
+  return request("POST", devicePath(device, "/v1/workbench/git/resolve"), { dirs });
 }
 
 export type GitScope = "uncommitted" | "branch" | "last_commit" | `commit:${string}`;
@@ -75,8 +76,8 @@ export interface GitStatus {
 /* The status keeps its ETag so a poll that changed nothing costs a 304. */
 const etags = new Map<string, { etag: string; body: GitStatus }>();
 
-export async function getGitStatus(worktree: string, scope: GitScope): Promise<GitStatus> {
-  const path = "/v1/workbench/git/status?" + new URLSearchParams({ worktree, scope }).toString();
+export async function getGitStatus(worktree: string, scope: GitScope, device?: string): Promise<GitStatus> {
+  const path = devicePath(device, "/v1/workbench/git/status?" + new URLSearchParams({ worktree, scope }).toString());
   const cached = etags.get(path);
   const res = await fetch(path, {
     credentials: "same-origin",
@@ -116,8 +117,8 @@ export interface GitDiff {
   hunks: GitHunk[];
 }
 
-export function getGitDiff(worktree: string, path: string, scope: GitScope): Promise<GitDiff> {
-  return request("GET", "/v1/workbench/git/diff?" + new URLSearchParams({ worktree, path, scope }).toString());
+export function getGitDiff(worktree: string, path: string, scope: GitScope, device?: string): Promise<GitDiff> {
+  return request("GET", devicePath(device, "/v1/workbench/git/diff?" + new URLSearchParams({ worktree, path, scope }).toString()));
 }
 
 export interface GitTreeEntry {
@@ -129,12 +130,12 @@ export interface GitTreeEntry {
   size?: number;
 }
 
-export function getGitTree(worktree: string, dir: string): Promise<{ dir: string; truncated: boolean; entries: GitTreeEntry[] }> {
-  return request("GET", "/v1/workbench/git/tree?" + new URLSearchParams({ worktree, dir }).toString());
+export function getGitTree(worktree: string, dir: string, device?: string): Promise<{ dir: string; truncated: boolean; entries: GitTreeEntry[] }> {
+  return request("GET", devicePath(device, "/v1/workbench/git/tree?" + new URLSearchParams({ worktree, dir }).toString()));
 }
 
-export function searchGitFiles(worktree: string, q: string): Promise<{ files: string[] }> {
-  return request("GET", "/v1/workbench/git/search?" + new URLSearchParams({ worktree, q }).toString());
+export function searchGitFiles(worktree: string, q: string, device?: string): Promise<{ files: string[] }> {
+  return request("GET", devicePath(device, "/v1/workbench/git/search?" + new URLSearchParams({ worktree, q }).toString()));
 }
 
 export interface GitTextFile {
@@ -153,8 +154,8 @@ export function isTextFile(f: GitFileContent): f is GitTextFile {
   return typeof (f as GitTextFile).text === "string";
 }
 
-export function getGitFile(worktree: string, path: string): Promise<GitFileContent> {
-  return request("GET", "/v1/workbench/git/file?" + new URLSearchParams({ worktree, path }).toString());
+export function getGitFile(worktree: string, path: string, device?: string): Promise<GitFileContent> {
+  return request("GET", devicePath(device, "/v1/workbench/git/file?" + new URLSearchParams({ worktree, path }).toString()));
 }
 
 export interface GitWorktree {
@@ -286,8 +287,8 @@ export interface GitRootSummary {
 
 const rootTags = new Map<string, { etag: string; body: GitRootSummary }>();
 
-export async function getGitRoot(dir: string): Promise<GitRootSummary> {
-  const path = "/v1/workbench/git/root?" + new URLSearchParams({ dir }).toString();
+export async function getGitRoot(dir: string, device?: string): Promise<GitRootSummary> {
+  const path = devicePath(device, "/v1/workbench/git/root?" + new URLSearchParams({ dir }).toString());
   const cached = rootTags.get(path);
   const res = await fetch(path, { credentials: "same-origin", headers: cached ? { "If-None-Match": cached.etag } : undefined });
   if (res.status === 304 && cached) return cached.body;
@@ -300,12 +301,12 @@ export async function getGitRoot(dir: string): Promise<GitRootSummary> {
 
 /* REQ-WM-083: keeps the daemon's root watcher alive while the panel shows
    the root; renewed every 30 s by the caller. */
-export function subscribeGitRoot(root: string, client: string): Promise<void> {
-  return request("PUT", "/v1/workbench/git/root/subscribe", { root, client });
+export function subscribeGitRoot(root: string, client: string, device?: string): Promise<void> {
+  return request("PUT", devicePath(device, "/v1/workbench/git/root/subscribe"), { root, client });
 }
 
-export function unsubscribeGitRoot(root: string, client: string): Promise<void> {
-  return request("DELETE", "/v1/workbench/git/root/subscribe", { root, client });
+export function unsubscribeGitRoot(root: string, client: string, device?: string): Promise<void> {
+  return request("DELETE", devicePath(device, "/v1/workbench/git/root/subscribe"), { root, client });
 }
 
 /* REQ-WM-004, 005: folders and files outside any repo. */
@@ -320,12 +321,12 @@ export interface FolderEntry {
   changed?: number;
 }
 
-export function listFolder(dir: string): Promise<{ dir: string; entries: FolderEntry[]; truncated: boolean }> {
-  return request("GET", "/v1/workbench/files/tree?" + new URLSearchParams({ dir }).toString());
+export function listFolder(dir: string, device?: string): Promise<{ dir: string; entries: FolderEntry[]; truncated: boolean }> {
+  return request("GET", devicePath(device, "/v1/workbench/files/tree?" + new URLSearchParams({ dir }).toString()));
 }
 
-export function readPlainFile(path: string): Promise<GitFileContent> {
-  return request("GET", "/v1/workbench/files/file?" + new URLSearchParams({ path }).toString());
+export function readPlainFile(path: string, device?: string): Promise<GitFileContent> {
+  return request("GET", devicePath(device, "/v1/workbench/files/file?" + new URLSearchParams({ path }).toString()));
 }
 
 /* Instructions files may come back as a preview descriptor instead of text;

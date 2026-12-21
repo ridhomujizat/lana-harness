@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
+import { getOnlineDevicesSnapshot, hasDeviceFeature, subscribeOnlineDevices } from "../api/devices";
 import { listRooms, openRoomsStream } from "../api/rooms";
 import { agentCssColor, isAvatarDoc, isHexColor, isWorkingMood } from "../lib/pixel-avatar";
 import type { AvatarMood } from "../lib/pixel-avatar";
@@ -258,10 +259,14 @@ export interface RoomsState {
   error: boolean;
 }
 
+export function roomKey(row: Pick<RoomRow, "name" | "device">): string {
+  return row.device ? `${row.device}~${row.name}` : row.name;
+}
+
 function indexRows(rows: RoomRow[]): Record<string, RoomRow> {
   const byName: Record<string, RoomRow> = {};
   for (const row of rows) {
-    byName[row.name] = row;
+    byName[roomKey(row)] = row;
   }
   return byName;
 }
@@ -281,6 +286,15 @@ let roomsState: RoomsState = {
   error: false,
 };
 
+let localRoomRows: RoomRow[] = [];
+const remoteRoomRows = new Map<string, RoomRow[]>();
+const remoteRoomConnGen = new Map<string, number>();
+const remoteRoomVersion = new Map<string, number>();
+const remoteRoomStreams = new Map<string, { close: () => void }>();
+const remoteRoomPollTimers = new Map<string, ReturnType<typeof setInterval>>();
+let devicesUnsub: (() => void) | null = null;
+let lastOnlineChatKey = "";
+
 const listeners = new Set<() => void>();
 let stream: { close: () => void } | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -289,6 +303,188 @@ let roomsEventSeen = false;
 
 const POLL_INTERVAL_MS = 10000;
 const SLOW_STREAM_MS = 4000;
+
+function mergeRoomRows(): RoomRow[] {
+  if (remoteRoomRows.size === 0) {
+    return localRoomRows;
+  }
+  const merged = localRoomRows.slice();
+  for (const list of remoteRoomRows.values()) {
+    merged.push(...list);
+  }
+  return sortRooms(merged);
+}
+
+function publishRows(extra?: Partial<RoomsState>): void {
+  const rows = mergeRoomRows();
+  setState({ rows, byName: indexRows(rows), ...extra });
+}
+
+function stopRemotePolling(id: string): void {
+  const timer = remoteRoomPollTimers.get(id);
+  if (timer !== undefined) {
+    clearInterval(timer);
+    remoteRoomPollTimers.delete(id);
+  }
+}
+
+function tagRemoteRow(row: RoomRow, dev: { id: string; name: string }): RoomRow {
+  return { ...row, device: dev.id, deviceName: dev.name };
+}
+
+function bumpRemoteVersion(id: string): number {
+  const next = (remoteRoomVersion.get(id) || 0) + 1;
+  remoteRoomVersion.set(id, next);
+  return next;
+}
+
+function fetchRemoteRooms(dev: { id: string; name: string }, connGen?: number): void {
+  const expectedConn = connGen !== undefined ? connGen : remoteRoomConnGen.get(dev.id) || 0;
+  const reqVer = bumpRemoteVersion(dev.id);
+  listRooms(dev.id)
+    .then((rows) => {
+      if (
+        remoteRoomConnGen.get(dev.id) !== expectedConn ||
+        remoteRoomVersion.get(dev.id) !== reqVer
+      ) {
+        return;
+      }
+      if (!getOnlineDevicesSnapshot().some((d) => d.id === dev.id)) {
+        return;
+      }
+      const safeRows = Array.isArray(rows) ? rows : [];
+      remoteRoomRows.set(
+        dev.id,
+        safeRows.map((r) => tagRemoteRow(r, dev))
+      );
+      publishRows();
+    })
+    .catch(() => {
+      /* Transient fetch failure keeps the last live rows for an online device;
+         offline transitions clear remoteRoomRows in syncRemoteRooms(). */
+    });
+}
+
+function startRemotePolling(dev: { id: string; name: string }, connGen: number): void {
+  if (remoteRoomPollTimers.has(dev.id)) {
+    return;
+  }
+  const timer = setInterval(() => {
+    if (remoteRoomConnGen.get(dev.id) !== connGen) {
+      stopRemotePolling(dev.id);
+      return;
+    }
+    fetchRemoteRooms(dev, connGen);
+  }, POLL_INTERVAL_MS);
+  remoteRoomPollTimers.set(dev.id, timer);
+}
+
+function closeRemoteDevice(id: string, bumpGen = true): void {
+  stopRemotePolling(id);
+  const s = remoteRoomStreams.get(id);
+  if (s) {
+    remoteRoomStreams.delete(id);
+    s.close();
+  }
+  if (bumpGen) {
+    remoteRoomConnGen.set(id, (remoteRoomConnGen.get(id) || 0) + 1);
+    bumpRemoteVersion(id);
+  }
+}
+
+function openRemoteDeviceStream(dev: { id: string; name: string }, connGen: number): void {
+  const existing = remoteRoomStreams.get(dev.id);
+  if (existing) {
+    existing.close();
+    remoteRoomStreams.delete(dev.id);
+  }
+  stopRemotePolling(dev.id);
+  const s = openRoomsStream({
+    device: dev.id,
+    onRooms(rows) {
+      if (remoteRoomConnGen.get(dev.id) !== connGen) {
+        return;
+      }
+      if (!getOnlineDevicesSnapshot().some((d) => d.id === dev.id)) {
+        return;
+      }
+      stopRemotePolling(dev.id);
+      bumpRemoteVersion(dev.id);
+      const safeRows = Array.isArray(rows) ? rows : [];
+      remoteRoomRows.set(
+        dev.id,
+        safeRows.map((r) => tagRemoteRow(r, dev))
+      );
+      publishRows();
+    },
+    onRoom(row) {
+      if (remoteRoomConnGen.get(dev.id) !== connGen) {
+        return;
+      }
+      if (!getOnlineDevicesSnapshot().some((d) => d.id === dev.id)) {
+        return;
+      }
+      bumpRemoteVersion(dev.id);
+      const tagged = tagRemoteRow(row, dev);
+      const current = remoteRoomRows.get(dev.id) || [];
+      const exists = current.some((item) => item.name === tagged.name);
+      const next = exists
+        ? current.map((item) => (item.name === tagged.name ? tagged : item))
+        : [...current, tagged];
+      remoteRoomRows.set(dev.id, sortRooms(next));
+      publishRows();
+    },
+    onState(connected) {
+      if (remoteRoomConnGen.get(dev.id) !== connGen) {
+        return;
+      }
+      if (!connected) {
+        startRemotePolling(dev, connGen);
+      }
+    },
+  });
+  remoteRoomStreams.set(dev.id, s);
+}
+
+function syncRemoteRooms(): void {
+  const online = getOnlineDevicesSnapshot().filter((d) =>
+    hasDeviceFeature(d, "chats")
+  );
+  const key = online.map((d) => d.id).join(",");
+  const onlineIDs = new Set(online.map((d) => d.id));
+  let changed = false;
+  for (const id of Array.from(remoteRoomRows.keys())) {
+    if (!onlineIDs.has(id)) {
+      remoteRoomRows.delete(id);
+      closeRemoteDevice(id);
+      changed = true;
+    }
+  }
+  for (const id of Array.from(remoteRoomStreams.keys())) {
+    if (!onlineIDs.has(id)) {
+      closeRemoteDevice(id);
+    }
+  }
+  for (const id of Array.from(remoteRoomConnGen.keys())) {
+    if (!onlineIDs.has(id)) {
+      remoteRoomConnGen.set(id, (remoteRoomConnGen.get(id) || 0) + 1);
+      bumpRemoteVersion(id);
+    }
+  }
+  if (changed) {
+    publishRows();
+  }
+  if (key === lastOnlineChatKey) {
+    return;
+  }
+  lastOnlineChatKey = key;
+  for (const dev of online) {
+    const connGen = (remoteRoomConnGen.get(dev.id) || 0) + 1;
+    remoteRoomConnGen.set(dev.id, connGen);
+    fetchRemoteRooms(dev, connGen);
+    openRemoteDeviceStream(dev, connGen);
+  }
+}
 
 function emit(): void {
   for (const listener of listeners) {
@@ -319,10 +515,23 @@ function setState(patch: Partial<RoomsState>): void {
   emit();
 }
 
-async function poll(): Promise<void> {
+async function poll(includeRemote = true): Promise<void> {
+  if (includeRemote) {
+    const online = getOnlineDevicesSnapshot().filter((d) =>
+      hasDeviceFeature(d, "chats")
+    );
+    for (const dev of online) {
+      fetchRemoteRooms(dev);
+    }
+  }
   try {
     const rows = await listRooms();
-    setState({ rows, byName: indexRows(rows), loading: false, error: false });
+    if (!Array.isArray(rows)) {
+      setState({ loading: false });
+      return;
+    }
+    localRoomRows = rows;
+    publishRows({ loading: false, error: false });
   } catch {
     /* Keep the last rows; the next tick or Try again retries. */
     setState({ loading: false, error: true });
@@ -364,15 +573,16 @@ function ensureStream(): void {
       roomsEventSeen = true;
       clearSlowTimer();
       stopPolling();
-      setState({ rows, byName: indexRows(rows), loading: false, error: false });
+      localRoomRows = Array.isArray(rows) ? rows : [];
+      publishRows({ loading: false, error: false });
     },
     onRoom(row) {
-      const exists = roomsState.rows.some((item) => item.name === row.name);
+      const exists = localRoomRows.some((item) => item.name === row.name);
       const rows = exists
-        ? roomsState.rows.map((item) => (item.name === row.name ? row : item))
-        : [...roomsState.rows, row];
-      const sorted = sortRooms(rows);
-      setState({ rows: sorted, byName: indexRows(sorted), loading: false, error: false });
+        ? localRoomRows.map((item) => (item.name === row.name ? row : item))
+        : [...localRoomRows, row];
+      localRoomRows = sortRooms(rows);
+      publishRows({ loading: false, error: false });
     },
     onState(connected) {
       setState({ connected });
@@ -405,17 +615,35 @@ function releaseStream(): void {
   }
 }
 
+function releaseAllRemoteStreams(): void {
+  for (const id of Array.from(remoteRoomStreams.keys())) {
+    closeRemoteDevice(id);
+  }
+  for (const id of Array.from(remoteRoomPollTimers.keys())) {
+    stopRemotePolling(id);
+  }
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   if (listeners.size === 1) {
     /* Load the first rows at once, in parallel with the stream. */
-    void poll();
+    lastOnlineChatKey = "";
+    syncRemoteRooms();
+    devicesUnsub = subscribeOnlineDevices(syncRemoteRooms);
+    void poll(false);
     ensureStream();
   }
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) {
       releaseStream();
+      releaseAllRemoteStreams();
+      if (devicesUnsub) {
+        devicesUnsub();
+        devicesUnsub = null;
+      }
+      lastOnlineChatKey = "";
     }
   };
 }
@@ -458,6 +686,12 @@ export function resetRoomsStore(): void {
     stream = null;
   }
   roomsEventSeen = false;
+  releaseAllRemoteStreams();
+  localRoomRows = [];
+  remoteRoomRows.clear();
+  remoteRoomConnGen.clear();
+  remoteRoomVersion.clear();
+  lastOnlineChatKey = "";
   roomsState = { rows: [], byName: {}, connected: false, loading: true, error: false };
 }
 
@@ -471,12 +705,37 @@ export function openCreatedAgentRoom(name: string, restartRequired = false): voi
 /* Spec 85 REQ-ARC-007/008/011: patch one row in place after an archive or a
    clear, so the list reflects the change at once (an optimistic update). The
    live stream sends the authoritative `room` event shortly after. */
-export function patchRoom(name: string, patch: Partial<RoomRow>): void {
-  if (!roomsState.rows.some((row) => row.name === name)) {
+export function patchRoom(
+  name: string,
+  patch: Partial<RoomRow>,
+  device?: string
+): void {
+  const targetKey = device ? `${device}~${name}` : name;
+  let matched = false;
+  if (device) {
+    const list = remoteRoomRows.get(device);
+    if (list && list.some((row) => row.name === name)) {
+      remoteRoomRows.set(
+        device,
+        list.map((row) => (row.name === name ? { ...row, ...patch } : row))
+      );
+      matched = true;
+    }
+  } else if (localRoomRows.some((row) => row.name === name)) {
+    localRoomRows = localRoomRows.map((row) =>
+      row.name === name ? { ...row, ...patch } : row
+    );
+    matched = true;
+  }
+  if (matched) {
+    publishRows();
+    return;
+  }
+  if (!roomsState.rows.some((row) => roomKey(row) === targetKey)) {
     return;
   }
   const rows = roomsState.rows.map((row) =>
-    row.name === name ? { ...row, ...patch } : row
+    roomKey(row) === targetKey ? { ...row, ...patch } : row
   );
   setState({ rows, byName: indexRows(rows) });
 }

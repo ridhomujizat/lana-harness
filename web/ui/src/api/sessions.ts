@@ -1,4 +1,5 @@
 import { queryString, request } from "./client";
+import { devicePath } from "./devices";
 
 /* Session calls of API-WEB-003, API-WEB-004, and API-WEB-005. Types are
    written by hand from the Go JSON structs. */
@@ -173,14 +174,18 @@ export function getSession(id: string): Promise<SessionDetail> {
 export function listEvents(
   id: string,
   fromSeq?: number,
-  opts?: { view?: "chat" }
+  opts?: { view?: "chat" },
+  device?: string
 ): Promise<ListEventsResponse> {
   return request<ListEventsResponse>(
     "GET",
-    "/v1/sessions/" +
-      encodeURIComponent(id) +
-      "/events" +
-      queryString({ from_seq: fromSeq, view: opts?.view })
+    devicePath(
+      device,
+      "/v1/sessions/" +
+        encodeURIComponent(id) +
+        "/events" +
+        queryString({ from_seq: fromSeq, view: opts?.view })
+    )
   );
 }
 
@@ -256,6 +261,9 @@ export interface SessionUsage {
   breakdown?: SessionUsageBreakdown;
 }
 
-export function getSessionUsage(id: string): Promise<SessionUsage> {
-  return request<SessionUsage>("GET", "/v1/sessions/" + encodeURIComponent(id) + "/usage");
+export function getSessionUsage(id: string, device?: string): Promise<SessionUsage> {
+  return request<SessionUsage>(
+    "GET",
+    devicePath(device, "/v1/sessions/" + encodeURIComponent(id) + "/usage")
+  );
 }

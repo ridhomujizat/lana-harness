@@ -48,6 +48,7 @@ const SETTINGS_NAV_GROUPS = [
       { key: "memory", label: "Memory", icon: "brain" },
       { key: "workbench", label: "Workbench", icon: "terminal" },
       { key: "remote", label: "Remote access", icon: "smartphone" },
+      { key: "devices", label: "Devices", icon: "laptop" },
     ],
   },
   {

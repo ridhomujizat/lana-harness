@@ -18,6 +18,9 @@ const (
 	RiskMemory Risk = "memory"
 	// RiskAdmin changes lana config or processes. It always needs a fresh owner approval.
 	RiskAdmin Risk = "admin"
+	// RiskRemote calls a tool on a linked laptop (spec 95 REQ-MDV-051). The
+	// caller applies only deny rules; the target applies its hardline floor.
+	RiskRemote Risk = "remote"
 )
 
 // ToolSpec is the tool description for the model.

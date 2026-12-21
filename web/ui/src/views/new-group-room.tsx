@@ -47,8 +47,9 @@ export function NewGroupRoom({
   defaultLead?: string;
   onClose: () => void;
 }) {
-  const agents = useMemo(() => rows.filter((row) => row.kind !== "team"), [rows]);
-  const taken = useMemo(() => new Set(rows.map((row) => row.name)), [rows]);
+  const localRows = useMemo(() => rows.filter((row) => !row.device), [rows]);
+  const agents = useMemo(() => localRows.filter((row) => row.kind !== "team"), [localRows]);
+  const taken = useMemo(() => new Set(localRows.map((row) => row.name)), [localRows]);
   const firstLead = defaultLead && agents.some((a) => a.name === defaultLead) ? defaultLead : agents[0]?.name || "";
   const [name, setName] = useState("");
   const [purpose, setPurpose] = useState("");

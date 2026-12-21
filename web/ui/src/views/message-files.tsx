@@ -13,6 +13,7 @@ import { Markdown } from "../lib/markdown";
 import { Button, IconButton, Modal, Seg } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { ZoomImage } from "./zoom-image";
+import { useSessionDevice } from "./session-device";
 
 /* REQ-CHF-002..REQ-CHF-005: the files of an owner message. Files sit above the
    text bubble as cards; images stay thumbnails. A stored file's card opens a
@@ -520,11 +521,15 @@ function sentTime(at: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function sentAttachment(sessionId: string, file: SentFile): UserAttachment {
+function sentAttachment(
+  sessionId: string,
+  file: SentFile,
+  device?: string
+): UserAttachment {
   return {
     key: file.key,
     name: file.name,
-    src: attachmentURL(sessionId, file.path),
+    src: device ? attachmentURL(sessionId, file.path, device) : attachmentURL(sessionId, file.path),
     alt: file.caption || file.name,
     isImage: false,
     path: file.path,
@@ -583,11 +588,14 @@ export function AgentFiles({
   files: SentFile[];
   sender: string;
 }) {
+  const device = useSessionDevice();
   const [openFile, setOpenFile] = useState<number | null>(null);
   const [openImage, setOpenImage] = useState<number | null>(null);
   const images = files.filter(isViewableImage);
   const others = files.filter((file) => !isViewableImage(file));
-  const cards = others.map((file) => sentAttachment(sessionId, file));
+  const cards = others.map((file) =>
+    device ? sentAttachment(sessionId, file, device) : sentAttachment(sessionId, file)
+  );
   const current = openFile === null ? null : cards[openFile] || null;
 
   return (
@@ -597,7 +605,7 @@ export function AgentFiles({
           {images.map((image, index) => (
             <AgentImage
               key={sessionId + ":" + image.key}
-              src={attachmentURL(sessionId, image.path)}
+              src={device ? attachmentURL(sessionId, image.path, device) : attachmentURL(sessionId, image.path)}
               image={image}
               onOpen={() => setOpenImage(index)}
             />
@@ -672,8 +680,11 @@ export function ImageViewer({
   onMove: (index: number) => void;
   onClose: () => void;
 }) {
+  const device = useSessionDevice();
   const image = images[index] as SentFile;
-  const src = attachmentURL(sessionId, image.path);
+  const src = device
+    ? attachmentURL(sessionId, image.path, device)
+    : attachmentURL(sessionId, image.path);
   const [dims, setDims] = useState<{ key: string; text: string }>({ key: "", text: "" });
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -785,7 +796,11 @@ export function ImageViewer({
               aria-current={at === index ? "true" : undefined}
               onClick={() => onMove(at)}
             >
-              <img src={attachmentURL(sessionId, thumb.path)} alt="" loading="lazy" />
+              <img
+                src={device ? attachmentURL(sessionId, thumb.path, device) : attachmentURL(sessionId, thumb.path)}
+                alt=""
+                loading="lazy"
+              />
             </button>
           ))}
         </div>
