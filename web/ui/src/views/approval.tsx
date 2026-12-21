@@ -219,7 +219,7 @@ function collectPaths(object: ToolArgs | null, fallback: string): string[] {
   return out;
 }
 
-interface ApprovalEffect {
+export interface ApprovalEffect {
   /* Lowercase plain action, e.g. "edit a file". */
   action: string;
   /* Verb phrase that completes "did not", e.g. "edit it". */
@@ -363,8 +363,9 @@ function memoryTarget(object: ToolArgs | null, plain: string): string {
 }
 
 /* Build the plain-words description from the tool name and its argument only.
-   Anything not understood from that data is an unknown effect. */
-function describeEffect(tool: string, argument: string): ApprovalEffect {
+   Anything not understood from that data is an unknown effect. Home reuses
+   this mapping for the one-line summary of a decision. */
+export function describeEffect(tool: string, argument: string): ApprovalEffect {
   const rawTool = String(tool || "").trim();
   const name = rawTool.toLowerCase();
   const parsed = parseArgument(argument);

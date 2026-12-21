@@ -323,7 +323,8 @@
 
   /* The drawer is always the full sidebar, even when the desktop rail was
      left collapsed: undo Gr8r's icon-only hiding there. */
-  .shell.collapsed .side .sitem > span:not(.pico) {
+  .shell.collapsed .side .sitem > span:not(.pico),
+  .shell.collapsed .side .sitem .ct {
     display: block !important;
   }
 
@@ -371,6 +372,19 @@
 
   .shell .side .sitem .ct {
     margin-left: auto;
+  }
+}
+
+/* The icon rail keeps the count badges: a small bubble on the tile's
+   top-right corner, so Workflows and Chats still say how many wait. */
+@media (min-width: 901px) {
+  .shell.collapsed .side .sitem .ct.dotc {
+    display: block !important;
+    position: absolute;
+    top: -5px;
+    right: -6px;
+    font-size: 9px;
+    box-shadow: 0 0 0 2px var(--bg-side);
   }
 }
 

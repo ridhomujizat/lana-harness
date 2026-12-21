@@ -11,7 +11,11 @@ import type { RoomRow } from "../api/rooms";
    working list, the empty state and the usage line can be observed. */
 vi.mock("../api/workflows", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/workflows")>();
-  return { ...actual, listWorkflows: vi.fn() };
+  return {
+    ...actual,
+    listWorkflows: vi.fn(),
+    openWorkflowStream: vi.fn(() => ({ close: () => {} })),
+  };
 });
 
 vi.mock("../api/usage", async (importOriginal) => {
@@ -193,7 +197,9 @@ describe("Home feed (plan step 4)", () => {
     expect(screen.getAllByText("Research Assistant")).not.toHaveLength(0);
     expect(screen.getAllByText("· Chats")).toHaveLength(2);
     expect(screen.getByText("· Workflows")).toBeTruthy();
-    expect(screen.getByText("bash · ./scripts/deploy.sh staging")).toBeTruthy();
+    expect(screen.getByText("Has a question for you")).toBeTruthy();
+    expect(screen.getAllByText("Needs permission to run a command")).toHaveLength(2);
+    expect(screen.queryByText(/scripts\/deploy\.sh/)).toBeNull();
     expect(screen.getByText("closes in 2 h")).toBeTruthy();
     expect(screen.getAllByText("Waiting since 09:05")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: /Deny|Allow/i })).toBeNull();
@@ -256,6 +262,40 @@ describe("Home feed (plan step 4)", () => {
     expect(screen.queryByText("Recent results")).toBeNull();
     expect(screen.queryByText(/This month:/)).toBeNull();
     expect(container.querySelectorAll(".hm-decision, .hm-working, .hm-result")).toHaveLength(0);
+  });
+
+  it("shows plain words for a write_file approval instead of the raw label", async () => {
+    setRooms([
+      room({
+        name: "dana",
+        presence: {
+          state: "waiting",
+          label: "Waiting for your approval: write_file",
+          since: Date.now(),
+          session_id: "s_d",
+        },
+      }),
+    ]);
+
+    render(<HomePage />);
+
+    expect(await screen.findByText("Needs permission to change a file")).toBeTruthy();
+    expect(screen.queryByText(/write_file/)).toBeNull();
+  });
+
+  it("labels a waiting workflow run as a plain decision", async () => {
+    vi.mocked(listWorkflows).mockResolvedValue(
+      workflowList({
+        workflows: [workflow({ id: "nightly", name: "Nightly report" })],
+      })
+    );
+
+    render(<HomePage />);
+
+    expect(await screen.findByText("Needs your OK to continue")).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Review →" }).getAttribute("href")
+    ).toBe("#/workflows/nightly");
   });
 
   it("hides the usage line when the usage API fails", async () => {

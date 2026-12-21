@@ -10,6 +10,9 @@ import {
 import { createPortal } from "react-dom";
 import { Ic, LanaMark } from "../ui/icons";
 import { getKnowledge, REVIEW_CHANGED_EVENT } from "../api/knowledge";
+import { listWorkflows, openWorkflowStream } from "../api/workflows";
+import type { WorkflowList } from "../api/workflows";
+import { countWorkflowDecisions } from "../views/decisions";
 import { useWorkbenchAttention } from "../views/workbench-attention";
 import { useRooms } from "../views/presence";
 import { isArchived, needsYou } from "../views/room-list-row";
@@ -248,6 +251,37 @@ function useReviewPending(): number {
     };
   }, []);
   return pending;
+}
+
+/* The Workflows badge: the same decisions Home lists, kept fresh with the
+   API-WF-019 stream. It loads once, refetches on every change, and on focus. */
+function useWorkflowNeedsYou(): number {
+  const [list, setList] = useState<WorkflowList | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      listWorkflows()
+        .then((data) => {
+          if (alive) {
+            setList(data);
+          }
+        })
+        .catch(() => {
+          if (alive) {
+            setList(null);
+          }
+        });
+    };
+    load();
+    window.addEventListener("focus", load);
+    const stream = openWorkflowStream(load);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", load);
+      stream.close();
+    };
+  }, []);
+  return countWorkflowDecisions(list);
 }
 
 function SItem({
@@ -563,6 +597,7 @@ export function Sidebar({
   const rail = collapsed && !narrow;
   const reviewPending = useReviewPending();
   const workbenchAttention = useWorkbenchAttention();
+  const workflowNeeds = useWorkflowNeedsYou();
   const rooms = useRooms();
   /* Same rule as the Chats "Needs you" filter: active rooms that are waiting
      or have a problem. Archived rooms are not counted. */
@@ -588,15 +623,21 @@ export function Sidebar({
     setAllTools({ open: next, inTools });
     saveAllToolsOpen(next);
   }
-  /* The Workflows badge stays off: the workflow overview's approvals count is
-     a total of pending decisions, not a number of workflows waiting for the
-     owner. */
   function countFor(item: NavItem): { count?: number; countLabel?: string } {
     if (item.key === "chats") {
       return {
         count: chatNeeds,
         countLabel:
           chatNeeds === 1 ? "1 chat needs you" : chatNeeds + " chats need you",
+      };
+    }
+    if (item.key === "workflows") {
+      return {
+        count: workflowNeeds,
+        countLabel:
+          workflowNeeds === 1
+            ? "1 workflow needs you"
+            : workflowNeeds + " workflows need you",
       };
     }
     if (item.key === "knowledge") {

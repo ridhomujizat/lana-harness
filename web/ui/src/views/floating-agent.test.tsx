@@ -259,6 +259,21 @@ describe("FloatingAgent on a desktop", () => {
     expect(screen.queryByText(owner.preview)).toBeNull();
   });
 
+  it("stays off the Home page at a phone width and keeps the desktop pill", async () => {
+    setWidth(390);
+    installRows([room()]);
+    const view = render(<FloatingAgent route={route("home", "home")} />);
+    expect(document.querySelector(".fa")).toBeNull();
+    view.unmount();
+
+    setWidth(1440);
+    resetFloating({ current: "dana", tucked: false });
+    render(<FloatingAgent route={route("home", "home")} />);
+    expect(
+      await screen.findByRole("button", { name: "Open the chat with dana" })
+    ).toBeTruthy();
+  });
+
   it("grows a card when a room starts waiting and opens it", async () => {
     const calm = rows.map((row) => (row.name === "scored" ? room({ name: "scored" }) : row));
     installRows(calm);

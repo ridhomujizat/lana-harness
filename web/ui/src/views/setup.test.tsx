@@ -33,8 +33,19 @@ import * as setupApi from "../api/setup";
 import type { SetupStatus } from "../api/setup";
 import * as routerApi from "../api/router";
 import type { ClaudeAccount, ClaudeAgentStatus } from "../api/router";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { SetupShell, SetupWizard } from "./setup";
 import { resetSetupMemory } from "./setup-draft";
+
+const setupCss = readFileSync(
+  join(process.cwd(), "src/styles/pages-gr8r/setup.css"),
+  "utf8"
+);
+const homeCss = readFileSync(
+  join(process.cwd(), "src/styles/pages-gr8r/home.css"),
+  "utf8"
+);
 
 const DRAFT_KEY = "lana.setup";
 const SUMMARY_KEY = "lana.setup.summary";
@@ -479,5 +490,76 @@ describe("setup shell", () => {
 
     expect(container.querySelector(".auth-card.fx-auth")).not.toBeNull();
     expect(container.querySelector(".steps")).toBeNull();
+  });
+});
+
+/* The phone rules keep every setup target at least 44 px tall. */
+function mediaBlocks(css: string, query: string): string[] {
+  const blocks: string[] = [];
+  let at = css.indexOf(query);
+  while (at >= 0) {
+    const open = css.indexOf("{", at);
+    if (open < 0) {
+      break;
+    }
+    let depth = 0;
+    let end = open;
+    for (; end < css.length; end += 1) {
+      if (css[end] === "{") {
+        depth += 1;
+      } else if (css[end] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          break;
+        }
+      }
+    }
+    blocks.push(css.slice(open + 1, end));
+    at = css.indexOf(query, end + 1);
+  }
+  return blocks;
+}
+
+function hasPhoneRule(
+  blocks: string[],
+  selector: string,
+  declaration: RegExp
+): boolean {
+  return blocks.some(
+    (block) => block.includes(selector) && declaration.test(block)
+  );
+}
+
+describe("setup touch targets on phones", () => {
+  const setupPhone = mediaBlocks(setupCss, "@media (max-width: 640px)");
+  const homePhone = mediaBlocks(homeCss, "@media (max-width: 640px)");
+
+  it("keeps the setup buttons and the Connect Change link at 44 px", () => {
+    for (const selector of [
+      ".setup-ready-card .btn",
+      ".setup-svc-list .btn",
+      ".setup-chosen .btn",
+      ".auth .setup-change",
+    ]) {
+      expect(hasPhoneRule(setupPhone, selector, /min-height:\s*44px/)).toBe(
+        true
+      );
+    }
+  });
+
+  it("grows the Review links' hit area without moving the text", () => {
+    const review = setupPhone.filter((block) => block.includes(".review-link"));
+    expect(review.length).toBeGreaterThan(0);
+    expect(review.some((block) => /min-height:\s*44px/.test(block))).toBe(true);
+    expect(review.some((block) => /padding:\s*12px 4px/.test(block))).toBe(true);
+    expect(review.some((block) => /margin:\s*-12px -4px/.test(block))).toBe(
+      true
+    );
+  });
+
+  it("keeps the Home Review button at 44 px", () => {
+    expect(
+      hasPhoneRule(homePhone, ".hm-review", /(?:min-height|height):\s*44px/)
+    ).toBe(true);
   });
 });

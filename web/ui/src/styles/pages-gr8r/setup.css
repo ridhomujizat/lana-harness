@@ -1019,8 +1019,10 @@
 @media (max-width: 640px) {
   .setup-choices .btn,
   .setup-svc-list .btn,
+  .setup-ready-card .btn,
   .setup-keyflow .btn,
   .setup-chosen .btn,
+  .setup-pc-ok .btn,
   .setup-signin .btn,
   .setup-choice-acts .link,
   .setup-keyflow .link,
@@ -1314,6 +1316,13 @@
   .auth .review-link,
   .review-adv-toggle {
     min-height: 44px;
+  }
+
+  /* Keep the 20 px text while the hit area grows; the negative margin keeps
+     the Review row from jumping. */
+  .auth .review-link {
+    padding: 12px 4px;
+    margin: -12px -4px;
   }
 
   .review-inline .input,

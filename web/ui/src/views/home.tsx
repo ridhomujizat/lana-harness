@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { RoomRow } from "../api/rooms";
 import { getUsage } from "../api/usage";
-import { listWorkflows } from "../api/workflows";
+import { listWorkflows, openWorkflowStream } from "../api/workflows";
 import type { Attention, WorkflowList } from "../api/workflows";
 import { agentCssColor } from "../lib/pixel-avatar";
 import { Badge, Button } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { AgentAvatar } from "./agent-avatar";
 import { displayLabel } from "./agent-label";
+import {
+  attentionDecisionLabel,
+  presenceDecisionLabel,
+  workflowDecisions,
+} from "./decisions";
 import { roomNeedsYou, useRooms } from "./presence";
 import { money } from "./usage-page";
 
@@ -176,27 +181,11 @@ function monthRange(date: Date): { from: string; to: string } {
   return { from: year + "-" + month + "-01", to: year + "-" + month + "-" + day };
 }
 
-function attentionLabel(item: Attention): string {
-  if (item.kind === "tool_approval") {
-    const parts = [item.tool || "", item.argument || ""]
-      .map((part) => part.trim())
-      .filter(Boolean);
-    if (parts.length > 0) {
-      return parts.join(" · ");
-    }
-  }
-  return item.reason || item.node_name || item.action || item.workflow_name || "Waiting for you";
-}
-
 function attentionTiming(item: Attention, now: number): string {
   if (Number(item.expires_at) > 0) {
     return "closes in " + remainingText(Number(item.expires_at) - now);
   }
   return waitingSince(item.created_at);
-}
-
-function isPendingAttention(item: Attention): boolean {
-  return !item.status || item.status === "pending";
 }
 
 function isArchivedRow(row: RoomRow): boolean {
@@ -215,19 +204,26 @@ export function HomePage() {
 
   useEffect(() => {
     let alive = true;
-    listWorkflows()
-      .then((data) => {
-        if (alive) {
-          setWorkflows(data);
-        }
-      })
-      .catch(() => {
-        if (alive) {
-          setWorkflows(null);
-        }
-      });
+    const load = () => {
+      listWorkflows()
+        .then((data) => {
+          if (alive) {
+            setWorkflows(data);
+          }
+        })
+        .catch(() => {
+          if (alive) {
+            setWorkflows(null);
+          }
+        });
+    };
+    load();
+    window.addEventListener("focus", load);
+    const stream = openWorkflowStream(load);
     return () => {
       alive = false;
+      window.removeEventListener("focus", load);
+      stream.close();
     };
   }, []);
 
@@ -280,81 +276,42 @@ export function HomePage() {
         color: roomColor(row),
         who: displayLabel(row),
         where: "Chats",
-        label:
-          row.presence.label ||
-          (row.presence.state === "problem" ? "Something went wrong" : "Waiting for you"),
+        label: presenceDecisionLabel(row.presence.label, row.presence.state),
         timing: waitingSince(row.presence.since),
         href: "#/chats/" + encodeURIComponent(row.name),
       });
     }
 
-    const data = workflows;
-    if (!data) {
-      return Array.from(items.values());
-    }
-    const flexible = new Map<string, DecisionItem>();
-    for (const item of data.attention || []) {
-      if (!isPendingAttention(item)) {
+    /* The shared rule also feeds the sidebar's Workflows badge, so both
+       counts list the same decisions. */
+    for (const decision of workflowDecisions(workflows)) {
+      if (items.has(decision.id)) {
         continue;
       }
-      const id = "task:" + item.id;
-      if (items.has(id) || flexible.has(id)) {
-        continue;
-      }
-      const workflow = (data.workflows || []).find((row) => row.id === item.workflow_id);
-      const agentId = workflow?.guardian || item.workflow_name || "";
+      const attention = decision.attention;
+      const workflow = decision.workflow;
+      const run = workflow ? workflow.last_run : null;
+      const agentId = attention
+        ? workflow?.guardian || attention.workflow_name || ""
+        : workflow?.guardian || workflow?.name || "";
       const roomRow = byName[agentId];
-      flexible.set(id, {
-        id,
+      items.set(decision.id, {
+        id: decision.id,
         kind: "task",
         avatar: agentId,
         color: roomRow ? roomColor(roomRow) : undefined,
         who: labelOf(agentId),
         where: "Workflows",
-        label: attentionLabel(item),
-        timing: attentionTiming(item, now),
-        href: "#/workflows/" + encodeURIComponent(item.workflow_id),
+        label: attention
+          ? attentionDecisionLabel(attention)
+          : "Needs your OK to continue",
+        timing: attention
+          ? attentionTiming(attention, now)
+          : waitingSince(run ? run.started_at : workflow ? workflow.updated_at : 0),
+        href: "#/workflows/" + encodeURIComponent(decision.workflowId),
       });
     }
 
-    /* A waiting workflow without a pending decision row still needs the owner
-       (a wait node that resumes on its own is skipped). */
-    const covered = new Set<string>();
-    for (const item of data.attention || []) {
-      if (isPendingAttention(item)) {
-        covered.add(item.workflow_id);
-      }
-    }
-    for (const workflow of data.workflows || []) {
-      if (!workflow.waiting || covered.has(workflow.id)) {
-        continue;
-      }
-      if (workflow.last_run && workflow.last_run.waiting_reason === "wait") {
-        continue;
-      }
-      const id = "workflow:" + workflow.id;
-      if (flexible.has(id)) {
-        continue;
-      }
-      const agentId = workflow.guardian || workflow.name || "";
-      const roomRow = byName[agentId];
-      const run = workflow.last_run;
-      flexible.set(id, {
-        id,
-        kind: "task",
-        avatar: agentId,
-        color: roomRow ? roomColor(roomRow) : undefined,
-        who: labelOf(agentId),
-        where: "Workflows",
-        label: (run && (run.summary || run.error)) || "Waiting for your decision",
-        timing: waitingSince(run ? run.started_at : workflow.updated_at),
-        href: "#/workflows/" + encodeURIComponent(workflow.id),
-      });
-    }
-
-    for (const item of flexible.values()) {
-      items.set(item.id, item);
-    }
     return Array.from(items.values());
   }, [activeRows, byName, workflows, now, labelOf]);
 

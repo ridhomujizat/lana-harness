@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { RoomRow } from "../api/rooms";
 
@@ -22,6 +22,28 @@ vi.mock("../api/knowledge", () => ({
   REVIEW_CHANGED_EVENT: "lana:review-changed",
 }));
 
+vi.mock("../api/workflows", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/workflows")>();
+  return {
+    ...actual,
+    listWorkflows: vi.fn(),
+    openWorkflowStream: vi.fn(() => ({ close: () => {} })),
+  };
+});
+
+vi.mock("../api/usage", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/usage")>();
+  return { ...actual, getUsage: vi.fn() };
+});
+
+vi.mock("../views/workbench-attention", () => ({
+  useWorkbenchAttention: () => 0,
+}));
+
+import { getUsage } from "../api/usage";
+import { listWorkflows } from "../api/workflows";
+import type { Attention, Run, WorkflowList, WorkflowSummary } from "../api/workflows";
+import { HomePage } from "../views/home";
 import {
   ALL_TOOLS_KEY,
   ROUTER_TREE_KEY,
@@ -73,8 +95,106 @@ function room(overrides: Partial<RoomRow> = {}): RoomRow {
   };
 }
 
+function workflow(overrides: Partial<WorkflowSummary> = {}): WorkflowSummary {
+  return {
+    id: "pr-review-gate",
+    name: "PR review gate",
+    description: "",
+    guardian: "researcher",
+    status: "active",
+    version: 1,
+    node_count: 2,
+    triggers: [],
+    runs_7d: 1,
+    success_7d: null,
+    running: false,
+    waiting: true,
+    last_run: null,
+    bots: ["researcher"],
+    updated_at: 1,
+    ...overrides,
+  };
+}
+
+function run(overrides: Partial<Run> = {}): Run {
+  return {
+    id: "r1",
+    workflow_id: "pr-review-gate",
+    number: 1,
+    version: 1,
+    trigger: "",
+    input: null,
+    status: "waiting",
+    waiting_reason: "",
+    wake_at: 0,
+    error: "",
+    tokens: 0,
+    nodes_done: 0,
+    nodes_total: 0,
+    summary: "",
+    started_at: 0,
+    ended_at: 0,
+    ...overrides,
+  };
+}
+
+function attention(overrides: Partial<Attention> = {}): Attention {
+  return {
+    id: "ap1",
+    workflow_id: "pr-review-gate",
+    run_id: "r1",
+    run_number: 1,
+    node_id: "",
+    node_name: "",
+    item_index: -1,
+    kind: "approval",
+    action: "",
+    reason: "",
+    persistent: false,
+    confidence: 0,
+    tokens: 0,
+    status: "pending",
+    choice: "",
+    created_at: 1,
+    expires_at: 0,
+    resolved_at: 0,
+    workflow_name: "PR review gate",
+    ...overrides,
+  };
+}
+
+function workflowList(overrides: Partial<WorkflowList> = {}): WorkflowList {
+  return {
+    workflows: [],
+    stats: {
+      total: 0,
+      active: 0,
+      paused: 0,
+      error: 0,
+      waiting_on_you: 0,
+      approvals: 0,
+      decisions: 0,
+      success_7d: null,
+      success_prev_7d: null,
+      runs_today: 0,
+      runs_today_ok: 0,
+      runs_today_failed: 0,
+      runs_today_running: 0,
+    },
+    attention: [],
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  /* Most tests are about navigation; the badge tests resolve their own list. */
+  vi.mocked(listWorkflows).mockReturnValue(new Promise<WorkflowList>(() => {}));
+  vi.mocked(getUsage).mockResolvedValue({ totals: { cost_usd: 0 } } as never);
+});
+
 afterEach(() => {
   roomsState.rows = [];
+  vi.clearAllMocks();
 });
 
 function mainLabels(): string[] {
@@ -325,6 +445,93 @@ describe("All tools group", () => {
     expect(
       screen.getByRole("link", { name: "Workflows" }).querySelector(".ct")
     ).toBeNull();
+  });
+
+  it("shows the Workflows badge for the shared decisions", async () => {
+    vi.mocked(listWorkflows).mockResolvedValue(
+      workflowList({
+        workflows: [
+          workflow({ id: "a" }),
+          workflow({ id: "b" }),
+          workflow({ id: "c", last_run: run({ waiting_reason: "wait" }) }),
+          workflow({ id: "d", waiting: false }),
+        ],
+        attention: [
+          attention({ id: "d1", workflow_id: "a" }),
+          attention({ id: "d2", workflow_id: "d", kind: "guardian" }),
+          attention({ id: "d3", workflow_id: "a", status: "applied" }),
+        ],
+      })
+    );
+    renderSidebar();
+    const workflows = screen.getByRole("link", { name: "Workflows" });
+    await waitFor(() =>
+      expect(workflows.querySelector(".ct")?.textContent).toBe("3")
+    );
+    expect(workflows.querySelector(".ct")?.getAttribute("aria-label")).toBe(
+      "3 workflows need you"
+    );
+  });
+
+  it("shows the Workflows badge in the collapsed rail", async () => {
+    vi.mocked(listWorkflows).mockResolvedValue(
+      workflowList({ workflows: [workflow({ id: "a" })] })
+    );
+    render(sidebarAt(CHATS, true));
+    const workflows = screen.getByRole("link", { name: "Workflows" });
+    await waitFor(() =>
+      expect(workflows.querySelector(".ct")?.textContent).toBe("1")
+    );
+  });
+
+  it("keeps Home's decision count equal to the Chats and Workflows badges", async () => {
+    roomsState.rows = [
+      room({
+        name: "a",
+        presence: {
+          state: "waiting",
+          label: "Waiting for your answer",
+          since: 0,
+          session_id: "",
+        },
+      }),
+      room({
+        name: "b",
+        presence: {
+          state: "problem",
+          label: "Provider failed",
+          since: 0,
+          session_id: "",
+        },
+      }),
+    ];
+    vi.mocked(listWorkflows).mockResolvedValue(
+      workflowList({
+        workflows: [workflow({ id: "b" })],
+        attention: [attention({ id: "d1", workflow_id: "a" })],
+      })
+    );
+
+    render(
+      <>
+        {sidebarAt(CHATS)}
+        <HomePage />
+      </>
+    );
+
+    const homeCount = () =>
+      document
+        .querySelector("#hm-decisions-title")
+        ?.closest(".hm-section-head")
+        ?.querySelector(".hm-count")?.textContent;
+    const chats = screen.getByRole("link", { name: "Chats" });
+    const workflows = screen.getByRole("link", { name: "Workflows" });
+
+    await waitFor(() => expect(homeCount()).toBe("4"));
+    expect(Number(homeCount())).toBe(
+      Number(chats.querySelector(".ct")?.textContent) +
+        Number(workflows.querySelector(".ct")?.textContent)
+    );
   });
 
   it("keeps the knowledge review badge", async () => {
@@ -623,6 +830,18 @@ describe("sidebar All tools group in the mobile drawer", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("link", { name: "Schedules" }).getAttribute("href")).toBe("#/schedules");
     expect(screen.getByRole("link", { name: "History" }).getAttribute("href")).toBe("#/sessions");
+  });
+
+  it("keeps the Workflows badge in the phone drawer", async () => {
+    stubNarrow();
+    vi.mocked(listWorkflows).mockResolvedValue(
+      workflowList({ workflows: [workflow({ id: "a" })] })
+    );
+    render(sidebarAt(CHATS, true));
+    const workflows = screen.getByRole("link", { name: "Workflows" });
+    await waitFor(() =>
+      expect(workflows.querySelector(".ct")?.textContent).toBe("1")
+    );
   });
 });
 
