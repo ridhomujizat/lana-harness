@@ -402,6 +402,7 @@ function RouterTree({
                 aria-label={item.ariaLabel || item.label}
                 onClick={onNavigate}
               >
+                <Ic name={item.icon} size={15} />
                 <span className="trunc">{item.label}</span>
               </a>
             </li>
