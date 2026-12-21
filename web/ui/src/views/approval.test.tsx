@@ -9,7 +9,7 @@ vi.mock("../api/approvals", async (importOriginal) => {
 });
 
 import { sendApprovalCode } from "../api/approvals";
-import { ApprovalCard } from "./approval";
+import { ApprovalCard, approvalResultWords } from "./approval";
 import type { ApprovalItem } from "./approval";
 
 const LONG_ARGUMENT =
@@ -30,8 +30,227 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe("ApprovalCard plain words", () => {
+  it("shows the affected paths of a file move and keeps Allow once primary", async () => {
+    const argument = JSON.stringify({
+      from: "notes/draft.md",
+      to: "archive/draft.md",
+    });
+    const onAnswer = vi.fn().mockResolvedValue({ ok: true });
+    render(
+      <ApprovalCard
+        approval={item({ tool: "move_file", argument })}
+        onAnswer={onAnswer}
+      />
+    );
+
+    expect(screen.getByText("Lana wants to move a file")).toBeTruthy();
+    expect(screen.getByText("notes/draft.md").tagName).toBe("CODE");
+    expect(screen.getByText("archive/draft.md").tagName).toBe("CODE");
+    expect(
+      screen.getByText("Only this time. Lana asks again next time.")
+    ).toBeTruthy();
+    expect(screen.queryByText("Unknown effect")).toBeNull();
+
+    const deny = screen.getByRole("button", { name: "Deny" });
+    expect(deny.className).toContain("btn-secondary");
+    const allow = screen.getByRole("button", {
+      name: "Allow once",
+    }) as HTMLButtonElement;
+    expect(allow.className).toContain("btn-primary");
+    expect(allow.className).not.toContain("btn-secondary");
+
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    expect(screen.getByText("move_file")).toBeTruthy();
+    expect(screen.getByText(argument)).toBeTruthy();
+
+    fireEvent.click(allow);
+    await waitFor(() => expect(onAnswer).toHaveBeenCalled());
+    expect(onAnswer.mock.calls[0]?.[1]).toBe("allowed_once");
+  });
+
+  it("shows the waiting countdown from the expiry time", () => {
+    render(
+      <ApprovalCard
+        approval={item({
+          tool: "edit_file",
+          argument: "notes/a.txt",
+          expires_at: Date.now() + 61_000,
+        })}
+        onAnswer={vi.fn()}
+      />
+    );
+
+    expect(
+      screen.getByText(/Waiting for you · closes in \d+:\d{2}/)
+    ).toBeTruthy();
+  });
+});
+
+describe("ApprovalCard unknown effect", () => {
+  it("explains before allowing and reveals Allow once only under details", async () => {
+    const onAnswer = vi.fn().mockResolvedValue({ ok: true });
+    const onSendMessage = vi.fn();
+    render(
+      <ApprovalCard
+        approval={item()}
+        onAnswer={onAnswer}
+        onSendMessage={onSendMessage}
+      />
+    );
+
+    expect(screen.getByText("Lana wants to run a command")).toBeTruthy();
+    expect(screen.getByText("Unknown effect")).toBeTruthy();
+    expect(
+      screen.getByText("Lana can't tell what this command changes.")
+    ).toBeTruthy();
+    const command = screen.getByText("$ rm -rf ~");
+    expect(command.tagName).toBe("CODE");
+
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    const deny = screen.getByRole("button", { name: "Deny" });
+    expect(deny.className).toContain("btn-secondary");
+    const explain = screen.getByRole("button", {
+      name: "Ask lana to explain",
+    });
+    expect(explain.className).toContain("btn-primary");
+
+    fireEvent.click(explain);
+    expect(onSendMessage).toHaveBeenCalledWith(
+      "Explain what this command will change before I decide."
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    expect(screen.getByText("bash")).toBeTruthy();
+    expect(screen.getByText("rm -rf ~")).toBeTruthy();
+    const allow = screen.getByRole("button", {
+      name: "Allow once",
+    }) as HTMLButtonElement;
+    expect(allow.className).toContain("btn-secondary");
+    expect(allow.className).not.toContain("btn-primary");
+    expect(allow.className).toContain("btn-sm");
+
+    fireEvent.click(allow);
+    await waitFor(() => expect(onAnswer).toHaveBeenCalled());
+    expect(onAnswer.mock.calls[0]?.[1]).toBe("allowed_once");
+  });
+
+  it("hides Ask lana to explain when there is no message handler", () => {
+    render(<ApprovalCard approval={item()} onAnswer={vi.fn()} />);
+
+    expect(screen.queryByRole("button", { name: "Ask lana to explain" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Show details" })).toBeTruthy();
+  });
+});
+
+describe("ApprovalCard answers and results", () => {
+  it("never offers allow for this session while keeping the history words", () => {
+    const { rerender } = render(
+      <ApprovalCard
+        approval={item({ tool: "edit_file", argument: "notes/a.txt" })}
+        onAnswer={vi.fn()}
+      />
+    );
+    expect(
+      screen.queryByRole("button", { name: /allow for this session/i })
+    ).toBeNull();
+    expect(screen.queryByText(/allow for this session/i)).toBeNull();
+
+    rerender(
+      <ApprovalCard
+        approval={item({
+          hardline: {
+            rule: "HL-B-001",
+            tier: "block",
+            reason: "recursive delete of a system directory",
+            step_up: "password",
+          },
+        })}
+        onAnswer={vi.fn()}
+      />
+    );
+    expect(
+      screen.queryByRole("button", { name: /allow for this session/i })
+    ).toBeNull();
+    expect(approvalResultWords("allowed_session")).toBe(
+      "Approved for this session"
+    );
+  });
+
+  it("shows the denied result row", () => {
+    render(
+      <ApprovalCard
+        approval={item({
+          tool: "move_file",
+          argument: JSON.stringify({ from: "a.md", to: "b.md" }),
+          decided: "rejected",
+        })}
+        onAnswer={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText("Request denied")).toBeTruthy();
+    expect(
+      screen.getByText("You denied: move a file. Lana did not move it.")
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+  });
+
+  it("shows the expired card, sends Ask again, and dismisses", () => {
+    const onSendMessage = vi.fn();
+    const onDismiss = vi.fn();
+    render(
+      <ApprovalCard
+        approval={item({
+          tool: "edit_file",
+          argument: "notes/a.txt",
+          decided: "unavailable",
+        })}
+        onAnswer={vi.fn()}
+        onSendMessage={onSendMessage}
+        onDismiss={onDismiss}
+      />
+    );
+
+    expect(screen.getByText("Request expired")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Nobody answered in time, so Lana did not edit a file."
+      )
+    ).toBeTruthy();
+
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    expect(dismiss.className).toContain("btn-secondary");
+    const askAgain = screen.getByRole("button", { name: "Ask again" });
+    expect(askAgain.className).toContain("btn-primary");
+
+    fireEvent.click(askAgain);
+    expect(onSendMessage).toHaveBeenCalledWith(
+      "Please ask again for: edit a file."
+    );
+    fireEvent.click(dismiss);
+    expect(onDismiss).toHaveBeenCalled();
+  });
+
+  it("hides Ask again on an expired card without a message handler", () => {
+    render(
+      <ApprovalCard
+        approval={item({ decided: "unavailable" })}
+        onAnswer={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByRole("button", { name: "Ask again" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+  });
+});
+
 describe("ApprovalCard hardline", () => {
-  it("block card hides allow-for-session, disables Allow until a password is typed, and sends it", async () => {
+  function reviewDetails() {
+    fireEvent.click(screen.getByRole("button", { name: "Review details" }));
+  }
+
+  it("shows Review details first, then the password step-up and Allow once", async () => {
     const onAnswer = vi.fn().mockResolvedValue({ ok: true });
     render(
       <ApprovalCard
@@ -55,6 +274,15 @@ describe("ApprovalCard hardline", () => {
     expect(screen.getByText("recursive delete of a system directory")).toBeTruthy();
     /* The full argument shows, not a shortened one. */
     expect(screen.getByText("$ " + LONG_ARGUMENT)).toBeTruthy();
+    expect(screen.queryByLabelText("Lana password")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    const review = screen.getByRole("button", { name: "Review details" });
+    expect(review.className).toContain("btn-primary");
+    expect(screen.getByRole("button", { name: "Deny" }).className).toContain(
+      "btn-secondary"
+    );
+
+    reviewDetails();
 
     const password = screen.getByLabelText("Lana password") as HTMLInputElement;
     expect(password.type).toBe("password");
@@ -96,6 +324,7 @@ describe("ApprovalCard hardline", () => {
       />
     );
 
+    reviewDetails();
     const password = screen.getByLabelText("Lana password") as HTMLInputElement;
     fireEvent.change(password, { target: { value: "nope" } });
     fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
@@ -126,6 +355,7 @@ describe("ApprovalCard hardline", () => {
       />
     );
 
+    reviewDetails();
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     await waitFor(() => expect(sendApprovalCode).toHaveBeenCalledWith("a1"));
     await waitFor(() =>
@@ -168,6 +398,7 @@ describe("ApprovalCard hardline", () => {
       />
     );
 
+    reviewDetails();
     fireEvent.change(screen.getByLabelText("Lana password"), {
       target: { value: "hunter2" },
     });
@@ -200,26 +431,21 @@ describe("ApprovalCard hardline", () => {
       />
     );
 
+    expect(screen.getByText("HL-E-002")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Review details" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+
+    reviewDetails();
+
     expect(screen.queryByLabelText("Lana password")).toBeNull();
     expect(screen.queryByLabelText("Telegram code")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Allow for this session" })
     ).toBeNull();
-    expect(screen.getByText("HL-E-002")).toBeTruthy();
     const allow = screen.getByRole("button", {
       name: "Allow once",
     }) as HTMLButtonElement;
     expect(allow.disabled).toBe(false);
-  });
-
-  it("leaves a non-hardline card unchanged", () => {
-    render(<ApprovalCard approval={item()} workspace="/tmp/work" onAnswer={vi.fn()} />);
-
-    expect(
-      screen.getByRole("button", { name: "Allow for this session" })
-    ).toBeTruthy();
-    expect(screen.queryByLabelText("Lana password")).toBeNull();
-    expect(screen.getByText("$ rm -rf ~")).toBeTruthy();
   });
 
   it("keeps the block action row under the inputs and out of the header", () => {
@@ -236,6 +462,8 @@ describe("ApprovalCard hardline", () => {
         onAnswer={vi.fn()}
       />
     );
+
+    reviewDetails();
 
     const password = screen.getByLabelText("Lana password");
     const allow = screen.getByRole("button", { name: "Allow once" });
@@ -267,6 +495,8 @@ describe("ApprovalCard hardline", () => {
       />
     );
 
+    reviewDetails();
+
     expect(
       screen.getByText("This command needs your Lana password to run.")
     ).toBeTruthy();
@@ -290,6 +520,8 @@ describe("ApprovalCard hardline", () => {
         onAnswer={vi.fn()}
       />
     );
+
+    reviewDetails();
 
     expect(
       screen.getByText(

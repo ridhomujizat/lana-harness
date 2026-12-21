@@ -2756,9 +2756,9 @@ pre.json {
   z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   margin-bottom: -1px;
-  padding: 10px 12px 12px var(--space-compact);
+  padding: 12px 14px;
   border: 1px solid var(--border-primary);
   border-bottom: 0;
   border-radius: 12px 12px 0 0;
@@ -2776,14 +2776,29 @@ pre.json {
 
 .approval-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-height: var(--control-height);
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
 }
 
-.approval-lock {
+.approval-icon {
+  display: inline-flex;
   flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-sm);
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.approval-head-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .approval-title {
@@ -2797,18 +2812,120 @@ pre.json {
 .approval-meta {
   margin: 0;
   color: var(--text-tertiary);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 18px;
 }
 
-.approval-spacer {
-  flex: 1 1 auto;
+.approval-pill {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  margin-left: auto;
+}
+
+.approval-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.approval-row,
+.approval-detail-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.approval-label,
+.approval-detail-label {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+}
+
+.approval-value {
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--fs);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.approval-paths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.approval-path {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--border-secondary);
+  border-radius: var(--r-xs);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.approval-command-block {
+  display: block;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-secondary);
+  border-radius: var(--r-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.approval-cwd {
+  margin: 4px 0 0;
+  color: var(--text-tertiary);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.approval-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-secondary);
+  border-radius: var(--r-sm);
+  background: var(--bg-primary);
+}
+
+.approval-detail-value {
+  min-width: 0;
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.approval-details-allow {
+  display: flex;
+  justify-content: flex-start;
 }
 
 .approval-actions {
   display: flex;
-  flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
 }
 
@@ -2835,28 +2952,6 @@ pre.json {
   background: var(--border-secondary);
 }
 
-.approval-code {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-family: var(--mono);
-  font-size: 13px;
-  line-height: var(--line-height-sm);
-}
-
-.approval-command {
-  margin: 0;
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.approval-cwd {
-  margin: 0;
-  color: var(--text-tertiary);
-  overflow-wrap: anywhere;
-}
-
 .approval-error {
   margin: 0;
   color: var(--text-error-primary);
@@ -2873,8 +2968,7 @@ pre.json {
   gap: 6px;
   margin: 0;
   padding: 8px 10px;
-  border: 1px solid var(--border-strong);
-  border-left: 3px solid var(--red);
+  border: 1px solid var(--border-error);
   border-radius: var(--r-sm);
   background: var(--red-soft);
 }
@@ -2970,9 +3064,54 @@ pre.json {
    always next to the password field. */
 .approval-stepup-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .approval-card {
+    padding: 12px;
+  }
+
+  .approval-head {
+    flex-wrap: wrap;
+  }
+
+  .approval-row,
+  .approval-detail-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .approval-actions,
+  .approval-stepup-actions {
+    justify-content: flex-start;
+  }
+
+  .approval-card .btn {
+    height: 44px !important;
+  }
+
+  .approval-actions > .btn:not(.approval-show-more),
+  .approval-stepup-actions > .btn {
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+  }
+
+  .approval-actions > .approval-show-more {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+
+  .approval-details-allow {
+    justify-content: flex-start;
+  }
+
+  .approval-stepup-code-row {
+    align-items: stretch;
+  }
 }
 
 .composer {

@@ -1869,6 +1869,26 @@ export function RoomView({
     setApprovals((current) => current.filter((item) => !item.decided));
   }, []);
 
+  const handleApprovalSendMessage = useCallback(
+    async (text: string) => {
+      const body: SendRoomRequest = { text };
+      if (project !== undefined) {
+        body.project = project;
+      }
+      if (project && focusSession) {
+        body.session_id = focusSession;
+      }
+      try {
+        setActionError("");
+        await sendToRoom(room.name, body);
+        setTurnRunning(true);
+      } catch (failure) {
+        setActionError(errorMessage(failure));
+      }
+    },
+    [room.name, project, focusSession]
+  );
+
   /* REQ-ROOM-003: send to the room's current web session; a new topic asks
      the server to create a new one first (AC-ROOM-004, AC-ROOM-005). A new
      session starts only from the /new command, like Hermes and Telegram
@@ -3278,6 +3298,7 @@ export function RoomView({
               onAnswer={handleApprovalAnswer}
               onExpire={handleApprovalExpire}
               onDismiss={handleApprovalDismiss}
+              onSendMessage={handleApprovalSendMessage}
             />
           ) : null}
           {activeQuestion ? (
