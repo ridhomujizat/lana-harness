@@ -185,8 +185,8 @@ type Server struct {
 	tailscale  tailscaleClient
 	devicesRT  *DevicesRuntime
 	devicesCfg core.DevicesConfig
-	approvals *Approvals
-	questions *Questions
+	approvals  *Approvals
+	questions  *Questions
 	// secretRequests is the secure secret input broker (spec 53).
 	secretRequests *SecretRequests
 	// roomHub pushes changed room rows to the room streams (REQ-ROOM-007).

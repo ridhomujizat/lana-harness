@@ -1750,6 +1750,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
   const [remoteFilesOpen, setRemoteFilesOpen] = useState(false);
   useEffect(() => {
     const ids = new Set(onlineWbDevices.map((d) => d.id));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- drops sessions of laptops that went offline
     setRemoteSessions((prev) => {
       const next: typeof prev = {};
       let changed = false;
@@ -1835,11 +1836,9 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
     ? remoteSessions[activeRemote.deviceId]?.sessions.find((s) => s.id === activeRemote.session.id) ?? activeRemote.session
     : null;
   const currentRemoteDir = currentRemoteSession ? currentRemoteSession.cwd || currentRemoteSession.dir : "";
-  useEffect(() => {
-    if (activeRemote && !activeRemoteOnline) {
-      setRemoteFilesOpen(false);
-    }
-  }, [activeRemote, activeRemoteOnline]);
+  if (activeRemote && !activeRemoteOnline && remoteFilesOpen) {
+    setRemoteFilesOpen(false);
+  }
   const requestedDir = deepLinkDir(dir);
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
   /* Spec 57 (REQ-RA-085): a remote browser attaches in view mode until it

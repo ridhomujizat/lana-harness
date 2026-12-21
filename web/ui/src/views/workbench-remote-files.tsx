@@ -49,18 +49,18 @@ export function RemoteWorkbenchFiles({
   const [viewer, setViewer] = useState<ViewerState | null>(null);
   const reqGenRef = useRef(0);
   const viewerGenRef = useRef(0);
-  const targetKey = `${deviceId}\0${dir}`;
-  const lastTargetRef = useRef(targetKey);
+  const lastTargetRef = useRef(`${deviceId}\0${dir}`);
 
   // Immediately clear stale state when switching laptop A -> B (even with the
   // exact same folder path) or changing root directory.
-  if (lastTargetRef.current !== targetKey) {
-    lastTargetRef.current = targetKey;
-    viewerGenRef.current += 1;
-  }
-
   useEffect(() => {
+    const targetKey = `${deviceId}\0${dir}`;
+    if (lastTargetRef.current !== targetKey) {
+      lastTargetRef.current = targetKey;
+      viewerGenRef.current += 1;
+    }
     viewerGenRef.current += 1;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a new target starts at its root folder
     setCwd(dir);
     setEntries([]);
     setChanges([]);
@@ -72,6 +72,7 @@ export function RemoteWorkbenchFiles({
   useEffect(() => {
     const gen = ++reqGenRef.current;
     let alive = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a new target or tab starts loading
     setLoading(true);
     setError("");
     const activeCwd = lastTargetRef.current === `${deviceId}\0${dir}` ? cwd : dir;

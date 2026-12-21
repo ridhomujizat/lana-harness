@@ -417,7 +417,6 @@ export function RoomSettings({
   const [error, setError] = useState("");
   useEffect(() => {
     if (room.device) {
-      setError("Team settings are managed on " + (room.deviceName || "the linked laptop") + ".");
       return undefined;
     }
     let live = true;
@@ -427,7 +426,7 @@ export function RoomSettings({
     return () => {
       live = false;
     };
-  }, [room.name, room.device, room.deviceName]);
+  }, [room.name, room.device]);
   const localRows = useMemo(() => rows.filter((row) => !row.device), [rows]);
   const byName = useMemo(() => new Map(localRows.map((row) => [row.name, row])), [localRows]);
   const label = (name: string) => {
@@ -437,6 +436,9 @@ export function RoomSettings({
   const agents = localRows.filter((row) => row.kind !== "team");
   const lead = team ? team.lead : room.lead;
   const members = team ? team.members : room.members || [];
+  const shownError = room.device
+    ? "Team settings are managed on " + (room.deviceName || "the linked laptop") + "."
+    : error;
   const avatarItems = [lead, ...members].map((name) => ({ name, color: gr8rColor(byName.get(name)?.color) }));
   return (
     <Modal
@@ -458,9 +460,9 @@ export function RoomSettings({
           onChange={(v) => setTab(v as RoomSettingsTab)}
         />
       </div>
-      {error ? <p className="form-error" role="alert">{error}</p> : null}
+      {shownError ? <p className="form-error" role="alert">{shownError}</p> : null}
       {tab === "memory" ? <MemoryTab room={room.name} label={label} /> : null}
-      {tab !== "memory" && !team && !error ? <p className="muted">Loading…</p> : null}
+      {tab !== "memory" && !team && !shownError ? <p className="muted">Loading…</p> : null}
       {tab === "members" && team ? (
         <MembersTab team={team} agents={agents} onSaved={setTeam} onDeleted={() => {
           onClose();

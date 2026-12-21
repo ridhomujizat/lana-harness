@@ -1,6 +1,7 @@
 # Spec 95 · API contract
 
-- **Status**: Approved r1 (owner, 2026-12-21: "approve semua").
+- **Status**: Approved r2 (2026-12-22: implemented on development in d65c910a, which the owner pushed and released). r1 approved ("approve semua"); r2 adds the home network path: config `lan_port`,
+  link fields, API-MDV-011, discover/link changes, §4a LAN peer listener.
 - Every stream codes against this file. Do not change a name here without the orchestrator.
 - Prefix `/v1/`. Error envelope `{"error":{"code","message","details"}}` as everywhere.
 - "Owner route" = today's browser auth (session cookie + CSRF + `checkHost`/`checkOrigin`), local or spec 57 remote.
@@ -16,10 +17,12 @@
 use_linked = true
 # Linked laptops' agents may use this laptop's tools (REQ-MDV-055).
 allow_inbound = true
+# Port of the home-network peer listener (REQ-MDV-092). 1024-65535.
+lan_port = 18301
 ```
 
 - Go: `core.DevicesConfig{UseLinked bool \`toml:"use_linked"\`; AllowInbound bool \`toml:"allow_inbound"\`}` on
-  `core.Config.Devices`. Defaults `true`, `true`. A missing table means defaults.
+  `core.Config.Devices`, plus `LanPort int \`toml:"lan_port"\``. Defaults `true`, `true`, `18301`. A missing table means defaults.
 - Saved by `PUT /v1/devices/settings` with the same versioned rewrite as `PUT /v1/web/remote`.
 
 ## 2. Link store
@@ -38,11 +41,20 @@ File `<home>/devices.json`, mode 0600, written atomically (temp + rename). Missi
       "login": "nadia@github",
       "linked_at": "2026-12-21T18:00:00Z",
       "secret_in": "<base64url 32 bytes: the peer sends this to us>",
-      "secret_out": "<base64url 32 bytes: we send this to the peer>"
+      "secret_out": "<base64url 32 bytes: we send this to the peer>",
+      "connection": "auto",
+      "lan_addrs": ["192.168.1.12"],
+      "lan_port": 18301,
+      "cert_sha256": "<hex SHA-256 of the peer's LAN certificate>"
     }
   ]
 }
 ```
+
+- `connection`: `auto` | `lan` | `tailscale` (REQ-MDV-090). `host` is empty for a laptop linked only on the home
+  network until a status answer reports its ts.net name.
+- The LAN certificate is `<home>/devices-cert.pem` + `devices-key.pem` (0600): ECDSA P-256, self-signed, 10 years,
+  made at first need.
 
 - `self_id` is made once (`d_` + 8 hex). `name` defaults to the macOS computer name or the Linux host name; the
   owner can rename it in Settings › Devices (r1: rename not in the UI; field kept).
@@ -72,7 +84,8 @@ File `<home>/devices.json`, mode 0600, written atomically (temp + rename). Missi
 }
 ```
 
-`status` is `online` | `offline`. `counts` is present only while online. `missing` lists features this laptop
+`status` is `online` | `offline`. Each peer also has `"connection": "auto"`. `latency_ms` and the path in use are
+for diagnostics only; the UI never shows them (REQ-MDV-096). `counts` is present only while online. `missing` lists features this laptop
 supports and the peer does not (REQ-MDV-021); the UI shows "Older Lana" when it is not empty.
 
 ### API-MDV-002 `PUT /v1/devices/settings`
@@ -82,11 +95,14 @@ Body `{"use_linked": bool, "allow_inbound": bool}` (both optional). → 200 the 
 
 ### API-MDV-003 `GET /v1/devices/discover`
 
-Lists tailnet devices of the same login, probed with API-MDV-041 (2 s timeout each, in parallel).
+Opens the LAN peer listener while discovery runs (REQ-MDV-092), browses mDNS for 2 s, and lists tailnet devices of
+the same login, each probed with API-MDV-041 (2 s timeout each, in parallel). A Lana found both ways (same `id`) is
+one entry with `"via": ["lan", "tailscale"]`.
 
 ```json
 {"devices": [
-  {"host": "nixos-laptop.tail3f2a1.ts.net", "name": "nixos-laptop", "os": "linux", "kind": "lana", "version": "0.6.0-beta.39", "linked": false},
+  {"id": "d_91be04aa", "host": "nixos-laptop.tail3f2a1.ts.net", "lan_addr": "192.168.1.12:18301", "via": ["lan", "tailscale"],
+   "name": "nixos-laptop", "os": "linux", "kind": "lana", "version": "0.6.0-beta.39", "linked": false},
   {"host": "home-server.tail3f2a1.ts.net", "name": "home-server", "os": "linux", "kind": "no_lana"},
   {"host": "pixel-9.tail3f2a1.ts.net", "name": "pixel-9", "os": "android", "kind": "phone"}
 ]}
@@ -97,8 +113,9 @@ devices carry `"linked": true`. Errors: 409 `tailscale_not_running`.
 
 ### API-MDV-004 `POST /v1/devices/link`
 
-Body `{"host": "nixos-laptop.tail3f2a1.ts.net"}`. Turns on Tailscale Serve first when it is off (REQ-MDV-016),
-then calls API-MDV-042 on the host. → 202 `{"request_id": "pr_…", "peer_name": "NixOS laptop", "expires_at": "…"}`.
+Body `{"host": "nixos-laptop.tail3f2a1.ts.net"}` or `{"lan_addr": "192.168.1.12:18301"}` (one of them; prefer
+`lan_addr` when discover gave both). Over Tailscale it turns on Serve first when it is off (REQ-MDV-016). Then it
+calls API-MDV-042 on that address. The new link starts with `connection = "auto"`. → 202 `{"request_id": "pr_…", "peer_name": "NixOS laptop", "expires_at": "…"}`.
 Errors: 409 `already_linked`, 409 `pair_pending` (one outgoing request at a time), 403 `login_mismatch`,
 502 `not_lana`, 502 `peer_unreachable`, 409 `tailscale_not_running`.
 
@@ -122,13 +139,18 @@ Incoming requests shown on this laptop (MD·3 right): `{"requests": [{"id": "pr_
 Unlinks (REQ-MDV-015): removes the peer here, then calls API-MDV-045 on it best effort. → 204. Remote browsers get
 403 `remote_forbidden`.
 
+### API-MDV-011 `PUT /v1/devices/{id}`
+
+Body `{"connection": "auto" | "lan" | "tailscale"}`. → 200 the peer (API-MDV-001 shape). Applies at once
+(REQ-MDV-090) and opens or closes the LAN listener as needed. Remote browsers get 403 `remote_forbidden`.
+
 ### API-MDV-009 `GET /v1/devices/stream`
 
 SSE, same framing as `/v1/rooms/stream`. Events:
 
 | event | data |
 |---|---|
-| `device/status` | `{"id", "status", "last_seen", "latency_ms", "version", "features", "missing", "counts"}` |
+| `device/status` | `{"id", "status", "last_seen", "version", "features", "missing", "counts", "connection"}`. Sent only when one of these changes; a path switch alone sends nothing |
 | `device/pairing` | `{"request": <API-MDV-007 row>}` (a new incoming request) |
 | `device/pairing_closed` | `{"id", "reason": "linked" \| "declined" \| "expired" \| "cancelled" \| "too_many_tries"}` |
 | `device/linked` | `{"peer": <API-MDV-001 peer>}` |
@@ -144,7 +166,7 @@ API-MDV-047. → 201 `{"name": "openrouter-personal"}` (the name used there). Er
 
 ### API-MDV-040 Peer authentication
 
-A peer request must (all of):
+Over Tailscale, a peer request must (all of):
 
 1. arrive through Tailscale Serve (spec 57 `classify` says remote) with host = this laptop's own ts.net name
    (from `tailscale status`, not `[web.remote] host`);
@@ -155,9 +177,14 @@ Then the request runs with a peer context `{peer_id, peer_name}` and passes the 
 `[web.remote] enabled = false`. Failing 1 or 2 → 403 `remote_disabled` (as today). Failing 3 → 401
 `peer_unknown`. API-MDV-041/042/043 need only 1 and 2.
 
+On the LAN peer listener (§4a), checks 1 and 2 are replaced by TLS: the caller pins the listener's certificate
+(`cert_sha256`, except during pairing), and the listener requires check 3. API-MDV-041/042/043 need no secret there;
+pairing is guarded by the code (REQ-MDV-094) and the rate limit of API-MDV-042.
+
 ### API-MDV-041 `GET /v1/peer/hello`
 
-→ 200 `{"lana": true, "id": "d_…", "name": "NixOS laptop", "version": "0.6.0-beta.39", "protocol": 1}`.
+→ 200 `{"lana": true, "id": "d_…", "name": "NixOS laptop", "version": "0.6.0-beta.39", "protocol": 1,
+"cert_sha256": "<hex>", "ts_host": "<ts.net name or empty>"}`.
 
 ### API-MDV-042 `POST /v1/peer/pair/start`
 
@@ -168,16 +195,18 @@ Errors: 409 `already_linked`, 409 `pair_pending` (one incoming request per lapto
 
 ### API-MDV-043 `POST /v1/peer/pair/finish`
 
-Body `{"request_id", "code", "secret": "<the caller's secret_in, i.e. what we will send it>"}`. A right code stores
+Body `{"request_id", "code", "secret": "<the caller's secret_in, i.e. what we will send it>", "cert_sha256",
+"ts_host", "lan_addrs"}` (the caller's own LAN certificate and addresses). A right code stores
 the caller as a peer with `secret_out = body.secret` and a new `secret_in`, closes the request (`linked`) and
-answers 200 `{"secret": "<our new secret_in>", "peer": {"id", "name", "host", "version"}}`. A wrong code → 401
+answers 200 `{"secret": "<our new secret_in>", "peer": {"id", "name", "host", "version", "cert_sha256",
+"lan_addrs"}}`. A wrong code → 401
 `invalid_code` (`details.tries_left`); the 5th wrong code closes the request (`too_many_tries`) → 410
 `pair_cancelled`. Expired → 410 `pair_expired`.
 
 ### API-MDV-044 `GET /v1/peer/status`
 
 → 200 `{"id", "name", "version", "protocol": 1, "features": [...], "counts": {"agents", "spaces"},
-"allow_inbound": bool}`. Called every 15 s by each linked laptop (REQ-MDV-020).
+"allow_inbound": bool, "ts_host": "<ts.net name or empty>", "lan_addrs": ["192.168.1.12"], "lan_port": 18301}`. Called every 15 s by each linked laptop (REQ-MDV-020).
 
 ### API-MDV-045 `POST /v1/peer/unlink`
 
@@ -214,11 +243,23 @@ not used here (copying is an owner action on the sending laptop).
 "score"}]}`, the same hits `knowledge_search` returns locally. `GET /v1/peer/knowledge/read?path=` → `{"path",
 "title", "scope", "body"}`. 403 `inbound_off` when `allow_inbound` is false.
 
+## 4a. LAN peer listener (REQ-MDV-092…095)
+
+- Listens on `0.0.0.0:<lan_port>` and `[::]:<lan_port>` with TLS 1.3 and the LAN certificate, only while a link has
+  `connection` `auto` or `lan`, or while discover or a pairing request runs (closed 2 minutes after it ends).
+- Serves `/v1/peer/*` and the proxied target routes of API-MDV-050 for peer requests. Every other path → 404. No
+  cookie, no browser.
+- mDNS service `_lana._tcp.local.` on `lan_port`, TXT `id=<self_id>`, `name=<name>`, `v=<version>`, `p=1`, announced
+  only while the listener is open.
+- Path choice per request (REQ-MDV-091): `lan` → the last good LAN address, then other `lan_addrs`, then an mDNS
+  lookup by `id`; `tailscale` → `https://<host>`; `auto` → LAN first with a 1 s connect timeout, then Tailscale.
+  The path that last worked is tried first until it fails.
+
 ## 5. Proxy (browser → own daemon → peer)
 
 ### API-MDV-050 `ANY /v1/devices/{id}/api/{path...}`
 
-Owner route. Forwards to `https://<peer host>/v1/{path...}` with the query string, body, `Accept`, `Content-Type`,
+Owner route. Forwards to the peer's `/v1/{path...}` on the path chosen by §4a with the query string, body, `Accept`, `Content-Type`,
 `Last-Event-ID` and `Range` headers, and `Authorization: Lana-Peer <secret_out>`. Streams the answer back without
 buffering: SSE (`text/event-stream`) is flushed per chunk, and a WebSocket upgrade on
 `workbench/sessions/{sid}/attach` is bridged frame by frame.
@@ -280,6 +321,7 @@ services.lana = {
   enable = true;                 # mkEnableOption
   user = "nadia";                # required: the systemd user service runs for this user
   package = lana.packages.${system}.lana;  # default
+  openFirewall = true;           # default: opens lan_port/tcp and 5353/udp (mDNS) for the home network path
 };
 ```
 
@@ -294,7 +336,7 @@ The module installs the package, adds a `systemd.user.services.lana` with `ExecS
 ```ts
 export interface Device { id: string; name: string; host: string; linked_at: string; status: "online" | "offline";
   last_seen?: string; latency_ms?: number; version?: string; protocol?: number; features?: string[];
-  missing?: string[]; counts?: { agents: number; spaces: number } }
+  missing?: string[]; counts?: { agents: number; spaces: number }; connection: "auto" | "lan" | "tailscale" }
 export interface DevicesState { self: { id: string; name: string; host: string; version: string };
   settings: { use_linked: boolean; allow_inbound: boolean };
   tailscale: { running: boolean; login: string; serving: boolean }; peers: Device[] }
@@ -308,6 +350,7 @@ export function getPairing(): Promise<{ requests: PairRequest[] }>;
 export function declinePairing(id: string): Promise<void>;
 export function unlinkDevice(id: string): Promise<void>;
 export function copyProvider(deviceId: string, provider: string): Promise<{ name: string }>;
+export function setConnection(deviceId: string, connection: "auto" | "lan" | "tailscale"): Promise<Device>;
 export function openDevicesStream(h: DevicesStreamHandlers): { close(): void };
 /** "/v1/x" for this laptop, "/v1/devices/{id}/api/x" for a linked one. */
 export function devicePath(device: string | undefined, path: string): string;
