@@ -19,7 +19,8 @@ interface UploadAttachmentsResponse {
 
 export function uploadAttachments(
   id: string,
-  files: File[]
+  files: File[],
+  options?: { signal?: AbortSignal }
 ): Promise<UploadedAttachment[]> {
   const form = new FormData();
   for (const file of files) {
@@ -28,7 +29,8 @@ export function uploadAttachments(
   return request<UploadAttachmentsResponse>(
     "POST",
     "/v1/sessions/" + encodeURIComponent(id) + "/attachments",
-    form
+    form,
+    options && options.signal ? { signal: options.signal } : undefined
   ).then((response) => (response && response.attachments) || []);
 }
 

@@ -1,16 +1,19 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { errorMessage, isErrorCode, setCSRF } from "../api/client";
-import { authState, resetRestart, resetTelegram, resetVerify } from "../api/auth";
+import { authState, resetTelegram, resetVerify } from "../api/auth";
 import { useAnnounce } from "../ui/ui";
 import { Ic } from "../ui/icons";
 import { Button, Field, Input } from "../ui/gr8r";
 import { SetupShell } from "./setup";
 import { PasswordField } from "./login";
+import { ResetPasswordRow } from "./recovery";
+import { UnreachableCard, isDaemonUnreachable } from "./unreachable";
 
 /* Forgot password (REQ-WLG-004, REQ-WLG-005, mockups 3 and 4). The owner picks
-   a Telegram code or a restart sign-in link, then sets a new password. The
-   Telegram row only appears while GET /v1/auth/state reports it is available. */
+   a Telegram code or follows the Terminal command for a new password, then
+   sets a new password. The Telegram row only appears while GET /v1/auth/state
+   reports it is available. */
 
 const MIN_PASSWORD = 8;
 const SHORT_PASSWORD_TEXT = "Use at least 8 characters.";
@@ -21,7 +24,7 @@ const TELEGRAM_UNAVAILABLE_TEXT = "Telegram reset is not available.";
 const TOO_MANY_ATTEMPTS_TEXT =
   "Too many tries. Wait 5 minutes or reset your password.";
 
-type ForgotMode = "options" | "code" | "restart";
+type ForgotMode = "options" | "code";
 
 function telegramErrorText(error: unknown): string {
   if (isErrorCode(error, "too_many_attempts")) {
@@ -49,22 +52,28 @@ export function ForgotPage({ onLoggedIn }: ForgotPageProps) {
   const [confirm, setConfirm] = useState("");
   const [passwordError, setPasswordError] = useState("");
   const [confirmError, setConfirmError] = useState("");
+  const [unreachable, setUnreachable] = useState(false);
+  const [authCheck, setAuthCheck] = useState(0);
 
   useEffect(() => {
     let alive = true;
     authState()
       .then((state) => {
         if (alive) {
+          setUnreachable(false);
           setTelegramReset(Boolean(state && state.telegram_reset));
         }
       })
-      .catch(() => {
-        /* Keep the restart option; Telegram stays hidden. */
+      .catch((failure) => {
+        if (alive && isDaemonUnreachable(failure)) {
+          setUnreachable(true);
+        }
+        /* Keep the link rows; Telegram stays hidden. */
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [authCheck]);
 
   async function sendCode() {
     if (busy) {
@@ -77,28 +86,14 @@ export function ForgotPage({ onLoggedIn }: ForgotPageProps) {
       setMode("code");
       announce("Code sent to Telegram.");
     } catch (failure) {
-      const message = telegramErrorText(failure);
-      setError(message);
-      announce("Could not send the code. " + message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function useRestart() {
-    if (busy) {
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      await resetRestart();
-      setMode("restart");
-      announce("Restart requested. Start lana again to set a new password.");
-    } catch (failure) {
-      const message = errorMessage(failure);
-      setError(message);
-      announce("Could not request a restart. " + message);
+      if (isDaemonUnreachable(failure)) {
+        setUnreachable(true);
+        announce("Could not reach Lana.");
+      } else {
+        const message = telegramErrorText(failure);
+        setError(message);
+        announce("Could not send the code. " + message);
+      }
     } finally {
       setBusy(false);
     }
@@ -129,6 +124,11 @@ export function ForgotPage({ onLoggedIn }: ForgotPageProps) {
       announce("New password set.");
       onLoggedIn(session.csrf);
     } catch (failure) {
+      if (isDaemonUnreachable(failure)) {
+        setUnreachable(true);
+        announce("Could not reach Lana.");
+        return;
+      }
       if (isErrorCode(failure, "invalid_code")) {
         setCodeError(INVALID_CODE_TEXT);
       } else if (isErrorCode(failure, "code_expired")) {
@@ -142,19 +142,12 @@ export function ForgotPage({ onLoggedIn }: ForgotPageProps) {
     }
   }
 
-  if (mode === "restart") {
+  if (unreachable) {
     return (
       <SetupShell step="unlock" variant="door">
-        <h1>Restart lana</h1>
-        <p className="sub">
-          Close lana and start it again. A browser window opens where you can set
-          a new password.
-        </p>
-        <p className="auth-foot">
-          <a className="link" href="#/login">
-            Back to log in
-          </a>
-        </p>
+        <UnreachableCard
+          onRetry={() => setAuthCheck((value) => value + 1)}
+        />
       </SetupShell>
     );
   }
@@ -232,8 +225,8 @@ export function ForgotPage({ onLoggedIn }: ForgotPageProps) {
       <h1>Reset your password</h1>
       <p className="sub">Choose how you want to prove it is you.</p>
 
-      <ul className="reset-list">
-        {telegramReset ? (
+      {telegramReset ? (
+        <ul className="reset-list">
           <li>
             <div className="grow">
               <h2>Send a code to Telegram</h2>
@@ -243,17 +236,10 @@ export function ForgotPage({ onLoggedIn }: ForgotPageProps) {
               Send code
             </Button>
           </li>
-        ) : null}
-        <li>
-          <div className="grow">
-            <h2>Restart lana to get a sign-in link</h2>
-            <p>Close lana and start it again to get a sign-in link.</p>
-          </div>
-          <Button variant="secondary" disabled={busy} onClick={useRestart}>
-            Use restart
-          </Button>
-        </li>
-      </ul>
+        </ul>
+      ) : null}
+
+      <ResetPasswordRow />
 
       {error ? (
         <div className="alert danger" role="alert">

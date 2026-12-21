@@ -285,6 +285,22 @@
   font-size: var(--fs-xs);
 }
 
+/* A failed turn reads as a normal agent reply; Details opens the raw provider
+   message for troubleshooting. */
+.turn-error-details {
+  margin-top: var(--s-2);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.turn-error-details summary {
+  cursor: pointer;
+}
+.turn-error-raw {
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* API reply: the cancelable chip above a composer while a reply is set. */
 .reply-chip {
   display: flex;

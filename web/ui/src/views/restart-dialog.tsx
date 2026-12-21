@@ -6,16 +6,16 @@ import {
   restartDaemon,
   waitForDaemonRestart,
 } from "../api/daemon";
-import type { DaemonInfo } from "../api/daemon";
+import type { DaemonInfo, DaemonTurn } from "../api/daemon";
 import { ErrorDetails } from "../ui/ui";
 import { Ic } from "../ui/icons";
-import { Button, Modal, Skeleton } from "../ui/gr8r";
-import { useAgentLabel } from "./agent-label";
+import { Badge, Button, Modal, Skeleton } from "../ui/gr8r";
 
 /* REQ-TFB-003: one restart flow for Settings > General and the Telegram
    connect step. start() posts the restart (API-TFB-002); a draining answer
-   keeps the waiting state with the running-turn count and a live countdown
-   while the owner can force the restart or cancel it. */
+   keeps the waiting state with the running tasks and a live countdown while
+   the owner can force the restart or cancel it. The daemon's drain waits 60 s
+   for running turns (cmd/lana/drain.go). */
 
 const DRAIN_POLL_MS = 1500;
 const DRAIN_GRACE_MS = 30000;
@@ -32,11 +32,13 @@ export interface DaemonRestartController {
   phase: RestartPhase;
   busy: boolean;
   runningTurns: number;
+  tasks: DaemonTurn[];
+  liveTurnIds: string[];
   secondsLeft: number;
   error: string;
   details: unknown[];
-  start: (previousStartedAt: number) => Promise<void>;
-  force: () => Promise<void>;
+  start: (previousStartedAt: number, tasks?: DaemonTurn[]) => Promise<void>;
+  force: (previousStartedAt?: number) => Promise<void>;
   cancel: () => Promise<void>;
 }
 
@@ -46,6 +48,8 @@ export function useDaemonRestart(
   const [phase, setPhase] = useState<RestartPhase>("idle");
   const [busy, setBusy] = useState(false);
   const [runningTurns, setRunningTurns] = useState(0);
+  const [tasks, setTasks] = useState<DaemonTurn[]>([]);
+  const [liveTurnIds, setLiveTurnIds] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [details, setDetails] = useState<unknown[]>([]);
   const [now, setNow] = useState(() => Date.now());
@@ -72,6 +76,8 @@ export function useDaemonRestart(
     deadlineRef.current = 0;
     setDeadline(0);
     setRunningTurns(0);
+    setTasks([]);
+    setLiveTurnIds([]);
     setPhase("idle");
   }, []);
 
@@ -83,6 +89,8 @@ export function useDaemonRestart(
     deadlineRef.current = 0;
     setDeadline(0);
     setRunningTurns(0);
+    setTasks([]);
+    setLiveTurnIds([]);
     setPhase("idle");
     const handler = optionsRef.current.onRestarted;
     if (handler) {
@@ -103,8 +111,8 @@ export function useDaemonRestart(
     [setFailure]
   );
 
-  /* API-TFB-002: while draining, poll GET /v1/daemon for the running-turn
-     count and the deadline. The daemon is back when its started_at changed. */
+  /* API-TFB-002: while draining, poll GET /v1/daemon for the running tasks
+     and the deadline. The daemon is back when its started_at changed. */
   const pollDrain = useCallback(async () => {
     if (deadlineRef.current > 0 && Date.now() > deadlineRef.current + DRAIN_GRACE_MS) {
       fail(new ApiError(0, "timeout", "The restart did not finish."));
@@ -123,7 +131,10 @@ export function useDaemonRestart(
       setNow(Date.now());
     }
     if (Array.isArray(info.running_turns)) {
-      setRunningTurns(info.running_turns.length);
+      const turns = info.running_turns;
+      setRunningTurns(turns.length);
+      setLiveTurnIds(turns.map((turn) => (turn && turn.session_id) || ""));
+      setTasks((current) => (current.length > 0 ? current : turns));
     }
     if (info.started_at && info.started_at !== previousRef.current) {
       complete();
@@ -150,9 +161,12 @@ export function useDaemonRestart(
   }, [phase, pollDrain]);
 
   const start = useCallback(
-    async (previousStartedAt: number) => {
+    async (previousStartedAt: number, initialTasks?: DaemonTurn[]) => {
       doneRef.current = false;
       previousRef.current = Number(previousStartedAt) || 0;
+      const initial = Array.isArray(initialTasks) ? initialTasks.slice() : [];
+      setTasks(initial);
+      setLiveTurnIds(initial.map((turn) => (turn && turn.session_id) || ""));
       setBusy(true);
       setError("");
       setDetails([]);
@@ -165,7 +179,7 @@ export function useDaemonRestart(
               : Date.now() + DEFAULT_DRAIN_MS;
           deadlineRef.current = deadline;
           setDeadline(deadline);
-          setRunningTurns(Number(outcome.running_turns) || 0);
+          setRunningTurns(Number(outcome.running_turns) || initial.length);
           setNow(Date.now());
           setPhase("waiting");
           return;
@@ -182,21 +196,27 @@ export function useDaemonRestart(
     [complete, fail]
   );
 
-  const force = useCallback(async () => {
-    setBusy(true);
-    setError("");
-    setDetails([]);
-    try {
-      await restartDaemon(true);
-      setPhase("restarting");
-      await waitForDaemonRestart(previousRef.current);
-      complete();
-    } catch (failure) {
-      fail(failure);
-    } finally {
-      setBusy(false);
-    }
-  }, [complete, fail]);
+  const force = useCallback(
+    async (previousStartedAt?: number) => {
+      if (previousStartedAt !== undefined) {
+        previousRef.current = Number(previousStartedAt) || 0;
+      }
+      setBusy(true);
+      setError("");
+      setDetails([]);
+      try {
+        await restartDaemon(true);
+        setPhase("restarting");
+        await waitForDaemonRestart(previousRef.current);
+        complete();
+      } catch (failure) {
+        fail(failure);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [complete, fail]
+  );
 
   const cancel = useCallback(async () => {
     if (phase !== "waiting") {
@@ -225,6 +245,8 @@ export function useDaemonRestart(
     phase,
     busy,
     runningTurns,
+    tasks,
+    liveTurnIds,
     secondsLeft,
     error,
     details,
@@ -246,6 +268,18 @@ function RestartError({ message, details }: { message: string; details: unknown[
   );
 }
 
+function TaskPill({ done }: { done: boolean }) {
+  return done ? (
+    <Badge tone="green" dot className="restart-pill">
+      Done
+    </Badge>
+  ) : (
+    <Badge tone="violet" dot className="restart-pill">
+      Working
+    </Badge>
+  );
+}
+
 export interface RestartDaemonDialogProps {
   controller: DaemonRestartController;
   onClose: () => void;
@@ -259,7 +293,6 @@ export function RestartDaemonDialog({
   onClose,
   confirmFirst = true,
 }: RestartDaemonDialogProps) {
-  const label = useAgentLabel();
   const [info, setInfo] = useState<DaemonInfo | null>(null);
   const [loading, setLoading] = useState(confirmFirst);
   const [loadError, setLoadError] = useState("");
@@ -295,28 +328,28 @@ export function RestartDaemonDialog({
     return null;
   }
 
-  if (controller.phase !== "idle") {
-    const waiting = controller.phase === "waiting";
+  if (controller.phase === "waiting") {
     return (
       <Modal
-        title="Restart daemon?"
+        title="Waiting to restart"
+        className="restart-dialog"
         dismissible={false}
         onClose={onClose}
         footer={
           <>
             <Button
               variant="secondary"
-              disabled={controller.busy || !waiting}
+              disabled={controller.busy}
               onClick={() => {
                 void controller.cancel();
               }}
             >
-              Cancel
+              Cancel restart
             </Button>
             <span className="sp" />
             <Button
-              variant="primary"
-              disabled={controller.busy || !waiting}
+              variant="danger"
+              disabled={controller.busy}
               loading={controller.busy}
               onClick={() => {
                 void controller.force();
@@ -328,26 +361,37 @@ export function RestartDaemonDialog({
         }
       >
         <div className="settings-dialog-form">
-          <p className="hint">
-            {waiting
-              ? "lana is waiting for running turns to finish before it restarts."
-              : "Restarting. Waiting for the daemon to come back."}
+          <p className="restart-lead">
+            Lana restarts when these tasks finish, or in 1 minute at most. You
+            can send new messages once Lana is back.
           </p>
+          {controller.tasks.length > 0 ? (
+            <ul className="restart-tasks" aria-label="Tasks before restart">
+              {controller.tasks.map((task, index) => {
+                const running = controller.liveTurnIds.includes(
+                  (task && task.session_id) || ""
+                );
+                return (
+                  <li
+                    key={((task && task.session_id) || "task") + ":" + index}
+                    className="restart-task"
+                  >
+                    <TaskPill done={!running} />
+                    <span className="restart-task-name">
+                      {(task && task.title) || "Untitled session"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
           <p
-            className="settings-status"
+            className="restart-time"
             role="status"
             aria-live="polite"
             aria-atomic="true"
           >
-            {waiting
-              ? "Waiting for " +
-                controller.runningTurns +
-                " running turn" +
-                (controller.runningTurns === 1 ? "" : "s") +
-                " (" +
-                controller.secondsLeft +
-                " s)"
-              : "Restarting…"}
+            {controller.secondsLeft} s left
           </p>
           {controller.error ? (
             <RestartError
@@ -360,45 +404,86 @@ export function RestartDaemonDialog({
     );
   }
 
-  const turns = info && Array.isArray(info.running_turns) ? info.running_turns : [];
+  if (controller.phase === "restarting") {
+    return (
+      <Modal
+        title="Restarting Lana"
+        className="restart-dialog"
+        dismissible={false}
+        onClose={onClose}
+      >
+        <div className="settings-dialog-form">
+          <p className="restart-lead">
+            Waiting for Lana to come back. This page reconnects when Lana is
+            back.
+          </p>
+        </div>
+      </Modal>
+    );
+  }
+
+  const turns =
+    info && Array.isArray(info.running_turns) ? info.running_turns : [];
   const supported = !info || info.restart_supported;
+  const hasTurns = turns.length > 0;
+  const count = turns.length;
 
   return (
     <Modal
-      title="Restart daemon?"
+      title="Restart Lana?"
+      className="restart-dialog"
       dismissible={!controller.busy}
       onClose={onClose}
       footer={
-        <>
-          <span className="sp" />
-          <Button
-            variant="secondary"
-            disabled={controller.busy}
-            onClick={onClose}
-          >
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            disabled={controller.busy || loading || !info || !supported}
-            loading={controller.busy}
-            onClick={() => {
-              void controller.start(info ? info.started_at : 0);
-            }}
-          >
-            {controller.busy ? "Restarting…" : "Restart daemon"}
-          </Button>
-        </>
+        hasTurns ? (
+          <>
+            <Button
+              variant="secondary"
+              disabled={controller.busy}
+              onClick={onClose}
+            >
+              Cancel
+            </Button>
+            <span className="sp" />
+            <Button
+              variant="primary"
+              disabled={controller.busy || loading || !info || !supported}
+              loading={controller.busy}
+              onClick={() => {
+                void controller.start(info ? info.started_at : 0, turns);
+              }}
+            >
+              Wait and restart
+            </Button>
+          </>
+        ) : (
+          <>
+            <span className="sp" />
+            <Button
+              variant="secondary"
+              disabled={controller.busy}
+              onClick={onClose}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={controller.busy || loading || !info || !supported}
+              loading={controller.busy}
+              onClick={() => {
+                void controller.start(info ? info.started_at : 0, turns);
+              }}
+            >
+              Restart Lana
+            </Button>
+          </>
+        )
       }
     >
       <div className="settings-dialog-form">
-        <p className="hint">
-          The daemon restarts in place. Every running turn ends and this page
-          reconnects when the daemon is back.
-        </p>
         {loading ? (
           <div className="settings-dialog-loading" aria-busy="true">
-            <span className="sr">Checking the daemon…</span>
+            <span className="sr">Checking Lana…</span>
             <Skeleton width="60%" height={12} />
           </div>
         ) : null}
@@ -406,31 +491,46 @@ export function RestartDaemonDialog({
           <RestartError message={loadError} details={loadDetails} />
         ) : null}
         {info ? (
-          <section
-            className="settings-running-turns"
-            aria-labelledby="settings-running-turns-title"
-          >
-            <h3 id="settings-running-turns-title">Running turns</h3>
-            {turns.length > 0 ? (
-              <ul className="settings-turn-list">
+          hasTurns ? (
+            <>
+              <p className="restart-lead">
+                {count === 1
+                  ? "1 task is still running. Lana can wait up to 1 minute for it to finish. If it is still running after that, it is stopped."
+                  : count +
+                    " tasks are still running. Lana can wait up to 1 minute for them to finish. Tasks still running after that are stopped."}
+              </p>
+              <ul className="restart-tasks" aria-label="Running tasks">
                 {turns.map((turn, index) => (
                   <li
-                    key={(turn && turn.session_id) || index}
-                    className="settings-turn-item"
+                    key={((turn && turn.session_id) || "task") + ":" + index}
+                    className="restart-task"
                   >
-                    <span className="settings-turn-title">
+                    <TaskPill done={false} />
+                    <span className="restart-task-name">
                       {(turn && turn.title) || "Untitled session"}
-                    </span>
-                    <span className="settings-turn-agent">
-                      {label(turn && turn.agent) || "unknown agent"}
                     </span>
                   </li>
                 ))}
               </ul>
-            ) : (
-              <p className="hint">No turns are running.</p>
-            )}
-          </section>
+              <p className="restart-force">
+                <button
+                  type="button"
+                  className="restart-danger-link"
+                  disabled={controller.busy}
+                  onClick={() => {
+                    void controller.force(info.started_at);
+                  }}
+                >
+                  Restart now
+                </button>
+                <span>stops the running tasks</span>
+              </p>
+            </>
+          ) : (
+            <p className="restart-lead">
+              Lana restarts in place. This page reconnects when Lana is back.
+            </p>
+          )
         ) : null}
         {info && !supported ? (
           <p className="settings-warning-text">

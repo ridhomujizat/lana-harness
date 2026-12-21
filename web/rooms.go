@@ -182,6 +182,7 @@ func (s *Server) registerRoomRoutes() {
 	s.Handle("GET /v1/rooms/stream", http.HandlerFunc(s.handleRoomsStream))
 	s.Handle("GET /v1/rooms/{name}/segments", http.HandlerFunc(s.handleRoomSegments))
 	s.Handle("POST /v1/rooms/{name}/messages", http.HandlerFunc(s.handleRoomSend))
+	s.Handle("POST /v1/rooms/{name}/attachments", http.HandlerFunc(s.handleRoomAttachments))
 	s.Handle("POST /v1/rooms/{name}/read", http.HandlerFunc(s.handleRoomRead))
 	s.Handle("POST /v1/rooms/{name}/archive", http.HandlerFunc(s.handleRoomArchive))
 	s.Handle("POST /v1/rooms/{name}/clear", http.HandlerFunc(s.handleRoomClear))
@@ -337,10 +338,12 @@ func (s *Server) handleRoomSend(w http.ResponseWriter, r *http.Request) {
 
 	// A project rail selection targets that exact topic. Never fall back to
 	// another conversation if the requested session is stale or mismatched.
+	// A no-project conversation accepts a session_id when the session belongs
+	// to the room and its project is "" (spec 94, 1B).
 	sessionID := body.SessionID
 	created := false
 	if sessionID != "" {
-		if body.NewTopic || body.Project == nil || *body.Project == "" {
+		if body.NewTopic {
 			writeAPIError(w, http.StatusBadRequest, "invalid_request", "session_id requires an existing project topic")
 			return
 		}
@@ -349,7 +352,11 @@ func (s *Server) handleRoomSend(w http.ResponseWriter, r *http.Request) {
 			s.writeBackendError(w, "room topic", lookupErr)
 			return
 		}
-		if session.ID != sessionID || session.Agent != name || session.Project != *body.Project ||
+		project := ""
+		if body.Project != nil {
+			project = *body.Project
+		}
+		if session.ID != sessionID || session.Agent != name || session.Project != project ||
 			session.Channel != "web" || session.Address != "owner" || session.ParentSessionID != "" ||
 			(state.ClearedAt > 0 && session.CreatedAt <= state.ClearedAt) {
 			writeAPIError(w, http.StatusConflict, "topic_unavailable", "This topic is unavailable. Start a new chat in this project.")

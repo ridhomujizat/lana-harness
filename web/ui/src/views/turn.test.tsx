@@ -9,6 +9,7 @@ vi.mock("../api/sessions", async (importOriginal) => {
 
 import {
   buildTurns,
+  friendlyTurnError,
   ReplyChip,
   TurnBlock,
   UserBubble,
@@ -275,11 +276,10 @@ describe("turnEndCard", () => {
     );
   });
 
-  it("renders the error message for an error end", () => {
+  it("returns no card for an error end", () => {
     expect(
       turnEndCard({ stopReason: "error", error: { message: "provider down" } })
-        ?.text
-    ).toBe("Stopped by an error: provider down");
+    ).toBeNull();
   });
 
   it("renders the step limit for a max_steps end", () => {
@@ -318,6 +318,155 @@ describe("turnEndCard", () => {
       steps: [step("dbx_list_tables", 1)],
     });
     expect(card).toBeNull();
+  });
+});
+
+describe("friendlyTurnError", () => {
+  const GENERIC =
+    "Something went wrong on the AI service, so I couldn't finish my reply. Try again, or pick another model.";
+
+  it("maps network errors to a connection hint", () => {
+    expect(friendlyTurnError({ class: "network", message: "timeout" })).toBe(
+      "I couldn't reach the AI service. Check the internet connection, then try again."
+    );
+  });
+
+  it("maps auth errors to an account hint", () => {
+    expect(friendlyTurnError({ class: "auth", message: "bad key" })).toBe(
+      "The AI service didn't accept the sign-in or API key for this model. Check the account in Router, or pick another model."
+    );
+  });
+
+  it("maps missing_secret errors to the account hint", () => {
+    expect(
+      friendlyTurnError({ class: "missing_secret", message: "no secret" })
+    ).toBe(
+      "The AI service didn't accept the sign-in or API key for this model. Check the account in Router, or pick another model."
+    );
+  });
+
+  it("maps rate_limit errors to a busy hint", () => {
+    expect(friendlyTurnError({ class: "rate_limit", message: "429" })).toBe(
+      "The AI service is busy or the usage limit is reached. Wait a minute and try again, or pick another model."
+    );
+  });
+
+  it("maps quota errors to the busy hint", () => {
+    expect(friendlyTurnError({ class: "quota", message: "used up" })).toBe(
+      "The AI service is busy or the usage limit is reached. Wait a minute and try again, or pick another model."
+    );
+  });
+
+  it("maps context_length errors to a chat-length hint", () => {
+    expect(
+      friendlyTurnError({ class: "context_length", message: "too long" })
+    ).toBe(
+      "This chat got too long for the model. Start a new chat, or try again so I can shorten it."
+    );
+  });
+
+  it("maps server errors to the generic sentence", () => {
+    expect(friendlyTurnError({ class: "server", message: "500" })).toBe(
+      GENERIC
+    );
+  });
+
+  it("maps client errors to the generic sentence", () => {
+    expect(friendlyTurnError({ class: "client", message: "400" })).toBe(
+      GENERIC
+    );
+  });
+
+  it("maps not_found errors to the generic sentence", () => {
+    expect(friendlyTurnError({ class: "not_found", message: "404" })).toBe(
+      GENERIC
+    );
+  });
+
+  it("maps an unknown class to the generic sentence", () => {
+    expect(friendlyTurnError({ class: "other", message: "odd" })).toBe(
+      GENERIC
+    );
+  });
+
+  it("maps a string error to the generic sentence", () => {
+    expect(friendlyTurnError("provider down")).toBe(GENERIC);
+  });
+
+  it("maps null to the generic sentence", () => {
+    expect(friendlyTurnError(null)).toBe(GENERIC);
+  });
+
+  it("maps undefined to the generic sentence", () => {
+    expect(friendlyTurnError(undefined)).toBe(GENERIC);
+  });
+});
+
+describe("failed turn reply", () => {
+  it("renders a failed turn as a normal reply with Details and Try again", () => {
+    const items = buildTurns([
+      event(1, "assistant/message", "t1", {
+        content: [{ type: "text", text: "working" }],
+      }),
+      event(2, "turn/end", "t1", {
+        reason: "error",
+        error: {
+          class: "server",
+          message:
+            "provider error (server): Tool result is missing for tool call call_1.",
+        },
+      }),
+    ]);
+    const turnItem = items.find((item) => item.kind === "turn");
+    if (!turnItem || turnItem.kind !== "turn") {
+      throw new Error("expected a turn item");
+    }
+    const onContinue = vi.fn();
+    const { container } = render(
+      <TurnBlock
+        turn={turnItem.turn}
+        agent="lana"
+        showStatusCard
+        onContinue={onContinue}
+      />
+    );
+    const answers = Array.from(container.querySelectorAll(".turn-answer"));
+    expect(
+      answers.some((node) =>
+        node.textContent?.includes(
+          "Something went wrong on the AI service, so I couldn't finish my reply. Try again, or pick another model."
+        )
+      )
+    ).toBe(true);
+    const details = container.querySelector("details");
+    expect(details?.textContent).toContain(
+      "provider error (server): Tool result is missing for tool call call_1."
+    );
+    const retry = screen.getByRole("button", { name: "Try again" });
+    fireEvent.click(retry);
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    expect(container.textContent).not.toContain("Stopped by an error:");
+    expect(container.querySelector(".card")).toBeNull();
+  });
+
+  it("keeps the status card and Dismiss for a cancelled turn", () => {
+    const items = buildTurns([
+      event(1, "assistant/message", "t1", {
+        content: [{ type: "text", text: "working" }],
+      }),
+      event(2, "turn/end", "t1", { reason: "cancelled" }),
+    ]);
+    const turnItem = items.find((item) => item.kind === "turn");
+    if (!turnItem || turnItem.kind !== "turn") {
+      throw new Error("expected a turn item");
+    }
+    const { container } = render(
+      <TurnBlock turn={turnItem.turn} agent="lana" showStatusCard />
+    );
+    expect(container.querySelector(".card")?.textContent).toContain(
+      "Stopped by you."
+    );
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
   });
 });
 

@@ -65,7 +65,9 @@
 }
 
 .rooms-list-body {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
   padding: var(--s-1) var(--s-2) var(--s-4);
   overflow-y: auto;
@@ -253,6 +255,122 @@
   flex: 1 1 auto;
   flex-direction: column;
   gap: 6px;
+}
+
+/* UX 4-0: the History row ends the list and stays at the column bottom when
+   the list is short; it scrolls after the rows when the list is long. */
+.rooms-history-wrap {
+  flex: 0 0 auto;
+  margin-top: auto;
+  padding-top: var(--s-2);
+}
+
+.rooms-history {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--dur), border-color var(--dur);
+}
+
+.rooms-history:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+.rooms-history-icon {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.rooms-history-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rooms-history-title {
+  color: var(--text);
+  font-size: var(--fs);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.rooms-history-sub {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rooms-history-chevron {
+  flex: 0 0 auto;
+  color: var(--text-4);
+}
+
+/* UX 2B: the in-page load error card of the Chats list column. */
+.rooms-load-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
+.rooms-load-error-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rooms-load-error-icon {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-full);
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.rooms-load-error-title {
+  color: var(--text);
+  font-size: var(--fs);
+  font-weight: 600;
+}
+
+.rooms-load-error-text {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+@media (max-width: 640px) {
+  .rooms-load-error .btn {
+    min-height: 44px;
+  }
 }
 
 /* ---------------------------------------------------------------- */

@@ -76,7 +76,8 @@ export interface LiveSession {
   answerApproval: (
     approval: ApprovalEvent,
     outcome: string,
-    proof?: ApprovalProof
+    proof?: ApprovalProof,
+    reason?: string
   ) => Promise<void>;
   expireApproval: (approval: ApprovalEvent) => void;
   dismissApproval: () => void;
@@ -507,7 +508,12 @@ export function useLiveSession(id: string, options: LiveSessionOptions = {}): Li
   }, [id, continueBusy, started]);
 
   const answerApproval = useCallback(
-    async (approval: ApprovalEvent, outcome: string, proof?: ApprovalProof) => {
+    async (
+      approval: ApprovalEvent,
+      outcome: string,
+      proof?: ApprovalProof,
+      reason?: string
+    ) => {
       setActionError("");
       setApprovals((current) =>
         current.map((item) =>
@@ -515,7 +521,7 @@ export function useLiveSession(id: string, options: LiveSessionOptions = {}): Li
         )
       );
       try {
-        await answerApprovalRequest(approval.request_id, outcome, undefined, proof);
+        await answerApprovalRequest(approval.request_id, outcome, reason, proof);
         markDecided(approval.request_id, outcome);
       } catch (failure) {
         if (failure instanceof ApiError && failure.code === "approval_closed") {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ApiError } from "../api/client";
 import { authState, resetTelegram, resetVerify } from "../api/auth";
 import { ForgotPage } from "./forgot";
 
@@ -22,7 +23,7 @@ afterEach(() => {
 });
 
 describe("forgot page", () => {
-  it("hides the Telegram row when Telegram reset is unavailable", async () => {
+  it("hides the Telegram row and shows the Terminal reset row with the password consequence", async () => {
     mockedAuthState.mockResolvedValue({
       password_set: true,
       telegram_reset: false,
@@ -32,9 +33,40 @@ describe("forgot page", () => {
 
     expect(await screen.findByText("Reset your password")).toBeTruthy();
     expect(screen.queryByText("Send a code to Telegram")).toBeNull();
+    expect(screen.getByText("Terminal")).toBeTruthy();
+    expect(screen.getByText("lana web reset-login").tagName).toBe("CODE");
     expect(
-      screen.getByText("Restart lana to get a sign-in link")
+      screen.getByText(
+        "It opens a page where you choose a new password. Your old password stops working once you save the new one."
+      )
     ).toBeTruthy();
+    expect(screen.queryByText("GET A NEW LINK")).toBeNull();
+    expect(screen.queryByText("Lana app on this Mac")).toBeNull();
+    expect(screen.queryByText(/restart/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /restart/i })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Send code" })
+    ).toBeNull();
+  });
+
+  it("shows the unreachable card when Lana does not answer and tries again", async () => {
+    mockedAuthState
+      .mockRejectedValueOnce(
+        new ApiError(0, "network_error", "Could not reach the daemon.")
+      )
+      .mockResolvedValueOnce({
+        password_set: true,
+        telegram_reset: false,
+        locked_until: null,
+      });
+    render(<ForgotPage onLoggedIn={vi.fn()} />);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Lana isn't answering" })
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Reset your password")).toBeTruthy();
+    expect(mockedAuthState).toHaveBeenCalledTimes(2);
   });
 
   it("verifies the code and new password from the code screen", async () => {
