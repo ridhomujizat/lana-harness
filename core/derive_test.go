@@ -307,3 +307,124 @@ func TestDeriveToolResultImagesPruned(t *testing.T) {
 		}
 	})
 }
+
+const syntheticToolResultOutput = "The tool call was interrupted before it returned a result."
+
+// assertToolUsesAnswered checks that every tool_use of each derived assistant
+// message has exactly one tool_result in the next user message.
+func assertToolUsesAnswered(t *testing.T, messages []Message) {
+	t.Helper()
+	for i, msg := range messages {
+		if msg.Role != RoleAssistant {
+			continue
+		}
+		var calls []string
+		for _, block := range msg.Content {
+			if block.Kind == BlockToolUse {
+				calls = append(calls, block.ID)
+			}
+		}
+		if len(calls) == 0 {
+			continue
+		}
+		if i+1 >= len(messages) || messages[i+1].Role != RoleUser {
+			t.Fatalf("assistant message %d has no following user message: %+v", i, messages)
+		}
+		counts := map[string]int{}
+		for _, block := range messages[i+1].Content {
+			if block.Kind == BlockToolResult {
+				counts[block.ID]++
+			}
+		}
+		for _, id := range calls {
+			if counts[id] != 1 {
+				t.Fatalf("tool_use %q has %d tool_result blocks in the next message: %+v", id, counts[id], messages[i+1])
+			}
+		}
+	}
+}
+
+// An assistant tool_use with no tool/result gets a synthetic error result in
+// the next user message, in the model history only.
+func TestDeriveOrphanToolUseSyntheticResult(t *testing.T) {
+	events := []SessionEvent{
+		seqEvent(t, 1, KindUserMessage, UserMessage{V: 1, Content: []ContentBlock{{Kind: BlockText, Text: "hi"}}}),
+		seqEvent(t, 2, KindAssistantMessage, AssistantMessage{V: 1, Content: []ContentBlock{
+			{Kind: BlockToolUse, ID: "c1", Name: "read_file", Input: json.RawMessage(`{}`)},
+		}, StopReason: "tool_use"}),
+	}
+	messages, err := DeriveMessages(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 3 {
+		t.Fatalf("messages=%d %+v", len(messages), messages)
+	}
+	if messages[2].Role != RoleUser || len(messages[2].Content) != 1 {
+		t.Fatalf("synthetic user message=%+v", messages[2])
+	}
+	block := messages[2].Content[0]
+	if block.Kind != BlockToolResult || block.ID != "c1" || !block.IsError || block.Output != syntheticToolResultOutput {
+		t.Fatalf("synthetic block=%+v", block)
+	}
+	assertToolUsesAnswered(t, messages)
+}
+
+// Two tool_uses where only the first has a real result: the real result wins
+// and the second gets a synthetic one, both in call order in the next message.
+func TestDeriveOrphanMergesWithRealResult(t *testing.T) {
+	events := []SessionEvent{
+		seqEvent(t, 1, KindUserMessage, UserMessage{V: 1, Content: []ContentBlock{{Kind: BlockText, Text: "hi"}}}),
+		seqEvent(t, 2, KindAssistantMessage, AssistantMessage{V: 1, Content: []ContentBlock{
+			{Kind: BlockToolUse, ID: "c1", Name: "read_file", Input: json.RawMessage(`{}`)},
+			{Kind: BlockToolUse, ID: "c2", Name: "read_file", Input: json.RawMessage(`{}`)},
+		}, StopReason: "tool_use"}),
+		seqEvent(t, 3, KindToolResult, ToolResultPayload{V: 1, CallID: "c1", Status: ToolStatusSuccess, Output: "real output"}),
+	}
+	messages, err := DeriveMessages(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 3 {
+		t.Fatalf("messages=%d %+v", len(messages), messages)
+	}
+	results := messages[2].Content
+	if len(results) != 2 {
+		t.Fatalf("tool results=%+v", results)
+	}
+	if results[0].ID != "c1" || results[0].IsError || results[0].Output != "real output" {
+		t.Fatalf("real result=%+v", results[0])
+	}
+	if results[1].ID != "c2" || !results[1].IsError || results[1].Output != syntheticToolResultOutput {
+		t.Fatalf("synthetic result=%+v", results[1])
+	}
+	assertToolUsesAnswered(t, messages)
+}
+
+// An orphan tool_use before a compaction cut is not in the derived history, so
+// it gets no synthetic result.
+func TestDeriveOrphanBeforeCompactionCutAbsent(t *testing.T) {
+	events := []SessionEvent{
+		seqEvent(t, 1, KindAssistantMessage, AssistantMessage{V: 1, Content: []ContentBlock{
+			{Kind: BlockToolUse, ID: "old_call", Name: "read_file", Input: json.RawMessage(`{}`)},
+		}, StopReason: "tool_use"}),
+		seqEvent(t, 2, KindCompactionSummary, CompactionSummary{V: 1, Summary: "S", FromSeq: 1, UptoSeq: 1, RetainedFromSeq: 3}),
+		seqEvent(t, 3, KindUserMessage, UserMessage{V: 1, Content: []ContentBlock{{Kind: BlockText, Text: "new"}}}),
+		seqEvent(t, 4, KindAssistantMessage, AssistantMessage{V: 1, Content: []ContentBlock{{Kind: BlockText, Text: "ok"}}, StopReason: "end_turn"}),
+	}
+	messages, err := DeriveMessages(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 3 {
+		t.Fatalf("messages=%d %+v", len(messages), messages)
+	}
+	for _, msg := range messages {
+		for _, block := range msg.Content {
+			if block.Kind == BlockToolResult || block.ID == "old_call" {
+				t.Fatalf("unexpected block for cut-off call: %+v", block)
+			}
+		}
+	}
+	assertToolUsesAnswered(t, messages)
+}

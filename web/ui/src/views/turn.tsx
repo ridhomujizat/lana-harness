@@ -363,6 +363,37 @@ function errorTextOf(error: unknown): string {
   return "";
 }
 
+/* The plain-language reply for a failed turn: one sentence that says what to
+   try next. The raw provider message stays in the Details disclosure. */
+const FRIENDLY_TURN_ERRORS: Record<string, string> = {
+  network:
+    "I couldn't reach the AI service. Check the internet connection, then try again.",
+  timeout:
+    "I couldn't reach the AI service. Check the internet connection, then try again.",
+  auth: "The AI service didn't accept the sign-in or API key for this model. Check the account in Router, or pick another model.",
+  missing_secret:
+    "The AI service didn't accept the sign-in or API key for this model. Check the account in Router, or pick another model.",
+  rate_limit:
+    "The AI service is busy or the usage limit is reached. Wait a minute and try again, or pick another model.",
+  quota:
+    "The AI service is busy or the usage limit is reached. Wait a minute and try again, or pick another model.",
+  context_length:
+    "This chat got too long for the model. Start a new chat, or try again so I can shorten it.",
+};
+
+const GENERIC_TURN_ERROR =
+  "Something went wrong on the AI service, so I couldn't finish my reply. Try again, or pick another model.";
+
+export function friendlyTurnError(error: unknown): string {
+  if (!error || typeof error !== "object") {
+    return GENERIC_TURN_ERROR;
+  }
+  const kind = (error as Record<string, unknown>).class;
+  const text =
+    typeof kind === "string" ? FRIENDLY_TURN_ERRORS[kind] : undefined;
+  return text || GENERIC_TURN_ERROR;
+}
+
 /* The plain reason line and the last step of an abnormally ended turn
    (REQ-TFB-004, AC-TFB-007..009). A normal end_turn returns null: a tool
    failure inside a turn is the agent's story, not a card. */
@@ -373,14 +404,16 @@ export interface TurnEndCard {
 
 export function turnEndCard(turn: Turn): TurnEndCard | null {
   const reason = String(turn.stopReason || "");
+  /* A failed turn shows as a normal agent reply with a Try again button, not
+     a status card. */
+  if (reason === "error") {
+    return null;
+  }
   let text = "";
   if (reason === "cancelled") {
     text = "Stopped by you.";
   } else if (reason === "interrupted") {
     text = "lana restarted while working.";
-  } else if (reason === "error") {
-    const message = errorTextOf(turn.error);
-    text = "Stopped by an error:" + (message ? " " + message : "");
   } else if (reason === "max_steps") {
     const count = Number(turn.stepCount) || 0;
     text = "Stopped after the step limit (" + count + " steps).";
@@ -1150,6 +1183,8 @@ export const TurnBlock = memo(function TurnBlock({
   }
 
   const statusCard = showStatusCard ? turnEndCard(turn) : null;
+  const turnFailed = !turn.running && turn.stopReason === "error";
+  const rawError = turnFailed ? errorTextOf(turn.error) : "";
   const parts = splitTurn(turn.groups);
   const segments = segmentProcess(parts.process);
   /* Only the last run of steps is live; the runs before a message are done. */
@@ -1252,6 +1287,34 @@ export const TurnBlock = memo(function TurnBlock({
       )}
       {lastIsSteps ? null : liveProcess([], turnKey)}
       {parts.answer.map((segment) => textBlock(segment, "turn-text turn-answer"))}
+      {turnFailed ? (
+        <div className="turn-text turn-answer">
+          <Markdown text={friendlyTurnError(turn.error)} />
+          {rawError ? (
+            <details className="turn-error-details">
+              <summary>Details</summary>
+              <p className="turn-error-raw">{rawError}</p>
+            </details>
+          ) : null}
+          {showStatusCard && continueError ? (
+            <p className="card-error">{continueError}</p>
+          ) : null}
+          {showStatusCard ? (
+            <button
+              type="button"
+              className="button-ui button-ui-secondary"
+              disabled={continueBusy}
+              onClick={() => {
+                if (onContinue) {
+                  onContinue();
+                }
+              }}
+            >
+              {continueBusy ? "Continuing…" : "Try again"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {sessionId && (turn.sentFiles || []).length > 0 ? (
         <AgentFiles
           sessionId={sessionId}

@@ -87,7 +87,7 @@ import { displayLabel } from "./agent-label";
 import { openQuestionFromEvents, QuestionCard } from "./question";
 import type { OpenQuestion } from "./question";
 import { SecretRequestCard, useSecretRequest } from "./secret-request";
-import { buildTurns, ReplyChip, TurnBlock, UserBubble } from "./turn";
+import { buildTurns, friendlyTurnError, ReplyChip, TurnBlock, UserBubble } from "./turn";
 import type { ReplyTarget, UserAttachment, UserAttachmentRef } from "./turn";
 import { JobNoticeLine } from "./job-notice";
 import { ComposerTray } from "./composer-tray";
@@ -274,13 +274,7 @@ function turnEndAnnouncement(reason: string, error: unknown): string {
     return "Turn stopped: cancelled.";
   }
   if (reason === "error") {
-    const record =
-      error && typeof error === "object"
-        ? (error as Record<string, unknown>)
-        : null;
-    const message =
-      record && record.message ? " " + String(record.message) : "";
-    return "Turn failed." + message;
+    return "Turn failed. " + friendlyTurnError(error);
   }
   if (reason === "max_steps") {
     return "Turn stopped: maximum steps reached.";

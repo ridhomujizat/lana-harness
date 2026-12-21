@@ -464,6 +464,64 @@ func TestExternalTurnCancel(t *testing.T) {
 	}
 }
 
+// A cancelled turn with a pending tool call writes its tool/result before
+// turn/end, while an already answered call is not answered twice.
+func TestExternalTurnCancelAnswersPendingToolCall(t *testing.T) {
+	running := make(chan struct{})
+	h, _ := newExternalHarness(t, core.AgentConfig{}, func(ctx context.Context, rt *fakeRuntime, turn core.RuntimeTurn) error {
+		turn.Emit(core.RuntimeEvent{Kind: core.RuntimeToolCall, ID: "toolu_done", Name: "Bash", Input: json.RawMessage(`{"command":"ls"}`), Risk: core.RiskExec})
+		turn.Emit(core.RuntimeEvent{Kind: core.RuntimeToolResult, ID: "toolu_done", Output: "notes.txt"})
+		turn.Emit(core.RuntimeEvent{Kind: core.RuntimeToolCall, ID: "toolu_pending", Name: "Bash", Input: json.RawMessage(`{"command":"sleep 60"}`), Risk: core.RiskExec})
+		close(running)
+		select {
+		case <-rt.interrupt:
+		case <-time.After(5 * time.Second):
+		}
+		<-ctx.Done()
+		return end(turn, core.RuntimeEvent{StopReason: core.RuntimeStopCancelled})
+	})
+	turnID, err := h.reg.Start(context.Background(), h.info.ID, "long job")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-running
+	if err := h.reg.Cancel(context.Background(), h.info.ID); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	result, err := h.reg.Wait(ctx, turnID)
+	if err != nil || result.StopReason != "cancelled" || result.Err != nil {
+		t.Fatalf("result = %+v err=%v", result, err)
+	}
+	counts := map[string]int{}
+	var pendingSeq, endSeq int64
+	for _, event := range h.events(t) {
+		if event.TurnID != turnID {
+			continue
+		}
+		switch event.Kind {
+		case core.KindToolResult:
+			p := payloadOf[core.ToolResultPayload](t, event)
+			counts[p.CallID]++
+			if p.CallID == "toolu_pending" {
+				if p.Status != core.ToolStatusError || p.Output != "Cancelled before the tool returned a result." {
+					t.Fatalf("pending tool/result = %+v", p)
+				}
+				pendingSeq = event.Seq
+			}
+		case core.KindTurnEnd:
+			endSeq = event.Seq
+		}
+	}
+	if counts["toolu_done"] != 1 || counts["toolu_pending"] != 1 {
+		t.Fatalf("tool results = %v", counts)
+	}
+	if pendingSeq == 0 || endSeq == 0 || pendingSeq >= endSeq {
+		t.Fatalf("pending tool/result seq=%d turn/end seq=%d", pendingSeq, endSeq)
+	}
+}
+
 // REQ-CCR-003: a runtime error ends the turn with reason error and its text,
 // and the call record carries the error outcome.
 func TestExternalTurnError(t *testing.T) {
