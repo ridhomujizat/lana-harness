@@ -383,20 +383,46 @@ describe("Review step", () => {
     ]);
   });
 
-  it("lands on the chat of the new assistant after the restart", async () => {
+  it("loads the chat of the new assistant with a full page load after the restart", async () => {
     seedDraft({ connections: [OPENAI], model: "openai/gpt-5-mini" });
     vi.mocked(setupApi.getDaemonStartedAt).mockResolvedValue(1);
     vi.mocked(setupApi.saveSetup).mockResolvedValue({ restart: "scheduled", pid: 1 });
     vi.mocked(setupApi.pollDaemonRestart).mockResolvedValue({ csrf: "test", expires_at: 2 });
-    render(<SetupWizard step="review" />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
-    fireEvent.change(screen.getByLabelText("Assistant name"), {
-      target: { value: "Daily editor" },
+    const originalLocation = window.location;
+    const assign = vi.fn();
+    const reload = vi.fn();
+    const base = originalLocation.href.split("#")[0];
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: {
+        href: originalLocation.href,
+        origin: originalLocation.origin,
+        pathname: originalLocation.pathname,
+        search: originalLocation.search,
+        hash: originalLocation.hash,
+        assign,
+        reload,
+      },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    fireEvent.click(screen.getByRole("button", { name: /Start chatting/ }));
-    await waitFor(() => expect(window.location.hash).toBe("#/chats/daily-editor"));
+    try {
+      render(<SetupWizard step="review" />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+      fireEvent.change(screen.getByLabelText("Assistant name"), {
+        target: { value: "Daily editor" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      fireEvent.click(screen.getByRole("button", { name: /Start chatting/ }));
+      await waitFor(() =>
+        expect(assign).toHaveBeenCalledWith(base + "#/chats/daily-editor")
+      );
+      expect(reload).toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
   });
 });
 

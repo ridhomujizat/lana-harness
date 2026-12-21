@@ -1116,8 +1116,9 @@ export function ConnectStep() {
                         <Badge tone="violet">✓ Selected</Badge>
                       </div>
                       <div className="setup-acct-meta">
-                        <span className="setup-acct-plan">Pay per use</span>
-                        <span className="setup-acct-sub">billed by {preset.label}</span>
+                        <span className="setup-acct-plan">
+                          Pay per use · billed by {preset.label}
+                        </span>
                       </div>
                     </div>
                     <button type="button" className="link setup-change" onClick={() => remove(connection.id)}>

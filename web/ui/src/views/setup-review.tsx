@@ -20,7 +20,6 @@ import {
   availableAgentId,
 } from "./agent-label";
 import { TOOL_PERMISSIONS, workingStyle } from "./agent-setup-form";
-import { openCreatedAgentRoom } from "./presence";
 import { ModelPicker as ModelSelect } from "./model-picker";
 import type { ModelOption } from "./model-picker";
 import { planLabel } from "./router/limits";
@@ -139,6 +138,14 @@ function RestartPanel({ phase, error, onRetry }: RestartPanelProps) {
 }
 
 type SetupPhase = "edit" | "restarting" | "restart-error";
+
+/* The daemon restarted, so the live streams opened before it are gone. Load
+   the new chat from scratch instead of a hash-only navigation. */
+function reloadIntoChat(name: string): void {
+  const base = window.location.href.split("#")[0];
+  window.location.assign(base + "#/chats/" + encodeURIComponent(name));
+  window.location.reload();
+}
 
 function assistantDisplayName(agent: SetupDraft["agent"]): string {
   const display = agent.displayName.trim();
@@ -512,7 +519,7 @@ export function ReviewStep() {
           setCSRF(session.csrf);
         }
         announce("The daemon is running again.");
-        openCreatedAgentRoom(draft.agent.name.trim());
+        reloadIntoChat(draft.agent.name.trim());
       })
       .catch((error) => {
         if (!alive) {

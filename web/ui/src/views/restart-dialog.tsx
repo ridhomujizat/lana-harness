@@ -494,9 +494,10 @@ export function RestartDaemonDialog({
           hasTurns ? (
             <>
               <p className="restart-lead">
-                {count} {count === 1 ? "task is" : "tasks are"} still running.
-                Lana can wait up to 1 minute for them to finish. Tasks still
-                running after that are stopped.
+                {count === 1
+                  ? "1 task is still running. Lana can wait up to 1 minute for it to finish. If it is still running after that, it is stopped."
+                  : count +
+                    " tasks are still running. Lana can wait up to 1 minute for them to finish. Tasks still running after that are stopped."}
               </p>
               <ul className="restart-tasks" aria-label="Running tasks">
                 {turns.map((turn, index) => (

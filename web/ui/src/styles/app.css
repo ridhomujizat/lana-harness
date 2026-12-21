@@ -2857,6 +2857,18 @@ pre.json {
   gap: 6px;
 }
 
+.approval-effect-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.approval-effect-ic {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-warning-primary);
+}
+
 .approval-path {
   display: inline-block;
   max-width: 100%;

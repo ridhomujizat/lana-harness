@@ -87,16 +87,14 @@ describe("ApprovalCard plain words", () => {
   });
 });
 
+const EXPLAIN_REASON =
+  "The owner wants an explanation first. Explain in plain words what this command will change, then ask for approval again.";
+
 describe("ApprovalCard unknown effect", () => {
   it("explains before allowing and reveals Allow once only under details", async () => {
     const onAnswer = vi.fn().mockResolvedValue({ ok: true });
-    const onSendMessage = vi.fn();
-    render(
-      <ApprovalCard
-        approval={item()}
-        onAnswer={onAnswer}
-        onSendMessage={onSendMessage}
-      />
+    const { container } = render(
+      <ApprovalCard approval={item()} onAnswer={onAnswer} />
     );
 
     expect(screen.getByText("Lana wants to run a command")).toBeTruthy();
@@ -104,6 +102,9 @@ describe("ApprovalCard unknown effect", () => {
     expect(
       screen.getByText("Lana can't tell what this command changes.")
     ).toBeTruthy();
+    expect(
+      container.querySelector(".approval-effect-warning .approval-effect-ic")
+    ).not.toBeNull();
     const command = screen.getByText("$ rm -rf ~");
     expect(command.tagName).toBe("CODE");
 
@@ -111,14 +112,9 @@ describe("ApprovalCard unknown effect", () => {
     const deny = screen.getByRole("button", { name: "Deny" });
     expect(deny.className).toContain("btn-secondary");
     const explain = screen.getByRole("button", {
-      name: "Ask lana to explain",
+      name: "Ask Lana to explain",
     });
     expect(explain.className).toContain("btn-primary");
-
-    fireEvent.click(explain);
-    expect(onSendMessage).toHaveBeenCalledWith(
-      "Explain what this command will change before I decide."
-    );
 
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
     expect(screen.getByText("bash")).toBeTruthy();
@@ -135,10 +131,50 @@ describe("ApprovalCard unknown effect", () => {
     expect(onAnswer.mock.calls[0]?.[1]).toBe("allowed_once");
   });
 
-  it("hides Ask lana to explain when there is no message handler", () => {
-    render(<ApprovalCard approval={item()} onAnswer={vi.fn()} />);
+  it("asks for an explanation by denying with a reason, never by sending a chat message", async () => {
+    const onAnswer = vi.fn().mockResolvedValue({ ok: true });
+    const onSendMessage = vi.fn();
+    render(
+      <ApprovalCard
+        approval={item()}
+        onAnswer={onAnswer}
+        onSendMessage={onSendMessage}
+      />
+    );
 
-    expect(screen.queryByRole("button", { name: "Ask lana to explain" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ask Lana to explain" }));
+    await waitFor(() => expect(onAnswer).toHaveBeenCalled());
+    expect(onAnswer.mock.calls[0]?.[1]).toBe("rejected");
+    expect(onAnswer.mock.calls[0]?.[3]).toBe(EXPLAIN_REASON);
+    expect(onSendMessage).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText("You asked Lana to explain first.")
+    ).toBeTruthy();
+  });
+
+  it("uses the agent display name in the explain button and result", async () => {
+    const onAnswer = vi.fn().mockResolvedValue({ ok: true });
+    render(
+      <ApprovalCard
+        approval={item({ agent: "Dana" })}
+        onAnswer={onAnswer}
+      />
+    );
+
+    expect(screen.getByText("Dana wants to run a command")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ask Dana to explain" }));
+    await waitFor(() => expect(onAnswer).toHaveBeenCalled());
+    expect(
+      await screen.findByText("You asked Dana to explain first.")
+    ).toBeTruthy();
+  });
+
+  it("hides Ask to explain when there is no answer handler", () => {
+    render(<ApprovalCard approval={item()} />);
+
+    expect(
+      screen.queryByRole("button", { name: /Ask .* to explain/ })
+    ).toBeNull();
     expect(screen.getByRole("button", { name: "Show details" })).toBeTruthy();
   });
 });

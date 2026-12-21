@@ -333,6 +333,9 @@ describe("Connect: inline key cards", () => {
     expect(within(card).getByText("✓ Selected")).toBeTruthy();
     expect(card.textContent).toContain("Pay per use");
     expect(card.textContent).toContain("billed by OpenAI");
+    expect(card.querySelector(".setup-acct-meta")?.textContent).toBe(
+      "Pay per use · billed by OpenAI"
+    );
     expect(storedDraft().connections).toEqual([
       { id: "openai", apiKey: "sk-openai-key", baseUrl: "", latencyMs: 87 },
     ]);

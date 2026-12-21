@@ -50,8 +50,8 @@ function outcomeTone(outcome: string): string {
   return "";
 }
 
-const EXPLAIN_MESSAGE =
-  "Explain what this command will change before I decide.";
+const EXPLAIN_REASON =
+  "The owner wants an explanation first. Explain in plain words what this command will change, then ask for approval again.";
 const UNKNOWN_EFFECT_TEXT = "Lana can't tell what this command changes.";
 
 type ToolArgs = Record<string, unknown>;
@@ -669,7 +669,8 @@ export interface ApprovalCardProps {
   onAnswer?: (
     approval: ApprovalEvent,
     outcome: string,
-    proof?: ApprovalProof
+    proof?: ApprovalProof,
+    reason?: string
   ) => unknown;
   onExpire?: (approval: ApprovalEvent) => void;
   onDismiss?: () => void;
@@ -692,6 +693,8 @@ export function ApprovalCard({
   const [localError, setLocalError] = useState("");
   const [sendingCode, setSendingCode] = useState(false);
   const [cooldown, setCooldown] = useState(0);
+  const [localOutcome, setLocalOutcome] = useState("");
+  const [localReason, setLocalReason] = useState("");
   const cardRef = useRef<HTMLElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const expiredRef = useRef(false);
@@ -700,7 +703,7 @@ export function ApprovalCard({
   const passwordId = "approval-password-" + cardId;
   const codeId = "approval-code-" + cardId;
 
-  const decided = approval.decided || "";
+  const decided = approval.decided || localOutcome;
   const expiresAt = Number(approval.expires_at) || 0;
 
   const hardline = approval.hardline;
@@ -778,7 +781,7 @@ export function ApprovalCard({
     return undefined;
   }
 
-  async function answer(outcome: string) {
+  async function answer(outcome: string, reason?: string) {
     if (busy) {
       return;
     }
@@ -786,7 +789,10 @@ export function ApprovalCard({
     setLocalError("");
     let result: unknown;
     try {
-      result = await onAnswer?.(approval, outcome, proof);
+      result =
+        reason !== undefined
+          ? await onAnswer?.(approval, outcome, proof, reason)
+          : await onAnswer?.(approval, outcome, proof);
     } catch (failure) {
       result = {
         ok: false,
@@ -794,11 +800,18 @@ export function ApprovalCard({
         message: errorMessage(failure),
       };
     }
-    const failure = isBlock ? answerFailure(result) : null;
+    const failure = answerFailure(result);
     if (failure) {
-      setLocalError(stepUpErrorText(failure.code, failure.message));
-      setPassword("");
-      setCode("");
+      if (isBlock) {
+        setLocalError(stepUpErrorText(failure.code, failure.message));
+        setPassword("");
+        setCode("");
+      }
+      return;
+    }
+    if (outcome) {
+      setLocalOutcome(outcome);
+      setLocalReason(reason || "");
     }
   }
 
@@ -845,7 +858,9 @@ export function ApprovalCard({
     const resultText = expiredNow
       ? "Nobody answered in time, so " + agent + " did not " + effect.action + "."
       : decided === "rejected"
-        ? "You denied: " + effect.action + ". " + agent + " did not " + effect.doIt + "."
+        ? localReason === EXPLAIN_REASON
+          ? "You asked " + agent + " to explain first."
+          : "You denied: " + effect.action + ". " + agent + " did not " + effect.doIt + "."
         : approvalResultWords(decided);
     return (
       <section
@@ -962,7 +977,14 @@ export function ApprovalCard({
         {effect.unknown ? (
           <div className="approval-row">
             <span className="approval-label">Effect</span>
-            <span className="approval-value">{UNKNOWN_EFFECT_TEXT}</span>
+            <div className="approval-value approval-effect-warning">
+              <Ic
+                name="triangle-alert"
+                size={15}
+                className="approval-effect-ic"
+              />
+              <span>{UNKNOWN_EFFECT_TEXT}</span>
+            </div>
           </div>
         ) : effect.paths.length > 0 ? (
           <div className="approval-row">
@@ -1013,12 +1035,13 @@ export function ApprovalCard({
           >
             Deny
           </Button>
-          {onSendMessage ? (
+          {onAnswer ? (
             <Button
               variant="primary"
-              onClick={() => onSendMessage(EXPLAIN_MESSAGE)}
+              disabled={busy}
+              onClick={() => void answer("rejected", EXPLAIN_REASON)}
             >
-              Ask lana to explain
+              {"Ask " + agent + " to explain"}
             </Button>
           ) : null}
           <Button

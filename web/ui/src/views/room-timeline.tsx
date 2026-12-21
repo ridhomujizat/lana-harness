@@ -1825,7 +1825,12 @@ export function RoomView({
   }, []);
 
   const handleApprovalAnswer = useCallback(
-    async (approval: ApprovalEvent, outcome: string, proof?: ApprovalProof) => {
+    async (
+      approval: ApprovalEvent,
+      outcome: string,
+      proof?: ApprovalProof,
+      reason?: string
+    ) => {
       setApprovals((current) =>
         current.map((item) =>
           item.request_id === approval.request_id
@@ -1834,7 +1839,7 @@ export function RoomView({
         )
       );
       try {
-        await answerApproval(approval.request_id, outcome, undefined, proof);
+        await answerApproval(approval.request_id, outcome, reason, proof);
         setApprovals((current) =>
           current.map((item) =>
             item.request_id === approval.request_id
