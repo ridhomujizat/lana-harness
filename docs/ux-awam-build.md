@@ -191,24 +191,23 @@ asks first.
 
 ## Contract: navigation and Home (4)
 
-Sidebar (compact, the default): Home, Chats, Projects, Tasks, Calendar; at the
-bottom "All tools" (expandable: Workbench, Router, Agents, Knowledge, Skills,
-Tools & plugins, MCP, Channels, Logs, History, Usage & cost) and Settings.
-Every old route and deep link keeps working; the active route inside All
-tools opens the group. Badges: Chats = rooms whose presence is waiting
-(Needs you); Tasks = workflows waiting for the owner. Each item is counted
-once where it lives; Home shows the sum. Phone: the drawer uses 44 px rows.
-
-Tasks page `#/tasks`: segmented control Automations | Schedules that renders
-the existing Workflows and Schedules views. `#/workflows` and `#/schedules`
-still work.
+Sidebar (compact, the default): Home, Chats, Projects, Workflows, Workbench,
+Calendar; at the bottom "All tools" (expandable: Router, Agents, Knowledge,
+Skills, Tools & plugins, MCP, Channels, Logs, Schedules, History, Usage &
+cost) and Settings. Workflows and Workbench stay as top-level items by owner
+decision. Every old route and deep link keeps working (the removed Tasks page
+redirects `#/tasks` to `#/workflows` and `#/tasks?tab=schedules` to
+`#/schedules`); the active route inside All tools opens the group. Badges:
+Chats = rooms whose presence is waiting (Needs you); Workflows = workflows
+waiting for the owner. Each item is counted once where it lives; Home shows
+the sum. Phone: the drawer uses 44 px rows.
 
 Home `#/home` (`DEFAULT_ROUTE` stays `#/chats`; do not change the
 default landing route):
 - Header "Good morning, <name>" (morning/afternoon/evening by local time;
   no name → "Good morning") and a summary line "N things need your decision.
   M are running." or "You're all caught up." when both are zero.
-- "Needs your decision" cards: avatar, who · where (Chats / Tasks), the
+- "Needs your decision" cards: avatar, who · where (Chats / Workflows), the
   request label, timing line, one "Review →" button that opens the item. No
   Deny/Allow on Home.
 - "Working now" list: Working pill, who, what, elapsed.

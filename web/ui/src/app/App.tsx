@@ -13,7 +13,7 @@ import {
   watchSystemTheme,
 } from "./theme";
 import type { ThemeChoice } from "./theme";
-import { DEFAULT_ROUTE, ROUTE_REDIRECTS, parseRoute, safeNextHash } from "./router";
+import { DEFAULT_ROUTE, redirectHash, parseRoute, safeNextHash } from "./router";
 import type { Route } from "./router";
 import {
   Sidebar,
@@ -34,7 +34,6 @@ import { ForgotPage } from "../views/forgot";
 import { HomePage } from "../views/home";
 import { ChatsPage } from "../views/chats";
 import { WorkflowsPage } from "../views/workflows";
-import { TasksPage } from "../views/tasks";
 import { UsagePage } from "../views/usage-page";
 import { LogsPage } from "../views/logs";
 import { ToolsPage } from "../views/tools";
@@ -83,16 +82,9 @@ function useRoute(): Route {
     const update = () => {
       /* API-RTR-017: an old hash (#/settings/providers) is replaced by its
          new place without adding a history entry. */
-      const hash = window.location.hash || "";
-      const queryIndex = hash.indexOf("?");
-      const path = queryIndex >= 0 ? hash.slice(0, queryIndex) : hash;
-      const target = ROUTE_REDIRECTS[path];
+      const target = redirectHash(window.location.hash || "");
       if (target) {
-        window.history.replaceState(
-          null,
-          "",
-          target + (queryIndex >= 0 ? hash.slice(queryIndex) : "")
-        );
+        window.history.replaceState(null, "", target);
       }
       setRoute(parseRoute(window.location.hash));
     };
@@ -130,8 +122,6 @@ function routeContent(
       return <ChatsPage archived />;
     case "chat":
       return <ChatsPage roomName={params.name} draft={params.draft} restartRequired={params.restart === "1"} />;
-    case "tasks":
-      return <TasksPage tab={params.tab} />;
     case "usage":
       return <UsagePage />;
     case "projects":
@@ -266,8 +256,6 @@ export function crumbsFor(
         { label: "Chats", href: "#/chats" },
         { label: label(params.name) || "Chat" },
       ];
-    case "tasks":
-      return [{ label: "Tasks" }];
     case "usage":
       return [{ label: "Usage & cost" }];
     case "projects":

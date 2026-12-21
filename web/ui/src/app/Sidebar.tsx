@@ -89,9 +89,6 @@ interface NavItem {
   ariaLabel?: string;
   /* A Router page: the item matches its own router tab. */
   tab?: string;
-  /* Other route sections that highlight this item (e.g. the old #/workflows
-     and #/schedules pages now live under Tasks). */
-  matchSections?: string[];
   /* Renders the Router tree in this item's place. */
   routerTree?: boolean;
 }
@@ -118,14 +115,12 @@ export const ROUTER_ITEMS: NavItem[] = [
 
 const ROUTER_HOME = "#/router/providers";
 
-/* The compact sidebar (theme UX step 4): the five everyday pages stay at the
-   top, and the technical tools sit in the expandable "All tools" group above
-   Settings. Workflows and Schedules live under Tasks; their old routes still
-   highlight the Tasks item. History is the existing Sessions page. Settings
-   lives in the sidebar footer. */
+/* The compact sidebar (theme UX step 4): Home, Chats, Projects, Workflows,
+   Workbench and Calendar stay at the top, and the technical tools sit in the
+   expandable "All tools" group above Settings. Schedules lives in All tools.
+   History is the existing Sessions page. Settings lives in the sidebar
+   footer. */
 export const ALL_TOOLS_ITEMS: NavItem[] = [
-  /* Spec 55 REQ-WB-050. */
-  { key: "workbench", label: "Workbench", icon: "terminal", href: "#/workbench" },
   { key: "router", label: "Router", icon: "route", href: "#/router/providers", routerTree: true },
   { key: "agents", label: "Agents", icon: "bot", href: "#/agents" },
   { key: "knowledge", label: "Knowledge", icon: "book-open", href: "#/knowledge" },
@@ -134,6 +129,7 @@ export const ALL_TOOLS_ITEMS: NavItem[] = [
   { key: "mcp", label: "MCP", icon: "plug", href: "#/mcp" },
   { key: "channels", label: "Channels", icon: "radio-tower", href: "#/channels" },
   { key: "logs", label: "Logs", icon: "scroll-text", href: "#/logs" },
+  { key: "schedules", label: "Schedules", icon: "calendar-clock", href: "#/schedules" },
   { key: "sessions", label: "History", icon: "history", href: "#/sessions" },
   { key: "usage", label: "Usage & cost", icon: "chart-column", href: "#/usage" },
 ];
@@ -144,13 +140,9 @@ export const NAV_SECTIONS: NavSection[] = [
       { key: "home", label: "Home", icon: "house", href: "#/home" },
       { key: "chats", label: "Chats", icon: "messages-square", href: "#/chats" },
       { key: "projects", label: "Projects", icon: "folder", href: "#/projects" },
-      {
-        key: "tasks",
-        label: "Tasks",
-        icon: "list-checks",
-        href: "#/tasks",
-        matchSections: ["workflows", "schedules"],
-      },
+      { key: "workflows", label: "Workflows", icon: "workflow", href: "#/workflows" },
+      /* Spec 55 REQ-WB-050. */
+      { key: "workbench", label: "Workbench", icon: "terminal", href: "#/workbench" },
       { key: "calendar", label: "Calendar", icon: "calendar-days", href: "#/calendar" },
     ],
   },
@@ -173,9 +165,6 @@ const SETTINGS_ITEM: NavItem = {
 function isActive(item: NavItem, route: Route): boolean {
   if (item.tab) {
     return route.section === "router" && (route.params || {}).tab === item.tab;
-  }
-  if (item.matchSections && item.matchSections.includes(route.section)) {
-    return true;
   }
   return route.section === item.key;
 }
@@ -599,8 +588,8 @@ export function Sidebar({
     setAllTools({ open: next, inTools });
     saveAllToolsOpen(next);
   }
-  /* The Tasks badge stays off: the workflow overview's approvals count is a
-     total of pending decisions, not a number of workflows waiting for the
+  /* The Workflows badge stays off: the workflow overview's approvals count is
+     a total of pending decisions, not a number of workflows waiting for the
      owner. */
   function countFor(item: NavItem): { count?: number; countLabel?: string } {
     if (item.key === "chats") {

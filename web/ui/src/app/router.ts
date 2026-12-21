@@ -70,13 +70,32 @@ export const DEFAULT_PROJECT_TAB = "chats";
 
 /* Old hashes that now live elsewhere. The App replaces the hash with the
    target so the address bar shows the new place. The Router's first layout
-   had Overview, Models, and Proxy tabs. */
+   had Overview, Models, and Proxy tabs. The old Tasks page was split back
+   into Workflows and Schedules. */
 export const ROUTE_REDIRECTS: Record<string, string> = {
   "#/settings/providers": "#/router/providers",
   "#/router/overview": "#/router/usage",
   "#/router/proxy": "#/router/endpoint",
   "#/router/models": "#/router/providers",
+  "#/tasks": "#/workflows",
 };
+
+/* The hash an old link should be replaced with, or "" when it is current.
+   #/tasks?tab=schedules went to Schedules; every other #/tasks link went to
+   Workflows. Other redirects keep their query string. */
+export function redirectHash(hash: string): string {
+  const queryIndex = hash.indexOf("?");
+  const path = queryIndex >= 0 ? hash.slice(0, queryIndex) : hash;
+  if (path === "#/tasks") {
+    const query = queryIndex >= 0 ? hash.slice(queryIndex + 1) : "";
+    return parseQuery(query).tab === "schedules" ? "#/schedules" : "#/workflows";
+  }
+  const target = ROUTE_REDIRECTS[path];
+  if (!target) {
+    return "";
+  }
+  return target + (queryIndex >= 0 ? hash.slice(queryIndex) : "");
+}
 /* "connect" is the Connect your models step; "provider" is its rev 2 name,
    kept for open tabs and links. */
 export const SETUP_STEPS = [
@@ -97,7 +116,6 @@ export type RouteView =
   | "chat"
   | "projects"
   | "project"
-  | "tasks"
   | "usage"
   | "logs"
   | "tools"
@@ -164,7 +182,6 @@ export const ROUTE_TABLE: RouteEntry[] = [
     tabs: PROJECT_TABS,
   },
   { path: "#/projects/{id}/chats/{agent}", view: "project", section: "projects" },
-  { path: "#/tasks", view: "tasks", section: "tasks" },
   { path: "#/usage", view: "usage", section: "usage" },
   { path: "#/logs", view: "logs", section: "logs" },
   { path: "#/tools", view: "tools", section: "tools" },
@@ -301,7 +318,13 @@ export function parseRoute(hash: string): Route {
       path: "#/sessions/new",
     };
   }
-  const redirect = ROUTE_REDIRECTS["#/" + parts.join("/")];
+  const path = "#/" + parts.join("/");
+  if (path === "#/tasks") {
+    /* The Tasks page was split back into its two pages; saved links still
+       work. #/tasks?tab=schedules opens Schedules, the rest open Workflows. */
+    return parseRoute(queryParams.tab === "schedules" ? "#/schedules" : "#/workflows");
+  }
+  const redirect = ROUTE_REDIRECTS[path];
   if (redirect) {
     const target = parseRoute(redirect);
     return { ...target, params: { ...target.params, ...queryParams } };

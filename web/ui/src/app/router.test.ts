@@ -9,6 +9,7 @@ import {
   SETTINGS_TABS,
   SETUP_STEPS,
   parseRoute,
+  redirectHash,
   safeNextHash,
 } from "./router";
 
@@ -20,7 +21,7 @@ const ROUTES = [
   "#/projects/{id}",
   "#/projects/{id}/{tab}",
   "#/projects/{id}/chats/{agent}",
-  "#/tasks",
+  "#/workflows",
   "#/usage",
   "#/history",
   "#/sessions",
@@ -297,18 +298,32 @@ describe("spec 89 workbench settings route", () => {
 });
 
 describe("theme UX 4 tasks and usage routes", () => {
-  it("opens Tasks at #/tasks and keeps the tab in the hash query", () => {
+  it("redirects the old Tasks links to Workflows and Schedules", () => {
+    expect(ROUTE_REDIRECTS["#/tasks"]).toBe("#/workflows");
+
     const route = parseRoute("#/tasks");
-    expect(route.view).toBe("tasks");
-    expect(route.section).toBe("tasks");
+    expect(route.view).toBe("workflows");
+    expect(route.section).toBe("workflows");
     expect(route.params).toEqual({});
-    expect(route.path).toBe("#/tasks");
+    expect(route.path).toBe("#/workflows");
+
+    const automations = parseRoute("#/tasks?tab=automations");
+    expect(automations.view).toBe("workflows");
+    expect(automations.path).toBe("#/workflows");
 
     const schedules = parseRoute("#/tasks?tab=schedules");
-    expect(schedules.view).toBe("tasks");
-    expect(schedules.section).toBe("tasks");
-    expect(schedules.params).toEqual({ tab: "schedules" });
-    expect(schedules.path).toBe("#/tasks");
+    expect(schedules.view).toBe("schedules");
+    expect(schedules.section).toBe("schedules");
+    expect(schedules.params).toEqual({});
+    expect(schedules.path).toBe("#/schedules");
+  });
+
+  it("rewrites the old Tasks hashes in the address bar", () => {
+    expect(redirectHash("#/tasks")).toBe("#/workflows");
+    expect(redirectHash("#/tasks?tab=automations")).toBe("#/workflows");
+    expect(redirectHash("#/tasks?tab=schedules")).toBe("#/schedules");
+    expect(redirectHash("#/settings/providers?tab=x")).toBe("#/router/providers?tab=x");
+    expect(redirectHash("#/workflows")).toBe("");
   });
 
   it("opens Usage & cost at #/usage", () => {
@@ -318,7 +333,7 @@ describe("theme UX 4 tasks and usage routes", () => {
     expect(route.path).toBe("#/usage");
   });
 
-  it("keeps the old workflows and schedules routes resolving", () => {
+  it("resolves the workflows and schedules routes", () => {
     const workflows = parseRoute("#/workflows");
     expect(workflows.view).toBe("workflows");
     expect(workflows.section).toBe("workflows");

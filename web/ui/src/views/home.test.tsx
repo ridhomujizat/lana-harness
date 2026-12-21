@@ -192,7 +192,7 @@ describe("Home feed (plan step 4)", () => {
     ]);
     expect(screen.getAllByText("Research Assistant")).not.toHaveLength(0);
     expect(screen.getAllByText("· Chats")).toHaveLength(2);
-    expect(screen.getByText("· Tasks")).toBeTruthy();
+    expect(screen.getByText("· Workflows")).toBeTruthy();
     expect(screen.getByText("bash · ./scripts/deploy.sh staging")).toBeTruthy();
     expect(screen.getByText("closes in 2 h")).toBeTruthy();
     expect(screen.getAllByText("Waiting since 09:05")).toHaveLength(2);

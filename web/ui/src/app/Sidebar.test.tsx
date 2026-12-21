@@ -31,9 +31,10 @@ import {
 } from "./Sidebar";
 import type { Route } from "./router";
 
-/* Theme UX step 4: the compact sidebar keeps the five everyday pages at the
-   top and puts the technical tools in the expandable All tools group above
-   Settings. History keeps the sessions list. */
+/* Theme UX step 4: the compact sidebar keeps the everyday pages (Home,
+   Chats, Projects, Workflows, Workbench, Calendar) at the top and puts the
+   technical tools in the expandable All tools group above Settings. History
+   keeps the sessions list. */
 
 function renderSidebar(
   collapsed = false,
@@ -91,13 +92,14 @@ function toolLabels(): string[] {
 }
 
 describe("compact sidebar", () => {
-  it("lists Home, Chats, Projects, Tasks and Calendar in the main group", () => {
+  it("lists Home, Chats, Projects, Workflows, Workbench and Calendar in the main group", () => {
     renderSidebar();
     expect(mainLabels()).toEqual([
       "Home",
       "Chats",
       "Projects",
-      "Tasks",
+      "Workflows",
+      "Workbench",
       "Calendar",
     ]);
     expect(
@@ -110,11 +112,31 @@ describe("compact sidebar", () => {
       screen.getByRole("link", { name: "Projects" }).getAttribute("href")
     ).toBe("#/projects");
     expect(
-      screen.getByRole("link", { name: "Tasks" }).getAttribute("href")
-    ).toBe("#/tasks");
+      screen.getByRole("link", { name: "Workflows" }).getAttribute("href")
+    ).toBe("#/workflows");
+    expect(
+      screen.getByRole("link", { name: "Workbench" }).getAttribute("href")
+    ).toBe("#/workbench");
     expect(
       screen.getByRole("link", { name: "Calendar" }).getAttribute("href")
     ).toBe("#/calendar");
+  });
+
+  it("keeps Workbench as a top-level item with its own highlight", () => {
+    render(
+      sidebarAt({
+        view: "workbench",
+        section: "workbench",
+        params: {},
+        path: "#/workbench",
+      })
+    );
+    expect(mainLabels()).toContain("Workbench");
+    expect(
+      screen.getByRole("link", { name: "Workbench" }).getAttribute("aria-current")
+    ).toBe("page");
+    fireEvent.click(screen.getByRole("button", { name: "All tools" }));
+    expect(toolLabels()).not.toContain("Workbench");
   });
 
   it("keeps the old Workspace, Observe and Configure headings out", () => {
@@ -191,7 +213,6 @@ describe("All tools group", () => {
       (document.getElementById("sidebar-all-tools") as HTMLElement).hidden
     ).toBe(false);
     expect(toolLabels()).toEqual([
-      "Workbench",
       "Router",
       "Agents",
       "Knowledge",
@@ -200,9 +221,13 @@ describe("All tools group", () => {
       "MCP",
       "Channels",
       "Logs",
+      "Schedules",
       "History",
       "Usage & cost",
     ]);
+    expect(
+      screen.getByRole("link", { name: "Schedules" }).getAttribute("href")
+    ).toBe("#/schedules");
     expect(
       screen.getByRole("link", { name: "History" }).getAttribute("href")
     ).toBe("#/sessions");
@@ -251,7 +276,7 @@ describe("All tools group", () => {
     ).toBe("page");
   });
 
-  it("highlights Tasks on the old workflows and schedules routes", () => {
+  it("highlights Workflows on the workflows routes and Schedules inside All tools", () => {
     const view = render(
       sidebarAt({
         view: "workflows",
@@ -261,7 +286,7 @@ describe("All tools group", () => {
       })
     );
     expect(
-      screen.getByRole("link", { name: "Tasks" }).getAttribute("aria-current")
+      screen.getByRole("link", { name: "Workflows" }).getAttribute("aria-current")
     ).toBe("page");
     expect(
       screen.getByRole("button", { name: "All tools" }).getAttribute("aria-expanded")
@@ -275,8 +300,14 @@ describe("All tools group", () => {
       })
     );
     expect(
-      screen.getByRole("link", { name: "Tasks" }).getAttribute("aria-current")
+      screen.getByRole("link", { name: "Workflows" }).getAttribute("aria-current")
+    ).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "Schedules" }).getAttribute("aria-current")
     ).toBe("page");
+    expect(
+      screen.getByRole("button", { name: "All tools" }).getAttribute("aria-expanded")
+    ).toBe("true");
   });
 
   it("shows the waiting chats badge from the room presence", () => {
@@ -292,7 +323,7 @@ describe("All tools group", () => {
     expect(badge.textContent).toBe("2");
     expect(badge.getAttribute("aria-label")).toBe("2 chats need you");
     expect(
-      screen.getByRole("link", { name: "Tasks" }).querySelector(".ct")
+      screen.getByRole("link", { name: "Workflows" }).querySelector(".ct")
     ).toBeNull();
   });
 
@@ -482,7 +513,6 @@ describe("sidebar All tools flyout (collapsed rail)", () => {
         .getAllByRole("menuitem")
         .map((node) => node.getAttribute("aria-label"))
     ).toEqual([
-      "Workbench",
       "Router",
       ...ROUTER_PAGES,
       "Agents",
@@ -492,9 +522,13 @@ describe("sidebar All tools flyout (collapsed rail)", () => {
       "MCP",
       "Channels",
       "Logs",
+      "Schedules",
       "History",
       "Usage & cost",
     ]);
+    expect(
+      within(menu).getByRole("menuitem", { name: "Schedules" }).getAttribute("href")
+    ).toBe("#/schedules");
     expect(
       within(menu).getByRole("menuitem", { name: "Usage & cost" }).getAttribute("href")
     ).toBe("#/usage");
@@ -506,7 +540,6 @@ describe("sidebar All tools flyout (collapsed rail)", () => {
     const menu = screen.getByRole("menu", { name: "All tools" });
     const items = within(menu).getAllByRole("menuitem");
     expect(items.map((node) => node.getAttribute("aria-label"))).toEqual([
-      "Workbench",
       "Router",
       ...ROUTER_PAGES,
       "Agents",
@@ -516,6 +549,7 @@ describe("sidebar All tools flyout (collapsed rail)", () => {
       "MCP",
       "Channels",
       "Logs",
+      "Schedules",
       "History",
       "Usage & cost",
     ]);
@@ -587,6 +621,7 @@ describe("sidebar All tools group in the mobile drawer", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("link", { name: "Schedules" }).getAttribute("href")).toBe("#/schedules");
     expect(screen.getByRole("link", { name: "History" }).getAttribute("href")).toBe("#/sessions");
   });
 });

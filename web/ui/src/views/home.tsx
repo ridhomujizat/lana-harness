@@ -25,7 +25,7 @@ interface DecisionItem {
   avatar: string;
   color?: string;
   who: string;
-  where: "Chats" | "Tasks";
+  where: "Chats" | "Workflows";
   label: string;
   timing: string;
   href: string;
@@ -310,7 +310,7 @@ export function HomePage() {
         avatar: agentId,
         color: roomRow ? roomColor(roomRow) : undefined,
         who: labelOf(agentId),
-        where: "Tasks",
+        where: "Workflows",
         label: attentionLabel(item),
         timing: attentionTiming(item, now),
         href: "#/workflows/" + encodeURIComponent(item.workflow_id),
@@ -345,7 +345,7 @@ export function HomePage() {
         avatar: agentId,
         color: roomRow ? roomColor(roomRow) : undefined,
         who: labelOf(agentId),
-        where: "Tasks",
+        where: "Workflows",
         label: (run && (run.summary || run.error)) || "Waiting for your decision",
         timing: waitingSince(run ? run.started_at : workflow.updated_at),
         href: "#/workflows/" + encodeURIComponent(workflow.id),
