@@ -332,6 +332,68 @@ function ReviewModelPicker({
   );
 }
 
+interface MainModelPickerProps {
+  id: string;
+  value: string;
+  options: ModelOption[];
+  placeholder: string;
+  className?: string;
+  required?: boolean;
+  onChange: (address: string, custom: boolean) => void;
+}
+
+/* The main model picker in the Review row: a bare picker with the same
+   "Other model ID…" custom-ID field the old model step uses. */
+function MainModelPicker({
+  id,
+  value,
+  options,
+  placeholder,
+  className,
+  required,
+  onChange,
+}: MainModelPickerProps) {
+  const selected = pickerValue(value, options);
+  const custom = selected.startsWith(CUSTOM_PREFIX);
+  const provider = custom ? selected.slice(CUSTOM_PREFIX.length) : "";
+  return (
+    <div className="auth-group">
+      <ModelSelect
+        id={id}
+        aria-label="Model"
+        aria-required={required || undefined}
+        className={className}
+        options={options}
+        value={selected}
+        placeholder={placeholder}
+        onChange={(next) => {
+          const isCustom = next.startsWith(CUSTOM_PREFIX);
+          onChange(
+            isCustom ? next.slice(CUSTOM_PREFIX.length) + "/" : next,
+            isCustom
+          );
+        }}
+      />
+      {custom ? (
+        <Field
+          label={"Model ID on " + providerFace(provider).label}
+          htmlFor={id + "-custom"}
+        >
+          <Input
+            id={id + "-custom"}
+            spellCheck={false}
+            autoComplete="off"
+            value={addressModel(value)}
+            onChange={(event) =>
+              onChange(provider + "/" + event.target.value, true)
+            }
+          />
+        </Field>
+      ) : null}
+    </div>
+  );
+}
+
 interface ReviewRowProps {
   icon: string;
   label: string;
@@ -472,24 +534,35 @@ export function ReviewStep() {
     () => modelOptions(draft, catalog, () => true),
     [draft, catalog]
   );
-  const selectOptions = useMemo(
-    () => options.filter((option) => !option.value.startsWith(CUSTOM_PREFIX)),
-    [options]
-  );
+  const providerHasModels = Boolean(provider) && knownModels(provider, catalog).length > 0;
   const recommended = recommendedAddress(provider);
   const recommendedLabel =
     modelLabel(recommended, options, catalog) || recommended;
-  const recommendedOffered = Boolean(recommended) && options.some(
+  const recommendedListed = Boolean(recommended) && options.some(
     (option) => option.value === recommended
   );
-  const selectedOffered =
-    validAddress(draft.model) && options.some((option) => option.value === draft.model);
+  /* A provider with no model list still recommends its preset default. */
+  const recommendedOffered =
+    Boolean(recommended) && (recommendedListed || !providerHasModels);
+  const listedModel =
+    Boolean(draft.model) && options.some((option) => option.value === draft.model);
+  const customModel =
+    validAddress(draft.model) &&
+    !listedModel &&
+    draft.model !== recommended &&
+    addressProvider(draft.model) === provider;
+  const selectedOffered = listedModel || customModel;
   const modelChosen = selectedOffered
     ? draft.model
     : recommendedOffered
       ? recommended
       : "";
   const missingModel = !modelChosen;
+  const customPending =
+    Boolean(provider) &&
+    draft.model.startsWith(provider + "/") &&
+    draft.model !== recommended &&
+    !listedModel;
 
   function saveDraft(next: SetupDraft) {
     setDraft(writeDraft(next));
@@ -505,6 +578,11 @@ export function ReviewStep() {
   ) {
     const merged = { ...draft, ...patch };
     saveDraft({ ...merged, ...reconcileModels(merged) });
+  }
+
+  function chooseModel(address: string, custom: boolean) {
+    updateModel({ model: address });
+    setModelOpen(custom);
   }
 
   function startRename() {
@@ -741,33 +819,27 @@ export function ReviewStep() {
         >
           {missingModel ? (
             <>
-              <Select
-                aria-label="Model"
-                aria-required={true}
+              <MainModelPicker
+                id="review-main-model"
                 className="review-select"
-                options={selectOptions}
-                value={missingModel ? "" : modelChosen}
+                required
+                options={options}
+                value={customPending ? draft.model : ""}
                 placeholder="Pick a model"
-                onChange={(value) => {
-                  updateModel({ model: value });
-                  setModelOpen(false);
-                }}
+                onChange={chooseModel}
               />
               <p className="review-warn" role="status">
                 {missingModelText(recommendedLabel)}
               </p>
             </>
           ) : modelOpen ? (
-            <Select
-              aria-label="Model"
+            <MainModelPicker
+              id="review-main-model"
               className="review-select"
-              options={selectOptions}
-              value={modelChosen}
+              options={options}
+              value={customPending ? draft.model : modelChosen}
               placeholder="Pick a model"
-              onChange={(value) => {
-                updateModel({ model: value });
-                setModelOpen(false);
-              }}
+              onChange={chooseModel}
             />
           ) : null}
         </ReviewRow>

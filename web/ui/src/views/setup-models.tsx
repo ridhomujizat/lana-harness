@@ -886,6 +886,7 @@ export function ConnectStep() {
   const showOneReady = !anyChosen && Boolean(signedIn);
   const showChoices = !anyChosen && !signedIn;
   const ready = anyChosen;
+  const plainSignedInCard = anyChosen && Boolean(signedIn) && !chosenClaude;
   const pickedPreset = presetById(keyProviderId) || DEFAULT_KEY_PRESET;
 
   function providerRow(preset: ProviderPreset) {
@@ -1150,7 +1151,9 @@ export function ConnectStep() {
       <div className="setup-foot">
         {ready ? null : (
           <p className="setup-continue-reason" role="note">
-            Choose a service to continue: tap “Use for Lana”, or connect a key.
+            {plainSignedInCard
+              ? "Choose a service to continue: tap “Use for Lana”, or connect a key."
+              : "Choose a service to continue."}
           </p>
         )}
         <div className="auth-actions setup-actions">

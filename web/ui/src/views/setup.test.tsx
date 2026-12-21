@@ -122,6 +122,7 @@ function storedDraft(): Record<string, unknown> {
 
 const OPENAI = { id: "openai", apiKey: "sk-openai", baseUrl: "", latencyMs: 120 };
 const DEEPSEEK = { id: "deepseek", apiKey: "sk-deepseek", baseUrl: "", latencyMs: 90 };
+const COMMANDCODE = { id: "commandcode", apiKey: "sk-commandcode", baseUrl: "", latencyMs: 70 };
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -251,6 +252,40 @@ describe("Review step", () => {
     expect(screen.getByText("~/lana/workspace")).toBeTruthy();
   });
 
+  it("uses the preset default when the provider has no model list", async () => {
+    seedDraft({ connections: [COMMANDCODE] });
+    render(<SetupWizard step="review" />);
+
+    const model = reviewRow("Model");
+    await waitFor(() => expect(model.textContent).toContain("deepseek/deepseek-v4-flash"));
+    expect(model.textContent).toContain("Recommended for Command Code.");
+    expect(model.textContent).not.toContain("isn't offered by this account");
+    expect(screen.queryByText("Choose one")).toBeNull();
+    expect(storedDraft().model).toBe("commandcode/deepseek/deepseek-v4-flash");
+    expect(
+      (screen.getByRole("button", { name: /Start chatting/ }) as HTMLButtonElement).disabled
+    ).toBe(false);
+  });
+
+  it("saves a typed model ID from Other model ID…", async () => {
+    seedDraft({ connections: [OPENAI] });
+    render(<SetupWizard step="review" />);
+    await waitFor(() => expect(reviewRow("Model").textContent).toContain("GPT-5 mini"));
+
+    fireEvent.click(within(reviewRow("Model")).getByRole("button", { name: "Change" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Model" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Other model ID…" }));
+
+    const input = screen.getByLabelText("Model ID on OpenAI") as HTMLInputElement;
+    expect(input.value).toBe("");
+    fireEvent.change(input, { target: { value: "gpt-custom" } });
+    await waitFor(() => expect(storedDraft().model).toBe("openai/gpt-custom"));
+    expect(reviewRow("Model").textContent).toContain("gpt-custom");
+    expect(
+      (screen.getByRole("button", { name: /Start chatting/ }) as HTMLButtonElement).disabled
+    ).toBe(false);
+  });
+
   it("requires a model choice and disables Start chatting when the recommendation is missing", async () => {
     const restricted: SetupStatus = {
       ...STATUS,
@@ -270,10 +305,35 @@ describe("Review step", () => {
     expect(start.disabled).toBe(true);
 
     fireEvent.click(screen.getByRole("combobox", { name: "Model" }));
+    expect(await screen.findByRole("option", { name: "Other model ID…" })).toBeTruthy();
     fireEvent.click(await screen.findByRole("option", { name: "GPT-5.1" }));
     await waitFor(() => expect(start.disabled).toBe(false));
     expect(screen.queryByText("Choose one")).toBeNull();
     expect(storedDraft().model).toBe("openai/gpt-5.1");
+  });
+
+  it("saves a typed model ID from Other model ID… in the required-choice state", async () => {
+    const restricted: SetupStatus = {
+      ...STATUS,
+      models: { ...STATUS.models, openai: [{ id: "gpt-5.1", name: "GPT-5.1" }] },
+    };
+    vi.mocked(setupApi.getSetup).mockResolvedValue(restricted);
+    seedDraft({ connections: [OPENAI] });
+    render(<SetupWizard step="review" />);
+
+    await screen.findByText("GPT-5 mini isn't offered by this account. Pick a model to use.");
+    expect(screen.getByText("Choose one")).toBeTruthy();
+    const start = screen.getByRole("button", { name: /Start chatting/ }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Model" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Other model ID…" }));
+    const input = screen.getByLabelText("Model ID on OpenAI") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "gpt-manual" } });
+    await waitFor(() => expect(storedDraft().model).toBe("openai/gpt-manual"));
+    expect(screen.queryByText("Choose one")).toBeNull();
+    expect(reviewRow("Model").textContent).toContain("gpt-manual");
+    await waitFor(() => expect(start.disabled).toBe(false));
   });
 
   it("saves the old payloads and shows the restart block", async () => {

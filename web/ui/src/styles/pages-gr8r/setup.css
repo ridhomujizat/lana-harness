@@ -234,9 +234,9 @@
   gap: 12px;
   min-width: 0;
   padding: 16px;
-  border: 1px solid var(--accent-line);
+  border: 1px solid var(--border-strong);
   border-radius: var(--r-lg);
-  background: var(--accent-soft);
+  background: var(--surface-2);
 }
 
 .setup-chosen {

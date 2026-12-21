@@ -88,7 +88,8 @@ function storedDraft(): Record<string, unknown> {
 
 const EMPTY_BODY =
   "Lana needs an AI service to understand and answer you. Nothing is connected yet. Pick what you have.";
-const REASON = "Choose a service to continue: tap “Use for Lana”, or connect a key.";
+const REASON = "Choose a service to continue.";
+const USE_FOR_LANA_REASON = "Choose a service to continue: tap “Use for Lana”, or connect a key.";
 const PRIVACY =
   "Lana sends your messages, the files you share, and its own instructions to the service you pick.";
 
@@ -146,6 +147,7 @@ describe("Connect: empty state", () => {
 
     expect(continueButton().disabled).toBe(true);
     expect(screen.getByText(REASON)).toBeTruthy();
+    expect(screen.queryByText(USE_FOR_LANA_REASON)).toBeNull();
 
     const privacy = container.querySelector(".setup-privacy");
     expect(privacy).not.toBeNull();
@@ -220,6 +222,11 @@ describe("Connect: Claude ready but not selected", () => {
     const { container } = render(<SetupWizard step="connect" />);
 
     expect(await screen.findByText("Lana found one account ready on this Mac.")).toBeTruthy();
+    const heading = screen.getByRole("heading", { level: 1, name: "Connect an AI service" });
+    expect(heading.nextElementSibling?.textContent).toBe(
+      "Lana found one account ready on this Mac."
+    );
+    expect(screen.queryByText(EMPTY_BODY)).toBeNull();
     expect(screen.getByText("Claude Code")).toBeTruthy();
     expect(screen.getByText("Signed in")).toBeTruthy();
     expect(screen.getByText("a-very-long-email-address-for-testing@subdomain.example.com")).toBeTruthy();
@@ -234,6 +241,7 @@ describe("Connect: Claude ready but not selected", () => {
     // Signed in alone never enables Continue.
     expect(continueButton().disabled).toBe(true);
     expect(screen.getByText(REASON)).toBeTruthy();
+    expect(screen.queryByText(USE_FOR_LANA_REASON)).toBeNull();
     expect(storedDraft().claudeCode).toBeFalsy();
 
     fireEvent.click(screen.getByRole("button", { name: "Use Claude Code" }));
