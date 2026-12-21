@@ -7,6 +7,22 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.38] - 2026-12-21
+
+### Added
+
+- Simpler UX for non-technical users: three-step setup (Connect, Model, Review) with selected vs signed-in accounts, Home as a decision feed (usage dashboard moved to Usage & cost), plain-language permission card with Deny and Allow once, recovery screens for expired links, an unreachable daemon and restarts, files in the first message of a new chat, and a History row in the chats list.
+- Compact sidebar with an All tools flyout and icons, including the Router pages; Workflows and Workbench stay top-level.
+
+### Changed
+
+- A failed turn now reads as a plain-language reply from the agent, chosen by the error class, with the raw provider message under Details and a Try again button.
+
+### Fixed
+
+- A turn cancelled on an external runtime (Antigravity) no longer leaves an unanswered tool call: switching the agent to another model then failed every turn with "Tool result is missing for tool call ...". The external turn now answers pending calls, and the model history repairs sessions that already have one.
+- A cancelled upload stops the send and keeps the draft; setup saves accept the Command Code provider; an expired link never presents a password reset as a sign-in; phone touch targets reach 44 px.
+
 ## [0.6.0-beta.37] - 2026-12-20
 
 ### Changed
