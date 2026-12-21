@@ -408,4 +408,107 @@ describe("First-message attachments (1B)", () => {
     expect(vi.mocked(uploadAttachments)).not.toHaveBeenCalled();
     expect(vi.mocked(sendToRoom)).not.toHaveBeenCalled();
   });
+
+  it("keeps the text and does not send when a file is cancelled during the upload", async () => {
+    const report = pdf("report.pdf");
+    vi.mocked(uploadRoomAttachments).mockImplementation(
+      (_name, _files, opts) =>
+        new Promise((_resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        })
+    );
+
+    const { container } = render(<RoomView room={room()} />);
+    const input = (await screen.findByLabelText(
+      "Message dana"
+    )) as HTMLTextAreaElement;
+    fireEvent.change(fileInputOf(container), { target: { files: [report] } });
+    await screen.findByText("report.pdf");
+    fireEvent.change(input, { target: { value: "Summarize my PDF" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    expect(await screen.findByText("Uploading…")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel upload" }));
+
+    expect(
+      await screen.findByText(
+        "Upload cancelled. Your message was not sent. Press Send to send it without that file."
+      )
+    ).toBeTruthy();
+    expect(vi.mocked(sendToRoom)).not.toHaveBeenCalled();
+    expect(input.value).toBe("Summarize my PDF");
+    expect(container.querySelectorAll(".attach-chip")).toHaveLength(0);
+    const send = screen.getByRole("button", {
+      name: "Send message",
+    }) as HTMLButtonElement;
+    expect(send.disabled).toBe(false);
+
+    fireEvent.click(send);
+    await waitFor(() => {
+      expect(vi.mocked(sendToRoom)).toHaveBeenCalledTimes(1);
+    });
+    expect(vi.mocked(uploadRoomAttachments)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(sendToRoom)).toHaveBeenCalledWith("dana", {
+      text: "Summarize my PDF",
+    });
+  });
+
+  it("keeps the other file and waits for Send when one of two files is cancelled", async () => {
+    const first = pdf("first.pdf");
+    const second = pdf("second.pdf");
+    vi.mocked(uploadRoomAttachments).mockResolvedValue({
+      session_id: "s_new",
+      created: true,
+      attachments: [uploaded("first.pdf", "attachments/first.pdf")],
+    });
+    let aborted = false;
+    vi.mocked(uploadAttachments).mockImplementation(
+      (_session, _files, opts) =>
+        new Promise((_resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () => {
+            aborted = true;
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        })
+    );
+
+    const { container } = render(<RoomView room={room()} />);
+    const input = (await screen.findByLabelText(
+      "Message dana"
+    )) as HTMLTextAreaElement;
+    fireEvent.change(fileInputOf(container), {
+      target: { files: [first, second] },
+    });
+    await screen.findByText("first.pdf");
+    fireEvent.change(input, { target: { value: "Both please" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    expect(await screen.findByText("Uploaded")).toBeTruthy();
+    expect(await screen.findByText("Uploading…")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel upload" }));
+
+    expect(
+      await screen.findByText(
+        "Upload cancelled. Your message was not sent. Press Send to send it without that file."
+      )
+    ).toBeTruthy();
+    expect(aborted).toBe(true);
+    expect(vi.mocked(sendToRoom)).not.toHaveBeenCalled();
+    expect(container.querySelectorAll(".attach-chip")).toHaveLength(1);
+    expect(input.value).toBe("Both please");
+
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => {
+      expect(vi.mocked(sendToRoom)).toHaveBeenCalledTimes(1);
+    });
+    expect(vi.mocked(uploadRoomAttachments)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(uploadAttachments)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(sendToRoom)).toHaveBeenCalledWith("dana", {
+      text: "Both please",
+      attachments: ["attachments/first.pdf"],
+      session_id: "s_new",
+    });
+  });
 });

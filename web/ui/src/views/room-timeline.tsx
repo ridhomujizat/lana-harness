@@ -124,6 +124,9 @@ function uploadedFilesMessage(count: number): string {
   return "Files uploaded. Press Send to send your message.";
 }
 
+const CANCELLED_UPLOAD_NOTICE =
+  "Upload cancelled. Your message was not sent. Press Send to send it without that file.";
+
 const LIMIT = 5;
 const STICK_THRESHOLD = 96;
 
@@ -710,6 +713,8 @@ export function RoomView({
   const [stoppingId, setStoppingId] = useState("");
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
+  /* Set when a file chosen for the send was cancelled during the upload. */
+  const [cancelledUploadNotice, setCancelledUploadNotice] = useState("");
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const queuedSeqRef = useRef(0);
   const eventsRef = useRef<Record<string, SessionEvent[]>>({});
@@ -2144,6 +2149,7 @@ export function RoomView({
     }
     sendingRef.current = true;
     setSending(true);
+    setCancelledUploadNotice("");
     setActionError("");
     setActionDetails([]);
     setCommandReply("");
@@ -2166,15 +2172,21 @@ export function RoomView({
         uploadContextRef.current = uploadContext;
         await uploadDraftItems(files, uploadContext);
         const remaining = attachmentDraft.getItems();
+        const remainingIds = new Set(remaining.map((item) => item.id));
+        const cancelled = files.some((item) => !remainingIds.has(item.id));
         if (remaining.some((item) => item.status === "failed")) {
           /* Do not send: keep the text and every file. The failed chip offers
              Retry and Remove, and the note under the composer says it was not
              sent. */
           return;
         }
-        if (remaining.some((item) => item.status !== "uploaded")) {
-          /* A file added during the upload was not part of this pass; keep
-             the draft so the next Send includes it. */
+        if (cancelled || remaining.some((item) => item.status !== "uploaded")) {
+          /* A cancelled file must stop the automatic send: never send the text
+             without a file the owner picked until they press Send again. A
+             file added during the upload waits for the same next Send. */
+          if (cancelled) {
+            setCancelledUploadNotice(CANCELLED_UPLOAD_NOTICE);
+          }
           return;
         }
         uploadedPaths = remaining
@@ -2183,9 +2195,6 @@ export function RoomView({
           .filter(Boolean);
         if (uploadRoom) {
           roomSessionId = uploadSessionRef.current;
-        }
-        if (remaining.length === 0 && !outgoing) {
-          return;
         }
       }
       const sentFiles =
@@ -2393,11 +2402,13 @@ export function RoomView({
   const allUploaded =
     draftItems.length > 0 &&
     draftItems.every((item) => item.status === "uploaded");
-  const uploadHint = uploadFailed
-    ? "Not sent yet. Retry or remove the failed file, then press Send. Your text is kept."
-    : allUploaded && !sending && !uploading
-      ? uploadedFilesMessage(draftItems.length)
-      : "";
+  const uploadHint = cancelledUploadNotice
+    ? cancelledUploadNotice
+    : uploadFailed
+      ? "Not sent yet. Retry or remove the failed file, then press Send. Your text is kept."
+      : allUploaded && !sending && !uploading
+        ? uploadedFilesMessage(draftItems.length)
+        : "";
   const activity = liveTool ? activityPhrase(liveTool) : "thinking";
 
   const teamFaces = team
