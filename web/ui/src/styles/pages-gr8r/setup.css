@@ -1313,14 +1313,15 @@
     align-self: center;
   }
 
-  .auth .review-link,
+  /* .link.review-link outranks the later .auth .link reset in login.css. */
+  .auth .link.review-link,
   .review-adv-toggle {
     min-height: 44px;
   }
 
   /* Keep the 20 px text while the hit area grows; the negative margin keeps
      the Review row from jumping. */
-  .auth .review-link {
+  .auth .link.review-link {
     padding: 12px 4px;
     margin: -12px -4px;
   }
