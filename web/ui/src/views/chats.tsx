@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { patchRoom, useRooms } from "./presence";
+import { patchRoom, retryRooms, roomNeedsYou, useRooms } from "./presence";
 import { displayLabel } from "./agent-label";
 import { RoomView } from "./room-timeline";
 import {
@@ -11,13 +11,14 @@ import {
   Seg,
   Skeleton,
 } from "../ui/gr8r";
+import { Ic } from "../ui/icons";
 import { archiveRoom, clearRoom } from "../api/rooms";
 import type { RoomRow } from "../api/rooms";
 import { listProjects } from "../api/projects";
 import type { Project } from "../api/projects";
 import { cancelTurn } from "../api/turns";
 import { NewGroupRoom } from "./new-group-room";
-import { needsYou, RoomListRow, rowState, isArchived, rowTime } from "./room-list-row";
+import { RoomListRow, rowState, isArchived, rowTime } from "./room-list-row";
 import {
   ArchivedChats,
   ArchivedLauncher,
@@ -92,7 +93,7 @@ export interface ChatsPageProps {
 }
 
 export function ChatsPage({ roomName, draft, archived = false, restartRequired }: ChatsPageProps) {
-  const { rows, loading } = useRooms();
+  const { rows, loading, error } = useRooms();
   const phone = useIsPhone();
   const { toast, show, dismiss } = useListToast();
   const newRef = useRef<HTMLSpanElement>(null);
@@ -138,7 +139,7 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
       if (rowState(row) === "working") {
         working += 1;
       }
-      if (needsYou(row)) {
+      if (roomNeedsYou(row)) {
         needs += 1;
       }
     }
@@ -151,7 +152,7 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
       if (filter === "working" && rowState(row) !== "working") {
         return false;
       }
-      if (filter === "needs" && !needsYou(row)) {
+      if (filter === "needs" && !roomNeedsYou(row)) {
         return false;
       }
       if (!text) {
@@ -338,6 +339,21 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
                     </div>
                   ))}
                 </div>
+              ) : error && rows.length === 0 ? (
+                <div className="rooms-load-error" role="alert">
+                  <div className="rooms-load-error-head">
+                    <span className="rooms-load-error-icon" aria-hidden="true">
+                      <Ic name="circle-alert" size={18} />
+                    </span>
+                    <span className="rooms-load-error-title">Couldn't load chats</span>
+                  </div>
+                  <p className="rooms-load-error-text">
+                    The list didn't load. Try again, or reload the page.
+                  </p>
+                  <Button size="sm" variant="secondary" onClick={() => void retryRooms()}>
+                    Try again
+                  </Button>
+                </div>
               ) : rows.length === 0 ? (
                 <EmptyState
                   size="sm"
@@ -400,6 +416,18 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
                   ) : null}
                 </>
               )}
+              <div className="rooms-history-wrap">
+                <a className="rooms-history" href="#/sessions">
+                  <span className="rooms-history-icon" aria-hidden="true">
+                    <Ic name="archive" size={18} />
+                  </span>
+                  <span className="rooms-history-text">
+                    <span className="rooms-history-title">History</span>
+                    <span className="rooms-history-sub">Older and archived conversations</span>
+                  </span>
+                  <Ic name="chevron-right" size={16} className="rooms-history-chevron" />
+                </a>
+              </div>
             </div>
           </>
         )}
@@ -423,7 +451,7 @@ export function ChatsPage({ roomName, draft, archived = false, restartRequired }
               action={<Button as="a" href="#/settings/general">Open settings</Button>}
             />
           </div>
-        ) : rows.length === 0 && !loading ? (
+        ) : rows.length === 0 && !loading && !error ? (
           <div className="rooms-placeholder">
             <EmptyState
               icon="message-square"
