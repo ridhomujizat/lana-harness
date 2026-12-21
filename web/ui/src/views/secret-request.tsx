@@ -6,6 +6,7 @@ import type { SecretRequestEvent } from "../api/secret-requests";
 import type { SessionEvent } from "../api/sessions";
 import { Button, IconButton, Input } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
+import { useSessionDevice } from "./session-device";
 
 /* The secure secret input card of spec 53 (REQ-SEC-011 to REQ-SEC-014). An
    agent's secret_request opens it in the approval/question slot above the
@@ -161,7 +162,8 @@ export function useSecretStream(): SecretStream {
 export function useSecretRequest(
   events: SessionEvent[] | null | undefined,
   extra?: SessionEvent[] | Record<string, SessionEvent[]> | null,
-  stream?: SecretStream
+  stream?: SecretStream,
+  device?: string
 ): SecretRequestState {
   const own = useSecretStream();
   const { live, receive } = stream || own;
@@ -241,13 +243,23 @@ export function useSecretRequest(
 
   const save = useCallback(
     (request: SecretRequestEvent, value: string) =>
-      answer(request, () => saveSecretRequest(request.request_id, value), "saved"),
-    [answer]
+      device
+        ? Promise.resolve({
+            ok: false,
+            message: "Enter this secret directly on the other laptop.",
+          })
+        : answer(request, () => saveSecretRequest(request.request_id, value), "saved"),
+    [answer, device]
   );
   const cancel = useCallback(
     (request: SecretRequestEvent) =>
-      answer(request, () => cancelSecretRequest(request.request_id), "cancelled"),
-    [answer]
+      device
+        ? Promise.resolve({
+            ok: false,
+            message: "Cancel this secret request directly on the other laptop.",
+          })
+        : answer(request, () => cancelSecretRequest(request.request_id), "cancelled"),
+    [answer, device]
   );
   const expire = useCallback(
     (request: SecretRequestEvent) => settle(request.request_id, "expired"),
@@ -267,6 +279,9 @@ export interface SecretRequestCardProps {
   request: SecretRequestItem;
   /* The asking agent's name, for the title. */
   agentLabel?: string;
+  /* Set for a linked laptop's chat: remote secret values are never sent to the
+     local daemon; the owner enters them directly on the target laptop. */
+  remoteDeviceName?: string;
   onSave: (request: SecretRequestEvent, value: string) => Promise<SecretSubmitResult>;
   onCancel: (request: SecretRequestEvent) => Promise<SecretSubmitResult>;
   onExpire?: (request: SecretRequestEvent) => void;
@@ -302,11 +317,15 @@ const OUTCOME_ICON: Record<Exclude<SecretOutcome, "">, string> = {
 export function SecretRequestCard({
   request,
   agentLabel,
+  remoteDeviceName,
   onSave,
   onCancel,
   onExpire,
   onDismiss,
 }: SecretRequestCardProps) {
+  const sessionDevice = useSessionDevice();
+  const isRemote = Boolean(remoteDeviceName || sessionDevice);
+  const targetLaptop = remoteDeviceName || "the other laptop";
   const cardId = useId().replace(/[^A-Za-z0-9_-]/g, "");
   const titleId = "secret-title-" + cardId;
   const inputId = "secret-value-" + cardId;
@@ -386,7 +405,7 @@ export function SecretRequestCard({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (working || sentRef.current) {
+    if (isRemote || working || sentRef.current) {
       return;
     }
     if (!value) {
@@ -407,7 +426,7 @@ export function SecretRequestCard({
   }
 
   async function cancel() {
-    if (working || sentRef.current) {
+    if (isRemote || working || sentRef.current) {
       return;
     }
     setPending(true);
@@ -455,6 +474,14 @@ export function SecretRequestCard({
             </div>
           </div>
         ) : null}
+        {isRemote ? (
+          <div className="alert info secret-remote-notice" role="note">
+            <Ic name="info" size={15} />
+            <div>
+              Enter this secret directly on <b>{targetLaptop}</b>. Secrets are not sent from another laptop.
+            </div>
+          </div>
+        ) : null}
         <label className="label secret-label" htmlFor={inputId}>
           Value
         </label>
@@ -469,9 +496,9 @@ export function SecretRequestCard({
             spellCheck={false}
             data-1p-ignore="true"
             data-lpignore="true"
-            placeholder="Paste the value"
+            placeholder={isRemote ? "Enter on " + targetLaptop : "Paste the value"}
             value={value}
-            disabled={working}
+            disabled={working || isRemote}
             aria-describedby={request.replaces ? warnId : undefined}
             onChange={(event) => setValue(event.target.value)}
           />
@@ -481,12 +508,14 @@ export function SecretRequestCard({
             size="sm"
             on={shown}
             label={shown ? "Hide value" : "Show value"}
-            disabled={working}
+            disabled={working || isRemote}
             onClick={() => setShown((current) => !current)}
           />
         </span>
         <p className="secret-hint">
-          Saved to Settings › Secrets. The agent never sees the value.
+          {isRemote
+            ? "Open Settings › Secrets or this chat on " + targetLaptop + " to enter the value."
+            : "Saved to Settings › Secrets. The agent never sees the value."}
         </p>
         {error ? (
           <p className="secret-error" role="alert">
@@ -494,10 +523,10 @@ export function SecretRequestCard({
           </p>
         ) : null}
         <div className="secret-actions">
-          <Button type="button" variant="secondary" size="sm" disabled={working} onClick={() => void cancel()}>
+          <Button type="button" variant="secondary" size="sm" disabled={working || isRemote} onClick={() => void cancel()}>
             Cancel
           </Button>
-          <Button type="submit" variant={request.replaces ? "danger" : "primary"} size="sm" loading={working} disabled={working}>
+          <Button type="submit" variant={request.replaces ? "danger" : "primary"} size="sm" loading={working} disabled={working || isRemote}>
             {request.replaces ? "Replace value" : "Save"}
           </Button>
         </div>

@@ -18,6 +18,33 @@ type Config struct {
 	Update    UpdateConfig              `toml:"update"`
 	Combos    map[string]ComboConfig    `toml:"combos"`
 	Router    RouterConfig              `toml:"router"`
+	Devices   DevicesConfig             `toml:"devices"`
+}
+
+// DefaultDevicesLanPort is the default TCP port of the home-network peer
+// listener (spec 95 REQ-MDV-092).
+const DefaultDevicesLanPort = 18301
+
+// DevicesConfig is the [devices] table (spec 95 API §1).
+type DevicesConfig struct {
+	// UseLinked gives agents on this laptop the remote tools of linked
+	// laptops (REQ-MDV-050).
+	UseLinked bool `toml:"use_linked"`
+	// AllowInbound lets linked laptops' agents use this laptop's tools
+	// (REQ-MDV-055).
+	AllowInbound bool `toml:"allow_inbound"`
+	// LanPort is the TCP port of the home-network peer listener (1024-65535).
+	LanPort int `toml:"lan_port"`
+}
+
+// DefaultDevicesConfig returns the [devices] defaults: both toggles on and
+// port 18301.
+func DefaultDevicesConfig() DevicesConfig {
+	return DevicesConfig{
+		UseLinked:    true,
+		AllowInbound: true,
+		LanPort:      DefaultDevicesLanPort,
+	}
 }
 
 // ComboConfig is one [combos.<name>] table: a named, ordered list of model

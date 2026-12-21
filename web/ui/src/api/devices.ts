@@ -1,0 +1,378 @@
+import { useSyncExternalStore } from "react";
+import { request } from "./client";
+
+export type DeviceConnection = "auto" | "lan" | "tailscale";
+
+export interface DeviceCounts {
+  agents: number;
+  spaces: number;
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  host: string;
+  linked_at: string;
+  status: "online" | "offline";
+  last_seen?: string;
+  latency_ms?: number;
+  version?: string;
+  protocol?: number;
+  features?: string[];
+  missing?: string[];
+  counts?: DeviceCounts;
+  connection: DeviceConnection;
+  unlinked_remotely?: boolean;
+}
+
+export interface DevicesState {
+  self: {
+    id: string;
+    name: string;
+    host: string;
+    version: string;
+  };
+  settings: {
+    use_linked: boolean;
+    allow_inbound: boolean;
+  };
+  tailscale: {
+    running: boolean;
+    login: string;
+    serving: boolean;
+  };
+  peers: Device[];
+}
+
+export interface DiscoveredDevice {
+  id?: string;
+  host?: string;
+  lan_addr?: string;
+  via?: ("lan" | "tailscale")[];
+  name: string;
+  os?: string;
+  kind: "lana" | "no_lana" | "phone" | "offline";
+  version?: string;
+  linked?: boolean;
+}
+
+export interface PairRequest {
+  id: string;
+  from_name: string;
+  from_host: string;
+  from_login: string;
+  code: string;
+  expires_at: string;
+}
+
+export interface DeviceStatusEvent {
+  id: string;
+  status: "online" | "offline";
+  last_seen?: string;
+  version?: string;
+  features?: string[];
+  missing?: string[];
+  counts?: DeviceCounts;
+  connection?: DeviceConnection;
+  unlinked_remotely?: boolean;
+}
+
+export interface DevicesStreamHandlers {
+  onOpen?: () => void;
+  onStatus?: (ev: DeviceStatusEvent) => void;
+  onPairing?: (req: PairRequest) => void;
+  onPairingClosed?: (ev: { id: string; reason: string }) => void;
+  onLinked?: (peer: Device) => void;
+  onUnlinked?: (id: string) => void;
+  onError?: () => void;
+}
+
+export function getDevices(): Promise<DevicesState> {
+  return request<DevicesState>("GET", "/v1/devices");
+}
+
+export function putDeviceSettings(
+  s: Partial<DevicesState["settings"]>
+): Promise<DevicesState["settings"]> {
+  return request<DevicesState["settings"]>("PUT", "/v1/devices/settings", s);
+}
+
+export function discoverDevices(): Promise<{ devices: DiscoveredDevice[] }> {
+  return request<{ devices: DiscoveredDevice[] }>("GET", "/v1/devices/discover");
+}
+
+export function startLink(
+  target: string | { host?: string; lan_addr?: string }
+): Promise<{ request_id: string; peer_name: string; expires_at: string }> {
+  const body = typeof target === "string" ? { host: target } : target;
+  return request<{ request_id: string; peer_name: string; expires_at: string }>(
+    "POST",
+    "/v1/devices/link",
+    body
+  );
+}
+
+export function sendLinkCode(
+  requestId: string,
+  code: string
+): Promise<{ peer: Device }> {
+  return request<{ peer: Device }>(
+    "POST",
+    `/v1/devices/link/${encodeURIComponent(requestId)}/code`,
+    { code }
+  );
+}
+
+export function cancelLink(requestId: string): Promise<void> {
+  return request<void>("DELETE", `/v1/devices/link/${encodeURIComponent(requestId)}`);
+}
+
+export function getPairing(): Promise<{ requests: PairRequest[] }> {
+  return request<{ requests: PairRequest[] }>("GET", "/v1/devices/pairing");
+}
+
+export function declinePairing(id: string): Promise<void> {
+  return request<void>("POST", `/v1/devices/pairing/${encodeURIComponent(id)}/decline`);
+}
+
+export function unlinkDevice(id: string): Promise<void> {
+  return request<void>("DELETE", `/v1/devices/${encodeURIComponent(id)}`);
+}
+
+export function setConnection(
+  deviceId: string,
+  connection: DeviceConnection
+): Promise<Device> {
+  return request<Device>(
+    "PUT",
+    `/v1/devices/${encodeURIComponent(deviceId)}`,
+    { connection }
+  );
+}
+
+export function copyProvider(
+  deviceId: string,
+  provider: string
+): Promise<{ name: string }> {
+  return request<{ name: string }>(
+    "POST",
+    `/v1/devices/${encodeURIComponent(deviceId)}/copy-provider`,
+    { provider }
+  );
+}
+
+/** "/v1/x" for this laptop, "/v1/devices/{id}/api/x" for a linked one. */
+export function devicePath(device: string | undefined, path: string): string {
+  const clean = path.startsWith("/") ? path.slice(1) : path;
+  const rel = clean.startsWith("v1/") ? clean.slice(3) : clean;
+  if (!device) {
+    return "/v1/" + rel;
+  }
+  return `/v1/devices/${encodeURIComponent(device)}/api/${rel}`;
+}
+
+export function openDevicesStream(h: DevicesStreamHandlers): { close(): void } {
+  const es = new EventSource("/v1/devices/stream", { withCredentials: true });
+  const parse = <T,>(raw: string): T | null => {
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  };
+  es.onopen = () => {
+    h.onOpen?.();
+  };
+  es.addEventListener("device/status", (e) => {
+    const data = parse<DeviceStatusEvent>((e as MessageEvent).data);
+    if (data && h.onStatus) h.onStatus(data);
+  });
+  es.addEventListener("device/pairing", (e) => {
+    const data = parse<{ request: PairRequest }>((e as MessageEvent).data);
+    if (data?.request && h.onPairing) h.onPairing(data.request);
+  });
+  es.addEventListener("device/pairing_closed", (e) => {
+    const data = parse<{ id: string; reason: string }>((e as MessageEvent).data);
+    if (data && h.onPairingClosed) h.onPairingClosed(data);
+  });
+  es.addEventListener("device/linked", (e) => {
+    const data = parse<{ peer: Device }>((e as MessageEvent).data);
+    if (data?.peer && h.onLinked) h.onLinked(data.peer);
+  });
+  es.addEventListener("device/unlinked", (e) => {
+    const data = parse<{ id: string }>((e as MessageEvent).data);
+    if (data?.id && h.onUnlinked) h.onUnlinked(data.id);
+  });
+  es.onerror = () => {
+    h.onError?.();
+  };
+  return {
+    close() {
+      es.close();
+    },
+  };
+}
+
+/* ---- Live online devices store (REQ-MDV-001, REQ-MDV-022, REQ-MDV-097) ---- */
+
+type Listener = () => void;
+type OfflineListener = (device: Device) => void;
+
+const EMPTY_DEVICES: Device[] = [];
+
+let allPeers: Device[] = [];
+let onlinePeers: Device[] = EMPTY_DEVICES;
+let streamHandle: { close(): void } | null = null;
+const listeners = new Set<Listener>();
+const offlineListeners = new Set<OfflineListener>();
+
+function emit(): void {
+  const nextOnline = allPeers.filter((p) => p.status === "online");
+  onlinePeers = nextOnline.length === 0 ? EMPTY_DEVICES : nextOnline;
+  for (const fn of listeners) fn();
+}
+
+function subscribe(listener: Listener): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getOnlineSnapshot(): Device[] {
+  return onlinePeers;
+}
+
+/** Subscribe to online device list changes outside React. */
+export function subscribeOnlineDevices(listener: Listener): () => void {
+  return subscribe(listener);
+}
+
+/** Read current online peers snapshot outside React. */
+export function getOnlineDevicesSnapshot(): Device[] {
+  return getOnlineSnapshot();
+}
+
+/** Online peers, kept live from the stream; [] when none (REQ-MDV-001). */
+export function useOnlineDevices(): Device[] {
+  return useSyncExternalStore(subscribe, getOnlineSnapshot, () => EMPTY_DEVICES);
+}
+
+/** Subscribe to Online -> Offline transitions for the toast (REQ-MDV-097). */
+export function subscribeDeviceOffline(fn: OfflineListener): () => void {
+  offlineListeners.add(fn);
+  return () => {
+    offlineListeners.delete(fn);
+  };
+}
+
+/** Reset or seed the in-memory store (tests & fixtures). */
+export function __setDevicesForTest(peers: Device[]): void {
+  allPeers = peers.slice();
+  emit();
+}
+
+/** Clear all cached peer state and close the live stream (logout / auth loss). */
+export function resetDevicesStore(): void {
+  streamHandle?.close();
+  streamHandle = null;
+  if (allPeers.length > 0 || onlinePeers.length > 0) {
+    allPeers = [];
+    emit();
+  }
+}
+
+/** Start the single app-wide devices stream. Safe to call repeatedly. */
+export function startDevicesStore(): () => void {
+  if (streamHandle) {
+    return () => {};
+  }
+  let cancelled = false;
+  let hadError = false;
+
+  const syncFromServer = (clearOnFail: boolean) => {
+    getDevices()
+      .then((state) => {
+        if (cancelled) return;
+        const prevById = new Map(allPeers.map((p) => [p.id, p]));
+        const nextPeers = Array.isArray(state?.peers) ? state.peers : [];
+        allPeers = nextPeers;
+        emit();
+        for (const next of nextPeers) {
+          const prev = prevById.get(next.id);
+          if (prev && prev.status === "online" && next.status === "offline") {
+            for (const fn of offlineListeners) fn(next);
+          }
+        }
+      })
+      .catch(() => {
+        // Missing /v1/devices or failed initial load clears stale peers so a
+        // previous login session never leaks online devices (REQ-MDV-001).
+        if (!cancelled && clearOnFail && allPeers.length > 0) {
+          allPeers = [];
+          emit();
+        }
+      });
+  };
+
+  syncFromServer(true);
+
+  streamHandle = openDevicesStream({
+    onOpen() {
+      // Re-sync after SSE reconnect so missed status changes are never stale.
+      if (hadError) {
+        hadError = false;
+        syncFromServer(false);
+      }
+    },
+    onError() {
+      hadError = true;
+    },
+    onStatus(ev) {
+      const idx = allPeers.findIndex((p) => p.id === ev.id);
+      if (idx < 0) {
+        return;
+      }
+      const prev = allPeers[idx]!;
+      const next: Device = {
+        ...prev,
+        status: ev.status,
+        last_seen: ev.last_seen ?? prev.last_seen,
+        version: ev.version ?? prev.version,
+        features: ev.features ?? prev.features,
+        missing: ev.missing ?? prev.missing,
+        counts: ev.status === "online" ? ev.counts ?? prev.counts : undefined,
+        connection: ev.connection ?? prev.connection,
+        unlinked_remotely: ev.unlinked_remotely,
+      };
+      allPeers = allPeers.slice();
+      allPeers[idx] = next;
+      emit();
+      if (prev.status === "online" && next.status === "offline") {
+        for (const fn of offlineListeners) fn(next);
+      }
+    },
+    onLinked(peer) {
+      const exists = allPeers.some((p) => p.id === peer.id);
+      allPeers = exists
+        ? allPeers.map((p) => (p.id === peer.id ? peer : p))
+        : [...allPeers, peer];
+      emit();
+    },
+    onUnlinked(id) {
+      allPeers = allPeers.filter((p) => p.id !== id);
+      emit();
+    },
+  });
+
+  return () => {
+    cancelled = true;
+    resetDevicesStore();
+  };
+}
+
+/** Format a compact laptop chip helper. */
+export function hasDeviceFeature(device: Device, feature: string): boolean {
+  if (!device.features) return true;
+  return device.features.includes(feature);
+}

@@ -14,6 +14,7 @@ import { Ic } from "../ui/icons";
 import { useSheetDrag } from "../ui/sheet-drag";
 import { displayLabel } from "./agent-label";
 import { ChatList, ChatRoom, Count, Face, stackRooms, StatusLine } from "./floating-agent-panel";
+import { roomKey } from "./presence";
 import { needsYou } from "./room-list-row";
 
 /* Spec 72 phone (REQ-FA-040–044): a bubble that can be dragged anywhere and
@@ -98,15 +99,16 @@ interface PhoneProps {
   byName: Record<string, RoomRow>;
   colors: Record<string, string>;
   current: RoomRow;
+  offline?: boolean;
   fa: FaState;
 }
 
-export function FloatingPhone({ rows, colors, current, fa }: PhoneProps) {
+export function FloatingPhone({ rows, colors, current, offline = false, fa }: PhoneProps) {
   if (fa.hidden) {
     return null;
   }
   if (fa.open) {
-    return <PhoneSheet rows={rows} colors={colors} current={current} view={fa.view} />;
+    return <PhoneSheet rows={rows} colors={colors} current={current} offline={offline} view={fa.view} />;
   }
   return <Bubble rows={rows} colors={colors} current={current} fa={fa} />;
 }
@@ -115,11 +117,13 @@ function PhoneSheet({
   rows,
   colors,
   current,
+  offline = false,
   view,
 }: {
   rows: RoomRow[];
   colors: Record<string, string>;
   current: RoomRow;
+  offline?: boolean;
   view: FaState["view"];
 }) {
   useEffect(() => {
@@ -140,9 +144,9 @@ function PhoneSheet({
       <section className={"fa-sheet" + (full ? " is-full" : "")} ref={attach}>
         <span className="fa-sheet-grip sheet-grip" {...gripProps} />
         {view === "room" ? (
-          <ChatRoom row={current} rows={rows} colors={colors} onClose={closePanel} />
+          <ChatRoom row={current} rows={rows} colors={colors} offline={offline} onClose={closePanel} />
         ) : (
-          <ChatList rows={rows} colors={colors} current={current.name} onClose={closePanel} />
+          <ChatList rows={rows} colors={colors} current={roomKey(current)} onClose={closePanel} />
         )}
       </section>
     </div>
@@ -174,7 +178,8 @@ function Bubble({
   const pos = drag || rest;
 
   /* REQ-FA-041: fade after 3 s without a touch or an event. */
-  const frontKey = front.name + "|" + (front.presence ? front.presence.state + front.presence.label : "") + "|" + front.unread;
+  const frontRoomKey = roomKey(front);
+  const frontKey = frontRoomKey + "|" + (front.presence ? front.presence.state + front.presence.label : "") + "|" + front.unread;
   const activityKey = frontKey + "|" + (drag ? "drag" : "") + "|" + (fanned ? "fan" : "") + "|" + fa.bubble.side + fa.bubble.pct;
   const idle = idleKey === activityKey;
   useEffect(() => {
@@ -185,7 +190,7 @@ function Bubble({
   /* A short label next to the bubble when the front room's state changes. */
   const lastStateRef = useRef("");
   useEffect(() => {
-    const key = front.name + "|" + (front.presence ? front.presence.state : "");
+    const key = frontRoomKey + "|" + (front.presence ? front.presence.state : "");
     const before = lastStateRef.current;
     lastStateRef.current = key;
     if (!before || before === key) {
@@ -199,7 +204,7 @@ function Bubble({
     return () => window.clearTimeout(timer);
     // stack is derived from the same rows as front.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [front.name, front.presence ? front.presence.state : ""]);
+  }, [frontRoomKey, front.presence ? front.presence.state : ""]);
 
   const onDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     startRef.current = { px: event.clientX, py: event.clientY, x: pos.x, y: pos.y, moved: false };
@@ -253,7 +258,7 @@ function Bubble({
       return;
     }
     clearNotif();
-    openRoom(front.name);
+    openRoom(frontRoomKey);
   };
 
   const onLeft = pos.x + BUBBLE / 2 < vw / 2;
@@ -285,15 +290,17 @@ function Bubble({
       >
         {fanned ? (
           <div className={"fa-fan" + (fanUp ? " up" : " down")} role="menu" aria-label="Active agents">
-            {stack.map((row) => (
+            {stack.map((row) => {
+              const rk = roomKey(row);
+              return (
               <button
-                key={row.name}
+                key={rk}
                 type="button"
                 role="menuitem"
                 className="fa-fan-item"
                 onClick={() => {
                   setFanned(false);
-                  openRoom(row.name);
+                  openRoom(rk);
                 }}
               >
                 <span className="fa-fan-label">
@@ -307,7 +314,8 @@ function Bubble({
                   <Count row={row} />
                 </span>
               </button>
-            ))}
+              );
+            })}
             <button
               type="button"
               role="menuitem"
@@ -329,7 +337,7 @@ function Bubble({
           .slice()
           .reverse()
           .map((row, index) => (
-            <span key={row.name} className={"fa-orb fa-behind b" + (behind.length - index)} aria-hidden="true">
+            <span key={roomKey(row)} className={"fa-orb fa-behind b" + (behind.length - index)} aria-hidden="true">
               <Face row={row} colors={colors} size={BUBBLE - 6} />
             </span>
           ))}

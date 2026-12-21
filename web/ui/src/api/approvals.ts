@@ -1,4 +1,5 @@
 import { request } from "./client";
+import { devicePath } from "./devices";
 
 /* Approval calls of API-WEB-011 and the approval SSE event of API-WEB-008. */
 
@@ -54,7 +55,8 @@ export function answerApproval(
   requestId: string,
   outcome: string,
   reason?: string,
-  proof?: ApprovalProof
+  proof?: ApprovalProof,
+  device?: string
 ): Promise<ApprovalAnswerResponse> {
   const body: ApprovalAnswerRequest = { outcome };
   if (reason) {
@@ -68,7 +70,7 @@ export function answerApproval(
   }
   return request<ApprovalAnswerResponse>(
     "POST",
-    "/v1/approvals/" + encodeURIComponent(requestId),
+    devicePath(device, "/v1/approvals/" + encodeURIComponent(requestId)),
     body
   );
 }
@@ -79,10 +81,11 @@ export interface ApprovalCodeResponse {
 }
 
 export function sendApprovalCode(
-  requestId: string
+  requestId: string,
+  device?: string
 ): Promise<ApprovalCodeResponse> {
   return request<ApprovalCodeResponse>(
     "POST",
-    "/v1/approvals/" + encodeURIComponent(requestId) + "/code"
+    devicePath(device, "/v1/approvals/" + encodeURIComponent(requestId) + "/code")
   );
 }

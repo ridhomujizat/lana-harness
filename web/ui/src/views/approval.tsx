@@ -5,6 +5,7 @@ import { ApiError, errorMessage } from "../api/client";
 import { cut } from "../lib/format";
 import { Badge, Button } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
+import { useSessionDevice } from "./session-device";
 
 /* Inline approval card of REQ-WEB-039. It lives in its own slot above the
    composer so spec #11 can add a question card next to it later.
@@ -687,6 +688,7 @@ export function ApprovalCard({
   onDismiss,
   onSendMessage,
 }: ApprovalCardProps) {
+  const device = useSessionDevice();
   const [now, setNow] = useState(() => Date.now());
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [password, setPassword] = useState("");
@@ -823,7 +825,9 @@ export function ApprovalCard({
     setSendingCode(true);
     setLocalError("");
     try {
-      await sendApprovalCode(approval.request_id);
+      await (device
+        ? sendApprovalCode(approval.request_id, device)
+        : sendApprovalCode(approval.request_id));
       setCooldown(60);
     } catch (failure) {
       setLocalError(

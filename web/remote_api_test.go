@@ -77,6 +77,10 @@ func newRecordingTailscale() *recordingTailscale {
 	}
 }
 
+func (f *recordingTailscale) Peers(context.Context) ([]tailscale.TailnetDevice, error) {
+	return nil, nil
+}
+
 func (f *recordingTailscale) Status(_ context.Context, daemonAddr string) (tailscale.Status, error) {
 	f.statusAddr = daemonAddr
 	return f.status, f.statusErr

@@ -26,7 +26,9 @@ export function displayLabel(
   return display || record.name || "";
 }
 
-/* agentLabel resolves an ID name through the room rows. */
+/* agentLabel resolves an ID name (or composite "<device>~<name>" lookup key)
+   through the room rows. Composite device prefixes are stripped on fallback so
+   internal device IDs never appear as agent names. */
 export function agentLabel(
   name: string | null | undefined,
   byName: Record<string, RoomRow>
@@ -36,7 +38,14 @@ export function agentLabel(
   }
   const row = byName[name];
   const display = row && row.display_name ? row.display_name.trim() : "";
-  return display || name;
+  if (display) {
+    return display;
+  }
+  if (row && row.name) {
+    return row.name;
+  }
+  const sep = name.indexOf("~");
+  return sep >= 0 ? name.slice(sep + 1) : name;
 }
 
 /* useAgentLabel returns a resolver that maps an ID name to its display name.

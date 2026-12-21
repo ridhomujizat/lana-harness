@@ -1,4 +1,5 @@
 import { request } from "./client";
+import { devicePath } from "./devices";
 
 /* Spec 67: the read-only FigCraft viewer. The daemon reads a .figcraft file
    (or the FigCraft app that has it open, in live mode) with figcraft-cli and
@@ -76,8 +77,8 @@ function query(worktree: string, path: string, extra: Record<string, string> = {
    (REQ-FV-021, REQ-FV-067). */
 const etags = new Map<string, { etag: string; body: FigInfo }>();
 
-export async function getFigInfo(worktree: string, path: string, force = false): Promise<FigInfo> {
-  const url = "/v1/workbench/figcraft/info?" + query(worktree, path);
+export async function getFigInfo(worktree: string, path: string, force = false, device?: string): Promise<FigInfo> {
+  const url = devicePath(device, "/v1/workbench/figcraft/info?" + query(worktree, path));
   const cached = force ? undefined : etags.get(url);
   const res = await fetch(url, {
     credentials: "same-origin",
@@ -91,8 +92,8 @@ export async function getFigInfo(worktree: string, path: string, force = false):
   return body;
 }
 
-export function getFigLayers(worktree: string, path: string, node: number): Promise<FigChildren> {
-  return request("GET", "/v1/workbench/figcraft/layers?" + query(worktree, path, { node: String(node) }));
+export function getFigLayers(worktree: string, path: string, node: number, device?: string): Promise<FigChildren> {
+  return request("GET", devicePath(device, "/v1/workbench/figcraft/layers?" + query(worktree, path, { node: String(node) })));
 }
 
 /* A render comes back as a PNG with its placement in headers (REQ-FV-022).
@@ -103,12 +104,13 @@ export async function getFigRender(
   target: { page: number } | { node: number },
   scale: number,
   fingerprint: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  device?: string
 ): Promise<FigRender> {
   const extra: Record<string, string> = { scale: scale.toFixed(2), fp: fingerprint };
   if ("page" in target) extra.page = String(target.page);
   else extra.node = String(target.node);
-  const url = "/v1/workbench/figcraft/render?" + query(worktree, path, extra);
+  const url = devicePath(device, "/v1/workbench/figcraft/render?" + query(worktree, path, extra));
   const res = await fetch(url, { credentials: "same-origin", signal });
   if (!res.ok) return request("GET", url);
   const blob = await res.blob();

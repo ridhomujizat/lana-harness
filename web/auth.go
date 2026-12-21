@@ -178,12 +178,34 @@ func (s *Server) OpenOnStart(open func(string) error) {
 }
 
 // authenticate applies the Host, Origin, cookie, and CSRF checks in order.
+// Authenticated peer daemon requests bypass browser checks on allowlisted
+// routes only (spec 95 API-MDV-040, API-MDV-050).
 func (s *Server) authenticate(next http.Handler) http.Handler {
-	return s.checkHost(s.checkOrigin(s.requireSession(s.checkCSRF(next))))
+	browser := s.checkHost(s.checkOrigin(s.requireSession(s.checkCSRF(next))))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if peer, ok := peerFromContext(r.Context()); ok {
+			if peer.ID == "" {
+				writeAPIError(w, http.StatusUnauthorized, "peer_unknown", "peer authentication required")
+				return
+			}
+			rel := strings.TrimPrefix(r.URL.Path, "/v1/")
+			if !strings.HasPrefix(r.URL.Path, "/v1/") || !isPeerAllowedRoute(r.Method, rel) {
+				writeAPIError(w, http.StatusUnauthorized, "peer_unknown", "route not allowed for peer")
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		browser.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) checkHost(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if peer, ok := peerFromContext(r.Context()); ok && peer.ID != "" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if remote, ok := remoteFromContext(r.Context()); ok {
 			// The gate already checked this; keep the check (REQ-RA-004).
 			if !strings.EqualFold(remote.Host, s.remoteConfig().Host) {

@@ -183,6 +183,8 @@ export interface StreamHandlers {
   /* view=chat: the stream trims the large payloads the chat does not show.
      The param is kept on every reconnect. */
   view?: "chat";
+  /* Spec 95: optional remote device id for proxying session SSE streams. */
+  device?: string;
   onEvent?: (payload: SessionEvent) => void;
   onFrame?: (payload: StreamFrame) => void;
   onStatus?: (payload: StreamFrame) => void;
@@ -409,11 +411,14 @@ export function openStream(id: string, options?: StreamHandlers): SSEStream {
       params.set("view", handlers.view);
     }
     const query = params.toString();
-    const path =
+    const base =
       "/v1/sessions/" +
       encodeURIComponent(id) +
       "/stream" +
       (query ? "?" + query : "");
+    const path = handlers.device
+      ? "/v1/devices/" + encodeURIComponent(handlers.device) + "/api" + base.slice(3)
+      : base;
 
     let response: Response;
     try {

@@ -17,7 +17,8 @@ import (
 	"github.com/ridhomujizat/lana-harness/internal/pattern"
 )
 
-var topKeys = []string{"agents", "channels", "combos", "knowledge", "mcp", "modules", "providers", "router", "routes", "teams", "update", "version", "web"}
+var topKeys = []string{"agents", "channels", "combos", "devices", "knowledge", "mcp", "modules", "providers", "router", "routes", "teams", "update", "version", "web"}
+var devicesKeys = []string{"allow_inbound", "lan_port", "use_linked"}
 var providerKeys = []string{"allow_scheduled", "api_key_env", "api_key_envs", "auth", "base_url", "binary", "config_dir", "disabled", "headers", "home", "kind", "label", "pool", "priority", "stream_idle_timeout", "thinking_format", "timeout"}
 
 // claudeAccountKeys are the keys of a [providers.<name>] table of kind
@@ -320,6 +321,14 @@ func validateLayer(ld layerData, file string, modules []string) []Error {
 			add("update", typeMsg("table", raw))
 		} else {
 			validateUpdate(table, "update", add)
+		}
+	}
+	if raw, ok := m["devices"]; ok {
+		table, ok := asMap(raw)
+		if !ok {
+			add("devices", typeMsg("table", raw))
+		} else {
+			validateDevices(table, "devices", add)
 		}
 	}
 	if raw, ok := m["combos"]; ok {
@@ -1296,6 +1305,30 @@ func validateUpdate(v map[string]any, path string, add func(string, string)) {
 	if val, ok := v["check"]; ok {
 		if _, ok := val.(bool); !ok {
 			add(path+".check", typeMsg("boolean", val))
+		}
+	}
+}
+
+// validateDevices checks the [devices] table (spec 95 API §1).
+func validateDevices(v map[string]any, path string, add func(string, string)) {
+	for _, key := range sortedKeys(v) {
+		if !contains(devicesKeys, key) {
+			add(path+"."+key, unknownKeyMsg(key, devicesKeys))
+		}
+	}
+	for _, key := range []string{"use_linked", "allow_inbound"} {
+		if val, ok := v[key]; ok {
+			if _, ok := val.(bool); !ok {
+				add(path+"."+key, typeMsg("boolean", val))
+			}
+		}
+	}
+	if val, ok := v["lan_port"]; ok {
+		n, ok := asInt(val)
+		if !ok {
+			add(path+".lan_port", typeMsg("integer", val))
+		} else if n < 1024 || n > 65535 {
+			add(path+".lan_port", "must be between 1024 and 65535")
 		}
 	}
 }

@@ -4,6 +4,7 @@ import { errorMessage } from "../api/client";
 import { listSessionJobs, stopSessionJob } from "../api/jobs";
 import type { BackgroundJob } from "../api/jobs";
 import { Ic } from "../ui/icons";
+import { useSessionDevice } from "./session-device";
 
 /* REQ-JBN-021/022: show running jobs first and refresh on live events.
    Poll only while work is in progress. */
@@ -61,11 +62,15 @@ export interface ComposerTrayProps {
   onOpenChange?: (open: boolean) => void;
   /* Room composers use a single toolbar control for running and finished tasks. */
   taskSlot?: HTMLElement | null;
+  /* Spec 95: skip polling and job actions when a remote laptop is offline. */
+  offline?: boolean;
 }
 
 export function ComposerTray(props: ComposerTrayProps) {
+  const device = useSessionDevice();
+  const key = device ? device + "~" + props.sessionId : props.sessionId;
   // A slow request from a previous topic must not populate the current tray.
-  return <SessionJobs key={props.sessionId} {...props} />;
+  return <SessionJobs key={key} {...props} />;
 }
 
 function SessionJobs({
@@ -74,7 +79,9 @@ function SessionJobs({
   open: openProp,
   onOpenChange,
   taskSlot,
+  offline = false,
 }: ComposerTrayProps) {
+  const device = useSessionDevice();
   const listId = useId();
   const [jobs, setJobs] = useState<BackgroundJob[]>([]);
   const [loading, setLoading] = useState(Boolean(sessionId));
@@ -99,8 +106,11 @@ function SessionJobs({
       setJobs([]);
       return;
     }
+    if (offline) {
+      return;
+    }
     try {
-      const list = await listSessionJobs(sessionId);
+      const list = await (device ? listSessionJobs(sessionId, device) : listSessionJobs(sessionId));
       setJobs(Array.isArray(list) ? list : []);
       setLoadError("");
     } catch (failure: unknown) {
@@ -108,7 +118,7 @@ function SessionJobs({
     } finally {
       setLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, device, offline]);
 
   useEffect(() => {
     void load();
@@ -118,14 +128,14 @@ function SessionJobs({
   const hasRunning = runningCount > 0;
 
   useEffect(() => {
-    if (!hasRunning) {
+    if (!hasRunning || offline) {
       return undefined;
     }
     const timer = window.setInterval(() => {
       void load();
     }, JOB_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [hasRunning, load]);
+  }, [hasRunning, offline, load]);
 
   /* Running jobs first, then ended, each newest first. */
   const rows = useMemo(
@@ -154,6 +164,9 @@ function SessionJobs({
   }
 
   async function stop(jobId: string) {
+    if (offline) {
+      return;
+    }
     setStopping((current) =>
       current.includes(jobId) ? current : current.concat([jobId])
     );
@@ -163,7 +176,9 @@ function SessionJobs({
       return next;
     });
     try {
-      const stopped = await stopSessionJob(sessionId, jobId);
+      const stopped = await (device
+        ? stopSessionJob(sessionId, jobId, device)
+        : stopSessionJob(sessionId, jobId));
       setJobs((current) =>
         current.map((job) => (job.id === jobId ? stopped : job))
       );
