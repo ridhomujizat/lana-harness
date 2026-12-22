@@ -11,7 +11,6 @@
   flex-direction: column;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg, 10px);
-  overflow: hidden;
   background: var(--surface);
 }
 
@@ -123,48 +122,122 @@
   color: var(--text-muted);
 }
 
-/* Discover dialog (MD·2) */
-.mdv-discover-group {
+/* Manual add form, overflow menu & fingerprint verification */
+.mdv-footer-actions {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  justify-content: flex-end;
   margin-top: 12px;
 }
 
-.mdv-discover-label {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-
-.mdv-discover-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md, 8px);
-  background: var(--surface);
-}
-
-.mdv-discover-info {
+.mdv-field-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+  gap: 6px;
 }
 
-.mdv-discover-info strong {
-  font-size: 13.5px;
+.mdv-field-label {
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--text);
 }
 
-.mdv-discover-info span {
-  font-size: 12px;
+.mdv-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mdv-radio-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.mdv-menu-wrap {
+  position: relative;
+}
+
+.mdv-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  min-width: 144px;
+  z-index: 40;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+}
+
+.mdv-menu-item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm, 6px);
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.mdv-menu-item:hover {
+  background: var(--surface-2);
+}
+
+.mdv-menu-item-danger {
+  color: var(--danger, #dc2626);
+}
+
+.mdv-lan-window {
+  background: var(--surface-2);
+}
+
+.mdv-lan-details {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
   color: var(--text-muted);
+  margin-top: 6px;
+}
+
+.mdv-lan-details code {
+  font-family: var(--font-mono, monospace);
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.mdv-fingerprint-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mdv-fingerprint-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.mdv-fingerprint-box code {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+  word-break: break-word;
 }
 
 /* Pairing code display & input (MD·3) */

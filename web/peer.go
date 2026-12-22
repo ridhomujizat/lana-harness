@@ -190,6 +190,10 @@ func (s *Server) authenticateTailscalePeer(w http.ResponseWriter, r *http.Reques
 		writeAPIError(w, http.StatusUnauthorized, "peer_unknown", "unknown or revoked peer secret")
 		return peerIdentity{}, false, true
 	}
+	if !devices.AllowsTailscale(peer.Connection) {
+		writeAPIError(w, http.StatusForbidden, "tailscale_not_allowed", "this laptop is configured for LAN only")
+		return peerIdentity{}, false, true
+	}
 	return peerIdentity{ID: peer.ID, Name: peer.Name, FromLAN: false}, true, false
 }
 
@@ -201,6 +205,7 @@ func (s *Server) registerPeerRoutesOnMux(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/peer/pair/finish", s.handlePeerPairFinish)
 	mux.HandleFunc("POST /v1/peer/pair/cancel", s.handlePeerPairCancel)
 	mux.HandleFunc("GET /v1/peer/status", s.requirePeer(s.handlePeerStatus))
+	mux.HandleFunc("POST /v1/peer/disconnect", s.requirePeer(s.handlePeerDisconnect))
 	mux.HandleFunc("POST /v1/peer/unlink", s.requirePeer(s.handlePeerUnlink))
 	mux.HandleFunc("GET /v1/peer/tools", s.requirePeer(s.handlePeerTools))
 	mux.HandleFunc("POST /v1/peer/tools/call", s.requirePeer(s.handlePeerToolCall))
@@ -286,6 +291,11 @@ func (s *Server) handlePeerPairStart(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusServiceUnavailable, "devices_unavailable", "devices runtime is not configured")
 		return
 	}
+	p, _ := peerFromContext(r.Context())
+	if p.FromLAN && rt.LAN != nil && !rt.LAN.PairingAllowed() {
+		writeAPIError(w, http.StatusForbidden, "lan_pairing_disabled", "LAN pairing is not enabled on this laptop. Click Allow LAN pairing in Settings → Devices.")
+		return
+	}
 	var body struct {
 		From devices.PairFrom `json:"from"`
 	}
@@ -293,16 +303,15 @@ func (s *Server) handlePeerPairStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	login := strings.TrimSpace(r.Header.Get(remoteUserLoginHeader))
-	if p, ok := peerFromContext(r.Context()); ok && p.FromLAN {
+	targetCert := ""
+	if p.FromLAN {
 		login = ""
+		targetCert = s.peerCertFingerprint()
 	}
-	req, err := rt.Pairing.StartIncoming(body.From, login)
+	req, err := rt.Pairing.StartIncoming(body.From, login, p.FromLAN, targetCert)
 	if err != nil {
 		writePairError(w, err)
 		return
-	}
-	if rt.LAN != nil {
-		_ = rt.LAN.Hold(devices.LANIdleHold)
 	}
 	writeJSON(w, http.StatusAccepted, devices.PairStartResponse{
 		RequestID: req.ID,
@@ -319,42 +328,43 @@ func (s *Server) handlePeerPairFinish(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusServiceUnavailable, "devices_unavailable", "devices runtime is not configured")
 		return
 	}
+	p, _ := peerFromContext(r.Context())
+	if p.FromLAN && rt.LAN != nil && !rt.LAN.PairingAllowed() {
+		writeAPIError(w, http.StatusForbidden, "lan_pairing_disabled", "LAN pairing is not enabled on this laptop.")
+		return
+	}
 	var in devices.PairFinishInput
 	if !decodeJSONObject(w, r, 16<<10, &in) {
 		return
 	}
-	_, secretIn, err := rt.Pairing.FinishIncoming(in)
+	peer, secretIn, err := rt.Pairing.FinishIncoming(in)
 	if err != nil {
 		writePairError(w, err)
 		return
 	}
-	if rt.Store != nil && rt.Monitor != nil {
-		if p, ok := rt.Store.FindByID(in.RequestID); !ok {
-			_ = p
-		}
-		// Refresh monitor state for the newly linked peer.
-		for _, p := range rt.Store.Peers() {
-			if _, exists := rt.Monitor.Get(p.ID); !exists {
-				rt.Monitor.AddPeer(p)
-			}
-		}
+	if rt.Monitor != nil {
+		// Add as Paired & Disconnected (user clicks Connect explicitly).
+		rt.Monitor.AddPeer(peer)
 	}
 	if rt.LAN != nil {
 		_ = rt.LAN.Reconcile()
 	}
-	tsHost, _, _, _ := s.ownTailscaleInfo(r.Context())
-	lanPort := s.devicesConfig().LanPort
-	if lanPort <= 0 {
-		lanPort = core.DefaultDevicesLanPort
-	}
 	resp := devices.PairFinishResponse{Secret: secretIn}
 	resp.Peer.ID = rt.Store.SelfID()
 	resp.Peer.Name = rt.Store.Name()
-	resp.Peer.Host = tsHost
 	resp.Peer.Version = s.peerVersion()
-	resp.Peer.CertSHA256 = s.peerCertFingerprint()
-	resp.Peer.LANAddrs = devices.LocalLANAddrs()
-	resp.Peer.LANPort = lanPort
+	if p.FromLAN {
+		lanPort := s.devicesConfig().LanPort
+		if lanPort <= 0 {
+			lanPort = core.DefaultDevicesLanPort
+		}
+		resp.Peer.CertSHA256 = s.peerCertFingerprint()
+		resp.Peer.LANAddrs = devices.LocalLANAddrs()
+		resp.Peer.LANPort = lanPort
+	} else {
+		tsHost, _, _, _ := s.ownTailscaleInfo(r.Context())
+		resp.Peer.Host = tsHost
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -379,12 +389,7 @@ func (s *Server) handlePeerPairCancel(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePeerStatus(w http.ResponseWriter, r *http.Request) {
 	rt := s.devicesRuntime()
-	tsHost, _, _, _ := s.ownTailscaleInfo(r.Context())
 	cfg := s.devicesConfig()
-	lanPort := cfg.LanPort
-	if lanPort <= 0 {
-		lanPort = core.DefaultDevicesLanPort
-	}
 	writeJSON(w, http.StatusOK, devices.StatusResponse{
 		ID:           rt.Store.SelfID(),
 		Name:         rt.Store.Name(),
@@ -393,10 +398,16 @@ func (s *Server) handlePeerStatus(w http.ResponseWriter, r *http.Request) {
 		Features:     devices.LocalFeatures(),
 		Counts:       s.peerCounts(r.Context()),
 		AllowInbound: cfg.AllowInbound,
-		TSHost:       tsHost,
-		LANAddrs:     devices.LocalLANAddrs(),
-		LANPort:      lanPort,
 	})
+}
+
+func (s *Server) handlePeerDisconnect(w http.ResponseWriter, r *http.Request) {
+	p, _ := peerFromContext(r.Context())
+	rt := s.devicesRuntime()
+	if rt != nil && rt.LAN != nil && p.FromLAN {
+		rt.LAN.DropInbound(p.ID)
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handlePeerUnlink(w http.ResponseWriter, r *http.Request) {
@@ -415,6 +426,7 @@ func (s *Server) handlePeerUnlink(w http.ResponseWriter, r *http.Request) {
 		rt.Bus.Publish(devices.Event{Type: devices.EventUnlinked, Data: map[string]any{"id": p.ID}})
 	}
 	if rt.LAN != nil {
+		rt.LAN.DropInbound(p.ID)
 		_ = rt.LAN.Reconcile()
 	}
 	w.WriteHeader(http.StatusNoContent)

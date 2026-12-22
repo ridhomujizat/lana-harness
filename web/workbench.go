@@ -643,9 +643,14 @@ func (s *Server) handleWorkbenchAttach(w http.ResponseWriter, r *http.Request) {
 	if backend == nil {
 		return
 	}
-	if origin := r.Header.Get("Origin"); origin != s.expectedOrigin(r) {
-		writeAPIError(w, http.StatusForbidden, "forbidden_origin", "origin is not allowed")
-		return
+	// Authenticated daemon peers (proxying a linked laptop's terminal attach)
+	// authenticate with Lana-Peer and do not carry a browser Origin header.
+	// Browser connections still require an exact Origin match.
+	if p, ok := peerFromContext(r.Context()); !ok || p.ID == "" {
+		if origin := r.Header.Get("Origin"); origin != s.expectedOrigin(r) {
+			writeAPIError(w, http.StatusForbidden, "forbidden_origin", "origin is not allowed")
+			return
+		}
 	}
 	mode := r.URL.Query().Get("mode")
 	if mode != workbenchModeView && mode != workbenchModeControl {

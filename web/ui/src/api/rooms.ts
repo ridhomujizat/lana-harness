@@ -1,5 +1,6 @@
 import { queryString, request } from "./client";
 import { devicePath } from "./devices";
+import { isSharedEventBusEnabled, subscribeEventTopic } from "./event-bus";
 import { rememberAvatar, rememberAvatars } from "../lib/avatar-store";
 import type { AvatarDoc } from "../lib/pixel-avatar";
 import type { UploadedAttachment } from "./attachments";
@@ -358,6 +359,49 @@ export interface RoomsStream {
    ignores the `: ping` comments. On connect the server sends one full `rooms`
    event, then a `room` event per changed row. */
 export function openRoomsStream(handlers: RoomsStreamHandlers): RoomsStream {
+  if (isSharedEventBusEnabled()) {
+    const topic = handlers.device ? `remote_rooms:${handlers.device}` : "rooms";
+    const unsub = subscribeEventTopic(topic, {
+      onReady() {
+        handlers.onState?.(true);
+      },
+      onEvent(eventName, payload) {
+        if (eventName === "rooms") {
+          const rows =
+            payload && typeof payload === "object"
+              ? (payload as { rooms?: RoomRow[] }).rooms
+              : undefined;
+          if (Array.isArray(rows)) {
+            if (!handlers.device) {
+              rememberAvatars(rows);
+            }
+            handlers.onRooms(rows);
+          }
+          return;
+        }
+        if (eventName === "room") {
+          if (payload && typeof payload === "object") {
+            if (!handlers.device) {
+              rememberAvatar(payload as RoomRow);
+            }
+            handlers.onRoom(payload as RoomRow);
+          }
+          return;
+        }
+        if (eventName === "shutdown") {
+          handlers.onState?.(false);
+        }
+      },
+      onError() {
+        handlers.onState?.(false);
+      },
+      onDisconnect() {
+        handlers.onState?.(false);
+      },
+    });
+    return { close: unsub };
+  }
+
   let closed = false;
   let controller: AbortController | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;

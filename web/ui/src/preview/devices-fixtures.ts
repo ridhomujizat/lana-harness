@@ -1,10 +1,11 @@
-import type { Device, DevicesState, DiscoveredDevice } from "../api/devices";
+import type { Device, DevicesState } from "../api/devices";
 
 export const fixtureOnlinePeer: Device = {
   id: "d_91be04aa",
   name: "NixOS laptop",
   host: "nixos-laptop.tail3f2a1.ts.net",
   linked_at: "2026-12-21T18:00:00Z",
+  connected: true,
   status: "online",
   last_seen: "2026-12-21T18:20:03Z",
   version: "0.6.0-beta.39",
@@ -12,14 +13,29 @@ export const fixtureOnlinePeer: Device = {
   features: ["workbench", "chats", "tools", "knowledge", "router_copy"],
   missing: [],
   counts: { agents: 4, spaces: 2 },
-  connection: "auto",
+  connection: "tailscale",
 };
 
 export const fixtureOfflinePeer: Device = {
   ...fixtureOnlinePeer,
+  connected: false,
   status: "offline",
   counts: undefined,
   last_seen: "2026-12-21T18:08:00Z",
+};
+
+export const fixtureLANPeer: Device = {
+  id: "d_22cc88ee",
+  name: "Home PC",
+  host: "",
+  lan_addr: "192.168.1.20:18301",
+  cert_sha256:
+    "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+  linked_at: "2026-12-21T19:00:00Z",
+  connected: false,
+  status: "offline",
+  missing: [],
+  connection: "lan",
 };
 
 export const fixtureOlderPeer: Device = {
@@ -35,6 +51,10 @@ export const fixtureDevicesState: DevicesState = {
     name: "MacBook Pro",
     host: "ridhos-macbook-pro.tail3f2a1.ts.net",
     version: "0.6.0-beta.39",
+    lan_addrs: ["192.168.1.10"],
+    lan_port: 18301,
+    cert_sha256:
+      "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff",
   },
   settings: {
     use_linked: true,
@@ -45,33 +65,8 @@ export const fixtureDevicesState: DevicesState = {
     login: "nadia@github",
     serving: true,
   },
+  lan_pairing: {
+    active: false,
+  },
   peers: [fixtureOnlinePeer],
 };
-
-export const fixtureDiscoveredDevices: DiscoveredDevice[] = [
-  {
-    id: "d_91be04aa",
-    name: "NixOS laptop",
-    host: "nixos-laptop.tail3f2a1.ts.net",
-    lan_addr: "192.168.1.12:18301",
-    via: ["lan", "tailscale"],
-    os: "linux",
-    kind: "lana",
-    version: "0.6.0-beta.39",
-    linked: false,
-  },
-  {
-    name: "home-server",
-    host: "home-server.tail3f2a1.ts.net",
-    via: ["tailscale"],
-    os: "linux",
-    kind: "no_lana",
-  },
-  {
-    name: "Pixel 9",
-    host: "pixel-9.tail3f2a1.ts.net",
-    via: ["tailscale"],
-    os: "android",
-    kind: "phone",
-  },
-];

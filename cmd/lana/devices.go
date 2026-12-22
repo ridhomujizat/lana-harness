@@ -81,6 +81,13 @@ func setupDevices(ctx context.Context, home string, cfg core.DevicesConfig, rt *
 	var lanSrv *devices.LANServer
 	if cert != nil {
 		lanSrv = devices.NewLANServer(store, cert, cfg.LanPort, version, webServer.PeerLANHandler())
+		lanSrv.SetBus(bus)
+		lanSrv.SetHasActiveLAN(mon.HasConnectedLAN)
+		mon.OnConnectionChange = func() {
+			if err := lanSrv.Reconcile(); err != nil {
+				slog.Warn("devices: LAN listener reconcile failed", "error", err)
+			}
+		}
 	}
 
 	reg := rt.ToolRegistry()

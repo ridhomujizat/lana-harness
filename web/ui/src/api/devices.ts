@@ -1,7 +1,12 @@
 import { useSyncExternalStore } from "react";
 import { request } from "./client";
+import {
+  isSharedEventBusEnabled,
+  resetEventBus,
+  subscribeEventTopic,
+} from "./event-bus";
 
-export type DeviceConnection = "auto" | "lan" | "tailscale";
+export type DeviceConnection = "lan" | "tailscale";
 
 export interface DeviceCounts {
   agents: number;
@@ -12,7 +17,10 @@ export interface Device {
   id: string;
   name: string;
   host: string;
+  lan_addr?: string;
+  cert_sha256?: string;
   linked_at: string;
+  connected?: boolean;
   status: "online" | "offline";
   last_seen?: string;
   latency_ms?: number;
@@ -25,12 +33,23 @@ export interface Device {
   unlinked_remotely?: boolean;
 }
 
+export interface LANPairingState {
+  active: boolean;
+  expires_at?: string;
+  lan_addrs?: string[];
+  lan_port?: number;
+  cert_sha256?: string;
+}
+
 export interface DevicesState {
   self: {
     id: string;
     name: string;
     host: string;
     version: string;
+    lan_addrs?: string[];
+    lan_port?: number;
+    cert_sha256?: string;
   };
   settings: {
     use_linked: boolean;
@@ -41,19 +60,8 @@ export interface DevicesState {
     login: string;
     serving: boolean;
   };
+  lan_pairing?: LANPairingState;
   peers: Device[];
-}
-
-export interface DiscoveredDevice {
-  id?: string;
-  host?: string;
-  lan_addr?: string;
-  via?: ("lan" | "tailscale")[];
-  name: string;
-  os?: string;
-  kind: "lana" | "no_lana" | "phone" | "offline";
-  version?: string;
-  linked?: boolean;
 }
 
 export interface PairRequest {
@@ -61,12 +69,27 @@ export interface PairRequest {
   from_name: string;
   from_host: string;
   from_login: string;
+  from_lan?: boolean;
+  from_cert_sha256?: string;
+  target_cert_sha256?: string;
   code: string;
   expires_at: string;
 }
 
+export interface StartLinkResponse {
+  request_id: string;
+  peer_name: string;
+  expires_at: string;
+  connection: DeviceConnection;
+  address: string;
+  cert_sha256?: string;
+}
+
 export interface DeviceStatusEvent {
   id: string;
+  host?: string;
+  lan_addr?: string;
+  connected?: boolean;
   status: "online" | "offline";
   last_seen?: string;
   version?: string;
@@ -84,7 +107,15 @@ export interface DevicesStreamHandlers {
   onPairingClosed?: (ev: { id: string; reason: string }) => void;
   onLinked?: (peer: Device) => void;
   onUnlinked?: (id: string) => void;
+  onLANPairing?: (state: LANPairingState) => void;
   onError?: () => void;
+}
+
+export function formatFingerprint(hex?: string): string {
+  if (!hex) return "";
+  const clean = hex.replace(/[^a-fA-F0-9]/g, "").toUpperCase();
+  if (!clean) return "";
+  return clean.match(/.{1,4}/g)?.join(" ") ?? clean;
 }
 
 export function getDevices(): Promise<DevicesState> {
@@ -97,19 +128,17 @@ export function putDeviceSettings(
   return request<DevicesState["settings"]>("PUT", "/v1/devices/settings", s);
 }
 
-export function discoverDevices(): Promise<{ devices: DiscoveredDevice[] }> {
-  return request<{ devices: DiscoveredDevice[] }>("GET", "/v1/devices/discover");
+export function setLANPairing(enabled: boolean): Promise<LANPairingState> {
+  return request<LANPairingState>("POST", "/v1/devices/lan-pairing", {
+    enabled,
+  });
 }
 
-export function startLink(
-  target: string | { host?: string; lan_addr?: string }
-): Promise<{ request_id: string; peer_name: string; expires_at: string }> {
-  const body = typeof target === "string" ? { host: target } : target;
-  return request<{ request_id: string; peer_name: string; expires_at: string }>(
-    "POST",
-    "/v1/devices/link",
-    body
-  );
+export function startLink(input: {
+  connection: DeviceConnection;
+  address: string;
+}): Promise<StartLinkResponse> {
+  return request<StartLinkResponse>("POST", "/v1/devices/link", input);
 }
 
 export function sendLinkCode(
@@ -135,19 +164,27 @@ export function declinePairing(id: string): Promise<void> {
   return request<void>("POST", `/v1/devices/pairing/${encodeURIComponent(id)}/decline`);
 }
 
-export function unlinkDevice(id: string): Promise<void> {
-  return request<void>("DELETE", `/v1/devices/${encodeURIComponent(id)}`);
+export function connectDevice(id: string): Promise<Device> {
+  return request<Device>("POST", `/v1/devices/${encodeURIComponent(id)}/connect`);
 }
 
-export function setConnection(
+export function disconnectDevice(id: string): Promise<Device> {
+  return request<Device>("POST", `/v1/devices/${encodeURIComponent(id)}/disconnect`);
+}
+
+export function updateDeviceAddress(
   deviceId: string,
-  connection: DeviceConnection
+  input: { connection?: DeviceConnection; address: string }
 ): Promise<Device> {
   return request<Device>(
     "PUT",
     `/v1/devices/${encodeURIComponent(deviceId)}`,
-    { connection }
+    input
   );
+}
+
+export function unlinkDevice(id: string): Promise<void> {
+  return request<void>("DELETE", `/v1/devices/${encodeURIComponent(id)}`);
 }
 
 export function copyProvider(
@@ -171,7 +208,63 @@ export function devicePath(device: string | undefined, path: string): string {
   return `/v1/devices/${encodeURIComponent(device)}/api/${rel}`;
 }
 
-export function openDevicesStream(h: DevicesStreamHandlers): { close(): void } {
+function openDevicesStream(h: DevicesStreamHandlers): { close(): void } {
+  if (isSharedEventBusEnabled()) {
+    const unsub = subscribeEventTopic("devices", {
+      onReady() {
+        h.onOpen?.();
+      },
+      onError() {
+        h.onError?.();
+      },
+      onDisconnect() {
+        h.onError?.();
+      },
+      onResume() {
+        h.onError?.();
+      },
+      onEvent(eventName, data) {
+        if (eventName === "device/status" && data && typeof data === "object") {
+          h.onStatus?.(data as DeviceStatusEvent);
+        } else if (
+          eventName === "device/pairing" &&
+          data &&
+          typeof data === "object" &&
+          (data as { request?: PairRequest }).request
+        ) {
+          h.onPairing?.((data as { request: PairRequest }).request);
+        } else if (
+          eventName === "device/pairing_closed" &&
+          data &&
+          typeof data === "object"
+        ) {
+          h.onPairingClosed?.(data as { id: string; reason: string });
+        } else if (
+          eventName === "device/linked" &&
+          data &&
+          typeof data === "object" &&
+          (data as { peer?: Device }).peer
+        ) {
+          h.onLinked?.((data as { peer: Device }).peer);
+        } else if (
+          eventName === "device/unlinked" &&
+          data &&
+          typeof data === "object" &&
+          (data as { id?: string }).id
+        ) {
+          h.onUnlinked?.((data as { id: string }).id);
+        } else if (
+          eventName === "device/lan_pairing" &&
+          data &&
+          typeof data === "object"
+        ) {
+          h.onLANPairing?.(data as LANPairingState);
+        }
+      },
+    });
+    return { close: unsub };
+  }
+
   const es = new EventSource("/v1/devices/stream", { withCredentials: true });
   const parse = <T,>(raw: string): T | null => {
     try {
@@ -203,6 +296,10 @@ export function openDevicesStream(h: DevicesStreamHandlers): { close(): void } {
     const data = parse<{ id: string }>((e as MessageEvent).data);
     if (data?.id && h.onUnlinked) h.onUnlinked(data.id);
   });
+  es.addEventListener("device/lan_pairing", (e) => {
+    const data = parse<LANPairingState>((e as MessageEvent).data);
+    if (data && h.onLANPairing) h.onLANPairing(data);
+  });
   es.onerror = () => {
     h.onError?.();
   };
@@ -225,6 +322,19 @@ let onlinePeers: Device[] = EMPTY_DEVICES;
 let streamHandle: { close(): void } | null = null;
 const listeners = new Set<Listener>();
 const offlineListeners = new Set<OfflineListener>();
+const streamSubscribers = new Set<DevicesStreamHandlers>();
+
+function fanOutStreamEvent(
+  notify: (handlers: DevicesStreamHandlers) => void
+): void {
+  for (const handlers of Array.from(streamSubscribers)) {
+    try {
+      notify(handlers);
+    } catch {
+      // One throwing subscriber must not break the store or other subscribers.
+    }
+  }
+}
 
 function emit(): void {
   const nextOnline = allPeers.filter((p) => p.status === "online");
@@ -258,6 +368,22 @@ export function useOnlineDevices(): Device[] {
   return useSyncExternalStore(subscribe, getOnlineSnapshot, () => EMPTY_DEVICES);
 }
 
+/**
+ * Subscribe to events from the single app-wide devices stream.
+ * This only registers the handlers and never opens a stream. The stream is
+ * opened only by startDevicesStore, so subscribers that mount before the store
+ * starts simply receive nothing until it starts, and no second stream is ever
+ * opened.
+ */
+export function subscribeDeviceEvents(
+  handlers: DevicesStreamHandlers
+): () => void {
+  streamSubscribers.add(handlers);
+  return () => {
+    streamSubscribers.delete(handlers);
+  };
+}
+
 /** Subscribe to Online -> Offline transitions for the toast (REQ-MDV-097). */
 export function subscribeDeviceOffline(fn: OfflineListener): () => void {
   offlineListeners.add(fn);
@@ -276,6 +402,10 @@ export function __setDevicesForTest(peers: Device[]): void {
 export function resetDevicesStore(): void {
   streamHandle?.close();
   streamHandle = null;
+  resetEventBus();
+  // The subscriber set is intentionally kept: mounted components unsubscribe
+  // on their own unmount, and must keep receiving events after a re-login
+  // starts the stream again.
   if (allPeers.length > 0 || onlinePeers.length > 0) {
     allPeers = [];
     emit();
@@ -324,33 +454,44 @@ export function startDevicesStore(): () => void {
         hadError = false;
         syncFromServer(false);
       }
+      fanOutStreamEvent((h) => h.onOpen?.());
     },
     onError() {
       hadError = true;
+      fanOutStreamEvent((h) => h.onError?.());
     },
     onStatus(ev) {
       const idx = allPeers.findIndex((p) => p.id === ev.id);
-      if (idx < 0) {
-        return;
+      if (idx >= 0) {
+        const prev = allPeers[idx]!;
+        const next: Device = {
+          ...prev,
+          host: ev.host !== undefined ? ev.host : prev.host,
+          lan_addr: ev.lan_addr !== undefined ? ev.lan_addr : prev.lan_addr,
+          connected: ev.connected ?? (ev.status === "online"),
+          status: ev.status,
+          last_seen: ev.last_seen ?? prev.last_seen,
+          version: ev.version ?? prev.version,
+          features: ev.features ?? prev.features,
+          missing: ev.missing ?? prev.missing,
+          counts: ev.status === "online" ? ev.counts ?? prev.counts : undefined,
+          connection: ev.connection ?? prev.connection,
+          unlinked_remotely: ev.unlinked_remotely,
+        };
+        allPeers = allPeers.slice();
+        allPeers[idx] = next;
+        emit();
+        if (prev.status === "online" && next.status === "offline") {
+          for (const fn of offlineListeners) fn(next);
+        }
       }
-      const prev = allPeers[idx]!;
-      const next: Device = {
-        ...prev,
-        status: ev.status,
-        last_seen: ev.last_seen ?? prev.last_seen,
-        version: ev.version ?? prev.version,
-        features: ev.features ?? prev.features,
-        missing: ev.missing ?? prev.missing,
-        counts: ev.status === "online" ? ev.counts ?? prev.counts : undefined,
-        connection: ev.connection ?? prev.connection,
-        unlinked_remotely: ev.unlinked_remotely,
-      };
-      allPeers = allPeers.slice();
-      allPeers[idx] = next;
-      emit();
-      if (prev.status === "online" && next.status === "offline") {
-        for (const fn of offlineListeners) fn(next);
-      }
+      fanOutStreamEvent((h) => h.onStatus?.(ev));
+    },
+    onPairing(req) {
+      fanOutStreamEvent((h) => h.onPairing?.(req));
+    },
+    onPairingClosed(ev) {
+      fanOutStreamEvent((h) => h.onPairingClosed?.(ev));
     },
     onLinked(peer) {
       const exists = allPeers.some((p) => p.id === peer.id);
@@ -358,10 +499,15 @@ export function startDevicesStore(): () => void {
         ? allPeers.map((p) => (p.id === peer.id ? peer : p))
         : [...allPeers, peer];
       emit();
+      fanOutStreamEvent((h) => h.onLinked?.(peer));
     },
     onUnlinked(id) {
       allPeers = allPeers.filter((p) => p.id !== id);
       emit();
+      fanOutStreamEvent((h) => h.onUnlinked?.(id));
+    },
+    onLANPairing(state) {
+      fanOutStreamEvent((h) => h.onLANPairing?.(state));
     },
   });
 

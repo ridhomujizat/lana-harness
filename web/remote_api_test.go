@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,6 +49,7 @@ host = "stale.tail3f2a1.ts.net"
 // recordingTailscale is a web.tailscaleClient that records its calls
 // (REQ-RA-054).
 type recordingTailscale struct {
+	mu         sync.Mutex
 	status     tailscale.Status
 	statusErr  error
 	serveErr   error
@@ -82,22 +84,30 @@ func (f *recordingTailscale) Peers(context.Context) ([]tailscale.TailnetDevice, 
 }
 
 func (f *recordingTailscale) Status(_ context.Context, daemonAddr string) (tailscale.Status, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.statusAddr = daemonAddr
 	return f.status, f.statusErr
 }
 
 func (f *recordingTailscale) Serve(_ context.Context, daemonAddr string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.serveCalls++
 	f.serveAddr = daemonAddr
 	return f.serveErr
 }
 
 func (f *recordingTailscale) Unserve(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.unserveCalls++
 	return f.unserveErr
 }
 
 func (f *recordingTailscale) Whois(_ context.Context, ip string) (tailscale.Peer, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.whois[ip], nil
 }
 

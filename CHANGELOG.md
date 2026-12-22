@@ -7,6 +7,20 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.40] - 2026-12-22
+
+### Added
+
+- Devices: link a laptop by typing its address (LAN `192.168.1.20:18301` or Tailscale name) with an "Allow LAN pairing" switch on the other laptop, then confirm with the 6-digit code. Linked laptops are remembered and can be connected and disconnected on purpose; live sync runs only while one is connected. Home-network discovery over mDNS is gone.
+
+### Changed
+
+- The web UI receives rooms, Workbench, chat, workflow and device events over one multiplexed WebSocket (`/v1/events/ws`) instead of one stream each.
+
+### Fixed
+
+- The Workbench accounts list (and other requests) no longer waits behind the app's open event streams: the browser allows only six connections to the daemon, and since 0.6.0-beta.39 the device streams alone took up to three.
+
 ## [0.6.0-beta.39] - 2026-12-22
 
 ### Added

@@ -1,4 +1,5 @@
 import { request } from "./client";
+import { isSharedEventBusEnabled, subscribeEventTopic } from "./event-bus";
 
 /* Spec 71: the Claude Code chat view of a Workbench pane. The daemon reads the
    Claude Code transcript and a mirror of the pane's screen, and turns chat
@@ -262,6 +263,19 @@ export function chatImageURL(id: string, item: string, index: number): string {
 /* Opens the chat stream (REQ-WC-041). The browser's EventSource reconnects by
    itself; every (re)connect starts with a snapshot (reset: true). */
 export function subscribeChat(id: string, onUpdate: (update: ChatUpdate) => void, onError?: () => void): () => void {
+  if (isSharedEventBusEnabled()) {
+    return subscribeEventTopic(`workbench_chat:${id}`, {
+      onEvent(eventName, payload) {
+        if (eventName === "chat" && payload && typeof payload === "object") {
+          onUpdate(normalizeChatUpdate(payload as ChatUpdate));
+        }
+      },
+      onError() {
+        onError?.();
+      },
+    });
+  }
+
   if (typeof EventSource === "undefined") {
     return () => {};
   }

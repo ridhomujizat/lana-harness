@@ -47,15 +47,18 @@ func (e *PairError) Error() string {
 
 // IncomingPairRequest is an incoming pairing request shown on this laptop.
 type IncomingPairRequest struct {
-	ID        string    `json:"id"`
-	FromID    string    `json:"-"`
-	FromName  string    `json:"from_name"`
-	FromHost  string    `json:"from_host"`
-	FromLogin string    `json:"from_login"`
-	FromVer   string    `json:"-"`
-	Code      string    `json:"code"`
-	ExpiresAt time.Time `json:"expires_at"`
-	tries     int
+	ID               string    `json:"id"`
+	FromID           string    `json:"-"`
+	FromName         string    `json:"from_name"`
+	FromHost         string    `json:"from_host"`
+	FromLogin        string    `json:"from_login"`
+	FromVer          string    `json:"-"`
+	FromLAN          bool      `json:"from_lan,omitempty"`
+	FromCertSHA256   string    `json:"from_cert_sha256,omitempty"`
+	TargetCertSHA256 string    `json:"target_cert_sha256,omitempty"`
+	Code             string    `json:"code"`
+	ExpiresAt        time.Time `json:"expires_at"`
+	tries            int
 }
 
 // OutgoingPairRequest tracks the single outgoing pairing request.
@@ -63,6 +66,7 @@ type OutgoingPairRequest struct {
 	ID         string    `json:"request_id"`
 	PeerID     string    `json:"peer_id,omitempty"`
 	PeerName   string    `json:"peer_name"`
+	Connection string    `json:"connection"`
 	Host       string    `json:"host,omitempty"`
 	LANAddr    string    `json:"lan_addr,omitempty"`
 	CertSHA256 string    `json:"cert_sha256,omitempty"`
@@ -71,10 +75,11 @@ type OutgoingPairRequest struct {
 
 // PairFrom describes the initiator in POST /v1/peer/pair/start.
 type PairFrom struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Host    string `json:"host"`
-	Version string `json:"version"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Host       string `json:"host"`
+	Version    string `json:"version"`
+	CertSHA256 string `json:"cert_sha256,omitempty"`
 }
 
 // PairFinishInput is the body of POST /v1/peer/pair/finish (spec 95 API-MDV-043).
@@ -126,7 +131,7 @@ func (pm *PairManager) SetClock(fn func() time.Time) {
 }
 
 // StartIncoming validates and opens an incoming pairing request (API-MDV-042).
-func (pm *PairManager) StartIncoming(from PairFrom, login string) (IncomingPairRequest, error) {
+func (pm *PairManager) StartIncoming(from PairFrom, login string, fromLAN bool, targetCertSHA256 string) (IncomingPairRequest, error) {
 	if from.ID == "" {
 		return IncomingPairRequest{}, &PairError{Code: "bad_input", Status: 422, Message: "device id is required"}
 	}
@@ -167,14 +172,17 @@ func (pm *PairManager) StartIncoming(from PairFrom, login string) (IncomingPairR
 		return IncomingPairRequest{}, err
 	}
 	req := &IncomingPairRequest{
-		ID:        id,
-		FromID:    from.ID,
-		FromName:  from.Name,
-		FromHost:  normalizeHost(from.Host),
-		FromLogin: login,
-		FromVer:   from.Version,
-		Code:      code,
-		ExpiresAt: now.Add(PairTTL),
+		ID:               id,
+		FromID:           from.ID,
+		FromName:         from.Name,
+		FromHost:         normalizeHost(from.Host),
+		FromLogin:        login,
+		FromVer:          from.Version,
+		FromLAN:          fromLAN,
+		FromCertSHA256:   from.CertSHA256,
+		TargetCertSHA256: targetCertSHA256,
+		Code:             code,
+		ExpiresAt:        now.Add(PairTTL),
 	}
 	pm.incoming = req
 	pm.starts = append(pm.starts, now)
@@ -288,9 +296,21 @@ func (pm *PairManager) FinishIncoming(in PairFinishInput) (Peer, string, error) 
 	if err != nil {
 		return Peer{}, "", err
 	}
-	host := normalizeHost(in.TSHost)
-	if host == "" {
-		host = normalizeHost(req.FromHost)
+	conn := ConnectionTailscale
+	var host string
+	var lanAddrs []string
+	var lanPort int
+	var certPin string
+	if req.FromLAN {
+		conn = ConnectionLAN
+		lanAddrs = dedupStrings(in.LANAddrs)
+		lanPort = in.LANPort
+		certPin = in.CertSHA256
+	} else {
+		host = normalizeHost(in.TSHost)
+		if host == "" {
+			host = normalizeHost(req.FromHost)
+		}
 	}
 	peer := Peer{
 		ID:         req.FromID,
@@ -300,10 +320,10 @@ func (pm *PairManager) FinishIncoming(in PairFinishInput) (Peer, string, error) 
 		LinkedAt:   now,
 		SecretIn:   secretIn,
 		SecretOut:  in.Secret,
-		Connection: ConnectionAuto,
-		LANAddrs:   dedupStrings(in.LANAddrs),
-		LANPort:    in.LANPort,
-		CertSHA256: in.CertSHA256,
+		Connection: conn,
+		LANAddrs:   lanAddrs,
+		LANPort:    lanPort,
+		CertSHA256: certPin,
 	}
 	if err := pm.store.Add(peer); err != nil {
 		return Peer{}, "", err
@@ -381,15 +401,15 @@ func (pm *PairManager) expireIncomingLocked(now time.Time) {
 }
 
 func initialPeerState(p Peer) PeerState {
-	conn := p.Connection
-	if conn == "" {
-		conn = ConnectionAuto
-	}
+	conn := normalizePeerConnection(p)
 	return PeerState{
 		ID:         p.ID,
 		Name:       p.Name,
 		Host:       p.Host,
+		LANAddr:    p.PrimaryLANAddr(),
+		CertSHA256: p.CertSHA256,
 		LinkedAt:   p.LinkedAt,
+		Connected:  false,
 		Status:     "offline",
 		Missing:    []string{},
 		Connection: conn,

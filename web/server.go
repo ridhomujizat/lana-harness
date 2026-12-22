@@ -345,6 +345,7 @@ func New(cfg Config) (*Server, error) {
 	s.registerWorkbenchClaudeAccountRoutes()
 	s.registerDeviceRoutes()
 	s.registerPeerRoutes()
+	s.registerEventWSRoutes()
 	s.handler = s.remoteGate(s.securityHeaders(s.compress(s.mux)))
 	return s, nil
 }

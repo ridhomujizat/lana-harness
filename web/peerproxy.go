@@ -2,11 +2,14 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -169,7 +172,7 @@ func (s *Server) handleDeviceProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st, hasState := rt.Monitor.Get(id)
-	if !hasState || st.Status != "online" {
+	if !hasState || !st.Connected || st.Status != "online" {
 		details := map[string]any{}
 		if st.LastSeen != nil {
 			details["last_seen"] = st.LastSeen.UTC().Format(time.RFC3339)
@@ -211,6 +214,42 @@ func (s *Server) handleDeviceProxy(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadGateway, "peer_unreachable", err.Error())
 		return
 	}
+
+	// Tie every proxied HTTP/SSE request (including /v1/sessions/{id}/stream)
+	// to the peer's live connection state so Disconnect, Unlink, or offline
+	// cancels active streams immediately.
+	proxyCtx, cancelProxy := context.WithCancel(r.Context())
+	defer cancelProxy()
+	var disconnected atomic.Bool
+	if rt.Bus != nil {
+		busCh, unsubBus := rt.Bus.Subscribe()
+		defer unsubBus()
+		if cur, curOK := rt.Monitor.Get(id); !curOK || !cur.Connected || cur.Status != "online" {
+			writeAPIError(w, http.StatusConflict, "laptop_offline", peer.Name+" is offline.")
+			return
+		}
+		go func() {
+			for {
+				select {
+				case <-proxyCtx.Done():
+					return
+				case <-s.stopping():
+					cancelProxy()
+					return
+				case ev, ok := <-busCh:
+					if !ok {
+						return
+					}
+					if isDeviceDisconnectedEvent(ev, id) {
+						disconnected.Store(true)
+						cancelProxy()
+						return
+					}
+				}
+			}
+		}()
+	}
+
 	proxy := &httputil.ReverseProxy{
 		Transport:     ep.Transport,
 		FlushInterval: -1,
@@ -232,15 +271,47 @@ func (s *Server) handleDeviceProxy(w http.ResponseWriter, r *http.Request) {
 				pr.Out.Header.Set("X-Forwarded-For", ip)
 			}
 		},
-		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, _ error) {
-			rt.Monitor.MarkFailed(id)
+		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, err error) {
+			// A browser cancelling its own request must never disconnect the peer.
+			if r.Context().Err() != nil || (errors.Is(err, context.Canceled) && !disconnected.Load()) {
+				return
+			}
+			if !disconnected.Load() {
+				rt.Monitor.MarkFailed(id)
+			}
 			writeAPIError(rw, http.StatusConflict, "laptop_offline", peer.Name+" went offline.")
 		},
 	}
-	proxy.ServeHTTP(w, r)
+	proxy.ServeHTTP(w, r.WithContext(proxyCtx))
+}
+
+func isDeviceDisconnectedEvent(ev devices.Event, deviceID string) bool {
+	switch ev.Type {
+	case devices.EventUnlinked:
+		if m, ok := ev.Data.(map[string]any); ok {
+			if evID, _ := m["id"].(string); evID == deviceID {
+				return true
+			}
+		}
+	case devices.EventStatus:
+		switch d := ev.Data.(type) {
+		case devices.StatusEventData:
+			return d.ID == deviceID && (!d.Connected || d.Status != "online")
+		case *devices.StatusEventData:
+			return d != nil && d.ID == deviceID && (!d.Connected || d.Status != "online")
+		}
+	}
+	return false
 }
 
 func (s *Server) proxyWebSocket(w http.ResponseWriter, r *http.Request, peer devices.Peer, ep devices.Endpoint, rel string) {
+	// Browser WebSocket upgrades use GET, so owner auth middleware does not
+	// verify Origin. Enforce the same exact-Origin rule as local terminal attach.
+	if origin := r.Header.Get("Origin"); origin != s.expectedOrigin(r) {
+		writeAPIError(w, http.StatusForbidden, "forbidden_origin", "origin is not allowed")
+		return
+	}
+
 	rt := s.devicesRuntime()
 	wsScheme := "wss"
 	u, err := url.Parse(ep.BaseURL)
@@ -258,6 +329,19 @@ func (s *Server) proxyWebSocket(w http.ResponseWriter, r *http.Request, peer dev
 		RawQuery: r.URL.RawQuery,
 	}
 
+	// Subscribe to device lifecycle events BEFORE dialing so Disconnect, Unlink,
+	// or offline transitions terminate active remote terminals immediately.
+	var busCh <-chan devices.Event
+	if rt != nil && rt.Bus != nil {
+		var unsubBus func()
+		busCh, unsubBus = rt.Bus.Subscribe()
+		defer unsubBus()
+		if st, ok := rt.Monitor.Get(peer.ID); !ok || !st.Connected || st.Status != "online" {
+			writeAPIError(w, http.StatusConflict, "laptop_offline", peer.Name+" is offline.")
+			return
+		}
+	}
+
 	dialOpts := &websocket.DialOptions{
 		HTTPClient: &http.Client{Transport: ep.Transport},
 		HTTPHeader: http.Header{
@@ -265,25 +349,75 @@ func (s *Server) proxyWebSocket(w http.ResponseWriter, r *http.Request, peer dev
 		},
 	}
 	dialCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	peerConn, _, err := websocket.Dial(dialCtx, targetURL.String(), dialOpts)
+	peerConn, resp, err := websocket.Dial(dialCtx, targetURL.String(), dialOpts)
 	cancel()
 	if err != nil {
+		if r.Context().Err() != nil || errors.Is(err, context.Canceled) {
+			return
+		}
+		if resp != nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusUnauthorized {
+				rt.Monitor.MarkUnlinkedRemotely(peer.ID)
+				writeAPIError(w, http.StatusUnauthorized, "peer_unknown", peer.Name+" rejected authentication.")
+				return
+			}
+			// Peer answered with an application error (e.g. 404 session not found,
+			// 403 forbidden) — the laptop is still online, so do NOT disconnect it.
+			writeAPIError(w, resp.StatusCode, "peer_ws_rejected", err.Error())
+			return
+		}
 		rt.Monitor.MarkFailed(peer.ID)
 		writeAPIError(w, http.StatusConflict, "laptop_offline", peer.Name+" is offline.")
 		return
 	}
-	defer func() { _ = peerConn.Close(websocket.StatusNormalClosure, "") }()
+	defer func() { _ = peerConn.CloseNow() }()
 
 	clientConn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		InsecureSkipVerify: true, // Origin/CSRF already checked by owner auth middleware.
+		InsecureSkipVerify: true, // Origin verified above against s.expectedOrigin(r).
 	})
 	if err != nil {
 		return
 	}
-	defer func() { _ = clientConn.Close(websocket.StatusNormalClosure, "") }()
+	defer func() { _ = clientConn.CloseNow() }()
 
-	ctx, stop := context.WithCancel(r.Context())
+	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+
+	var closeOnce sync.Once
+	closeBoth := func(code websocket.StatusCode, reason string) {
+		closeOnce.Do(func() {
+			// Send clean WebSocket close frames BEFORE cancelling ctx so
+			// coder/websocket delivers status 4410 instead of abruptly closing TCP.
+			_ = clientConn.Close(code, reason)
+			_ = peerConn.Close(websocket.StatusNormalClosure, reason)
+			stop()
+		})
+	}
+
+	done := make(chan struct{})
+	if busCh != nil {
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-s.stopping():
+					closeBoth(websocket.StatusGoingAway, "server stopping")
+					return
+				case ev, ok := <-busCh:
+					if !ok {
+						return
+					}
+					if isDeviceDisconnectedEvent(ev, peer.ID) {
+						closeBoth(websocket.StatusCode(4410), "laptop offline")
+						return
+					}
+				}
+			}
+		}()
+	}
+
 	errCh := make(chan error, 2)
 	pump := func(src, dst *websocket.Conn) {
 		for {
@@ -298,8 +432,16 @@ func (s *Server) proxyWebSocket(w http.ResponseWriter, r *http.Request, peer dev
 			}
 		}
 	}
-	go pump(clientConn, peerConn)
+	go func() {
+		pump(clientConn, peerConn)
+		close(done)
+	}()
 	go pump(peerConn, clientConn)
-	<-errCh //nolint:errcheck // only waits for either pump to end before closing the client
-	_ = clientConn.Close(websocket.StatusCode(4410), "laptop offline")
+
+	select {
+	case <-errCh: //nolint:errcheck // either pump ending is enough to close both sides
+	case <-ctx.Done():
+	}
+	closeBoth(websocket.StatusCode(4410), "laptop offline")
+	<-done
 }

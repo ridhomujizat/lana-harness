@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -25,12 +27,15 @@ import (
 const (
 	lanCertFile = "devices-cert.pem"
 	lanKeyFile  = "devices-key.pem"
-	// LANIdleHold is how long the listener stays open after discover/pairing ends.
-	LANIdleHold = 2 * time.Minute
+	// LANPairingDuration is how long explicit "Allow LAN pairing" stays open.
+	LANPairingDuration = 5 * time.Minute
+	// LANInboundLease keeps the LAN listener open while a paired remote peer is
+	// actively connected and polling (cleared immediately on /v1/peer/disconnect).
+	LANInboundLease = 45 * time.Second
 )
 
 // LANCert holds this laptop's self-signed TLS 1.3 certificate and its SHA-256
-// hex fingerprint (spec 95 API §2, REQ-MDV-094).
+// hex fingerprint.
 type LANCert struct {
 	Cert        tls.Certificate
 	Fingerprint string
@@ -125,46 +130,150 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	return nil
 }
 
-// LANServer manages the TLS 1.3 LAN peer listener and its mDNS announcement.
-// It stays open only while at least one link allows LAN or a discover/pairing
-// hold is active (closing LANIdleHold after the last hold expires).
-type LANServer struct {
-	store   *Store
-	cert    *LANCert
-	port    int
-	version string
-	handler http.Handler
-	mdns    *MDNSAnnouncer
-	enable  bool
-
-	mu        sync.Mutex
-	server    *http.Server
-	listeners []net.Listener
-	holdUntil time.Time
-	timer     *time.Timer
-	closed    bool
+// LocalLANAddrs returns this machine's non-loopback private/LAN IPv4 addresses.
+func LocalLANAddrs() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		// Skip Tailscale utun/tailscale0 interfaces (100.64.0.0/10).
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip := ipNet.IP.To4()
+			if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+				continue
+			}
+			if isCGNAT(ip) {
+				continue
+			}
+			out = append(out, ip.String())
+		}
+	}
+	return dedupStrings(out)
 }
 
-// NewLANServer creates a LAN peer listener controller.
+func isCGNAT(ip net.IP) bool {
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return false
+	}
+	return ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
+}
+
+// FormatLANAddr joins ip and port for dialing.
+func FormatLANAddr(ip string, port int) string {
+	return net.JoinHostPort(ip, strconv.Itoa(port))
+}
+
+// ParseLANAddr validates a "host:port" address.
+func ParseLANAddr(addr string) (string, int, error) {
+	h, p, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return "", 0, fmt.Errorf("invalid lan address %q: %w", addr, err)
+	}
+	port, err := strconv.Atoi(p)
+	if err != nil || port < 1 || port > 65535 {
+		return "", 0, fmt.Errorf("invalid lan port %q", p)
+	}
+	return h, port, nil
+}
+
+// NormalizeLANAddr parses "host:port" or bare host/IP (filling defaultPort).
+func NormalizeLANAddr(addr string, defaultPort int) (string, int, error) {
+	raw := strings.TrimSpace(addr)
+	raw = strings.TrimPrefix(strings.TrimPrefix(raw, "https://"), "http://")
+	raw = strings.TrimSuffix(raw, "/")
+	if raw == "" {
+		return "", 0, errors.New("LAN address is required")
+	}
+	if _, _, err := net.SplitHostPort(raw); err == nil {
+		return ParseLANAddr(raw)
+	}
+	if defaultPort <= 0 {
+		defaultPort = 18301
+	}
+	host := strings.Trim(raw, "[]")
+	if host == "" {
+		return "", 0, fmt.Errorf("invalid lan address %q", addr)
+	}
+	return host, defaultPort, nil
+}
+
+// LANServer manages the TLS 1.3 LAN peer listener strictly via explicit user
+// actions (no mDNS broadcast, closed by default at startup).
+//
+// The listener stays open ONLY when:
+//   - the user explicitly enabled "Allow LAN pairing" (5-minute window), OR
+//   - at least one LAN peer is actively connected (outbound or inbound lease).
+//
+// As soon as all LAN connections disconnect and no pairing window is active,
+// the listener closes automatically.
+type LANServer struct {
+	store     *Store
+	cert      *LANCert
+	port      int
+	version   string
+	handler   http.Handler
+	bus       *Bus
+	hasActive func() bool
+	now       func() time.Time
+
+	mu           sync.Mutex
+	server       *http.Server
+	listeners    []net.Listener
+	pairingUntil time.Time
+	inboundUntil map[string]time.Time
+	timer        *time.Timer
+	closed       bool
+}
+
+// NewLANServer creates a LAN peer listener controller (closed by default).
 func NewLANServer(store *Store, cert *LANCert, port int, version string, handler http.Handler) *LANServer {
 	if port <= 0 {
 		port = 18301
 	}
 	return &LANServer{
-		store:   store,
-		cert:    cert,
-		port:    port,
-		version: version,
-		handler: handler,
-		enable:  true,
-		mdns:    NewMDNSAnnouncer(store.SelfID(), store.Name(), version, port),
+		store:        store,
+		cert:         cert,
+		port:         port,
+		version:      version,
+		handler:      handler,
+		now:          time.Now,
+		inboundUntil: map[string]time.Time{},
 	}
 }
 
-// SetMDNSEnabled toggles mDNS announcement (tests disable it).
-func (l *LANServer) SetMDNSEnabled(on bool) {
+// SetBus attaches an event bus to publish LAN pairing window state changes.
+func (l *LANServer) SetBus(bus *Bus) {
 	l.mu.Lock()
-	l.enable = on
+	l.bus = bus
+	l.mu.Unlock()
+}
+
+// SetHasActiveLAN registers the callback reporting whether any LAN peer is
+// currently connected outbound.
+func (l *LANServer) SetHasActiveLAN(fn func() bool) {
+	l.mu.Lock()
+	l.hasActive = fn
+	l.mu.Unlock()
+}
+
+// SetClock overrides time.Now for unit tests.
+func (l *LANServer) SetClock(fn func() time.Time) {
+	l.mu.Lock()
+	l.now = fn
 	l.mu.Unlock()
 }
 
@@ -178,41 +287,172 @@ func (l *LANServer) IsOpen() bool {
 	return l.server != nil
 }
 
-// Hold keeps the LAN listener open for d (used during discover and pairing).
-func (l *LANServer) Hold(d time.Duration) error {
-	if d <= 0 {
-		d = LANIdleHold
-	}
-	l.mu.Lock()
-	until := time.Now().Add(d)
-	if until.After(l.holdUntil) {
-		l.holdUntil = until
-	}
-	if l.timer != nil {
-		l.timer.Stop()
-	}
-	l.timer = time.AfterFunc(time.Until(l.holdUntil)+50*time.Millisecond, func() {
-		_ = l.Reconcile()
-	})
-	l.mu.Unlock()
-	return l.Reconcile()
+// PairingAllowed reports whether incoming LAN pairing is currently enabled.
+func (l *LANServer) PairingAllowed() bool {
+	active, _ := l.PairingStatus()
+	return active
 }
 
-// Reconcile opens or closes the listener based on linked peers and holds.
-func (l *LANServer) Reconcile() error {
+// PairingStatus reports whether the explicit LAN pairing window is active and
+// when it expires.
+func (l *LANServer) PairingStatus() (bool, time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if !l.pairingUntil.IsZero() && l.now().Before(l.pairingUntil) {
+		return true, l.pairingUntil
+	}
+	return false, time.Time{}
+}
+
+// AllowPairing explicitly opens the LAN listener and enables incoming LAN
+// pairing for d (default LANPairingDuration = 5 minutes).
+func (l *LANServer) AllowPairing(d time.Duration) (time.Time, error) {
+	if d <= 0 {
+		d = LANPairingDuration
+	}
+	l.mu.Lock()
+	until := l.now().UTC().Add(d)
+	l.pairingUntil = until
+	l.scheduleReconcileLocked()
+	l.mu.Unlock()
+
+	if err := l.Reconcile(); err != nil {
+		l.mu.Lock()
+		l.pairingUntil = time.Time{}
+		l.mu.Unlock()
+		return time.Time{}, err
+	}
+	l.publishPairingState(true, until)
+	return until, nil
+}
+
+// DisablePairing closes the explicit LAN pairing window immediately and closes
+// the listener if no active LAN peer connections remain.
+func (l *LANServer) DisablePairing() {
+	l.mu.Lock()
+	wasActive := !l.pairingUntil.IsZero() && l.now().Before(l.pairingUntil)
+	l.pairingUntil = time.Time{}
+	l.mu.Unlock()
+
+	_ = l.Reconcile()
+	if wasActive {
+		l.publishPairingState(false, time.Time{})
+	}
+}
+
+// TouchInbound extends an authenticated paired peer's inbound LAN lease so the
+// listener stays open while that peer remains connected.
+func (l *LANServer) TouchInbound(peerID string) {
+	if peerID == "" {
+		return
+	}
+	l.mu.Lock()
+	l.inboundUntil[peerID] = l.now().UTC().Add(LANInboundLease)
+	l.scheduleReconcileLocked()
+	l.mu.Unlock()
+}
+
+// DropInbound removes an inbound LAN lease immediately (e.g. on peer disconnect
+// or unlink) and closes the listener if nothing else needs it.
+func (l *LANServer) DropInbound(peerID string) {
+	if peerID == "" {
+		return
+	}
+	l.mu.Lock()
+	delete(l.inboundUntil, peerID)
+	l.mu.Unlock()
+	_ = l.Reconcile()
+}
+
+// Reconcile opens or closes the listener based strictly on active LAN
+// connections and the explicit pairing window.
+func (l *LANServer) Reconcile() error {
+	l.mu.Lock()
 	if l.closed {
+		l.mu.Unlock()
 		return nil
 	}
-	want := l.store.AnyAllowsLAN() || time.Now().Before(l.holdUntil)
-	if want && l.server == nil {
-		return l.openLocked()
+	now := l.now()
+	pairingWasSet := !l.pairingUntil.IsZero()
+	pairingActive := pairingWasSet && now.Before(l.pairingUntil)
+	pairingExpired := pairingWasSet && !pairingActive
+	if pairingExpired {
+		l.pairingUntil = time.Time{}
 	}
-	if !want && l.server != nil {
+	for id, exp := range l.inboundUntil {
+		if !now.Before(exp) {
+			delete(l.inboundUntil, id)
+		}
+	}
+	hasInbound := len(l.inboundUntil) > 0
+	hasActiveFn := l.hasActive
+	l.mu.Unlock()
+
+	hasOutbound := hasActiveFn != nil && hasActiveFn()
+	want := pairingActive || hasInbound || hasOutbound
+
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return nil
+	}
+	var err error
+	if want && l.server == nil {
+		err = l.openLocked()
+	} else if !want && l.server != nil {
 		l.closeLocked()
 	}
-	return nil
+	l.scheduleReconcileLocked()
+	l.mu.Unlock()
+
+	if pairingExpired {
+		l.publishPairingState(false, time.Time{})
+	}
+	return err
+}
+
+func (l *LANServer) scheduleReconcileLocked() {
+	if l.timer != nil {
+		l.timer.Stop()
+		l.timer = nil
+	}
+	if l.closed {
+		return
+	}
+	now := l.now()
+	var earliest time.Time
+	if !l.pairingUntil.IsZero() && now.Before(l.pairingUntil) {
+		earliest = l.pairingUntil
+	}
+	for _, exp := range l.inboundUntil {
+		if now.Before(exp) && (earliest.IsZero() || exp.Before(earliest)) {
+			earliest = exp
+		}
+	}
+	if earliest.IsZero() {
+		return
+	}
+	wait := earliest.Sub(now) + 50*time.Millisecond
+	if wait < 50*time.Millisecond {
+		wait = 50 * time.Millisecond
+	}
+	l.timer = time.AfterFunc(wait, func() {
+		_ = l.Reconcile()
+	})
+}
+
+func (l *LANServer) publishPairingState(active bool, expiresAt time.Time) {
+	l.mu.Lock()
+	bus := l.bus
+	l.mu.Unlock()
+	if bus == nil {
+		return
+	}
+	payload := map[string]any{"active": active}
+	if active && !expiresAt.IsZero() {
+		payload["expires_at"] = expiresAt.UTC().Format(time.RFC3339)
+	}
+	bus.Publish(Event{Type: EventLANPairing, Data: payload})
 }
 
 func (l *LANServer) openLocked() error {
@@ -236,16 +476,10 @@ func (l *LANServer) openLocked() error {
 	for _, ln := range listeners {
 		go func(ln net.Listener) { _ = srv.Serve(ln) }(ln)
 	}
-	if l.enable && l.mdns != nil {
-		_ = l.mdns.Start()
-	}
 	return nil
 }
 
 func (l *LANServer) closeLocked() {
-	if l.mdns != nil {
-		l.mdns.Stop()
-	}
 	if l.server != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = l.server.Shutdown(ctx)
@@ -258,11 +492,13 @@ func (l *LANServer) closeLocked() {
 	l.listeners = nil
 }
 
-// Stop shuts down the listener and stops any pending idle timer.
+// Stop shuts down the listener and stops any pending timers.
 func (l *LANServer) Stop() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.closed = true
+	l.pairingUntil = time.Time{}
+	l.inboundUntil = map[string]time.Time{}
 	if l.timer != nil {
 		l.timer.Stop()
 		l.timer = nil

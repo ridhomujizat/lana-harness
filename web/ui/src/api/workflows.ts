@@ -1,4 +1,5 @@
 import { queryString, request } from "./client";
+import { isSharedEventBusEnabled, subscribeEventTopic } from "./event-bus";
 import { watchVisibility } from "./visibility";
 
 /* Workflow calls of API-WF-001 to API-WF-019 (spec #33). Types are written by
@@ -587,6 +588,24 @@ export interface WorkflowStream {
 export function openWorkflowStream(
   onChange: (change: WorkflowChange) => void
 ): WorkflowStream {
+  if (isSharedEventBusEnabled()) {
+    const unsub = subscribeEventTopic("workflows", {
+      onEvent(eventName, payload) {
+        if (eventName !== "changed" || !payload || typeof payload !== "object") {
+          return;
+        }
+        const change = payload as WorkflowChange;
+        if (typeof change.workflow_id === "string") {
+          onChange(change);
+        }
+      },
+      onResume() {
+        onChange({ workflow_id: "", refresh: true });
+      },
+    });
+    return { close: unsub };
+  }
+
   let closed = false;
   let controller: AbortController | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
