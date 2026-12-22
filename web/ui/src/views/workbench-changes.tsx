@@ -7,6 +7,7 @@ import { FileIcon } from "../ui/file-icon";
 import { readPref, savePref } from "./workbench-git-hooks";
 import { baseName, dirName, highlightLine, splitRows, unifiedRows, type DiffRow, type SplitRow, type Token } from "./workbench-git-model";
 import { useVirtualRows } from "./workbench-virtual";
+import { useWbDevice } from "./workbench-device";
 
 /* Fixed row heights the virtualiser relies on (see workbench-git.css). */
 export const LINE_H = 19;
@@ -75,6 +76,7 @@ export function DiffView({
   fileNav?: { index: number; total: number };
   onOpenFile?: (path: string) => void;
 }) {
+  const device = useWbDevice();
   const [diff, setDiff] = useState<GitDiff | null>(null);
   const [error, setError] = useState("");
   const [mode, setMode] = useState<DiffMode>(() => readPref(MODE_KEY, ["unified", "split"] as const, "unified"));
@@ -87,13 +89,13 @@ export function DiffView({
     setDiff(null);
     setError("");
     setHunk(0);
-    getGitDiff(worktree, path, scope)
+    getGitDiff(worktree, path, scope, device)
       .then((d) => !cancelled && setDiff(d))
       .catch((err) => !cancelled && setError(errorMessage(err)));
     return () => {
       cancelled = true;
     };
-  }, [worktree, path, scope, change?.add, change?.del]);
+  }, [worktree, path, scope, change?.add, change?.del, device]);
 
   const language = languageOf(path);
   const hunks = useMemo(() => diff?.hunks ?? [], [diff]);
@@ -308,6 +310,7 @@ export function ChangesTab({
   onOpenFile: (path: string) => void;
   phone?: boolean;
 }) {
+  const device = useWbDevice();
   const [counts, setCounts] = useState<Partial<Record<ScopeKind, number>>>({});
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -320,14 +323,14 @@ export function ChangesTab({
     let cancelled = false;
     SCOPES.forEach((k) => {
       if (k === scopeKind && !commit) return;
-      getGitStatus(worktree, k)
+      getGitStatus(worktree, k, device)
         .then((s) => !cancelled && setCounts((c) => (c[k] === s.totals.files ? c : { ...c, [k]: s.totals.files })))
         .catch(() => {});
     });
     return () => {
       cancelled = true;
     };
-  }, [worktree, scopeKind, commit, statusKey]);
+  }, [worktree, scopeKind, commit, statusKey, device]);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- another worktree drops the old counts
     setCounts({});

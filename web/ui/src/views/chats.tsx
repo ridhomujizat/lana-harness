@@ -175,6 +175,7 @@ export function ChatsPage({
         row.name.toLowerCase().includes(text) ||
         displayLabel(row).toLowerCase().includes(text) ||
         (row.title || "").toLowerCase().includes(text) ||
+        (row.deviceName || "").toLowerCase().includes(text) ||
         preview.toLowerCase().includes(text)
       );
     });

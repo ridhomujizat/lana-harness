@@ -372,7 +372,7 @@ describe("AccountsPanel: Claude Code", () => {
     expect(button.disabled).toBe(false);
     expect(button.title).toBe("Continue this pane's conversation on Work");
     fireEvent.click(button);
-    expect(workbench.switchWorkbenchAccount).toHaveBeenCalledWith("p1", "claude-work", "claude");
+    expect(workbench.switchWorkbenchAccount).toHaveBeenCalledWith("p1", "claude-work", "claude", undefined);
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(a.newTab).not.toHaveBeenCalled();
   });
@@ -392,7 +392,7 @@ describe("AccountsPanel: Claude Code", () => {
 
     fireEvent.click(within(row("Work")).getByRole("button", { name: /Switch here/ }));
     fireEvent.click(within(row("Work")).getByRole("button", { name: "Switch" }));
-    expect(workbench.switchWorkbenchAccount).toHaveBeenCalledWith("p1", "claude-work", "claude");
+    expect(workbench.switchWorkbenchAccount).toHaveBeenCalledWith("p1", "claude-work", "claude", undefined);
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
@@ -762,7 +762,7 @@ describe("AccountsPanel: groups, search, Antigravity", () => {
     expect(lab.disabled).toBe(false);
     expect(lab.title).toBe("Continue this pane's conversation on Agy Lab");
     fireEvent.click(lab);
-    expect(workbench.switchWorkbenchAccount).toHaveBeenCalledWith("p1", "agy-2", "agy");
+    expect(workbench.switchWorkbenchAccount).toHaveBeenCalledWith("p1", "agy-2", "agy", undefined);
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
@@ -778,7 +778,7 @@ describe("AccountsPanel: groups, search, Antigravity", () => {
     expect(workbench.switchWorkbenchAccount).not.toHaveBeenCalled();
     expect(within(row("Agy Lab")).getByText("Antigravity is working in this pane. Stop it and switch to Agy Lab?")).toBeTruthy();
     fireEvent.click(within(row("Agy Lab")).getByRole("button", { name: "Switch" }));
-    expect(workbench.switchWorkbenchAccount).toHaveBeenCalledWith("p1", "agy-2", "agy");
+    expect(workbench.switchWorkbenchAccount).toHaveBeenCalledWith("p1", "agy-2", "agy", undefined);
     expect(await within(row("Agy Lab")).findByText("Restart the Workbench to switch accounts in place")).toBeTruthy();
     fireEvent.click(within(row("Agy Lab")).getByRole("button", { name: /Open in a new tab/ }));
     expect(a.newTab).toHaveBeenLastCalledWith(
@@ -908,7 +908,7 @@ describe("AccountsPanel: Codex", () => {
     expect(work.disabled).toBe(false);
     expect(work.title).toBe("Continue this pane's conversation on Work Codex");
     fireEvent.click(work);
-    expect(workbench.switchWorkbenchAccount).toHaveBeenCalledWith("p1", "codex-work", "codex");
+    expect(workbench.switchWorkbenchAccount).toHaveBeenCalledWith("p1", "codex-work", "codex", undefined);
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
@@ -945,7 +945,7 @@ describe("AccountsPanel: Codex", () => {
     expect(within(row("Work Codex")).getByText("Codex is working in this pane. Stop it and switch to Work Codex?")).toBeTruthy();
 
     fireEvent.click(within(row("Work Codex")).getByRole("button", { name: "Switch" }));
-    expect(workbench.switchWorkbenchAccount).toHaveBeenCalledWith("p1", "codex-work", "codex");
+    expect(workbench.switchWorkbenchAccount).toHaveBeenCalledWith("p1", "codex-work", "codex", undefined);
   });
 
   it("a signed-out account links to the Router's Codex page", async () => {
@@ -1084,7 +1084,7 @@ describe("account helpers", () => {
     vi.mocked(workbench.createWorkbenchSession).mockResolvedValue({ id: "s1" } as workbench.WorkbenchSession);
     const line = "env -u CLAUDE_CONFIG_DIR -u CLAUDE_SECURESTORAGE_CONFIG_DIR claude";
     await createAccountSession("/w", line, "Sign in Home");
-    expect(workbench.createWorkbenchSession).toHaveBeenLastCalledWith({ dir: "/w", title: "Sign in Home", input: line });
+    expect(workbench.createWorkbenchSession).toHaveBeenLastCalledWith({ dir: "/w", title: "Sign in Home", input: line }, undefined);
     await createAccountSession("", line);
     const sent = vi.mocked(workbench.createWorkbenchSession).mock.lastCall?.[0];
     expect(sent).toEqual({ dir: undefined, title: undefined, input: line });
@@ -1097,7 +1097,7 @@ describe("account helpers", () => {
       title: undefined,
       input: line,
       claude_account: "claude-3",
-    });
+    }, undefined);
   });
 
   it("shellQuote single-quotes a value and escapes its single quotes", () => {

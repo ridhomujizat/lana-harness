@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { errorMessage } from "../api/client";
 import { getGitStatus, resolveGitDirs, type GitResolved, type GitScope, type GitStatus } from "../api/workbench-git";
+import { useWbDevice, wbKey } from "./workbench-device";
 
 /* Spec 66 REQ-WG-070: the git worktree of each session directory, resolved in
    batches. A module cache keeps answers across remounts; directories are
@@ -11,6 +12,7 @@ const RESOLVE_TTL_MS = 30_000;
 const resolved = new Map<string, { at: number; value: GitResolved }>();
 
 export function useGitResolve(dirs: string[]): { map: Record<string, GitResolved>; refresh: () => void; failed: boolean } {
+  const device = useWbDevice();
   const [, setTick] = useState(0);
   const key = Array.from(new Set(dirs.filter(Boolean))).sort().join("\n");
   const [nonce, setNonce] = useState(0);
@@ -19,7 +21,7 @@ export function useGitResolve(dirs: string[]): { map: Record<string, GitResolved
     const list = key ? key.split("\n") : [];
     const now = Date.now();
     const stale = list.filter((d) => {
-      const hit = resolved.get(d);
+      const hit = resolved.get(wbKey(d, device));
       return !hit || now - hit.at > RESOLVE_TTL_MS || nonce > 0;
     });
     if (!stale.length) return;
@@ -28,11 +30,11 @@ export function useGitResolve(dirs: string[]): { map: Record<string, GitResolved
     const timer = window.setTimeout(() => {
       const batches: string[][] = [];
       for (let i = 0; i < stale.length; i += 64) batches.push(stale.slice(i, i + 64));
-      Promise.all(batches.map((b) => resolveGitDirs(b)))
+      Promise.all(batches.map((b) => resolveGitDirs(b, device)))
         .then((answers) => {
           if (cancelled) return;
           const at = Date.now();
-          for (const a of answers) for (const [d, v] of Object.entries(a.dirs || {})) resolved.set(d, { at, value: v });
+          for (const a of answers) for (const [d, v] of Object.entries(a.dirs || {})) resolved.set(wbKey(d, device), { at, value: v });
           setFailed(false);
           setTick((t) => t + 1);
         })
@@ -46,7 +48,7 @@ export function useGitResolve(dirs: string[]): { map: Record<string, GitResolved
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [key, nonce]);
+  }, [device, key, nonce]);
   /* Re-resolve on a timer so branch switches inside a session show up. */
   useEffect(() => {
     const timer = window.setInterval(() => setNonce((n) => n + 1), RESOLVE_TTL_MS);
@@ -55,11 +57,11 @@ export function useGitResolve(dirs: string[]): { map: Record<string, GitResolved
   const map: Record<string, GitResolved> = {};
   const list = key ? key.split("\n") : [];
   for (const d of list) {
-    const hit = resolved.get(d);
+    const hit = resolved.get(wbKey(d, device));
     if (hit) map[d] = hit.value;
   }
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
-  return { map, refresh, failed: failed && list.some((d) => !resolved.has(d)) };
+  return { map, refresh, failed: failed && list.some((d) => !resolved.has(wbKey(d, device))) };
 }
 
 function pageVisible(): boolean {
@@ -72,13 +74,14 @@ export function useGitStatus(
   scope: GitScope,
   intervalMs: number
 ): { data: GitStatus | null; error: string; loading: boolean; refresh: () => void } {
+  const device = useWbDevice();
   const [data, setData] = useState<GitStatus | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [nonce, setNonce] = useState(0);
   const keyRef = useRef("");
   useEffect(() => {
-    const key = (worktree || "") + "\n" + scope;
+    const key = (device ?? "") + "\n" + (worktree || "") + "\n" + scope;
     if (keyRef.current !== key) {
       keyRef.current = key;
       setData(null);
@@ -93,7 +96,7 @@ export function useGitStatus(
         return;
       }
       if (first) setLoading(true);
-      getGitStatus(worktree, scope)
+      getGitStatus(worktree, scope, device)
         .then((s) => {
           if (cancelled) return;
           setData(s);
@@ -113,7 +116,7 @@ export function useGitStatus(
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [worktree, scope, intervalMs, nonce]);
+  }, [worktree, scope, intervalMs, nonce, device]);
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
   return { data, error, loading, refresh };
 }

@@ -56,6 +56,7 @@ type PeerState struct {
 // (spec 95 REQ-MDV-096, API-MDV-009).
 type StatusEventData struct {
 	ID               string     `json:"id"`
+	Name             string     `json:"name,omitempty"`
 	Host             string     `json:"host,omitempty"`
 	LANAddr          string     `json:"lan_addr,omitempty"`
 	Connected        bool       `json:"connected"`
@@ -86,6 +87,7 @@ func (ps PeerState) statusEvent() StatusEventData {
 	}
 	return StatusEventData{
 		ID:               ps.ID,
+		Name:             ps.Name,
 		Host:             ps.Host,
 		LANAddr:          ps.LANAddr,
 		Connected:        ps.Connected,
@@ -102,6 +104,7 @@ func (ps PeerState) statusEvent() StatusEventData {
 
 func (ps PeerState) equalVisible(other PeerState) bool {
 	if ps.ID != other.ID ||
+		ps.Name != other.Name ||
 		ps.Host != other.Host ||
 		ps.LANAddr != other.LANAddr ||
 		ps.Connected != other.Connected ||

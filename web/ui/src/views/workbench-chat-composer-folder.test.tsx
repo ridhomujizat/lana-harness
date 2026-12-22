@@ -132,6 +132,6 @@ describe("Composer folder tokens", () => {
     expect(container.querySelector(".wbc-pill")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "My Folder/ ok", []));
+    await waitFor(() => expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "My Folder/ ok", [], undefined, undefined));
   });
 });

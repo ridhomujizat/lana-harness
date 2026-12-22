@@ -106,10 +106,11 @@ export function switchWorkbenchAccount(
   id: string,
   account: string,
   agent: "claude" | "agy" | "codex" = "claude",
+  device?: string,
 ): Promise<WorkbenchSession> {
   return request(
     "POST",
-    "/v1/workbench/sessions/" + encodeURIComponent(id) + "/switch-account",
+    devicePath(device, "/v1/workbench/sessions/" + encodeURIComponent(id) + "/switch-account"),
     agent === "agy" ? { agy_account: account } : agent === "codex" ? { codex_account: account } : { claude_account: account },
   );
 }
@@ -122,8 +123,9 @@ export function runInWorkbenchSession(
   id: string,
   input: string,
   accounts: { claude_account?: string; agy_account?: string } = {},
+  device?: string,
 ): Promise<WorkbenchSession> {
-  return request("POST", "/v1/workbench/sessions/" + encodeURIComponent(id) + "/run", { input, ...accounts });
+  return request("POST", devicePath(device, "/v1/workbench/sessions/" + encodeURIComponent(id) + "/run"), { input, ...accounts });
 }
 
 /* Spec 84 REQ-WBR-002: the Workbench core process and whether it is older
@@ -202,8 +204,8 @@ export interface WorkbenchFolderList {
   truncated?: boolean;
 }
 
-export function listWorkbenchFolders(path: string): Promise<WorkbenchFolderList> {
-  return request("GET", "/v1/workbench/folders?path=" + encodeURIComponent(path || "~"));
+export function listWorkbenchFolders(path: string, device?: string): Promise<WorkbenchFolderList> {
+  return request("GET", devicePath(device, "/v1/workbench/folders?path=" + encodeURIComponent(path || "~")));
 }
 
 /* Spec 91 REQ-WNS-020: the folders new spaces were made in, newest first. */
@@ -218,12 +220,12 @@ export interface WorkbenchRecentFolders {
   folders: WorkbenchRecentFolder[];
 }
 
-export function getRecentFolders(): Promise<WorkbenchRecentFolders> {
-  return request("GET", "/v1/workbench/folders/recent");
+export function getRecentFolders(device?: string): Promise<WorkbenchRecentFolders> {
+  return request("GET", devicePath(device, "/v1/workbench/folders/recent"));
 }
 
-export function addRecentFolder(path: string): Promise<WorkbenchRecentFolders> {
-  return request("POST", "/v1/workbench/folders/recent", { path });
+export function addRecentFolder(path: string, device?: string): Promise<WorkbenchRecentFolders> {
+  return request("POST", devicePath(device, "/v1/workbench/folders/recent"), { path });
 }
 
 export function clearRecentFolders(): Promise<WorkbenchRecentFolders> {
@@ -250,24 +252,24 @@ export const NEW_SPACE_DEFAULTS: NewSpaceSettings = {
   last_accounts: {},
 };
 
-export function getNewSpaceSettings(): Promise<NewSpaceSettings> {
-  return request("GET", "/v1/workbench/newspace");
+export function getNewSpaceSettings(device?: string): Promise<NewSpaceSettings> {
+  return request("GET", devicePath(device, "/v1/workbench/newspace"));
 }
 
-export function setNewSpaceSettings(patch: Partial<NewSpaceSettings>): Promise<NewSpaceSettings> {
-  return request("PUT", "/v1/workbench/newspace", patch);
+export function setNewSpaceSettings(patch: Partial<NewSpaceSettings>, device?: string): Promise<NewSpaceSettings> {
+  return request("PUT", devicePath(device, "/v1/workbench/newspace"), patch);
 }
 
 export function resizeWorkbenchSession(id: string, cols: number, rows: number): Promise<unknown> {
   return request("POST", "/v1/workbench/sessions/" + encodeURIComponent(id) + "/resize", { cols, rows });
 }
 
-export function getWorkbenchLayout(): Promise<unknown> {
-  return request("GET", "/v1/workbench/layout");
+export function getWorkbenchLayout(device?: string): Promise<unknown> {
+  return request("GET", devicePath(device, "/v1/workbench/layout"));
 }
 
-export function putWorkbenchLayout(layout: unknown): Promise<unknown> {
-  return request("PUT", "/v1/workbench/layout", layout);
+export function putWorkbenchLayout(layout: unknown, device?: string): Promise<unknown> {
+  return request("PUT", devicePath(device, "/v1/workbench/layout"), layout);
 }
 
 /* Spec 61 REQ-WP-001, REQ-WP-002: the daemon reads a file a terminal pointed
@@ -290,8 +292,20 @@ export interface WorkbenchPreview {
   root?: string;
 }
 
+/* The links in a preview are paths on the laptop that answered; through a
+   linked laptop they go by its proxy. */
+export function onDevice<T extends object>(data: T, device?: string): T {
+  if (!device || !data) return data;
+  const next = { ...data } as T & { url?: string; raw_url?: string };
+  if (next.url?.startsWith("/v1/workbench/")) next.url = devicePath(device, next.url);
+  if (next.raw_url?.startsWith("/v1/workbench/")) next.raw_url = devicePath(device, next.raw_url);
+  return next;
+}
+
 export function previewWorkbenchFile(session: string, link: string, dir?: string, device?: string): Promise<WorkbenchPreview> {
-  return request("POST", devicePath(device, "/v1/workbench/preview"), { session, link, dir: dir || undefined });
+  return request<WorkbenchPreview>("POST", devicePath(device, "/v1/workbench/preview"), { session, link, dir: dir || undefined }).then((data) =>
+    onDevice(data, device)
+  );
 }
 
 /* The WebSocket URL of one attachment (REQ-WB-041). Same origin, so the
@@ -391,18 +405,18 @@ export function subscribeWorkbench(
 /* Files dropped on a terminal in a browser: the daemon saves them and returns
    their absolute paths, which the page types into the session. The macOS app
    sends real paths instead (LanaWebView). */
-export function uploadWorkbenchDrops(files: File[]): Promise<string[]> {
+export function uploadWorkbenchDrops(files: File[], device?: string): Promise<string[]> {
   const form = new FormData();
   for (const file of files) form.append("files", file, file.name);
-  return request<{ paths?: string[] }>("POST", "/v1/workbench/drops", form).then(
+  return request<{ paths?: string[] }>("POST", devicePath(device, "/v1/workbench/drops"), form).then(
     (response) => (response && response.paths) || [],
   );
 }
 
 /* Spec 69 REQ-WA-021: drop the worktree an agent reported for a session, so
    the pane follows its process directory again. */
-export function clearWorktreeReport(id: string): Promise<void> {
-  return request("DELETE", "/v1/workbench/sessions/" + encodeURIComponent(id) + "/worktree");
+export function clearWorktreeReport(id: string, device?: string): Promise<void> {
+  return request("DELETE", devicePath(device, "/v1/workbench/sessions/" + encodeURIComponent(id) + "/worktree"));
 }
 
 /* Open a local file in its default macOS app or reveal it in Finder. Refused
@@ -462,9 +476,9 @@ function claudeAccountValue(data: Partial<WorkbenchClaudeAccount> | null): Workb
   };
 }
 
-export async function getWorkbenchClaudeAccount(): Promise<WorkbenchClaudeAccount> {
+export async function getWorkbenchClaudeAccount(device?: string): Promise<WorkbenchClaudeAccount> {
   try {
-    return claudeAccountValue(await request<Partial<WorkbenchClaudeAccount> | null>("GET", "/v1/workbench/claude-account"));
+    return claudeAccountValue(await request<Partial<WorkbenchClaudeAccount> | null>("GET", devicePath(device, "/v1/workbench/claude-account")));
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) {
       return { account: BUILTIN_CLAUDE_ACCOUNT, config_dir: "", supported: false };
@@ -509,6 +523,6 @@ export interface CodexStatus {
   accounts: CodexAccount[];
 }
 
-export function getCodex(): Promise<CodexStatus> {
-  return request<CodexStatus>("GET", "/v1/router/codex");
+export function getCodex(device?: string): Promise<CodexStatus> {
+  return request<CodexStatus>("GET", devicePath(device, "/v1/router/codex"));
 }

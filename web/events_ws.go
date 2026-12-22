@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -214,6 +215,14 @@ func (s *Server) runEventWSTopic(ctx context.Context, id, topic string, send eve
 	case strings.HasPrefix(topic, "remote_rooms:"):
 		deviceID := strings.TrimPrefix(topic, "remote_rooms:")
 		s.pumpWSRemoteSSE(ctx, id, topic, deviceID, devices.FeatureChats, "/v1/rooms/stream", send)
+	case strings.HasPrefix(topic, "remote_workbench_chat:"):
+		deviceID, sessionID, _ := strings.Cut(strings.TrimPrefix(topic, "remote_workbench_chat:"), ":")
+		if sessionID == "" {
+			send(id, topic, "error", map[string]string{"message": "workbench chat unavailable"})
+			return
+		}
+		s.pumpWSRemoteSSE(ctx, id, topic, deviceID, devices.FeatureWorkbench,
+			"/v1/workbench/sessions/"+url.PathEscape(sessionID)+"/chat/stream", send)
 	case strings.HasPrefix(topic, "remote_workbench:"):
 		deviceID := strings.TrimPrefix(topic, "remote_workbench:")
 		s.pumpWSRemoteSSE(ctx, id, topic, deviceID, devices.FeatureWorkbench, "/v1/workbench/events", send)

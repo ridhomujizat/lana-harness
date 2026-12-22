@@ -11,6 +11,7 @@ import {
 } from "../app/floating-agent-store";
 import type { BubblePos, FaState } from "../app/floating-agent-store";
 import { Ic } from "../ui/icons";
+import { LaptopChip } from "../components/laptop-chip";
 import { useSheetDrag } from "../ui/sheet-drag";
 import { displayLabel } from "./agent-label";
 import { ChatList, ChatRoom, Count, Face, stackRooms, StatusLine } from "./floating-agent-panel";
@@ -304,7 +305,15 @@ function Bubble({
                 }}
               >
                 <span className="fa-fan-label">
-                  <span className="fa-name">{displayLabel(row)}</span>
+                  <span className="fa-name">
+                    {displayLabel(row)}
+                    {row.device && row.deviceName ? (
+                      <>
+                        {" "}
+                        <LaptopChip name={row.deviceName} />
+                      </>
+                    ) : null}
+                  </span>
                   <span className="fa-sub">
                     <StatusLine row={row} />
                   </span>

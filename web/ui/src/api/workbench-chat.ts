@@ -1,4 +1,5 @@
 import { request } from "./client";
+import { devicePath } from "./devices";
 import { isSharedEventBusEnabled, subscribeEventTopic } from "./event-bus";
 
 /* Spec 71: the Claude Code chat view of a Workbench pane. The daemon reads the
@@ -189,8 +190,8 @@ export interface ChatCommand {
   source: string;
 }
 
-function base(id: string): string {
-  return "/v1/workbench/sessions/" + encodeURIComponent(id) + "/chat";
+function base(id: string, device?: string): string {
+  return devicePath(device, "/v1/workbench/sessions/" + encodeURIComponent(id) + "/chat");
 }
 
 /* A dialog's lists can arrive as null (a Go nil slice); the views read
@@ -204,30 +205,30 @@ export function normalizeChatUpdate(update: ChatUpdate): ChatUpdate {
   return update;
 }
 
-export function getChat(id: string, before?: string): Promise<ChatUpdate> {
-  return request<ChatUpdate>("GET", base(id) + (before ? "?before=" + encodeURIComponent(before) : "")).then(normalizeChatUpdate);
+export function getChat(id: string, before?: string, device?: string): Promise<ChatUpdate> {
+  return request<ChatUpdate>("GET", base(id, device) + (before ? "?before=" + encodeURIComponent(before) : "")).then(normalizeChatUpdate);
 }
 
-export function chatSay(id: string, text: string, paths?: string[], force?: boolean): Promise<void> {
-  return request("POST", base(id) + "/say", { text, paths: paths && paths.length ? paths : undefined, force: force || undefined });
+export function chatSay(id: string, text: string, paths?: string[], force?: boolean, device?: string): Promise<void> {
+  return request("POST", base(id, device) + "/say", { text, paths: paths && paths.length ? paths : undefined, force: force || undefined });
 }
 
-export function chatKeys(id: string, keys: string[]): Promise<void> {
-  return request("POST", base(id) + "/keys", { keys });
+export function chatKeys(id: string, keys: string[], device?: string): Promise<void> {
+  return request("POST", base(id, device) + "/keys", { keys });
 }
 
 /* Spec 88 REQ-WCX-005: answer a Codex dialog by 0-based option index so the
    daemon can send Codex's direct shortcut key (y, p, esc) instead of arrows. */
-export function chatOption(id: string, option: number): Promise<void> {
-  return request("POST", base(id) + "/keys", { option });
+export function chatOption(id: string, option: number, device?: string): Promise<void> {
+  return request("POST", base(id, device) + "/keys", { option });
 }
 
-export function chatMode(id: string, mode: ChatMode): Promise<{ mode: string }> {
-  return request("POST", base(id) + "/mode", { mode });
+export function chatMode(id: string, mode: ChatMode, device?: string): Promise<{ mode: string }> {
+  return request("POST", base(id, device) + "/mode", { mode });
 }
 
-export function chatModel(id: string, input: { model?: string; effort?: string }): Promise<void> {
-  return request("POST", base(id) + "/model", input);
+export function chatModel(id: string, input: { model?: string; effort?: string }, device?: string): Promise<void> {
+  return request("POST", base(id, device) + "/model", input);
 }
 
 /* agy: the models its /model picker lists, each with its own effort levels
@@ -239,32 +240,32 @@ export interface ChatPickerModel {
   effort?: string;
 }
 
-export function chatModels(id: string): Promise<{ models: ChatPickerModel[] }> {
-  return request("GET", base(id) + "/models");
+export function chatModels(id: string, device?: string): Promise<{ models: ChatPickerModel[] }> {
+  return request("GET", base(id, device) + "/models");
 }
 
-export function chatCommands(id: string): Promise<{ commands: ChatCommand[] }> {
-  return request("GET", base(id) + "/commands");
+export function chatCommands(id: string, device?: string): Promise<{ commands: ChatCommand[] }> {
+  return request("GET", base(id, device) + "/commands");
 }
 
 /* Files for the `@` menu: any folder, git or not. */
-export function chatFiles(id: string, q: string): Promise<{ files: string[]; root?: string }> {
-  return request("GET", base(id) + "/files?q=" + encodeURIComponent(q));
+export function chatFiles(id: string, q: string, device?: string): Promise<{ files: string[]; root?: string }> {
+  return request("GET", base(id, device) + "/files?q=" + encodeURIComponent(q));
 }
 
-export function getChatAgent(id: string, agentId: string): Promise<ChatAgentDetail> {
-  return request("GET", base(id) + "/agents/" + encodeURIComponent(agentId));
+export function getChatAgent(id: string, agentId: string, device?: string): Promise<ChatAgentDetail> {
+  return request("GET", base(id, device) + "/agents/" + encodeURIComponent(agentId));
 }
 
-export function chatImageURL(id: string, item: string, index: number): string {
-  return base(id) + "/image?item=" + encodeURIComponent(item) + "&i=" + index;
+export function chatImageURL(id: string, item: string, index: number, device?: string): string {
+  return base(id, device) + "/image?item=" + encodeURIComponent(item) + "&i=" + index;
 }
 
 /* Opens the chat stream (REQ-WC-041). The browser's EventSource reconnects by
    itself; every (re)connect starts with a snapshot (reset: true). */
-export function subscribeChat(id: string, onUpdate: (update: ChatUpdate) => void, onError?: () => void): () => void {
+export function subscribeChat(id: string, onUpdate: (update: ChatUpdate) => void, onError?: () => void, device?: string): () => void {
   if (isSharedEventBusEnabled()) {
-    return subscribeEventTopic(`workbench_chat:${id}`, {
+    return subscribeEventTopic(device ? `remote_workbench_chat:${device}:${id}` : `workbench_chat:${id}`, {
       onEvent(eventName, payload) {
         if (eventName === "chat" && payload && typeof payload === "object") {
           onUpdate(normalizeChatUpdate(payload as ChatUpdate));
@@ -279,7 +280,7 @@ export function subscribeChat(id: string, onUpdate: (update: ChatUpdate) => void
   if (typeof EventSource === "undefined") {
     return () => {};
   }
-  const source = new EventSource(base(id) + "/stream", { withCredentials: true });
+  const source = new EventSource(base(id, device) + "/stream", { withCredentials: true });
   const handler = (message: MessageEvent) => {
     try {
       onUpdate(normalizeChatUpdate(JSON.parse(String(message.data)) as ChatUpdate));

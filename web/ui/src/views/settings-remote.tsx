@@ -155,7 +155,7 @@ function setupSteps(status: TailscaleStatus, addr: string): SetupStep[] {
           key: "running",
           state: status.installed ? "fail" : "todo",
           title: "Tailscale is stopped",
-          detail: "Open the app and turn it on. This Mac then joins your tailnet.",
+          detail: "Open the app and turn it on. This device then joins your tailnet.",
         }
   );
   steps.push(
@@ -703,7 +703,7 @@ export function SettingsRemotePage() {
                         <div className="d">
                           {row.remote
                             ? [row.device, row.login, row.ip].filter(Boolean).join(" · ")
-                            : "This Mac"}
+                            : "This device"}
                           {row.current ? " · this browser" : ""}
                         </div>
                         {row.remote ? (

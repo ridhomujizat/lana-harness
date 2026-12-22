@@ -559,6 +559,27 @@
   color: var(--text);
 }
 
+.wbp-remote-head {
+  gap: 6px;
+}
+
+.wbp-remote-ic {
+  flex: none;
+  color: var(--text-3);
+}
+
+.wbp-remote-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wbp-remote-empty {
+  padding: 4px 8px 6px;
+  font-size: 12px;
+  color: var(--text-4);
+}
+
 .wbp-space-n {
   flex: none;
   margin-left: auto;

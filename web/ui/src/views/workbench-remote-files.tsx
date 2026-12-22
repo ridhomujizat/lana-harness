@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "../api/client";
-import { devicePath } from "../api/devices";
 import {
   getGitDiff,
   getGitStatus,
@@ -33,12 +32,14 @@ export function RemoteWorkbenchFiles({
   dir,
   onClose,
   fullWidth = false,
+  hideDeviceChip = false,
 }: {
   deviceId: string;
   deviceName: string;
   dir: string;
   onClose: () => void;
   fullWidth?: boolean;
+  hideDeviceChip?: boolean;
 }) {
   const [tab, setTab] = useState<"files" | "changes">("files");
   const [cwd, setCwd] = useState(dir);
@@ -145,7 +146,7 @@ export function RemoteWorkbenchFiles({
         return;
       }
       const prev = res as WorkbenchPreview;
-      const proxiedRaw = prev.raw_url ? devicePath(deviceId, prev.raw_url) : "";
+      const proxiedRaw = prev.raw_url || "";
       if (prev.kind === "image" && proxiedRaw) {
         setViewer({ kind: "image", title: name, url: proxiedRaw });
         return;
@@ -244,7 +245,7 @@ export function RemoteWorkbenchFiles({
         }}
       >
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600 }}>
-          <LaptopChip name={deviceName} />
+          {!hideDeviceChip ? <LaptopChip name={deviceName} /> : null}
           <span>{tab === "files" ? "Files" : "Changes"}</span>
         </span>
         <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>

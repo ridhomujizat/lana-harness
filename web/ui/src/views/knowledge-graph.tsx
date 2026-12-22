@@ -277,7 +277,7 @@ export function PageSummary({
           </div>
         ) : null}
         {remoteOffline ? (
-          <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>This laptop is offline.</div>
+          <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>Remote device is offline.</div>
         ) : doc ? (
           <>
             <span className="kg-scope-chip" style={{ color: colors(scope) }}>

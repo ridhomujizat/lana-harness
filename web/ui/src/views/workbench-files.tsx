@@ -22,6 +22,7 @@ import { useVirtualRows } from "./workbench-virtual";
 import { FigcraftView } from "./workbench-figcraft";
 import { isFigcraftPath } from "./workbench-figcraft-model";
 import { DesktopOpenButtons, FilePreviewBody } from "./file-preview-body";
+import { useWbDevice } from "./workbench-device";
 
 /* Spec 66 REQ-WG-064, 065: the Files tab, a lazy tree of the worktree and a
    read-only viewer with a git gutter. */
@@ -60,6 +61,7 @@ export function FilesTab({
   reveal?: { dir: string; nonce: number } | null;
   phone?: boolean;
 }) {
+  const device = useWbDevice();
   const [tree, setTree] = useState<Tree>({});
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState("");
@@ -69,11 +71,11 @@ export function FilesTab({
   const load = useCallback(
     (dir: string) => {
       setTree((t) => ({ ...t, [dir]: "loading" }));
-      getGitTree(worktree, dir)
+      getGitTree(worktree, dir, device)
         .then((r) => setTree((t) => ({ ...t, [dir]: r.entries })))
         .catch((err) => setTree((t) => ({ ...t, [dir]: { error: errorMessage(err) } })));
     },
-    [worktree]
+    [device, worktree]
   );
 
   /* A new worktree starts from its root. */
@@ -170,7 +172,7 @@ export function FilesTab({
     }
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      searchGitFiles(worktree, q)
+      searchGitFiles(worktree, q, device)
         .then((r) => !cancelled && setHits(r.files))
         .catch(() => !cancelled && setHits([]));
     }, 150);
@@ -178,7 +180,7 @@ export function FilesTab({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, worktree]);
+  }, [device, query, worktree]);
 
   const toggle = (dir: string) => {
     const next = new Set(open);
@@ -357,6 +359,7 @@ export function FilesTab({
 /* plain: path is absolute and outside any repo (spec 70 REQ-WM-005), so it
    is read without git and has no gutter or diff. */
 export function FileView({ worktree, path, line, change, plain }: { worktree: string; path: string; line?: number; change?: GitFileChange; plain?: boolean }) {
+  const device = useWbDevice();
   const [file, setFile] = useState<GitFileContent | null>(null);
   const [error, setError] = useState("");
   const [marks, setMarks] = useState<Map<number, GutterMark>>(new Map());
@@ -369,26 +372,26 @@ export function FileView({ worktree, path, line, change, plain }: { worktree: st
     setFile(null);
     setError("");
     setMode("file");
-    (plain ? readPlainFile(path) : getGitFile(worktree, path))
+    (plain ? readPlainFile(path, device) : getGitFile(worktree, path, device))
       .then((f) => !cancelled && setFile(f))
       .catch((err) => !cancelled && setError(errorMessage(err)));
     return () => {
       cancelled = true;
     };
-  }, [worktree, path, plain]);
+  }, [worktree, path, plain, device]);
 
   useEffect(() => {
     let cancelled = false;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the gutter of the previous file must not linger
     setMarks(new Map());
     if (plain || !change || change.status === "U" || change.status === "A" || change.binary) return;
-    getGitDiff(worktree, path, "uncommitted")
+    getGitDiff(worktree, path, "uncommitted", device)
       .then((d) => !cancelled && setMarks(gutterMarks(d.hunks)))
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [worktree, path, plain, change?.add, change?.del, change?.status, change?.binary, change]);
+  }, [worktree, path, plain, change?.add, change?.del, change?.status, change?.binary, change, device]);
 
   const text = file && isTextFile(file) ? file : null;
   const lines = useMemo(() => {

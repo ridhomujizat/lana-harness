@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { RoomRow } from "../api/rooms";
 import { openRoom, showList } from "../app/floating-agent-store";
 import { Ic } from "../ui/icons";
+import { LaptopChip } from "../components/laptop-chip";
 import { EmptyState, SearchInput, Seg } from "../ui/gr8r";
 import { AgentAvatar } from "./agent-avatar";
 import { displayLabel } from "./agent-label";
@@ -190,6 +191,7 @@ export function ChatList({
         row.name.toLowerCase().includes(text) ||
         displayLabel(row).toLowerCase().includes(text) ||
         (row.title || "").toLowerCase().includes(text) ||
+        (row.deviceName || "").toLowerCase().includes(text) ||
         preview.toLowerCase().includes(text)
       );
     });
@@ -242,6 +244,7 @@ export function ChatList({
                   row={row}
                   colors={colors}
                   active={rk === current}
+                  showDeviceChip
                   onSelect={() => openRoom(rk)}
                 />
               </li>
@@ -296,7 +299,15 @@ export function ChatRoom({
         </button>
         <Face row={row} colors={colors} size={34} />
         <span className="fa-who-text">
-          <span className="fa-name">{label}</span>
+          <span className="fa-name">
+            {label}
+            {row.device && row.deviceName ? (
+              <>
+                {" "}
+                <LaptopChip name={row.deviceName} />
+              </>
+            ) : null}
+          </span>
           <span className="fa-sub">
             <StatusLine row={row} />
           </span>

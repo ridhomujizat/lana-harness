@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -468,10 +467,7 @@ func newDeviceID() (string, error) {
 func defaultDeviceName() string {
 	host, err := os.Hostname()
 	if err != nil || strings.TrimSpace(host) == "" {
-		if runtime.GOOS == "darwin" {
-			return "Mac"
-		}
-		return "Linux laptop"
+		return "Lana device"
 	}
 	host = strings.TrimSuffix(strings.TrimSpace(host), ".local")
 	return host

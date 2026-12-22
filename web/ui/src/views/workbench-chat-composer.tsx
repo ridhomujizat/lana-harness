@@ -17,6 +17,7 @@ import {
   type ChatMode,
 } from "../api/workbench-chat";
 import { CLAUDE_AGENT, pickerModelLabel, sameEffort, samePickerModel, useChatAgent, type ChatModeInfo } from "./workbench-chat-agent";
+import { useWbDevice } from "./workbench-device";
 
 /* Spec 71 REQ-WC-055 … 057: the chat composer. An outer shell with 6 px of
    padding around the field, the round send button inside the field, and the
@@ -220,6 +221,7 @@ interface MenuEntry {
 }
 
 export function Composer(props: ComposerProps) {
+  const device = useWbDevice();
   const { sessionId, cwd, locked, working, readOnly, compact } = props;
   const agent = useChatAgent();
   const [text, setText] = useState("");
@@ -307,18 +309,18 @@ export function Composer(props: ComposerProps) {
 
   useEffect(() => {
     if (trigger === "slash" && commands === null) {
-      chatCommands(sessionId)
+      chatCommands(sessionId, device)
         .then((r) => setCommands(r.commands || []))
         .catch(() => setCommands([]));
     }
-  }, [trigger, commands, sessionId]);
+  }, [trigger, commands, sessionId, device]);
 
   useEffect(() => {
     if (trigger !== "at") return;
     let cancelled = false;
     const run = async () => {
       try {
-        const r = await chatFiles(sessionId, query);
+        const r = await chatFiles(sessionId, query, device);
         if (!cancelled) {
           setFiles(r.files || []);
           setWorktree(r.root || "");
@@ -326,10 +328,10 @@ export function Composer(props: ComposerProps) {
       } catch {
         /* An older daemon without the route: fall back to the git search. */
         try {
-          const res = await resolveGitDirs([cwd]);
+          const res = await resolveGitDirs([cwd], device);
           const info = res.dirs[cwd];
           const root = isGitInfo(info) ? info.worktree : "";
-          const r = root ? await searchGitFiles(root, query) : { files: [] };
+          const r = root ? await searchGitFiles(root, query, device) : { files: [] };
           if (!cancelled) {
             setFiles(r.files || []);
             setWorktree(root || "-");
@@ -344,7 +346,7 @@ export function Composer(props: ComposerProps) {
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [trigger, query, cwd, sessionId]);
+  }, [trigger, query, cwd, sessionId, device]);
 
   const entries: MenuEntry[] = useMemo(() => {
     if (trigger === "slash") {
@@ -413,7 +415,7 @@ export function Composer(props: ComposerProps) {
     }));
     setAttachments((cur) => [...cur, ...added]);
     try {
-      const paths = await uploadWorkbenchDrops(list);
+      const paths = await uploadWorkbenchDrops(list, device);
       setAttachments((cur) => cur.map((a) => {
         const i = added.findIndex((x) => x.key === a.key);
         return i >= 0 ? { ...a, path: paths[i] } : a;
@@ -498,7 +500,7 @@ export function Composer(props: ComposerProps) {
     if ((!body && !paths.length) || disabled || uploading || busy) return;
     setBusy(true);
     try {
-      await chatSay(sessionId, body, paths);
+      await chatSay(sessionId, body, paths, undefined, device);
       props.onSent(body, attachments.filter((a) => a.image && a.url).map((a) => a.url!));
       setText("");
       setTokens([]);
@@ -511,13 +513,13 @@ export function Composer(props: ComposerProps) {
   };
 
   const keys = (k: string[]) => {
-    chatKeys(sessionId, k).catch((err) => props.onError(errorMessage(err)));
+    chatKeys(sessionId, k, device).catch((err) => props.onError(errorMessage(err)));
   };
 
   const pickMode = (m: ChatMode) => {
     setMenu(null);
     setPendingMode({ value: m, base: props.mode });
-    chatMode(sessionId, m).catch((err) => {
+    chatMode(sessionId, m, device).catch((err) => {
       setPendingMode(null);
       props.onError(errorMessage(err));
     });
@@ -530,7 +532,7 @@ export function Composer(props: ComposerProps) {
     setMenu(open ? "model" : null);
     if (!open || agyModels || agyLoading) return;
     setAgyLoading(true);
-    chatModels(sessionId)
+    chatModels(sessionId, device)
       .then((r) => setAgyModels(r.models))
       .catch((err) => {
         setMenu(null);
@@ -544,7 +546,7 @@ export function Composer(props: ComposerProps) {
       setMenu(null);
     }
     if (effort) setPendingEffort({ value: effort, base: props.effort });
-    chatModel(sessionId, effort ? { model, effort } : { model })
+    chatModel(sessionId, effort ? { model, effort } : { model }, device)
       /* Keep the list: the menu can still be open (an effort pick leaves it
          open), and the list is only read when the menu opens. */
       .then(() =>
@@ -571,7 +573,7 @@ export function Composer(props: ComposerProps) {
       setMenu(null);
     }
     if (input.effort) setPendingEffort({ value: input.effort, base: props.effort });
-    chatModel(sessionId, input).catch((err) => {
+    chatModel(sessionId, input, device).catch((err) => {
       if (input.model) setPendingModel(null);
       if (input.effort) setPendingEffort(null);
       props.onError(errorMessage(err));
@@ -1065,7 +1067,7 @@ export function Composer(props: ComposerProps) {
               disabled={disabled || working}
               onClick={() => {
                 setMenu(null);
-                chatSay(sessionId, "/compact").catch((err) => props.onError(errorMessage(err)));
+                chatSay(sessionId, "/compact", undefined, undefined, device).catch((err) => props.onError(errorMessage(err)));
               }}
             >
               Compact now <span>/compact</span>

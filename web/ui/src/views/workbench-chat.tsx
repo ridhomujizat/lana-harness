@@ -25,6 +25,7 @@ import { CLAUDE_TESTED_VERSION, ackVersion, ackedVersion, isUntestedClaude } fro
 import { ChatAgentContext, agyModelLabel, chatAgentInfo, codexModelLabel, useChatAgent } from "./workbench-chat-agent";
 import { takeNativeDragPaths, type NativeDrag } from "./workbench-model";
 import { ToolResultCard, workbenchToolMeta } from "./tool-cards";
+import { useWbDevice, wbKey } from "./workbench-device";
 
 /* Spec 71: the Claude Code chat view of a Workbench pane. It reads the
    daemon's chat stream (the transcript plus a mirror of the screen) and is
@@ -646,16 +647,17 @@ export function splitImagePaths(text: string): { text: string; images: string[] 
 const previewCache = new Map<string, Promise<string>>();
 
 function PathImage({ path }: { path: string }) {
+  const device = useWbDevice();
   const { sessionId } = useContext(TasksContext);
   const open = useContext(OpenFileContext);
   const [src, setSrc] = useState("");
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let alive = true;
-    const key = sessionId + "\u0000" + path;
+    const key = wbKey(sessionId, device) + "\u0000" + path;
     let p = previewCache.get(key);
     if (!p) {
-      p = previewWorkbenchFile(sessionId, path).then((d) => d.raw_url || d.url);
+      p = previewWorkbenchFile(sessionId, path, undefined, device).then((d) => d.raw_url || d.url);
       previewCache.set(key, p);
       p.catch(() => previewCache.delete(key));
     }
@@ -663,7 +665,7 @@ function PathImage({ path }: { path: string }) {
     return () => {
       alive = false;
     };
-  }, [sessionId, path]);
+  }, [sessionId, path, device]);
   const name = path.replace(/^.*\//, "");
   if (failed) return <span className="wbc-img-missing">{name}</span>;
   return (
@@ -728,6 +730,7 @@ function CopyButton({ text, label = "Copy reply" }: { text: string; label?: stri
 }
 
 const BlockView = memo(function BlockView({ block, sessionId, replyText }: { block: Block; sessionId: string; replyText: string }) {
+  const device = useWbDevice();
   const agent = useChatAgent();
   switch (block.type) {
     case "user": {
@@ -738,7 +741,7 @@ const BlockView = memo(function BlockView({ block, sessionId, replyText }: { blo
             <div className="wbc-user-images">
               {it.images.map((img) => {
                 const [line, idx] = img.ref.split(/:(?=[^:]*$)/);
-                return <img key={img.ref} src={chatImageURL(sessionId, line || img.ref, Number(idx || 0))} alt="" loading="lazy" />;
+                return <img key={img.ref} src={chatImageURL(sessionId, line || img.ref, Number(idx || 0), device)} alt="" loading="lazy" />;
               })}
             </div>
           ) : null}
@@ -833,6 +836,7 @@ export function replyTexts(blocks: Block[]): Map<string, string> {
 }
 
 export function ChatPane(props: ChatPaneProps) {
+  const device = useWbDevice();
   const { sessionId, session, active, readOnly, compact } = props;
   const [items, setItems] = useState<ChatItem[]>([]);
   const [meta, setMeta] = useState<ChatMeta | null>(null);
@@ -875,12 +879,12 @@ export function ChatPane(props: ChatPaneProps) {
   useEffect(() => {
     if (!active) return;
     let stopped = false;
-    const stop = subscribeChat(sessionId, (u) => !stopped && apply(u));
+    const stop = subscribeChat(sessionId, (u) => !stopped && apply(u), undefined, device);
     return () => {
       stopped = true;
       stop();
     };
-  }, [sessionId, active, apply]);
+  }, [sessionId, active, apply, device]);
 
   /* A sent message shows until the transcript has a new matching item (REQ-WC-053). */
   const shownPending = useMemo(() => filterPending(pending, items), [pending, items]);
@@ -904,7 +908,7 @@ export function ChatPane(props: ChatPaneProps) {
     const first = items[0];
     if (!first) return;
     try {
-      const u = await getChat(sessionId, first.id);
+      const u = await getChat(sessionId, first.id, device);
       const older = u.items ?? [];
       setItems((cur) => [...older.filter((o) => !cur.some((c) => c.id === o.id)), ...cur]);
       setState((s) => ({ ...s, truncated: !!u.truncated_before }));
@@ -922,8 +926,8 @@ export function ChatPane(props: ChatPaneProps) {
   };
 
   const actions: CardActions = {
-    keys: (k) => runKey(() => chatKeys(sessionId, k)),
-    option: (index) => runKey(() => chatOption(sessionId, index)),
+    keys: (k) => runKey(() => chatKeys(sessionId, k, device)),
+    option: (index) => runKey(() => chatOption(sessionId, index, device)),
     openTerminal: props.onOpenTerminal,
     disabled: readOnly || keyBusy,
   };
@@ -1049,6 +1053,12 @@ export function ChatPane(props: ChatPaneProps) {
         }
         /* A folder may bring no File at all: the native paths still count. */
         const paths = Array.from(e.dataTransfer.types).includes("Files") ? takeNativeDragPaths(holder, Date.now()) : null;
+        /* The app's paths are on this laptop: a linked one gets the files. */
+        if (device && paths) {
+          if (list.length && !dirs.length) setDrops({ files: list });
+          else setToast("Only files can be dropped on a linked laptop's chat.");
+          return;
+        }
         if (paths || list.length) {
           setDrops({ files: list, paths: paths ?? undefined, dirs: dirs.length ? dirs : undefined });
         } else {

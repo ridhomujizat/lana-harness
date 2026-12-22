@@ -2,19 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import { hasDeviceFeature, useOnlineDevices } from "../api/devices";
 import { LaptopChip } from "../components/laptop-chip";
-import { RemoteWorkbenchFiles } from "./workbench-remote-files";
 import { errorMessage, ApiError } from "../api/client";
 import {
   addRecentFolder,
   createWorkbenchSession,
   getCodex,
-  getWorkbenchLayout,
   killWorkbenchSession,
-  listWorkbenchSessions,
   previewWorkbenchFile,
-  putWorkbenchLayout,
   restartWorkbenchSession,
-  subscribeWorkbench,
   type CodexAccount,
   type WorkbenchPreview,
   type WorkbenchSession,
@@ -33,16 +28,10 @@ import {
   age,
   closeTab,
   ctrlKey,
-  emptyLayout,
-  focusAfterClose,
   focusPane,
-  forgetFocus,
   isAgent,
-  noteFocus,
   locate,
-  mergeRemote,
   paneSessions,
-  parseLayout,
   removeSession,
   removeSpace,
   selectSpace,
@@ -82,14 +71,14 @@ import {
 import { TermPane, type SendInput } from "./workbench-term";
 import { ChatPane } from "./workbench-chat";
 import { chatSupport, setPaneView, togglePaneView, usePaneView } from "./workbench-chat-view";
-import { prune as pruneTermCache } from "./workbench-term-cache";
+import { WbDeviceContext, useWbDevice, wbKey } from "./workbench-device";
+import { WorkbenchHub, storeState, type Sessions, type SessionChange, type WorkbenchStore } from "./workbench-store";
 import { WbGitContext, useWbGit, useWorkbenchGit } from "./workbench-git-state";
-import { emitGitRootEvent } from "../api/workbench-git";
 import { baseName, isUnder, repoDisplay } from "./workbench-git-model";
 import { ProgramTile, TabTiles, programKey } from "./workbench-tile";
 import { WorkbenchUsageButton, WorkbenchUsagePanel } from "./workbench-usage";
 import { AccountsPanel, AccountsPopover, AgentHookNotice, accountLine, agyLine, codexLine, createAccountSession, type AccountActions } from "./workbench-accounts";
-import { FREE_TEXT_OPTION, WorkbenchPanel, cleanDialogText, useLiveDialog } from "./workbench-panel";
+import { FREE_TEXT_OPTION, WorkbenchPanel, cleanDialogText, useLiveDialog, type RemoteWorkbenchDevice } from "./workbench-panel";
 import type { GitTab } from "./workbench-git-panel";
 import { chatKeys, chatOption } from "../api/workbench-chat";
 import { pickKeys } from "./workbench-chat-cards";
@@ -141,8 +130,6 @@ function deepLinkDir(prop?: string): string {
   if (index < 0) return "";
   return new URLSearchParams(hash.slice(index + 1)).get("dir") || "";
 }
-
-type Sessions = Record<string, WorkbenchSession>;
 
 /* ------------------------------------------------------------------ */
 /* Small pieces                                                        */
@@ -494,6 +481,7 @@ function PaneView({
   movable?: boolean;
 }) {
   const access = usePaneAccess();
+  const device = useWbDevice();
   const status = statusOf(session);
   /* Spec 71: a Claude pane can show its terminal or a chat of the same
      process. */
@@ -683,7 +671,7 @@ function PaneView({
               changes, and the chat's own state (pending sends, draft,
               attachments) must not follow it to another pane. */}
           <ChatPane
-            key={id}
+            key={wbKey(id, device)}
             sessionId={id}
             session={session}
             active={view === "chat"}
@@ -697,8 +685,9 @@ function PaneView({
         {session ? (
           <div className="wb-term-host" style={{ width: "100%", height: "100%" }}>
           <TermPane
-            key={id + ":" + session.pid + ":" + access.mode}
+            key={wbKey(id, device) + ":" + session.pid + ":" + access.mode}
             sessionId={id}
+            device={device}
             mode={access.mode}
             pid={session.pid}
             onControlLost={access.onControlLost}
@@ -1070,6 +1059,7 @@ function PhoneTabBar({ active, changeCount, onSelect }: { active: PhoneBarTab; c
    with question tabs is answered in the terminal (or the chat). */
 function PhoneAnswerCard({ id, session, onOpenChat }: { id: string; session: WorkbenchSession; onOpenChat?: () => void }) {
   const access = usePaneAccess();
+  const device = useWbDevice();
   const readOnly = access.mode !== "control";
   const dialog = useLiveDialog(session);
   const [sending, setSending] = useState(false);
@@ -1079,7 +1069,7 @@ function PhoneAnswerCard({ id, session, onOpenChat }: { id: string; session: Wor
   const pick = (index: number) => {
     if (readOnly || sending) return;
     setSending(true);
-    const req = session.agent === "codex" ? chatOption(id, index) : chatKeys(id, pickKeys(dialog, index));
+    const req = session.agent === "codex" ? chatOption(id, index, device) : chatKeys(id, pickKeys(dialog, index), device);
     req
       .catch(() => {
         /* The card stays; the terminal shows what happened. */
@@ -1611,6 +1601,37 @@ function saveDeskFont(n: number): void {
   }
 }
 
+const NO_SESSIONS: Sessions = {};
+
+/* A laptop's sessions with their done marks (kept by wbKey). */
+function withDone(list: Sessions, done: ReadonlySet<string>, device?: string): Sessions {
+  if (done.size === 0) return list;
+  const next: Sessions = { ...list };
+  for (const s of Object.values(list)) if (done.has(wbKey(s.id, device))) next[s.id] = { ...s, done: true };
+  return next;
+}
+
+function useDoneMarks(list: Sessions, done: ReadonlySet<string>, device?: string): Sessions {
+  return useMemo(() => withDone(list, done, device), [list, done, device]);
+}
+
+/* The folders of the open terminals in every space (spec 91 REQ-WNS-004). */
+function openFolders(layout: WbLayout, sessions: Sessions): LauncherFolder[] {
+  const out: LauncherFolder[] = [];
+  const seen = new Set<string>();
+  for (const sp of layout.spaces) {
+    for (const id of sp.tabs.flatMap(tabSessions)) {
+      const dir = sessionDirOf(sessions[id]);
+      if (!dir || seen.has(dir)) continue;
+      seen.add(dir);
+      const shown = dir.replace(/^\/(Users|home)\/[^/]+/, "~");
+      const where = folderName(dir) === "~" ? "Home folder" : shown;
+      out.push({ path: dir, label: folderName(dir) || dir, detail: where + " · space " + spaceLabel(sp, sessions), color: sp.color });
+    }
+  }
+  return out;
+}
+
 /* The pane boxes on screen, for ⌥⌘ arrows. */
 function paneRects(): { id: string; left: number; top: number; right: number; bottom: number }[] {
   return Array.from(document.querySelectorAll<HTMLElement>(".wb-workspace .wb-pane[data-session]")).map((el) => {
@@ -1658,32 +1679,33 @@ interface RouterAccounts {
   codex: CodexAccount[];
 }
 
-const NO_ACCOUNTS: RouterAccounts = { claude: [], agy: [], agyBinary: "", codex: [] };
+async function readRouterAccounts(device?: string): Promise<RouterAccounts> {
+  const [claude, agy, codex] = await Promise.all([
+    getClaudeAgent(device).catch(() => null),
+    getAntigravity(device).catch(() => null),
+    getCodex(device).catch(() => null),
+  ]);
+  return {
+    claude: claude?.accounts ?? [],
+    agy: agy?.accounts ?? [],
+    agyBinary: agy?.binary ?? "",
+    codex: codex?.accounts ?? [],
+  };
+}
 
-function useRouterAccounts(enabled: boolean, wantKey: string): { accounts: RouterAccounts | null; reload: () => Promise<RouterAccounts> } {
-  const [accounts, setAccounts] = useState<RouterAccounts | null>(null);
-  const reload = useCallback(async () => {
-    const [claude, agy, codex] = await Promise.all([
-      getClaudeAgent().catch(() => null),
-      getAntigravity().catch(() => null),
-      getCodex().catch(() => null),
-    ]);
-    const next: RouterAccounts = {
-      claude: claude?.accounts ?? [],
-      agy: agy?.accounts ?? [],
-      agyBinary: agy?.binary ?? "",
-      codex: codex?.accounts ?? [],
-    };
-    setAccounts(next);
-    return next;
-  }, []);
+/* The accounts of the laptop on screen. */
+function useRouterAccounts(enabled: boolean, wantKey: string, device: string | undefined): RouterAccounts | null {
+  const [read, setRead] = useState<{ device?: string; accounts: RouterAccounts } | null>(null);
   const asked = useRef<string | null>(null);
   useEffect(() => {
-    if (!enabled || asked.current === wantKey) return;
-    asked.current = wantKey;
-    void reload();
-  }, [enabled, wantKey, reload]);
-  return { accounts, reload };
+    const key = wbKey(wantKey, device);
+    if (!enabled || asked.current === key) return;
+    asked.current = key;
+    void readRouterAccounts(device).then((accounts) => {
+      if (asked.current === key) setRead({ device, accounts });
+    });
+  }, [enabled, wantKey, device]);
+  return read && read.device === device ? read.accounts : null;
 }
 
 /* Finds a launcher account by its Router name, else its label or shown name. */
@@ -1733,112 +1755,51 @@ function paneAccount(
   return { name: emailText(folderName(dir)), tip: "Runs under " + dir.replace(/^\/Users\/[^/]+/, "~") + "\nSwitch here or open another account" };
 }
 
+/* Spec 95: the linked laptop on screen. Its last known name stays for when it
+   goes offline. */
+interface WbTarget {
+  id: string;
+  name: string;
+}
+
 export function WorkbenchPage({ dir }: { dir?: string } = {}) {
+  const [target, setTarget] = useState<WbTarget | null>(null);
+  return (
+    <WbDeviceContext.Provider value={target?.id}>
+      <WorkbenchView dir={dir} target={target} setTarget={setTarget} />
+    </WbDeviceContext.Provider>
+  );
+}
+
+function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTarget | null; setTarget: (t: WbTarget | null) => void }) {
   const emailText = useEmailText();
-  const onlineWbDevices = useOnlineDevices().filter((d) =>
-    hasDeviceFeature(d, "workbench")
-  );
-  const onlineWbKey = onlineWbDevices.map((d) => d.id).join(",");
-  const [remoteSessions, setRemoteSessions] = useState<
-    Record<string, { deviceId: string; deviceName: string; sessions: WorkbenchSession[] }>
-  >({});
-  const [activeRemote, setActiveRemote] = useState<{
-    deviceId: string;
-    deviceName: string;
-    session: WorkbenchSession;
-  } | null>(null);
-  const [remoteFilesOpen, setRemoteFilesOpen] = useState(false);
+  const device = useWbDevice();
+  const [hub] = useState(() => new WorkbenchHub());
+  const snap = useSyncExternalStore(hub.subscribe, hub.snapshot, hub.snapshot);
+  const allOnline = useOnlineDevices();
+  const onlineWbDevices = useMemo(() => allOnline.filter((d) => hasDeviceFeature(d, "workbench")), [allOnline]);
+  const onlineKey = onlineWbDevices.map((d) => d.id).join(",");
+  useEffect(() => hub.sync(onlineKey ? onlineKey.split(",") : []), [hub, onlineKey]);
   useEffect(() => {
-    const ids = new Set(onlineWbDevices.map((d) => d.id));
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- drops sessions of laptops that went offline
-    setRemoteSessions((prev) => {
-      const next: typeof prev = {};
-      let changed = false;
-      for (const [k, v] of Object.entries(prev)) {
-        if (ids.has(k)) next[k] = v;
-        else changed = true;
-      }
-      return changed ? next : prev;
-    });
-    if (onlineWbDevices.length === 0) {
-      return undefined;
-    }
-    const cleanups: Array<() => void> = [];
-    for (const dev of onlineWbDevices) {
-      let alive = true;
-      const loadDev = () => {
-        listWorkbenchSessions(dev.id)
-          .then((res) => {
-            if (!alive) return;
-            setRemoteSessions((prev) => ({
-              ...prev,
-              [dev.id]: {
-                deviceId: dev.id,
-                deviceName: dev.name,
-                sessions: res.sessions || [],
-              },
-            }));
-          })
-          .catch(() => {});
-      };
-      loadDev();
-      const stop = subscribeWorkbench(
-        (ev) => {
-          if (ev.type === "session.removed") {
-            setRemoteSessions((prev) => {
-              const cur = prev[dev.id];
-              if (!cur) return prev;
-              return {
-                ...prev,
-                [dev.id]: {
-                  ...cur,
-                  sessions: cur.sessions.filter((s) => s.id !== ev.session.id),
-                },
-              };
-            });
-          } else if (ev.type === "session.created" || ev.type === "session.updated") {
-            setRemoteSessions((prev) => {
-              const cur = prev[dev.id] || {
-                deviceId: dev.id,
-                deviceName: dev.name,
-                sessions: [],
-              };
-              const exists = cur.sessions.some((s) => s.id === ev.session.id);
-              return {
-                ...prev,
-                [dev.id]: {
-                  ...cur,
-                  sessions: exists
-                    ? cur.sessions.map((s) => (s.id === ev.session.id ? ev.session : s))
-                    : [...cur.sessions, ev.session],
-                },
-              };
-            });
-          }
-        },
-        loadDev,
-        dev.id
-      );
-      cleanups.push(() => {
-        alive = false;
-        stop();
-      });
-    }
+    hub.local.start();
     return () => {
-      for (const fn of cleanups) fn();
+      hub.local.stop();
+      hub.sync([]);
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onlineWbKey]);
-  const activeRemoteOnline = Boolean(
-    activeRemote && onlineWbDevices.some((d) => d.id === activeRemote.deviceId)
-  );
-  const currentRemoteSession = activeRemote
-    ? remoteSessions[activeRemote.deviceId]?.sessions.find((s) => s.id === activeRemote.session.id) ?? activeRemote.session
-    : null;
-  const currentRemoteDir = currentRemoteSession ? currentRemoteSession.cwd || currentRemoteSession.dir : "";
-  if (activeRemote && !activeRemoteOnline && remoteFilesOpen) {
-    setRemoteFilesOpen(false);
-  }
+  }, [hub]);
+  const onlineTarget = device ? onlineWbDevices.find((d) => d.id === device) : undefined;
+  /* Offline: the page stays on that laptop and does nothing at all; it never
+     falls back to this one (REQ-MDV-033). */
+  const offline = Boolean(device) && !onlineTarget;
+  const deviceName = onlineTarget?.name || target?.name || "";
+  /* Everything below reads and changes this one store. */
+  const store = hub.store(device);
+  const { layout, sessions: liveSessions, loaded, error } = storeState(snap, device);
+  const show = (id: string | undefined) => {
+    if (id === device) return;
+    const dev = id ? onlineWbDevices.find((d) => d.id === id) : undefined;
+    setTarget(id ? { id, name: dev?.name || "Laptop" } : null);
+  };
   const requestedDir = deepLinkDir(dir);
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
   /* Spec 57 (REQ-RA-085): a remote browser attaches in view mode until it
@@ -1906,21 +1867,23 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
       if (!next) setPanelOpen(false);
     }, LAYOUT_MOTION_MS);
   };
-  const [liveSessions, setSessions] = useState<Sessions>({});
-  const sessionsRef = useRef(liveSessions);
   /* herdr's "done": agents that finished while their pane was not in view.
      Kept per browser; cleared when the pane is focused in a focused window. */
   const [doneIds, setDoneIds] = useState<Set<string>>(readDone);
   useEffect(() => saveDone(doneIds), [doneIds]);
-  const sessions = useMemo<Sessions>(() => {
-    if (doneIds.size === 0) return liveSessions;
-    const next: Sessions = { ...liveSessions };
-    for (const id of doneIds) {
-      const s = next[id];
-      if (s) next[id] = { ...s, done: true };
-    }
-    return next;
-  }, [liveSessions, doneIds]);
+  const sessions = useDoneMarks(liveSessions, doneIds, device);
+  /* This laptop's own, for the panel and the launcher while a linked one is
+     on screen. */
+  const localLayout = snap.local.layout;
+  const localSessions = useDoneMarks(snap.local.sessions, doneIds);
+  const remoteWbDevices = useMemo<RemoteWorkbenchDevice[]>(
+    () =>
+      onlineWbDevices.map((dev) => {
+        const state = storeState(snap, dev.id);
+        return { deviceId: dev.id, deviceName: dev.name, layout: state.layout, sessions: withDone(state.sessions, doneIds, dev.id) };
+      }),
+    [onlineWbDevices, snap, doneIds]
+  );
   const [windowActive, setWindowActive] = useState(readWindowActive);
   useEffect(() => {
     const sync = () => setWindowActive(readWindowActive());
@@ -1935,9 +1898,6 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
   }, []);
   const [deskFont, setDeskFont] = useState(readDeskFont);
   const chimedAt = useRef<Record<string, number>>({});
-  /* When each session started working, as this page saw it (for the pane's
-     "Working · 4m" pill); absent for one already working at load. */
-  const workingSince = useRef<Map<string, number>>(new Map());
   const [soundOn, setSoundOn] = useState(soundEnabled);
   useEffect(() => {
     /* Browsers allow audio only after a gesture: unlock on the first one. */
@@ -1949,12 +1909,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
       window.removeEventListener("keydown", unlock);
     };
   }, []);
-  useEffect(() => {
-    sessionsRef.current = liveSessions;
-  }, [liveSessions]);
-  const [layout, setLayoutState] = useState<WbLayout>(emptyLayout());
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState("");
+  const setError = (message: string, on: WorkbenchStore = store) => on.setError(message);
   /* A preview that could not open (spec 61 REQ-WP-011): a notice with a close
      button, not the load error's Retry; it also goes away on its own. */
   const [previewNotice, setPreviewNotice] = useState("");
@@ -1969,22 +1924,11 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
      (set once the git hook below exists). */
   const showPreviewRef = useRef<(sessionId: string, data: WorkbenchPreview) => void>(() => {});
   const [phoneView, setPhoneView] = useState<"home" | "space">("home");
-  const layoutRef = useRef(layout);
-  const savedRef = useRef("");
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
-  /* Spec 61 REQ-WP-022: the pane focus history of each tab, kept in memory, so
-     closing the focused pane gives the focus back to the pane the user used
-     before it. Spec 61 REQ-WP-023: a pane fades in when it is made and out
-     when it is closed. */
-  const focusHistory = useRef<Map<string, string[]>>(new Map());
-  const lastFocus = useRef<Map<string, string>>(new Map());
   const [closing, setClosing] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [entering, setEntering] = useState<ReadonlySet<string>>(() => new Set<string>());
-  const closingRef = useRef(closing);
   useEffect(() => {
-    closingRef.current = closing;
-  }, [closing]);
+    store.setClosing(closing);
+  }, [store, closing]);
   const fadeTimers = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   useEffect(
     () => () => {
@@ -1992,13 +1936,6 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
     },
     []
   );
-  const forgetSession = useCallback((sessionId: string) => {
-    for (const [tabId, ids] of focusHistory.current) {
-      const kept = forgetFocus(ids, sessionId);
-      if (kept.length) focusHistory.current.set(tabId, kept);
-      else focusHistory.current.delete(tabId);
-    }
-  }, []);
   const markEntering = useCallback((id: string) => {
     setEntering((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
     const timer = setTimeout(() => {
@@ -2013,49 +1950,29 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
     fadeTimers.current.add(timer);
   }, []);
 
-  const commit = useCallback((next: WbLayout) => {
-    layoutRef.current = next;
-    setLayoutState(next);
-    clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      const json = JSON.stringify(next);
-      if (json === savedRef.current) return;
-      savedRef.current = json;
-      putWorkbenchLayout(next).catch((err) => setError(errorMessage(err)));
-    }, 250);
-  }, []);
-
-  const update = useCallback((fn: (l: WbLayout) => WbLayout) => commit(fn(layoutRef.current)), [commit]);
-
-  /* Spec 61 REQ-WP-022: record the focused pane of every tab, so closing one
-     can give the focus back to the pane the user used before it. */
-  useEffect(() => {
-    for (const sp of layout.spaces) {
-      for (const t of sp.tabs) {
-        const f = t.focus;
-        if (!f || lastFocus.current.get(t.id) === f) continue;
-        lastFocus.current.set(t.id, f);
-        focusHistory.current.set(t.id, noteFocus(focusHistory.current.get(t.id) ?? [], f));
-      }
-    }
-  }, [layout]);
+  const update = (fn: (l: WbLayout) => WbLayout) => store.update(fn);
 
   /* Spec 61 REQ-WP-011: ask the daemon to read a path a terminal pointed at.
      The space's folder rides along as the relative-path fallback. A 404/403
      shows a short notice and opens nothing. */
-  const openPreview = useCallback((sessionId: string, link: string, fallback?: string) => {
-    const where = locate(layoutRef.current, sessionId);
-    const dir = where ? spaceCwd(where.space, sessionsRef.current) || where.space.dir : "";
+  const deviceRef = useRef(device);
+  useEffect(() => {
+    deviceRef.current = device;
+  }, [device]);
+  const openPreview = (sessionId: string, link: string, fallback?: string) => {
+    const where = locate(store.state.layout, sessionId);
+    const dir = where ? spaceCwd(where.space, store.state.sessions) || where.space.dir : "";
     /* A path joined from wrapped lines falls back to the piece that was
        clicked; when both are missing, the notice names the joined path. */
-    previewWorkbenchFile(sessionId, link, dir)
+    previewWorkbenchFile(sessionId, link, dir, device)
       .catch((err) => {
         if (!fallback || !(err instanceof ApiError) || err.status !== 404) throw err;
-        return previewWorkbenchFile(sessionId, fallback, dir).catch(() => {
+        return previewWorkbenchFile(sessionId, fallback, dir, device).catch(() => {
           throw err;
         });
       })
       .then((data) => {
+        if (deviceRef.current !== device) return;
         /* A folder outside any git repo opens as a plain tree in Files. */
         setPreviewNotice("");
         showPreviewRef.current(sessionId, data);
@@ -2070,112 +1987,33 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
           setPreviewNotice(errorMessage(err));
         }
       });
-  }, []);
+  };
 
-  const load = useCallback(async () => {
-    try {
-      const [list, rawLayout] = await Promise.all([listWorkbenchSessions(), getWorkbenchLayout()]);
-      const map: Sessions = {};
-      for (const s of list.sessions || []) map[s.id] = s;
-      setSessions(map);
-      let next = parseLayout(rawLayout);
-      savedRef.current = JSON.stringify(next);
-      /* Drop panes whose session no longer exists in the core. */
-      const placed = next.spaces.flatMap((s) => s.tabs.flatMap(tabSessions));
-      for (const id of placed) {
-        if (!map[id]) next = removeSession(next, id);
-      }
-      if (!next.spaces.length) next = addSpace(next, "~", "");
-      commit(next);
-      setError("");
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setLoaded(true);
+  /* A session that changed on any laptop: its done mark, and the chime (this
+     laptop's, and the one on screen). */
+  const onSession: SessionChange = (before, after, id, from) => {
+    const key = wbKey(id, from.device);
+    if (!after) {
+      setDoneIds((prev) => dropDone(prev, key));
+      return;
     }
-  }, [commit]);
-
+    const finished = before?.state === "working" && after.state === "idle";
+    if (after.state === "working" || after.state === "exited" || after.needs_you) {
+      setDoneIds((prev) => dropDone(prev, key));
+    } else if (finished && isAgent(after) && !(from.device === deviceRef.current && inView(from.state.layout, id))) {
+      setDoneIds((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
+    }
+    if (!before || !after.agent || (from.device && from.device !== deviceRef.current)) return;
+    const now = Date.now();
+    const kind = !before.needs_you && after.needs_you ? "needs" : finished ? "done" : null;
+    if (kind && now - (chimedAt.current[key] || 0) > 10000) {
+      chimedAt.current[key] = now;
+      chime(kind);
+    }
+  };
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the fetch is async; state lands after the await.
-    void load();
-    const stop = subscribeWorkbench(
-      (event) => {
-        if (event.type === "git.root") {
-          /* Spec 70 REQ-WM-083: the panel's root view listens on this hub. */
-          emitGitRootEvent(event);
-          return;
-        }
-        if (event.type === "layout.changed") {
-          const json = JSON.stringify(event.layout);
-          if (json === savedRef.current) return;
-          const next = mergeRemote(layoutRef.current, parseLayout(event.layout));
-          savedRef.current = json;
-          layoutRef.current = next;
-          setLayoutState(next);
-          return;
-        }
-        if (event.type === "session.removed") {
-          /* Spec 61 REQ-WP-022: a session that goes away gives its tab's focus
-             to the pane the user used before it, the same as a close. */
-          const gone = event.session.id;
-          const where = locate(layoutRef.current, gone);
-          if (where) {
-            const next = focusAfterClose(
-              focusHistory.current.get(where.tab.id) ?? [],
-              tabSessions(where.tab),
-              where.tab.focus,
-              gone,
-              closingRef.current
-            );
-            update((l) => {
-              const moved =
-                where.tab.focus === gone && next && next !== gone
-                  ? focusPane(l, where.space.id, where.tab.id, next)
-                  : l;
-              return removeSession(moved, gone);
-            });
-          }
-          forgetSession(gone);
-          setSessions((prev) => {
-            const next = { ...prev };
-            delete next[event.session.id];
-            return next;
-          });
-          setDoneIds((prev) => dropDone(prev, event.session.id));
-          return;
-        }
-        const before = sessionsRef.current[event.session.id];
-        const after = event.session;
-        if (after.state === "working") {
-          if (before && before.state !== "working") workingSince.current.set(after.id, Date.now());
-        } else {
-          workingSince.current.delete(after.id);
-        }
-        if (after.state === "working" || after.state === "exited" || after.needs_you) {
-          setDoneIds((prev) => dropDone(prev, after.id));
-        } else if (before?.state === "working" && after.state === "idle" && isAgent(after) && !inView(layoutRef.current, after.id)) {
-          setDoneIds((prev) => (prev.has(after.id) ? prev : new Set(prev).add(after.id)));
-        }
-        if (before && after.agent) {
-          const now = Date.now();
-          const last = chimedAt.current[after.id] || 0;
-          let kind: "done" | "needs" | null = null;
-          if (!before.needs_you && after.needs_you) kind = "needs";
-          else if (before.state === "working" && after.state === "idle") kind = "done";
-          if (kind && now - last > 10000) {
-            chimedAt.current[after.id] = now;
-            chime(kind);
-          }
-        }
-        setSessions((prev) => ({ ...prev, [event.session.id]: event.session }));
-      },
-      () => void load()
-    );
-    return () => {
-      stop();
-      clearTimeout(saveTimer.current);
-    };
-  }, [load, update, forgetSession]);
+    hub.listen(onSession);
+  });
 
   const space = pickSpace(layout);
   const tab = pickTab(space);
@@ -2185,90 +2023,86 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
   const phonePane = tab?.focus && phoneTabIds.includes(tab.focus) ? tab.focus : phoneTabIds[0];
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- dropDone returns the same set when nothing changes.
-    if (windowActive && viewFocus) setDoneIds((prev) => dropDone(prev, viewFocus));
-  }, [windowActive, viewFocus]);
+    if (windowActive && viewFocus) setDoneIds((prev) => dropDone(prev, wbKey(viewFocus, device)));
+  }, [windowActive, viewFocus, device]);
 
-  const placedIds = useMemo(() => new Set(layout.spaces.flatMap((s) => s.tabs.flatMap(tabSessions))), [layout]);
-  /* Spec 55: keep a terminal alive only while its session is in the layout. A
-     session that leaves the layout (closed, killed, removed) drops its cached
-     terminal; switching tabs or spaces leaves this set unchanged, so those panes
-     stay alive. */
-  useEffect(() => {
-    pruneTermCache(placedIds);
-  }, [placedIds]);
-
-  const create = useCallback(
-    async (dir: string, command?: string[], title?: string) => {
-      const s = await createWorkbenchSession({ dir: dir || undefined, command, title });
-      setSessions((prev) => ({ ...prev, [s.id]: s }));
-      return s;
-    },
-    []
-  );
-
-  const createAccount = useCallback(async (dir: string, line: string, title?: string, claudeAccount?: string, agyAccount?: string) => {
-    const s = await createAccountSession(dir, line, title, claudeAccount, agyAccount);
-    setSessions((prev) => ({ ...prev, [s.id]: s }));
+  const create = async (dir: string, command?: string[], title?: string, on: WorkbenchStore = store) => {
+    const s = await createWorkbenchSession({ dir: dir || undefined, command, title }, on.device);
+    on.putSession(s);
     return s;
-  }, []);
+  };
+
+  const createAccount = async (
+    dir: string,
+    line: string,
+    title?: string,
+    claudeAccount?: string,
+    agyAccount?: string,
+    on: WorkbenchStore = store
+  ) => {
+    const s = await createAccountSession(dir, line, title, claudeAccount, agyAccount, on.device);
+    on.putSession(s);
+    return s;
+  };
 
   /* A session this page just started goes into the active space: beside the
      focused pane when `split` is set (as the pane split actions do), else in
      a new tab. REQ-WP-021: it takes the focus and the keyboard at once;
      REQ-WP-023: it fades in. */
-  const placeNew = useCallback(
-    (spaceId: string, sessionId: string, split?: "row" | "col", title?: string) => {
-      markEntering(sessionId);
-      update((l) => {
-        const sp = l.spaces.find((x) => x.id === spaceId);
-        const t = pickTab(sp);
-        const ids = t ? tabSessions(t) : [];
-        const focus = t?.focus && ids.includes(t.focus) ? t.focus : ids[0];
-        if (split && t && focus) return splitPane(l, spaceId, t.id, focus, sessionId, split);
-        return addTab(l, spaceId, sessionId, title);
-      });
-      setPhoneView("space");
-    },
-    [update, markEntering]
-  );
+  const placeNew = (spaceId: string, sessionId: string, split?: "row" | "col", title?: string, on: WorkbenchStore = store) => {
+    markEntering(sessionId);
+    on.update((l) => {
+      const sp = l.spaces.find((x) => x.id === spaceId);
+      const t = pickTab(sp);
+      const ids = t ? tabSessions(t) : [];
+      const focus = t?.focus && ids.includes(t.focus) ? t.focus : ids[0];
+      if (split && t && focus) return splitPane(l, spaceId, t.id, focus, sessionId, split);
+      return addTab(l, spaceId, sessionId, title);
+    });
+    setPhoneView("space");
+  };
 
   /* herdr behaviour: a new terminal opens in the folder of the space's
      active terminal; in an empty space it opens in the home folder. The
      launcher passes its own folder and, for a split, the direction. */
-  const newTerminal = useCallback(
-    async (opts?: { dir?: string; split?: "row" | "col" }) => {
-      const sp = pickSpace(layoutRef.current);
-      if (!sp) return;
-      try {
-        const s = await create(opts?.dir ?? spaceCwd(sp, sessionsRef.current));
-        placeNew(sp.id, s.id, opts?.split);
-      } catch (err) {
-        setError(errorMessage(err));
-      }
-    },
-    [create, placeNew]
-  );
+  const newDirOf = (on: WorkbenchStore): string => {
+    const sp = pickSpace(on.state.layout);
+    return sp ? spaceCwd(sp, on.state.sessions) || (on.device ? sp.dir : "") : "";
+  };
+  const newTerminal = async (opts?: { dir?: string; split?: "row" | "col" }, on: WorkbenchStore = store) => {
+    const sp = pickSpace(on.state.layout);
+    if (!sp || !on.writable) return;
+    try {
+      const s = await create(opts?.dir ?? newDirOf(on), undefined, undefined, on);
+      placeNew(sp.id, s.id, opts?.split, undefined, on);
+    } catch (err) {
+      setError(errorMessage(err), on);
+    }
+  };
 
   /* Workbench UX r2: "+" and ⌘T open the New terminal launcher; spec 91:
      New space opens it in New space mode. */
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [launcherMode, setLauncherMode] = useState<LauncherMode>("terminal");
-  const openTerminalLauncher = () => {
+  const [launcherDevice, setLauncherDevice] = useState<string | undefined>(undefined);
+  const openTerminalLauncher = (on: WorkbenchStore = store) => {
     setLauncherMode("terminal");
+    setLauncherDevice(on.device);
     setLauncherOpen(true);
   };
 
   /* Spec 91 REQ-WNS-001: "+ New space", ⇧⌘T and the phone's New space open
      the launcher in New space mode (the folder and what to start). */
-  const newSpace = useCallback(() => {
+  const newSpace = (on: WorkbenchStore = store) => {
     setLauncherMode("space");
+    setLauncherDevice(on.device);
     setLauncherOpen(true);
-  }, []);
+  };
 
   /* Spec 66: Files, Changes and Worktrees. A session started from the panel
      opens as a new tab of the active space (model A). */
   const gitOpenTab = (dir: string, program: "claude" | "shell") => {
-    const sp = pickSpace(layoutRef.current);
+    const sp = pickSpace(store.state.layout);
     if (!sp) return;
     create(dir, program === "claude" ? ["claude"] : undefined, program === "claude" ? "Claude Code" : undefined)
       .then((s) => {
@@ -2289,7 +2123,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
       if (!sidebarShown) togglePanel({ auto: true, instant });
     }
   };
-  const git = useWorkbenchGit({ layout, sessions, space, tab, phone, openTab: gitOpenTab, onOpenChange: onGitOpenChange });
+  const git = useWorkbenchGit({ layout, sessions: offline ? NO_SESSIONS : sessions, space: offline ? undefined : space, tab: offline ? undefined : tab, phone, openTab: gitOpenTab, onOpenChange: onGitOpenChange });
   /* Focus mode's single pane, for the keyboard shortcuts (split, zoom, focus). */
   const focusOnlyRef = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -2331,20 +2165,45 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
     }
     return any ? [...dirs].sort().join("\n") : null;
   }, [sessions]);
-  const { accounts: routerAccounts, reload: reloadAccounts } = useRouterAccounts(accountWant !== null, accountWant ?? "");
+  const routerAccounts = useRouterAccounts(accountWant !== null && !offline, accountWant ?? "", device);
   const spaceRef = useRef<HTMLSpanElement | null>(null);
   const [spaceMenu, setSpaceMenu] = useState(false);
 
+  /* A close from a panel row can be another laptop's: it names its store. */
+  const closePane = (id: string, on: WorkbenchStore) => {
+    if (!on.writable) return;
+    /* Spec 61 REQ-WP-022: move the focus off the closing pane at once, so it
+       goes to the pane the user used before it (not the tab's first pane),
+       before the fade. REQ-WP-023: the card fades out, then the kill goes. */
+    if (locate(on.state.layout, id)?.tab.focus === id) on.update((l) => on.leaveFocus(l, id));
+    setClosing((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+    const timer = setTimeout(() => {
+      fadeTimers.current.delete(timer);
+      setClosing((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      on.forget(id);
+      /* A session that already went away has nothing to kill. */
+      const live = Boolean(on.state.sessions[id]);
+      on.update((l) => removeSession(l, id));
+      if (live) killWorkbenchSession(id, on.device).catch(() => {});
+    }, CLOSE_FADE_MS);
+    fadeTimers.current.add(timer);
+  };
+
   const actions: PaneActions = {
     onFocus: (id) => {
-      const sp = pickSpace(layoutRef.current);
+      const sp = pickSpace(store.state.layout);
       const t = pickTab(sp);
       if (sp && t && t.focus !== id) update((l) => focusPane(l, sp.id, t.id, id));
     },
     onSplit: async (id, dir) => {
-      const sp = pickSpace(layoutRef.current);
+      const sp = pickSpace(store.state.layout);
       const t = pickTab(sp);
-      if (!sp || !t) return;
+      if (!sp || !t || !store.writable) return;
       try {
         const s = await create(sessions[id]?.cwd || sp.dir);
         /* REQ-WP-021: the new pane takes the focus and the keyboard at once
@@ -2356,56 +2215,24 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
       }
     },
     onZoom: (id) => {
-      const sp = pickSpace(layoutRef.current);
+      const sp = pickSpace(store.state.layout);
       const t = pickTab(sp);
       if (sp && t) withViewTransition(() => flushSync(() => update((l) => toggleZoom(l, sp.id, t.id, id))));
     },
-    onClose: (id) => {
-      /* Spec 61 REQ-WP-022: move the focus off the closing pane at once, so it
-         goes to the pane the user used before it (not the tab's first pane),
-         before the fade. REQ-WP-023: the card fades out, then the kill goes. */
-      const where = locate(layoutRef.current, id);
-      if (where) {
-        const next = focusAfterClose(
-          focusHistory.current.get(where.tab.id) ?? [],
-          tabSessions(where.tab),
-          where.tab.focus,
-          id,
-          closingRef.current
-        );
-        if (where.tab.focus === id && next && next !== id) {
-          update((l) => focusPane(l, where.space.id, where.tab.id, next));
-        }
-      }
-      setClosing((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
-      const timer = setTimeout(() => {
-        fadeTimers.current.delete(timer);
-        setClosing((prev) => {
-          if (!prev.has(id)) return prev;
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
-        forgetSession(id);
-        update((l) => removeSession(l, id));
-        /* A session that already went away has nothing to kill. */
-        if (sessionsRef.current[id]) killWorkbenchSession(id).catch(() => {});
-      }, CLOSE_FADE_MS);
-      fadeTimers.current.add(timer);
-    },
+    onClose: (id) => closePane(id, store),
     onRestart: (id) => {
-      restartWorkbenchSession(id)
-        .then((s) => setSessions((prev) => ({ ...prev, [s.id]: s })))
+      restartWorkbenchSession(id, device)
+        .then((s) => store.putSession(s))
         .catch((err) => setError(errorMessage(err)));
     },
     onOpenFile: openPreview,
     onResize: (path, sizes) => {
-      const sp = pickSpace(layoutRef.current);
+      const sp = pickSpace(store.state.layout);
       const t = pickTab(sp);
       if (sp && t) update((l) => setSplitSizes(l, sp.id, t.id, path, sizes));
     },
     onMove: (source, target, side) => {
-      const sp = pickSpace(layoutRef.current);
+      const sp = pickSpace(store.state.layout);
       const t = pickTab(sp);
       if (sp && t) withViewTransition(() => flushSync(() => update((l) => movePane(l, sp.id, t.id, source, target, side))));
     },
@@ -2416,7 +2243,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
       actions.onFocus(id);
       setAccountsAnchor((prev) => (prev === anchor ? null : anchor));
     },
-    workingSince: (id) => workingSince.current.get(id),
+    workingSince: (id) => store.workingSince.get(id),
   };
 
   /* Spec 77: the Accounts popup reads the Router's Claude Code and
@@ -2429,17 +2256,17 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
   /* Spec 84 REQ-WBR-004, REQ-WBR-006: the outdated-core notice, the restart
      dialog it and the Accounts popup open, and a reload of the panes after
      any restart (the restored panes have new pids, so they attach again). */
-  const coreRestart = useWorkbenchRestart(() => void load());
+  const coreRestart = useWorkbenchRestart(() => void hub.local.load());
   const accountActions: AccountActions = {
     focused: accountsFocusId ? sessions[accountsFocusId] ?? null : null,
-    coreOutdated: coreRestart.outdated,
-    restartWorkbench: coreRestart.open,
+    coreOutdated: !device && coreRestart.outdated,
+    restartWorkbench: device ? undefined : coreRestart.open,
     /* The pane is the owner's shell with the account's line typed in, so
        exiting the agent returns to the prompt (spec 77 revision 7). */
     newTab: (line, title, claudeAccount, agyAccount) => {
-      const sp = pickSpace(layoutRef.current);
+      const sp = pickSpace(store.state.layout);
       if (!sp) return;
-      createAccount(spaceCwd(sp, sessionsRef.current), line, title, claudeAccount, agyAccount)
+      createAccount(spaceCwd(sp, store.state.sessions), line, title, claudeAccount, agyAccount)
         .then((s) => {
           markEntering(s.id);
           update((l) => addTab(l, sp.id, s.id, title));
@@ -2491,50 +2318,44 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
   const [menu, setMenu] = useState<MenuTarget | null>(null);
   const [manageSpaces, setManageSpaces] = useState(false);
   const [dialog, setDialog] = useState<DialogState>(null);
-  const findSpace = (id: string) => layoutRef.current.spaces.find((s) => s.id === id);
-  const openRenameSpace = (spaceId: string) => {
-    const sp = findSpace(spaceId);
-    if (sp) setDialog({ kind: "rename-space", spaceId, value: sp.auto === false ? sp.name : "" });
+  const findSpace = (id: string, on: WorkbenchStore) => on.state.layout.spaces.find((s) => s.id === id);
+  const openRenameSpace = (spaceId: string, on: WorkbenchStore = store) => {
+    const sp = findSpace(spaceId, on);
+    if (sp) setDialog({ kind: "rename-space", spaceId, value: sp.auto === false ? sp.name : "", device: on.device });
   };
-  const openRenameTab = (spaceId: string, tabId: string) => {
-    const t = findSpace(spaceId)?.tabs.find((x) => x.id === tabId);
-    if (t) setDialog({ kind: "rename-tab", spaceId, tabId, value: t.title || "" });
+  const openRenameTab = (spaceId: string, tabId: string, on: WorkbenchStore = store) => {
+    const t = findSpace(spaceId, on)?.tabs.find((x) => x.id === tabId);
+    if (t) setDialog({ kind: "rename-tab", spaceId, tabId, value: t.title || "", device: on.device });
   };
-  const closeTabNow = (spaceId: string, tabId: string) => {
-    const t = findSpace(spaceId)?.tabs.find((x) => x.id === tabId);
-    if (!t) return;
-    const ids = tabSessions(t);
-    focusHistory.current.delete(tabId);
-    lastFocus.current.delete(tabId);
-    update((l) => closeTab(l, spaceId, tabId));
+  const killAll = (ids: string[], on: WorkbenchStore) => {
     for (const id of ids) {
-      forgetSession(id);
-      killWorkbenchSession(id).catch(() => {});
+      on.forget(id);
+      killWorkbenchSession(id, on.device).catch(() => {});
     }
   };
-  const closeSpaceNow = (spaceId: string) => {
-    const sp = findSpace(spaceId);
-    if (!sp) return;
-    const ids = spaceSessions(sp);
-    for (const t of sp.tabs) {
-      focusHistory.current.delete(t.id);
-      lastFocus.current.delete(t.id);
-    }
-    update((l) => {
+  const closeTabNow = (spaceId: string, tabId: string, on: WorkbenchStore = store) => {
+    const t = findSpace(spaceId, on)?.tabs.find((x) => x.id === tabId);
+    if (!t || !on.writable) return;
+    on.update((l) => closeTab(l, spaceId, tabId));
+    on.forgetTab(tabId);
+    killAll(tabSessions(t), on);
+  };
+  const closeSpaceNow = (spaceId: string, on: WorkbenchStore = store) => {
+    const sp = findSpace(spaceId, on);
+    if (!sp || !on.writable) return;
+    on.update((l) => {
       const next = removeSpace(l, spaceId);
       return next.spaces.length ? next : addSpace(next, "~", "");
     });
-    for (const id of ids) {
-      forgetSession(id);
-      killWorkbenchSession(id).catch(() => {});
-    }
+    for (const t of sp.tabs) on.forgetTab(t.id);
+    killAll(spaceSessions(sp), on);
   };
-  const askCloseSpace = (spaceId: string) => {
-    const sp = findSpace(spaceId);
+  const askCloseSpace = (spaceId: string, on: WorkbenchStore = store) => {
+    const sp = findSpace(spaceId, on);
     if (!sp) return;
     const n = spaceSessions(sp).length;
-    if (n === 0) closeSpaceNow(spaceId);
-    else setDialog({ kind: "close-space", spaceId, label: spaceLabel(sp, sessionsRef.current), terminals: n });
+    if (n === 0) closeSpaceNow(spaceId, on);
+    else setDialog({ kind: "close-space", spaceId, label: spaceLabel(sp, on.state.sessions), terminals: n, device: on.device });
   };
   /* "~/…/workbench-r2/web/ui": home as ~, long paths keep their last parts. */
   const shortPath = (path: string): string => {
@@ -2544,13 +2365,17 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
   };
   /* Workbench UX r2: the desktop space menu says which space it is and
      offers Open, New terminal here and its colour before Rename / Close. */
-  const spaceMenuParts = (spaceId: string) => {
-    const sp = layout.spaces.find((x) => x.id === spaceId);
+  const spaceMenuParts = (spaceId: string, on: WorkbenchStore) => {
+    const sp = findSpace(spaceId, on);
     if (!sp) return {};
-    const label = spaceLabel(sp, sessions);
-    const cwd = spaceCwd(sp, sessions);
+    const label = spaceLabel(sp, on.state.sessions);
+    const cwd = spaceCwd(sp, on.state.sessions);
     const n = spaceSessions(sp).length;
-    const active = pickSpace(layout)?.id === sp.id;
+    const active = on === store && pickSpace(on.state.layout)?.id === sp.id;
+    const open = () => {
+      show(on.device);
+      on.update((l) => selectSpace(l, sp.id));
+    };
     return {
       header: (
         <div className="wb-menu-head">
@@ -2569,7 +2394,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
               icon="arrow-right"
               onClick={() => {
                 setMenu(null);
-                update((l) => selectSpace(l, sp.id));
+                open();
               }}
             >
               Open space
@@ -2580,8 +2405,8 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
             kbd={active ? "⌘T" : undefined}
             onClick={() => {
               setMenu(null);
-              if (!active) update((l) => selectSpace(l, sp.id));
-              openTerminalLauncher();
+              if (!active) open();
+              openTerminalLauncher(on);
             }}
           >
             New terminal here
@@ -2595,7 +2420,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
                 style={{ background: c }}
                 aria-label={"Colour " + c}
                 aria-pressed={c.toLowerCase() === sp.color.toLowerCase()}
-                onClick={() => update((l) => setSpaceColor(l, sp.id, c))}
+                onClick={() => on.update((l) => setSpaceColor(l, sp.id, c))}
               />
             ))}
           </div>
@@ -2605,6 +2430,8 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
       closeLabel: n ? "Close space · " + n + (n === 1 ? " terminal" : " terminals") : "Close space",
     };
   };
+  const menuStore = hub.store(menu?.device);
+  const dialogStore = hub.store(dialog?.device);
   const overlays = (
     <>
       {manageSpaces ? (
@@ -2615,23 +2442,23 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
           onOpen={(id) => update((l) => selectSpace(l, id))}
           onRename={(id, name) => update((l) => renameSpace(l, id, name))}
           onColor={(id, color) => update((l) => setSpaceColor(l, id, color))}
-          onCloseSpaces={(ids) => ids.forEach(closeSpaceNow)}
+          onCloseSpaces={(ids) => ids.forEach((id) => closeSpaceNow(id))}
         />
       ) : null}
       {menu ? (
         <ActionMenu
           target={menu}
           onClose={() => setMenu(null)}
-          onRename={() => (menu.kind === "space" ? openRenameSpace(menu.spaceId) : openRenameTab(menu.spaceId, menu.tabId))}
-          onCloseTarget={() => (menu.kind === "space" ? askCloseSpace(menu.spaceId) : closeTabNow(menu.spaceId, menu.tabId))}
-          {...(!phone && menu.kind === "space" ? spaceMenuParts(menu.spaceId) : {})}
+          onRename={() => (menu.kind === "space" ? openRenameSpace(menu.spaceId, menuStore) : openRenameTab(menu.spaceId, menu.tabId, menuStore))}
+          onCloseTarget={() => (menu.kind === "space" ? askCloseSpace(menu.spaceId, menuStore) : closeTabNow(menu.spaceId, menu.tabId, menuStore))}
+          {...(!phone && menu.kind === "space" ? spaceMenuParts(menu.spaceId, menuStore) : {})}
           extra={
             phone && menu.kind === "space" ? (
               <PhoneMenuExtra
                 onDone={() => setMenu(null)}
                 paneId={phonePane}
                 agent={phonePane ? sessions[phonePane]?.agent : undefined}
-                onNewTerminal={() => openTerminalLauncher()}
+                onNewTerminal={() => openTerminalLauncher(menuStore)}
                 onAccounts={() => setAccountsSheet(true)}
                 onUsage={() => setUsageSheet(true)}
               />
@@ -2644,13 +2471,13 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
           title="Rename space"
           initial={dialog.value}
           placeholder={(() => {
-            const sp = layout.spaces.find((x) => x.id === dialog.spaceId);
-            return sp ? folderName(spaceCwd(sp, sessions)) : "";
+            const sp = findSpace(dialog.spaceId, dialogStore);
+            return sp ? folderName(spaceCwd(sp, dialogStore.state.sessions)) : "";
           })()}
           hint="Leave it empty to name the space after its folder again."
           onCancel={() => setDialog(null)}
           onSave={(value) => {
-            update((l) => renameSpace(l, dialog.spaceId, value));
+            dialogStore.update((l) => renameSpace(l, dialog.spaceId, value));
             setDialog(null);
           }}
         />
@@ -2663,7 +2490,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
           hint="Leave it empty to show the program's name again."
           onCancel={() => setDialog(null)}
           onSave={(value) => {
-            update((l) => renameTab(l, dialog.spaceId, dialog.tabId, value));
+            dialogStore.update((l) => renameTab(l, dialog.spaceId, dialog.tabId, value));
             setDialog(null);
           }}
         />
@@ -2674,7 +2501,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
           terminals={dialog.terminals}
           onCancel={() => setDialog(null)}
           onConfirm={() => {
-            closeSpaceNow(dialog.spaceId);
+            closeSpaceNow(dialog.spaceId, dialogStore);
             setDialog(null);
           }}
         />
@@ -2684,7 +2511,10 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
 
   /* GoRex-style shortcuts (workbenchShortcut). */
   const runShortcut = (sc: WbShortcut) => {
-    const sp = pickSpace(layoutRef.current);
+    /* An offline laptop's keys do nothing, here or there; the launcher still
+       opens, to wait for it or to pick another one. */
+    if (offline && sc.kind !== "new-tab" && sc.kind !== "new-space" && sc.kind !== "font") return;
+    const sp = pickSpace(store.state.layout);
     const t = pickTab(sp);
     const ids = t ? tabSessions(t) : [];
     const focus = t?.focus && ids.includes(t.focus) ? t.focus : ids[0];
@@ -2746,7 +2576,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
         break;
       case "chat-view":
         /* Spec 71 REQ-WC-050: ⇧⌘J switches a Claude pane between views. */
-        if (focus && chatSupport(sessionsRef.current[focus]?.agent) === "yes") togglePaneView(focus, readPhone());
+        if (focus && chatSupport(store.state.sessions[focus]?.agent) === "yes") togglePaneView(focus, readPhone());
         break;
       case "clear":
         if (focus) window.dispatchEvent(new CustomEvent("lana:wb-clear", { detail: focus }));
@@ -2790,13 +2620,14 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [phone]);
 
-  const openSession = (id: string) => {
-    const where = locate(layoutRef.current, id);
+  const openSession = (id: string, on: WorkbenchStore = store) => {
+    show(on.device);
+    const where = locate(on.state.layout, id);
     if (where) {
-      update((l) => focusPane(selectTab(selectSpace(l, where.space.id), where.space.id, where.tab.id), where.space.id, where.tab.id, id));
+      on.update((l) => focusPane(selectTab(selectSpace(l, where.space.id), where.space.id, where.tab.id), where.space.id, where.tab.id, id));
     } else {
-      const sp = pickSpace(layoutRef.current);
-      if (sp) update((l) => addTab(l, sp.id, id));
+      const sp = pickSpace(on.state.layout);
+      if (sp) on.update((l) => addTab(l, sp.id, id));
     }
     setPhoneView("space");
   };
@@ -2807,13 +2638,13 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
   /* Starts what the launcher chose, in its folder, on its account. An
      account launch types the account's line into a shell, like the Accounts
      popup's New tab. */
-  const startProgram = async (req: LaunchRequest): Promise<WorkbenchSession> => {
-    if (req.program === "shell") return create(req.dir);
+  const startProgram = async (req: LaunchRequest, on: WorkbenchStore): Promise<WorkbenchSession> => {
+    if (req.program === "shell") return create(req.dir, undefined, undefined, on);
     let line = "";
     let claudeAccount: string | undefined;
     let agyAccount: string | undefined;
     if (req.account) {
-      const acc = routerAccounts ?? (await reloadAccounts().catch(() => NO_ACCOUNTS));
+      const acc = (on === store ? routerAccounts : null) ?? (await readRouterAccounts(on.device));
       if (req.program === "claude") {
         const a = findAccount(acc.claude, req.account);
         if (a) {
@@ -2830,26 +2661,26 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
       }
     }
     const programTitle = req.program === "claude" ? "Claude Code" : req.program === "agy" ? "Antigravity" : "Codex";
-    return line ? createAccount(req.dir, line, undefined, claudeAccount, agyAccount) : create(req.dir, [req.program], programTitle);
+    return line ? createAccount(req.dir, line, undefined, claudeAccount, agyAccount, on) : create(req.dir, [req.program], programTitle, on);
   };
 
   /* Spec 91 REQ-WNS-003: a new space named after its folder, the chosen
      program as its first tab and, with shellBeside, a shell split right of
      it (the agent keeps the focus). */
-  const launchSpace = async (req: LaunchRequest) => {
-    const s = await startProgram(req);
+  const launchSpace = async (req: LaunchRequest, on: WorkbenchStore) => {
+    const s = await startProgram(req, on);
     markEntering(s.id);
     let spaceId = "";
-    update((l) => {
+    on.update((l) => {
       const next = addSpace(l, folderName(req.dir) || "~", req.dir);
       spaceId = next.activeSpace || "";
       return addTab(next, spaceId, s.id);
     });
     setPhoneView("space");
     if (!req.shellBeside) return;
-    const sh = await create(req.dir);
+    const sh = await create(req.dir, undefined, undefined, on);
     markEntering(sh.id);
-    update((l) => {
+    on.update((l) => {
       const sp = l.spaces.find((x) => x.id === spaceId);
       const t = sp?.tabs.find((x) => tabSessions(x).includes(s.id));
       if (!sp || !t) return addTab(l, spaceId, sh.id);
@@ -2859,23 +2690,27 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
 
   /* Workbench UX r2: shell, claude, agy or codex from the launcher, in its
      folder, as a new tab or a split of the focused pane; spec 91: or as a
-     new space. Either way the folder becomes a recent one (REQ-WNS-020). */
+     new space. Either way the folder becomes a recent one (REQ-WNS-020).
+     It runs on the laptop the launcher names, or not at all. */
   const launch = (req: LaunchRequest) => {
     setLauncherOpen(false);
-    addRecentFolder(req.dir || "~").catch(() => {});
-    if (launcherMode === "space") {
-      launchSpace(req).catch((err) => setError(errorMessage(err)));
+    const on = hub.store(req.device);
+    if (!on.writable) {
+      setError((onlineWbDevices.find((d) => d.id === req.device)?.name || deviceName || "That laptop") + " is offline. Nothing was started.");
       return;
     }
-    if (req.program === "shell") {
-      void newTerminal({ dir: req.dir, split: req.split });
+    show(on.device);
+    const fail = (err: unknown) => setError(errorMessage(err), on);
+    addRecentFolder(req.dir || "~", on.device).catch(() => {});
+    const sp = pickSpace(on.state.layout);
+    if (launcherMode === "space" || (on.device && !sp)) {
+      launchSpace(req, on).catch(fail);
       return;
     }
-    const sp = pickSpace(layoutRef.current);
     if (!sp) return;
-    startProgram(req)
-      .then((s) => placeNew(sp.id, s.id, req.split))
-      .catch((err) => setError(errorMessage(err)));
+    startProgram(req, on)
+      .then((s) => placeNew(sp.id, s.id, req.split, undefined, on))
+      .catch(fail);
   };
 
   /* REQ-PJ-037: #/workbench?dir=<abs> opens the space whose folder it is, or
@@ -2883,38 +2718,41 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
      from the hash. Runs once per folder after the layout loads. */
   const deepLinkDone = useRef<string | null>(null);
   useEffect(() => {
-    if (!loaded || !requestedDir || deepLinkDone.current === requestedDir) return;
+    if (!snap.local.loaded || !requestedDir || deepLinkDone.current === requestedDir) return;
     deepLinkDone.current = requestedDir;
     const clean = requestedDir.replace(/\/+$/, "") || "/";
     const clearQuery = () => {
       if ((window.location.hash || "").indexOf("?") < 0) return;
       window.history.replaceState(null, "", window.location.pathname + window.location.search + "#/workbench");
     };
-    const match = layoutRef.current.spaces.find((sp) => {
+    const match = hub.local.state.layout.spaces.find((sp) => {
       const spDir = (sp.dir || "").replace(/\/+$/, "");
       if (spDir && (spDir || "/") === clean) return true;
       return sp.tabs.some((t) =>
         tabSessions(t).some((id) => {
-          const s = sessionsRef.current[id];
+          const s = hub.local.state.sessions[id];
           const d = (s?.work_dir || s?.cwd || s?.dir || "").replace(/\/+$/, "");
           return Boolean(d) && (d || "/") === clean;
         })
       );
     });
     if (match) {
-      update((l) => selectSpace(l, match.id));
+      setTarget(null);
+      hub.local.update((l) => selectSpace(l, match.id));
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- once per deep link: shows the space it names
       setPhoneView("space");
       clearQuery();
       return;
     }
-    launchSpace({ program: "shell", dir: requestedDir })
+    setTarget(null);
+    launchSpace({ program: "shell", dir: requestedDir }, hub.local)
       .then(clearQuery)
       .catch((err) => {
-        setError(errorMessage(err));
+        setError(errorMessage(err), hub.local);
         clearQuery();
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per deep-link folder after the layout loads.
-  }, [loaded, requestedDir]);
+  }, [snap.local.loaded, requestedDir]);
 
   /* Sessions in no space. Workbench UX r2 replaces the "N unplaced terminals
      · open here" link with adopting them.
@@ -2923,7 +2761,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
      - Closing a pane or a tab kills its session and drops it from the
        layout; it stays in the session list until the core reports it gone.
        Every session this page has ever seen in the layout (any client's) is
-       remembered in `everPlaced` and never adopted, so a closed one is never
+       remembered in the store's `everPlaced` and never adopted, so a closed one is never
        resurrected, even while its kill is in flight or failed.
      - A candidate is a live (not exited) session that this page never saw
        placed and the owner did not Undo (UNDONE_KEY, this browser session):
@@ -2937,10 +2775,6 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
        would add a second tab for a placed id). The layout is one document
        saved whole, so two visible clients adopting at once end with the
        last save's tabs, never a duplicate. */
-  const everPlaced = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    for (const id of placedIds) everPlaced.current.add(id);
-  }, [placedIds]);
   const unplacedSince = useRef<Map<string, number>>(new Map());
   const adoptTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -2957,9 +2791,9 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
   }, [adoptToast]);
   const adoptCandidates = (): string[] => {
     const undone = readUndone();
-    const placed = new Set(layoutRef.current.spaces.flatMap((sp) => sp.tabs.flatMap(tabSessions)));
-    return Object.values(sessionsRef.current)
-      .filter((s) => s.state !== "exited" && !placed.has(s.id) && !everPlaced.current.has(s.id) && !undone.has(s.id))
+    const placed = new Set(hub.local.state.layout.spaces.flatMap((sp) => sp.tabs.flatMap(tabSessions)));
+    return Object.values(hub.local.state.sessions)
+      .filter((s) => s.state !== "exited" && !placed.has(s.id) && !hub.local.everPlaced.has(s.id) && !undone.has(s.id))
       .map((s) => s.id);
   };
   const adoptRef = useRef<() => void>(() => {});
@@ -2974,10 +2808,10 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
         if (now - since >= ADOPT_SETTLE_MS) ready.push(id);
         else wait = Math.min(wait, since + ADOPT_SETTLE_MS - now);
       }
-      const sp = pickSpace(layoutRef.current);
-      if (ready.length && sp && !phone && document.visibilityState !== "hidden") {
+      const sp = pickSpace(hub.local.state.layout);
+      if (ready.length && sp && !phone && !deviceRef.current && document.visibilityState !== "hidden") {
         const added: string[] = [];
-        update((l) => {
+        hub.local.update((l) => {
           const keep = l.spaces.find((x) => x.id === sp.id)?.activeTab;
           let next = l;
           for (const id of ready) {
@@ -2987,14 +2821,13 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
           }
           return keep ? selectTab(next, sp.id, keep) : next;
         });
-        for (const id of added) everPlaced.current.add(id);
-        if (added.length) setAdoptToast({ ids: added, label: spaceLabel(sp, sessionsRef.current) });
+        if (added.length) setAdoptToast({ ids: added, label: spaceLabel(sp, hub.local.state.sessions) });
       }
       if (wait !== Infinity) adoptTimer.current = setTimeout(() => adoptRef.current(), wait);
     };
   });
   useEffect(() => {
-    if (!loaded || phone) return;
+    if (!snap.local.loaded || phone) return;
     const now = Date.now();
     const ids = adoptCandidates();
     for (const id of [...unplacedSince.current.keys()]) if (!ids.includes(id)) unplacedSince.current.delete(id);
@@ -3004,17 +2837,19 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
     adoptTimer.current = setTimeout(() => adoptRef.current(), Math.max(0, due - now));
     /* adoptCandidates reads the refs these follow; windowActive re-checks
        once a hidden page is shown again. */
-  }, [loaded, phone, liveSessions, placedIds, windowActive]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- adoptCandidates only reads the store
+  }, [phone, snap.local, windowActive]);
   const undoAdopt = () => {
     const toast = adoptToast;
     if (!toast) return;
     setAdoptToast(null);
     saveUndone(toast.ids);
-    update((l) => toast.ids.reduce((acc, id) => removeSession(acc, id), l));
+    hub.local.update((l) => toast.ids.reduce((acc, id) => removeSession(acc, id), l));
   };
 
   /* Needs you, in every space: the amber chip beside the space chip. Placed
      sessions in layout order first, then unplaced ones. */
+  const placedIds = new Set(layout.spaces.flatMap((s) => s.tabs.flatMap(tabSessions)));
   const blockedIds = [
     ...layout.spaces.flatMap((sp) => sp.tabs.flatMap(tabSessions)).filter((id) => statusOf(sessions[id]) === "blocked"),
     ...Object.values(sessions)
@@ -3022,22 +2857,32 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
       .map((s) => s.id),
   ];
 
+  const openSpace = (id: string, on: WorkbenchStore) => {
+    show(on.device);
+    on.update((l) => selectSpace(l, id));
+    setPhoneView("space");
+  };
+
   const attached = tab ? tabSessions(tab).reduce((n, id) => Math.max(n, sessions[id]?.attached || 0), 0) : 0;
 
   const panel = (
     <WorkbenchPanel
-      layout={layout}
-      sessions={sessions}
-      focusSession={tab?.focus}
+      layout={localLayout}
+      sessions={localSessions}
+      focusSession={pickTab(pickSpace(localLayout))?.focus}
       attached={attached}
-      onSelectSpace={(id) => {
-        update((l) => selectSpace(l, id));
-        setPhoneView("space");
-      }}
-      onNewSpace={newSpace}
+      remoteDevices={remoteWbDevices}
+      activeRemote={device && !offline ? { deviceId: device, spaceId: space?.id, sessionId: tab?.focus } : null}
+      offlineRemote={offline ? { deviceName, space, sessions } : null}
+      onSelectSpace={(id) => openSpace(id, hub.local)}
+      onSelectRemoteSpace={(devId, id) => openSpace(id, hub.store(devId))}
+      onOpenRemoteSession={(devId, id) => openSession(id, hub.store(devId))}
+      onCloseRemoteSession={(devId, id) => closePane(id, hub.store(devId))}
+      onNewRemoteTerminal={(devId) => openTerminalLauncher(hub.store(devId))}
+      onNewSpace={(devId) => newSpace(hub.store(devId))}
       onMenu={setMenu}
       onManageSpaces={() => setManageSpaces(true)}
-      onRenameSpace={openRenameSpace}
+      onRenameSpace={(id, devId) => openRenameSpace(id, hub.store(devId))}
       soundOn={soundOn}
       onToggleSound={() => {
         const next = !soundOn;
@@ -3046,8 +2891,8 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
         unlockAudio();
         if (next) setTimeout(() => chime("done"), 30);
       }}
-      onOpenSession={openSession}
-      onCloseSession={actions.onClose}
+      onOpenSession={(id) => openSession(id, hub.local)}
+      onCloseSession={(id) => closePane(id, hub.local)}
       {...(phone
         ? {}
         : {
@@ -3068,7 +2913,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
   const launcherDir = (() => {
     const ids = tab ? tabSessions(tab) : [];
     const focus = tab?.focus && ids.includes(tab.focus) ? tab.focus : ids[0];
-    return sessionDirOf(focus ? sessions[focus] : undefined) || (space ? spaceCwd(space, sessions) : "");
+    return sessionDirOf(focus ? sessions[focus] : undefined) || newDirOf(store);
   })();
   const launcherFolders: LauncherFolder[] = (() => {
     const trees: LauncherFolder[] = git.inSpace.map((w) => ({
@@ -3086,28 +2931,12 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
 
   /* Spec 91 REQ-WNS-004: the folders of the open terminals in every space,
      for New space mode. */
-  const spaceFolders: LauncherFolder[] = (() => {
-    const out: LauncherFolder[] = [];
-    const seen = new Set<string>();
-    for (const sp of layout.spaces) {
-      for (const t of sp.tabs) {
-        for (const id of tabSessions(t)) {
-          const dir = sessionDirOf(sessions[id]);
-          if (!dir || seen.has(dir)) continue;
-          seen.add(dir);
-          const shown = dir.replace(/^\/(Users|home)\/[^/]+/, "~");
-          const where = folderName(dir) === "~" ? "Home folder" : shown;
-          out.push({ path: dir, label: folderName(dir) || dir, detail: where + " · space " + spaceLabel(sp, sessions), color: sp.color });
-        }
-      }
-    }
-    return out;
-  })();
+  const spaceFolders = openFolders(layout, sessions);
 
   const banner = error ? (
     <div className="wb-error" role="alert">
       {error}
-      <button type="button" className="btn btn-ghost btn-sm" onClick={() => void load()}>
+      <button type="button" className="btn btn-ghost btn-sm" onClick={() => void store.load()}>
         Retry
       </button>
     </div>
@@ -3128,15 +2957,23 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
       onClose={() => setLauncherOpen(false)}
       defaultDir={launcherDir}
       folders={launcherFolders}
-      sessions={sessions}
-      layout={layout}
+      sessions={localSessions}
+      layout={localLayout}
+      foldersDevice={device}
       phone={phone}
       mode={launcherMode}
       spaceFolders={spaceFolders}
+      defaultDevice={launcherDevice}
+      defaultDeviceName={deviceName}
+      remoteDevices={remoteWbDevices}
       onLaunch={launch}
       onJump={(id) => {
         setLauncherOpen(false);
-        openSession(id);
+        openSession(id, hub.local);
+      }}
+      onJumpRemote={(devId, sid) => {
+        setLauncherOpen(false);
+        openSession(sid, hub.store(devId));
       }}
       onNewWorktree={() => {
         setLauncherOpen(false);
@@ -3149,105 +2986,13 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
     />
   );
 
-  const remotePaneEl = activeRemote ? (
-    <div className="wb-pane is-focused" style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
-      <div className="wb-pane-head" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "6px 10px" }}>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <LaptopChip name={activeRemote.deviceName} />
-          <span>{(currentRemoteSession || activeRemote.session).title || activeRemote.session.id}</span>
-        </span>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          {activeRemoteOnline && currentRemoteDir ? (
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => setRemoteFilesOpen((v) => !v)}
-            >
-              Files
-            </button>
-          ) : null}
-          <button type="button" className="btn btn-sm" onClick={() => { setRemoteFilesOpen(false); setActiveRemote(null); }}>
-            Close pane
-          </button>
-        </span>
-      </div>
-      {activeRemoteOnline ? (
-        <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-          <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-            <TermPane
-              sessionId={activeRemote.session.id}
-              mode="control"
-              device={activeRemote.deviceId}
-              pid={(currentRemoteSession || activeRemote.session).pid ?? 0}
-              focused
-              fontSize={deskFont}
-            />
-          </div>
-          {remoteFilesOpen && currentRemoteDir ? (
-            <RemoteWorkbenchFiles
-              key={`${activeRemote.deviceId}:${currentRemoteDir}`}
-              deviceId={activeRemote.deviceId}
-              deviceName={activeRemote.deviceName}
-              dir={currentRemoteDir}
-              onClose={() => setRemoteFilesOpen(false)}
-            />
-          ) : null}
-        </div>
-      ) : (
-        <div className="mdv-offline-state" style={{ flex: 1 }}>
-          <strong>{activeRemote.deviceName} went offline</strong>
-          <span>The terminal keeps running there. It shows again when the laptop is back online.</span>
-          <button type="button" className="btn" onClick={() => { setRemoteFilesOpen(false); setActiveRemote(null); }}>
-            Close pane
-          </button>
-        </div>
-      )}
-    </div>
-  ) : null;
-
-  const remoteBarEl = onlineWbDevices.length > 0 ? (
-    <div className="wb-remote-bar" style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 12px", borderTop: "1px solid var(--border)", flexWrap: "wrap", fontSize: 12 }}>
-      {onlineWbDevices.map((dev) => {
-        const group = remoteSessions[dev.id];
-        const list = group?.sessions ?? [];
-        return (
-          <div key={dev.id} style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-            <LaptopChip name={dev.name} />
-            <span style={{ color: "var(--text-muted)" }}>{dev.name} online</span>
-            {list.map((rs) => (
-              <button
-                key={rs.id}
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setActiveRemote({ deviceId: dev.id, deviceName: dev.name, session: rs })}
-              >
-                {rs.title || rs.id}
-              </button>
-            ))}
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label={`New terminal on ${dev.name}`}
-              onClick={() => {
-                void createWorkbenchSession({}, dev.id)
-                  .then((created) => {
-                    setRemoteSessions((prev) => {
-                      const cur = prev[dev.id] || { deviceId: dev.id, deviceName: dev.name, sessions: [] };
-                      return {
-                        ...prev,
-                        [dev.id]: { ...cur, sessions: [...cur.sessions, created] },
-                      };
-                    });
-                    setActiveRemote({ deviceId: dev.id, deviceName: dev.name, session: created });
-                  })
-                  .catch((err) => setError(errorMessage(err)));
-              }}
-            >
-              + New terminal
-            </button>
-          </div>
-        );
-      })}
+  const offlinePane = offline ? (
+    <div className="mdv-offline-state" style={{ flex: 1 }}>
+      <strong>{deviceName} went offline</strong>
+      <span>The terminals keep running there. They show again when the laptop is back online.</span>
+      <button type="button" className="btn" onClick={() => show(undefined)}>
+        Go to this laptop
+      </button>
     </div>
   ) : null;
 
@@ -3257,12 +3002,12 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
       <WbGitContext.Provider value={git.context}>
         {banner}
         {coreRestart.notice}
-        <AgentHookNotice />
+        {device ? null : <AgentHookNotice />}
         {overlays}
         {accountsOverlay}
         {coreRestart.dialog}
         {launcher}
-        {activeRemote ? remotePaneEl : (
+        {offlinePane ?? (
         <PhoneWorkbench
           layout={layout}
           sessions={sessions}
@@ -3270,7 +3015,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
           view={phoneView}
           setView={setPhoneView}
           onNewTerminal={() => openTerminalLauncher()}
-          onMenu={setMenu}
+          onMenu={(t) => setMenu({ ...t, device })}
           onCloseTab={closeTabNow}
           onAccounts={() => setAccountsSheet(true)}
           onSelectTab={(sid, tid) => update((l) => selectTab(l, sid, tid))}
@@ -3285,7 +3030,6 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
           workingSince={actions.workingSince}
         />
         )}
-        {remoteBarEl}
         <RemoteControlBar control={remoteControl} />
         {git.panel}
       </WbGitContext.Provider>
@@ -3313,7 +3057,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
       <section className="wb-main">
         {banner}
         {coreRestart.notice}
-        <AgentHookNotice />
+        {device ? null : <AgentHookNotice />}
         <div className="wb-tabs" role="tablist">
           {!panelOpen ? (
             <button
@@ -3340,6 +3084,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
               >
                 <SpaceTile space={space} label={spaceLabel(space, sessions)} size={18} />
                 <span className="wb-tabs-space-name">{spaceLabel(space, sessions)}</span>
+                {device ? <LaptopChip name={deviceName} /> : null}
                 <Ic name="chevron-down" size={13} className="wb-tabs-space-chev" />
               </button>
             </span>
@@ -3360,24 +3105,25 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
           ) : null}
           {spaceMenu && !panelOpen ? (
             <Menu anchorRef={spaceRef} open onClose={() => setSpaceMenu(false)} className="wb-space-menu" width={260}>
-              {layout.spaces.map((sp) => {
-                const label = spaceLabel(sp, sessions);
+              {localLayout.spaces.map((sp) => {
+                const label = spaceLabel(sp, localSessions);
                 const n = sp.tabs.length;
+                const on = !device && sp.id === space?.id;
                 return (
                   <MenuItem
                     key={sp.id}
                     className="wb-space-mi"
-                    aria-current={sp.id === space?.id ? "true" : undefined}
+                    aria-current={on ? "true" : undefined}
                     right={
                       <span className="wb-space-mi-r">
                         <span className="wb-space-mi-n">{n + (n === 1 ? " tab" : " tabs")}</span>
-                        <span className="wb-space-mi-ck">{sp.id === space?.id ? <Ic name="check" size={14} /> : null}</span>
+                        <span className="wb-space-mi-ck">{on ? <Ic name="check" size={14} /> : null}</span>
                       </span>
                     }
-                    title={spaceCwd(sp, sessions) || undefined}
+                    title={spaceCwd(sp, localSessions) || undefined}
                     onClick={() => {
                       setSpaceMenu(false);
-                      update((l) => selectSpace(l, sp.id));
+                      openSpace(sp.id, hub.local);
                     }}
                   >
                     <SpaceTile space={sp} label={label} size={16} />
@@ -3385,6 +3131,41 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
                   </MenuItem>
                 );
               })}
+              {remoteWbDevices.map((dev) => (
+                <div key={dev.deviceId}>
+                  <MenuSeparator />
+                  <div className="wbp-menu-label wbp-remote-menu-head">
+                    <Ic name="laptop" size={12} />
+                    <span className="wbp-trunc">{dev.deviceName}</span>
+                  </div>
+                  {dev.layout.spaces.map((sp) => {
+                    const label = spaceLabel(sp, dev.sessions);
+                    const n = sp.tabs.length;
+                    const on = device === dev.deviceId && sp.id === space?.id;
+                    return (
+                      <MenuItem
+                        key={`${dev.deviceId}:${sp.id}`}
+                        className="wb-space-mi"
+                        aria-current={on ? "true" : undefined}
+                        right={
+                          <span className="wb-space-mi-r">
+                            <span className="wb-space-mi-n">{n + (n === 1 ? " tab" : " tabs")}</span>
+                            <span className="wb-space-mi-ck">{on ? <Ic name="check" size={14} /> : null}</span>
+                          </span>
+                        }
+                        title={spaceCwd(sp, dev.sessions) || undefined}
+                        onClick={() => {
+                          setSpaceMenu(false);
+                          openSpace(sp.id, hub.store(dev.deviceId));
+                        }}
+                      >
+                        <SpaceTile space={sp} label={label} size={16} />
+                        {label}
+                      </MenuItem>
+                    );
+                  })}
+                </div>
+              ))}
               <MenuSeparator />
               <MenuItem
                 icon="plus"
@@ -3397,7 +3178,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
               </MenuItem>
             </Menu>
           ) : null}
-          {space?.tabs.map((t) => {
+          {offline ? null : space?.tabs.map((t) => {
             const s = tabStatus(t, sessions);
             return (
               <div
@@ -3416,7 +3197,7 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  if (space) setMenu({ kind: "tab", spaceId: space.id, tabId: t.id, anchor: e.currentTarget });
+                  if (space) setMenu({ kind: "tab", spaceId: space.id, tabId: t.id, anchor: e.currentTarget, device });
                 }}
               >
                 <button
@@ -3466,8 +3247,8 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
           <WorkbenchUsageButton />
         </div>
         <div className="wb-workspace">
-          {activeRemote ? (
-            remotePaneEl
+          {offlinePane ? (
+            offlinePane
           ) : !loaded ? (
             <p className="wb-empty-note">Opening Workbench…</p>
           ) : tab ? (
@@ -3533,7 +3314,6 @@ export function WorkbenchPage({ dir }: { dir?: string } = {}) {
             </div>
           ) : null}
         </div>
-        {remoteBarEl}
         <RemoteControlBar control={remoteControl} />
       </section>
       {git.panel}

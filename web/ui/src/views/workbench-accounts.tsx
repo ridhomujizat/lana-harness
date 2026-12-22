@@ -33,6 +33,7 @@ import { AgentLogo } from "./agent-logo";
 import { planLabel } from "./router/limits";
 import { SWITCH_CORE_OUTDATED } from "./workbench-core";
 import { canRunHere } from "./workbench-model";
+import { useWbDevice } from "./workbench-device";
 
 /* Spec 77: the Workbench "Accounts" popup. It lists the Router's accounts
    grouped by provider, each account in its own folder, so no login is ever
@@ -146,6 +147,7 @@ export function createAccountSession(
   title?: string,
   claudeAccount?: string,
   agyAccount?: string,
+  device?: string,
 ): Promise<WorkbenchSession> {
   return createWorkbenchSession({
     dir: dir || undefined,
@@ -153,7 +155,7 @@ export function createAccountSession(
     input: line,
     claude_account: claudeAccount || undefined,
     agy_account: agyAccount || undefined,
-  });
+  }, device);
 }
 
 const REFRESH_MS = 120_000;
@@ -413,6 +415,7 @@ function Group({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const device = useWbDevice();
   return (
     <section className={"wb-acc-group" + (expanded ? " is-open" : "")} data-group={id} role="group" aria-label={title}>
       <div className="wb-acc-gh">
@@ -428,9 +431,12 @@ function Group({
           <span className="wb-acc-gh-name">{title}</span>
           {count === null ? null : <span className="wb-acc-gh-count">{count}</span>}
         </button>
-        <a className="wb-acc-manage" href={manageHref} onClick={onClose} aria-label={"Manage " + title + " in Router"}>
-          Manage <Ic name="arrow-up-right" size={13} />
-        </a>
+        {/* The Router page is this laptop's; a linked one manages its own. */}
+        {device ? null : (
+          <a className="wb-acc-manage" href={manageHref} onClick={onClose} aria-label={"Manage " + title + " in Router"}>
+            Manage <Ic name="arrow-up-right" size={13} />
+          </a>
+        )}
       </div>
       {expanded ? <div className="wb-acc-gbody">{children}</div> : null}
     </section>
@@ -447,6 +453,7 @@ export function AccountsPanel({
   /* Desktop popover only: the phone keyboard would cover the sheet. */
   autoFocusSearch?: boolean;
 }) {
+  const device = useWbDevice();
   const [accounts, setAccounts] = useState<ClaudeAccount[] | null>(null);
   const [error, setError] = useState("");
   const [agy, setAgy] = useState<AntigravityStatus | null>(null);
@@ -470,32 +477,35 @@ export function AccountsPanel({
   /* Every provider in parallel; a failure stays inside its own group. */
   const load = useCallback(() => {
     return Promise.all([
-      getClaudeAgent()
+      getClaudeAgent(device)
         .then((status) => {
           setAccounts(sortAccounts(status.accounts));
           setError("");
         })
         .catch((err) => setError(errorMessage(err))),
-      getAntigravity()
+      getAntigravity(device)
         .then((status) => {
           setAgy({ ...status, accounts: sortAccounts(status.accounts) });
           setAgyError("");
         })
         .catch((err) => setAgyError(errorMessage(err))),
-      getCodex()
+      getCodex(device)
         .then((status) => {
           setCodex({ ...status, accounts: sortCodexAccounts(status.accounts || []) });
           setCodexError("");
         })
         .catch((err) => setCodexError(errorMessage(err))),
     ]);
-  }, []);
+  }, [device]);
+
+  /* A linked laptop probes its own usage; here its numbers are only read. */
+  const probe = useCallback(() => (device ? Promise.resolve() : refreshRouterLimits().then(() => undefined)), [device]);
 
   /* Refresh also probes usage (claude /usage and the Antigravity quota; the
      daemon probes an account at most once a minute), then rereads both. */
   const refresh = () => {
     setLoading(true);
-    refreshRouterLimits()
+    probe()
       .catch(() => {})
       .then(load)
       .finally(() => setLoading(false));
@@ -510,7 +520,7 @@ export function AccountsPanel({
     void load().then(() => {
       if (!alive) return;
       setLoading(true);
-      refreshRouterLimits()
+      probe()
         .catch(() => {})
         .then(() => (alive ? load() : undefined))
         .finally(() => alive && setLoading(false));
@@ -520,17 +530,17 @@ export function AccountsPanel({
       alive = false;
       clearInterval(timer);
     };
-  }, [load]);
+  }, [load, probe]);
 
   useEffect(() => {
     let alive = true;
-    getWorkbenchClaudeAccount()
+    getWorkbenchClaudeAccount(device)
       .then((value) => alive && setCurrent(value))
       .catch(() => alive && setCurrent({ account: "claude-code", config_dir: "", supported: false }));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [device]);
 
   /* After the popover is shown (a passive effect runs after its layout
      effect), so the focus lands. */
@@ -592,7 +602,7 @@ export function AccountsPanel({
     setConfirmSwitch(null);
     setSwitchNote(null);
     setSwitching(keyOf(t));
-    switchWorkbenchAccount(focused.id, t.name, t.agent)
+    switchWorkbenchAccount(focused.id, t.name, t.agent, device)
       .then(() => onClose())
       .catch((err) =>
         setSwitchNote({
@@ -636,7 +646,7 @@ export function AccountsPanel({
     setSwitchNote(null);
     setSwitching(keyOf(t));
     const prep = t.agent === "claude" ? { claude_account: t.name } : t.agent === "agy" ? { agy_account: t.name } : {};
-    runInWorkbenchSession(focused.id, t.line, prep)
+    runInWorkbenchSession(focused.id, t.line, prep, device)
       .then(() => onClose())
       .catch((err) =>
         setSwitchNote({ key: keyOf(t), message: errorMessage(err), outdated: err instanceof ApiError && err.code === "core_outdated" }),
@@ -1012,7 +1022,7 @@ export function AccountsPanel({
           </Group>
         ) : null}
       </div>
-      <AgentHookLink onClose={onClose} />
+      {device ? null : <AgentHookLink onClose={onClose} />}
     </div>
   );
 }

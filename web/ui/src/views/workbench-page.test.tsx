@@ -352,7 +352,7 @@ describe("Workbench new terminal", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "launch shell" }));
     await flush();
-    expect(api.createWorkbenchSession).toHaveBeenCalledWith(expect.objectContaining({ dir: "/tmp/launched" }));
+    expect(api.createWorkbenchSession).toHaveBeenCalledWith(expect.objectContaining({ dir: "/tmp/launched" }), undefined);
     expect(screen.queryByRole("dialog", { name: "New terminal launcher" })).toBeNull();
     expect(tabs()).toHaveLength(2);
 
@@ -373,9 +373,9 @@ describe("Workbench new terminal", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "launch claude space" }));
     await flush();
-    expect(api.createWorkbenchSession).toHaveBeenNthCalledWith(1, expect.objectContaining({ dir: "/Users/me/code/lana", command: ["claude"] }));
-    expect(api.createWorkbenchSession).toHaveBeenNthCalledWith(2, expect.objectContaining({ dir: "/Users/me/code/lana" }));
-    expect(api.addRecentFolder).toHaveBeenCalledWith("/Users/me/code/lana");
+    expect(api.createWorkbenchSession).toHaveBeenNthCalledWith(1, expect.objectContaining({ dir: "/Users/me/code/lana", command: ["claude"] }), undefined);
+    expect(api.createWorkbenchSession).toHaveBeenNthCalledWith(2, expect.objectContaining({ dir: "/Users/me/code/lana" }), undefined);
+    expect(api.addRecentFolder).toHaveBeenCalledWith("/Users/me/code/lana", undefined);
     await act(async () => {
       await new Promise((r) => setTimeout(r, 700));
     });

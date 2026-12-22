@@ -403,6 +403,18 @@ export function ProjectsPage() {
   const [remoteFiles, setRemoteFiles] = useState<ProjectAttachment[]>([]);
   const [remoteInstr, setRemoteInstr] = useState<string>("");
   const [dialog, setDialog] = useState<{ mode: "create" | "link" } | null>(null);
+  const onlineNameById = useMemo(
+    () => new Map(onlineDevices.map((d) => [d.id, d.name])),
+    [onlineDevices]
+  );
+  const liveRemoteProjects = useMemo(
+    () =>
+      remoteProjects.map((p) => {
+        const liveName = p.device ? onlineNameById.get(p.device) : undefined;
+        return liveName && liveName !== p.deviceName ? { ...p, deviceName: liveName } : p;
+      }),
+    [remoteProjects, onlineNameById]
+  );
 
   useEffect(() => {
     if (onlineDevices.length === 0) {
@@ -432,11 +444,14 @@ export function ProjectsPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onlineKey]);
 
-  const activeOpenRemote =
-    openRemoteProject &&
-    onlineDevices.some((d) => d.id === openRemoteProject.device)
-      ? openRemoteProject
-      : null;
+  const activeOpenRemote = useMemo(() => {
+    if (!openRemoteProject || !openRemoteProject.device) return null;
+    const dev = onlineDevices.find((d) => d.id === openRemoteProject.device);
+    if (!dev) return null;
+    return dev.name !== openRemoteProject.deviceName
+      ? { ...openRemoteProject, deviceName: dev.name }
+      : openRemoteProject;
+  }, [openRemoteProject, onlineDevices]);
 
   useEffect(() => {
     if (!activeOpenRemote || !activeOpenRemote.device) {
@@ -847,13 +862,17 @@ export function ProjectsPage() {
         </div>
       ) : null}
 
-      {filter !== "archived" && remoteProjects.length > 0 ? (
+      {filter !== "archived" && liveRemoteProjects.length > 0 ? (
         <section style={{ marginTop: 20 }}>
           <div className="projects-grid">
-            {remoteProjects
+            {liveRemoteProjects
               .filter((p) => {
                 const s = query.trim().toLowerCase();
-                return !s || matchesQuery(p, s);
+                return (
+                  !s ||
+                  matchesQuery(p, s) ||
+                  (p.deviceName || "").toLowerCase().includes(s)
+                );
               })
               .map((project) => (
                 <article
@@ -912,6 +931,7 @@ export function ProjectsPage() {
                 deviceName={activeOpenRemote.deviceName || "Remote"}
                 dir={activeOpenRemote.folder}
                 fullWidth
+                hideDeviceChip
                 onClose={() => setOpenRemoteProject(null)}
               />
             </div>

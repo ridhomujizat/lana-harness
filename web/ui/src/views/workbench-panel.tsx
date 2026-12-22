@@ -4,6 +4,7 @@ import type { WorkbenchSession } from "../api/workbench";
 import { getChat, subscribeChat, type ChatDialog } from "../api/workbench-chat";
 import { Ic } from "../ui/icons";
 import { Menu, MenuItem, MenuSeparator } from "../ui/gr8r";
+import { LaptopChip } from "../components/laptop-chip";
 import {
   STATUS_LABEL,
   activeSpace as pickSpace,
@@ -24,11 +25,25 @@ import {
 import { longPress, type MenuTarget } from "./workbench-actions";
 import { ProgramTile } from "./workbench-tile";
 import { isMacPlatform } from "./workbench-links";
+import { useWbDevice } from "./workbench-device";
 
 /* Workbench UX r2: the panel on the left of the Workbench page. One space
    switcher (a space, or every space), a find field, and the terminals
    grouped by what they need: Needs you (cards that answer the agent), Running,
    Done · idle. Other spaces and the core's state sit below. */
+
+export interface RemoteWorkbenchDevice {
+  deviceId: string;
+  deviceName: string;
+  layout: WbLayout;
+  sessions: Record<string, WorkbenchSession>;
+}
+
+export interface ActiveRemoteTarget {
+  deviceId: string;
+  spaceId?: string;
+  sessionId?: string;
+}
 
 export interface WorkbenchPanelProps {
   layout: WbLayout;
@@ -36,9 +51,10 @@ export interface WorkbenchPanelProps {
   focusSession?: string;
   attached: number;
   onSelectSpace: (id: string) => void;
-  onNewSpace: () => void;
+  /* deviceId: the linked laptop to make it on; undefined for this one. */
+  onNewSpace: (deviceId?: string) => void;
   onMenu: (target: MenuTarget) => void;
-  onRenameSpace: (spaceId: string) => void;
+  onRenameSpace: (spaceId: string, deviceId?: string) => void;
   onOpenSession: (id: string) => void;
   /* Closes a session from its row: a close button shows on hover (owner,
      2026-12-15). */
@@ -47,6 +63,17 @@ export interface WorkbenchPanelProps {
   onToggleSound: () => void;
   /* Opens the Manage spaces dialog (rename, colour, close several). */
   onManageSpaces?: () => void;
+  /* Multi-device: online remote devices' spaces and sessions. Omitted or empty
+     renders the exact single-device Workbench panel. */
+  remoteDevices?: RemoteWorkbenchDevice[];
+  activeRemote?: ActiveRemoteTarget | null;
+  /* The laptop on screen went offline: the panel names it and its space, and
+     lists none of its agents. */
+  offlineRemote?: { deviceName: string; space?: WbSpace; sessions: Record<string, WorkbenchSession> } | null;
+  onSelectRemoteSpace?: (deviceId: string, spaceId: string) => void;
+  onOpenRemoteSession?: (deviceId: string, sessionId: string) => void;
+  onCloseRemoteSession?: (deviceId: string, sessionId: string) => void;
+  onNewRemoteTerminal?: (deviceId: string) => void;
   /* Desktop only (the phone renders the panel as a page and omits these): */
   onCollapse?: () => void;
   width?: number;
@@ -219,6 +246,7 @@ export function cleanDialogText(text: string): string {
    daemon parsed it; fetched again each time the screen changes. Null while
    the session is not blocked, for other programs, or when nothing parsed. */
 export function useLiveDialog(session: WorkbenchSession | undefined): ChatDialog | null {
+  const device = useWbDevice();
   const [dialog, setDialog] = useState<ChatDialog | null>(null);
   const id = session?.id ?? "";
   const blocked = statusOf(session) === "blocked";
@@ -226,7 +254,7 @@ export function useLiveDialog(session: WorkbenchSession | undefined): ChatDialog
   useEffect(() => {
     if (!id || !blocked || !canChat) return undefined;
     let live = true;
-    getChat(id)
+    getChat(id, undefined, device)
       .then((update) => {
         if (live && update?.live) setDialog(update.live.dialog ?? null);
       })
@@ -237,12 +265,12 @@ export function useLiveDialog(session: WorkbenchSession | undefined): ChatDialog
        so the card keeps one open while the session waits for an answer. */
     const stop = subscribeChat(id, (update) => {
       if (live && update.live) setDialog(update.live.dialog ?? null);
-    });
+    }, undefined, device);
     return () => {
       live = false;
       stop();
     };
-  }, [id, session?.last_output, blocked, canChat]);
+  }, [id, session?.last_output, blocked, canChat, device]);
   return blocked && canChat ? dialog : null;
 }
 
@@ -254,6 +282,7 @@ function SessionRow({
   session,
   active,
   tag,
+  remoteDeviceName,
   showStatus,
   onOpen,
   onClose,
@@ -261,6 +290,9 @@ function SessionRow({
   session: WorkbenchSession;
   active: boolean;
   tag?: SpaceTag;
+  /* Shown only when mixed with local rows (e.g. All spaces grouped by status).
+     Never shown for local rows or inside a remote group heading. */
+  remoteDeviceName?: string;
   /* Only rows grouped by space say their status; under a status heading it
      would repeat the heading (owner, 2026-12-10). */
   showStatus?: boolean;
@@ -310,6 +342,7 @@ function SessionRow({
         {status === "blocked" ? <i className="wbp-done-dot wbp-needs-dot" aria-label="Needs you" /> : null}
       </span>
       <span className="wbp-trunc wbp-row-name">{name}</span>
+      {remoteDeviceName ? <LaptopChip name={remoteDeviceName} /> : null}
       {tag ? (
         <span className="wbp-tag is-end">
           <i style={{ background: tag.color }} />
@@ -406,8 +439,22 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
     savePanelScope(s);
   };
 
-  const space = pickSpace(layout);
+  const remoteDevices = props.remoteDevices ?? [];
+  const activeRemote = props.activeRemote ?? null;
+  const activeRemoteDevice = activeRemote
+    ? remoteDevices.find((d) => d.deviceId === activeRemote.deviceId)
+    : undefined;
+  const activeRemoteSpace = activeRemoteDevice
+    ? activeRemoteDevice.layout.spaces.find((sp) => sp.id === activeRemote?.spaceId) ??
+      activeRemoteDevice.layout.spaces[0]
+    : undefined;
+  const viewingRemote = scope === "space" && Boolean(activeRemoteDevice && activeRemoteSpace);
+
+  const offlineRemote = scope === "space" ? props.offlineRemote : null;
+
+  const space = offlineRemote ? undefined : pickSpace(layout);
   const label = (sp: WbSpace) => spaceLabel(sp, sessions);
+  const remoteLabel = (dev: RemoteWorkbenchDevice, sp: WbSpace) => spaceLabel(sp, dev.sessions);
 
   /* Where each session sits: its space, for tags and the find field. */
   const spaceOf = useMemo(() => {
@@ -418,32 +465,100 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
 
   const terminalsIn = (sp: WbSpace) => spaceSessions(sp).filter((id) => sessions[id]);
   const blockedIn = (sp: WbSpace) => terminalsIn(sp).some((id) => statusOf(sessions[id]) === "blocked");
-  const tagOf = (s: WorkbenchSession): SpaceTag => {
-    const sp = spaceOf.get(s.id);
-    return sp ? { label: label(sp), color: sp.color } : { label: "unplaced", color: "var(--text-4)" };
+  const remoteTerminalsIn = (dev: RemoteWorkbenchDevice, sp: WbSpace) =>
+    spaceSessions(sp).filter((id) => dev.sessions[id]);
+  const remoteBlockedIn = (dev: RemoteWorkbenchDevice, sp: WbSpace) =>
+    remoteTerminalsIn(dev, sp).some((id) => statusOf(dev.sessions[id]) === "blocked");
+
+  type ListedEntry = {
+    key: string;
+    session: WorkbenchSession;
+    deviceId?: string;
+    deviceName?: string;
+    spaceId: string;
+    spaceLabel: string;
+    spaceColor: string;
   };
 
-  const all = Object.values(sessions);
-  const inScope = scope === "all" ? all : space ? terminalsIn(space).map((id) => sessions[id]!) : [];
+  const localEntries = (list: WorkbenchSession[]): ListedEntry[] =>
+    list.map((s) => {
+      const sp = spaceOf.get(s.id);
+      return {
+        key: s.id,
+        session: s,
+        spaceId: sp?.id ?? "_unplaced",
+        spaceLabel: sp ? label(sp) : "unplaced",
+        spaceColor: sp?.color ?? "var(--text-4)",
+      };
+    });
+
+  const remoteEntriesOf = (dev: RemoteWorkbenchDevice, onlySpace?: WbSpace): ListedEntry[] => {
+    const spBySid = new Map<string, WbSpace>();
+    for (const sp of dev.layout.spaces) {
+      for (const id of spaceSessions(sp)) {
+        if (!spBySid.has(id)) spBySid.set(id, sp);
+      }
+    }
+    const list = onlySpace
+      ? remoteTerminalsIn(dev, onlySpace).map((id) => dev.sessions[id]!)
+      : Object.values(dev.sessions);
+    return list.map((s) => {
+      const sp = onlySpace ?? spBySid.get(s.id);
+      return {
+        key: `${dev.deviceId}:${s.id}`,
+        session: s,
+        deviceId: dev.deviceId,
+        deviceName: dev.deviceName,
+        spaceId: sp ? `${dev.deviceId}:${sp.id}` : `${dev.deviceId}:_unplaced`,
+        spaceLabel: sp ? remoteLabel(dev, sp) : "unplaced",
+        spaceColor: sp?.color ?? "var(--text-4)",
+      };
+    });
+  };
+
+  const allLocal = Object.values(sessions);
+  const allTotalCount =
+    allLocal.length +
+    remoteDevices.reduce((sum, dev) => sum + Object.keys(dev.sessions).length, 0);
+
+  const inScopeEntries: ListedEntry[] =
+    scope === "all"
+      ? [
+          ...localEntries(allLocal),
+          ...remoteDevices.flatMap((dev) => remoteEntriesOf(dev)),
+        ]
+      : viewingRemote && activeRemoteDevice && activeRemoteSpace
+        ? remoteEntriesOf(activeRemoteDevice, activeRemoteSpace)
+        : space
+          ? localEntries(terminalsIn(space).map((id) => sessions[id]!))
+          : [];
+
   const needle = query.trim().toLowerCase();
-  const matches = (s: WorkbenchSession) => {
+  const matches = (entry: ListedEntry) => {
     if (!needle) return true;
-    const sp = spaceOf.get(s.id);
-    const hay = [sessionTitle(s), programName(s), s.program, folderOf(s), sp ? label(sp) : "unplaced"];
+    const s = entry.session;
+    const hay = [
+      sessionTitle(s),
+      programName(s),
+      s.program,
+      folderOf(s),
+      entry.spaceLabel,
+      entry.deviceName || "",
+    ];
     return hay.some((h) => (h || "").toLowerCase().includes(needle));
   };
   const [clock] = useState(() => new ActivityClock());
   const sessionTime = (s: WorkbenchSession) => clock.time(s, statusOf(s));
   /* The panel lists agents only: a plain shell is already a tab in the tab
      strip (owner, 2026-12-10). ⌘P still finds shells. */
-  const listed = inScope
-    .filter((s) => (needle ? true : isAgent(s)))
+  const listed = inScopeEntries
+    .filter((entry) => (needle ? true : isAgent(entry.session)))
     .filter(matches)
-    .sort((a, b) => sessionTime(b) - sessionTime(a));
-  const blocked = listed.filter((s) => statusOf(s) === "blocked");
-  const running = listed.filter((s) => statusOf(s) === "working");
-  const rest = listed.filter((s) => {
-    const st = statusOf(s);
+    .sort((a, b) => sessionTime(b.session) - sessionTime(a.session));
+  const blocked = listed.filter((e) => statusOf(e.session) === "blocked");
+  const running = listed.filter((e) => statusOf(e.session) === "working");
+  const rest = listed.filter((e) => {
+    const st = statusOf(e.session);
     return st === "done" || st === "idle" || st === "exited";
   });
   /* All spaces by space: rows sit under their space's heading, so they need
@@ -452,52 +567,133 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
   const bySpace = scope === "all" && grouping === "space";
   const withTag = scope === "all" && !bySpace;
   const cardTag = scope === "all";
+  /* Remote rows show LaptopChip ONLY when mixed with local rows (All spaces by status).
+     When viewing a single remote space or inside a remote group heading, omit it to avoid repetition. */
+  const showRowDeviceChip = scope === "all" && !bySpace;
 
-  const row = (s: WorkbenchSession) => (
+  const isRowActive = (entry: ListedEntry) =>
+    entry.deviceId
+      ? Boolean(
+          activeRemote &&
+            activeRemote.deviceId === entry.deviceId &&
+            activeRemote.sessionId === entry.session.id
+        )
+      : !activeRemote && entry.session.id === focusSession;
+
+  const openEntry = (entry: ListedEntry) => {
+    if (entry.deviceId) {
+      props.onOpenRemoteSession?.(entry.deviceId, entry.session.id);
+    } else {
+      props.onOpenSession(entry.session.id);
+    }
+  };
+
+  const closeOf = (entry: ListedEntry): (() => void) | undefined => {
+    const { deviceId, session } = entry;
+    if (!deviceId) return props.onCloseSession ? () => props.onCloseSession?.(session.id) : undefined;
+    return props.onCloseRemoteSession ? () => props.onCloseRemoteSession?.(deviceId, session.id) : undefined;
+  };
+
+  const row = (entry: ListedEntry) => (
     <SessionRow
-      key={s.id}
-      session={s}
-      active={s.id === focusSession}
-      tag={withTag ? tagOf(s) : undefined}
+      key={entry.key}
+      session={entry.session}
+      active={isRowActive(entry)}
+      tag={withTag ? { label: entry.spaceLabel, color: entry.spaceColor } : undefined}
+      remoteDeviceName={showRowDeviceChip ? entry.deviceName : undefined}
       showStatus={bySpace}
-      onOpen={() => props.onOpenSession(s.id)}
-      onClose={props.onCloseSession ? () => props.onCloseSession?.(s.id) : undefined}
+      onOpen={() => openEntry(entry)}
+      onClose={
+        closeOf(entry)
+      }
     />
   );
 
   /* Switcher text. */
-  const switcherName = scope === "all" ? "All spaces" : space ? label(space) : "No space";
+  const switcherName =
+    scope === "all"
+      ? "All spaces"
+      : viewingRemote && activeRemoteDevice && activeRemoteSpace
+        ? remoteLabel(activeRemoteDevice, activeRemoteSpace)
+        : offlineRemote
+          ? offlineRemote.space
+            ? spaceLabel(offlineRemote.space, offlineRemote.sessions)
+            : offlineRemote.deviceName
+          : space
+            ? label(space)
+            : "No space";
 
   const spaceMenu = (el: HTMLElement) => {
-    if (space) props.onMenu({ kind: "space", spaceId: space.id, anchor: el });
+    if (viewingRemote && activeRemoteDevice && activeRemoteSpace) {
+      props.onMenu({ kind: "space", spaceId: activeRemoteSpace.id, anchor: el, device: activeRemoteDevice.deviceId });
+    } else if (space) props.onMenu({ kind: "space", spaceId: space.id, anchor: el });
   };
 
   /* Spaces in the order they were made, newest first: the layout keeps
      them in creation order (a new space is appended). The other-spaces list
-     scrolls inside a short box (owner, 2026-12-10: no "N more" toggle). */
+     scrolls inside a short box (owner, 2026-12-10: no "N more" toggle).
+     When viewing a remote space, Other spaces shows all local spaces so the
+     owner can switch right back to local with one click (still with no local
+     device label). */
   const newestSpaces = [...layout.spaces].reverse();
-  const others = scope === "space" && layout.spaces.length > 1 ? newestSpaces.filter((sp) => sp.id !== space?.id) : [];
+  const others =
+    scope === "space"
+      ? viewingRemote || offlineRemote
+        ? newestSpaces
+        : layout.spaces.length > 1
+          ? newestSpaces.filter((sp) => sp.id !== space?.id)
+          : []
+      : [];
 
   const footerText =
     attached > 1 ? "Core running · " + attached + " clients" : attached === 1 ? "Core running · this browser attached" : "Core running";
   const footerTip = attached > 1 ? "This browser and " + plural(attached - 1, "other client") + " attached" : undefined;
 
-  /* All spaces: one group per space (the active one first, then layout
-     order), like the old Agents list grouped by space (owner, 2026-12-10).
-     Inside a group: working, then done, idle, exited; newest first. Blocked
-     sessions are the cards above. */
-  const spaceGroups: { key: string; label: string; space?: WbSpace; agents: WorkbenchSession[] }[] = [];
+  /* All spaces: one group per space (local spaces first, then remote spaces).
+     Inside a group: newest first. Remote space groups show LaptopChip on the
+     heading only, never repeated on each row. */
+  const spaceGroups: {
+    key: string;
+    label: string;
+    deviceName?: string;
+    agents: ListedEntry[];
+  }[] = [];
   if (bySpace) {
-    const ordered = newestSpaces;
-    const groupOf = (items: WorkbenchSession[], key: string, name: string, sp?: WbSpace) => {
-      /* Newest terminal first, like every other list; a session waiting for
-         an answer keeps its place and shows its amber state. */
-      const mine = [...items].sort((a, b) => sessionTime(b) - sessionTime(a));
+    const groupOf = (items: ListedEntry[], key: string, name: string, deviceName?: string) => {
+      const mine = [...items].sort((a, b) => sessionTime(b.session) - sessionTime(a.session));
       if (!mine.length) return;
-      spaceGroups.push({ key, label: name, space: sp, agents: mine });
+      spaceGroups.push({ key, label: name, deviceName, agents: mine });
     };
-    for (const sp of ordered) groupOf(listed.filter((s) => spaceOf.get(s.id)?.id === sp.id), sp.id, label(sp), sp);
-    groupOf(listed.filter((s) => !spaceOf.has(s.id)), "_unplaced", "unplaced");
+    for (const sp of newestSpaces) {
+      groupOf(
+        listed.filter((e) => !e.deviceId && e.spaceId === sp.id),
+        sp.id,
+        label(sp)
+      );
+    }
+    groupOf(
+      listed.filter((e) => !e.deviceId && e.spaceId === "_unplaced"),
+      "_unplaced",
+      "unplaced"
+    );
+    for (const dev of remoteDevices) {
+      for (const sp of [...dev.layout.spaces].reverse()) {
+        const key = `${dev.deviceId}:${sp.id}`;
+        groupOf(
+          listed.filter((e) => e.deviceId === dev.deviceId && e.spaceId === key),
+          key,
+          remoteLabel(dev, sp),
+          dev.deviceName
+        );
+      }
+      const unplacedKey = `${dev.deviceId}:_unplaced`;
+      groupOf(
+        listed.filter((e) => e.deviceId === dev.deviceId && e.spaceId === unplacedKey),
+        unplacedKey,
+        "unplaced",
+        dev.deviceName
+      );
+    }
   }
 
   let list: ReactNode;
@@ -506,7 +702,9 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
       <p className="wbp-empty">
         {needle
           ? "No terminal matches “" + query.trim() + "”."
-          : scope === "all" || all.length === 0
+          : offlineRemote
+            ? offlineRemote.deviceName + " is offline."
+            : scope === "all" || allTotalCount === 0
             ? "No agents running. Press ⌘T to start one."
             : "No agents in this space. Press ⌘T to start one."}
       </p>
@@ -516,23 +714,27 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
       <>
         {blocked.length && !bySpace ? (
           <Section label="Needs you" count={blocked.length}>
-            {blocked.map((s) => (
+            {blocked.map((entry) => (
               <SessionRow
-                key={s.id}
-                session={s}
-                active={s.id === focusSession}
-                tag={cardTag ? tagOf(s) : undefined}
-                onOpen={() => props.onOpenSession(s.id)}
-                onClose={props.onCloseSession ? () => props.onCloseSession?.(s.id) : undefined}
+                key={entry.key}
+                session={entry.session}
+                active={isRowActive(entry)}
+                tag={cardTag ? { label: entry.spaceLabel, color: entry.spaceColor } : undefined}
+                remoteDeviceName={showRowDeviceChip ? entry.deviceName : undefined}
+                onOpen={() => openEntry(entry)}
+                onClose={
+                  closeOf(entry)
+                }
               />
             ))}
           </Section>
         ) : null}
         {bySpace ? (
           spaceGroups.map((g) => (
-            <section key={g.key} className="wbp-sec wbp-group" aria-label={g.label}>
+            <section key={g.key} className="wbp-sec wbp-group" aria-label={g.deviceName ? `${g.label} (${g.deviceName})` : g.label}>
               <div className="wbp-group-head">
                 <span className="wbp-trunc">{g.label}</span>
+                {g.deviceName ? <LaptopChip name={g.deviceName} /> : null}
                 <span className="wbp-sec-n">{g.agents.length}</span>
               </div>
               {g.agents.map(row)}
@@ -575,10 +777,20 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-label={"Switch space: " + switcherName}
-          title={scope === "space" && space ? spaceCwd(space, sessions) || undefined : undefined}
+          title={
+            scope !== "space"
+              ? undefined
+              : viewingRemote && activeRemoteDevice && activeRemoteSpace
+                ? spaceCwd(activeRemoteSpace, activeRemoteDevice.sessions) || undefined
+                : space
+                  ? spaceCwd(space, sessions) || undefined
+                  : undefined
+          }
           onClick={() => setMenuOpen((o) => !o)}
           onDoubleClick={() => {
-            if (scope === "space" && space) props.onRenameSpace(space.id);
+            if (scope !== "space") return;
+            if (viewingRemote && activeRemoteDevice && activeRemoteSpace) props.onRenameSpace(activeRemoteSpace.id, activeRemoteDevice.deviceId);
+            else if (space) props.onRenameSpace(space.id);
           }}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -588,6 +800,10 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
         >
           {scope === "all" ? (
             <Mosaic spaces={layout.spaces} size={18} />
+          ) : viewingRemote && activeRemoteDevice && activeRemoteSpace ? (
+            <SpaceTile space={activeRemoteSpace} label={remoteLabel(activeRemoteDevice, activeRemoteSpace)} size={18} />
+          ) : offlineRemote?.space ? (
+            <SpaceTile space={offlineRemote.space} label={switcherName} size={18} />
           ) : space ? (
             <SpaceTile space={space} label={label(space)} size={18} />
           ) : (
@@ -596,6 +812,11 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
           <span className="wbp-switcher-text">
             <span className="wbp-switcher-name">{switcherName}</span>
           </span>
+          {viewingRemote && activeRemoteDevice ? (
+            <LaptopChip name={activeRemoteDevice.deviceName} />
+          ) : offlineRemote ? (
+            <LaptopChip name={offlineRemote.deviceName} />
+          ) : null}
           <Ic name="chevrons-up-down" size={15} className="wbp-switcher-chev" />
         </button>
         {scope === "all" ? (
@@ -624,7 +845,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
               }}
               right={
                 <span className="wbp-mi-r">
-                  <span className="wbp-mi-n">{all.length}</span>
+                  <span className="wbp-mi-n">{allTotalCount}</span>
                   <span className="wbp-mi-ck">{scope === "all" ? <Ic name="check" size={14} /> : null}</span>
                 </span>
               }
@@ -637,7 +858,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
             </MenuItem>
             <MenuSeparator />
             {layout.spaces.map((sp) => {
-              const on = scope === "space" && sp.id === space?.id;
+              const on = scope === "space" && !viewingRemote && sp.id === space?.id;
               return (
                 <MenuItem
                   key={sp.id}
@@ -672,12 +893,53 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
                 </MenuItem>
               );
             })}
+            {remoteDevices.map((dev) => (
+              <div key={dev.deviceId}>
+                <MenuSeparator />
+                <div className="wbp-menu-label wbp-remote-menu-head">
+                  <Ic name="laptop" size={12} />
+                  <span className="wbp-trunc">{dev.deviceName}</span>
+                </div>
+                {dev.layout.spaces.map((sp) => {
+                  const on =
+                    viewingRemote &&
+                    activeRemoteDevice?.deviceId === dev.deviceId &&
+                    activeRemoteSpace?.id === sp.id;
+                  const spName = remoteLabel(dev, sp);
+                  return (
+                    <MenuItem
+                      key={`${dev.deviceId}:${sp.id}`}
+                      className="wbp-mi"
+                      aria-current={on ? "true" : undefined}
+                      title={spaceCwd(sp, dev.sessions) || undefined}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setScope("space");
+                        props.onSelectRemoteSpace?.(dev.deviceId, sp.id);
+                      }}
+                      right={
+                        <span className="wbp-mi-r">
+                          {remoteBlockedIn(dev, sp) ? <i className="wbp-dot" aria-label="Needs you" /> : null}
+                          <span className="wbp-mi-n">{remoteTerminalsIn(dev, sp).length}</span>
+                          <span className="wbp-mi-ck">{on ? <Ic name="check" size={14} /> : null}</span>
+                        </span>
+                      }
+                    >
+                      <SpaceTile space={sp} label={spName} size={18} />
+                      <span className="wbp-mi-text">
+                        <span>{spName}</span>
+                      </span>
+                    </MenuItem>
+                  );
+                })}
+              </div>
+            ))}
             <MenuSeparator />
             <MenuItem
               icon="plus"
               onClick={() => {
                 setMenuOpen(false);
-                props.onNewSpace();
+                props.onNewSpace(activeRemote?.deviceId);
               }}
             >
               New space
@@ -717,7 +979,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
               } else if (e.key === "Enter") {
                 /* The first row as shown: Needs you, then Running, then the rest. */
                 const first = blocked[0] ?? running[0] ?? rest[0];
-                if (first) props.onOpenSession(first.id);
+                if (first) openEntry(first);
               }
             }}
           />
@@ -759,7 +1021,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
           <section className="wbp-sec wbp-others" aria-label="Other spaces">
             <div className="wbp-sec-head">
               <span>Other spaces</span>
-              <button type="button" className="wbp-sec-add" aria-label="New space" data-tip="New space" onClick={props.onNewSpace}>
+              <button type="button" className="wbp-sec-add" aria-label="New space" data-tip="New space" onClick={() => props.onNewSpace()}>
                 <Ic name="plus" size={14} />
               </button>
             </div>
@@ -800,6 +1062,85 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
             </div>
           </section>
         ) : null}
+        {scope === "space" && remoteDevices.length > 0
+          ? remoteDevices.map((dev) => {
+              const remoteSpaces = [...dev.layout.spaces]
+                .reverse()
+                .filter(
+                  (sp) =>
+                    !(
+                      viewingRemote &&
+                      activeRemoteDevice?.deviceId === dev.deviceId &&
+                      activeRemoteSpace?.id === sp.id
+                    )
+                );
+              return (
+                <section
+                  key={dev.deviceId}
+                  className="wbp-sec wbp-others wbp-remote-spaces"
+                  aria-label={dev.deviceName}
+                >
+                  <div className="wbp-sec-head wbp-remote-head">
+                    <Ic name="laptop" size={13} className="wbp-remote-ic" />
+                    <span className="wbp-trunc">{dev.deviceName}</span>
+                    {props.onNewRemoteTerminal ? (
+                      <button
+                        type="button"
+                        className="wbp-sec-add"
+                        aria-label={"New terminal on " + dev.deviceName}
+                        data-tip={"New terminal on " + dev.deviceName}
+                        onClick={() => props.onNewRemoteTerminal?.(dev.deviceId)}
+                      >
+                        <Ic name="plus" size={14} />
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="wbp-others-list">
+                    {remoteSpaces.length > 0 ? (
+                      remoteSpaces.map((sp) => {
+                        const n = remoteTerminalsIn(dev, sp).length;
+                        const spName = remoteLabel(dev, sp);
+                        const menuOf = (el: HTMLElement) =>
+                          props.onMenu({ kind: "space", spaceId: sp.id, anchor: el, device: dev.deviceId });
+                        return (
+                          <div key={`${dev.deviceId}:${sp.id}`} className="wbp-space-item">
+                            <button
+                              type="button"
+                              className="wbp-space-row"
+                              title={spaceCwd(sp, dev.sessions) || undefined}
+                              onClick={() => props.onSelectRemoteSpace?.(dev.deviceId, sp.id)}
+                              onDoubleClick={() => props.onRenameSpace(sp.id, dev.deviceId)}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                menuOf(e.currentTarget);
+                              }}
+                              {...longPress(menuOf)}
+                            >
+                              <SpaceTile space={sp} label={spName} size={20} />
+                              <span className="wbp-trunc">{spName}</span>
+                              {remoteBlockedIn(dev, sp) ? <i className="wbp-dot" aria-label="Needs you" /> : null}
+                              <span className={"wbp-space-n" + (n ? "" : " is-empty")}>{n || "empty"}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="wbp-space-more"
+                              aria-label={"Space actions: " + spName + " on " + dev.deviceName}
+                              data-tip="Space actions"
+                              onClick={(e) => menuOf(e.currentTarget)}
+                            >
+                              <Ic name="ellipsis" size={15} />
+                            </button>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="wbp-remote-empty">No open spaces</div>
+                    )}
+                  </div>
+                </section>
+              );
+            })
+          : null}
       </div>
 
       <footer className="wbp-foot">

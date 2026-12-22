@@ -470,3 +470,61 @@ func TestMonitorUnlinkedRemotely(t *testing.T) {
 		t.Fatalf("expected disconnected + offline + unlinked_remotely, got %+v", st)
 	}
 }
+
+func TestStatusEventPropagatesPeerRename(t *testing.T) {
+	s, err := OpenStore(filepath.Join(t.TempDir(), "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := Peer{
+		ID:         "d_rename01",
+		Name:       "Old Name",
+		Host:       "peer.tail.ts.net",
+		SecretIn:   "in",
+		SecretOut:  "out",
+		Connection: ConnectionTailscale,
+	}
+	if err := s.Add(peer); err != nil {
+		t.Fatal(err)
+	}
+	bus := NewBus()
+	ch, unsub := bus.Subscribe()
+	defer unsub()
+
+	mon := NewMonitor(s, nil, bus)
+	mon.MarkSuccess(peer, StatusResponse{
+		ID:       peer.ID,
+		Name:     "Old Name",
+		Version:  "0.6.0",
+		Protocol: ProtocolVersion,
+		Features: LocalFeatures(),
+	}, 10)
+	// Drain initial online event.
+	select {
+	case ev := <-ch:
+		data, ok := ev.Data.(StatusEventData)
+		if !ok || data.Name != "Old Name" {
+			t.Fatalf("unexpected initial status event: %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("timed out waiting for initial status event")
+	}
+
+	// Simulate peer rename reported on next poll.
+	mon.MarkSuccess(peer, StatusResponse{
+		ID:       peer.ID,
+		Name:     "Workstation",
+		Version:  "0.6.0",
+		Protocol: ProtocolVersion,
+		Features: LocalFeatures(),
+	}, 12)
+	select {
+	case ev := <-ch:
+		data, ok := ev.Data.(StatusEventData)
+		if !ok || data.ID != peer.ID || data.Name != "Workstation" {
+			t.Fatalf("expected live rename status event, got %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("expected device/status event when peer name changed")
+	}
+}

@@ -7,6 +7,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import type { MutableRefObject } from "react";
 
 import { LAYOUT_SETTLED, layoutAnimating } from "../app/layout-motion";
+import { wbKey } from "./workbench-device";
 import { attachURL, uploadWorkbenchDrops, type AttachMode } from "../api/workbench";
 import { dropText, openTerminalLink, takeNativeDragPaths, terminalKey, type NativeDrag } from "./workbench-model";
 import { splitReplay, startsWithSizeMarker } from "./workbench-replay";
@@ -98,6 +99,7 @@ export interface TermCacheProps {
 
 export interface TermCacheEntry {
   readonly sessionId: string;
+  readonly device?: string;
   readonly host: HTMLDivElement;
   /* Bumped every time the entry is shown; the LRU eviction key. */
   lastShown: number;
@@ -842,6 +844,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
 
   return {
     sessionId,
+    device,
     host,
     get lastShown() {
       return lastShown;
@@ -883,31 +886,33 @@ function trim(): void {
 /* The live entry for a session, or a new one. A changed mode or pty process is a
    different attachment, so the old entry is dropped and a fresh one replays. */
 export function getOrCreate(init: TermCacheInit): TermCacheEntry {
-  const existing = cache.get(init.sessionId);
+  const key = wbKey(init.sessionId, init.device);
+  const existing = cache.get(key);
   if (existing && existing.matches(init)) return existing;
   if (existing) {
     existing.dispose();
-    cache.delete(init.sessionId);
+    cache.delete(key);
   }
   const entry = createEntry(init);
-  cache.set(init.sessionId, entry);
+  cache.set(key, entry);
   trim();
   return entry;
 }
 
 /* Drop one session's terminal (close its socket, dispose the emulator). */
-export function evict(sessionId: string): void {
-  const entry = cache.get(sessionId);
+export function evict(sessionId: string, device?: string): void {
+  const key = wbKey(sessionId, device);
+  const entry = cache.get(key);
   if (!entry) return;
   entry.dispose();
-  cache.delete(sessionId);
+  cache.delete(key);
 }
 
-/* Drop every cached session not in the live set (a session left the layout or
-   was killed). */
-export function prune(liveIds: ReadonlySet<string>): void {
-  for (const id of [...cache.keys()]) {
-    if (!liveIds.has(id)) evict(id);
+/* Drop every cached session of one laptop that is not in its live set (a
+   session left the layout or was killed); other laptops' stay. */
+export function prune(liveIds: ReadonlySet<string>, device?: string): void {
+  for (const entry of [...cache.values()]) {
+    if (entry.device === device && !liveIds.has(entry.sessionId)) evict(entry.sessionId, device);
   }
 }
 

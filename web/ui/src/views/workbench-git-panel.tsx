@@ -11,6 +11,7 @@ import { useGitStatus } from "./workbench-git-hooks";
 import { baseName, shortBranch } from "./workbench-git-model";
 import { RootChangesTab, RootFilesTab, RootPicker, RootRepoChooser } from "./workbench-root";
 import type { GitRootInfo, GitRootSummary } from "../api/workbench-git";
+import { useWbDevice } from "./workbench-device";
 
 /* Spec 66 REQ-WG-062: the panel at the right of the panes, in the spec 61
    preview slot: Files, Changes and Worktrees for one worktree. */
@@ -140,6 +141,7 @@ function EmptyReason({ state }: { state: GitEmptyState }) {
 }
 
 export function GitPanel(props: GitPanelProps) {
+  const device = useWbDevice();
   const { phone, tab, onTab, worktree, status } = props;
   const [width, setWidth] = useState(readWidth);
   const asideRef = useRef<HTMLElement | null>(null);
@@ -189,13 +191,13 @@ export function GitPanel(props: GitPanelProps) {
     setBase(null);
     if (!repo) return;
     let cancelled = false;
-    getGitSettings(repo)
+    getGitSettings(repo, device)
       .then((s) => !cancelled && setBase(s.base))
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [repo]);
+  }, [device, repo]);
 
   /* The Changes tab has its own scope; uncommitted reuses the page's poll. */
   const scoped = useGitStatus(
@@ -549,6 +551,7 @@ function WorktreePicker({
   onClose: () => void;
   onClearReport?: () => void;
 }) {
+  const device = useWbDevice();
   const ref = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [others, setOthers] = useState<GitWorktree[] | null>(null);
@@ -556,11 +559,11 @@ function WorktreePicker({
 
   useEffect(() => {
     let cancelled = false;
-    listGitWorktrees(current.repo)
+    listGitWorktrees(current.repo, device)
       .then((l) => !cancelled && setOthers(l.worktrees))
       .catch(() => !cancelled && setOthers([]));
     for (const w of inSpace) {
-      getGitStatus(w.info.worktree, "uncommitted")
+      getGitStatus(w.info.worktree, "uncommitted", device)
         .then((s) => !cancelled && setCounts((c) => ({ ...c, [w.info.worktree]: s.totals.files })))
         .catch(() => {});
     }
@@ -694,6 +697,7 @@ function BaseMenu({
   onPick: (base: string) => void;
   onClose: () => void;
 }) {
+  const device = useWbDevice();
   const [query, setQuery] = useState("");
   const [branches, setBranches] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -701,7 +705,7 @@ function BaseMenu({
 
   useEffect(() => {
     let cancelled = false;
-    listGitWorktrees(repo)
+    listGitWorktrees(repo, device)
       .then((l) => !cancelled && setBranches(l.worktrees.map((w) => w.branch).filter(Boolean)))
       .catch(() => {});
     const away = (e: MouseEvent) => {
@@ -731,7 +735,7 @@ function BaseMenu({
     }
     setSaving(true);
     setError("");
-    putGitSettings(repo, { base: b })
+    putGitSettings(repo, { base: b }, device)
       .then((s) => onPick(s.base.replace(/^origin\//, "")))
       .catch((err) => {
         setSaving(false);
