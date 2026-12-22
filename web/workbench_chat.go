@@ -84,6 +84,12 @@ var (
 	chatQuestionPoll     = 50 * time.Millisecond
 )
 
+// chatResumeHold is how long a hub keeps serving the conversation of a restored
+// pane after its agent appeared but before the agent's conversation can be
+// located, so the chat does not blink empty in between. It is a variable so
+// tests can shorten it.
+var chatResumeHold = 15 * time.Second
+
 // chatModelsTTL is how long the model list probed from an agy pane is reused
 // before the picker is walked again. It is a variable so tests can shorten it.
 var chatModelsTTL = 10 * time.Minute
@@ -162,6 +168,36 @@ func locateChat(agent string, sess workbench.Session, home string) (claudechat.C
 		return chatLocateCodex(sess, home)
 	}
 	return chatLocate(sess.PID, home)
+}
+
+// resumingChat finds the conversation a restored pane is about to resume: the
+// pane is still its login shell (Agent is ""), but the core already names the
+// conversation (spec 89). The chat shows it at once instead of waiting for the
+// agent to start. It reports false for any other pane, and for a conversation
+// with no transcript.
+func resumingChat(sess workbench.Session, home string) (agent string, conv claudechat.Conversation, ok bool) {
+	agent = sess.ConversationAgent
+	if sess.Agent != "" || sess.State == "exited" || sess.ConversationID == "" ||
+		agent == "" || agent != sess.ResumedAgent || !chatAgentSupported(agent) {
+		return "", claudechat.Conversation{}, false
+	}
+	if agent == "claude" {
+		// Locate needs a running process, so the transcript is found by id.
+		conv = claudechat.Conversation{SessionID: sess.ConversationID, Cwd: sess.Cwd, ConfigDir: sess.AgentConfigDir}
+		if conv.Cwd == "" {
+			conv.Cwd = sess.Dir
+		}
+		if conv.ConfigDir == "" {
+			conv.ConfigDir = filepath.Join(home, ".claude")
+		}
+		conv.Path = claudechat.TranscriptPath(conv.ConfigDir, conv.SessionID)
+	} else {
+		conv, _ = locateChat(agent, sess, home)
+	}
+	if conv.Path == "" {
+		return "", claudechat.Conversation{}, false
+	}
+	return agent, conv, true
 }
 
 // openChatTranscript opens the transcript of a session's agent.
@@ -456,20 +492,25 @@ func (s *Server) handleWorkbenchChat(w http.ResponseWriter, r *http.Request) {
 // hub.
 func (s *Server) chatSnapshot(sess workbench.Session, home string) ChatUpdate {
 	up := ChatUpdate{Agent: sess.Agent, Reset: true}
-	switch {
-	case sess.Agent == "":
-		up.Reason = "no_agent"
-		return up
-	case !chatAgentSupported(sess.Agent):
-		up.Reason = "unsupported_agent"
-		return up
+	agent, conv, ok := resumingChat(sess, home)
+	if ok {
+		up.Agent = agent
+	} else {
+		switch {
+		case sess.Agent == "":
+			up.Reason = "no_agent"
+			return up
+		case !chatAgentSupported(sess.Agent):
+			up.Reason = "unsupported_agent"
+			return up
+		}
+		conv, ok = locateChat(sess.Agent, sess, home)
+		if !ok || conv.Path == "" {
+			up.Reason = "waiting"
+			return up
+		}
 	}
-	conv, ok := locateChat(sess.Agent, sess, home)
-	if !ok || conv.Path == "" {
-		up.Reason = "waiting"
-		return up
-	}
-	tr := openChatTranscript(sess.Agent, conv.Path, conv.Cwd)
+	tr := openChatTranscript(up.Agent, conv.Path, conv.Cwd)
 	_, _, _ = tr.Poll()
 	items, truncated := tr.Snapshot(chatSnapshotItems)
 	meta := tr.Meta()
@@ -484,12 +525,17 @@ func (s *Server) chatSnapshot(sess workbench.Session, home string) ChatUpdate {
 // chatPage returns the items before one item id (REQ-WC-015).
 func (s *Server) chatPage(sess workbench.Session, home, before string) ChatUpdate {
 	up := ChatUpdate{Agent: sess.Agent}
-	conv, ok := locateChat(sess.Agent, sess, home)
+	agent, conv, ok := resumingChat(sess, home)
+	if ok {
+		up.Agent = agent
+	} else {
+		conv, ok = locateChat(sess.Agent, sess, home)
+	}
 	if !ok || conv.Path == "" {
 		up.Reason = "waiting"
 		return up
 	}
-	tr := openChatTranscript(sess.Agent, conv.Path, conv.Cwd)
+	tr := openChatTranscript(up.Agent, conv.Path, conv.Cwd)
 	_, _, _ = tr.Poll()
 	items, more := tr.Before(before, chatPageItems)
 	up.Available = true
@@ -2779,6 +2825,13 @@ type chatHub struct {
 	convPath   string
 	lastKey    string
 
+	// resumeAgent and resumeConv are the conversation of a restored pane the
+	// hub served before its agent ran, and resumeSeen is when that agent
+	// appeared (chatResumeHold). Only refresh uses them.
+	resumeAgent string
+	resumeConv  claudechat.Conversation
+	resumeSeen  time.Time
+
 	mirror           *claudechat.Mirror
 	viewStream       io.ReadWriteCloser
 	viewCols         int
@@ -2855,6 +2908,45 @@ func (h *chatHub) run() {
 	}
 }
 
+// locate finds the conversation the hub serves and the agent it belongs to.
+// resuming is true while the agent of a restored pane has not started yet. Once
+// it has, the resumed conversation is held until the agent's own can be located
+// (chatResumeHold): the core forgets the id for a moment then, and Claude Code
+// has not written its session file.
+func (h *chatHub) locate(sess workbench.Session, home string) (agent string, conv claudechat.Conversation, resuming, ok bool) {
+	if agent, conv, ok = resumingChat(sess, home); ok {
+		h.resumeAgent, h.resumeConv, h.resumeSeen = agent, conv, time.Time{}
+		return agent, conv, true, true
+	}
+	held := h.resumeAgent != "" && h.resumeAgent == sess.Agent
+	if held {
+		if h.resumeSeen.IsZero() {
+			h.resumeSeen = time.Now()
+		}
+		held = time.Since(h.resumeSeen) < chatResumeHold
+	}
+	if !held {
+		h.resumeAgent = ""
+	}
+	if !chatAgentSupported(sess.Agent) {
+		return sess.Agent, claudechat.Conversation{}, false, false
+	}
+	// Without an id agy is located by folder, which can name another
+	// conversation; the held one is right until the core knows the id.
+	if held && sess.Agent != "claude" && sess.ConversationID == "" {
+		return sess.Agent, h.resumeConv, false, true
+	}
+	conv, ok = locateChat(sess.Agent, sess, home)
+	if ok && conv.Path != "" {
+		h.resumeAgent = ""
+		return sess.Agent, conv, false, true
+	}
+	if held {
+		return sess.Agent, h.resumeConv, false, true
+	}
+	return sess.Agent, claudechat.Conversation{}, false, false
+}
+
 // refresh reads the session, the conversation's transcript and the screen, and
 // emits a full snapshot or the deltas the change made.
 func (h *chatHub) refresh(ctx context.Context) {
@@ -2874,31 +2966,35 @@ func (h *chatHub) refresh(ctx context.Context) {
 	)
 	var items []claudechat.Item
 	metaChanged := false
+	resuming := false
+	var (
+		located claudechat.Conversation
+		found   bool
+	)
+	home := chatHomeDir()
+	if err == nil {
+		agent, located, resuming, found = h.locate(sess, home)
+	}
 
 	switch {
 	case err != nil:
 		// The session is gone: tell the chat and stop (REQ-WC-003).
 		available, reason, agent = false, "no_agent", ""
-	case !chatAgentSupported(sess.Agent):
-		available, agent = false, sess.Agent
-		reason = "unsupported_agent"
-		if sess.Agent == "" {
+	case !found:
+		reason = "waiting"
+		if agent == "" {
 			reason = "no_agent"
+		} else if !chatAgentSupported(agent) {
+			reason = "unsupported_agent"
 		}
 	default:
-		home := chatHomeDir()
-		located, found := locateChat(sess.Agent, sess, home)
-		if !found || located.Path == "" {
-			available, reason, agent = false, "waiting", sess.Agent
-			break
-		}
-		available, agent = true, sess.Agent
+		available = true
 		conv = conversationUpdate(located, home)
 		// The comparison below uses the absolute path; conv.Path is the
 		// display form with "~".
 		convPath = located.Path
 		h.mu.Lock()
-		same := h.transcript != nil && h.convPath == located.Path && h.agent == sess.Agent
+		same := h.transcript != nil && h.convPath == located.Path && h.agent == agent
 		h.mu.Unlock()
 		if same {
 			h.mu.Lock()
@@ -2909,7 +3005,7 @@ func (h *chatHub) refresh(ctx context.Context) {
 				items, metaChanged = changed, meta
 			}
 		} else {
-			tr = openChatTranscript(sess.Agent, located.Path, located.Cwd)
+			tr = openChatTranscript(agent, located.Path, located.Cwd)
 			_, _, _ = tr.Poll()
 		}
 	}
@@ -2930,8 +3026,13 @@ func (h *chatHub) refresh(ctx context.Context) {
 	h.mu.Unlock()
 
 	if err == nil {
+		// The view attachment also starts a pending resume (spec 89).
 		h.ensureView(ctx, sess)
-		h.updateLive(sess)
+		if resuming {
+			h.clearLive()
+		} else {
+			h.updateLive(sess)
+		}
 	}
 
 	if err != nil {
@@ -3031,6 +3132,14 @@ func (h *chatHub) liveDelta(now time.Time) ([]byte, bool) {
 		return nil, false
 	}
 	return b, true
+}
+
+// clearLive drops the screen state: the screen of a pane whose agent has not
+// started yet is only a shell.
+func (h *chatHub) clearLive() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.live, h.liveJSON, h.liveSentJSON = nil, "", ""
 }
 
 // updateLive recomputes the screen state of the hub (REQ-WC-021/022). A dialog

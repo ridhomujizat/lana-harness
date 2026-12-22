@@ -29,7 +29,7 @@ import {
   closeTab,
   ctrlKey,
   focusPane,
-  isAgent,
+  agentFinished,
   locate,
   paneSessions,
   removeSession,
@@ -71,6 +71,7 @@ import {
 import { TermPane, type SendInput } from "./workbench-term";
 import { ChatPane } from "./workbench-chat";
 import { chatSupport, setPaneView, togglePaneView, usePaneView } from "./workbench-chat-view";
+import { markAgentStarting, startingAgent, usePaneChat, useStartingAgent, useStartingVersion, withStarting, type PaneChat } from "./workbench-chat-boot";
 import { WbDeviceContext, useWbDevice, wbKey } from "./workbench-device";
 import { WorkbenchHub, storeState, type Sessions, type SessionChange, type WorkbenchStore } from "./workbench-store";
 import { WbGitContext, useWbGit, useWorkbenchGit } from "./workbench-git-state";
@@ -450,6 +451,16 @@ function startPaneDrag(event: ReactPointerEvent<HTMLElement>, id: string, label:
   window.addEventListener("keydown", key, true);
 }
 
+/* The terminal stays in front while a chat that replaces it loads. */
+function chatBodyClass(chat: PaneChat): string {
+  if (chat.view !== "chat") return "";
+  return chat.waiting ? " is-chat-waiting" : " is-chat";
+}
+
+function chatHostClass(chat: PaneChat): string {
+  return "wb-chat-host" + (chat.waiting ? " is-waiting" : chat.revealed ? " is-revealed" : "");
+}
+
 function PaneView({
   id,
   session,
@@ -486,9 +497,8 @@ function PaneView({
   /* Spec 71: a Claude pane can show its terminal or a chat of the same
      process. */
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
-  const support = chatSupport(session?.agent);
-  const storedView = usePaneView(id, phone);
-  const view = support === "yes" ? storedView : "terminal";
+  const chat = usePaneChat(id, session, phone);
+  const { support, view } = chat;
   /* Spec 66 REQ-WG-071, 075: the pane's worktree, and a warning when another
      agent works in the same one. */
   const git = useWbGit();
@@ -664,9 +674,9 @@ function PaneView({
           </button>
         </span>
       </div>
-      <div className={"wb-pane-body" + (view === "chat" ? " is-chat" : "")}>
+      <div className={"wb-pane-body" + chatBodyClass(chat)}>
         {session && view === "chat" ? (
-          <div className="wb-chat-host" onMouseDown={() => actions.onFocus(id)}>
+          <div className={chatHostClass(chat)} inert={chat.waiting} onMouseDown={() => actions.onFocus(id)}>
           {/* Keyed by session: PaneView is reused when the tab or space
               changes, and the chat's own state (pending sends, draft,
               attachments) must not follow it to another pane. */}
@@ -677,6 +687,9 @@ function PaneView({
             active={view === "chat"}
             readOnly={access.mode !== "control"}
             compact={phone}
+            starting={chat.starting}
+            focused={focused && !chat.waiting}
+            onReady={chat.onReady}
             onOpenTerminal={() => setPaneView(id, "terminal")}
             onOpenFile={(link, fallback) => actions.onOpenFile(id, link, fallback)}
           />
@@ -935,14 +948,14 @@ function usePhoneFont(): number {
 function PhoneMenuExtra({
   onDone,
   paneId,
-  agent,
+  session,
   onNewTerminal,
   onAccounts,
   onUsage,
 }: {
   onDone: () => void;
   paneId?: string;
-  agent?: string;
+  session?: WorkbenchSession;
   onNewTerminal: () => void;
   onAccounts?: () => void;
   /* The usage sheet (owner, 2026-12-15). */
@@ -950,7 +963,8 @@ function PhoneMenuExtra({
 }) {
   const size = usePhoneFont();
   const view = usePaneView(paneId || "", true);
-  const support = chatSupport(agent);
+  const starting = useStartingAgent(session, wbKey(paneId || "", useWbDevice()));
+  const support = chatSupport(session?.agent || starting?.agent);
   const item = (icon: string, label: ReactNode, run: () => void, right?: ReactNode) => (
     <button
       type="button"
@@ -1138,9 +1152,9 @@ function PhoneWorkbench(props: PhoneProps) {
   /* Spec 71 D2: a Claude pane opens in Chat on a phone. */
   const phoneIds = tab ? tabSessions(tab) : [];
   const phoneCurrent = tab && tab.focus && phoneIds.includes(tab.focus) ? tab.focus : phoneIds[0];
-  const phoneSupport = chatSupport(phoneCurrent ? sessions[phoneCurrent]?.agent : undefined);
-  const phoneStored = usePaneView(phoneCurrent || "", true);
-  const phoneView = phoneSupport === "yes" ? phoneStored : "terminal";
+  const device = useWbDevice();
+  const phoneChat = usePaneChat(phoneCurrent || "", phoneCurrent ? sessions[phoneCurrent] : undefined, true);
+  const phoneView = phoneChat.view;
   useEffect(() => {
     transformRef.current = ctrl
       ? (data) => {
@@ -1327,16 +1341,18 @@ function PhoneWorkbench(props: PhoneProps) {
               <b>Fit to this screen</b>
             </button>
           ) : null}
-          <div className={"wb-phone-term" + (phoneView === "chat" ? " is-chat" : "")}>
+          <div className={"wb-phone-term" + chatBodyClass(phoneChat)}>
             {session && current && phoneView === "chat" ? (
-              <div className="wb-chat-host">
+              <div className={chatHostClass(phoneChat)} inert={phoneChat.waiting}>
                 <ChatPane
-                  key={current}
+                  key={wbKey(current, device)}
                   sessionId={current}
                   session={session}
                   active
                   readOnly={access.mode !== "control"}
                   compact
+                  starting={phoneChat.starting}
+                  onReady={phoneChat.onReady}
                   onOpenTerminal={() => setPaneView(current, "terminal")}
                   onOpenFile={(link, fallback) => props.onOpenFile(current, link, fallback)}
                 />
@@ -1612,7 +1628,19 @@ function withDone(list: Sessions, done: ReadonlySet<string>, device?: string): S
 }
 
 function useDoneMarks(list: Sessions, done: ReadonlySet<string>, device?: string): Sessions {
-  return useMemo(() => withDone(list, done, device), [list, done, device]);
+  const starting = useStartingVersion();
+  return useMemo(() => {
+    const out = withDone(list, done, device);
+    let next = out;
+    for (const s of Object.values(out)) {
+      const shown = withStarting(s, wbKey(s.id, device));
+      if (shown === s) continue;
+      if (next === out) next = { ...out };
+      next[s.id] = shown;
+    }
+    return next;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- starting is the version of the store withStarting reads.
+  }, [list, done, device, starting]);
 }
 
 /* The folders of the open terminals in every space (spec 91 REQ-WNS-004). */
@@ -1997,10 +2025,10 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       setDoneIds((prev) => dropDone(prev, key));
       return;
     }
-    const finished = before?.state === "working" && after.state === "idle";
-    if (after.state === "working" || after.state === "exited" || after.needs_you) {
+    const finished = agentFinished(before, after);
+    if (after.state === "working" || after.state === "exited" || after.needs_you || after.resume_pending) {
       setDoneIds((prev) => dropDone(prev, key));
-    } else if (finished && isAgent(after) && !(from.device === deviceRef.current && inView(from.state.layout, id))) {
+    } else if (finished && !(from.device === deviceRef.current && inView(from.state.layout, id))) {
       setDoneIds((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
     }
     if (!before || !after.agent || (from.device && from.device !== deviceRef.current)) return;
@@ -2028,6 +2056,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
 
   const create = async (dir: string, command?: string[], title?: string, on: WorkbenchStore = store) => {
     const s = await createWorkbenchSession({ dir: dir || undefined, command, title }, on.device);
+    if (command?.[0]) markAgentStarting(wbKey(s.id, on.device), command[0]);
     on.putSession(s);
     return s;
   };
@@ -2041,6 +2070,8 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     on: WorkbenchStore = store
   ) => {
     const s = await createAccountSession(dir, line, title, claudeAccount, agyAccount, on.device);
+    /* A titled one is an account's sign-in: it belongs in the terminal. */
+    if (!title) markAgentStarting(wbKey(s.id, on.device), claudeAccount ? "claude" : agyAccount ? "agy" : "codex");
     on.putSession(s);
     return s;
   };
@@ -2316,6 +2347,11 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
 
   /* Rename and close (spaces and tabs). */
   const [menu, setMenu] = useState<MenuTarget | null>(null);
+  const openSpace = (id: string, on: WorkbenchStore) => {
+    show(on.device);
+    on.update((l) => selectSpace(l, id));
+    setPhoneView("space");
+  };
   const [manageSpaces, setManageSpaces] = useState(false);
   const [dialog, setDialog] = useState<DialogState>(null);
   const findSpace = (id: string, on: WorkbenchStore) => on.state.layout.spaces.find((s) => s.id === id);
@@ -2436,13 +2472,16 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     <>
       {manageSpaces ? (
         <ManageSpacesDialog
-          layout={layout}
-          sessions={sessions}
+          groups={[
+            { name: "This laptop", layout: localLayout, sessions: localSessions },
+            ...remoteWbDevices.map((d) => ({ device: d.deviceId, name: d.deviceName, layout: d.layout, sessions: d.sessions })),
+          ]}
+          currentDevice={device}
           onClose={() => setManageSpaces(false)}
-          onOpen={(id) => update((l) => selectSpace(l, id))}
-          onRename={(id, name) => update((l) => renameSpace(l, id, name))}
-          onColor={(id, color) => update((l) => setSpaceColor(l, id, color))}
-          onCloseSpaces={(ids) => ids.forEach((id) => closeSpaceNow(id))}
+          onOpen={(id, dev) => openSpace(id, hub.store(dev))}
+          onRename={(id, name, dev) => hub.store(dev).update((l) => renameSpace(l, id, name))}
+          onColor={(id, color, dev) => hub.store(dev).update((l) => setSpaceColor(l, id, color))}
+          onCloseSpaces={(ids, dev) => ids.forEach((id) => closeSpaceNow(id, hub.store(dev)))}
         />
       ) : null}
       {menu ? (
@@ -2457,7 +2496,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
               <PhoneMenuExtra
                 onDone={() => setMenu(null)}
                 paneId={phonePane}
-                agent={phonePane ? sessions[phonePane]?.agent : undefined}
+                session={phonePane ? sessions[phonePane] : undefined}
                 onNewTerminal={() => openTerminalLauncher(menuStore)}
                 onAccounts={() => setAccountsSheet(true)}
                 onUsage={() => setUsageSheet(true)}
@@ -2576,7 +2615,11 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
         break;
       case "chat-view":
         /* Spec 71 REQ-WC-050: ⇧⌘J switches a Claude pane between views. */
-        if (focus && chatSupport(store.state.sessions[focus]?.agent) === "yes") togglePaneView(focus, readPhone());
+        if (focus) {
+          const s = store.state.sessions[focus];
+          const agent = s?.agent || startingAgent(s, wbKey(focus, device))?.agent;
+          if (chatSupport(agent) === "yes") togglePaneView(focus, readPhone());
+        }
         break;
       case "clear":
         if (focus) window.dispatchEvent(new CustomEvent("lana:wb-clear", { detail: focus }));
@@ -2856,12 +2899,6 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       .filter((s) => !placedIds.has(s.id) && statusOf(s) === "blocked")
       .map((s) => s.id),
   ];
-
-  const openSpace = (id: string, on: WorkbenchStore) => {
-    show(on.device);
-    on.update((l) => selectSpace(l, id));
-    setPhoneView("space");
-  };
 
   const attached = tab ? tabSessions(tab).reduce((n, id) => Math.max(n, sessions[id]?.attached || 0), 0) : 0;
 

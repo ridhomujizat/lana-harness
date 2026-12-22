@@ -46,4 +46,27 @@ describe("PermissionCard", () => {
     expect(keys).toHaveBeenCalledWith(["down", "enter"]);
     expect(option).not.toHaveBeenCalled();
   });
+
+  it("shows the folder of a trust prompt and answers it", () => {
+    const keys = vi.fn();
+    const trust: ChatDialog = {
+      kind: "other",
+      title: "Trust this folder?",
+      lines: [],
+      body: ["/home/me", "Files here can run code without asking."],
+      options: [
+        { key: "1", label: "No, exit", selected: true },
+        { key: "2", label: "Yes, I trust this folder", selected: false },
+      ],
+    };
+    render(
+      <ChatAgentContext.Provider value={chatAgentInfo("claude")}>
+        <PermissionCard dialog={trust} actions={{ keys, option: vi.fn(), openTerminal: vi.fn() }} />
+      </ChatAgentContext.Provider>,
+    );
+
+    expect(screen.getByText(/\/home\/me/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Yes, I trust this folder/ }));
+    expect(keys).toHaveBeenCalledWith(["down", "enter"]);
+  });
 });

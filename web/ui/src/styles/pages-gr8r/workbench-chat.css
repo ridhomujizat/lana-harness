@@ -91,14 +91,54 @@
   color: var(--wbc-accent);
 }
 
-.wbc-older,
-.wbc-loading {
+.wbc-older {
   align-self: center;
   border: 0;
   background: none;
   color: var(--wb-term-dim);
   font-size: 12px;
   cursor: pointer;
+}
+
+/* Message shapes while a conversation loads: nothing for a quick load. */
+.wbc-skel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 6px;
+  animation:
+    wbc-skel-in 0.2s ease-out 0.15s backwards,
+    wbc-skel-pulse 1.8s ease-in-out 0.35s infinite;
+}
+
+.wbc-skel > div {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--wbc-bubble);
+}
+
+.wbc-skel > .is-user {
+  align-self: flex-end;
+  width: 42%;
+  height: 34px;
+  margin: 10px 0;
+  border-radius: 14px;
+}
+
+.wbc-skel > .is-user.is-short {
+  width: 26%;
+}
+
+@keyframes wbc-skel-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes wbc-skel-pulse {
+  50% {
+    opacity: 0.55;
+  }
 }
 
 .wbc-older:hover {
@@ -1104,7 +1144,26 @@
   margin-top: 6px;
   color: var(--wb-term-dim);
   font-size: 11px;
+  line-height: 16px;
   text-align: center;
+}
+
+/* The start line and its link are as tall as the plain hint, so the composer
+   does not move when the agent is ready. */
+.wbc-hint .wbc-link {
+  display: inline;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+
+.wbc-hint .wbc-spin {
+  display: inline-block;
+  height: 11px;
+  vertical-align: -1px;
 }
 
 .wbc-composer {
@@ -1823,6 +1882,39 @@
 
 .wb-phone-term.is-chat {
   position: relative;
+}
+
+/* A chat that takes the place of a terminal on screen loads behind it, then
+   fades in over it. */
+.wb-pane-body.is-chat-waiting,
+.wb-phone-term.is-chat-waiting {
+  position: relative;
+}
+
+.wb-chat-host.is-waiting {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.wb-chat-host.is-revealed {
+  animation: wbc-reveal 0.14s ease-out;
+}
+
+.is-chat > .wb-chat-host.is-revealed + .wb-term-host {
+  transition: visibility 0s linear 0.14s;
+}
+
+@keyframes wbc-reveal {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wbc-skel,
+  .wb-chat-host.is-revealed {
+    animation: none;
+  }
 }
 
 .wb-phone-term.is-chat > .wb-term-host {

@@ -33,7 +33,8 @@ import { AgentLogo } from "./agent-logo";
 import { planLabel } from "./router/limits";
 import { SWITCH_CORE_OUTDATED } from "./workbench-core";
 import { canRunHere } from "./workbench-model";
-import { useWbDevice } from "./workbench-device";
+import { useWbDevice, wbKey } from "./workbench-device";
+import { clearAgentStarting, markAgentStarting } from "./workbench-chat-boot";
 
 /* Spec 77: the Workbench "Accounts" popup. It lists the Router's accounts
    grouped by provider, each account in its own folder, so no login is ever
@@ -602,15 +603,19 @@ export function AccountsPanel({
     setConfirmSwitch(null);
     setSwitchNote(null);
     setSwitching(keyOf(t));
+    /* The pane keeps its chat while the agent is replaced. */
+    const key = wbKey(focused.id, device);
+    markAgentStarting(key, t.agent, true);
     switchWorkbenchAccount(focused.id, t.name, t.agent, device)
       .then(() => onClose())
-      .catch((err) =>
+      .catch((err) => {
+        clearAgentStarting(key);
         setSwitchNote({
           key: keyOf(t),
           message: errorMessage(err),
           outdated: err instanceof ApiError && err.code === "core_outdated",
-        }),
-      )
+        });
+      })
       .finally(() => setSwitching(null));
   };
   /* A running turn is stopped only after the owner says so. */
@@ -646,11 +651,14 @@ export function AccountsPanel({
     setSwitchNote(null);
     setSwitching(keyOf(t));
     const prep = t.agent === "claude" ? { claude_account: t.name } : t.agent === "agy" ? { agy_account: t.name } : {};
+    const key = wbKey(focused.id, device);
+    markAgentStarting(key, t.agent);
     runInWorkbenchSession(focused.id, t.line, prep, device)
       .then(() => onClose())
-      .catch((err) =>
-        setSwitchNote({ key: keyOf(t), message: errorMessage(err), outdated: err instanceof ApiError && err.code === "core_outdated" }),
-      )
+      .catch((err) => {
+        clearAgentStarting(key);
+        setSwitchNote({ key: keyOf(t), message: errorMessage(err), outdated: err instanceof ApiError && err.code === "core_outdated" });
+      })
       .finally(() => setSwitching(null));
   };
   const switchButton = (t: SwitchTarget, reason: string) => {

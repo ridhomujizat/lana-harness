@@ -157,6 +157,41 @@ describe("a linked laptop in the Workbench", () => {
     expect(screen.getAllByRole("button", { name: "Split right" })).toHaveLength(2);
   });
 
+  it("folds a laptop's spaces to one line and remembers it", async () => {
+    const view = render(<WorkbenchPage />);
+    const head = () => within(remoteList()).getByRole("button", { name: /^NixOS/ });
+    const rows = () => within(remoteList()).queryAllByRole("button").filter((b) => b.className === "wbp-space-row");
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    fireEvent.click(head());
+    expect(rows()).toHaveLength(0);
+    expect(within(remoteList()).getByLabelText("3 spaces")).toBeTruthy();
+    view.unmount();
+    render(<WorkbenchPage />);
+    await waitFor(() => expect(head().getAttribute("aria-expanded")).toBe("false"));
+  });
+
+  it("starts with several laptops folded", async () => {
+    __setDevicesForTest([peer(), peer({ id: "d_air", name: "Air" })]);
+    render(<WorkbenchPage />);
+    for (const name of ["NixOS", "Air"]) {
+      const head = await screen.findByRole("button", { name: new RegExp("^" + name) });
+      expect(head.getAttribute("aria-expanded")).toBe("false");
+    }
+  });
+
+  it("manages the spaces of every laptop from this one", async () => {
+    render(<WorkbenchPage />);
+    await waitFor(() => expect(within(remoteList()).getAllByRole("button").length).toBeGreaterThan(3));
+    fireEvent.click(screen.getByRole("button", { name: "Switch space: Home" }));
+    fireEvent.click(await screen.findByText("Manage spaces…"));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("2 laptops · 4 spaces · 4 terminals")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close Beta on NixOS" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close 1 space" }));
+    await waitFor(() => expect(api.killWorkbenchSession).toHaveBeenCalledWith("r3", NIX));
+    expect(api.killWorkbenchSession).toHaveBeenCalledTimes(1);
+  });
+
   it("⌘W closes the pane there and leaves this laptop alone", async () => {
     await start();
     fireEvent.keyDown(document.body, { key: "w", code: "KeyW", metaKey: true });

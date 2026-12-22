@@ -517,6 +517,13 @@
   scrollbar-width: thin;
 }
 
+/* A list that folds shows all its spaces: the panel is the one thing that
+   scrolls, not a small box per laptop. */
+.wbp-others.is-foldable .wbp-others-list {
+  max-height: none;
+  overflow: visible;
+}
+
 .wbp-sec-add {
   display: inline-grid;
   place-items: center;
@@ -559,8 +566,69 @@
   color: var(--text);
 }
 
-.wbp-remote-head {
+/* The heading of a laptop's spaces is the button that folds them. */
+.wbp-fold {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-start;
   gap: 6px;
+  min-width: 0;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wbp-fold:hover {
+  color: var(--text-2);
+}
+
+.wbp-fold-chev {
+  flex: none;
+  transition: transform 0.12s ease;
+}
+
+.wbp-fold[aria-expanded="false"] .wbp-fold-chev {
+  transform: rotate(-90deg);
+}
+
+.wbp-fold .wbp-sec-n {
+  margin-left: auto;
+}
+
+.wbp-fold .wbp-dot {
+  margin-left: auto;
+}
+
+.wbp-fold .wbp-dot + .wbp-sec-n {
+  margin-left: 0;
+}
+
+.wbp-space-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Tells two spaces of the same name apart; it gives way first. */
+.wbp-space-hint {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-4);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wbp-remote-ic {
@@ -806,6 +874,35 @@
   padding: 4px 0 0;
   overflow-y: auto;
   list-style: none;
+}
+
+/* A laptop's heading stays in sight while its spaces scroll. */
+.wbs-group {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px 6px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.wbs-group-name {
+  overflow: hidden;
+  color: var(--text-2);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wbs-group-n {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-4);
+  font-size: 11.5px;
 }
 
 .wbs-row {

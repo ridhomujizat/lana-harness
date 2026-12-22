@@ -410,6 +410,40 @@ func TestParseTrustDialogTallTerminal(t *testing.T) {
 	})
 }
 
+// TestParseTrustDialogUnderShellPrompt covers a trust prompt with lower-case
+// hints, below a shell whose own prompt is ❯ (owner bug 2026-12-22).
+func TestParseTrustDialogUnderShellPrompt(t *testing.T) {
+	s := ParseScreen([]string{
+		"~ on ☁️  me@example.com",
+		"❯ env -u CLAUDE_CONFIG_DIR /home/me/.local/bin/claude",
+		"",
+		"────────────────────────────────────────────────",
+		" Trust this folder?",
+		"",
+		" /home/me",
+		"",
+		" This is your home folder, so Yes lasts for this session only.",
+		" Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions",
+		"",
+		" ❯ No, exit",
+		"   Yes, I trust this folder",
+		"",
+		" enter to confirm · esc to cancel",
+		"", "", "",
+	})
+	d := wantDialog(t, s, "other", "Trust this folder?")
+	if d == nil {
+		return
+	}
+	wantOptions(t, d.Options, []optionWant{
+		{"1", "No, exit", true},
+		{"2", "Yes, I trust this folder", false},
+	})
+	if len(d.Lines) != 0 || len(d.Body) != 3 || d.Body[0] != "/home/me" {
+		t.Errorf("lines = %q, body = %q", d.Lines, d.Body)
+	}
+}
+
 // TestParsePlanWrappedTitle covers a narrow pane whose plan approval title
 // wraps onto two lines: the join puts the sentence back together.
 func TestParsePlanWrappedTitle(t *testing.T) {

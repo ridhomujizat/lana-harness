@@ -58,6 +58,9 @@ export interface WorkbenchSession {
   /* Client only, never sent by the core: the agent finished while its pane
      was not in view (herdr's "done"). */
   done?: boolean;
+  /* Client only: the agent this pane is about to run while it is still a shell
+     (workbench-chat-boot.ts), so its name and logo do not flash "zsh". */
+  starting_agent?: string;
 }
 
 export interface CreateSessionInput {

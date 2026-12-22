@@ -194,13 +194,17 @@ describe("Section 13: relative local/remote device identity", () => {
     expect(screen.getByText("frontend")).toBeTruthy();
 
     // Remote devices appear as separate group sections below Other spaces.
+    // With several laptops each group starts folded to one line.
     const nixSection = screen.getByRole("region", { name: "NixOS" });
+    expect(within(nixSection).queryByText("infrastructure")).toBeNull();
+    fireEvent.click(within(nixSection).getByRole("button", { name: /^NixOS/ }));
     expect(within(nixSection).getByText("infrastructure")).toBeTruthy();
     expect(within(nixSection).getByText("personal-project")).toBeTruthy();
     // Avoid redundant LaptopChip on individual rows inside the remote group.
     expect(nixSection.querySelectorAll(".mdv-laptop-chip")).toHaveLength(0);
 
     const studioSection = screen.getByRole("region", { name: "Mac Studio" });
+    fireEvent.click(within(studioSection).getByRole("button", { name: /^Mac Studio/ }));
     expect(within(studioSection).getByText("backend")).toBeTruthy();
     expect(studioSection.querySelectorAll(".mdv-laptop-chip")).toHaveLength(0);
 
