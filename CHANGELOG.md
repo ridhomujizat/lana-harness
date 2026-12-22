@@ -7,6 +7,19 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.42] - 2026-12-22
+
+### Changed
+
+- Workbench agent panes open straight in the chat view, new or restored, for every agent: no terminal flash first, and a restored pane shows its earlier conversation while the agent is still starting.
+- The Workbench panel stays short with many linked laptops: each laptop's spaces fold to one line with their count and a dot when an agent there needs you. Your choice is remembered. Spaces with the same name also show their newest terminal.
+- Manage spaces lists every online laptop's spaces in one place, grouped by laptop. Rename, colour, open and close act on the laptop that owns the space, and one step can close spaces on several laptops.
+
+### Fixed
+
+- Restored Workbench panes are no longer all marked done after an update or a restart.
+- The chat view reads Claude Code's new "Trust this folder?" prompt instead of saying the dialog can't be read. For a pane on a linked laptop, that laptop needs this version.
+
 ## [0.6.0-beta.41] - 2026-12-22
 
 ### Changed
