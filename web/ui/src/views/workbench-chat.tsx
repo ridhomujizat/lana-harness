@@ -26,6 +26,9 @@ import { ChatAgentContext, agyModelLabel, chatAgentInfo, codexModelLabel, useCha
 import { takeNativeDragPaths, type NativeDrag } from "./workbench-model";
 import { ToolResultCard, workbenchToolMeta } from "./tool-cards";
 import { useWbDevice, wbKey } from "./workbench-device";
+import type { Starting } from "./workbench-chat-boot";
+import { readChatCache, writeChatCache, type ChatConn } from "./workbench-chat-cache";
+import { chatSupport } from "./workbench-chat-view";
 
 /* Spec 71: the Claude Code chat view of a Workbench pane. It reads the
    daemon's chat stream (the transcript plus a mirror of the screen) and is
@@ -38,6 +41,12 @@ export interface ChatPaneProps {
   active: boolean;
   readOnly: boolean;
   compact: boolean;
+  /* The agent this pane is about to run, while the pane is still a shell. */
+  starting?: Starting | null;
+  /* The pane has the keyboard. */
+  focused?: boolean;
+  /* The chat has something to show. */
+  onReady?: () => void;
   onOpenTerminal: () => void;
   onOpenFiles?: () => void;
   /* Opens a path in the Files panel, as ⌘+click does in the terminal. */
@@ -835,20 +844,41 @@ export function replyTexts(blocks: Block[]): Map<string, string> {
   return map;
 }
 
+const NO_CONN: ChatConn = { available: false, reason: "", agent: "", conversation: "", started: "", truncated: false };
+
+/* How long a resumed conversation stays on screen after its agent started,
+   while the daemon still looks for the agent's transcript. */
+const RESUME_HOLD_MS = 15_000;
+/* How long the composer waits for the started agent's own input box. */
+const SETTLE_MS = 8_000;
+
+/* Message shapes while a conversation loads; CSS shows them only when that
+   takes a moment. */
+function ChatSkeleton() {
+  return (
+    <div className="wbc-skel" role="status" aria-label="Loading the conversation">
+      <div className="is-user" />
+      <div style={{ width: "92%" }} />
+      <div style={{ width: "78%" }} />
+      <div style={{ width: "46%" }} />
+      <div className="is-user is-short" />
+      <div style={{ width: "86%" }} />
+      <div style={{ width: "58%" }} />
+    </div>
+  );
+}
+
 export function ChatPane(props: ChatPaneProps) {
   const device = useWbDevice();
   const { sessionId, session, active, readOnly, compact } = props;
-  const [items, setItems] = useState<ChatItem[]>([]);
-  const [meta, setMeta] = useState<ChatMeta | null>(null);
+  const { starting = null, focused, onReady } = props;
+  const cacheKey = wbKey(sessionId, device);
+  /* A new agent in this pane is a new conversation: no old one is shown. */
+  const [cached] = useState(() => (starting && !starting.resume ? undefined : readChatCache(cacheKey)));
+  const [items, setItems] = useState<ChatItem[]>(cached?.items ?? []);
+  const [meta, setMeta] = useState<ChatMeta | null>(cached?.meta ?? null);
   const [live, setLive] = useState<ChatLive | null>(null);
-  const [state, setState] = useState<{ available: boolean; reason: string; agent: string; conversation: string; started: string; truncated: boolean }>({
-    available: false,
-    reason: "",
-    agent: "",
-    conversation: "",
-    started: "",
-    truncated: false,
-  });
+  const [state, setState] = useState<ChatConn>(cached?.state ?? NO_CONN);
   const [loaded, setLoaded] = useState(false);
   const [pending, setPending] = useState<Pending[]>([]);
   const [toast, setToast] = useState("");
@@ -861,8 +891,40 @@ export function ChatPane(props: ChatPaneProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
+  /* A resumed conversation is kept while its agent starts: the daemon may
+     lose sight of it for a moment, and the chat must not blink. */
+  const keepUntil = useRef(0);
+  const resuming = !!starting?.resume;
+  useEffect(() => {
+    if (!resuming) return;
+    keepUntil.current = Infinity;
+    return () => {
+      keepUntil.current = Date.now() + RESUME_HOLD_MS;
+    };
+  }, [resuming]);
+
+  /* The agent runs before it reads its input: a message typed into the pane
+     too early would be lost, so sending waits for the input box (or a dialog,
+     or a running turn), but never for long. */
+  const [settling, setSettling] = useState(!!starting);
+  if (starting && !settling) setSettling(true);
+  const seesAgent = !!live && (live.input_empty || !!live.dialog || live.state === "working" || live.state === "blocked");
+  if (!starting && settling && seesAgent) setSettling(false);
+  useEffect(() => {
+    if (starting || !settling) return;
+    const t = window.setTimeout(() => setSettling(false), SETTLE_MS);
+    return () => window.clearTimeout(t);
+  }, [starting, settling]);
+  /* What the screen said before belongs to the shell or to the old agent. */
+  if (starting && live) setLive(null);
+
   const apply = useCallback((u: ChatUpdate) => {
     setLoaded(true);
+    if (u.reset && !u.available && u.reason !== "unsupported_agent" && Date.now() < keepUntil.current) {
+      setState((s) => ({ ...s, available: false, reason: u.reason || "", agent: u.agent || s.agent }));
+      setLive(u.live ?? null);
+      return;
+    }
     setState((s) => ({
       available: u.available,
       reason: u.reason || "",
@@ -886,6 +948,15 @@ export function ChatPane(props: ChatPaneProps) {
     };
   }, [sessionId, active, apply, device]);
 
+  useEffect(() => {
+    if (state.available) writeChatCache(cacheKey, { items, meta, state });
+  }, [cacheKey, items, meta, state]);
+
+  const ready = loaded || items.length > 0 || !!starting;
+  useEffect(() => {
+    if (ready) onReady?.();
+  }, [ready, onReady]);
+
   /* A sent message shows until the transcript has a new matching item (REQ-WC-053). */
   const shownPending = useMemo(() => filterPending(pending, items), [pending, items]);
 
@@ -903,6 +974,19 @@ export function ChatPane(props: ChatPaneProps) {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [blocks, shownPending, live?.status, live?.dialog, active]);
+  /* Images and diagrams grow after they are painted: stay at the bottom. */
+  const column = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const col = column.current;
+    if (!col || typeof ResizeObserver === "undefined") return;
+    const pin = new ResizeObserver(() => {
+      const el = scroller.current;
+      if (el && stick.current) el.scrollTop = el.scrollHeight;
+    });
+    pin.observe(col);
+    if (scroller.current) pin.observe(scroller.current);
+    return () => pin.disconnect();
+  }, []);
 
   const loadOlder = async () => {
     const first = items[0];
@@ -952,7 +1036,11 @@ export function ChatPane(props: ChatPaneProps) {
 
   const replyFor = useMemo(() => replyTexts(blocks), [blocks]);
 
-  const agent = chatAgentInfo(state.agent || session?.agent);
+  const agent = chatAgentInfo(starting?.agent || state.agent || session?.agent);
+  const startVerb = starting?.resume ? "Resuming " : "Starting ";
+  const [startText, setStartText] = useState("");
+  const wantText = starting ? startVerb + agent.name + "…" : settling ? startText : "";
+  if (wantText !== startText) setStartText(wantText);
   let lockedReason = "";
   if (blocked && (dialog || openQuestion || openPlan)) lockedReason = "Answer " + agent.name + "'s question above first";
   else if (blocked) lockedReason = "Answer in the terminal first";
@@ -976,22 +1064,24 @@ export function ChatPane(props: ChatPaneProps) {
   /* A new Claude session has no transcript yet: show an empty chat with
      the composer, so the first message can be typed here (owner feedback
      2026-11-23). */
-  const fresh = loaded && !state.available && state.reason === "waiting";
+  /* The daemon's "no agent" can be older than the session on screen. */
+  const reason = state.reason === "no_agent" && chatSupport(session?.agent) === "yes" ? "waiting" : state.reason;
+  const fresh = !!starting || (loaded && !state.available && reason === "waiting");
   if (loaded && !state.available && !fresh) {
     return (
       <ChatAgentContext.Provider value={agent}>
       <div className="wbc">
         <div className="wbc-empty">
-          {state.reason === "waiting" ? <Ic name="loader" size={18} className="wbc-spin" /> : <Ic name="message-square" size={18} />}
+          {reason === "waiting" ? <Ic name="loader" size={18} className="wbc-spin" /> : <Ic name="message-square" size={18} />}
           <div className="wbc-empty-title">
-            {state.reason === "waiting"
+            {reason === "waiting"
               ? "Waiting for the " + agent.product + " conversation…"
-              : state.reason === "unsupported_agent"
+              : reason === "unsupported_agent"
                 ? "Chat is not available for this agent yet"
                 : agent.product + " is not running in this pane"}
           </div>
           <div className="wbc-empty-text">
-            {state.reason === "waiting"
+            {reason === "waiting"
               ? "The chat appears once the conversation id is known and the first message is in the transcript."
               : "Start " + agent.command + " in the terminal, then switch to Chat."}
           </div>
@@ -1074,7 +1164,7 @@ export function ChatPane(props: ChatPaneProps) {
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
         }}
       >
-        <div className="wbc-col">
+        <div className="wbc-col" ref={column}>
           {agent.id === "claude" && meta && isUntestedClaude(meta.version) && versionAck !== meta.version ? (
             <div className="wbc-banner" role="status">
               <Ic name="info" size={14} />
@@ -1123,14 +1213,21 @@ export function ChatPane(props: ChatPaneProps) {
               </span>
             </div>
           ) : null}
-          {!loaded ? <div className="wbc-loading">Loading the conversation…</div> : null}
-          {fresh && !items.length ? (
+          {!loaded && !items.length && (!starting || resuming) ? <ChatSkeleton /> : null}
+          {fresh && !items.length && (loaded || !resuming) ? (
             <div className="wbc-fresh">
               <span className="wbc-head-tile">
                 <AgentLogo agent={agent.id} size={28} />
               </span>
-              <div className="wbc-fresh-title">New {agent.product} conversation</div>
+              <div className="wbc-fresh-title">
+                {starting ? startVerb + agent.product + "…" : "New " + agent.product + " conversation"}
+              </div>
               <div className="wbc-fresh-text">Ask anything below. The message is typed into this pane's {agent.command}.</div>
+              {starting && compact ? (
+                <button type="button" className="wbc-link" onClick={props.onOpenTerminal}>
+                  Open terminal
+                </button>
+              ) : null}
             </div>
           ) : null}
           {blocks.map((b, bi) => {
@@ -1228,6 +1325,8 @@ export function ChatPane(props: ChatPaneProps) {
           sessionId={sessionId}
           cwd={session?.cwd || session?.dir || ""}
           locked={lockedReason}
+          starting={wantText}
+          focused={focused}
           working={!!working}
           readOnly={readOnly}
           compact={compact}
@@ -1250,7 +1349,14 @@ export function ChatPane(props: ChatPaneProps) {
         />
         {!compact ? (
           <div className="wbc-hint">
-            {working
+            {wantText ? (
+              <>
+                <Ic name="loader" size={11} className="wbc-spin" /> {wantText}{" "}
+                <button type="button" className="wbc-link" onClick={props.onOpenTerminal}>
+                  Open terminal
+                </button>
+              </>
+            ) : working
               ? agent.name + " is working: new messages join its queue · ■ = Esc"
               : "Enter to send · ⇧Enter new line · Esc to stop — typed into the same " + agent.command + " terminal"}
           </div>

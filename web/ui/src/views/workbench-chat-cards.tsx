@@ -58,7 +58,9 @@ function OptionList({ dialog, actions, tone }: { dialog: ChatDialog; actions: Ca
 export function PermissionCard({ dialog, pending, actions }: { dialog: ChatDialog; pending?: ChatItem; actions: CardActions }) {
   const agent = useChatAgent();
   const command = pending?.summary?.target || "";
-  const lines = command ? [] : dialog.lines.filter((l) => l.trim());
+  /* The text under the title says what the answer is about (the folder to
+     trust); with a tool call, the card already names it. */
+  const lines = command ? [] : [...dialog.lines, ...(pending ? [] : dialog.body ?? [])].filter((l) => l.trim());
   const verb = pending?.name || dialog.lines[0] || "";
   return (
     <div className="wbc-card wbc-card-amber" role="group" aria-label={agent.name + " needs permission"}>

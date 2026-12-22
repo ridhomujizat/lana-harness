@@ -128,6 +128,101 @@ export function savePanelScope(s: PanelScope): void {
 }
 
 /* ------------------------------------------------------------------ */
+/* Spaces per laptop                                                   */
+/* ------------------------------------------------------------------ */
+
+/* Which laptops' space lists the owner opened or folded, by device id ("" is
+   this laptop). */
+const FOLD_KEY = "lana.workbench.panelFolds";
+
+function readFolds(): Record<string, boolean> {
+  try {
+    const v: unknown = JSON.parse(window.localStorage.getItem(FOLD_KEY) || "{}");
+    return v && typeof v === "object" ? (v as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveFold(id: string, open: boolean): void {
+  try {
+    window.localStorage.setItem(FOLD_KEY, JSON.stringify({ ...readFolds(), [id]: open }));
+  } catch {
+    /* Private mode: the choice lasts for this page only. */
+  }
+}
+
+/* What tells two spaces of the same name apart: the newest terminal's name. */
+function spaceHint(sp: WbSpace, sessions: Record<string, WorkbenchSession>): string {
+  const newest = spaceSessions(sp)
+    .flatMap((id) => sessions[id] ?? [])
+    .sort((a, b) => (a.created < b.created ? 1 : -1))[0];
+  return newest ? sessionTitle(newest) : "";
+}
+
+/* A laptop's spaces under a heading. With several laptops each one folds to a
+   single line, so the panel stays short; a folded laptop still shows how many
+   spaces it has and that one needs the owner (owner, 2026-12-22). */
+function SpaceSection(props: {
+  id: string;
+  name: string;
+  laptop?: boolean;
+  foldable: boolean;
+  openByDefault: boolean;
+  count: number;
+  blocked: boolean;
+  addLabel: string;
+  onAdd?: () => void;
+  children: ReactNode;
+}) {
+  const { id, name, foldable } = props;
+  const [chosen, setChosen] = useState<boolean | undefined>(() => readFolds()[id]);
+  const open = !foldable || (chosen ?? props.openByDefault);
+  const heading = (
+    <>
+      {props.laptop ? <Ic name="laptop" size={13} className="wbp-remote-ic" /> : null}
+      <span className="wbp-trunc">{name}</span>
+    </>
+  );
+  return (
+    <section className={"wbp-sec wbp-others" + (foldable ? " is-foldable" : "")} aria-label={name}>
+      <div className="wbp-sec-head">
+        {foldable ? (
+          <button
+            type="button"
+            className="wbp-fold"
+            aria-expanded={open}
+            onClick={() => {
+              setChosen(!open);
+              saveFold(id, !open);
+            }}
+          >
+            {heading}
+            <Ic name="chevron-down" size={13} className="wbp-fold-chev" />
+            {open ? null : (
+              <>
+                {props.blocked ? <i className="wbp-dot" aria-label="Needs you" /> : null}
+                <span className="wbp-sec-n" aria-label={props.count + (props.count === 1 ? " space" : " spaces")}>
+                  {props.count}
+                </span>
+              </>
+            )}
+          </button>
+        ) : (
+          heading
+        )}
+        {props.onAdd ? (
+          <button type="button" className="wbp-sec-add" aria-label={props.addLabel} data-tip={props.addLabel} onClick={props.onAdd}>
+            <Ic name="plus" size={14} />
+          </button>
+        ) : null}
+      </div>
+      {open ? <div className="wbp-others-list">{props.children}</div> : null}
+    </section>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Small pieces                                                        */
 /* ------------------------------------------------------------------ */
 
@@ -696,6 +791,52 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
     }
   }
 
+  /* One space of the lists at the bottom, on this laptop or on dev. */
+  const spaceItem = (
+    sp: WbSpace,
+    siblings: WbSpace[],
+    on: Record<string, WorkbenchSession>,
+    open: () => void,
+    dev?: RemoteWorkbenchDevice
+  ) => {
+    const name = spaceLabel(sp, on);
+    const n = spaceSessions(sp).filter((id) => on[id]).length;
+    const hint = siblings.some((o) => o.id !== sp.id && spaceLabel(o, on) === name) ? spaceHint(sp, on) : "";
+    const menuOf = (el: HTMLElement) =>
+      props.onMenu({ kind: "space", spaceId: sp.id, anchor: el, ...(dev ? { device: dev.deviceId } : {}) });
+    return (
+      <div key={sp.id} className="wbp-space-item">
+        <button
+          type="button"
+          className="wbp-space-row"
+          title={spaceCwd(sp, on) || undefined}
+          onClick={open}
+          onDoubleClick={() => (dev ? props.onRenameSpace(sp.id, dev.deviceId) : props.onRenameSpace(sp.id))}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            menuOf(e.currentTarget);
+          }}
+          {...longPress(menuOf)}
+        >
+          <SpaceTile space={sp} label={name} size={20} />
+          <span className="wbp-space-name">{name}</span>
+          {hint ? <span className="wbp-space-hint">{hint}</span> : null}
+          {spaceSessions(sp).some((id) => on[id] && statusOf(on[id]) === "blocked") ? <i className="wbp-dot" aria-label="Needs you" /> : null}
+          <span className={"wbp-space-n" + (n ? "" : " is-empty")}>{n || "empty"}</span>
+        </button>
+        <button
+          type="button"
+          className="wbp-space-more"
+          aria-label={"Space actions: " + name + (dev ? " on " + dev.deviceName : "")}
+          data-tip="Space actions"
+          onClick={(e) => menuOf(e.currentTarget)}
+        >
+          <Ic name="ellipsis" size={15} />
+        </button>
+      </div>
+    );
+  };
+
   let list: ReactNode;
   if (!listed.length) {
     list = (
@@ -1018,126 +1159,46 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
         {list}
         <div className="wbp-spacer" />
         {others.length ? (
-          <section className="wbp-sec wbp-others" aria-label="Other spaces">
-            <div className="wbp-sec-head">
-              <span>Other spaces</span>
-              <button type="button" className="wbp-sec-add" aria-label="New space" data-tip="New space" onClick={() => props.onNewSpace()}>
-                <Ic name="plus" size={14} />
-              </button>
-            </div>
-            <div className="wbp-others-list">
-            {others.map((sp) => {
-              const n = terminalsIn(sp).length;
-              return (
-                <div key={sp.id} className="wbp-space-item">
-                  <button
-                    type="button"
-                    className="wbp-space-row"
-                    title={spaceCwd(sp, sessions) || undefined}
-                    onClick={() => props.onSelectSpace(sp.id)}
-                    onDoubleClick={() => props.onRenameSpace(sp.id)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      props.onMenu({ kind: "space", spaceId: sp.id, anchor: e.currentTarget });
-                    }}
-                    {...longPress((el) => props.onMenu({ kind: "space", spaceId: sp.id, anchor: el }))}
-                  >
-                    <SpaceTile space={sp} label={label(sp)} size={20} />
-                    <span className="wbp-trunc">{label(sp)}</span>
-                    {blockedIn(sp) ? <i className="wbp-dot" aria-label="Needs you" /> : null}
-                    <span className={"wbp-space-n" + (n ? "" : " is-empty")}>{n || "empty"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="wbp-space-more"
-                    aria-label={"Space actions: " + label(sp)}
-                    data-tip="Space actions"
-                    onClick={(e) => props.onMenu({ kind: "space", spaceId: sp.id, anchor: e.currentTarget })}
-                  >
-                    <Ic name="ellipsis" size={15} />
-                  </button>
-                </div>
-              );
-            })}
-            </div>
-          </section>
+          <SpaceSection
+            id=""
+            name="Other spaces"
+            foldable={remoteDevices.length > 0}
+            openByDefault
+            count={others.length}
+            blocked={others.some(blockedIn)}
+            addLabel="New space"
+            onAdd={() => props.onNewSpace()}
+          >
+            {others.map((sp) =>
+              spaceItem(sp, others, sessions, () => props.onSelectSpace(sp.id))
+            )}
+          </SpaceSection>
         ) : null}
-        {scope === "space" && remoteDevices.length > 0
+        {scope === "space"
           ? remoteDevices.map((dev) => {
-              const remoteSpaces = [...dev.layout.spaces]
-                .reverse()
-                .filter(
-                  (sp) =>
-                    !(
-                      viewingRemote &&
-                      activeRemoteDevice?.deviceId === dev.deviceId &&
-                      activeRemoteSpace?.id === sp.id
-                    )
-                );
+              const onScreen = viewingRemote && activeRemoteDevice?.deviceId === dev.deviceId;
+              const spaces = [...dev.layout.spaces].reverse().filter((sp) => !(onScreen && activeRemoteSpace?.id === sp.id));
               return (
-                <section
+                <SpaceSection
                   key={dev.deviceId}
-                  className="wbp-sec wbp-others wbp-remote-spaces"
-                  aria-label={dev.deviceName}
+                  id={dev.deviceId}
+                  name={dev.deviceName}
+                  laptop
+                  foldable
+                  openByDefault={onScreen || remoteDevices.length === 1}
+                  count={spaces.length}
+                  blocked={spaces.some((sp) => remoteBlockedIn(dev, sp))}
+                  addLabel={"New terminal on " + dev.deviceName}
+                  onAdd={props.onNewRemoteTerminal ? () => props.onNewRemoteTerminal?.(dev.deviceId) : undefined}
                 >
-                  <div className="wbp-sec-head wbp-remote-head">
-                    <Ic name="laptop" size={13} className="wbp-remote-ic" />
-                    <span className="wbp-trunc">{dev.deviceName}</span>
-                    {props.onNewRemoteTerminal ? (
-                      <button
-                        type="button"
-                        className="wbp-sec-add"
-                        aria-label={"New terminal on " + dev.deviceName}
-                        data-tip={"New terminal on " + dev.deviceName}
-                        onClick={() => props.onNewRemoteTerminal?.(dev.deviceId)}
-                      >
-                        <Ic name="plus" size={14} />
-                      </button>
-                    ) : null}
-                  </div>
-                  <div className="wbp-others-list">
-                    {remoteSpaces.length > 0 ? (
-                      remoteSpaces.map((sp) => {
-                        const n = remoteTerminalsIn(dev, sp).length;
-                        const spName = remoteLabel(dev, sp);
-                        const menuOf = (el: HTMLElement) =>
-                          props.onMenu({ kind: "space", spaceId: sp.id, anchor: el, device: dev.deviceId });
-                        return (
-                          <div key={`${dev.deviceId}:${sp.id}`} className="wbp-space-item">
-                            <button
-                              type="button"
-                              className="wbp-space-row"
-                              title={spaceCwd(sp, dev.sessions) || undefined}
-                              onClick={() => props.onSelectRemoteSpace?.(dev.deviceId, sp.id)}
-                              onDoubleClick={() => props.onRenameSpace(sp.id, dev.deviceId)}
-                              onContextMenu={(e) => {
-                                e.preventDefault();
-                                menuOf(e.currentTarget);
-                              }}
-                              {...longPress(menuOf)}
-                            >
-                              <SpaceTile space={sp} label={spName} size={20} />
-                              <span className="wbp-trunc">{spName}</span>
-                              {remoteBlockedIn(dev, sp) ? <i className="wbp-dot" aria-label="Needs you" /> : null}
-                              <span className={"wbp-space-n" + (n ? "" : " is-empty")}>{n || "empty"}</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="wbp-space-more"
-                              aria-label={"Space actions: " + spName + " on " + dev.deviceName}
-                              data-tip="Space actions"
-                              onClick={(e) => menuOf(e.currentTarget)}
-                            >
-                              <Ic name="ellipsis" size={15} />
-                            </button>
-                          </div>
-                        );
-                      })
-                    ) : (
-                      <div className="wbp-remote-empty">No open spaces</div>
-                    )}
-                  </div>
-                </section>
+                  {spaces.length ? (
+                    spaces.map((sp) =>
+                      spaceItem(sp, spaces, dev.sessions, () => props.onSelectRemoteSpace?.(dev.deviceId, sp.id), dev)
+                    )
+                  ) : (
+                    <div className="wbp-remote-empty">No open spaces</div>
+                  )}
+                </SpaceSection>
               );
             })
           : null}

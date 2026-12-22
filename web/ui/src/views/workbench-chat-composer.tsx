@@ -188,6 +188,11 @@ export interface ComposerProps {
   sessionId: string;
   cwd: string;
   locked: string; // non-empty: why the field is locked
+  /* Non-empty while the agent starts ("Starting Claude…"): the owner can type
+     already, but nothing is sent. */
+  starting?: string;
+  /* The pane has the keyboard: the field takes it, as a terminal does. */
+  focused?: boolean;
   working: boolean;
   readOnly: boolean;
   compact: boolean;
@@ -250,6 +255,18 @@ export function Composer(props: ComposerProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const disabled = !!locked || readOnly;
+  const starting = props.starting || "";
+
+  /* The pane under the chat has the focus, so typing goes to the field, unless
+     the owner is already typing somewhere else. */
+  const wantsFocus = !!props.focused && !compact && !disabled;
+  useEffect(() => {
+    if (!wantsFocus) return;
+    const now = document.activeElement;
+    const pane = shell.current?.closest(".wb-pane");
+    if (now && now !== document.body && !(pane?.contains(now) && now.closest(".wb-term-host"))) return;
+    field.current?.focus({ preventScroll: true });
+  }, [wantsFocus]);
 
   /* Close the toolbar menus on an outside click. */
   useEffect(() => {
@@ -308,12 +325,12 @@ export function Composer(props: ComposerProps) {
   const query = slash ? slash[1]! : at ? at[1]! : "";
 
   useEffect(() => {
-    if (trigger === "slash" && commands === null) {
+    if (trigger === "slash" && commands === null && !starting) {
       chatCommands(sessionId, device)
         .then((r) => setCommands(r.commands || []))
         .catch(() => setCommands([]));
     }
-  }, [trigger, commands, sessionId, device]);
+  }, [trigger, commands, sessionId, device, starting]);
 
   useEffect(() => {
     if (trigger !== "at") return;
@@ -497,7 +514,7 @@ export function Composer(props: ComposerProps) {
   const send = async () => {
     const body = composerBody(text, tokens);
     const paths = attachments.filter((a) => a.path).map((a) => a.path!);
-    if ((!body && !paths.length) || disabled || uploading || busy) return;
+    if ((!body && !paths.length) || disabled || starting || uploading || busy) return;
     setBusy(true);
     try {
       await chatSay(sessionId, body, paths, undefined, device);
@@ -513,11 +530,13 @@ export function Composer(props: ComposerProps) {
   };
 
   const keys = (k: string[]) => {
+    if (starting) return;
     chatKeys(sessionId, k, device).catch((err) => props.onError(errorMessage(err)));
   };
 
   const pickMode = (m: ChatMode) => {
     setMenu(null);
+    if (starting) return;
     setPendingMode({ value: m, base: props.mode });
     chatMode(sessionId, m, device).catch((err) => {
       setPendingMode(null);
@@ -815,7 +834,7 @@ export function Composer(props: ComposerProps) {
               rows={1}
               value={text}
               disabled={disabled}
-              placeholder={locked || (readOnly ? "View only: control is locked" : compact ? `Ask ${agent.name} anything…` : `Ask ${agent.name} anything…  / commands · @ files`)}
+              placeholder={locked || (starting && !readOnly ? starting + " you can type already" : "") || (readOnly ? "View only: control is locked" : compact ? `Ask ${agent.name} anything…` : `Ask ${agent.name} anything…  / commands · @ files`)}
               onFocus={(e) => {
                 fieldFocused.current = true;
                 const el = e.target as HTMLTextAreaElement;
@@ -862,7 +881,7 @@ export function Composer(props: ComposerProps) {
               <i />
             </button>
           ) : (
-            <button type="button" className="wbc-send" aria-label="Send" disabled={disabled || uploading || busy || (!text.trim() && !attachments.length)} onClick={() => void send()}>
+            <button type="button" className="wbc-send" aria-label="Send" disabled={disabled || !!starting || uploading || busy || (!text.trim() && !attachments.length)} onClick={() => void send()}>
               <Ic name="arrow-up" size={16} />
             </button>
           )}
@@ -929,7 +948,7 @@ export function Composer(props: ComposerProps) {
         />
         {modeInfo ? (
           <Anchor open={menu === "mode"}>
-            <button type="button" className={"wbc-tool wbc-mode tone-" + (modeInfo.tone || "plain") + (menu === "mode" ? " is-on" : "")} disabled={disabled} onClick={() => setMenu(menu === "mode" ? null : "mode")}>
+            <button type="button" className={"wbc-tool wbc-mode tone-" + (modeInfo.tone || "plain") + (menu === "mode" ? " is-on" : "")} disabled={disabled || !!starting} onClick={() => setMenu(menu === "mode" ? null : "mode")}>
               <span>{modeInfo.short}</span>
               {!compact ? <kbd>⇧⇥</kbd> : null}
               <Ic name="chevron-down" size={12} />
@@ -949,7 +968,7 @@ export function Composer(props: ComposerProps) {
             phone label drops the effort to fit the row. */}
         {agent.pickModel ? (
           <Anchor open={menu === "model"}>
-            <button type="button" className={"wbc-tool" + (menu === "model" ? " is-on" : "")} disabled={disabled} onClick={() => setMenu(menu === "model" ? null : "model")}>
+            <button type="button" className={"wbc-tool" + (menu === "model" ? " is-on" : "")} disabled={disabled || !!starting} onClick={() => setMenu(menu === "model" ? null : "model")}>
               <span>
                 {modelLabel(shownModel)}
                 {shownEffort && !compact ? " · " + shownEffort : ""}
@@ -976,7 +995,7 @@ export function Composer(props: ComposerProps) {
           /* agy and Codex: the models and effort levels of their /model picker,
              which the daemon drives in the pane. */
           <Anchor open={menu === "model"}>
-            <button type="button" className={"wbc-tool" + (menu === "model" ? " is-on" : "")} disabled={disabled} onClick={openAgyModels}>
+            <button type="button" className={"wbc-tool" + (menu === "model" ? " is-on" : "")} disabled={disabled || !!starting} onClick={openAgyModels}>
               <span>
                 {pickerModelLabel(agent.id, shownModel)}
                 {shownEffort && !compact ? " · " + shownEffort : ""}
@@ -1064,7 +1083,7 @@ export function Composer(props: ComposerProps) {
             <button
               type="button"
               className="wbc-pop-action"
-              disabled={disabled || working}
+              disabled={disabled || !!starting || working}
               onClick={() => {
                 setMenu(null);
                 chatSay(sessionId, "/compact", undefined, undefined, device).catch((err) => props.onError(errorMessage(err)));

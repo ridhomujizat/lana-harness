@@ -528,7 +528,18 @@ export function statusOf(session: WorkbenchSession | undefined): Status {
   if (session.needs_you) return "blocked";
   if (session.state === "exited") return "exited";
   if (session.state === "working" && !shellAtPrompt(session)) return "working";
-  return session.done ? "done" : "idle";
+  /* A pane waiting for its lazy resume (spec 89) has run nothing yet. */
+  return session.done && !session.resume_pending ? "done" : "idle";
+}
+
+/* An agent finished its work: the same agent was working and is idle now. A
+   restored pane is a shell whose prompt output reads as working and then idle,
+   and so does the start of its agent; neither is finished work. */
+export function agentFinished(before: WorkbenchSession | undefined, after: WorkbenchSession): boolean {
+  if (before?.state !== "working" || after.state !== "idle") return false;
+  if (before.resume_pending || after.resume_pending) return false;
+  if (after.agent || before.agent) return before.agent === after.agent;
+  return isAgent(before) && isAgent(after);
 }
 
 export const STATUS_ORDER: Status[] = ["blocked", "working", "done", "idle", "exited"];
@@ -576,6 +587,7 @@ export function shownAgent(session: WorkbenchSession | undefined): string {
   if (!session) return "";
   if (session.agent) return session.agent;
   if (session.resume_pending && session.state !== "exited") return session.resumed_agent || "";
+  if (session.starting_agent && session.state !== "exited") return session.starting_agent;
   return "";
 }
 

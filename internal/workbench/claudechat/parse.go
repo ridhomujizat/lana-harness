@@ -374,9 +374,21 @@ func dialogHint(lines []string, group []rawOption) bool {
 
 // isHintLine reports whether a line is a dialog hint that names a key.
 func isHintLine(line string) bool {
-	return strings.Contains(line, "Esc to cancel") ||
-		strings.Contains(line, "Enter to select") ||
-		strings.Contains(line, "Enter to confirm")
+	return containsHint([]string{line}, "esc to cancel") ||
+		containsHint([]string{line}, "enter to select") ||
+		containsHint([]string{line}, "enter to confirm")
+}
+
+// containsHint reports whether a line holds a key hint, given in lower case.
+// Claude Code writes the same hint as "Enter to confirm" in one version and
+// "enter to confirm" in another.
+func containsHint(lines []string, hint string) bool {
+	for _, l := range lines {
+		if strings.Contains(strings.ToLower(l), hint) {
+			return true
+		}
+	}
+	return false
 }
 
 // groupOptions splits option lines into runs. Two options belong to the same
@@ -512,7 +524,7 @@ func questionOptions(lines []string, group []rawOption) bool {
 			return true
 		}
 	}
-	return containsAny(lines, "←/→ to switch") || containsAny(lines, "Space to toggle")
+	return containsAny(lines, "←/→ to switch") || containsHint(lines, "space to toggle")
 }
 
 // summaryRE matches a v2.1.339 review page's "Header:  value" answer line.
@@ -1351,7 +1363,7 @@ func dialogKind(lines []string, title string, titleIdx, firstOpt int) string {
 		}
 		break
 	}
-	if containsAny(lines, "Enter to select") {
+	if containsHint(lines, "enter to select") {
 		return "question"
 	}
 	return "other"
@@ -1378,15 +1390,17 @@ func parseUnnumbered(lines []string, start int) *Dialog {
 		start = scoped
 	}
 	window := lines[start:end]
-	hasHint := containsAny(window, "Enter to confirm") ||
-		containsAny(window, "Enter to select") ||
-		(containsAny(window, "Esc to cancel") && (containsAny(window, "trust this folder") || containsAny(window, "No, exit")))
+	hasHint := containsHint(window, "enter to confirm") ||
+		containsHint(window, "enter to select") ||
+		(containsHint(window, "esc to cancel") && (containsAny(window, "trust this folder") || containsAny(window, "No, exit")))
 	if !hasHint {
 		return nil
 	}
 	_, boxMid, hasBox := findInputBox(lines)
+	// The dialog is the last thing on the screen; a ❯ further up can be the
+	// shell prompt the agent was started from.
 	marker := -1
-	for i := start; i < end; i++ {
+	for i := end - 1; i >= start; i-- {
 		if hasBox && i == boxMid {
 			continue
 		}
@@ -1437,7 +1451,7 @@ func siblingOption(line string, markerIndent int) bool {
 	if trimmed == "" || isRule(line) {
 		return false
 	}
-	if strings.HasPrefix(trimmed, "Enter to ") || strings.HasPrefix(trimmed, "Esc to ") || trimmed == "Security guide" {
+	if lower := strings.ToLower(trimmed); strings.HasPrefix(lower, "enter to ") || strings.HasPrefix(lower, "esc to ") || trimmed == "Security guide" {
 		return false
 	}
 	d := leadingIndent(line)

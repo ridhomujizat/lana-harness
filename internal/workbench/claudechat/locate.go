@@ -234,6 +234,16 @@ func isDescendant(ancestor, pid int) bool {
 	return false
 }
 
+// TranscriptPath returns the transcript of a known conversation, or "" when the
+// id is not a canonical UUID or the transcript does not exist. It finds the
+// conversation of a pane whose claude is not running yet.
+func TranscriptPath(configDir, sessionID string) string {
+	if configDir == "" || !claudeIDPattern.MatchString(sessionID) {
+		return ""
+	}
+	return transcriptPath(configDir, sessionID)
+}
+
 // transcriptPath globs <configDir>/projects/*/<sessionID>.jsonl and returns the
 // first match, or "" when the transcript does not exist yet.
 func transcriptPath(configDir, sessionID string) string {
