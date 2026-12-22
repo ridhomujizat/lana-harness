@@ -439,7 +439,7 @@ func (s *Server) proxyWebSocket(w http.ResponseWriter, r *http.Request, peer dev
 	go pump(peerConn, clientConn)
 
 	select {
-	case <-errCh:
+	case <-errCh: //nolint:errcheck // either pump ending is enough to close both sides
 	case <-ctx.Done():
 	}
 	closeBoth(websocket.StatusCode(4410), "laptop offline")

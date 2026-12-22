@@ -126,7 +126,7 @@ func TestEventsWSMultiplexesTopicsAndKeepsHTTP11Free(t *testing.T) {
 	sawRemoteRooms := false
 	sawChat1 := false
 	sawChat2 := false
-	for !(len(ready) == len(topics) && sawRooms && sawRemoteRooms && sawChat1 && sawChat2) {
+	for len(ready) != len(topics) || !sawRooms || !sawRemoteRooms || !sawChat1 || !sawChat2 {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
 			t.Fatalf("read frame (ready=%v rooms=%v remote=%v c1=%v c2=%v): %v", ready, sawRooms, sawRemoteRooms, sawChat1, sawChat2, err)
@@ -429,7 +429,7 @@ func TestDeviceProxyCancelBeforeHeadersDoesNotDisconnect(t *testing.T) {
 
 	<-started
 	cancelReq()
-	<-done
+	<-done //nolint:errcheck // only waits for the handler to return
 	time.Sleep(50 * time.Millisecond)
 
 	if st, ok := rtA.Monitor.Get("d_slowpeer"); !ok || !st.Connected || st.Status != "online" {
