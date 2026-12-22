@@ -7,6 +7,10 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+### Added
+
+- Other agent harnesses can list and call tools from Lana's configured MCP servers through one stdio command, `lana mcp proxy [server ...]`.
+
 ## [0.6.0-beta.42] - 2026-12-22
 
 ### Changed

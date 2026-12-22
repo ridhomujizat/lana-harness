@@ -332,6 +332,40 @@ for event, err := range stream { /* core.ChatTextDelta, core.ChatUsage, ... */ }
 
 `router.WithRecorder` receives one record per attempt, with tokens and cost.
 
+## Share MCP tools with another agent harness
+
+Register Lana as one stdio MCP server in the other harness. For a client that uses
+`mcpServers`, add this entry to its configuration (use an absolute path if
+`lana` is outside the client's PATH).
+
+```json
+{
+  "mcpServers": {
+    "lana": { "command": "lana", "args": ["mcp", "proxy"] }
+  }
+}
+```
+
+The client starts Lana directly. No running daemon is required. By default the
+client can call tools from **every server** in `lana mcp list`, including ones
+that no Lana agent uses. To share only selected servers, pass their names.
+For example, a TOML client with a server table can use
+
+```toml
+[mcp_servers.lana]
+command = "lana"
+args = ["mcp", "proxy", "docs", "github"]
+```
+
+Lana reads the same `LANA_HOME`, stdio commands, environment variables and HTTP
+headers as `lana mcp tools <server>`. Make sure the harness supplies any environment
+variables referenced by that config. The harness controls tool approvals. Lana
+agent permissions do not apply, so choose servers you trust the harness to use.
+
+The proxy exposes tools as `mcp__<server>__<tool>` and skips unavailable servers
+and ambiguous tool names with a warning on stderr. Restart the client's MCP
+connection after changing the config or bringing a server back online.
+
 ## Claude Agent
 
 A Claude Agent runs your own [Claude Code](https://code.claude.com/docs) as the

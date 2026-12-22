@@ -30,6 +30,10 @@ func TestMain(m *testing.M) {
 
 // runMCPTestServer is the subprocess side of the real stdio test in mcp_test.go.
 func runMCPTestServer() {
+	_ = newMCPEchoServer().Run(context.Background(), &sdk.StdioTransport{})
+}
+
+func newMCPEchoServer() *sdk.Server {
 	server := sdk.NewServer(&sdk.Implementation{Name: "test", Version: "1"}, nil)
 	sdk.AddTool(server, &sdk.Tool{
 		Name:        "echo",
@@ -43,7 +47,7 @@ func runMCPTestServer() {
 	}, func(_ context.Context, _ *sdk.CallToolRequest, in echoInput) (*sdk.CallToolResult, any, error) {
 		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: in.Text}}}, nil, nil
 	})
-	_ = server.Run(context.Background(), &sdk.StdioTransport{})
+	return server
 }
 
 type echoInput struct {

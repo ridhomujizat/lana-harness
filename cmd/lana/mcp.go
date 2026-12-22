@@ -4,10 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/mcp"
@@ -16,16 +20,18 @@ import (
 
 func cmdMCP(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "error: use lana mcp list|tools <server>")
+		fmt.Fprintln(os.Stderr, "error: use lana mcp list|tools <server>|proxy [server ...]")
 		return 2
 	}
 	switch args[0] {
 	case "list":
 		return mcpList()
+	case "proxy":
+		return mcpProxy(args[1:])
 	case "tools":
 		return mcpTools(args[1:])
 	}
-	fmt.Fprintf(os.Stderr, "error: unknown mcp command %q (use list, tools)\n", args[0])
+	fmt.Fprintf(os.Stderr, "error: unknown mcp command %q (use list, tools, proxy)\n", args[0])
 	return 2
 }
 
@@ -122,4 +128,45 @@ func truncateRunes(s string, limit int) string {
 		return s
 	}
 	return string([]rune(s)[:limit])
+}
+
+// mcpProxy serves only configured MCP tools, without starting a Lana agent.
+func mcpProxy(names []string) int {
+	home, cfg, code := loadConfigForAgent()
+	if code != 0 {
+		return code
+	}
+	servers := cfg.MCP
+	if len(names) > 0 {
+		servers = make(map[string]core.MCPConfig, len(names))
+		for _, name := range names {
+			def, ok := cfg.MCP[name]
+			if !ok {
+				fmt.Fprintf(os.Stderr, "error: unknown MCP server %q\n", name)
+				return 2
+			}
+			servers[name] = def
+		}
+	}
+	// Avoid spawning an endless chain if Lana itself is configured upstream.
+	const marker = "LANA_MCP_PROXY_ACTIVE"
+	if os.Getenv(marker) == "1" {
+		fmt.Fprintln(os.Stderr, "error: recursive lana mcp proxy")
+		return 2
+	}
+	for name, def := range servers {
+		if def.Command != "" {
+			if def.Env == nil {
+				def.Env = make(map[string]core.Secret)
+			}
+			def.Env[marker] = core.NewSecret("1")
+			servers[name] = def
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := mcp.RunProxy(ctx, servers, home, version, &sdk.StdioTransport{}); err != nil && ctx.Err() == nil {
+		return fail(err, 1)
+	}
+	return 0
 }
