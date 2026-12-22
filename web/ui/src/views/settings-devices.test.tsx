@@ -1,10 +1,13 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsDevicesPage } from "./settings-devices";
 import { PairingDialog } from "../app/pairing-dialog";
 import {
   fixtureDevicesState,
+  fixtureLANPeer,
+  fixtureOfflinePeer,
   fixtureOlderPeer,
+  fixtureOnlinePeer,
 } from "../preview/devices-fixtures";
 
 vi.mock("../api/devices", async (orig) => {
@@ -13,14 +16,26 @@ vi.mock("../api/devices", async (orig) => {
     ...actual,
     getDevices: vi.fn(),
     getPairing: vi.fn().mockResolvedValue({ requests: [] }),
+    connectDevice: vi.fn(),
+    disconnectDevice: vi.fn(),
+    setLANPairing: vi.fn(),
+    startLink: vi.fn(),
+    sendLinkCode: vi.fn(),
+    updateDeviceAddress: vi.fn(),
+    unlinkDevice: vi.fn(),
   };
 });
 
 import {
+  connectDevice,
+  disconnectDevice,
   getDevices,
   getPairing,
   resetDevicesStore,
+  setLANPairing,
   startDevicesStore,
+  startLink,
+  updateDeviceAddress,
 } from "../api/devices";
 
 const originalEventSource = globalThis.EventSource;
@@ -68,19 +83,151 @@ describe("SettingsDevicesPage", () => {
     globalThis.EventSource = originalEventSource;
   });
 
-  it("renders this laptop and an online linked laptop with Connection select", async () => {
-    vi.mocked(getDevices).mockResolvedValue(fixtureDevicesState);
+  it("renders This laptop, Linked laptops with Connect/Disconnect, and + Add laptop", async () => {
+    vi.mocked(getDevices).mockResolvedValue({
+      ...fixtureDevicesState,
+      peers: [fixtureOnlinePeer, fixtureLANPeer],
+    });
     render(<SettingsDevicesPage />);
 
     await waitFor(() => {
       expect(screen.getByText("NixOS laptop")).toBeTruthy();
     });
-    expect(screen.getByText("This laptop")).toBeTruthy();
-    expect(screen.getByText("Online")).toBeTruthy();
+    expect(screen.getByText("MacBook Pro")).toBeTruthy();
+    expect(screen.getByText("Home PC")).toBeTruthy();
+    expect(screen.getByText("Tailscale")).toBeTruthy();
+    expect(screen.getByText("LAN")).toBeTruthy();
+    expect(screen.getByText("Connected")).toBeTruthy();
+    expect(screen.getByText("Disconnected")).toBeTruthy();
     expect(screen.getByText(/4 agents · 2 spaces/)).toBeTruthy();
-    // REQ-MDV-096: never show latency or transport path.
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "+ Add laptop" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Allow LAN pairing" })).toBeTruthy();
+    // Never show latency in ms.
     expect(screen.queryByText(/ms\b/)).toBeNull();
-    expect(screen.getByLabelText("Connection for NixOS laptop")).toBeTruthy();
+  });
+
+  it("connects and disconnects paired laptops explicitly", async () => {
+    vi.mocked(getDevices).mockResolvedValue({
+      ...fixtureDevicesState,
+      peers: [fixtureOfflinePeer],
+    });
+    vi.mocked(connectDevice).mockResolvedValue(fixtureOnlinePeer);
+    vi.mocked(disconnectDevice).mockResolvedValue(fixtureOfflinePeer);
+
+    render(<SettingsDevicesPage />);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => {
+      expect(connectDevice).toHaveBeenCalledWith(fixtureOfflinePeer.id);
+      expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => {
+      expect(disconnectDevice).toHaveBeenCalledWith(fixtureOfflinePeer.id);
+      expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    });
+  });
+
+  it("opens manual Add laptop form and shows LAN certificate fingerprint on code step", async () => {
+    vi.mocked(getDevices).mockResolvedValue({
+      ...fixtureDevicesState,
+      peers: [],
+    });
+    vi.mocked(startLink).mockResolvedValue({
+      request_id: "pr_lan1",
+      peer_name: "Home PC",
+      expires_at: new Date(Date.now() + 300_000).toISOString(),
+      connection: "lan",
+      address: "192.168.1.20:18301",
+      cert_sha256: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    });
+
+    render(<SettingsDevicesPage />);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "+ Add laptop" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "+ Add laptop" }));
+    expect(screen.getByText("Tailscale (Recommended)")).toBeTruthy();
+    expect(screen.getByText("Local network (LAN)")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("Local network (LAN)"));
+    const input = screen.getByLabelText("Address");
+    expect(input.getAttribute("placeholder")).toBe("192.168.1.20:18301");
+    fireEvent.change(input, { target: { value: "192.168.1.20:18301" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    await waitFor(() => {
+      expect(startLink).toHaveBeenCalledWith({
+        connection: "lan",
+        address: "192.168.1.20:18301",
+      });
+      expect(screen.getByText("Enter the code from Home PC")).toBeTruthy();
+    });
+    expect(screen.getByTestId("pair-peer-fingerprint").textContent).toContain(
+      "A1B2 C3D4"
+    );
+  });
+
+  it("toggles Allow LAN pairing 5-minute window and displays LAN address & fingerprint", async () => {
+    vi.mocked(getDevices).mockResolvedValue(fixtureDevicesState);
+    vi.mocked(setLANPairing).mockResolvedValue({
+      active: true,
+      expires_at: new Date(Date.now() + 300_000).toISOString(),
+      lan_addrs: ["192.168.1.10"],
+      lan_port: 18301,
+      cert_sha256: "11223344556677889900aabbccddeeff",
+    });
+
+    render(<SettingsDevicesPage />);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Allow LAN pairing" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Allow LAN pairing" }));
+    await waitFor(() => {
+      expect(setLANPairing).toHaveBeenCalledWith(true);
+      expect(screen.getByText(/LAN pairing open/)).toBeTruthy();
+      expect(screen.getByText("192.168.1.10:18301")).toBeTruthy();
+      expect(screen.getByText(/1122 3344/)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Stop LAN pairing" })).toBeTruthy();
+    });
+  });
+
+  it("edits a paired laptop address via overflow menu", async () => {
+    vi.mocked(getDevices).mockResolvedValue({
+      ...fixtureDevicesState,
+      peers: [fixtureLANPeer],
+    });
+    vi.mocked(updateDeviceAddress).mockResolvedValue({
+      ...fixtureLANPeer,
+      lan_addr: "192.168.1.45:18301",
+    });
+
+    render(<SettingsDevicesPage />);
+    await waitFor(() => {
+      expect(screen.getByLabelText("More actions for Home PC")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByLabelText("More actions for Home PC"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit address" }));
+    const editInput = screen.getByLabelText("Updated address");
+    fireEvent.change(editInput, { target: { value: "192.168.1.45:18301" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(updateDeviceAddress).toHaveBeenCalledWith(fixtureLANPeer.id, {
+        connection: "lan",
+        address: "192.168.1.45:18301",
+      });
+      expect(screen.getByText("192.168.1.45:18301")).toBeTruthy();
+    });
   });
 
   it("shows Older Lana update banner with NixOS command when missing features", async () => {
@@ -139,16 +286,17 @@ describe("SettingsDevicesPage", () => {
         expect(screen.getByText("MacBook Pro wants to link")).toBeTruthy();
       });
 
-      expect(screen.getByText("Online")).toBeTruthy();
+      expect(screen.getByText("Connected")).toBeTruthy();
       act(() => {
         stream.emit("device/status", {
           id: fixtureDevicesState.peers[0]!.id,
+          connected: false,
           status: "offline",
         });
       });
       await waitFor(() => {
-        expect(screen.queryByText("Online")).toBeNull();
-        expect(screen.getByText(/Offline/)).toBeTruthy();
+        expect(screen.queryByText("Connected")).toBeNull();
+        expect(screen.getByText("Disconnected")).toBeTruthy();
       });
     } finally {
       stop();

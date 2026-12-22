@@ -169,7 +169,7 @@ func (s *Server) handleDeviceProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st, hasState := rt.Monitor.Get(id)
-	if !hasState || st.Status != "online" {
+	if !hasState || !st.Connected || st.Status != "online" {
 		details := map[string]any{}
 		if st.LastSeen != nil {
 			details["last_seen"] = st.LastSeen.UTC().Format(time.RFC3339)

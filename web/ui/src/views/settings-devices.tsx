@@ -4,44 +4,33 @@ import type { FormEvent } from "react";
 import { ApiError, errorMessage } from "../api/client";
 import {
   cancelLink,
-  discoverDevices,
+  connectDevice,
+  disconnectDevice,
+  formatFingerprint,
   getDevices,
   putDeviceSettings,
   sendLinkCode,
-  setConnection,
+  setLANPairing,
   startLink,
   subscribeDeviceEvents,
   unlinkDevice,
+  updateDeviceAddress,
 } from "../api/devices";
 import type {
   Device,
   DeviceConnection,
   DevicesState,
-  DiscoveredDevice,
 } from "../api/devices";
 import {
   Badge,
   Button,
   Input,
   Modal,
-  Select,
   Skeleton,
   Toggle,
 } from "../ui/gr8r";
 import { Alert, SettingsPanel, SettingsTabs } from "./settings-pages";
 import "../styles/pages/devices.css";
-
-const CONNECTION_OPTIONS = [
-  { value: "auto", label: "Auto" },
-  { value: "lan", label: "Home network only" },
-  { value: "tailscale", label: "Tailscale only" },
-];
-
-const CONNECTION_HELP: Record<DeviceConnection, string> = {
-  auto: "Connection: Auto uses the home network when both laptops are on it, and Tailscale when they are apart.",
-  lan: "Connection: Home network only. Only when both are on the same network. Works without Tailscale.",
-  tailscale: "Connection: Tailscale only. Always through Tailscale, at home too.",
-};
 
 function formatLastSeen(iso?: string): string {
   if (!iso) return "";
@@ -55,35 +44,63 @@ function formatLastSeen(iso?: string): string {
   return new Date(iso).toLocaleDateString();
 }
 
-function formatLinkedDate(iso?: string): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+function formatCountdown(expiresAt: string | undefined, now: number): string {
+  if (!expiresAt) return "";
+  const ms = Math.max(0, new Date(expiresAt).getTime() - now);
+  const totalSec = Math.ceil(ms / 1000);
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return `${min}:${String(sec).padStart(2, "0")}`;
 }
 
-/* Settings › Devices (spec 95 MD·1, MD·2, MD·3 left, MD·9 banner, MD·14). */
+function connectionLabel(conn: DeviceConnection): string {
+  return conn === "lan" ? "LAN" : "Tailscale";
+}
+
+function peerAddress(peer: Device): string {
+  return peer.connection === "lan" ? peer.lan_addr || "" : peer.host || "";
+}
+
+/* Settings › Devices — manual pairing & explicit Connect/Disconnect. */
 export function SettingsDevicesPage() {
   const [state, setState] = useState<DevicesState | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [savingToggle, setSavingToggle] = useState(false);
 
-  // Discover dialog (MD·2)
-  const [discoverOpen, setDiscoverOpen] = useState(false);
-  const [discovering, setDiscovering] = useState(false);
-  const [discovered, setDiscovered] = useState<DiscoveredDevice[]>([]);
-  const [discoverError, setDiscoverError] = useState<string | null>(null);
+  // Explicit Allow LAN pairing (5-min window)
+  const [lanBusy, setLanBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
-  // Outgoing pairing dialog (MD·3 left)
+  // Per-peer Connect / Disconnect in-flight state and overflow menu
+  const [busyPeerId, setBusyPeerId] = useState<string | null>(null);
+  const [menuPeerId, setMenuPeerId] = useState<string | null>(null);
+
+  // Manual Add laptop modal
+  const [addOpen, setAddOpen] = useState(false);
+  const [addConn, setAddConn] = useState<DeviceConnection>("tailscale");
+  const [addAddr, setAddAddr] = useState("");
+  const [addBusy, setAddBusy] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+
+  // Outgoing pairing code & fingerprint modal
   const [pairReq, setPairReq] = useState<{
     requestId: string;
     peerName: string;
+    connection: DeviceConnection;
+    address: string;
+    certSha256?: string;
     expiresAt: string;
   } | null>(null);
   const [code, setCode] = useState("");
   const [pairError, setPairError] = useState<string | null>(null);
   const [pairBusy, setPairBusy] = useState(false);
+
+  // Edit address modal
+  const [editTarget, setEditTarget] = useState<Device | null>(null);
+  const [editAddr, setEditAddr] = useState("");
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   // Unlink confirmation
   const [unlinkTarget, setUnlinkTarget] = useState<Device | null>(null);
@@ -113,12 +130,16 @@ export function SettingsDevicesPage() {
               p.id === ev.id
                 ? {
                     ...p,
+                    host: ev.host !== undefined ? ev.host : p.host,
+                    lan_addr: ev.lan_addr !== undefined ? ev.lan_addr : p.lan_addr,
+                    connected: ev.connected ?? ev.status === "online",
                     status: ev.status,
                     last_seen: ev.last_seen ?? p.last_seen,
                     version: ev.version ?? p.version,
                     features: ev.features ?? p.features,
                     missing: ev.missing ?? p.missing,
-                    counts: ev.status === "online" ? ev.counts ?? p.counts : undefined,
+                    counts:
+                      ev.status === "online" ? ev.counts ?? p.counts : undefined,
                     connection: ev.connection ?? p.connection,
                     unlinked_remotely: ev.unlinked_remotely,
                   }
@@ -145,45 +166,91 @@ export function SettingsDevicesPage() {
           return { ...cur, peers: cur.peers.filter((p) => p.id !== id) };
         });
       },
+      onLANPairing(lp) {
+        setState((cur) => (cur ? { ...cur, lan_pairing: lp } : cur));
+      },
     });
     return () => unsubscribe();
   }, [load]);
 
-  const runDiscover = useCallback(async () => {
-    setDiscovering(true);
-    setDiscoverError(null);
-    try {
-      const res = await discoverDevices();
-      setDiscovered(Array.isArray(res?.devices) ? res.devices : []);
-    } catch (err) {
-      setDiscoverError(errorMessage(err));
-    } finally {
-      setDiscovering(false);
-    }
-  }, []);
+  const lanPairingActive = Boolean(state?.lan_pairing?.active);
+  useEffect(() => {
+    if (!lanPairingActive) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [lanPairingActive]);
 
-  const openDiscover = () => {
-    setDiscoverOpen(true);
-    void runDiscover();
+  useEffect(() => {
+    if (!menuPeerId) return;
+    const close = () => setMenuPeerId(null);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [menuPeerId]);
+
+  const openAddModal = () => {
+    setAddConn("tailscale");
+    setAddAddr("");
+    setAddError(null);
+    setAddOpen(true);
   };
 
-  const handleStartLink = async (dev: DiscoveredDevice) => {
-    setDiscoverError(null);
+  const handleToggleLANPairing = async (enable: boolean) => {
+    setLanBusy(true);
+    setError(null);
     try {
-      const target = dev.lan_addr
-        ? { lan_addr: dev.lan_addr, host: dev.host }
-        : { host: dev.host };
-      const res = await startLink(target);
-      setDiscoverOpen(false);
+      const res = await setLANPairing(enable);
+      setNow(Date.now());
+      setState((cur) =>
+        cur
+          ? {
+              ...cur,
+              lan_pairing: res,
+              self: {
+                ...cur.self,
+                lan_addrs: res.lan_addrs ?? cur.self.lan_addrs,
+                lan_port: res.lan_port ?? cur.self.lan_port,
+                cert_sha256: res.cert_sha256 ?? cur.self.cert_sha256,
+              },
+            }
+          : cur
+      );
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setLanBusy(false);
+    }
+  };
+
+  const handleStartAdd = async (e: FormEvent) => {
+    e.preventDefault();
+    const addr = addAddr.trim();
+    if (!addr) {
+      setAddError(
+        addConn === "lan"
+          ? "Enter the other laptop's LAN address, e.g. 192.168.1.20:18301."
+          : "Enter the other laptop's Tailscale address, e.g. nixos.example.ts.net."
+      );
+      return;
+    }
+    setAddBusy(true);
+    setAddError(null);
+    try {
+      const res = await startLink({ connection: addConn, address: addr });
+      setAddOpen(false);
       setCode("");
       setPairError(null);
       setPairReq({
         requestId: res.request_id,
-        peerName: res.peer_name || dev.name,
+        peerName: res.peer_name || addr,
+        connection: res.connection || addConn,
+        address: res.address || addr,
+        certSha256: res.cert_sha256,
         expiresAt: res.expires_at,
       });
     } catch (err) {
-      setDiscoverError(errorMessage(err));
+      setAddError(errorMessage(err));
+    } finally {
+      setAddBusy(false);
     }
   };
 
@@ -213,11 +280,7 @@ export function SettingsDevicesPage() {
       });
     } catch (err) {
       if (err instanceof ApiError) {
-        if (err.code === "pair_expired" || err.code === "pair_cancelled") {
-          setPairError(err.message);
-        } else {
-          setPairError(err.message);
-        }
+        setPairError(err.message);
       } else {
         setPairError(errorMessage(err));
       }
@@ -239,6 +302,90 @@ export function SettingsDevicesPage() {
     setPairError(null);
   };
 
+  const handleConnect = async (peer: Device) => {
+    setBusyPeerId(peer.id);
+    setError(null);
+    try {
+      const updated = await connectDevice(peer.id);
+      setState((cur) =>
+        cur
+          ? {
+              ...cur,
+              peers: cur.peers.map((p) =>
+                p.id === peer.id ? { ...p, ...updated } : p
+              ),
+            }
+          : cur
+      );
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusyPeerId(null);
+    }
+  };
+
+  const handleDisconnect = async (peer: Device) => {
+    setBusyPeerId(peer.id);
+    setError(null);
+    try {
+      const updated = await disconnectDevice(peer.id);
+      setState((cur) =>
+        cur
+          ? {
+              ...cur,
+              peers: cur.peers.map((p) =>
+                p.id === peer.id ? { ...p, ...updated } : p
+              ),
+            }
+          : cur
+      );
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusyPeerId(null);
+    }
+  };
+
+  const openEditAddress = (peer: Device) => {
+    setMenuPeerId(null);
+    setEditTarget(peer);
+    setEditAddr(peerAddress(peer));
+    setEditError(null);
+  };
+
+  const handleSaveAddress = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    const addr = editAddr.trim();
+    if (!addr) {
+      setEditError("Address is required.");
+      return;
+    }
+    setEditBusy(true);
+    setEditError(null);
+    try {
+      const updated = await updateDeviceAddress(editTarget.id, {
+        connection: editTarget.connection,
+        address: addr,
+      });
+      setState((cur) =>
+        cur
+          ? {
+              ...cur,
+              peers: cur.peers.map((p) =>
+                p.id === editTarget.id ? { ...p, ...updated } : p
+              ),
+            }
+          : cur
+      );
+      setEditTarget(null);
+    } catch (err) {
+      setEditError(errorMessage(err));
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
   const handleToggle = async (
     key: "use_linked" | "allow_inbound",
     value: boolean
@@ -252,23 +399,6 @@ export function SettingsDevicesPage() {
       setError(errorMessage(err));
     } finally {
       setSavingToggle(false);
-    }
-  };
-
-  const handleConnectionChange = async (id: string, value: string) => {
-    const mode = value as DeviceConnection;
-    try {
-      const updated = await setConnection(id, mode);
-      setState((cur) =>
-        cur
-          ? {
-              ...cur,
-              peers: cur.peers.map((p) => (p.id === id ? { ...p, ...updated } : p)),
-            }
-          : cur
-      );
-    } catch (err) {
-      setError(errorMessage(err));
     }
   };
 
@@ -289,35 +419,22 @@ export function SettingsDevicesPage() {
     }
   };
 
-  const onNetwork = discovered.filter(
-    (d) => d.via?.includes("lan") || Boolean(d.lan_addr)
+  const selfLanPort = state?.self.lan_port || 18301;
+  const selfLanAddrs = (state?.self.lan_addrs ?? []).map(
+    (ip) => `${ip}:${selfLanPort}`
   );
-  const onTailscale = discovered.filter(
-    (d) => !(d.via?.includes("lan") || Boolean(d.lan_addr))
-  );
+  const selfFingerprint = formatFingerprint(state?.self.cert_sha256);
 
   return (
     <main id="main" className="page settings-page">
       <SettingsTabs active="devices" />
       <div className="mdv-page">
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 16,
-            flexWrap: "wrap",
-          }}
-        >
-          <div>
-            <h1 style={{ margin: 0, fontSize: 20 }}>Devices</h1>
-            <p className="mdv-help" style={{ marginTop: 4 }}>
-              Laptops that share agents, Workbench and knowledge with this one.
-            </p>
-          </div>
-          <Button variant="primary" onClick={openDiscover}>
-            Link a laptop
-          </Button>
+        <div>
+          <h1 style={{ margin: 0, fontSize: 20 }}>Devices</h1>
+          <p className="mdv-help" style={{ marginTop: 4 }}>
+            Add laptops manually by Tailscale or LAN address. Paired laptops
+            stay disconnected until you click Connect.
+          </p>
         </div>
 
         {error ? <Alert tone="danger" message={error} /> : null}
@@ -326,18 +443,7 @@ export function SettingsDevicesPage() {
           <Skeleton height={140} />
         ) : (
           <>
-            {!state.tailscale.running ? (
-              <Alert
-                tone="warn"
-                message="Tailscale is not running on this laptop. You can still link laptops on the same home network."
-              />
-            ) : null}
-
-            <SettingsPanel
-              active="devices"
-              title="Linked laptops"
-              description="Laptops that share agents, Workbench and knowledge with this one. They connect on the same network or over Tailscale."
-            >
+            <SettingsPanel active="devices" title="This laptop">
               <div className="mdv-list">
                 <div className="mdv-row">
                   <div className="mdv-row-main">
@@ -347,90 +453,219 @@ export function SettingsDevicesPage() {
                     </div>
                     <div className="mdv-row-meta">
                       <span>
-                        {state.self.host || "local"} · Lana {state.self.version}
+                        {state.self.host || "No Tailscale host"} · Lana{" "}
+                        {state.self.version}
                       </span>
                     </div>
                   </div>
+                  <div className="mdv-row-actions">
+                    {lanPairingActive ? (
+                      <Button
+                        variant="secondary"
+                        disabled={lanBusy}
+                        onClick={() => void handleToggleLANPairing(false)}
+                      >
+                        Stop LAN pairing
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        disabled={lanBusy}
+                        onClick={() => void handleToggleLANPairing(true)}
+                      >
+                        Allow LAN pairing
+                      </Button>
+                    )}
+                  </div>
                 </div>
 
-                {state.peers.map((peer) => {
-                  const lastSeenText = formatLastSeen(peer.last_seen);
-                  const linkedText = formatLinkedDate(peer.linked_at);
-                  const hasMissing =
-                    Array.isArray(peer.missing) && peer.missing.length > 0;
-                  const connMode: DeviceConnection = peer.connection || "auto";
-                  return (
-                    <div key={peer.id} className="mdv-row">
-                      <div className="mdv-row-main">
-                        <div className="mdv-row-title">
-                          <span>{peer.name}</span>
-                          {peer.status === "online" ? (
-                            <Badge tone="green">Online</Badge>
-                          ) : (
-                            <Badge tone="gray">
-                              {peer.unlinked_remotely
-                                ? "Unlinked on the other laptop"
-                                : lastSeenText
-                                  ? `Offline · last seen ${lastSeenText}`
-                                  : "Offline"}
-                            </Badge>
-                          )}
-                          {hasMissing ? (
-                            <Badge tone="amber">
-                              Older Lana{peer.version ? ` · ${peer.version}` : ""}
-                            </Badge>
-                          ) : null}
+                {lanPairingActive ? (
+                  <div className="mdv-row mdv-lan-window">
+                    <div className="mdv-row-main">
+                      <div className="mdv-row-title">
+                        <Badge tone="amber">
+                          LAN pairing open ·{" "}
+                          {formatCountdown(state.lan_pairing?.expires_at, now)}
+                        </Badge>
+                      </div>
+                      <p className="mdv-help">
+                        Enter this address on the other laptop, then verify the
+                        certificate fingerprint matches before confirming the
+                        6-digit code.
+                      </p>
+                      {selfLanAddrs.length > 0 ? (
+                        <div className="mdv-lan-details">
+                          <span>LAN address:</span>
+                          <code>{selfLanAddrs.join(", ")}</code>
                         </div>
-                        <div className="mdv-row-meta">
-                          <span>
-                            {peer.host || "Home network"}
-                            {peer.version ? ` · Lana ${peer.version}` : ""}
-                            {linkedText ? ` · linked ${linkedText}` : ""}
-                          </span>
-                          {peer.status === "online" && peer.counts ? (
-                            <span>
-                              · {peer.counts.agents} agents · {peer.counts.spaces} spaces
-                            </span>
-                          ) : null}
-                        </div>
-                        <p className="mdv-help" style={{ marginTop: 4 }}>
-                          {CONNECTION_HELP[connMode]}
+                      ) : (
+                        <p className="mdv-help">
+                          Port {selfLanPort} is listening on this laptop.
                         </p>
-                        {hasMissing ? (
-                          <div className="mdv-older-banner">
-                            <strong>Update Lana on {peer.name}</strong>
-                            <span>
-                              Chats and terminals work. Some features stay hidden
-                              until it updates.
-                            </span>
-                            <code>
-                              On NixOS: nix flake update lana &amp;&amp; sudo nixos-rebuild switch
-                            </code>
-                          </div>
-                        ) : null}
-                      </div>
-                      <div className="mdv-row-actions">
-                        <div className="mdv-conn-select">
-                          <span>Connection</span>
-                          <Select
-                            aria-label={`Connection for ${peer.name}`}
-                            value={connMode}
-                            options={CONNECTION_OPTIONS}
-                            onChange={(val) =>
-                              void handleConnectionChange(peer.id, val)
-                            }
-                          />
+                      )}
+                      {selfFingerprint ? (
+                        <div className="mdv-fingerprint-box">
+                          <span className="mdv-fingerprint-label">
+                            Certificate fingerprint (SHA-256)
+                          </span>
+                          <code>{selfFingerprint}</code>
                         </div>
-                        <Button
-                          variant="secondary"
-                          onClick={() => setUnlinkTarget(peer)}
-                        >
-                          Unlink
-                        </Button>
-                      </div>
+                      ) : null}
                     </div>
-                  );
-                })}
+                  </div>
+                ) : (
+                  <div className="mdv-row">
+                    <p className="mdv-help">
+                      LAN port {selfLanPort} is closed by default and never
+                      broadcasts on Wi-Fi. Click{" "}
+                      <strong>Allow LAN pairing</strong> for a 5-minute window
+                      when pairing or connecting over a local network.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </SettingsPanel>
+
+            <SettingsPanel
+              active="devices"
+              title="Linked laptops"
+              description="Paired laptops are remembered here. Live sync only runs while a laptop is connected."
+            >
+              <div className="mdv-list">
+                {state.peers.length === 0 ? (
+                  <div className="mdv-row">
+                    <p className="mdv-help">
+                      No laptops paired yet. Click <strong>+ Add laptop</strong>{" "}
+                      to pair one by Tailscale or LAN address.
+                    </p>
+                  </div>
+                ) : (
+                  state.peers.map((peer) => {
+                    const isOnline = peer.status === "online";
+                    const isBusy = busyPeerId === peer.id;
+                    const lastSeenText = formatLastSeen(peer.last_seen);
+                    const hasMissing =
+                      Array.isArray(peer.missing) && peer.missing.length > 0;
+                    const addr = peerAddress(peer);
+                    const menuOpen = menuPeerId === peer.id;
+                    return (
+                      <div key={peer.id} className="mdv-row">
+                        <div className="mdv-row-main">
+                          <div className="mdv-row-title">
+                            <span>{peer.name}</span>
+                            <Badge tone="gray">
+                              {connectionLabel(peer.connection)}
+                            </Badge>
+                            {hasMissing ? (
+                              <Badge tone="amber">
+                                Older Lana
+                                {peer.version ? ` · ${peer.version}` : ""}
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <div className="mdv-row-meta">
+                            {isOnline ? (
+                              <Badge tone="green">Connected</Badge>
+                            ) : (
+                              <Badge tone="gray">
+                                {peer.unlinked_remotely
+                                  ? "Unlinked on the other laptop"
+                                  : "Disconnected"}
+                              </Badge>
+                            )}
+                            {addr ? <span>{addr}</span> : null}
+                            {isOnline && peer.counts ? (
+                              <span>
+                                · {peer.counts.agents} agents ·{" "}
+                                {peer.counts.spaces} spaces
+                              </span>
+                            ) : !isOnline && lastSeenText ? (
+                              <span>· last seen {lastSeenText}</span>
+                            ) : null}
+                          </div>
+                          {hasMissing ? (
+                            <div className="mdv-older-banner">
+                              <strong>Update Lana on {peer.name}</strong>
+                              <span>
+                                Chats and terminals work. Some features stay
+                                hidden until it updates.
+                              </span>
+                              <code>
+                                On NixOS: nix flake update lana &amp;&amp; sudo
+                                nixos-rebuild switch
+                              </code>
+                            </div>
+                          ) : null}
+                        </div>
+
+                        <div className="mdv-row-actions">
+                          {isOnline ? (
+                            <Button
+                              variant="secondary"
+                              disabled={isBusy}
+                              onClick={() => void handleDisconnect(peer)}
+                            >
+                              {isBusy ? "Disconnecting…" : "Disconnect"}
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="primary"
+                              disabled={isBusy}
+                              onClick={() => void handleConnect(peer)}
+                            >
+                              {isBusy ? "Connecting…" : "Connect"}
+                            </Button>
+                          )}
+
+                          <div
+                            className="mdv-menu-wrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <Button
+                              variant="secondary"
+                              aria-label={`More actions for ${peer.name}`}
+                              aria-expanded={menuOpen}
+                              onClick={() =>
+                                setMenuPeerId(menuOpen ? null : peer.id)
+                              }
+                            >
+                              •••
+                            </Button>
+                            {menuOpen ? (
+                              <div className="mdv-menu" role="menu">
+                                <button
+                                  type="button"
+                                  className="mdv-menu-item"
+                                  role="menuitem"
+                                  onClick={() => openEditAddress(peer)}
+                                >
+                                  Edit address
+                                </button>
+                                <button
+                                  type="button"
+                                  className="mdv-menu-item mdv-menu-item-danger"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setMenuPeerId(null);
+                                    setUnlinkTarget(peer);
+                                  }}
+                                >
+                                  Unlink
+                                </button>
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="mdv-footer-actions">
+                <Button variant="primary" onClick={openAddModal}>
+                  + Add laptop
+                </Button>
               </div>
             </SettingsPanel>
 
@@ -440,16 +675,17 @@ export function SettingsDevicesPage() {
               description="Each laptop keeps its own, as today."
             >
               <p className="mdv-help">
-                While a linked laptop is online, its knowledge shows in Knowledge
-                with a laptop label, and agents here can read it. Pages stay on
-                the laptop they belong to. Agent memory stays with the agent.
+                While a linked laptop is connected, its knowledge shows in
+                Knowledge with a laptop label, and agents here can read it.
+                Pages stay on the laptop they belong to. Agent memory stays with
+                the agent.
               </p>
             </SettingsPanel>
 
             <SettingsPanel
               active="devices"
               title="Tools on linked laptops"
-              description="Agents on this laptop can run the terminal, files and MCP servers of a linked laptop."
+              description="Agents on this laptop can run the terminal, files and MCP servers of a connected laptop."
             >
               <div className="mdv-toggles">
                 <div className="mdv-toggle-row">
@@ -469,10 +705,12 @@ export function SettingsDevicesPage() {
                 </div>
                 <div className="mdv-toggle-row">
                   <div className="mdv-toggle-text">
-                    <strong>Let linked laptops&apos; agents use this laptop</strong>
+                    <strong>
+                      Let linked laptops&apos; agents use this laptop
+                    </strong>
                     <span>
-                      Turn off to keep this laptop&apos;s terminal, files and MCP
-                      to itself.
+                      Turn off to keep this laptop&apos;s terminal, files and
+                      MCP to itself.
                     </span>
                   </div>
                   <Toggle
@@ -488,175 +726,249 @@ export function SettingsDevicesPage() {
         )}
       </div>
 
-      {/* MD·2: Link a laptop dialog */}
-      {discoverOpen ? (
-      <Modal
-        title="Link a laptop"
-        onClose={() => setDiscoverOpen(false)}
-      >
-        <p className="mdv-help">
-          Pick a laptop that runs Lana. You confirm with a code shown on that
-          laptop.
-        </p>
-        <p className="mdv-help" style={{ marginTop: 4 }}>
-          Looking on this network and on Tailscale
-          {state?.tailscale.login ? ` · ${state.tailscale.login}` : ""}
-        </p>
-        {discoverError ? (
-          <div style={{ marginTop: 10 }}>
-            <Alert tone="danger" message={discoverError} />
-          </div>
-        ) : null}
+      {/* Manual Add laptop modal */}
+      {addOpen ? (
+        <Modal title="Add laptop" onClose={() => setAddOpen(false)}>
+          <form onSubmit={handleStartAdd}>
+            <div className="mdv-field-group">
+              <span className="mdv-field-label">Connection</span>
+              <div className="mdv-radio-group" role="radiogroup" aria-label="Connection">
+                <label className="mdv-radio-option">
+                  <input
+                    type="radio"
+                    name="mdv-connection"
+                    value="tailscale"
+                    checked={addConn === "tailscale"}
+                    onChange={() => {
+                      setAddConn("tailscale");
+                      setAddError(null);
+                    }}
+                  />
+                  <span>Tailscale (Recommended)</span>
+                </label>
+                <label className="mdv-radio-option">
+                  <input
+                    type="radio"
+                    name="mdv-connection"
+                    value="lan"
+                    checked={addConn === "lan"}
+                    onChange={() => {
+                      setAddConn("lan");
+                      setAddError(null);
+                    }}
+                  />
+                  <span>Local network (LAN)</span>
+                </label>
+              </div>
+            </div>
 
-        {discovering ? (
-          <div style={{ marginTop: 14 }}>
-            <Skeleton height={80} />
-          </div>
-        ) : (
-          <>
-            {onNetwork.length > 0 ? (
-              <div className="mdv-discover-group">
-                <span className="mdv-discover-label">On this network</span>
-                {onNetwork.map((d) => (
-                  <div
-                    key={d.id || d.lan_addr || d.host || d.name}
-                    className="mdv-discover-row"
-                  >
-                    <div className="mdv-discover-info">
-                      <strong>{d.name}</strong>
-                      <span>
-                        {d.lan_addr?.split(":")[0] || d.host}
-                        {d.version ? ` · Lana ${d.version}` : ""}
-                        {d.via?.includes("tailscale")
-                          ? " · also on Tailscale"
-                          : ""}
-                      </span>
-                    </div>
-                    {d.linked ? (
-                      <Badge tone="gray">Linked</Badge>
-                    ) : (
-                      <Button
-                        variant="primary"
-                        onClick={() => void handleStartLink(d)}
-                      >
-                        Link
-                      </Button>
-                    )}
-                  </div>
-                ))}
+            <div className="mdv-field-group" style={{ marginTop: 14 }}>
+              <label className="mdv-field-label" htmlFor="mdv-add-address">
+                Address
+              </label>
+              <Input
+                id="mdv-add-address"
+                aria-label="Address"
+                placeholder={
+                  addConn === "lan"
+                    ? "192.168.1.20:18301"
+                    : "nixos.example.ts.net"
+                }
+                value={addAddr}
+                onChange={(e) => setAddAddr(e.target.value)}
+                autoFocus
+              />
+              {addConn === "lan" ? (
+                <p className="mdv-help" style={{ marginTop: 6 }}>
+                  On the other laptop, open <strong>Settings → Devices</strong>{" "}
+                  and click <strong>Allow LAN pairing</strong> first (active for
+                  5 minutes).
+                </p>
+              ) : (
+                <p className="mdv-help" style={{ marginTop: 6 }}>
+                  Both laptops must be signed into the same Tailscale account
+                  with Lana running.
+                </p>
+              )}
+            </div>
+
+            {addError ? (
+              <div style={{ marginTop: 10 }}>
+                <Alert tone="danger" message={addError} />
               </div>
             ) : null}
 
-            {onTailscale.length > 0 ? (
-              <div className="mdv-discover-group">
-                <span className="mdv-discover-label">On Tailscale</span>
-                {onTailscale.map((d) => (
-                  <div
-                    key={d.id || d.host || d.name}
-                    className="mdv-discover-row"
-                  >
-                    <div className="mdv-discover-info">
-                      <strong>{d.name}</strong>
-                      <span>
-                        {d.kind === "lana"
-                          ? `${d.host}${d.version ? ` · Lana ${d.version}` : ""}`
-                          : d.kind === "no_lana"
-                            ? "Lana is not running there. Start it, then look again."
-                            : d.kind === "phone"
-                              ? "A phone. Open Lana there in the browser instead."
-                              : "Offline"}
-                      </span>
-                    </div>
-                    {d.kind === "lana" ? (
-                      d.linked ? (
-                        <Badge tone="gray">Linked</Badge>
-                      ) : (
-                        <Button
-                          variant="primary"
-                          onClick={() => void handleStartLink(d)}
-                        >
-                          Link
-                        </Button>
-                      )
-                    ) : (
-                      <Badge tone="gray">
-                        {d.kind === "no_lana"
-                          ? "No Lana"
-                          : d.kind === "phone"
-                            ? "Phone"
-                            : "Offline"}
-                      </Badge>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
-            {onNetwork.length === 0 && onTailscale.length === 0 ? (
-              <p className="mdv-help" style={{ marginTop: 14 }}>
-                No laptops found yet.
-              </p>
-            ) : null}
-          </>
-        )}
-
-        <p className="mdv-help" style={{ marginTop: 16 }}>
-          <strong>Not in the list?</strong> Lana must run on the other laptop.
-          At home both must be on the same network; away, both must be on the
-          same Tailscale account. On NixOS: <code>services.lana.enable = true;</code>
-        </p>
-
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "flex-end",
-            gap: 8,
-            marginTop: 16,
-          }}
-        >
-          <Button variant="secondary" onClick={() => setDiscoverOpen(false)}>
-            Cancel
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={discovering}
-            onClick={() => void runDiscover()}
-          >
-            Look again
-          </Button>
-        </div>
-      </Modal>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: 8,
+                marginTop: 16,
+              }}
+            >
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={addBusy}
+                onClick={() => setAddOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={addBusy || !addAddr.trim()}
+              >
+                {addBusy ? "Checking…" : "Continue"}
+              </Button>
+            </div>
+          </form>
+        </Modal>
       ) : null}
 
-      {/* MD·3 left: enter pairing code */}
+      {/* Enter 6-digit pairing code & verify fingerprint */}
       {pairReq ? (
-      <Modal
-        title={`Enter the code from ${pairReq.peerName}`}
-        onClose={() => void handleCancelPair()}
-      >
-        <form onSubmit={handleSubmitCode}>
-          <p className="mdv-help">
-            Lana on {pairReq.peerName} now shows a 6-digit code. Type it here
-            to link the two laptops.
-          </p>
-          <div style={{ marginTop: 14 }}>
-            <Input
-              className="mdv-code-input"
-              aria-label="6-digit pairing code"
-              inputMode="numeric"
-              maxLength={7}
-              placeholder="000000"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-            />
-          </div>
-          {pairError ? (
-            <div style={{ marginTop: 10 }}>
-              <Alert tone="danger" message={pairError} />
+        <Modal
+          title={`Enter the code from ${pairReq.peerName}`}
+          onClose={() => void handleCancelPair()}
+        >
+          <form onSubmit={handleSubmitCode}>
+            <div className="mdv-row-meta" style={{ marginBottom: 8 }}>
+              <Badge tone="gray">{connectionLabel(pairReq.connection)}</Badge>
+              <span>{pairReq.address}</span>
             </div>
-          ) : null}
-          <p className="mdv-help" style={{ marginTop: 10 }}>
-            The code changes every 5 minutes. 5 wrong tries cancel the link.
+            <p className="mdv-help">
+              Lana on {pairReq.peerName} now shows a 6-digit code. Type it here
+              to pair the two laptops.
+            </p>
+            {pairReq.connection === "lan" && pairReq.certSha256 ? (
+              <div
+                className="mdv-fingerprint-box"
+                data-testid="pair-peer-fingerprint"
+                style={{ marginTop: 12 }}
+              >
+                <span className="mdv-fingerprint-label">
+                  Verify this certificate fingerprint matches on {pairReq.peerName}
+                </span>
+                <code>{formatFingerprint(pairReq.certSha256)}</code>
+              </div>
+            ) : null}
+            <div style={{ marginTop: 14 }}>
+              <Input
+                className="mdv-code-input"
+                aria-label="6-digit pairing code"
+                inputMode="numeric"
+                maxLength={7}
+                placeholder="000000"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+              />
+            </div>
+            {pairError ? (
+              <div style={{ marginTop: 10 }}>
+                <Alert tone="danger" message={pairError} />
+              </div>
+            ) : null}
+            <p className="mdv-help" style={{ marginTop: 10 }}>
+              The code expires in 5 minutes. 5 wrong tries cancel the request.
+            </p>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: 8,
+                marginTop: 16,
+              }}
+            >
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void handleCancelPair()}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={pairBusy}>
+                Link laptops
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+
+      {/* Edit address modal */}
+      {editTarget ? (
+        <Modal
+          title={`Edit address for ${editTarget.name}`}
+          onClose={() => setEditTarget(null)}
+        >
+          <form onSubmit={handleSaveAddress}>
+            <div className="mdv-row-meta" style={{ marginBottom: 10 }}>
+              <Badge tone="gray">{connectionLabel(editTarget.connection)}</Badge>
+            </div>
+            <div className="mdv-field-group">
+              <label className="mdv-field-label" htmlFor="mdv-edit-address">
+                Address
+              </label>
+              <Input
+                id="mdv-edit-address"
+                aria-label="Updated address"
+                placeholder={
+                  editTarget.connection === "lan"
+                    ? "192.168.1.20:18301"
+                    : "nixos.example.ts.net"
+                }
+                value={editAddr}
+                onChange={(e) => setEditAddr(e.target.value)}
+                autoFocus
+              />
+              <p className="mdv-help" style={{ marginTop: 6 }}>
+                Saving a new address disconnects this laptop until you click
+                Connect again.
+              </p>
+            </div>
+            {editError ? (
+              <div style={{ marginTop: 10 }}>
+                <Alert tone="danger" message={editError} />
+              </div>
+            ) : null}
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: 8,
+                marginTop: 16,
+              }}
+            >
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={editBusy}
+                onClick={() => setEditTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={editBusy || !editAddr.trim()}
+              >
+                {editBusy ? "Saving…" : "Save"}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+
+      {/* Unlink confirmation */}
+      {unlinkTarget ? (
+        <Modal
+          title={`Unlink ${unlinkTarget.name}?`}
+          onClose={() => setUnlinkTarget(null)}
+        >
+          <p className="mdv-help">
+            This removes the link immediately. Its agents, terminals and
+            knowledge will be hidden here, and its secret will be refused on
+            both laptops.
           </p>
           <div
             style={{
@@ -666,51 +978,18 @@ export function SettingsDevicesPage() {
               marginTop: 16,
             }}
           >
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => void handleCancelPair()}
-            >
+            <Button variant="secondary" onClick={() => setUnlinkTarget(null)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" disabled={pairBusy}>
-              Link laptops
+            <Button
+              variant="danger"
+              disabled={unlinkBusy}
+              onClick={() => void confirmUnlink()}
+            >
+              Unlink
             </Button>
           </div>
-        </form>
-      </Modal>
-      ) : null}
-
-      {/* Unlink confirmation */}
-      {unlinkTarget ? (
-      <Modal
-        title={`Unlink ${unlinkTarget.name}?`}
-        onClose={() => setUnlinkTarget(null)}
-      >
-        <p className="mdv-help">
-          This removes the link immediately. Its agents, terminals and knowledge
-          will be hidden here, and its secret will be refused on both laptops.
-        </p>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "flex-end",
-            gap: 8,
-            marginTop: 16,
-          }}
-        >
-          <Button variant="secondary" onClick={() => setUnlinkTarget(null)}>
-            Cancel
-          </Button>
-          <Button
-            variant="danger"
-            disabled={unlinkBusy}
-            onClick={() => void confirmUnlink()}
-          >
-            Unlink
-          </Button>
-        </div>
-      </Modal>
+        </Modal>
       ) : null}
     </main>
   );

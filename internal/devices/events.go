@@ -13,6 +13,7 @@ const (
 	EventPairingClosed = "device/pairing_closed"
 	EventLinked        = "device/linked"
 	EventUnlinked      = "device/unlinked"
+	EventLANPairing    = "device/lan_pairing"
 )
 
 // Event is one event sent to stream subscribers.
@@ -33,7 +34,10 @@ type PeerState struct {
 	ID               string     `json:"id"`
 	Name             string     `json:"name"`
 	Host             string     `json:"host"`
+	LANAddr          string     `json:"lan_addr,omitempty"`
+	CertSHA256       string     `json:"cert_sha256,omitempty"`
 	LinkedAt         time.Time  `json:"linked_at"`
+	Connected        bool       `json:"connected"`
 	Status           string     `json:"status"`
 	LastSeen         *time.Time `json:"last_seen,omitempty"`
 	LatencyMS        int64      `json:"latency_ms,omitempty"`
@@ -52,6 +56,9 @@ type PeerState struct {
 // (spec 95 REQ-MDV-096, API-MDV-009).
 type StatusEventData struct {
 	ID               string     `json:"id"`
+	Host             string     `json:"host,omitempty"`
+	LANAddr          string     `json:"lan_addr,omitempty"`
+	Connected        bool       `json:"connected"`
 	Status           string     `json:"status"`
 	LastSeen         *time.Time `json:"last_seen,omitempty"`
 	Version          string     `json:"version,omitempty"`
@@ -79,6 +86,9 @@ func (ps PeerState) statusEvent() StatusEventData {
 	}
 	return StatusEventData{
 		ID:               ps.ID,
+		Host:             ps.Host,
+		LANAddr:          ps.LANAddr,
+		Connected:        ps.Connected,
 		Status:           ps.Status,
 		LastSeen:         lastSeen,
 		Version:          ps.Version,
@@ -92,6 +102,9 @@ func (ps PeerState) statusEvent() StatusEventData {
 
 func (ps PeerState) equalVisible(other PeerState) bool {
 	if ps.ID != other.ID ||
+		ps.Host != other.Host ||
+		ps.LANAddr != other.LANAddr ||
+		ps.Connected != other.Connected ||
 		ps.Status != other.Status ||
 		ps.Version != other.Version ||
 		ps.Connection != other.Connection ||

@@ -3,6 +3,9 @@ package devices
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -177,21 +180,23 @@ func (c *Client) Hello(ctx context.Context, host string, timeout time.Duration) 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	urlStr := "https://" + normalizeHost(host) + "/v1/peer/hello"
-	return c.doHello(ctx, urlStr, c.tsTransport())
+	return c.doHello(ctx, urlStr, c.tsTransport(), false)
 }
 
-// HelloLAN probes a LAN address ("ip:port") with GET /v1/peer/hello using TOFU TLS.
+// HelloLAN probes a LAN address ("ip:port") with GET /v1/peer/hello using TLS
+// and verifies that the JSON cert_sha256 (if present) matches the actual TLS
+// peer certificate presented during the handshake.
 func (c *Client) HelloLAN(ctx context.Context, lanAddr string, timeout time.Duration) (HelloResponse, error) {
 	if timeout <= 0 {
-		timeout = 2 * time.Second
+		timeout = 3 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	urlStr := "https://" + strings.TrimSpace(lanAddr) + "/v1/peer/hello"
-	return c.doHello(ctx, urlStr, PairingLANTransport(timeout))
+	return c.doHello(ctx, urlStr, PairingLANTransport(timeout), true)
 }
 
-func (c *Client) doHello(ctx context.Context, urlStr string, tr http.RoundTripper) (HelloResponse, error) {
+func (c *Client) doHello(ctx context.Context, urlStr string, tr http.RoundTripper, requireTLSCert bool) (HelloResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
 	if err != nil {
 		return HelloResponse{}, err
@@ -209,16 +214,32 @@ func (c *Client) doHello(ctx context.Context, urlStr string, tr http.RoundTrippe
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return HelloResponse{}, err
 	}
+	if requireTLSCert {
+		if resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
+			return HelloResponse{}, errors.New("devices lan: peer presented no TLS certificate")
+		}
+		sum := sha256.Sum256(resp.TLS.PeerCertificates[0].Raw)
+		actual := hex.EncodeToString(sum[:])
+		if out.CertSHA256 != "" && subtle.ConstantTimeCompare([]byte(strings.ToLower(strings.TrimSpace(out.CertSHA256))), []byte(actual)) != 1 {
+			return HelloResponse{}, errors.New("devices lan: reported certificate fingerprint does not match TLS certificate")
+		}
+		out.CertSHA256 = actual
+	}
 	return out, nil
 }
 
 // PairStart calls POST /v1/peer/pair/start on either a LAN address or a ts.net host.
-func (c *Client) PairStart(ctx context.Context, targetURL string, isLAN bool, from PairFrom) (PairStartResponse, error) {
+// For LAN, certPin should be the SHA-256 fingerprint returned by HelloLAN.
+func (c *Client) PairStart(ctx context.Context, targetURL string, isLAN bool, certPin string, from PairFrom) (PairStartResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
 	tr := c.tsTransport()
 	if isLAN {
-		tr = PairingLANTransport(3 * time.Second)
+		if certPin != "" {
+			tr = PinnedLANTransport(certPin, 3*time.Second)
+		} else {
+			tr = PairingLANTransport(3 * time.Second)
+		}
 	}
 	var out PairStartResponse
 	err := c.doJSON(ctx, http.Client{Transport: tr}, http.MethodPost, targetURL+"/v1/peer/pair/start", "", map[string]any{"from": from}, &out)
@@ -226,33 +247,61 @@ func (c *Client) PairStart(ctx context.Context, targetURL string, isLAN bool, fr
 }
 
 // PairFinish calls POST /v1/peer/pair/finish on either a LAN address or a ts.net host.
-func (c *Client) PairFinish(ctx context.Context, targetURL string, isLAN bool, in PairFinishInput) (PairFinishResponse, error) {
+// For LAN, certPin should be the SHA-256 fingerprint captured during HelloLAN.
+func (c *Client) PairFinish(ctx context.Context, targetURL string, isLAN bool, certPin string, in PairFinishInput) (PairFinishResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
 	tr := c.tsTransport()
 	if isLAN {
-		tr = PairingLANTransport(3 * time.Second)
+		if certPin != "" {
+			tr = PinnedLANTransport(certPin, 3*time.Second)
+		} else {
+			tr = PairingLANTransport(3 * time.Second)
+		}
 	}
 	var out PairFinishResponse
 	err := c.doJSON(ctx, http.Client{Transport: tr}, http.MethodPost, targetURL+"/v1/peer/pair/finish", "", in, &out)
 	return out, err
 }
 
-// Status calls GET /v1/peer/status on peer using path fallback (API §4a).
+// PairCancel notifies the target laptop best-effort that an outgoing pair was cancelled.
+func (c *Client) PairCancel(ctx context.Context, targetURL string, isLAN bool, certPin, requestID string) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	tr := c.tsTransport()
+	if isLAN {
+		if certPin != "" {
+			tr = PinnedLANTransport(certPin, 3*time.Second)
+		} else {
+			tr = PairingLANTransport(3 * time.Second)
+		}
+	}
+	return c.doJSON(ctx, http.Client{Transport: tr}, http.MethodPost, targetURL+"/v1/peer/pair/cancel", "", map[string]any{"request_id": requestID}, nil)
+}
+
+// Status calls GET /v1/peer/status on peer using its configured path only.
 func (c *Client) Status(ctx context.Context, peer Peer) (StatusResponse, int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
 	start := time.Now()
 	var out StatusResponse
-	err := c.doPeerJSON(ctx, peer, http.MethodGet, "/v1/peer/status", nil, &out, true)
+	err := c.doPeerJSON(ctx, peer, http.MethodGet, "/v1/peer/status", nil, &out)
 	return out, time.Since(start).Milliseconds(), err
+}
+
+// Disconnect notifies peer best-effort that this laptop disconnected so it can
+// release any inbound LAN listener lease immediately.
+func (c *Client) Disconnect(ctx context.Context, peer Peer) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return c.doPeerJSON(ctx, peer, http.MethodPost, "/v1/peer/disconnect", map[string]any{}, nil)
 }
 
 // Unlink calls POST /v1/peer/unlink best effort.
 func (c *Client) Unlink(ctx context.Context, peer Peer) error {
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
-	return c.doPeerJSON(ctx, peer, http.MethodPost, "/v1/peer/unlink", map[string]any{}, nil, false)
+	return c.doPeerJSON(ctx, peer, http.MethodPost, "/v1/peer/unlink", map[string]any{}, nil)
 }
 
 // Tools calls GET /v1/peer/tools (API-MDV-046).
@@ -262,7 +311,7 @@ func (c *Client) Tools(ctx context.Context, peer Peer) ([]RemoteToolSpec, error)
 	var resp struct {
 		Tools []RemoteToolSpec `json:"tools"`
 	}
-	if err := c.doPeerJSON(ctx, peer, http.MethodGet, "/v1/peer/tools", nil, &resp, false); err != nil {
+	if err := c.doPeerJSON(ctx, peer, http.MethodGet, "/v1/peer/tools", nil, &resp); err != nil {
 		return nil, err
 	}
 	return resp.Tools, nil
@@ -278,7 +327,7 @@ func (c *Client) CallTool(ctx context.Context, peer Peer, req RemoteToolRequest)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var out RemoteToolResponse
-	err := c.doPeerJSON(ctx, peer, http.MethodPost, "/v1/peer/tools/call", req, &out, false)
+	err := c.doPeerJSON(ctx, peer, http.MethodPost, "/v1/peer/tools/call", req, &out)
 	if errors.Is(err, ErrLaptopOffline) {
 		return RemoteToolResponse{}, ErrLaptopOffline
 	}
@@ -296,7 +345,7 @@ func (c *Client) KnowledgeSearch(ctx context.Context, peer Peer, query string, l
 	if limit > 0 {
 		body["limit"] = limit
 	}
-	if err := c.doPeerJSON(ctx, peer, http.MethodPost, "/v1/peer/knowledge/search", body, &resp, false); err != nil {
+	if err := c.doPeerJSON(ctx, peer, http.MethodPost, "/v1/peer/knowledge/search", body, &resp); err != nil {
 		return nil, err
 	}
 	return resp.Results, nil
@@ -308,7 +357,7 @@ func (c *Client) KnowledgeRead(ctx context.Context, peer Peer, path string) (Kno
 	defer cancel()
 	var out KnowledgePage
 	p := "/v1/peer/knowledge/read?path=" + url.QueryEscape(path)
-	if err := c.doPeerJSON(ctx, peer, http.MethodGet, p, nil, &out, false); err != nil {
+	if err := c.doPeerJSON(ctx, peer, http.MethodGet, p, nil, &out); err != nil {
 		return KnowledgePage{}, err
 	}
 	return out, nil
@@ -322,7 +371,7 @@ func (c *Client) CopyProvider(ctx context.Context, peer Peer, name string, cfg a
 		Name string `json:"name"`
 	}
 	body := map[string]any{"name": name, "config": cfg, "key": key}
-	if err := c.doPeerJSON(ctx, peer, http.MethodPost, "/v1/peer/providers", body, &resp, false); err != nil {
+	if err := c.doPeerJSON(ctx, peer, http.MethodPost, "/v1/peer/providers", body, &resp); err != nil {
 		return "", err
 	}
 	return resp.Name, nil
@@ -333,11 +382,8 @@ func (c *Client) Transport(peer Peer) (Endpoint, error) {
 	return c.Paths.BestEndpoint(peer)
 }
 
-func (c *Client) doPeerJSON(ctx context.Context, peer Peer, method, path string, body, out any, allowMDNS bool) error {
+func (c *Client) doPeerJSON(ctx context.Context, peer Peer, method, path string, body, out any) error {
 	cands := c.Paths.Candidates(peer)
-	if len(cands) == 0 && allowMDNS {
-		cands = c.Paths.DiscoverLANFallback(ctx, peer)
-	}
 	if len(cands) == 0 {
 		if c.OnFailed != nil {
 			c.OnFailed(peer.ID)
@@ -345,8 +391,7 @@ func (c *Client) doPeerJSON(ctx context.Context, peer Peer, method, path string,
 		return ErrLaptopOffline
 	}
 	var lastErr error
-	// For non-idempotent tool calls, only fail over to the next candidate on a
-	// connection error (dial/TLS failure before request was sent).
+	// For non-idempotent tool calls, never retry across candidates.
 	isToolCall := path == "/v1/peer/tools/call"
 	for _, ep := range cands {
 		err := c.doJSON(ctx, http.Client{Transport: ep.Transport}, method, ep.BaseURL+path, peer.SecretOut, body, out)
@@ -362,7 +407,7 @@ func (c *Client) doPeerJSON(ctx context.Context, peer Peer, method, path string,
 		}
 		var apiErr *APIError
 		if errors.As(err, &apiErr) {
-			// Server answered — path works, do not switch paths.
+			// Server answered — path works.
 			c.Paths.Remember(peer.ID, ep)
 			return err
 		}
@@ -371,28 +416,7 @@ func (c *Client) doPeerJSON(ctx context.Context, peer Peer, method, path string,
 			break
 		}
 	}
-	if allowMDNS && !isToolCall && ctx.Err() == nil {
-		for _, ep := range c.Paths.DiscoverLANFallback(ctx, peer) {
-			err := c.doJSON(ctx, http.Client{Transport: ep.Transport}, method, ep.BaseURL+path, peer.SecretOut, body, out)
-			if err == nil {
-				c.Paths.Remember(peer.ID, ep)
-				return nil
-			}
-			if errors.Is(err, ErrPeerUnknown) {
-				if c.OnUnknown != nil {
-					c.OnUnknown(peer.ID)
-				}
-				return ErrPeerUnknown
-			}
-			var apiErr *APIError
-			if errors.As(err, &apiErr) {
-				c.Paths.Remember(peer.ID, ep)
-				return err
-			}
-			lastErr = err
-		}
-	}
-	if c.OnFailed != nil {
+	if c.OnFailed != nil && path != "/v1/peer/disconnect" {
 		c.OnFailed(peer.ID)
 	}
 	if lastErr != nil {

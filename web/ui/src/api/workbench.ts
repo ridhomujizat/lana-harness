@@ -1,5 +1,6 @@
 import { ApiError, request } from "./client";
 import { devicePath } from "./devices";
+import { isSharedEventBusEnabled, subscribeEventTopic } from "./event-bus";
 
 /* Spec 55: the Workbench API. Sessions live in the workbench core process;
    the daemon proxies them under /v1/workbench (REQ-WB-040, REQ-WB-041). */
@@ -320,6 +321,36 @@ export function subscribeWorkbench(
   onOpen?: () => void,
   device?: string
 ): () => void {
+  if (isSharedEventBusEnabled()) {
+    const topic = device ? `remote_workbench:${device}` : "workbench";
+    return subscribeEventTopic(topic, {
+      onReady() {
+        onOpen?.();
+      },
+      onEvent(type, payload) {
+        if (!payload || typeof payload !== "object") return;
+        const data = payload as Record<string, unknown>;
+        if (type === "layout.changed") {
+          onEvent({ type, layout: data.layout ?? data });
+        } else if (type === "git.root") {
+          onEvent({
+            type,
+            root: String(data.root ?? ""),
+            etag: String(data.etag ?? ""),
+            repos: (data.repos ?? {}) as Record<string, string>,
+          });
+        } else if (
+          type === "session.created" ||
+          type === "session.updated" ||
+          type === "session.removed"
+        ) {
+          const session = (data.session ?? data) as WorkbenchSession;
+          onEvent({ type, session } as WorkbenchEvent);
+        }
+      },
+    });
+  }
+
   if (typeof EventSource === "undefined") {
     return () => {};
   }

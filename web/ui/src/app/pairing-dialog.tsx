@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import {
   declinePairing,
+  formatFingerprint,
   getPairing,
   subscribeDeviceEvents,
 } from "../api/devices";
 import type { PairRequest } from "../api/devices";
-import { Button, Modal } from "../ui/gr8r";
+import { Badge, Button, Modal } from "../ui/gr8r";
 import "../styles/pages/devices.css";
 
 function formatCode(code: string): string {
@@ -24,8 +25,8 @@ function formatRemaining(expiresAt: string, now: number): string {
   return `${min}:${String(sec).padStart(2, "0")}`;
 }
 
-/* Global incoming pairing dialog (spec 95 MD·3 right, REQ-MDV-013). Shows over
-   any signed-in Lana page when another laptop starts pairing. */
+/* Global incoming pairing dialog. Shows over any signed-in Lana page when
+   another laptop requests manual pairing. */
 export function PairingDialog() {
   const [request, setRequest] = useState<PairRequest | null>(null);
   const [busy, setBusy] = useState(false);
@@ -80,18 +81,28 @@ export function PairingDialog() {
       title={`${request.from_name} wants to link`}
       onClose={handleDecline}
     >
-      <p className="mdv-help">
-        {request.from_host}
-        {request.from_login ? ` · ${request.from_login}` : ""}
-      </p>
+      <div className="mdv-row-meta" style={{ marginBottom: 6 }}>
+        <Badge tone="gray">
+          {request.from_lan ? "Local network (LAN)" : "Tailscale"}
+        </Badge>
+        {request.from_host ? <span>{request.from_host}</span> : null}
+        {request.from_login ? <span>· {request.from_login}</span> : null}
+      </div>
       <p className="mdv-help" style={{ marginTop: 8 }}>
-        Type this code on {request.from_name}. After linking, each laptop can
-        see the other&apos;s agents and Workbench, and its agents can use this
-        laptop&apos;s terminal, files and MCP.
+        Type this code on {request.from_name} to pair the two laptops. After
+        pairing, laptops stay disconnected until you click Connect.
       </p>
       <div className="mdv-pair-code" data-testid="pairing-code">
         {formatCode(request.code)}
       </div>
+      {request.from_lan && request.target_cert_sha256 ? (
+        <div className="mdv-fingerprint-box" data-testid="pairing-target-fingerprint">
+          <span className="mdv-fingerprint-label">
+            Verify this laptop&apos;s certificate fingerprint matches on {request.from_name}
+          </span>
+          <code>{formatFingerprint(request.target_cert_sha256)}</code>
+        </div>
+      ) : null}
       <div className="mdv-pair-expiry">
         Expires in {formatRemaining(request.expires_at, now)}
       </div>

@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-func TestStoreLifecycleAndPermissions(t *testing.T) {
+func TestStoreLifecycleAndLegacyAutoMigration(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "devices.json")
 
@@ -30,6 +30,11 @@ func TestStoreLifecycleAndPermissions(t *testing.T) {
 		t.Fatalf("expected empty peers")
 	}
 
+	// "auto" is no longer a valid connection mode.
+	if ValidConnection("auto") {
+		t.Fatalf("expected ValidConnection(\"auto\") == false")
+	}
+
 	in, _ := NewSecret()
 	out, _ := NewSecret()
 	p := Peer{
@@ -39,10 +44,7 @@ func TestStoreLifecycleAndPermissions(t *testing.T) {
 		Login:      "nadia@github",
 		SecretIn:   in,
 		SecretOut:  out,
-		Connection: ConnectionAuto,
-		LANAddrs:   []string{"192.168.1.12"},
-		LANPort:    18301,
-		CertSHA256: "deadbeef",
+		Connection: ConnectionTailscale,
 	}
 	if err := s.Add(p); err != nil {
 		t.Fatalf("Add: %v", err)
@@ -61,21 +63,48 @@ func TestStoreLifecycleAndPermissions(t *testing.T) {
 		t.Fatalf("FindBySecret matched wrong secret")
 	}
 
-	// Reload from disk.
-	s2, err := OpenStore(path)
+	// UpdateAddress updates Tailscale host manually.
+	updated, err := s.UpdateAddress(p.ID, ConnectionTailscale, "new-nix.tail.ts.net", 18301)
+	if err != nil || updated.Host != "new-nix.tail.ts.net" {
+		t.Fatalf("UpdateAddress tailscale failed: updated=%+v err=%v", updated, err)
+	}
+	// Switching a Tailscale peer without a pinned LAN cert to LAN is rejected.
+	if _, err := s.UpdateAddress(p.ID, ConnectionLAN, "192.168.1.20:18301", 18301); err == nil {
+		t.Fatalf("expected error switching unpinned Tailscale peer to LAN")
+	}
+
+	// Legacy "auto" records on disk migrate cleanly to tailscale or lan.
+	legacyPath := filepath.Join(dir, "legacy.json")
+	legacyJSON := `{
+  "version": 1,
+  "self_id": "d_11111111",
+  "name": "Mac",
+  "peers": [
+    {"id": "d_ts000001", "name": "TS", "host": "nix.ts.net", "connection": "auto", "secret_in": "a", "secret_out": "b"},
+    {"id": "d_lan00001", "name": "LAN", "host": "", "lan_addrs": ["192.168.1.20"], "lan_port": 18301, "cert_sha256": "deadbeef", "connection": "auto", "secret_in": "c", "secret_out": "d"}
+  ]
+}`
+	if err := os.WriteFile(legacyPath, []byte(legacyJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sLegacy, err := OpenStore(legacyPath)
 	if err != nil {
-		t.Fatalf("reload: %v", err)
+		t.Fatalf("OpenStore legacy: %v", err)
 	}
-	if s2.SelfID() != s.SelfID() || len(s2.Peers()) != 1 {
-		t.Fatalf("reload mismatch: id=%s peers=%d", s2.SelfID(), len(s2.Peers()))
+	if got, _ := sLegacy.FindByID("d_ts000001"); got.Connection != ConnectionTailscale {
+		t.Fatalf("legacy TS peer migrated to %q, want tailscale", got.Connection)
 	}
-	if _, err := s2.UpdateConnection(p.ID, ConnectionTailscale); err != nil {
-		t.Fatalf("UpdateConnection: %v", err)
+	if got, _ := sLegacy.FindByID("d_lan00001"); got.Connection != ConnectionLAN {
+		t.Fatalf("legacy LAN peer migrated to %q, want lan", got.Connection)
 	}
-	if s2.AnyAllowsLAN() {
-		t.Fatalf("expected AnyAllowsLAN false for tailscale-only")
+	// Manual LAN address update works on a LAN peer.
+	lanUpd, err := sLegacy.UpdateAddress("d_lan00001", ConnectionLAN, "192.168.1.99:18302", 18301)
+	if err != nil || lanUpd.PrimaryLANAddr() != "192.168.1.99:18302" {
+		t.Fatalf("UpdateAddress LAN failed: upd=%+v err=%v", lanUpd, err)
 	}
-	if removed, err := s2.Remove(p.ID); err != nil || !removed {
+
+	// Remove works.
+	if removed, err := s.Remove(p.ID); err != nil || !removed {
 		t.Fatalf("Remove: removed=%v err=%v", removed, err)
 	}
 
@@ -99,7 +128,7 @@ func TestPairingFlowTriesExpiryRateLimit(t *testing.T) {
 	pm.SetClock(func() time.Time { return now })
 
 	from := PairFrom{ID: "d_aabbccdd", Name: "Mac", Host: "mac.ts.net", Version: "0.6.0-beta.39"}
-	req, err := pm.StartIncoming(from, "nadia@github")
+	req, err := pm.StartIncoming(from, "nadia@github", false, "")
 	if err != nil {
 		t.Fatalf("StartIncoming: %v", err)
 	}
@@ -107,7 +136,7 @@ func TestPairingFlowTriesExpiryRateLimit(t *testing.T) {
 		t.Fatalf("code length = %d, want 6", len(req.Code))
 	}
 	// Second concurrent start fails.
-	if _, err := pm.StartIncoming(from, "nadia@github"); !IsPairError(err, "pair_pending") {
+	if _, err := pm.StartIncoming(from, "nadia@github", false, ""); !IsPairError(err, "pair_pending") {
 		t.Fatalf("want pair_pending, got %v", err)
 	}
 
@@ -128,7 +157,7 @@ func TestPairingFlowTriesExpiryRateLimit(t *testing.T) {
 
 	// Rate limit: 5 starts in 10 minutes (we already used 1).
 	for i := 0; i < 4; i++ {
-		r, err := pm.StartIncoming(from, "nadia@github")
+		r, err := pm.StartIncoming(from, "nadia@github", false, "")
 		if err != nil {
 			t.Fatalf("start %d: %v", i+2, err)
 		}
@@ -136,13 +165,13 @@ func TestPairingFlowTriesExpiryRateLimit(t *testing.T) {
 			t.Fatalf("decline %d failed", i+2)
 		}
 	}
-	if _, err := pm.StartIncoming(from, "nadia@github"); !IsPairError(err, "too_many_requests") {
+	if _, err := pm.StartIncoming(from, "nadia@github", false, ""); !IsPairError(err, "too_many_requests") {
 		t.Fatalf("6th start: want too_many_requests, got %v", err)
 	}
 
-	// Advance past window, test expiry and success.
+	// Advance past window, test expiry and Tailscale success.
 	now = now.Add(PairRateWindow + time.Second)
-	req, err = pm.StartIncoming(from, "nadia@github")
+	req, err = pm.StartIncoming(from, "nadia@github", false, "")
 	if err != nil {
 		t.Fatalf("after window start: %v", err)
 	}
@@ -151,25 +180,48 @@ func TestPairingFlowTriesExpiryRateLimit(t *testing.T) {
 		t.Fatalf("expired finish: want pair_expired, got %v", err)
 	}
 
-	req, err = pm.StartIncoming(from, "nadia@github")
+	req, err = pm.StartIncoming(from, "nadia@github", false, "")
 	if err != nil {
-		t.Fatalf("final start: %v", err)
+		t.Fatalf("final Tailscale start: %v", err)
 	}
-	peer, secretIn, err := pm.FinishIncoming(PairFinishInput{
-		RequestID:  req.ID,
-		Code:       req.Code,
-		Secret:     "sec_out_from_peer",
+	peerTS, secretIn, err := pm.FinishIncoming(PairFinishInput{
+		RequestID: req.ID,
+		Code:      req.Code,
+		Secret:    "sec_out_from_peer",
+		TSHost:    "mac.ts.net",
+		LANAddrs:  []string{"192.168.1.9"}, // must be ignored for Tailscale pairing
+		LANPort:   18301,
+	})
+	if err != nil {
+		t.Fatalf("FinishIncoming TS success: %v", err)
+	}
+	if secretIn == "" || peerTS.Connection != ConnectionTailscale || len(peerTS.LANAddrs) != 0 || peerTS.CertSHA256 != "" {
+		t.Fatalf("unexpected Tailscale linked peer: %+v", peerTS)
+	}
+
+	// LAN pairing saves ConnectionLAN and cert pin, ignoring Tailscale host.
+	fromLAN := PairFrom{ID: "d_22334455", Name: "Home PC", Version: "0.6.0-beta.39", CertSHA256: "initcert"}
+	reqLAN, err := pm.StartIncoming(fromLAN, "", true, "targetcert")
+	if err != nil {
+		t.Fatalf("StartIncoming LAN: %v", err)
+	}
+	if !reqLAN.FromLAN || reqLAN.TargetCertSHA256 != "targetcert" {
+		t.Fatalf("unexpected LAN incoming request: %+v", reqLAN)
+	}
+	peerLAN, _, err := pm.FinishIncoming(PairFinishInput{
+		RequestID:  reqLAN.ID,
+		Code:       reqLAN.Code,
+		Secret:     "sec_lan_out",
 		CertSHA256: "abc123",
-		LANAddrs:   []string{"192.168.1.9"},
+		LANAddrs:   []string{"192.168.1.20"},
 		LANPort:    18301,
 	})
 	if err != nil {
-		t.Fatalf("FinishIncoming success: %v", err)
+		t.Fatalf("FinishIncoming LAN: %v", err)
 	}
-	if secretIn == "" || peer.SecretOut != "sec_out_from_peer" || peer.CertSHA256 != "abc123" {
-		t.Fatalf("unexpected linked peer: %+v", peer)
+	if peerLAN.Connection != ConnectionLAN || peerLAN.CertSHA256 != "abc123" || peerLAN.Host != "" || peerLAN.PrimaryLANAddr() != "192.168.1.20:18301" {
+		t.Fatalf("unexpected LAN linked peer: %+v", peerLAN)
 	}
-	// Ensure pairing events were emitted.
 	if len(ch) == 0 {
 		t.Fatalf("expected pairing events on bus")
 	}
@@ -182,19 +234,21 @@ func TestFeaturesMissing(t *testing.T) {
 	}
 }
 
-func TestPathPinningAndAutoFallback(t *testing.T) {
+func TestManualConnectDisconnectAndNoFallback(t *testing.T) {
 	s, _ := OpenStore(filepath.Join(t.TempDir(), "devices.json"))
 	home := t.TempDir()
 	cert, err := LoadOrCreateLANCert(home, s.SelfID())
 	if err != nil {
 		t.Fatalf("LoadOrCreateLANCert: %v", err)
 	}
-	// Start TLS LAN test server.
+
+	var lanHits atomic.Int32
 	lanSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lanHits.Add(1)
 		if r.URL.Path == "/v1/peer/status" {
 			_ = json.NewEncoder(w).Encode(StatusResponse{
 				ID:           "d_peer1111",
-				Name:         "NixOS",
+				Name:         "Home PC",
 				Version:      "0.6.0-beta.39",
 				Protocol:     1,
 				Features:     LocalFeatures(),
@@ -208,13 +262,12 @@ func TestPathPinningAndAutoFallback(t *testing.T) {
 	lanSrv.StartTLS()
 	defer lanSrv.Close()
 
-	// Tailscale fallback server.
 	var tsHits atomic.Int32
 	tsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tsHits.Add(1)
 		_ = json.NewEncoder(w).Encode(StatusResponse{
 			ID:           "d_peer1111",
-			Name:         "NixOS",
+			Name:         "Home PC",
 			Version:      "0.6.0-beta.39",
 			Protocol:     1,
 			Features:     LocalFeatures(),
@@ -228,13 +281,14 @@ func TestPathPinningAndAutoFallback(t *testing.T) {
 		t.Fatalf("ParseLANAddr: %v", err)
 	}
 
+	// Even if Host is also populated, ConnectionLAN must NEVER fall back to Tailscale.
 	peer := Peer{
 		ID:         "d_peer1111",
-		Name:       "NixOS",
+		Name:       "Home PC",
 		Host:       strings.TrimPrefix(tsSrv.URL, "https://"),
 		SecretIn:   "in",
 		SecretOut:  "out",
-		Connection: ConnectionAuto,
+		Connection: ConnectionLAN,
 		LANAddrs:   []string{ip},
 		LANPort:    port,
 		CertSHA256: cert.Fingerprint,
@@ -244,57 +298,146 @@ func TestPathPinningAndAutoFallback(t *testing.T) {
 	paths := NewPathManager(s, tsSrv.Client().Transport)
 	client := NewClient(s, paths)
 	bus := NewBus()
-	ch, unsub := bus.Subscribe()
-	defer unsub()
 	mon := NewMonitor(s, client, bus)
 
-	// 1. Auto prefers LAN when pinned cert matches.
+	// 1. Disconnected at startup: PollAll sends ZERO requests.
 	mon.PollAll(context.Background())
-	if ep, ok := paths.LastEndpoint(peer.ID); !ok || ep.Path != PathLAN {
-		t.Fatalf("expected LAN path, got ok=%v ep=%+v", ok, ep)
+	if lanHits.Load() != 0 || tsHits.Load() != 0 {
+		t.Fatalf("expected 0 requests while disconnected, got lan=%d ts=%d", lanHits.Load(), tsHits.Load())
 	}
-	if tsHits.Load() != 0 {
-		t.Fatalf("expected 0 Tailscale hits while LAN works, got %d", tsHits.Load())
+	if st, _ := mon.Get(peer.ID); st.Connected || st.Status != "offline" {
+		t.Fatalf("expected disconnected/offline at startup, got %+v", st)
 	}
-	st, _ := mon.Get(peer.ID)
-	if st.Status != "online" {
-		t.Fatalf("expected online, got %s", st.Status)
-	}
-	// Drain initial online event.
-	<-ch
 
-	// 2. Wrong certificate on LAN falls back silently to Tailscale with NO offline event.
+	// 2. Explicit Connect succeeds over pinned LAN cert and marks online.
+	st, err := mon.Connect(context.Background(), peer.ID)
+	if err != nil || !st.Connected || st.Status != "online" {
+		t.Fatalf("Connect failed: st=%+v err=%v", st, err)
+	}
+	if lanHits.Load() != 1 || tsHits.Load() != 0 {
+		t.Fatalf("expected 1 LAN hit and 0 TS hits, got lan=%d ts=%d", lanHits.Load(), tsHits.Load())
+	}
+
+	// 3. Explicit Disconnect stops background polling.
+	st, ok := mon.Disconnect(peer.ID)
+	if !ok || st.Connected || st.Status != "offline" {
+		t.Fatalf("Disconnect failed: ok=%v st=%+v", ok, st)
+	}
+	before := lanHits.Load()
+	mon.PollAll(context.Background())
+	if lanHits.Load() != before {
+		t.Fatalf("PollAll polled disconnected peer! before=%d after=%d", before, lanHits.Load())
+	}
+
+	// 4. Wrong certificate on LAN fails Connect and NEVER falls back to Tailscale.
 	peerBadCert := peer
 	peerBadCert.CertSHA256 = strings.Repeat("0", 64)
 	_ = s.Add(peerBadCert)
-	mon.PollAll(context.Background())
-	if ep, ok := paths.LastEndpoint(peer.ID); !ok || ep.Path != PathTailscale {
-		t.Fatalf("expected fallback to Tailscale, got ok=%v ep=%+v", ok, ep)
+	if _, err := mon.Connect(context.Background(), peer.ID); err == nil {
+		t.Fatalf("expected Connect to fail with wrong cert pin")
 	}
-	if tsHits.Load() == 0 {
-		t.Fatalf("expected Tailscale fallback hit")
+	if tsHits.Load() != 0 {
+		t.Fatalf("LAN peer must NEVER auto-fallback to Tailscale, got %d TS hits", tsHits.Load())
 	}
-	select {
-	case ev := <-ch:
-		t.Fatalf("path switch must not emit status event, got %+v", ev)
-	default:
+	if mon.IsConnected(peer.ID) {
+		t.Fatalf("peer must remain disconnected after failed Connect")
 	}
 
-	// 3. Home-network-only refuses bad cert and goes offline after 3 failures.
-	peerLANOnly := peerBadCert
-	peerLANOnly.Connection = ConnectionLAN
-	_ = s.Add(peerLANOnly)
-	paths.ClearLast(peer.ID)
+	// 5. Re-connect with valid cert, then simulate Wi-Fi drop (3 poll failures):
+	// monitor disconnects automatically and stops polling until manual Connect.
+	_ = s.Add(peer)
+	if _, err := mon.Connect(context.Background(), peer.ID); err != nil {
+		t.Fatalf("re-connect failed: %v", err)
+	}
+	lanSrv.Close()
 	mon.PollAll(context.Background())
 	mon.PollAll(context.Background())
-	st, _ = mon.Get(peer.ID)
-	if st.Status != "online" {
-		t.Fatalf("should still be online after 2 failures, got %s", st.Status)
+	if !mon.IsConnected(peer.ID) {
+		t.Fatalf("should still be connected after 2 failures")
 	}
 	mon.PollAll(context.Background())
-	st, _ = mon.Get(peer.ID)
-	if st.Status != "offline" {
-		t.Fatalf("expected offline after 3 failures, got %s", st.Status)
+	if mon.IsConnected(peer.ID) {
+		t.Fatalf("expected auto-disconnect after 3 failures")
+	}
+	if st, _ := mon.Get(peer.ID); st.Status != "offline" || st.Connected {
+		t.Fatalf("expected offline+disconnected after 3 failures, got %+v", st)
+	}
+}
+
+func TestLANServerClosedByDefaultAndExplicitLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := OpenStore(filepath.Join(dir, "devices.json"))
+	cert, err := LoadOrCreateLANCert(dir, s.SelfID())
+	if err != nil {
+		t.Fatalf("LoadOrCreateLANCert: %v", err)
+	}
+	// Even with a paired LAN peer in devices.json, LAN listener stays CLOSED when disconnected.
+	_ = s.Add(Peer{
+		ID:         "d_lan00011",
+		Name:       "Home PC",
+		Connection: ConnectionLAN,
+		LANAddrs:   []string{"192.168.1.20"},
+		LANPort:    18301,
+		CertSHA256: "abc",
+		SecretIn:   "in",
+		SecretOut:  "out",
+	})
+
+	var activeOutbound atomic.Bool
+	lanSrv := NewLANServer(s, cert, 0, "0.6.0", http.NotFoundHandler())
+	// Use an ephemeral port via a free port check or high port for test isolation.
+	lanSrv.port = 18391
+	lanSrv.SetHasActiveLAN(activeOutbound.Load)
+	defer lanSrv.Stop()
+
+	if err := lanSrv.Reconcile(); err != nil {
+		t.Fatalf("initial Reconcile: %v", err)
+	}
+	if lanSrv.IsOpen() {
+		t.Fatalf("LAN listener must be CLOSED by default when no peer is connected and pairing is off")
+	}
+
+	// Allow LAN pairing opens the listener and enables pairing window.
+	if _, err := lanSrv.AllowPairing(time.Minute); err != nil {
+		t.Fatalf("AllowPairing: %v", err)
+	}
+	if !lanSrv.IsOpen() || !lanSrv.PairingAllowed() {
+		t.Fatalf("expected listener open & pairing allowed")
+	}
+
+	// Disabling pairing closes listener when no active LAN connections exist.
+	lanSrv.DisablePairing()
+	if lanSrv.IsOpen() || lanSrv.PairingAllowed() {
+		t.Fatalf("expected listener closed after DisablePairing")
+	}
+
+	// Active outbound LAN connection opens listener, and disconnecting closes it.
+	activeOutbound.Store(true)
+	if err := lanSrv.Reconcile(); err != nil {
+		t.Fatalf("Reconcile with active outbound: %v", err)
+	}
+	if !lanSrv.IsOpen() {
+		t.Fatalf("expected listener open while LAN peer is connected")
+	}
+	activeOutbound.Store(false)
+	if err := lanSrv.Reconcile(); err != nil {
+		t.Fatalf("Reconcile after disconnect: %v", err)
+	}
+	if lanSrv.IsOpen() {
+		t.Fatalf("expected listener closed immediately after LAN disconnect")
+	}
+
+	// Inbound LAN lease keeps listener open until DropInbound.
+	lanSrv.TouchInbound("d_lan00011")
+	if err := lanSrv.Reconcile(); err != nil {
+		t.Fatalf("Reconcile with inbound lease: %v", err)
+	}
+	if !lanSrv.IsOpen() {
+		t.Fatalf("expected listener open with active inbound lease")
+	}
+	lanSrv.DropInbound("d_lan00011")
+	if lanSrv.IsOpen() {
+		t.Fatalf("expected listener closed immediately after DropInbound")
 	}
 }
 
@@ -316,9 +459,11 @@ func TestMonitorUnlinkedRemotely(t *testing.T) {
 	paths := NewPathManager(s, srv.Client().Transport)
 	client := NewClient(s, paths)
 	mon := NewMonitor(s, client, NewBus())
-	mon.PollAll(context.Background())
+	if _, err := mon.Connect(context.Background(), peer.ID); !errors.Is(err, ErrPeerUnknown) {
+		t.Fatalf("expected ErrPeerUnknown, got %v", err)
+	}
 	st, _ := mon.Get(peer.ID)
-	if st.Status != "offline" || !st.UnlinkedRemotely {
-		t.Fatalf("expected offline + unlinked_remotely, got %+v", st)
+	if st.Connected || st.Status != "offline" || !st.UnlinkedRemotely {
+		t.Fatalf("expected disconnected + offline + unlinked_remotely, got %+v", st)
 	}
 }

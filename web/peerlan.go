@@ -4,11 +4,19 @@ import (
 	"context"
 	"net/http"
 	"strings"
+
+	"github.com/ridhomujizat/lana-harness/internal/devices"
 )
 
-// PeerLANHandler builds the HTTP handler served by the TLS 1.3 home-network
-// peer listener (spec 95 §4a). It serves only /v1/peer/* and allowlisted
-// proxied target routes (API-MDV-050). Browser routes always return 404.
+// PeerLANHandler builds the HTTP handler served by the TLS 1.3 local-network
+// peer listener. It serves only /v1/peer/* and allowlisted proxied target
+// routes. Browser routes always return 404.
+//
+// Security rules:
+//   - Pairing routes (/v1/peer/hello, /v1/peer/pair/*) are rejected unless the
+//     user explicitly enabled "Allow LAN pairing" (5-minute window).
+//   - Authenticated peer routes require a valid Lana-Peer secret belonging to
+//     a peer configured for LAN (never a Tailscale-only peer).
 func (s *Server) PeerLANHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rt := s.devicesRuntime()
@@ -19,19 +27,20 @@ func (s *Server) PeerLANHandler() http.Handler {
 		path := r.URL.Path
 		if isPeerPath(path) {
 			if isPeerPairingPath(path) {
+				if rt.LAN != nil && !rt.LAN.PairingAllowed() {
+					writeAPIError(w, http.StatusForbidden, "lan_pairing_disabled", "LAN pairing is not enabled on this laptop. Click Allow LAN pairing in Settings → Devices.")
+					return
+				}
 				ctx := context.WithValue(r.Context(), peerContextKey, peerIdentity{FromLAN: true})
 				s.mux.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
-			secret, ok := extractPeerSecret(r)
+			peer, ok := authenticateLANPeer(w, r, rt)
 			if !ok {
-				writeAPIError(w, http.StatusUnauthorized, "peer_unknown", "peer authentication required")
 				return
 			}
-			peer, ok := rt.Store.FindBySecret(secret)
-			if !ok {
-				writeAPIError(w, http.StatusUnauthorized, "peer_unknown", "unknown or revoked peer secret")
-				return
+			if rt.LAN != nil && path != "/v1/peer/disconnect" && path != "/v1/peer/unlink" {
+				rt.LAN.TouchInbound(peer.ID)
 			}
 			ctx := context.WithValue(r.Context(), peerContextKey, peerIdentity{ID: peer.ID, Name: peer.Name, FromLAN: true})
 			s.mux.ServeHTTP(w, r.WithContext(ctx))
@@ -43,15 +52,12 @@ func (s *Server) PeerLANHandler() http.Handler {
 				http.NotFound(w, r)
 				return
 			}
-			secret, ok := extractPeerSecret(r)
+			peer, ok := authenticateLANPeer(w, r, rt)
 			if !ok {
-				writeAPIError(w, http.StatusUnauthorized, "peer_unknown", "peer authentication required")
 				return
 			}
-			peer, ok := rt.Store.FindBySecret(secret)
-			if !ok {
-				writeAPIError(w, http.StatusUnauthorized, "peer_unknown", "unknown or revoked peer secret")
-				return
+			if rt.LAN != nil {
+				rt.LAN.TouchInbound(peer.ID)
 			}
 			ctx := context.WithValue(r.Context(), peerContextKey, peerIdentity{ID: peer.ID, Name: peer.Name, FromLAN: true})
 			s.mux.ServeHTTP(w, r.WithContext(ctx))
@@ -59,4 +65,22 @@ func (s *Server) PeerLANHandler() http.Handler {
 		}
 		http.NotFound(w, r)
 	})
+}
+
+func authenticateLANPeer(w http.ResponseWriter, r *http.Request, rt *DevicesRuntime) (devices.Peer, bool) {
+	secret, ok := extractPeerSecret(r)
+	if !ok {
+		writeAPIError(w, http.StatusUnauthorized, "peer_unknown", "peer authentication required")
+		return devices.Peer{}, false
+	}
+	peer, ok := rt.Store.FindBySecret(secret)
+	if !ok {
+		writeAPIError(w, http.StatusUnauthorized, "peer_unknown", "unknown or revoked peer secret")
+		return devices.Peer{}, false
+	}
+	if !devices.AllowsLAN(peer.Connection) {
+		writeAPIError(w, http.StatusForbidden, "lan_not_allowed", "this laptop is configured for Tailscale only")
+		return devices.Peer{}, false
+	}
+	return peer, true
 }

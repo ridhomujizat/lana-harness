@@ -20,30 +20,50 @@ import (
 // StoreVersion is the schema version of devices.json.
 const StoreVersion = 1
 
-// Connection modes for a linked laptop (spec 95 REQ-MDV-090).
+// Connection modes for a linked laptop (explicit Tailscale or LAN, no auto-fallback).
 const (
-	ConnectionAuto      = "auto"
 	ConnectionLAN       = "lan"
 	ConnectionTailscale = "tailscale"
 )
 
-// ValidConnection reports whether mode is one of auto, lan, or tailscale.
+// ValidConnection reports whether mode is lan or tailscale.
 func ValidConnection(mode string) bool {
 	switch mode {
-	case ConnectionAuto, ConnectionLAN, ConnectionTailscale:
+	case ConnectionLAN, ConnectionTailscale:
 		return true
 	}
 	return false
 }
 
-// AllowsLAN reports whether a connection mode may use the home-network listener.
+// AllowsLAN reports whether a connection mode uses the local network.
 func AllowsLAN(mode string) bool {
-	return mode == "" || mode == ConnectionAuto || mode == ConnectionLAN
+	return mode == ConnectionLAN
 }
 
-// AllowsTailscale reports whether a connection mode may use Tailscale Serve.
+// AllowsTailscale reports whether a connection mode uses Tailscale Serve.
 func AllowsTailscale(mode string) bool {
-	return mode == "" || mode == ConnectionAuto || mode == ConnectionTailscale
+	return mode == ConnectionTailscale
+}
+
+func normalizePeerConnection(p Peer) string {
+	switch p.Connection {
+	case ConnectionLAN, ConnectionTailscale:
+		return p.Connection
+	default:
+		// Migrate legacy "auto" or empty records without enabling auto-fallback.
+		if normalizeHost(p.Host) != "" {
+			return ConnectionTailscale
+		}
+		return ConnectionLAN
+	}
+}
+
+// PrimaryLANAddr returns the first configured LAN "ip:port", or "" if none.
+func (p Peer) PrimaryLANAddr() string {
+	if len(p.LANAddrs) == 0 || p.LANPort <= 0 {
+		return ""
+	}
+	return FormatLANAddr(p.LANAddrs[0], p.LANPort)
 }
 
 // Peer is one linked laptop stored in devices.json (spec 95 API §2).
@@ -67,9 +87,7 @@ func (p Peer) clone() Peer {
 	if p.LANAddrs != nil {
 		c.LANAddrs = slices.Clone(p.LANAddrs)
 	}
-	if c.Connection == "" {
-		c.Connection = ConnectionAuto
-	}
+	c.Connection = normalizePeerConnection(c)
 	return c
 }
 
@@ -234,7 +252,7 @@ func (s *Store) Add(p Peer) error {
 		return errors.New("devices store: peer id is required")
 	}
 	if p.Connection == "" {
-		p.Connection = ConnectionAuto
+		p.Connection = normalizePeerConnection(p)
 	}
 	if !ValidConnection(p.Connection) {
 		return fmt.Errorf("devices store: invalid connection mode %q", p.Connection)
@@ -286,7 +304,7 @@ func (s *Store) Remove(id string) (bool, error) {
 	return true, nil
 }
 
-// UpdateConnection changes a peer's connection mode (auto|lan|tailscale).
+// UpdateConnection changes a peer's connection mode (lan|tailscale).
 func (s *Store) UpdateConnection(id, mode string) (Peer, error) {
 	if !ValidConnection(mode) {
 		return Peer{}, fmt.Errorf("devices store: invalid connection mode %q", mode)
@@ -307,39 +325,71 @@ func (s *Store) UpdateConnection(id, mode string) (Peer, error) {
 	return Peer{}, os.ErrNotExist
 }
 
-// UpdatePeerMeta refreshes a peer's dynamic fields (name, host, lan_addrs,
-// lan_port) only when something actually changed, saving atomically if so.
-func (s *Store) UpdatePeerMeta(id, name, host string, lanAddrs []string, lanPort int) (bool, error) {
-	host = normalizeHost(host)
-	cleanAddrs := dedupStrings(lanAddrs)
+// UpdateAddress manually updates a peer's address (Tailscale host or LAN ip:port)
+// and optionally its connection mode. Addresses are never auto-overwritten.
+func (s *Store) UpdateAddress(id, mode, address string, defaultLANPort int) (Peer, error) {
+	address = strings.TrimSpace(address)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.peers {
 		if s.peers[i].ID != id {
 			continue
 		}
-		p := &s.peers[i]
-		changed := false
-		prev := p.clone()
-		if name != "" && p.Name != name {
-			p.Name = name
-			changed = true
+		prev := s.peers[i].clone()
+		next := s.peers[i].clone()
+		if mode != "" {
+			if !ValidConnection(mode) {
+				return Peer{}, fmt.Errorf("devices store: invalid connection mode %q", mode)
+			}
+			if mode == ConnectionLAN && next.CertSHA256 == "" {
+				return Peer{}, errors.New("devices store: switching to LAN requires pairing over LAN to verify the certificate fingerprint")
+			}
+			next.Connection = mode
 		}
-		if host != "" && normalizeHost(p.Host) != host {
-			p.Host = host
-			changed = true
+		if address != "" {
+			switch next.Connection {
+			case ConnectionTailscale:
+				host := normalizeHost(strings.TrimPrefix(strings.TrimPrefix(address, "https://"), "http://"))
+				if host == "" {
+					return Peer{}, errors.New("devices store: tailscale address is required")
+				}
+				next.Host = host
+			case ConnectionLAN:
+				ip, port, err := NormalizeLANAddr(address, defaultLANPort)
+				if err != nil {
+					return Peer{}, err
+				}
+				next.LANAddrs = []string{ip}
+				next.LANPort = port
+			}
 		}
-		if len(cleanAddrs) > 0 && !slices.Equal(p.LANAddrs, cleanAddrs) {
-			p.LANAddrs = cleanAddrs
-			changed = true
+		s.peers[i] = next
+		if err := s.saveLocked(); err != nil {
+			s.peers[i] = prev
+			return Peer{}, err
 		}
-		if lanPort >= 1024 && lanPort <= 65535 && p.LANPort != lanPort {
-			p.LANPort = lanPort
-			changed = true
+		return next.clone(), nil
+	}
+	return Peer{}, os.ErrNotExist
+}
+
+// UpdatePeerName refreshes a peer's display name if it changed.
+func (s *Store) UpdatePeerName(id, name string) (bool, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.peers {
+		if s.peers[i].ID != id {
+			continue
 		}
-		if !changed {
+		if s.peers[i].Name == name {
 			return false, nil
 		}
+		prev := s.peers[i].clone()
+		s.peers[i].Name = name
 		if err := s.saveLocked(); err != nil {
 			s.peers[i] = prev
 			return false, err
@@ -347,18 +397,6 @@ func (s *Store) UpdatePeerMeta(id, name, host string, lanAddrs []string, lanPort
 		return true, nil
 	}
 	return false, nil
-}
-
-// AnyAllowsLAN reports whether at least one linked peer may use the LAN path.
-func (s *Store) AnyAllowsLAN() bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, p := range s.peers {
-		if AllowsLAN(p.Connection) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Store) saveLocked() error {

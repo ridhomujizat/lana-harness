@@ -7,13 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/devices"
-	"github.com/ridhomujizat/lana-harness/internal/tailscale"
 	"github.com/ridhomujizat/lana-harness/internal/webfiles"
 )
 
@@ -55,13 +54,15 @@ func (s *Server) devicesConfig() core.DevicesConfig {
 func (s *Server) registerDeviceRoutes() {
 	s.Handle("GET /v1/devices", http.HandlerFunc(s.handleGetDevices))
 	s.Handle("PUT /v1/devices/settings", s.refuseRemote(http.HandlerFunc(s.handlePutDeviceSettings)))
-	s.Handle("GET /v1/devices/discover", http.HandlerFunc(s.handleDiscoverDevices))
+	s.Handle("POST /v1/devices/lan-pairing", s.refuseRemote(http.HandlerFunc(s.handleLANPairing)))
 	s.Handle("POST /v1/devices/link", http.HandlerFunc(s.handleStartDeviceLink))
 	s.Handle("POST /v1/devices/link/{request_id}/code", http.HandlerFunc(s.handleSendDeviceLinkCode))
 	s.Handle("DELETE /v1/devices/link/{request_id}", http.HandlerFunc(s.handleCancelDeviceLink))
 	s.Handle("GET /v1/devices/pairing", http.HandlerFunc(s.handleGetDevicePairing))
 	s.Handle("POST /v1/devices/pairing/{id}/decline", http.HandlerFunc(s.handleDeclineDevicePairing))
 	s.Handle("GET /v1/devices/stream", http.HandlerFunc(s.handleDevicesStream))
+	s.Handle("POST /v1/devices/{id}/connect", s.refuseRemote(http.HandlerFunc(s.handleConnectDevice)))
+	s.Handle("POST /v1/devices/{id}/disconnect", s.refuseRemote(http.HandlerFunc(s.handleDisconnectDevice)))
 	s.Handle("PUT /v1/devices/{id}", s.refuseRemote(http.HandlerFunc(s.handleUpdateDevice)))
 	s.Handle("DELETE /v1/devices/{id}", s.refuseRemote(http.HandlerFunc(s.handleUnlinkDevice)))
 	s.Handle("POST /v1/devices/{id}/copy-provider", http.HandlerFunc(s.handleCopyProvider))
@@ -95,12 +96,22 @@ func (s *Server) handleGetDevices(w http.ResponseWriter, r *http.Request) {
 	if rt != nil && rt.Monitor != nil {
 		peers = rt.Monitor.Snapshot()
 	}
+	lanPairing := map[string]any{"active": false}
+	if rt != nil && rt.LAN != nil {
+		if active, exp := rt.LAN.PairingStatus(); active {
+			lanPairing["active"] = true
+			lanPairing["expires_at"] = exp.UTC().Format(time.RFC3339)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"self": map[string]any{
-			"id":      selfID,
-			"name":    selfName,
-			"host":    tsHost,
-			"version": s.peerVersion(),
+			"id":          selfID,
+			"name":        selfName,
+			"host":        tsHost,
+			"version":     s.peerVersion(),
+			"lan_addrs":   devices.LocalLANAddrs(),
+			"lan_port":    cfg.LanPort,
+			"cert_sha256": s.peerCertFingerprint(),
 		},
 		"settings": map[string]any{
 			"use_linked":    cfg.UseLinked,
@@ -111,7 +122,42 @@ func (s *Server) handleGetDevices(w http.ResponseWriter, r *http.Request) {
 			"login":   tsLogin,
 			"serving": tsServing,
 		},
-		"peers": peers,
+		"lan_pairing": lanPairing,
+		"peers":       peers,
+	})
+}
+
+func (s *Server) handleLANPairing(w http.ResponseWriter, r *http.Request) {
+	rt := s.devicesRuntime()
+	if rt == nil || rt.LAN == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "lan_unavailable", "LAN listener is not configured on this laptop.")
+		return
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !decodeJSONObject(w, r, 4<<10, &body) {
+		return
+	}
+	cfg := s.devicesConfig()
+	if !body.Enabled {
+		rt.LAN.DisablePairing()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"active": false,
+		})
+		return
+	}
+	exp, err := rt.LAN.AllowPairing(devices.LANPairingDuration)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "lan_listen_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"active":      true,
+		"expires_at":  exp.UTC().Format(time.RFC3339),
+		"lan_addrs":   devices.LocalLANAddrs(),
+		"lan_port":    cfg.LanPort,
+		"cert_sha256": s.peerCertFingerprint(),
 	})
 }
 
@@ -163,179 +209,6 @@ func (s *Server) saveDevicesConfig(ctx context.Context, store ConfigStore, cfg c
 	return store.ConfigWrite(ctx, candidate)
 }
 
-type discoveredDeviceJSON struct {
-	ID      string   `json:"id,omitempty"`
-	Host    string   `json:"host,omitempty"`
-	LANAddr string   `json:"lan_addr,omitempty"`
-	Via     []string `json:"via,omitempty"`
-	Name    string   `json:"name"`
-	OS      string   `json:"os,omitempty"`
-	Kind    string   `json:"kind"`
-	Version string   `json:"version,omitempty"`
-	Linked  bool     `json:"linked,omitempty"`
-}
-
-func (s *Server) handleDiscoverDevices(w http.ResponseWriter, r *http.Request) {
-	rt := s.devicesRuntime()
-	if rt == nil || rt.Store == nil || rt.Client == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"devices": []discoveredDeviceJSON{}})
-		return
-	}
-	// Hold LAN listener open while discovery runs (REQ-MDV-092).
-	if rt.LAN != nil {
-		_ = rt.LAN.Hold(devices.LANIdleHold)
-	}
-	byID := map[string]*discoveredDeviceJSON{}
-	var order []*discoveredDeviceJSON
-	var mu sync.Mutex
-	addDevice := func(d discoveredDeviceJSON) {
-		mu.Lock()
-		defer mu.Unlock()
-		if d.ID != "" {
-			if existing, ok := byID[d.ID]; ok {
-				if existing.Host == "" {
-					existing.Host = d.Host
-				}
-				if existing.LANAddr == "" {
-					existing.LANAddr = d.LANAddr
-				}
-				if existing.Version == "" {
-					existing.Version = d.Version
-				}
-				if existing.OS == "" {
-					existing.OS = d.OS
-				}
-				for _, v := range d.Via {
-					if !containsStr(existing.Via, v) {
-						existing.Via = append(existing.Via, v)
-					}
-				}
-				existing.Linked = existing.Linked || d.Linked
-				return
-			}
-			cp := d
-			byID[d.ID] = &cp
-			order = append(order, &cp)
-			return
-		}
-		cp := d
-		order = append(order, &cp)
-	}
-
-	var wg sync.WaitGroup
-	// 1. mDNS browse (2s) on the home network.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		recs, err := devices.BrowseMDNS(r.Context(), 2*time.Second, rt.Store.SelfID())
-		if err != nil {
-			return
-		}
-		for _, rec := range recs {
-			if len(rec.Addrs) == 0 {
-				continue
-			}
-			addr := devices.FormatLANAddr(rec.Addrs[0], rec.Port)
-			_, linked := rt.Store.FindByID(rec.ID)
-			d := discoveredDeviceJSON{
-				ID:      rec.ID,
-				LANAddr: addr,
-				Via:     []string{"lan"},
-				Name:    rec.Name,
-				Kind:    "lana",
-				Version: rec.Version,
-				Linked:  linked,
-			}
-			if hello, err := rt.Client.HelloLAN(r.Context(), addr, 2*time.Second); err == nil && hello.Lana {
-				if hello.ID != "" {
-					d.ID = hello.ID
-				}
-				if hello.Name != "" {
-					d.Name = hello.Name
-				}
-				if hello.Version != "" {
-					d.Version = hello.Version
-				}
-				if hello.TSHost != "" {
-					d.Host = hello.TSHost
-				}
-			}
-			addDevice(d)
-		}
-	}()
-
-	// 2. Tailnet peers of the same login.
-	tc := s.tailscaleClient()
-	_, ownLogin, tsRunning, _ := s.ownTailscaleInfo(r.Context())
-	if tc != nil && tsRunning {
-		if tsPeers, err := tc.Peers(r.Context()); err == nil {
-			for _, tp := range tsPeers {
-				if tp.Tagged || (ownLogin != "" && !strings.EqualFold(tp.Login, ownLogin)) {
-					continue
-				}
-				wg.Add(1)
-				go func(tp tailscale.TailnetDevice) {
-					defer wg.Done()
-					osLower := strings.ToLower(tp.OS)
-					if osLower == "android" || osLower == "ios" {
-						addDevice(discoveredDeviceJSON{
-							Host: tp.DNSName,
-							Name: tp.HostName,
-							OS:   osLower,
-							Kind: "phone",
-							Via:  []string{"tailscale"},
-						})
-						return
-					}
-					if !tp.Online {
-						addDevice(discoveredDeviceJSON{
-							Host: tp.DNSName,
-							Name: tp.HostName,
-							OS:   osLower,
-							Kind: "offline",
-							Via:  []string{"tailscale"},
-						})
-						return
-					}
-					hello, err := rt.Client.Hello(r.Context(), tp.DNSName, 2*time.Second)
-					if err != nil || !hello.Lana {
-						addDevice(discoveredDeviceJSON{
-							Host: tp.DNSName,
-							Name: tp.HostName,
-							OS:   osLower,
-							Kind: "no_lana",
-							Via:  []string{"tailscale"},
-						})
-						return
-					}
-					_, linked := rt.Store.FindByID(hello.ID)
-					name := hello.Name
-					if name == "" {
-						name = tp.HostName
-					}
-					addDevice(discoveredDeviceJSON{
-						ID:      hello.ID,
-						Host:    tp.DNSName,
-						Via:     []string{"tailscale"},
-						Name:    name,
-						OS:      osLower,
-						Kind:    "lana",
-						Version: hello.Version,
-						Linked:  linked,
-					})
-				}(tp)
-			}
-		}
-	}
-	wg.Wait()
-
-	out := make([]discoveredDeviceJSON, 0, len(order))
-	for _, d := range order {
-		out = append(out, *d)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"devices": out})
-}
-
 func (s *Server) handleStartDeviceLink(w http.ResponseWriter, r *http.Request) {
 	rt := s.devicesRuntime()
 	if rt == nil || rt.Store == nil || rt.Client == nil || rt.Pairing == nil {
@@ -343,28 +216,59 @@ func (s *Server) handleStartDeviceLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Host    string `json:"host"`
-		LANAddr string `json:"lan_addr"`
+		Connection string `json:"connection"`
+		Address    string `json:"address"`
+		Host       string `json:"host"`
+		LANAddr    string `json:"lan_addr"`
 	}
 	if !decodeJSONObject(w, r, 4<<10, &body) {
 		return
 	}
-	host := strings.TrimRight(strings.ToLower(strings.TrimSpace(body.Host)), ".")
-	lanAddr := strings.TrimSpace(body.LANAddr)
-	if host == "" && lanAddr == "" {
-		writeAPIError(w, http.StatusUnprocessableEntity, "bad_input", "host or lan_addr is required")
+
+	conn := strings.ToLower(strings.TrimSpace(body.Connection))
+	address := strings.TrimSpace(body.Address)
+	if conn == "" {
+		if strings.TrimSpace(body.LANAddr) != "" {
+			conn = devices.ConnectionLAN
+			address = strings.TrimSpace(body.LANAddr)
+		} else if strings.TrimSpace(body.Host) != "" {
+			conn = devices.ConnectionTailscale
+			address = strings.TrimSpace(body.Host)
+		}
+	}
+	if !devices.ValidConnection(conn) {
+		writeAPIError(w, http.StatusUnprocessableEntity, "bad_input", `connection must be "tailscale" or "lan"`)
+		return
+	}
+	if address == "" {
+		writeAPIError(w, http.StatusUnprocessableEntity, "bad_input", "address is required")
 		return
 	}
 
-	isLAN := lanAddr != ""
-	var targetURL string
+	cfg := s.devicesConfig()
+	isLAN := conn == devices.ConnectionLAN
+	var host, lanAddr, targetURL, displayAddr string
 	var hello devices.HelloResponse
 	var err error
+
 	if isLAN {
+		ip, port, perr := devices.NormalizeLANAddr(address, cfg.LanPort)
+		if perr != nil {
+			writeAPIError(w, http.StatusUnprocessableEntity, "bad_input", perr.Error())
+			return
+		}
+		lanAddr = devices.FormatLANAddr(ip, port)
+		displayAddr = lanAddr
 		targetURL = "https://" + lanAddr
 		hello, err = rt.Client.HelloLAN(r.Context(), lanAddr, 3*time.Second)
 	} else {
-		tsHost, _, tsRunning, tsServing := s.ownTailscaleInfo(r.Context())
+		host = strings.TrimPrefix(strings.TrimPrefix(address, "https://"), "http://")
+		host = strings.TrimSuffix(strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), "."), "/")
+		if host == "" {
+			writeAPIError(w, http.StatusUnprocessableEntity, "bad_input", "Tailscale address is required")
+			return
+		}
+		_, _, tsRunning, tsServing := s.ownTailscaleInfo(r.Context())
 		if !tsRunning {
 			writeAPIError(w, http.StatusConflict, "tailscale_not_running", "Tailscale is not running on this laptop.")
 			return
@@ -378,11 +282,16 @@ func (s *Server) handleStartDeviceLink(w http.ResponseWriter, r *http.Request) {
 				s.invalidateTailscaleCache()
 			}
 		}
-		_ = tsHost
+		displayAddr = host
 		targetURL = "https://" + host
 		hello, err = rt.Client.Hello(r.Context(), host, 3*time.Second)
 	}
 	if err != nil {
+		var ae *devices.APIError
+		if errors.As(err, &ae) {
+			writeJSON(w, ae.Status, map[string]any{"error": map[string]any{"code": ae.Code, "message": ae.Message, "details": ae.Details}})
+			return
+		}
 		writeAPIError(w, http.StatusBadGateway, "peer_unreachable", err.Error())
 		return
 	}
@@ -390,19 +299,32 @@ func (s *Server) handleStartDeviceLink(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadGateway, "not_lana", "That device is not running Lana.")
 		return
 	}
+	if hello.ID == rt.Store.SelfID() {
+		writeAPIError(w, http.StatusUnprocessableEntity, "bad_input", "Cannot pair this laptop with itself.")
+		return
+	}
 	if _, linked := rt.Store.FindByID(hello.ID); linked {
 		writeAPIError(w, http.StatusConflict, "already_linked", "This laptop is already linked.")
 		return
 	}
-	if rt.LAN != nil {
-		_ = rt.LAN.Hold(devices.PairTTL + devices.LANIdleHold)
+	if isLAN && hello.CertSHA256 == "" {
+		writeAPIError(w, http.StatusBadGateway, "peer_unreachable", "The target laptop did not provide a TLS certificate fingerprint.")
+		return
 	}
-	selfHost, _, _, _ := s.ownTailscaleInfo(r.Context())
-	start, err := rt.Client.PairStart(r.Context(), targetURL, isLAN, devices.PairFrom{
-		ID:      rt.Store.SelfID(),
-		Name:    rt.Store.Name(),
-		Host:    selfHost,
-		Version: s.peerVersion(),
+
+	selfHost := ""
+	selfCert := ""
+	if isLAN {
+		selfCert = s.peerCertFingerprint()
+	} else {
+		selfHost, _, _, _ = s.ownTailscaleInfo(r.Context())
+	}
+	start, err := rt.Client.PairStart(r.Context(), targetURL, isLAN, hello.CertSHA256, devices.PairFrom{
+		ID:         rt.Store.SelfID(),
+		Name:       rt.Store.Name(),
+		Host:       selfHost,
+		Version:    s.peerVersion(),
+		CertSHA256: selfCert,
 	})
 	if err != nil {
 		var ae *devices.APIError
@@ -417,6 +339,7 @@ func (s *Server) handleStartDeviceLink(w http.ResponseWriter, r *http.Request) {
 		ID:         start.RequestID,
 		PeerID:     hello.ID,
 		PeerName:   hello.Name,
+		Connection: conn,
 		Host:       host,
 		LANAddr:    lanAddr,
 		CertSHA256: hello.CertSHA256,
@@ -426,9 +349,12 @@ func (s *Server) handleStartDeviceLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{
-		"request_id": start.RequestID,
-		"peer_name":  hello.Name,
-		"expires_at": start.ExpiresAt,
+		"request_id":  start.RequestID,
+		"peer_name":   hello.Name,
+		"expires_at":  start.ExpiresAt,
+		"connection":  conn,
+		"address":     displayAddr,
+		"cert_sha256": hello.CertSHA256,
 	})
 }
 
@@ -455,22 +381,27 @@ func (s *Server) handleSendDeviceLinkCode(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
-	isLAN := outReq.LANAddr != ""
+	isLAN := outReq.Connection == devices.ConnectionLAN
 	targetURL := "https://" + outReq.Host
 	if isLAN {
 		targetURL = "https://" + outReq.LANAddr
 	}
-	selfHost, ownLogin, _, _ := s.ownTailscaleInfo(r.Context())
-	lanPort := s.devicesConfig().LanPort
-	finish, err := rt.Client.PairFinish(r.Context(), targetURL, isLAN, devices.PairFinishInput{
-		RequestID:  reqID,
-		Code:       body.Code,
-		Secret:     secretIn,
-		CertSHA256: s.peerCertFingerprint(),
-		TSHost:     selfHost,
-		LANAddrs:   devices.LocalLANAddrs(),
-		LANPort:    lanPort,
-	})
+	finIn := devices.PairFinishInput{
+		RequestID: reqID,
+		Code:      body.Code,
+		Secret:    secretIn,
+	}
+	var ownLogin string
+	if isLAN {
+		finIn.CertSHA256 = s.peerCertFingerprint()
+		finIn.LANAddrs = devices.LocalLANAddrs()
+		finIn.LANPort = s.devicesConfig().LanPort
+	} else {
+		var selfHost string
+		selfHost, ownLogin, _, _ = s.ownTailscaleInfo(r.Context())
+		finIn.TSHost = selfHost
+	}
+	finish, err := rt.Client.PairFinish(r.Context(), targetURL, isLAN, outReq.CertSHA256, finIn)
 	if err != nil {
 		var ae *devices.APIError
 		if errors.As(err, &ae) {
@@ -485,56 +416,49 @@ func (s *Server) handleSendDeviceLinkCode(w http.ResponseWriter, r *http.Request
 	}
 	rt.Pairing.ClearOutgoing(reqID)
 
-	peerHost := outReq.Host
-	if finish.Peer.Host != "" {
-		peerHost = finish.Peer.Host
-	}
-	lanAddrs := finish.Peer.LANAddrs
-	peerPort := finish.Peer.LANPort
-	if isLAN {
-		if ip, port, err := devices.ParseLANAddr(outReq.LANAddr); err == nil {
-			lanAddrs = append([]string{ip}, lanAddrs...)
-			if peerPort == 0 {
-				peerPort = port
-			}
-		}
-	}
-	certPin := finish.Peer.CertSHA256
-	if certPin == "" {
-		certPin = outReq.CertSHA256
-	}
 	peer := devices.Peer{
 		ID:         finish.Peer.ID,
 		Name:       finish.Peer.Name,
-		Host:       peerHost,
-		Login:      ownLogin,
 		LinkedAt:   time.Now().UTC(),
 		SecretIn:   secretIn,
 		SecretOut:  finish.Secret,
-		Connection: devices.ConnectionAuto,
-		LANAddrs:   lanAddrs,
-		LANPort:    peerPort,
-		CertSHA256: certPin,
+		Connection: outReq.Connection,
+	}
+	if isLAN {
+		if ip, port, err := devices.ParseLANAddr(outReq.LANAddr); err == nil {
+			peer.LANAddrs = []string{ip}
+			peer.LANPort = port
+		}
+		peer.CertSHA256 = outReq.CertSHA256
+	} else {
+		peer.Host = outReq.Host
+		peer.Login = ownLogin
 	}
 	if err := rt.Store.Add(peer); err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
+	// Newly paired laptops start Disconnected until the user clicks Connect.
 	st := rt.Monitor.AddPeer(peer)
 	if rt.Bus != nil {
 		rt.Bus.Publish(devices.Event{Type: devices.EventLinked, Data: map[string]any{"peer": st}})
 	}
-	if rt.LAN != nil {
-		_ = rt.LAN.Reconcile()
-	}
-	go rt.Monitor.PollOne(context.Background(), peer.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"peer": st})
 }
 
 func (s *Server) handleCancelDeviceLink(w http.ResponseWriter, r *http.Request) {
 	rt := s.devicesRuntime()
 	if rt != nil && rt.Pairing != nil {
-		rt.Pairing.ClearOutgoing(r.PathValue("request_id"))
+		if outReq, ok := rt.Pairing.ClearOutgoing(r.PathValue("request_id")); ok && rt.Client != nil {
+			isLAN := outReq.Connection == devices.ConnectionLAN
+			targetURL := "https://" + outReq.Host
+			if isLAN {
+				targetURL = "https://" + outReq.LANAddr
+			}
+			go func() {
+				_ = rt.Client.PairCancel(context.Background(), targetURL, isLAN, outReq.CertSHA256, outReq.ID)
+			}()
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -556,6 +480,60 @@ func (s *Server) handleDeclineDevicePairing(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) handleConnectDevice(w http.ResponseWriter, r *http.Request) {
+	rt := s.devicesRuntime()
+	if rt == nil || rt.Store == nil || rt.Monitor == nil {
+		writeAPIError(w, http.StatusNotFound, "peer_unknown", "linked laptop not found")
+		return
+	}
+	id := r.PathValue("id")
+	peer, ok := rt.Store.FindByID(id)
+	if !ok {
+		writeAPIError(w, http.StatusNotFound, "peer_unknown", "linked laptop not found")
+		return
+	}
+	st, err := rt.Monitor.Connect(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeAPIError(w, http.StatusNotFound, "peer_unknown", "linked laptop not found")
+			return
+		}
+		if errors.Is(err, devices.ErrPeerUnknown) {
+			writeAPIError(w, http.StatusUnauthorized, "peer_unknown", peer.Name+" was unlinked on the other laptop.")
+			return
+		}
+		if peer.Connection == devices.ConnectionLAN {
+			addr := peer.PrimaryLANAddr()
+			writeAPIError(w, http.StatusBadGateway, "peer_unreachable", fmt.Sprintf("Could not connect to %s (%s). Make sure Lana is running and LAN pairing/access is open on that laptop.", peer.Name, addr))
+			return
+		}
+		writeAPIError(w, http.StatusBadGateway, "peer_unreachable", fmt.Sprintf("Could not connect to %s (%s). Make sure Tailscale and Lana are running on that laptop.", peer.Name, peer.Host))
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleDisconnectDevice(w http.ResponseWriter, r *http.Request) {
+	rt := s.devicesRuntime()
+	if rt == nil || rt.Store == nil || rt.Monitor == nil {
+		writeAPIError(w, http.StatusNotFound, "peer_unknown", "linked laptop not found")
+		return
+	}
+	id := r.PathValue("id")
+	peer, ok := rt.Store.FindByID(id)
+	if !ok {
+		writeAPIError(w, http.StatusNotFound, "peer_unknown", "linked laptop not found")
+		return
+	}
+	st, _ := rt.Monitor.Disconnect(id)
+	if peer.Connection == devices.ConnectionLAN && rt.Client != nil {
+		go func(p devices.Peer) {
+			_ = rt.Client.Disconnect(context.Background(), p)
+		}(peer)
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
 func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	rt := s.devicesRuntime()
 	if rt == nil || rt.Store == nil || rt.Monitor == nil {
@@ -565,26 +543,29 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
 		Connection string `json:"connection"`
+		Address    string `json:"address"`
 	}
 	if !decodeJSONObject(w, r, 4<<10, &body) {
 		return
 	}
-	if !devices.ValidConnection(body.Connection) {
-		writeAPIError(w, http.StatusUnprocessableEntity, "bad_input", `connection must be "auto", "lan", or "tailscale"`)
+	if body.Connection != "" && !devices.ValidConnection(body.Connection) {
+		writeAPIError(w, http.StatusUnprocessableEntity, "bad_input", `connection must be "tailscale" or "lan"`)
 		return
 	}
-	if _, err := rt.Store.UpdateConnection(id, body.Connection); err != nil {
-		writeAPIError(w, http.StatusNotFound, "peer_unknown", "linked laptop not found")
+	if body.Connection == "" && strings.TrimSpace(body.Address) == "" {
+		writeAPIError(w, http.StatusUnprocessableEntity, "bad_input", "address or connection is required")
 		return
 	}
-	if rt.Paths != nil {
-		rt.Paths.ClearLast(id)
+	updated, err := rt.Store.UpdateAddress(id, body.Connection, body.Address, s.devicesConfig().LanPort)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeAPIError(w, http.StatusNotFound, "peer_unknown", "linked laptop not found")
+			return
+		}
+		writeAPIError(w, http.StatusUnprocessableEntity, "bad_input", err.Error())
+		return
 	}
-	st, _ := rt.Monitor.UpdateConnection(id, body.Connection)
-	if rt.LAN != nil {
-		_ = rt.LAN.Reconcile()
-	}
-	go rt.Monitor.PollOne(context.Background(), id)
+	st := rt.Monitor.SyncPeer(updated)
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -612,6 +593,7 @@ func (s *Server) handleUnlinkDevice(w http.ResponseWriter, r *http.Request) {
 		rt.Bus.Publish(devices.Event{Type: devices.EventUnlinked, Data: map[string]any{"id": id}})
 	}
 	if rt.LAN != nil {
+		rt.LAN.DropInbound(id)
 		_ = rt.LAN.Reconcile()
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -630,8 +612,8 @@ func (s *Server) handleCopyProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st, ok := rt.Monitor.Get(id)
-	if !ok || st.Status != "online" {
-		writeAPIError(w, http.StatusConflict, "laptop_offline", peer.Name+" is offline.")
+	if !ok || !st.Connected || st.Status != "online" {
+		writeAPIError(w, http.StatusConflict, "laptop_offline", peer.Name+" is disconnected.")
 		return
 	}
 	var body struct {
@@ -714,13 +696,4 @@ func (s *Server) handleDevicesStream(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-}
-
-func containsStr(list []string, target string) bool {
-	for _, s := range list {
-		if s == target {
-			return true
-		}
-	}
-	return false
 }
