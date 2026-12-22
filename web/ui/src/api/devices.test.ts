@@ -74,6 +74,90 @@ describe("devices API", () => {
     expect(onOffline).toHaveBeenCalledWith(expect.objectContaining({ id: fixtureOfflinePeer.id, status: "offline" }));
   });
 
+  it("fans out stream events to subscribers and isolates throwing handlers", async () => {
+    const {
+      getOnlineDevicesSnapshot,
+      resetDevicesStore,
+      startDevicesStore,
+      subscribeDeviceEvents,
+    } = await import("./devices");
+    const origES = globalThis.EventSource;
+
+    class FakeES {
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      listeners = new Map<string, Set<(e: MessageEvent) => void>>();
+      constructor(public url: string) {}
+      addEventListener(type: string, fn: (e: MessageEvent) => void) {
+        let set = this.listeners.get(type);
+        if (!set) {
+          set = new Set();
+          this.listeners.set(type, set);
+        }
+        set.add(fn);
+      }
+      close() {}
+      emit(type: string, data: unknown) {
+        const event = { data: JSON.stringify(data) } as MessageEvent;
+        for (const fn of this.listeners.get(type) ?? []) fn(event);
+      }
+    }
+    const instances: FakeES[] = [];
+    class TrackingES extends FakeES {
+      constructor(url: string) {
+        super(url);
+        instances.push(this);
+      }
+    }
+    globalThis.EventSource = TrackingES as unknown as typeof EventSource;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ peers: [fixtureOnlinePeer] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+
+    const seen: string[] = [];
+    subscribeDeviceEvents({
+      onStatus: () => {
+        throw new Error("subscriber failure");
+      },
+    });
+    const unsub = subscribeDeviceEvents({
+      onStatus: (ev) => seen.push(`status:${ev.status}`),
+      onPairing: (req) => seen.push(`pairing:${req.id}`),
+      onPairingClosed: (ev) => seen.push(`closed:${ev.id}`),
+    });
+
+    const stop = startDevicesStore();
+    await new Promise((r) => setTimeout(r, 20));
+    const stream = instances[0]!;
+    expect(stream.url).toBe("/v1/devices/stream");
+
+    stream.emit("device/status", { id: fixtureOnlinePeer.id, status: "offline" });
+    stream.emit("device/pairing", { request: { id: "pr_9" } });
+    stream.emit("device/pairing_closed", { id: "pr_9", reason: "declined" });
+
+    expect(seen).toEqual(["status:offline", "pairing:pr_9", "closed:pr_9"]);
+    expect(getOnlineDevicesSnapshot()).toHaveLength(0);
+
+    // Reset closes the stream but keeps subscribers for a later re-login.
+    resetDevicesStore();
+    const stopAgain = startDevicesStore();
+    await new Promise((r) => setTimeout(r, 20));
+    instances[instances.length - 1]!.emit("device/status", {
+      id: fixtureOnlinePeer.id,
+      status: "offline",
+    });
+    expect(seen).toContain("status:offline");
+
+    stopAgain();
+    stop();
+    unsub();
+    fetchSpy.mockRestore();
+    globalThis.EventSource = origES;
+  });
+
   it("clears stale online devices on logout/reset and when re-login fetch fails", async () => {
     const { getOnlineDevicesSnapshot, resetDevicesStore, startDevicesStore } = await import("./devices");
     const origES = globalThis.EventSource;

@@ -18,7 +18,6 @@ vi.mock("../api/devices", async (orig) => {
         },
       ],
     }),
-    openDevicesStream: vi.fn(() => ({ close: vi.fn() })),
     declinePairing: vi.fn().mockResolvedValue(undefined),
   };
 });

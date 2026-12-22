@@ -6,11 +6,11 @@ import {
   cancelLink,
   discoverDevices,
   getDevices,
-  openDevicesStream,
   putDeviceSettings,
   sendLinkCode,
   setConnection,
   startLink,
+  subscribeDeviceEvents,
   unlinkDevice,
 } from "../api/devices";
 import type {
@@ -103,7 +103,7 @@ export function SettingsDevicesPage() {
 
   useEffect(() => {
     void load();
-    const stream = openDevicesStream({
+    const unsubscribe = subscribeDeviceEvents({
       onStatus(ev) {
         setState((cur) => {
           if (!cur) return cur;
@@ -146,7 +146,7 @@ export function SettingsDevicesPage() {
         });
       },
     });
-    return () => stream.close();
+    return () => unsubscribe();
   }, [load]);
 
   const runDiscover = useCallback(async () => {
