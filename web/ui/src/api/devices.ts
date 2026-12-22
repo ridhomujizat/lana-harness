@@ -171,7 +171,7 @@ export function devicePath(device: string | undefined, path: string): string {
   return `/v1/devices/${encodeURIComponent(device)}/api/${rel}`;
 }
 
-export function openDevicesStream(h: DevicesStreamHandlers): { close(): void } {
+function openDevicesStream(h: DevicesStreamHandlers): { close(): void } {
   const es = new EventSource("/v1/devices/stream", { withCredentials: true });
   const parse = <T,>(raw: string): T | null => {
     try {
@@ -225,6 +225,19 @@ let onlinePeers: Device[] = EMPTY_DEVICES;
 let streamHandle: { close(): void } | null = null;
 const listeners = new Set<Listener>();
 const offlineListeners = new Set<OfflineListener>();
+const streamSubscribers = new Set<DevicesStreamHandlers>();
+
+function fanOutStreamEvent(
+  notify: (handlers: DevicesStreamHandlers) => void
+): void {
+  for (const handlers of Array.from(streamSubscribers)) {
+    try {
+      notify(handlers);
+    } catch {
+      // One throwing subscriber must not break the store or other subscribers.
+    }
+  }
+}
 
 function emit(): void {
   const nextOnline = allPeers.filter((p) => p.status === "online");
@@ -258,6 +271,22 @@ export function useOnlineDevices(): Device[] {
   return useSyncExternalStore(subscribe, getOnlineSnapshot, () => EMPTY_DEVICES);
 }
 
+/**
+ * Subscribe to events from the single app-wide devices stream.
+ * This only registers the handlers and never opens a stream. The stream is
+ * opened only by startDevicesStore, so subscribers that mount before the store
+ * starts simply receive nothing until it starts, and no second stream is ever
+ * opened.
+ */
+export function subscribeDeviceEvents(
+  handlers: DevicesStreamHandlers
+): () => void {
+  streamSubscribers.add(handlers);
+  return () => {
+    streamSubscribers.delete(handlers);
+  };
+}
+
 /** Subscribe to Online -> Offline transitions for the toast (REQ-MDV-097). */
 export function subscribeDeviceOffline(fn: OfflineListener): () => void {
   offlineListeners.add(fn);
@@ -276,6 +305,9 @@ export function __setDevicesForTest(peers: Device[]): void {
 export function resetDevicesStore(): void {
   streamHandle?.close();
   streamHandle = null;
+  // The subscriber set is intentionally kept: mounted components unsubscribe
+  // on their own unmount, and must keep receiving events after a re-login
+  // starts the stream again.
   if (allPeers.length > 0 || onlinePeers.length > 0) {
     allPeers = [];
     emit();
@@ -324,33 +356,41 @@ export function startDevicesStore(): () => void {
         hadError = false;
         syncFromServer(false);
       }
+      fanOutStreamEvent((h) => h.onOpen?.());
     },
     onError() {
       hadError = true;
+      fanOutStreamEvent((h) => h.onError?.());
     },
     onStatus(ev) {
       const idx = allPeers.findIndex((p) => p.id === ev.id);
-      if (idx < 0) {
-        return;
+      if (idx >= 0) {
+        const prev = allPeers[idx]!;
+        const next: Device = {
+          ...prev,
+          status: ev.status,
+          last_seen: ev.last_seen ?? prev.last_seen,
+          version: ev.version ?? prev.version,
+          features: ev.features ?? prev.features,
+          missing: ev.missing ?? prev.missing,
+          counts: ev.status === "online" ? ev.counts ?? prev.counts : undefined,
+          connection: ev.connection ?? prev.connection,
+          unlinked_remotely: ev.unlinked_remotely,
+        };
+        allPeers = allPeers.slice();
+        allPeers[idx] = next;
+        emit();
+        if (prev.status === "online" && next.status === "offline") {
+          for (const fn of offlineListeners) fn(next);
+        }
       }
-      const prev = allPeers[idx]!;
-      const next: Device = {
-        ...prev,
-        status: ev.status,
-        last_seen: ev.last_seen ?? prev.last_seen,
-        version: ev.version ?? prev.version,
-        features: ev.features ?? prev.features,
-        missing: ev.missing ?? prev.missing,
-        counts: ev.status === "online" ? ev.counts ?? prev.counts : undefined,
-        connection: ev.connection ?? prev.connection,
-        unlinked_remotely: ev.unlinked_remotely,
-      };
-      allPeers = allPeers.slice();
-      allPeers[idx] = next;
-      emit();
-      if (prev.status === "online" && next.status === "offline") {
-        for (const fn of offlineListeners) fn(next);
-      }
+      fanOutStreamEvent((h) => h.onStatus?.(ev));
+    },
+    onPairing(req) {
+      fanOutStreamEvent((h) => h.onPairing?.(req));
+    },
+    onPairingClosed(ev) {
+      fanOutStreamEvent((h) => h.onPairingClosed?.(ev));
     },
     onLinked(peer) {
       const exists = allPeers.some((p) => p.id === peer.id);
@@ -358,10 +398,12 @@ export function startDevicesStore(): () => void {
         ? allPeers.map((p) => (p.id === peer.id ? peer : p))
         : [...allPeers, peer];
       emit();
+      fanOutStreamEvent((h) => h.onLinked?.(peer));
     },
     onUnlinked(id) {
       allPeers = allPeers.filter((p) => p.id !== id);
       emit();
+      fanOutStreamEvent((h) => h.onUnlinked?.(id));
     },
   });
 

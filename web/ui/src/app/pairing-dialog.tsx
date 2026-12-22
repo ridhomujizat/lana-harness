@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import {
   declinePairing,
   getPairing,
-  openDevicesStream,
+  subscribeDeviceEvents,
 } from "../api/devices";
 import type { PairRequest } from "../api/devices";
 import { Button, Modal } from "../ui/gr8r";
@@ -41,7 +41,7 @@ export function PairingDialog() {
       })
       .catch(() => {});
 
-    const stream = openDevicesStream({
+    const unsubscribe = subscribeDeviceEvents({
       onPairing(req) {
         setRequest(req);
       },
@@ -51,7 +51,7 @@ export function PairingDialog() {
     });
     return () => {
       active = false;
-      stream.close();
+      unsubscribe();
     };
   }, []);
 
