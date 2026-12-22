@@ -377,7 +377,7 @@ func (s *Server) pumpWSWorkbenchChat(ctx context.Context, id, topic, sessionID s
 			if !ok {
 				return
 			}
-			if !send(id, topic, "chat", update) {
+			if !send(id, topic, "chat", json.RawMessage(update)) {
 				return
 			}
 		}
@@ -409,7 +409,39 @@ func (s *Server) pumpWSRemoteSSE(ctx context.Context, id, topic, deviceID, requi
 		send(id, topic, "error", map[string]string{"message": "laptop offline"})
 		return
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.BaseURL+remotePath, nil)
+
+	streamCtx, streamCancel := context.WithCancel(ctx)
+	defer streamCancel()
+
+	// Cancel upstream remote SSE immediately when this laptop disconnects,
+	// unlinks, or transitions offline (even if the browser hasn't sent unsub).
+	if rt.Bus != nil {
+		busCh, unsubBus := rt.Bus.Subscribe()
+		defer unsubBus()
+		// Re-check status after subscribing to eliminate any subscribe race.
+		if cur, curOK := rt.Monitor.Get(deviceID); !curOK || !cur.Connected || cur.Status != "online" {
+			send(id, topic, "error", map[string]string{"message": "laptop offline"})
+			return
+		}
+		go func() {
+			for {
+				select {
+				case <-streamCtx.Done():
+					return
+				case ev, ok := <-busCh:
+					if !ok {
+						return
+					}
+					if isDeviceDisconnectedEvent(ev, deviceID) {
+						streamCancel()
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, ep.BaseURL+remotePath, nil)
 	if err != nil {
 		send(id, topic, "error", map[string]string{"message": err.Error()})
 		return
@@ -426,6 +458,12 @@ func (s *Server) pumpWSRemoteSSE(ctx context.Context, id, topic, deviceID, requi
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	// Force-close body on streamCtx cancellation so scanner.Scan unblocks at once.
+	stopClose := context.AfterFunc(streamCtx, func() {
+		_ = resp.Body.Close()
+	})
+	defer stopClose()
+
 	if resp.StatusCode != http.StatusOK {
 		send(id, topic, "error", map[string]string{"message": "remote stream refused"})
 		return
@@ -438,6 +476,9 @@ func (s *Server) pumpWSRemoteSSE(ctx context.Context, id, topic, deviceID, requi
 	eventName := "message"
 	var dataLines []string
 	flush := func() bool {
+		if streamCtx.Err() != nil {
+			return false
+		}
 		if len(dataLines) == 0 {
 			eventName = "message"
 			return true
@@ -452,6 +493,9 @@ func (s *Server) pumpWSRemoteSSE(ctx context.Context, id, topic, deviceID, requi
 		return send(id, topic, name, raw)
 	}
 	for scanner.Scan() {
+		if streamCtx.Err() != nil {
+			break
+		}
 		line := strings.TrimSuffix(scanner.Text(), "\r")
 		if line == "" {
 			if !flush() {

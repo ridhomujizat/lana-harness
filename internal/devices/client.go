@@ -416,7 +416,9 @@ func (c *Client) doPeerJSON(ctx context.Context, peer Peer, method, path string,
 			break
 		}
 	}
-	if c.OnFailed != nil && path != "/v1/peer/disconnect" {
+	// Status polls are managed by Monitor.recordFailure (OfflineThreshold = 3);
+	// do not immediately disconnect on a single poll failure.
+	if c.OnFailed != nil && path != "/v1/peer/disconnect" && path != "/v1/peer/status" {
 		c.OnFailed(peer.ID)
 	}
 	if lastErr != nil {

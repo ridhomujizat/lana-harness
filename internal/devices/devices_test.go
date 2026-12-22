@@ -299,6 +299,9 @@ func TestManualConnectDisconnectAndNoFallback(t *testing.T) {
 	client := NewClient(s, paths)
 	bus := NewBus()
 	mon := NewMonitor(s, client, bus)
+	// Match production cmd/lana/devices.go wiring: client.OnFailed = mon.MarkFailed
+	// must NOT bypass OfflineThreshold=3 during /v1/peer/status polls.
+	client.OnFailed = mon.MarkFailed
 
 	// 1. Disconnected at startup: PollAll sends ZERO requests.
 	mon.PollAll(context.Background())

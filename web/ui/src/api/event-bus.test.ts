@@ -3,7 +3,14 @@ import {
   __setSharedEventBusForTest,
   resetEventBus,
 } from "./event-bus";
-import { resetDevicesStore, startDevicesStore, subscribeDeviceEvents } from "./devices";
+import {
+  getOnlineDevicesSnapshot,
+  resetDevicesStore,
+  startDevicesStore,
+  subscribeDeviceEvents,
+  subscribeDeviceOffline,
+} from "./devices";
+import { fixtureOfflinePeer, fixtureOnlinePeer } from "../preview/devices-fixtures";
 import { openRoomsStream } from "./rooms";
 import { HIDDEN_RELEASE_MS } from "./visibility";
 import { subscribeWorkbench } from "./workbench";
@@ -195,5 +202,55 @@ describe("shared multiplexed /v1/events/ws bus", () => {
 
     stopChat();
     workflows.close();
+  });
+
+  it("re-syncs devices after tab hidden release so missed offline status is never stale", async () => {
+    fetchSpy
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ peers: [fixtureOnlinePeer] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ peers: [fixtureOfflinePeer] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+
+    const onOffline = vi.fn();
+    const unsubOffline = subscribeDeviceOffline(onOffline);
+    const stop = startDevicesStore();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getOnlineDevicesSnapshot()).toHaveLength(1);
+
+    const first = FakeWebSocket.instances[0]!;
+    first.open();
+    const firstId = first.sent.find((m) => m.op === "sub" && m.topic === "devices")!.id;
+    first.receive({ id: firstId, topic: "devices", event: "ready", data: {} });
+
+    // Hide tab for 15s: shared WS releases and notifies devices store.
+    setVisibility("hidden");
+    await vi.advanceTimersByTimeAsync(HIDDEN_RELEASE_MS);
+    expect(first.readyState).toBe(FakeWebSocket.CLOSED);
+
+    // Return to tab: WS reconnects, sends ready, and devices store re-syncs from /v1/devices.
+    setVisibility("visible");
+    await vi.advanceTimersByTimeAsync(0);
+    const second = FakeWebSocket.instances[1]!;
+    second.open();
+    const secondId = second.sent.find((m) => m.op === "sub" && m.topic === "devices")!.id;
+    second.receive({ id: secondId, topic: "devices", event: "ready", data: {} });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(getOnlineDevicesSnapshot()).toHaveLength(0);
+    expect(onOffline).toHaveBeenCalledTimes(1);
+    expect(onOffline).toHaveBeenCalledWith(
+      expect.objectContaining({ id: fixtureOfflinePeer.id, status: "offline" })
+    );
+
+    stop();
+    unsubOffline();
   });
 });

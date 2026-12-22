@@ -220,6 +220,9 @@ function openDevicesStream(h: DevicesStreamHandlers): { close(): void } {
       onDisconnect() {
         h.onError?.();
       },
+      onResume() {
+        h.onError?.();
+      },
       onEvent(eventName, data) {
         if (eventName === "device/status" && data && typeof data === "object") {
           h.onStatus?.(data as DeviceStatusEvent);

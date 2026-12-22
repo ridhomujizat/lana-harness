@@ -120,7 +120,17 @@ export function SettingsDevicesPage() {
 
   useEffect(() => {
     void load();
+    let needsResync = false;
     const unsubscribe = subscribeDeviceEvents({
+      onOpen() {
+        if (needsResync) {
+          needsResync = false;
+          void load();
+        }
+      },
+      onError() {
+        needsResync = true;
+      },
       onStatus(ev) {
         setState((cur) => {
           if (!cur) return cur;

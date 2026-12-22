@@ -139,6 +139,13 @@ function ensureVisibility(): void {
         clearSubRetry(sub);
       }
       closeSocketOnly();
+      for (const sub of Array.from(subs.values())) {
+        try {
+          sub.handlers.onDisconnect?.();
+        } catch {
+          /* Isolate throwing subscriber. */
+        }
+      }
     },
     onResume: () => {
       for (const sub of Array.from(subs.values())) {

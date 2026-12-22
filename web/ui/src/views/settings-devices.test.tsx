@@ -302,4 +302,38 @@ describe("SettingsDevicesPage", () => {
       stop();
     }
   });
+
+  it("re-syncs SettingsDevicesPage badge after stream disconnect and reconnect", async () => {
+    FakeEventSource.instances = [];
+    globalThis.EventSource = FakeEventSource as unknown as typeof EventSource;
+    vi.mocked(getDevices)
+      .mockResolvedValueOnce(fixtureDevicesState) // SettingsDevicesPage initial load
+      .mockResolvedValueOnce({
+        ...fixtureDevicesState,
+        peers: [fixtureOfflinePeer],
+      }); // SettingsDevicesPage resync on reconnect
+
+    const stop = startDevicesStore();
+    try {
+      render(<SettingsDevicesPage />);
+      await waitFor(() => {
+        expect(screen.getByText("Connected")).toBeTruthy();
+      });
+
+      const stream = FakeEventSource.instances.find(
+        (es) => es.url === "/v1/devices/stream"
+      )!;
+      act(() => {
+        stream.onerror?.();
+        stream.onopen?.();
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByText("Connected")).toBeNull();
+        expect(screen.getByText("Disconnected")).toBeTruthy();
+      });
+    } finally {
+      stop();
+    }
+  });
 });
