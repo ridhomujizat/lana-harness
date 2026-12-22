@@ -24,6 +24,7 @@ import {
 import { AgentName } from "./agent-avatar";
 import { ActivityTab } from "./knowledge-activity";
 import { GraphTab } from "./knowledge-graph";
+import { SourcesTab } from "./knowledge-sources";
 import { MemoryTab } from "./knowledge-memory";
 import { PagesTab } from "./knowledge-pages";
 import { ReviewTab } from "./knowledge-review";
@@ -31,12 +32,12 @@ import { knowledgeHref } from "./knowledge-shared";
 
 /* REQ-KNU-040, REQ-KNU-041 (spec 31) and spec 48 REQ-KGR-050, -056: the
    Knowledge page. A header with the last run, Upload and Run now, then tabs:
-   Graph (default), Pages, Shared memory, Review, Activity. The vault, sources and
+   Graph (default), Pages, Sources, Shared memory, Review, Activity. The vault, sources and
    consolidation details live at the end of the Activity tab. The status is
    polled while a run is in progress. */
 
-type TabKey = "graph" | "pages" | "memory" | "review" | "activity";
-const TAB_KEYS: TabKey[] = ["graph", "pages", "memory", "review", "activity"];
+type TabKey = "graph" | "pages" | "sources" | "memory" | "review" | "activity";
+const TAB_KEYS: TabKey[] = ["graph", "pages", "sources", "memory", "review", "activity"];
 
 const POLL_MS = 10000;
 
@@ -146,7 +147,7 @@ function KnowledgeDetails({
   return (
     <div className="knowledge-details-grid">
       <Panel
-        title="Vault"
+        title="Knowledge storage"
         actions={
           data.exists ? (
             <Badge tone="green" dot>
@@ -165,7 +166,7 @@ function KnowledgeDetails({
           </p>
           {data.exists ? null : (
             <p className="knowledge-note">
-              The vault has not been created yet; the first ingest creates it.
+              Lana creates this folder when you save your first source.
             </p>
           )}
           <dl className="knowledge-facts">
@@ -412,7 +413,11 @@ export function KnowledgePage({
     }
   }
 
-  const subtitle = tab === "memory" ? "Read project notes and choose what to share with the wiki." : "Everything your agents have learned, drawn as a map.";
+  const subtitle = tab === "memory"
+    ? "Read project notes and choose what to share with the wiki."
+    : tab === "sources"
+      ? "Save notes and articles, then follow them into the pages Lana writes."
+      : "Everything your agents have learned, drawn as a map.";
 
   if (!data) {
     return (
@@ -479,7 +484,7 @@ export function KnowledgePage({
           />
         </div>
         <h2>Shared memory</h2>
-        <MemoryTab wiki={{ agent: "", path: "" }} />
+        <MemoryTab agent="" />
       </main>
     );
   }
@@ -567,6 +572,7 @@ export function KnowledgePage({
         items={[
           { value: "graph", label: "Graph", icon: "share-2" },
           { value: "pages", label: "Pages", count: data.counts.pages },
+          { value: "sources", label: "Sources" },
           { value: "memory", label: "Shared memory" },
           {
             value: "review",
@@ -596,8 +602,10 @@ export function KnowledgePage({
           open={params.open}
           defaultAgent={defaultAgent}
         />
+      ) : tab === "sources" ? (
+        <SourcesTab source={params.source} agent={defaultAgent} reload={reloadToken} />
       ) : tab === "memory" ? (
-        <MemoryTab wiki={{ agent: defaultAgent, path: data.path }} />
+        <MemoryTab agent={defaultAgent} />
       ) : tab === "review" ? (
         <ReviewTab onChanged={() => void fetchStatus(false)} />
       ) : (

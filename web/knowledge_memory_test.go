@@ -17,7 +17,7 @@ type testPublisher struct {
 	vault *knowledge.Vault
 }
 
-func (b *testPublisher) PublishMemory(_ context.Context, agent, title string, data []byte) (core.KnowledgeIngestResult, error) {
+func (b *testPublisher) PublishSource(_ context.Context, agent, title string, data []byte) (core.KnowledgeIngestResult, error) {
 	if agent != "assistant" {
 		return core.KnowledgeIngestResult{}, fmt.Errorf("wrong agent")
 	}

@@ -1,4 +1,4 @@
-// Package knowledge keeps lana's knowledge vault: a plain Obsidian-compatible
+// Package knowledge keeps lana's knowledge vault: a plain Markdown
 // folder of sources and wiki pages plus the generated index and log
 // (REQ-KNW-001–004, -010–013, -020).
 package knowledge

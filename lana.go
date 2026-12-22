@@ -2924,3 +2924,9 @@ func jobAgeLabel(d time.Duration) string {
 		return fmt.Sprintf("%dd", int(d.Hours()/24))
 	}
 }
+
+// KnowledgeLibrary returns the local dashboard's library when knowledge is enabled.
+func (rt *Runtime) KnowledgeLibrary() core.KnowledgeLibrary {
+	library, _ := rt.knowledgeAdmin().(core.KnowledgeLibrary)
+	return library
+}

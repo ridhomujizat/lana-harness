@@ -2120,10 +2120,26 @@ export function mockApi(method: string, url: URL, body?: unknown): MockResult {
     case "questions":
       return { status: 200, body: questionAnswerFixture };
     case "knowledge": {
+      if (at(2) === "rules") return { status: 200, body: m === "PUT" ? body : {
+        revision: "preview", text: "# Pedoman wiki\n\nTulis keputusan dalam bahasa Indonesia. Sertakan sumber, tanggal dan alasan. Gunakan [[Judul]] untuk menghubungkan topik terkait.",
+      } };
+      if (at(2) === "clip") return { status: 200, body: { title: "Dokumentasi proyek", text: "Catatan rilis untuk ditinjau." } };
+      if (at(2) === "sources" || at(2) === "source") {
+        const list = ["Keputusan alur kerja.md", "Catatan rapat tim.txt", "Panduan rilis Lana.md", "Hasil pengujian proxy.md", "Daftar istilah.md"].map((file, i) => ({
+          path: "sources/" + file, updated: world - i * DAY, status: i === 2 ? "pending" : "done",
+        }));
+        if (m === "POST") return { status: 200, body: { path: list[0]?.path, queued: true } };
+        if (at(2) === "sources") return { status: 200, body: list };
+        const item = list.find((s) => s.path === url.searchParams.get("path")) ?? list[0];
+        return { status: 200, body: { ...item,
+          text: "Tim menyepakati alur kerja untuk perubahan yang dikerjakan beberapa agent secara bersamaan.\n\n## Keputusan\n\nGunakan satu worktree per fitur. Setiap branch dimulai dari `origin/development` terbaru.\n\n## Kenapa dipisah?\n\nAgent bisa menguji perubahan tanpa mengganggu pekerjaan lain. Simpan hasil pengujian bersama keputusan yang diambil.\n\n## Sebelum menggabungkan perubahan\n\n1. Perbarui referensi remote.\n2. Periksa perubahan yang masuk sejak tes terakhir.\n3. Jalankan tes yang relevan di worktree fitur.",
+          pages: [{ path: "wiki/Alur pengembangan.md", title: "Alur pengembangan" }, { path: "wiki/Worktree.md", title: "Worktree" }],
+        } };
+      }
       if (at(2) === "memory") {
         const project = { id: "lana-harness", readers: ["claude", "codex", "agy", "lana:assistant"], writers: ["claude", "codex"] };
         if (at(3) === "projects") return { status: 200, body: [project] };
-        if (at(3) === "publish") return { status: 200, body: { queued: true, duplicate: false, path: "sources/Memory demo.md" } };
+        if (at(3) === "publish") return { status: 200, body: { queued: true, duplicate: false, path: "sources/Keputusan alur kerja.md" } };
         const notes = [
           ["aturan-branch-baru", "claude", "Mulai setiap fitur dari origin/development terbaru. Gunakan worktree terpisah supaya perubahan lokal tetap aman.",
             "## Kenapa pakai worktree?\nBeberapa agent bisa mengerjakan proyek yang sama secara bersamaan. Dengan folder terpisah, tiap agent punya branch dan perubahan lokal sendiri.\n\n## Langkah awal\n1. Periksa pekerjaan yang sedang berjalan dengan `git worktree list`.\n2. Perbarui referensi remote dengan `git fetch origin`.\n3. Buat branch fitur dari `origin/development`."],

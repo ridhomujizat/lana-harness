@@ -212,3 +212,19 @@ func TestWebFetchBlocksMetadataURL(t *testing.T) {
 		t.Fatalf("err=%v want blocked address", err)
 	}
 }
+
+func TestArticleClipGuard(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:80", "10.2.0.1:443", "[::1]:80", "[::ffff:192.168.4.1]:443", "100.80.1.1:80", "169.254.169.254:80"} {
+		if err := publicArticleAddress("tcp", addr, nil); err == nil {
+			t.Fatalf("allowed %s", addr)
+		}
+	}
+	if err := publicArticleAddress("tcp", "8.8.8.8:443", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"file:///tmp/note", "http://user@example.org/page", "https://example.org:445", "http://127.0.0.1/"} {
+		if _, _, err := ClipArticle(t.Context(), raw); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}

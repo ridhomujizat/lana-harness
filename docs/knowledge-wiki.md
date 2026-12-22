@@ -1,47 +1,44 @@
-# Building a wiki from project notes
+# Knowledge in Lana
 
-Lana uses the [LLM wiki pattern](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f). Keep original evidence, let the knowledge agent maintain linked Markdown pages, and inspect the results in Knowledge or Obsidian. The [MindStudio walkthrough](https://www.mindstudio.ai/blog/andrej-karpathy-llm-wiki-obsidian-codeex-second-brain) describes a similar workflow with a separate automation.
+Use **Knowledge** in the local owner dashboard to collect sources, read linked pages, and manage what the knowledge agent writes. Lana stores Markdown and builds the index locally. The model configured for the knowledge agent processes the material you submit.
 
-[Desktop](../design/export/knowledge-memory.png) · [Publication review](../design/export/knowledge-memory-review.png) · [Mobile](../design/export/knowledge-memory-mobile.png)
+[Source reader](../design/export/knowledge-sources.png) · [Add source](../design/export/knowledge-add-source.png) · [Wiki rules](../design/export/knowledge-rules.png) · [Shared memory](../design/export/knowledge-memory.png) · [Mobile](../design/export/knowledge-sources-mobile.png)
 
-## Try one decision
+## Save a source
 
-1. Use a build that includes **Knowledge → Shared memory**. Run `lana memory status` from a bound project. For a new project, follow [shared memory setup](eval/shared-memory.md#set-up-a-project). Claude Code imports are snapshots. Private sessions, unbound folders and external read-only catalogs stay outside the reader.
-2. Run Lana's daemon and open the local owner dashboard. Pick a project and search its notes. **Full note** shows the description and body. **Agent view** shows how the recall hook formats one match. It does not record who actually saw it. **Project access** shows the project's agent permissions.
-3. Select an active decision and choose **Add to wiki**. Review the Markdown and choose **Save and compile**. This sends the note to the configured knowledge agent's model. The global vault can be read beyond the project's reader list. Keep private material in the project. If compilation is unavailable, configure a knowledge agent and check **Knowledge → Activity**.
-4. Inspect the source and watch Activity for failures. When compilation finishes, find the resulting topic, project or person in **Pages** and explore its links in **Graph**. Ask a Lana agent with knowledge tools to explain the decision, cite the source, and flag conflicts.
-5. To keep a useful answer, review it, add supporting links, then save it as Markdown in the inbox. Review the new pages and the periodic lint report for missing links or contradictory claims.
+Start the Lana daemon with a configured knowledge agent. Choose one of the following ways to add information.
 
-Publication stores a versioned snapshot with the project, note ID, revision, writer, date, optional expiry, description and body. A stale or expired selection is rejected. Repeating a successful publication of the same revision reuses the source. A newer revision becomes another source. Archiving or expiring the original does not retract evidence already copied into the wiki.
+- **Sources → Add source** opens a note editor. Give your note a title, enter Markdown, and select **Save and compile**. Use this for a decision, a journal excerpt, or a useful answer from a chat.
+- **Sources → Add source → Public article URL** fetches the readable content of a public article. Select **Preview article**. Review the converted Markdown, keep its origin URL, and edit the text before saving. The preview alone does not add the article or send it to the model. For a page behind a login or requiring JavaScript, paste the relevant text instead.
+- **Upload** accepts Markdown, text, HTML and PDF files up to 30 MB each. The daemon processes uploads through its inbox. If a file is still waiting, check **Activity** and refresh **Sources** after processing.
+- **Shared memory** shows the managed projects on this device. Select an active project note, choose **Add to wiki**, review the Markdown and select **Save and compile**. Use **Read source** to see the saved version inside Lana.
 
-## Use the same folder in Obsidian
+**Sources** shows queued, compiled and failed entries. While work is queued, the list refreshes every five seconds while open. Search by title, read the original in sections, or switch to **Raw Markdown**. PDFs use the browser's PDF viewer. A saved source stays available even if compilation fails.
 
-Expand **Use with Obsidian** on the Shared memory tab. On the daemon's computer, open the displayed folder as an Obsidian vault once. The default is `$LANA_HOME/knowledge`, usually `~/.lana/knowledge`. The [Obsidian links](https://help.obsidian.md/uri) in Lana use absolute paths on that computer.
+## Follow the evidence
 
-| Location | Purpose |
-| --- | --- |
-| `inbox/` | Incoming clips and notes. Set this as the Web Clipper template's destination. |
-| `sources/` | Original evidence saved by Lana. Leave these files unchanged. |
-| `wiki/` | Compiled pages with source references and links such as `[[Branch policy]]`. |
-| `KNOWLEDGE.md` | Editable conventions for the compiler. |
-| `index.md` | Generated catalog. Lana regenerates it after page changes. |
-| `log.md` | Append-only record of changes and upkeep. |
-| `journal/` | Journal entries maintained by Lana's existing knowledge passes. |
+1. Open a compiled source. **Pages citing this source** links to related pages.
+2. In **Pages**, search the index and follow links between topics, projects and people. **Original sources** opens the evidence behind a page. **Ask** starts a conversation with a Lana agent.
+3. Explore connections in **Graph**, including source nodes. Use **Review** for pending proposals.
+4. Check **Activity** for changes, failures and the latest lint report. **Run now** starts a consolidation pass.
 
-With a knowledge agent configured, the daemon normally scans the inbox every five minutes. Drop regular Markdown, text, HTML or PDF files directly into it. A newly changed file waits at least ten seconds. Once saved as a source, the inbox copy is removed. Compilation runs in the background. Check Activity if a source fails. Do not drop files directly into `sources/` to request compilation.
+To adjust how future sources are compiled, go to **Sources → Wiki rules**. For example, ask Lana to write in Indonesian, cite decisions with their dates, link each person to the relevant project, and flag unresolved contradictions. Saving rules leaves existing pages unchanged. Only the local owner can edit the rules. If a second editor saved a newer revision, copy your draft and reopen the editor before merging changes.
 
-For contacts, keep one linked person page per person. An example convention for `KNOWLEDGE.md` is “When a meeting names a contact, update the existing person page with a dated interaction, its source, and the related project. Keep uncertain identities separate.” This uses the existing person and journal features. There is no separate CRM collection, automatic Git push, or ingestion of every private conversation.
+## Sharing and context
 
-## Context and verification
+A project keeps its own reader and writer permissions. The shared wiki can be read beyond that list. Keep private material in the project. Publication copies the selected revision, including project ID, note ID, last writer, update date, optional expiry, description and body. Lana rejects stale or expired selections. Publishing the same successful revision again reuses its source. A later revision becomes a new source. Archiving or expiring the original does not retract an existing wiki copy.
 
-Claude Code, Codex, Antigravity and Lana continue using the same per-project recall path. Up to three matching project summaries of 240 Unicode characters each may be added automatically. The wiki and its index are never appended by the shared-memory hook. External clients do not gain general access to the global wiki through publication.
+**Agent view** shows how the shared memory hook formats one match. The hook sends up to three summaries of 240 Unicode characters each and never adds the full wiki to every prompt. External clients keep their existing project scope. See [shared memory setup](eval/shared-memory.md#set-up-a-project) for initial client configuration.
 
-Run the following from the project development shell with the dashboard dependencies installed.
+Existing files remain under the configured knowledge directory, normally `$LANA_HOME/knowledge`. The dashboard uses the same sources, pages, rules, index and log. No folder conversion or external application is required.
+
+## Verification
+
+Run in the project development shell with dashboard dependencies installed.
 
 ```sh
-go test ./internal/sharedmemory ./web ./agent/knowledge -run 'TestOwnerCatalog|TestMemoryPublication|TestMemorySource'
-go test ./internal/sharedmemory -run '^$' -bench BenchmarkOwnerCatalog
+go test ./internal/sharedmemory ./web ./agent/knowledge ./tools -run 'TestLibrary|TestOwnerCatalog|TestMemoryPublication|TestMemorySource|TestArticleClip'
 (cd web/ui && npx vitest run src/views/knowledge*.test.tsx)
 ```
 
-The compiler integration test uses a simulated model and real temporary Markdown and SQLite storage. The benchmark measures local searches across 100 synthetic notes of about 2 KB each and reading a single note. It excludes HTTP, browser rendering and model calls.
+The integration tests use temporary Markdown and SQLite storage and a simulated model. The design follows the [LLM wiki pattern](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f).

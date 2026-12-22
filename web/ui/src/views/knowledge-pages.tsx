@@ -23,6 +23,7 @@ import {
   journalTitle,
   knowledgeHref,
   makeScopeColors,
+  openHref,
   pageBody,
   pageHref,
   plainLinks,
@@ -121,6 +122,7 @@ export function PageReader({
       const resolved = doc ? resolveTarget(doc, target) : "";
       const text =
         written === target ? journalTitle(target, label) || written : written;
+      if (!deviceId && target.startsWith("sources/")) return <a href={openHref(target)}>{text}</a>;
       if (!resolved) {
         return (
           <span className="kg-wikilink is-broken" title="No page with this title yet">
@@ -134,7 +136,7 @@ export function PageReader({
         </a>
       );
     },
-    [doc, label]
+    [doc, label, deviceId]
   );
 
   if (error) {
@@ -160,6 +162,7 @@ export function PageReader({
   const scope = doc.scope;
   const agent = scope && scope !== "shared" ? scope : defaultAgent;
   const incoming = doc.links_in || [];
+  const originals = deviceId ? [] : (doc.sources || []).filter((item) => item.startsWith("sources/"));
   return (
     <article className="kg-reader" aria-label={displayTitle(doc.path, doc.title, label)}>
       <div className="kg-reader-top">
@@ -207,6 +210,12 @@ export function PageReader({
       <div className="kg-reader-body knowledge-report">
         <Markdown text={pageBody(doc.markdown)} wikiLink={renderLink} />
       </div>
+      {originals.length > 0 && (
+        <section className="kg-backlinks">
+          <h3 className="kg-lbl">Original sources</h3>
+          <ul>{originals.map((path) => <li key={path}><a className="kg-backlink" href={openHref(path)}>{path.slice(8)}</a></li>)}</ul>
+        </section>
+      )}
       <section className="kg-backlinks">
         <h3 className="kg-lbl">Linked from · {incoming.length}</h3>
         {incoming.length === 0 ? (

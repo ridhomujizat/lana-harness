@@ -453,7 +453,7 @@ export function ActivityTab({
       </div>
       <details className="ka-details">
         <summary>
-          <Ic name="settings-2" size={14} /> Details: vault, sources, consolidation
+          <Ic name="settings-2" size={14} /> Storage, sources and consolidation
           {status.sources_failed && status.sources_failed.length ? (
             <Badge tone="red">{status.sources_failed.length} failed</Badge>
           ) : null}

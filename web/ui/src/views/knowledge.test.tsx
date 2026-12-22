@@ -178,12 +178,13 @@ beforeEach(() => {
 });
 
 describe("knowledge page shell (AC-KNU-008, AC-KGR-006)", () => {
-  it("opens on the graph tab with the five tabs", async () => {
+  it("opens on the graph tab with the six tabs", async () => {
     render(<KnowledgePage />);
     const tabs = await screen.findAllByRole("tab");
     expect(tabs.map((tab) => tab.textContent)).toEqual([
       "Graph",
       "Pages42",
+      "Sources",
       "Shared memory",
       "Review",
       "Activity",

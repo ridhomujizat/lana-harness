@@ -73,12 +73,17 @@ export function knowledgeHref(params: Record<string, string | undefined>): strin
 }
 
 export function pageHref(path: string): string {
+  if (path.startsWith("sources/")) return openHref(path);
   return knowledgeHref({ tab: "pages", page: path });
 }
 
 /* A wikilink target from the log or a page whose path is unknown: the Pages
    tab resolves it (a path when it has a slash, else a title). */
 export function openHref(target: string): string {
+  if (target.startsWith("sources/")) {
+    const source = /\.(md|pdf|txt)$/i.test(target) ? target : target + ".md";
+    return knowledgeHref({ tab: "sources", source });
+  }
   return knowledgeHref({ tab: "pages", open: target });
 }
 

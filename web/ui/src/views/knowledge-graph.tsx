@@ -666,6 +666,8 @@ export function GraphTab({
           if (node.kind === "hub") {
             setScope(node.scope);
             setSelected("");
+          } else if (node.id.startsWith("sources/")) {
+            window.location.hash = openHref(node.id);
           } else {
             setSelected(node.id);
           }
@@ -751,6 +753,10 @@ export function GraphTab({
   }, [hovered, selected, redraw]);
 
   function focusNode(id: string) {
+    if (id.startsWith("sources/")) {
+      window.location.hash = openHref(id);
+      return;
+    }
     const instance = instanceRef.current;
     const node = data?.nodes.find((item) => item.id === id);
     setSelected(id);

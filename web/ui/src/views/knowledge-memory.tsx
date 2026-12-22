@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useKnowledgeResource } from "../api/knowledge-resource";
 import { errorMessage, request } from "../api/client";
 import { Markdown } from "../lib/markdown";
 import { Button, EmptyState, SearchInput, Select } from "../ui/gr8r";
 import { knowledgeHref, openHref } from "./knowledge-shared";
 
-const base = "/v1/knowledge/memory/";
 type Project = { id: string; readers: string[]; writers: string[] };
 type Note = {
   id: string;
@@ -19,47 +19,6 @@ type Note = {
 };
 type Publication = { path: string; queued: boolean; duplicate: boolean };
 
-type Wiki = { agent: string; path: string };
-
-function obsidianHref(vault: string, file: string) {
-  return "obsidian://open?path=" + encodeURIComponent(vault.replace(/[/\\]$/, "") + "/" + file);
-}
-
-function ObsidianGuide({ path }: { path: string }) {
-  return (
-    <details className="kg-obsidian">
-      <summary>Use with Obsidian</summary>
-      <p>On the device running Lana, open this folder as a vault once.</p>
-      <code>{path}</code>
-      <p>Save Web Clipper files in <code>inbox/</code>. Lana moves processed clips into <code>sources/</code> and builds linked pages in <code>wiki/</code>. Only clip material you want to share with your knowledge agent.</p>
-      <div className="kg-toolbar">
-        <a href={obsidianHref(path, "index.md")}>Open index</a>
-        <a href={obsidianHref(path, "KNOWLEDGE.md")}>Edit wiki rules</a>
-        <a href={obsidianHref(path, "log.md")}>Read log</a>
-      </div>
-    </details>
-  );
-}
-
-// Changing the project, search or note hides stale results immediately.
-function useMemory<T>(path: string, delay = 0): { data?: T; error?: string } {
-  const [result, setResult] = useState<{ path: string; data?: T; error?: string }>();
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    const timer = window.setTimeout(() => {
-      request<T>("GET", base + path, undefined, { signal })
-        .then((data) => { if (!signal.aborted) setResult({ path, data }); })
-        .catch((e) => { if (!signal.aborted) setResult({ path, error: errorMessage(e) }); });
-    }, delay);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [path, delay]);
-  return result?.path === path ? result : {};
-}
-
 function writer(name: string) {
   const names = new Map([
     ["claude", "Claude Code"], ["codex", "Codex"], ["agy", "Antigravity"],
@@ -72,7 +31,7 @@ function title(id: string) {
   return id.replace(/[-_]+/g, " ").replace(/^./, (c) => c.toUpperCase());
 }
 
-function PublicationAction({ note, project, wiki }: { note: Note; project: string; wiki: Wiki }) {
+function PublicationAction({ note, project, agent }: { note: Note; project: string; agent: string }) {
   const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Publication>();
@@ -81,7 +40,7 @@ function PublicationAction({ note, project, wiki }: { note: Note; project: strin
     setBusy(true);
     setError("");
     try {
-      setResult(await request<Publication>("POST", base + "publish", {
+      setResult(await request<Publication>("POST", "/v1/knowledge/memory/publish", {
         project, id: note.id, revision: note.revision,
       }));
     } catch (e) {
@@ -92,11 +51,11 @@ function PublicationAction({ note, project, wiki }: { note: Note; project: strin
   }
 
   if (!note.active) return null;
-  if (!wiki.agent) return <p>Configure a knowledge agent to add this note to the wiki.</p>;
+  if (!agent) return <p>Configure a knowledge agent to add this note to the wiki.</p>;
   if (result) return (
     <div role="status">
-      {result.queued ? "Source saved. Wiki compilation queued." : "This version is already in the vault."}
-      {" "}<a href={obsidianHref(wiki.path, result.path)}>Open source in Obsidian</a>
+      {result.queued ? "Source saved. Wiki compilation queued." : "This version is already in Lana."}
+      {" "}<a href={openHref(result.path)}>Read source</a>
       {" · "}<a href={knowledgeHref({ tab: "activity" })}>Activity</a>
     </div>
   );
@@ -104,7 +63,7 @@ function PublicationAction({ note, project, wiki }: { note: Note; project: strin
   return (
     <section className="kg-publish">
       <strong>Share this version beyond {project}?</strong>
-      <p>The full note will be saved in the shared vault and sent to the model used by {wiki.agent}.
+      <p>The full note will be saved in the shared wiki and sent to the model used by {agent}.
         Other agents can find the resulting pages. Editing, archiving or expiring the original will not remove this copy.</p>
       <details>
         <summary>Review Markdown</summary>
@@ -112,15 +71,15 @@ function PublicationAction({ note, project, wiki }: { note: Note; project: strin
       </details>
       {error && <p role="alert">{error}</p>}
       <div className="kg-toolbar">
-        <Button loading={busy} disabled={busy} onClick={publish}>Save and compile</Button>
+        <Button variant="primary" loading={busy} disabled={busy} onClick={publish}>Save and compile</Button>
         <Button variant="secondary" disabled={busy} onClick={() => setReview(false)}>Cancel</Button>
       </div>
     </section>
   );
 }
 
-function MemoryReader({ project, id, wiki }: { project: Project; id: string; wiki: Wiki }) {
-  const { data: note, error } = useMemory<Note>("note?" + new URLSearchParams({ project: project.id, id }));
+function MemoryReader({ project, id, agent }: { project: Project; id: string; agent: string }) {
+  const { data: note, error } = useKnowledgeResource<Note>("memory/note?" + new URLSearchParams({ project: project.id, id }));
   const [preview, setPreview] = useState(false);
   if (error) return <p role="alert">{error}</p>;
   if (!note) return <p role="status">Loading note…</p>;
@@ -164,17 +123,17 @@ function MemoryReader({ project, id, wiki }: { project: Project; id: string; wik
         <p>Can read · {project.readers.map(writer).join(", ") || "No agents"}</p>
         <p>Can write · {project.writers.map(writer).join(", ") || "No agents"}</p>
       </details>
-      <PublicationAction note={note} project={project.id} wiki={wiki} />
+      <PublicationAction note={note} project={project.id} agent={agent} />
     </article>
   );
 }
 
-function Catalog({ project, wiki }: { project: Project; wiki: Wiki }) {
+function Catalog({ project, agent }: { project: Project; agent: string }) {
   const [query, setQuery] = useState("");
   const [source, setSource] = useState("");
   const [filter, setFilter] = useState("Active");
   const [selected, setSelected] = useState("");
-  const { data, error } = useMemory<Note[]>("notes?" + new URLSearchParams({ project: project.id, q: query.trim() }), query ? 250 : 0);
+  const { data, error } = useKnowledgeResource<Note[]>("memory/notes?" + new URLSearchParams({ project: project.id, q: query.trim() }), query ? 250 : 0);
   const notes = data || [];
   const writers = new Set(notes.map((n) => n.source).filter(Boolean));
   if (source) writers.add(source);
@@ -221,7 +180,7 @@ function Catalog({ project, wiki }: { project: Project; wiki: Wiki }) {
           </div>
           <div className="kg-reader-wrap">
             <button className="kg-back" onClick={() => setSelected("")}>← Back to notes</button>
-            <MemoryReader key={current.id + current.revision} id={current.id} project={project} wiki={wiki} />
+            <MemoryReader key={current.id + current.revision} id={current.id} project={project} agent={agent} />
           </div>
         </div>
       )}
@@ -229,10 +188,10 @@ function Catalog({ project, wiki }: { project: Project; wiki: Wiki }) {
   );
 }
 
-export function MemoryTab({ wiki }: { wiki: Wiki }) {
+export function MemoryTab({ agent }: { agent: string }) {
   const [id, setID] = useState("");
   const [version, setVersion] = useState(0);
-  const { data, error } = useMemory<Project[]>("projects?refresh=" + version);
+  const { data, error } = useKnowledgeResource<Project[]>("memory/projects?refresh=" + version);
   const project = data?.find((p) => p.id === id) || data?.[0];
   return (
     <div className="kg-tab kg-memory">
@@ -241,9 +200,8 @@ export function MemoryTab({ wiki }: { wiki: Wiki }) {
           options={(data || []).map((p) => ({ value: p.id, label: p.id }))} />}
         <Button variant="secondary" icon="refresh-cw" onClick={() => setVersion(version + 1)}>Refresh notes</Button>
       </div>
-      {wiki.path && <ObsidianGuide path={wiki.path} />}
       {error ? <p role="alert">{error}</p> : !data ? <p role="status">Loading projects…</p> : project ? (
-        <Catalog key={project.id} project={project} wiki={wiki} />
+        <Catalog key={project.id} project={project} agent={agent} />
       ) : (
         <EmptyState icon="book-open" title="No shared projects on this device"
           text="Run lana memory init --readers claude,codex,agy my-project in your project folder, then refresh." />

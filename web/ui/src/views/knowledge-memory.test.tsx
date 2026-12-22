@@ -8,7 +8,6 @@ vi.mock("../api/client", async (orig) => ({
   request: vi.fn(),
 }));
 
-const wiki = { agent: "assistant", path: "/vault/project notes" };
 const base = "/v1/knowledge/memory/";
 const note = {
   id: "branch", description: "Branch policy", source: "codex", updated: "2026-12-03",
@@ -29,7 +28,7 @@ beforeEach(() => {
 
 describe("Shared memory", () => {
   it("shows the actual preview and publishes only the reviewed version after confirmation", async () => {
-    render(<MemoryTab wiki={wiki} />);
+    render(<MemoryTab agent="assistant" />);
     expect(await screen.findByText("details")).toBeTruthy();
     fireEvent.click(screen.getByText("Agent view"));
     expect(screen.getByText(note.preview)).toBeTruthy();
@@ -38,13 +37,13 @@ describe("Shared memory", () => {
     expect(screen.getByText(/Other agents can find/)).toBeTruthy();
     expect(vi.mocked(request).mock.calls.some(([method]) => method === "POST")).toBe(false);
     fireEvent.click(screen.getByText("Save and compile"));
-    const source = await screen.findByText("Open source in Obsidian");
-    expect(source.getAttribute("href")).toBe("obsidian://open?path=%2Fvault%2Fproject%20notes%2Fsources%2FBranch%20%231.md");
+    const source = await screen.findByText("Read source");
+    expect(source.getAttribute("href")).toBe("#/knowledge?tab=sources&source=sources%2FBranch+%231.md");
     expect(request).toHaveBeenCalledWith("POST", base + "publish", { project: "demo", id: "branch", revision: "abc" });
   });
 
   it("keeps expired notes readable and out of automatic recall and publication", async () => {
-    render(<MemoryTab wiki={wiki} />);
+    render(<MemoryTab agent="assistant" />);
     await screen.findByText("details");
     fireEvent.click(screen.getByText("Expired"));
     await screen.findByRole("heading", { name: "Old" });
@@ -54,7 +53,7 @@ describe("Shared memory", () => {
   });
 
   it("allows searching while compilation is unavailable", async () => {
-    render(<MemoryTab wiki={{ agent: "", path: "" }} />);
+    render(<MemoryTab agent="" />);
     await screen.findByText("details");
     expect(screen.queryByText("Add to wiki")).toBeNull();
     fireEvent.change(screen.getByLabelText("Search notes"), { target: { value: "a & b" } });

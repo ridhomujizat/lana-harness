@@ -818,6 +818,22 @@
 @media (max-width: 900px) {
   .kg-memory .kg-pages-tab.has-page > .kg-toolbar { display: none; }
 }
-.kg-memory .kg-obsidian { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
-.kg-obsidian[open] { padding: 14px 18px; border-radius: 10px; background: var(--surface-2); }
-.kg-obsidian p { max-width: 70ch; margin: 10px 0; }
+
+/* Sources use the same list and reader as Pages. */
+.kg-library .kg-row, .kg-library .kg-reader-wrap { min-width: 0; overflow-wrap: anywhere; }
+.kg-library .kg-reader-top { flex-wrap: wrap; justify-content: space-between; }
+.kg-library .kg-reader-body { max-width: 70ch; line-height: 1.7; }
+.kg-library .kg-reader-body pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.kg-library iframe { border: 0; width: 100%; height: 66vh; }
+.kg-library .kg-toolbar > :last-child { margin-left: auto; }
+.kg-source-links { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 16px 0; border-bottom: 1px solid var(--border); }
+.kg-source-links h3 { width: 100%; }
+.kg-source-links a { text-decoration: underline; text-underline-offset: 3px; }
+.kg-editor.drawer.full { width: min(600px, 100vw); inset-inline: 0; margin-inline: auto; transform: none; }
+.kg-editor form { display: flex; flex-direction: column; gap: 18px; }
+.kg-editor .textarea { line-height: 1.55; resize: vertical; max-height: 55dvh; }
+.kg-editor p { margin: 0; color: var(--text-2); line-height: 1.6; }
+.kg-editor [role="alert"], .kg-library [role="alert"] { color: var(--red); }
+@media (max-width: 900px) {
+  .kg-library.has-page > .kg-toolbar .kg-search { display: none; }
+}

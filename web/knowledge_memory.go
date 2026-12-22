@@ -59,8 +59,8 @@ func (s *Server) memoryNote(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, n)
 }
 
-type memoryPublisher interface {
-	PublishMemory(ctx context.Context, agent, title string, data []byte) (core.KnowledgeIngestResult, error)
+type sourcePublisher interface {
+	PublishSource(ctx context.Context, agent, title string, data []byte) (core.KnowledgeIngestResult, error)
 }
 
 func (s *Server) publishMemory(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +82,12 @@ func (s *Server) publishMemory(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, 409, "conflict", "Note changed or expired. Refresh and review it again.")
 		return
 	}
-	publisher, ok := s.knowledgeBackend.(memoryPublisher)
+	title, data := n.WikiSource(in.Project)
+	s.saveKnowledgeSource(w, r, title, data)
+}
+
+func (s *Server) saveKnowledgeSource(w http.ResponseWriter, r *http.Request, title string, data []byte) {
+	publisher, ok := s.knowledgeBackend.(sourcePublisher)
 	if !ok {
 		writeAPIError(w, 503, "unavailable", "Knowledge is unavailable.")
 		return
@@ -92,10 +97,9 @@ func (s *Server) publishMemory(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, 503, "unavailable", "Configure a knowledge agent before adding a source.")
 		return
 	}
-	title, data := n.WikiSource(in.Project)
-	result, err := publisher.PublishMemory(r.Context(), status.Agent, title, data)
+	result, err := publisher.PublishSource(r.Context(), status.Agent, title, data)
 	if err != nil {
-		s.writeKnowledgeDomainError(w, "publish memory", err)
+		s.writeKnowledgeDomainError(w, "publish source", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"path": result.Path, "queued": result.Queued, "duplicate": result.Duplicate})
