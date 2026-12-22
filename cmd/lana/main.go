@@ -80,6 +80,8 @@ func run(args []string) int {
 		return cmdChat(args[1:])
 	case "agent":
 		return cmdAgent(args[1:])
+	case "memory":
+		return cmdMemory(args[1:])
 	case "mcp":
 		return cmdMCP(args[1:])
 	case "skill":
@@ -115,7 +117,7 @@ func help() {
 	if term.IsTerminal(os.Stdout.Fd()) {
 		fmt.Print("\n" + tui.LogoText() + "\n")
 	}
-	fmt.Print("lana - personal coding agent\n\n  lana init [--force] [--yes] [--provider openai|openrouter|deepseek|anthropic|claude-code] [--fallback <provider>/<model>]\n  lana run [--agent <name>] [--output text|json|stream-json] [--ask] [prompt...]\n  lana config check|path|edit\n  lana chat [--agent <name>] [--yolo] [--continue] [--resume <id>] [--verbose]\n  lana agent new <name> [--template assistant|worker|coder] [--model provider:model] [--yes]\n  lana agent list | edit <name> [persona|user|memory] | show <name> [--prompt]\n  lana mcp list | tools <server> | proxy [server ...]\n  lana skill list | new <name> | show <name> [--agent <name>]\n  lana daemon\n  lana service install|uninstall|status\n  lana web reset-login\n  lana workbench serve | stop\n  lana claude mcp-sync --account <name>\n  lana update rollback\n  lana --version\n")
+	fmt.Print("lana - personal coding agent\n\n  lana init [--force] [--yes] [--provider openai|openrouter|deepseek|anthropic|claude-code] [--fallback <provider>/<model>]\n  lana run [--agent <name>] [--output text|json|stream-json] [--ask] [prompt...]\n  lana config check|path|edit\n  lana chat [--agent <name>] [--yolo] [--continue] [--resume <id>] [--verbose]\n  lana agent new <name> [--template assistant|worker|coder] [--model provider:model] [--yes]\n  lana agent list | edit <name> [persona|user|memory] | show <name> [--prompt]\n  lana memory init|status|import|search|read|write|hooks|hook|mcp\n  lana mcp list | tools <server> | proxy [server ...]\n  lana skill list | new <name> | show <name> [--agent <name>]\n  lana daemon\n  lana service install|uninstall|status\n  lana web reset-login\n  lana workbench serve | stop\n  lana claude mcp-sync --account <name>\n  lana update rollback\n  lana --version\n")
 }
 
 func homeDir() (string, error) { return config.HomeDir(nil) }
@@ -906,7 +908,7 @@ func cmdRun(args []string) int {
 		fmt.Fprintf(os.Stderr, "· %s is not set; using MockLlm, not a real model\n", missingEnv)
 	}
 	start := time.Now()
-	result, runErr := rt.Run(ctx, lana.Request{Agent: agentName, Prompt: prompt})
+	result, runErr := rt.RunCLI(ctx, lana.Request{Agent: agentName, Prompt: prompt})
 	duration := time.Since(start).Milliseconds()
 	exitCode := 0
 	var payloadError *runError

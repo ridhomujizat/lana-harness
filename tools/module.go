@@ -38,6 +38,7 @@ func (m *Module) Install(b *core.Builder, cfg core.ModuleConfig) error {
 		NewWebSearch(),
 		NewMemoryRead(),
 		NewMemoryWrite(),
+		SharedMemoryTool{}, SharedMemoryTool{Write: true},
 		NewSessionSearch(),
 		NewKnowledgeSearch(),
 		NewKnowledgeRead(),

@@ -9,6 +9,7 @@ but their config keys, events, and tools may still change between betas.
 
 ### Added
 
+- Share local project memory across Lana agents, Claude Code, Codex and Antigravity with `lana memory`. Import Claude notes, recall short summaries on demand, and use MCP to read and edit versioned notes.
 - Other agent harnesses can list and call tools from Lana's configured MCP servers through one stdio command, `lana mcp proxy [server ...]`.
 
 ## [0.6.0-beta.42] - 2026-12-22

@@ -70,6 +70,7 @@ type PromptInput struct {
 	// of the knowledge pages picked for this turn's first user message
 	// (REQ-KNW-050).
 	RelevantKnowledge []string
+	SharedMemory      string
 	RelevantSkills    []string
 	// Jobs is the background-jobs context line, empty when the session has no
 	// jobs (REQ-JOB-017).
@@ -301,6 +302,9 @@ func ContextBlock(in PromptInput) string {
 		for _, entry := range in.RelevantKnowledge {
 			lines = append(lines, "- "+entry)
 		}
+	}
+	if in.SharedMemory != "" {
+		lines = append(lines, in.SharedMemory)
 	}
 	if line := unavailableMCPLine(in.UnavailableMCP); line != "" {
 		lines = append(lines, line)

@@ -396,6 +396,24 @@ See [ADR 0018](docs/adr/0018-claude-code-as-external-agent-runtime.md) for the d
 
 ## Turn on memory and knowledge
 
+### Shared project memory
+
+Lana, Claude Code, Codex and Antigravity can share local Markdown notes.
+Run this at the main Git checkout with the name of your Lana agent.
+
+```sh
+lana memory init --worktrees --readers lana:assistant,claude,codex,agy --writers lana:assistant,claude,codex,agy demo
+lana memory import "$HOME/.claude/projects/<project>/memory"
+lana memory status
+```
+
+The import is optional and keeps Claude's original files intact. Lana adds up
+to three relevant summaries to a prompt. Standalone clients use hooks for
+recall and MCP for full reads and edits. See the [setup instructions and
+benchmarks](docs/eval/shared-memory.md) for client registration and access controls.
+
+### Private memory and the knowledge vault
+
 Agents get only the tools listed in their `tools` array. Add these to each agent that should
 remember and learn:
 

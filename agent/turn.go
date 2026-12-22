@@ -20,6 +20,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/internal/llmcall"
 	"github.com/ridhomujizat/lana-harness/internal/models"
 	"github.com/ridhomujizat/lana-harness/internal/projectctx"
+	"github.com/ridhomujizat/lana-harness/internal/sharedmemory"
 )
 
 // Runner holds the state of one session.
@@ -39,6 +40,8 @@ type Runner struct {
 	// block this session (REQ-KNW-050). It is in memory, so a restart forgets
 	// it.
 	knowledgeShown map[string]bool
+	// lastShared suppresses repeated project summaries on consecutive turns.
+	lastShared string
 	// externalRT is the runtime of the running external turn, nil otherwise
 	// (ADR 0018). Cancel interrupts it.
 	externalRT core.AgentRuntime
@@ -438,6 +441,19 @@ func (rn *Runner) offeredTools(ctx context.Context, resolved resolvedAgent) ([]s
 			tools = append(tools, name)
 		}
 	}
+	// These tools require both the workspace binding and the named agent's
+	// grant, even if listed manually. Child and public channels stay isolated.
+	tools = filterDisabledTools(tools, []string{"shared_memory_read", "shared_memory_write"})
+	if !resolved.child && (resolved.channel == "cli" || resolved.channel == "web") {
+		client := sharedmemory.Client{Home: rn.reg.home, Workspace: resolved.workspace, Reader: "lana:" + resolved.name}
+		if project, err := client.Resolve(); err == nil {
+			names := []string{"shared_memory_read"}
+			if project.CanWrite(client.Reader) {
+				names = append(names, "shared_memory_write")
+			}
+			tools = append(tools, rn.reg.registeredTools(names)...)
+		}
+	}
 	// REQ-JOB-015: an agent offered bash also gets the job tools without
 	// listing them. It runs before disabled_tools so a disabled job tool is
 	// removed like any other.
@@ -648,6 +664,19 @@ func (rn *Runner) buildPrompt(res resolvedAgent, skills []agenthome.Skill, unava
 		in.RelevantSkills = agenthome.MatchingSkills(ownerText, skills)
 	}
 	in.RelevantKnowledge = rn.relevantKnowledge(ownerText, res.name, toolNames)
+	if !res.child && (res.channel == "cli" || res.channel == "web") && !containsString(res.disabled, "shared_memory_read") {
+		in.SharedMemory, err = sharedmemory.Recall(rn.reg.home, res.workspace, "lana:"+res.name, ownerText)
+		if err != nil {
+			slog.Debug("shared memory unavailable", "error", err)
+		}
+		rn.mu.Lock()
+		if rn.lastShared == in.SharedMemory {
+			in.SharedMemory = ""
+		} else {
+			rn.lastShared = in.SharedMemory
+		}
+		rn.mu.Unlock()
+	}
 	slog.Debug("system prompt", "agent", res.name, "user_chars", agenthome.Size(in.User), "memory_chars", agenthome.Size(in.Memory))
 	// Spec 94 REQ-PJ-005, REQ-PJ-006: the project hook renders the project
 	// part of the prompt, and source "lana" turns context-file discovery off.
