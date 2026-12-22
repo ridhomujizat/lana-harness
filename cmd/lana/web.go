@@ -2415,3 +2415,12 @@ func pathWithin(path, root string) bool {
 	}
 	return strings.HasPrefix(path, prefix)
 }
+
+// PublishMemory uses the same immutable source store and background compiler
+// as /save. The dashboard does not attach a chat session to a publication.
+func (b *webBackend) PublishMemory(ctx context.Context, agent, title string, data []byte) (core.KnowledgeIngestResult, error) {
+	if b.rt == nil {
+		return core.KnowledgeIngestResult{}, web.ErrKnowledgeUnavailable
+	}
+	return b.rt.IngestKnowledge(ctx, lana.KnowledgeSave{Agent: agent, Title: title, Ext: "md", Data: data})
+}

@@ -156,6 +156,7 @@ type reviewDecideResponse struct {
 // the Host, Origin, cookie, and CSRF checks apply (API-KNU-003–006,
 // API-DKN-004–007).
 func (s *Server) registerKnowledgeRoutes() {
+	s.registerKnowledgeMemoryRoutes()
 	s.Handle("GET /v1/knowledge", http.HandlerFunc(s.handleKnowledgeStatus))
 	s.Handle("GET /v1/knowledge/report", http.HandlerFunc(s.handleKnowledgeReport))
 	s.Handle("POST /v1/knowledge/upload", http.HandlerFunc(s.handleKnowledgeUpload))

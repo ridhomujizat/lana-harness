@@ -1,5 +1,7 @@
 # Shared project memory
 
+[Read project notes in Knowledge and publish selected decisions to the wiki](../knowledge-wiki.md).
+
 A project can share one local Markdown catalog between Lana agents, Claude
 Code, Codex and Antigravity. Prompt hooks add short summaries automatically.
 Two tools let an agent fetch details and explicitly save durable decisions.

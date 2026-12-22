@@ -2120,6 +2120,25 @@ export function mockApi(method: string, url: URL, body?: unknown): MockResult {
     case "questions":
       return { status: 200, body: questionAnswerFixture };
     case "knowledge": {
+      if (at(2) === "memory") {
+        const project = { id: "lana-harness", readers: ["claude", "codex", "agy", "lana:assistant"], writers: ["claude", "codex"] };
+        if (at(3) === "projects") return { status: 200, body: [project] };
+        if (at(3) === "publish") return { status: 200, body: { queued: true, duplicate: false, path: "sources/Memory demo.md" } };
+        const notes = [
+          ["aturan-branch-baru", "claude", "Mulai setiap fitur dari origin/development terbaru. Gunakan worktree terpisah supaya perubahan lokal tetap aman.",
+            "## Kenapa pakai worktree?\nBeberapa agent bisa mengerjakan proyek yang sama secara bersamaan. Dengan folder terpisah, tiap agent punya branch dan perubahan lokal sendiri.\n\n## Langkah awal\n1. Periksa pekerjaan yang sedang berjalan dengan `git worktree list`.\n2. Perbarui referensi remote dengan `git fetch origin`.\n3. Buat branch fitur dari `origin/development`."],
+          ["pengujian-proxy", "codex", "Ukur waktu respons saat koneksi pertama dan saat koneksi sudah aktif secara terpisah.", "Catat median dan p95."],
+          ["bahasa-komunikasi", "import", "Gunakan bahasa Indonesia saat menjelaskan keputusan teknis.", "Pertahankan istilah di kode."],
+          ["pemeriksaan-tampilan", "agy", "Cek Knowledge di ponsel dan desktop, termasuk tema gelap.", "Coba navigasi keyboard."],
+          ["panduan-demo", "codex", "Tampilkan catatan contoh.", "Untuk sesi demo lama."],
+        ].map(([id, source, description, body], i) => ({
+          id, source, description, body, revision: String(i), updated: "2026-12-" + (22 - i),
+          active: i !== 4, preview: "- " + id + ".md — " + description,
+        }));
+        if (at(3) === "note") return { status: 200, body: notes.find(n => n.id === url.searchParams.get("id")) };
+        const query = (url.searchParams.get("q") || "").toLowerCase();
+        return { status: 200, body: notes.filter(n => JSON.stringify(n).toLowerCase().includes(query)) };
+      }
       if (at(2) === "report") return { status: 200, body: knowledgeReportFixture };
       if (at(2) === "upload") return { status: 200, body: knowledgeUploadFixture };
       if (at(2) === "consolidate") return { status: 200, body: { started: true } };

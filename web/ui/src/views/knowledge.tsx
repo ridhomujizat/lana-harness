@@ -24,18 +24,19 @@ import {
 import { AgentName } from "./agent-avatar";
 import { ActivityTab } from "./knowledge-activity";
 import { GraphTab } from "./knowledge-graph";
+import { MemoryTab } from "./knowledge-memory";
 import { PagesTab } from "./knowledge-pages";
 import { ReviewTab } from "./knowledge-review";
 import { knowledgeHref } from "./knowledge-shared";
 
 /* REQ-KNU-040, REQ-KNU-041 (spec 31) and spec 48 REQ-KGR-050, -056: the
    Knowledge page. A header with the last run, Upload and Run now, then tabs:
-   Graph (default), Pages, Review, Activity. The vault, sources and
+   Graph (default), Pages, Shared memory, Review, Activity. The vault, sources and
    consolidation details live at the end of the Activity tab. The status is
    polled while a run is in progress. */
 
-type TabKey = "graph" | "pages" | "review" | "activity";
-const TAB_KEYS: TabKey[] = ["graph", "pages", "review", "activity"];
+type TabKey = "graph" | "pages" | "memory" | "review" | "activity";
+const TAB_KEYS: TabKey[] = ["graph", "pages", "memory", "review", "activity"];
 
 const POLL_MS = 10000;
 
@@ -411,7 +412,7 @@ export function KnowledgePage({
     }
   }
 
-  const subtitle = "Everything your agents have learned, drawn as a map.";
+  const subtitle = tab === "memory" ? "Read project notes and choose what to share with the wiki." : "Everything your agents have learned, drawn as a map.";
 
   if (!data) {
     return (
@@ -474,9 +475,11 @@ export function KnowledgePage({
           <EmptyState
             icon="database"
             title="Knowledge is off"
-            text="The knowledge service is not running, so there is nothing to show here. It starts with the daemon (lana daemon)."
+            text="The wiki is not running. Start the daemon (lana daemon) to compile sources. Project notes are still available below."
           />
         </div>
+        <h2>Shared memory</h2>
+        <MemoryTab wiki={{ agent: "", path: "" }} />
       </main>
     );
   }
@@ -502,7 +505,7 @@ export function KnowledgePage({
           <h1>Knowledge</h1>
           <p>{subtitle}</p>
         </div>
-        <div className="acts">
+        {tab !== "memory" && <div className="acts">
           <span className="kg-lastrun">{lastRunLine(data)}</span>
           {/* hidden, not .sr: a global input width rule beats .sr and the
               absolute input then widens the page (horizontal scroll). */}
@@ -534,10 +537,10 @@ export function KnowledgePage({
           >
             {running ? "Running…" : "Run now"}
           </Button>
-        </div>
+        </div>}
       </header>
 
-      {feedback ? <Alert tone={feedback.tone}>{feedback.message}</Alert> : null}
+      {tab !== "memory" && feedback ? <Alert tone={feedback.tone}>{feedback.message}</Alert> : null}
 
       {error ? (
         <div className="knowledge-error" role="alert">
@@ -564,6 +567,7 @@ export function KnowledgePage({
         items={[
           { value: "graph", label: "Graph", icon: "share-2" },
           { value: "pages", label: "Pages", count: data.counts.pages },
+          { value: "memory", label: "Shared memory" },
           {
             value: "review",
             label: (
@@ -592,6 +596,8 @@ export function KnowledgePage({
           open={params.open}
           defaultAgent={defaultAgent}
         />
+      ) : tab === "memory" ? (
+        <MemoryTab wiki={{ agent: defaultAgent, path: data.path }} />
       ) : tab === "review" ? (
         <ReviewTab onChanged={() => void fetchStatus(false)} />
       ) : (
