@@ -87,6 +87,7 @@ export interface StartLinkResponse {
 
 export interface DeviceStatusEvent {
   id: string;
+  name?: string;
   host?: string;
   lan_addr?: string;
   connected?: boolean;
@@ -120,6 +121,12 @@ export function formatFingerprint(hex?: string): string {
 
 export function getDevices(): Promise<DevicesState> {
   return request<DevicesState>("GET", "/v1/devices");
+}
+
+export function updateSelfDeviceName(
+  name: string
+): Promise<DevicesState["self"]> {
+  return request<DevicesState["self"]>("PUT", "/v1/devices/self", { name });
 }
 
 export function putDeviceSettings(
@@ -368,6 +375,17 @@ export function useOnlineDevices(): Device[] {
   return useSyncExternalStore(subscribe, getOnlineSnapshot, () => EMPTY_DEVICES);
 }
 
+/** Resolve a remote device's live display name by device ID. */
+export function useLiveDeviceName(
+  deviceId: string | undefined,
+  fallback?: string
+): string | undefined {
+  const online = useOnlineDevices();
+  if (!deviceId) return undefined;
+  const found = online.find((d) => d.id === deviceId);
+  return found?.name || fallback;
+}
+
 /**
  * Subscribe to events from the single app-wide devices stream.
  * This only registers the handlers and never opens a stream. The stream is
@@ -466,6 +484,7 @@ export function startDevicesStore(): () => void {
         const prev = allPeers[idx]!;
         const next: Device = {
           ...prev,
+          name: ev.name !== undefined && ev.name !== "" ? ev.name : prev.name,
           host: ev.host !== undefined ? ev.host : prev.host,
           lan_addr: ev.lan_addr !== undefined ? ev.lan_addr : prev.lan_addr,
           connected: ev.connected ?? (ev.status === "online"),

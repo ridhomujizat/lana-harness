@@ -112,6 +112,31 @@
   white-space: nowrap;
 }
 
+.wbl-device-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--wbl-line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wbl-dim);
+  font: inherit;
+  cursor: pointer;
+}
+
+.wbl-device-btn:hover,
+.wbl-device-btn.is-open {
+  background: var(--wbl-row-on);
+  color: var(--wbl-text);
+}
+
+.wbl-device-chip {
+  max-width: 180px;
+}
+
 .wbl-input {
   flex: 1 1 auto;
   min-width: 0;
@@ -509,4 +534,22 @@
     transform: translateY(30%);
     opacity: 0;
   }
+}
+
+/* The target laptop went offline: nothing starts until it is back. */
+
+.wbl-offline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--amber-soft);
+  color: inherit;
+}
+
+.wbl-offline span {
+  flex: 1;
+  min-width: 0;
 }

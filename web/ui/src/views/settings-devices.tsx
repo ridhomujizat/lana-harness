@@ -15,6 +15,7 @@ import {
   subscribeDeviceEvents,
   unlinkDevice,
   updateDeviceAddress,
+  updateSelfDeviceName,
 } from "../api/devices";
 import type {
   Device,
@@ -102,6 +103,12 @@ export function SettingsDevicesPage() {
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
+  // Rename this device modal
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
+
   // Unlink confirmation
   const [unlinkTarget, setUnlinkTarget] = useState<Device | null>(null);
   const [unlinkBusy, setUnlinkBusy] = useState(false);
@@ -140,6 +147,7 @@ export function SettingsDevicesPage() {
               p.id === ev.id
                 ? {
                     ...p,
+                    name: ev.name !== undefined && ev.name !== "" ? ev.name : p.name,
                     host: ev.host !== undefined ? ev.host : p.host,
                     lan_addr: ev.lan_addr !== undefined ? ev.lan_addr : p.lan_addr,
                     connected: ev.connected ?? ev.status === "online",
@@ -396,6 +404,32 @@ export function SettingsDevicesPage() {
     }
   };
 
+  const openRenameSelf = () => {
+    setRenameValue(state?.self.name || "");
+    setRenameError(null);
+    setRenameOpen(true);
+  };
+
+  const handleSaveRenameSelf = async (e: FormEvent) => {
+    e.preventDefault();
+    const nextName = renameValue.trim();
+    if (!nextName) {
+      setRenameError("Device name is required.");
+      return;
+    }
+    setRenameBusy(true);
+    setRenameError(null);
+    try {
+      const updated = await updateSelfDeviceName(nextName);
+      setState((cur) => (cur ? { ...cur, self: { ...cur.self, ...updated } } : cur));
+      setRenameOpen(false);
+    } catch (err) {
+      setRenameError(errorMessage(err));
+    } finally {
+      setRenameBusy(false);
+    }
+  };
+
   const handleToggle = async (
     key: "use_linked" | "allow_inbound",
     value: boolean
@@ -469,6 +503,12 @@ export function SettingsDevicesPage() {
                     </div>
                   </div>
                   <div className="mdv-row-actions">
+                    <Button
+                      variant="secondary"
+                      onClick={openRenameSelf}
+                    >
+                      Rename
+                    </Button>
                     {lanPairingActive ? (
                       <Button
                         variant="secondary"
@@ -963,6 +1003,59 @@ export function SettingsDevicesPage() {
                 disabled={editBusy || !editAddr.trim()}
               >
                 {editBusy ? "Saving…" : "Save"}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+
+      {/* Rename this device modal */}
+      {renameOpen ? (
+        <Modal title="Rename this device" onClose={() => setRenameOpen(false)}>
+          <form onSubmit={handleSaveRenameSelf}>
+            <div className="mdv-field-group">
+              <label className="mdv-field-label" htmlFor="mdv-self-name">
+                Device name
+              </label>
+              <Input
+                id="mdv-self-name"
+                aria-label="Device name"
+                placeholder="MacBook"
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                autoFocus
+              />
+              <p className="mdv-help" style={{ marginTop: 6 }}>
+                Linked laptops show this name when referencing this device.
+              </p>
+            </div>
+            {renameError ? (
+              <div style={{ marginTop: 10 }}>
+                <Alert tone="danger" message={renameError} />
+              </div>
+            ) : null}
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: 8,
+                marginTop: 16,
+              }}
+            >
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={renameBusy}
+                onClick={() => setRenameOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={renameBusy || !renameValue.trim()}
+              >
+                {renameBusy ? "Saving…" : "Save"}
               </Button>
             </div>
           </form>

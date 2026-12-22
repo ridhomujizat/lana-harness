@@ -187,7 +187,7 @@ describe("Workbench deep link", () => {
 
     await waitFor(() =>
       expect(api.createWorkbenchSession).toHaveBeenCalledWith(
-        expect.objectContaining({ dir: "/Users/me/proj" })
+        expect.objectContaining({ dir: "/Users/me/proj" }), undefined
       )
     );
     expect(await screen.findByText("zsh · proj")).toBeTruthy();

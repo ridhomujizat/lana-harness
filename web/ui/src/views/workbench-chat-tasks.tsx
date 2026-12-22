@@ -3,6 +3,7 @@ import { Ic } from "../ui/icons";
 import { Markdown } from "../lib/markdown";
 import { errorMessage } from "../api/client";
 import { getChatAgent, type ChatAgentDetail, type ChatItem, type ChatTask } from "../api/workbench-chat";
+import { useWbDevice } from "./workbench-device";
 
 /* Spec 71 REQ-WC-061, 062: subagents and background tasks of the pane's
    Claude Code (owner decision 10). */
@@ -71,6 +72,7 @@ function AgentSteps({ detail }: { detail: ChatAgentDetail }) {
 
 /* An Agent / Task tool call (REQ-WC-061). */
 export function SubagentRow({ item }: { item: ChatItem }) {
+  const device = useWbDevice();
   const { sessionId, tasks } = useContext(TasksContext);
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<ChatAgentDetail | null>(null);
@@ -88,7 +90,7 @@ export function SubagentRow({ item }: { item: ChatItem }) {
     let stop = false;
     let timer = 0;
     const load = () => {
-      getChatAgent(sessionId, agentId)
+      getChatAgent(sessionId, agentId, device)
         .then((d) => {
           if (stop) return;
           setDetail(d);
@@ -104,7 +106,7 @@ export function SubagentRow({ item }: { item: ChatItem }) {
       stop = true;
       window.clearTimeout(timer);
     };
-  }, [open, agentId, sessionId]);
+  }, [open, agentId, sessionId, device]);
 
   return (
     <div className={"wbc-tool-row wbc-agent" + (open ? " is-open" : "")}>

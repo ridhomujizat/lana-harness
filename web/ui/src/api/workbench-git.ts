@@ -1,6 +1,6 @@
 import { request } from "./client";
 import { devicePath } from "./devices";
-import type { WorkbenchPreview } from "./workbench";
+import { onDevice, type WorkbenchPreview } from "./workbench";
 
 /* Spec 66: git data for the Workbench panel (Files, Changes, Worktrees).
    The daemon runs git; see docs/specs/66-workbench-git/api-contract.md. */
@@ -155,7 +155,7 @@ export function isTextFile(f: GitFileContent): f is GitTextFile {
 }
 
 export function getGitFile(worktree: string, path: string, device?: string): Promise<GitFileContent> {
-  return request("GET", devicePath(device, "/v1/workbench/git/file?" + new URLSearchParams({ worktree, path }).toString()));
+  return request<GitFileContent>("GET", devicePath(device, "/v1/workbench/git/file?" + new URLSearchParams({ worktree, path }).toString())).then((f) => onDevice(f, device));
 }
 
 export interface GitWorktree {
@@ -183,16 +183,16 @@ export interface GitWorktreeList {
   worktrees: GitWorktree[];
 }
 
-export function listGitWorktrees(repo: string): Promise<GitWorktreeList> {
-  return request("GET", "/v1/workbench/git/worktrees?" + new URLSearchParams({ repo }).toString());
+export function listGitWorktrees(repo: string, device?: string): Promise<GitWorktreeList> {
+  return request("GET", devicePath(device, "/v1/workbench/git/worktrees?" + new URLSearchParams({ repo }).toString()));
 }
 
-export function getCopyCandidates(repo: string): Promise<{ files: { path: string; size: number; default: boolean }[] }> {
-  return request("GET", "/v1/workbench/git/worktrees/copy-candidates?" + new URLSearchParams({ repo }).toString());
+export function getCopyCandidates(repo: string, device?: string): Promise<{ files: { path: string; size: number; default: boolean }[] }> {
+  return request("GET", devicePath(device, "/v1/workbench/git/worktrees/copy-candidates?" + new URLSearchParams({ repo }).toString()));
 }
 
-export function suggestWorktreePath(repo: string, branch: string): Promise<{ path: string }> {
-  return request("GET", "/v1/workbench/git/worktrees/name?" + new URLSearchParams({ repo, branch }).toString());
+export function suggestWorktreePath(repo: string, branch: string, device?: string): Promise<{ path: string }> {
+  return request("GET", devicePath(device, "/v1/workbench/git/worktrees/name?" + new URLSearchParams({ repo, branch }).toString()));
 }
 
 export interface CreateWorktreeInput {
@@ -205,8 +205,8 @@ export interface CreateWorktreeInput {
   copy: string[];
 }
 
-export function createGitWorktree(input: CreateWorktreeInput): Promise<GitWorktree> {
-  return request("POST", "/v1/workbench/git/worktrees", input);
+export function createGitWorktree(input: CreateWorktreeInput, device?: string): Promise<GitWorktree> {
+  return request("POST", devicePath(device, "/v1/workbench/git/worktrees"), input);
 }
 
 export interface RemoveWorktreeInput {
@@ -216,8 +216,8 @@ export interface RemoveWorktreeInput {
   delete_branch: boolean;
 }
 
-export function removeGitWorktree(input: RemoveWorktreeInput): Promise<{ removed: boolean; branch_deleted: boolean }> {
-  return request("POST", "/v1/workbench/git/worktrees/remove", input);
+export function removeGitWorktree(input: RemoveWorktreeInput, device?: string): Promise<{ removed: boolean; branch_deleted: boolean }> {
+  return request("POST", devicePath(device, "/v1/workbench/git/worktrees/remove"), input);
 }
 
 export interface WorktreeResult {
@@ -226,20 +226,20 @@ export interface WorktreeResult {
   reason?: string;
 }
 
-export function cleanupGitWorktrees(paths: string[], deleteBranch: boolean, deleteRemote: boolean): Promise<{ results: WorktreeResult[] }> {
-  return request("POST", "/v1/workbench/git/worktrees/cleanup", { paths, delete_branch: deleteBranch, delete_remote: deleteRemote });
+export function cleanupGitWorktrees(paths: string[], deleteBranch: boolean, deleteRemote: boolean, device?: string): Promise<{ results: WorktreeResult[] }> {
+  return request("POST", devicePath(device, "/v1/workbench/git/worktrees/cleanup"), { paths, delete_branch: deleteBranch, delete_remote: deleteRemote });
 }
 
-export function moveGitWorktrees(moves: { path: string; to: string }[]): Promise<{ results: WorktreeResult[] }> {
-  return request("POST", "/v1/workbench/git/worktrees/move", { moves });
+export function moveGitWorktrees(moves: { path: string; to: string }[], device?: string): Promise<{ results: WorktreeResult[] }> {
+  return request("POST", devicePath(device, "/v1/workbench/git/worktrees/move"), { moves });
 }
 
-export function pruneGitWorktrees(repo: string): Promise<{ pruned: string[] }> {
-  return request("POST", "/v1/workbench/git/worktrees/prune", { repo });
+export function pruneGitWorktrees(repo: string, device?: string): Promise<{ pruned: string[] }> {
+  return request("POST", devicePath(device, "/v1/workbench/git/worktrees/prune"), { repo });
 }
 
-export function lockGitWorktree(path: string, locked: boolean): Promise<GitWorktree> {
-  return request("POST", "/v1/workbench/git/worktrees/lock", { path, locked });
+export function lockGitWorktree(path: string, locked: boolean, device?: string): Promise<GitWorktree> {
+  return request("POST", devicePath(device, "/v1/workbench/git/worktrees/lock"), { path, locked });
 }
 
 export interface GitSettings {
@@ -248,12 +248,12 @@ export interface GitSettings {
   warn_shared: boolean;
 }
 
-export function getGitSettings(repo: string): Promise<GitSettings> {
-  return request("GET", "/v1/workbench/git/settings?" + new URLSearchParams({ repo }).toString());
+export function getGitSettings(repo: string, device?: string): Promise<GitSettings> {
+  return request("GET", devicePath(device, "/v1/workbench/git/settings?" + new URLSearchParams({ repo }).toString()));
 }
 
-export function putGitSettings(repo: string, settings: Partial<GitSettings>): Promise<GitSettings> {
-  return request("PUT", "/v1/workbench/git/settings?" + new URLSearchParams({ repo }).toString(), settings);
+export function putGitSettings(repo: string, settings: Partial<GitSettings>, device?: string): Promise<GitSettings> {
+  return request("PUT", devicePath(device, "/v1/workbench/git/settings?" + new URLSearchParams({ repo }).toString()), settings);
 }
 
 /* Spec 70: the repos of a root folder (REQ-WM-003). */
@@ -326,7 +326,7 @@ export function listFolder(dir: string, device?: string): Promise<{ dir: string;
 }
 
 export function readPlainFile(path: string, device?: string): Promise<GitFileContent> {
-  return request("GET", devicePath(device, "/v1/workbench/files/file?" + new URLSearchParams({ path }).toString()));
+  return request<GitFileContent>("GET", devicePath(device, "/v1/workbench/files/file?" + new URLSearchParams({ path }).toString())).then((f) => onDevice(f, device));
 }
 
 /* Instructions files may come back as a preview descriptor instead of text;
@@ -348,7 +348,14 @@ export async function readTextFile(path: string): Promise<string> {
 
 /* git.root events reach the panel through this small hub: the page owns the
    one SSE connection and forwards them here. */
-type RootListener = (ev: { root: string; etag: string; repos: Record<string, string> }) => void;
+export interface GitRootEvent {
+  root: string;
+  etag: string;
+  repos: Record<string, string>;
+  /* The linked laptop the root is on; undefined for this one. */
+  device?: string;
+}
+type RootListener = (ev: GitRootEvent) => void;
 const rootListeners = new Set<RootListener>();
 
 export function onGitRootEvent(fn: RootListener): () => void {
@@ -356,6 +363,6 @@ export function onGitRootEvent(fn: RootListener): () => void {
   return () => rootListeners.delete(fn);
 }
 
-export function emitGitRootEvent(ev: { root: string; etag: string; repos: Record<string, string> }): void {
+export function emitGitRootEvent(ev: GitRootEvent): void {
   rootListeners.forEach((fn) => fn(ev));
 }

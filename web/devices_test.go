@@ -83,6 +83,11 @@ func TestPeerAllowlist(t *testing.T) {
 		{"GET", "workbench/sessions"},
 		{"POST", "workbench/sessions"},
 		{"GET", "workbench/sessions/s1/attach"},
+		{"PUT", "workbench/layout"},
+		{"GET", "workbench/sessions/s1/chat/stream"},
+		{"GET", "router/claude-agent"},
+		{"GET", "router/antigravity"},
+		{"GET", "router/codex"},
 		{"GET", "rooms"},
 		{"GET", "rooms/stream"},
 		{"POST", "rooms/lana/messages"},
@@ -112,6 +117,10 @@ func TestPeerAllowlist(t *testing.T) {
 		{"POST", "workbench/agent-hook"},
 		{"POST", "workbench/core"},
 		{"GET", "secrets"},
+		{"GET", "router"},
+		{"GET", "router/keys"},
+		{"POST", "router/claude-agent"},
+		{"GET", "router/codex/accounts"},
 		{"PUT", "config"},
 		{"PUT", "devices/settings"},
 		{"POST", "agents"},
@@ -428,5 +437,36 @@ func TestProxiedPreviewCSPAndPeerCheckHost(t *testing.T) {
 	})).ServeHTTP(rrBad, bad)
 	if rrBad.Code != http.StatusForbidden {
 		t.Fatalf("unauthenticated foreign host status=%d, want 403", rrBad.Code)
+	}
+}
+
+func TestHandleUpdateSelfDeviceName(t *testing.T) {
+	s, rt := newTestDaemonForDevices(t, "mac.tail.ts.net", "nadia@github")
+
+	req := httptest.NewRequest(http.MethodPut, "/v1/devices/self", strings.NewReader(`{"name":"Studio Desk"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	s.handleUpdateSelfDevice(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if got := rt.Store.Name(); got != "Studio Desk" {
+		t.Fatalf("Store.Name()=%q, want Studio Desk", got)
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["name"] != "Studio Desk" || resp["id"] != rt.Store.SelfID() {
+		t.Fatalf("unexpected response: %+v", resp)
+	}
+
+	// Empty name rejected with 422.
+	bad := httptest.NewRequest(http.MethodPut, "/v1/devices/self", strings.NewReader(`{"name":"   "}`))
+	bad.Header.Set("Content-Type", "application/json")
+	rrBad := httptest.NewRecorder()
+	s.handleUpdateSelfDevice(rrBad, bad)
+	if rrBad.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("empty name status=%d, want 422", rrBad.Code)
 	}
 }

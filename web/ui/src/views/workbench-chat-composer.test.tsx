@@ -55,7 +55,7 @@ describe("Composer (Codex model picker)", () => {
     expect(xhighBtn.className).toContain("is-on");
 
     fireEvent.click(screen.getByRole("button", { name: "high" }));
-    expect(chat.chatModel).toHaveBeenCalledWith("s1", { model: "GPT-6.2-Sol", effort: "high" });
+    expect(chat.chatModel).toHaveBeenCalledWith("s1", { model: "GPT-6.2-Sol", effort: "high" }, undefined);
     /* Picking an effort for the active model keeps the menu open even when
        props.model is a lowercase rollout slug. */
     expect(container.querySelector(".wbc-anchor.is-open")).toBeTruthy();
@@ -90,7 +90,7 @@ describe("Composer (Codex model picker)", () => {
     expect(screen.getByText("⏵⏵ Full access")).toBeTruthy();
 
     fireEvent.click(screen.getByText("⏵⏵ Approve for me"));
-    expect(chat.chatMode).toHaveBeenCalledWith("s1", "auto");
+    expect(chat.chatMode).toHaveBeenCalledWith("s1", "auto", undefined);
     expect(screen.getByRole("button", { name: /⏵⏵ auto/ })).toBeTruthy();
   });
 });

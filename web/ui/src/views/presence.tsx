@@ -328,8 +328,13 @@ function stopRemotePolling(id: string): void {
   }
 }
 
+function liveDeviceName(dev: { id: string; name: string }): string {
+  const found = getOnlineDevicesSnapshot().find((d) => d.id === dev.id);
+  return found?.name || dev.name;
+}
+
 function tagRemoteRow(row: RoomRow, dev: { id: string; name: string }): RoomRow {
-  return { ...row, device: dev.id, deviceName: dev.name };
+  return { ...row, device: dev.id, deviceName: liveDeviceName(dev) };
 }
 
 function bumpRemoteVersion(id: string): number {
@@ -469,6 +474,16 @@ function syncRemoteRooms(): void {
     if (!onlineIDs.has(id)) {
       remoteRoomConnGen.set(id, (remoteRoomConnGen.get(id) || 0) + 1);
       bumpRemoteVersion(id);
+    }
+  }
+  for (const dev of online) {
+    const existingRows = remoteRoomRows.get(dev.id);
+    if (existingRows && existingRows.some((r) => r.deviceName !== dev.name)) {
+      remoteRoomRows.set(
+        dev.id,
+        existingRows.map((r) => ({ ...r, deviceName: dev.name }))
+      );
+      changed = true;
     }
   }
   if (changed) {

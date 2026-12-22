@@ -505,7 +505,7 @@ describe("NewTerminalLauncher · New space mode", () => {
     key("Enter");
     expect(props.onLaunch).toHaveBeenCalledWith({ program: "claude", dir: "/Users/me/code/lana", account: "claude-work" });
     await waitFor(() =>
-      expect(workbench.setNewSpaceSettings).toHaveBeenCalledWith({ last_program: "claude", last_accounts: { claude: "claude-work" } }),
+      expect(workbench.setNewSpaceSettings).toHaveBeenCalledWith({ last_program: "claude", last_accounts: { claude: "claude-work" } }, undefined),
     );
   });
 

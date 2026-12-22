@@ -127,7 +127,7 @@ describe("RemoteWorkbenchFiles", () => {
       path: "/home/nadia/lana-harness/logo.png",
       kind: "image",
       size: 120,
-      raw_url: "/v1/workbench/files/raw?token=abc",
+      raw_url: "/v1/devices/d_91be04aa/api/workbench/files/raw?token=abc",
     });
 
     render(

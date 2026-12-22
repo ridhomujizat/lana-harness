@@ -5,6 +5,7 @@ import type { AvatarMood } from "../lib/pixel-avatar";
 import { Badge, Menu } from "../ui/gr8r";
 import type { BadgeTone } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
+import { LaptopChip } from "../components/laptop-chip";
 import { AgentAvatar } from "./agent-avatar";
 import { displayLabel } from "./agent-label";
 import { TeamAvatar } from "./discussion";
@@ -118,6 +119,7 @@ export function RoomListRow({
   onSelect,
   menu,
   onUnarchive,
+  showDeviceChip = false,
 }: {
   row: RoomRow;
   colors: Record<string, string>;
@@ -129,6 +131,8 @@ export function RoomListRow({
   menu?: ReactNode;
   /* REQ-ARC-008: the archived view shows an Unarchive button on hover. */
   onUnarchive?: () => void;
+  /* Show inline remote LaptopChip (used where subtitle doesn't already carry it). */
+  showDeviceChip?: boolean;
 }) {
   const moreRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -138,6 +142,9 @@ export function RoomListRow({
       <span className="rooms-row-body">
         <span className="rooms-row-top">
           <span className="rooms-row-name">{displayLabel(row)}</span>
+          {showDeviceChip && row.device && row.deviceName ? (
+            <LaptopChip name={row.deviceName} />
+          ) : null}
           <span className="rooms-row-time">{relativeShort(rowTime(row))}</span>
           {onUnarchive ? (
             <button

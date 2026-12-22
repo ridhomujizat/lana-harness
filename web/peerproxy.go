@@ -1,12 +1,16 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,6 +41,18 @@ func isPeerAllowedRoute(method, rel string) bool {
 			return false
 		}
 		return true
+
+	case "router":
+		// The account lists only (no tokens): the Workbench launcher and the
+		// Accounts popup start agents on the laptop's own accounts.
+		if method != http.MethodGet || len(segs) != 2 {
+			return false
+		}
+		switch segs[1] {
+		case "claude-agent", "antigravity", "codex":
+			return true
+		}
+		return false
 
 	case "rooms":
 		if len(segs) == 1 {
@@ -139,7 +155,7 @@ func isPeerAllowedRoute(method, rel string) bool {
 func requiredFeatureForRoute(rel string) string {
 	rel = strings.TrimPrefix(rel, "/")
 	switch {
-	case strings.HasPrefix(rel, "workbench"):
+	case strings.HasPrefix(rel, "workbench"), strings.HasPrefix(rel, "router/"):
 		return devices.FeatureWorkbench
 	case strings.HasPrefix(rel, "rooms"), strings.HasPrefix(rel, "sessions"), strings.HasPrefix(rel, "agents"), strings.HasPrefix(rel, "approvals"), strings.HasPrefix(rel, "questions"):
 		return devices.FeatureChats
@@ -270,6 +286,31 @@ func (s *Server) handleDeviceProxy(w http.ResponseWriter, r *http.Request) {
 			if ip, _, err := net.SplitHostPort(pr.In.RemoteAddr); err == nil {
 				pr.Out.Header.Set("X-Forwarded-For", ip)
 			}
+		},
+		// A 401 from the other laptop is about the peer link (an older Lana that
+		// does not know a route answers one); passed on, it would sign the owner
+		// out of this browser.
+		ModifyResponse: func(resp *http.Response) error {
+			if resp.StatusCode != http.StatusUnauthorized {
+				return nil
+			}
+			_ = resp.Body.Close()
+			body, err := json.Marshal(map[string]any{"error": map[string]any{
+				"code":    "peer_refused",
+				"message": peer.Name + " refused the request. Update Lana there.",
+			}})
+			if err != nil {
+				return err
+			}
+			resp.StatusCode = http.StatusForbidden
+			resp.Status = http.StatusText(http.StatusForbidden)
+			resp.Body = io.NopCloser(bytes.NewReader(body))
+			resp.ContentLength = int64(len(body))
+			resp.Header = http.Header{
+				"Content-Type":   {"application/json"},
+				"Content-Length": {strconv.Itoa(len(body))},
+			}
+			return nil
 		},
 		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, err error) {
 			// A browser cancelling its own request must never disconnect the peer.

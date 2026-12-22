@@ -88,7 +88,7 @@ describe("ChatPane file drops (REQ-WC-057)", () => {
     expect(screen.getByText("5B")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "", ["/Users/me/project/notes.txt"]));
+    await waitFor(() => expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "", ["/Users/me/project/notes.txt"], undefined, undefined));
     expect(workbenchApi.uploadWorkbenchDrops).not.toHaveBeenCalled();
   });
 
@@ -108,7 +108,7 @@ describe("ChatPane file drops (REQ-WC-057)", () => {
 
     await screen.findByTitle("/drops/shot.png");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "", ["/drops/shot.png"]));
+    await waitFor(() => expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "", ["/drops/shot.png"], undefined, undefined));
   });
 
   it("uploads a drop without window.lanaNativeDrag (browser case)", async () => {
@@ -122,7 +122,7 @@ describe("ChatPane file drops (REQ-WC-057)", () => {
     await screen.findByTitle("/drops/note.md");
     expect(screen.getByText("4B")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "", ["/drops/note.md"]));
+    await waitFor(() => expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "", ["/drops/note.md"], undefined, undefined));
   });
 
   it("drops a folder into an inline pill token at the caret", async () => {
@@ -145,7 +145,7 @@ describe("ChatPane file drops (REQ-WC-057)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() =>
-      expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "a '/Users/me/Downloads/My Folder' b", []),
+      expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "a '/Users/me/Downloads/My Folder' b", [], undefined, undefined),
     );
     expect(nativeDrag().lanaNativeDrag).toBeNull();
   });
@@ -160,7 +160,7 @@ describe("ChatPane file drops (REQ-WC-057)", () => {
 
     await waitFor(() => expect(ta.value).toContain(tokenOf("docs")));
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "/Users/me/project/docs", []));
+    await waitFor(() => expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "/Users/me/project/docs", [], undefined, undefined));
   });
 
   it("removes a folder token whole on Backspace right after it", async () => {
@@ -198,7 +198,7 @@ describe("ChatPane file drops (REQ-WC-057)", () => {
     expect(container.querySelectorAll(".wbc-att")).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "", ["/Users/me/project/notes.txt"]));
+    await waitFor(() => expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "", ["/Users/me/project/notes.txt"], undefined, undefined));
   });
 
   it("shows the extension instead of 0B for an unknown-size native file chip", async () => {
@@ -240,7 +240,7 @@ describe("ChatPane file drops (REQ-WC-057)", () => {
     expect(container.querySelectorAll(".wbc-att")).toHaveLength(0);
 
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "/Users/me/project/docs/", []));
+    await waitFor(() => expect(chatApi.chatSay).toHaveBeenCalledWith("s1", "/Users/me/project/docs/", [], undefined, undefined));
   });
 
   it("gives an image path the dropped File's thumbnail", async () => {

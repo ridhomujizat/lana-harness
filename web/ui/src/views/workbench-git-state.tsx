@@ -13,6 +13,7 @@ import { isFigcraftPath } from "./workbench-figcraft-model";
 import { useRootSummary } from "./workbench-root";
 import { WorktreesTab } from "./workbench-worktrees";
 import { programName, tabSessions, type WbLayout, type WbSpace, type WbTab } from "./workbench-model";
+import { useWbDevice, wbKey } from "./workbench-device";
 
 /* Spec 66: the Workbench's git state in one hook, so workbench.tsx only wires
    it in: the worktree of every session (model A, REQ-WG-070), the panel that
@@ -112,6 +113,7 @@ export function useWorkbenchGit({
      instant inside a View Transition. */
   onOpenChange?: (open: boolean, instant?: boolean) => void;
 }): UseWorkbenchGit {
+  const device = useWbDevice();
   const [open, setOpen] = useState(() => readPref(OPEN_KEY, ["open", "closed"] as const, "closed") === "open");
   const [motion, setMotion] = useState<"in" | "out" | null>(null);
   const [gitTab, setGitTab] = useState<GitTab>(() => readPref(TAB_KEY, GIT_TABS, "changes"));
@@ -131,6 +133,17 @@ export function useWorkbenchGit({
   const [newNonce, setNewNonce] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+  /* Another laptop on screen: a pinned or picked path is not one of its. */
+  const [shownDevice, setShownDevice] = useState(device);
+  if (shownDevice !== device) {
+    setShownDevice(device);
+    setPinned(null);
+    setChosen(null);
+    setOutside(null);
+    setExternal(null);
+    setReveal(null);
+    setFile({ path: null });
+  }
 
   /* REQ-WG-070: every session's directory, plus a pinned or chosen one. */
   const allIds = useMemo(() => Object.keys(sessions), [sessions]);
@@ -430,6 +443,7 @@ export function useWorkbenchGit({
 
   const panel = open ? (
     <GitPanel
+      key={wbKey("git", device)}
       phone={phone}
       motion={motion}
       tab={gitTab}
@@ -496,7 +510,7 @@ export function useWorkbenchGit({
         setPinned(null);
         clearTransientOverride();
       }}
-      onClearReport={focused && focusedSession?.work_dir ? () => void clearWorktreeReport(focused).catch(() => {}) : undefined}
+      onClearReport={focused && focusedSession?.work_dir ? () => void clearWorktreeReport(focused, device).catch(() => {}) : undefined}
       file={file}
       onFile={(path, line) => {
         setExternal(null);

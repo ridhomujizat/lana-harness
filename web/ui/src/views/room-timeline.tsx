@@ -50,6 +50,7 @@ import { Ic } from "../ui/icons";
 import { pinToBottom, useStickToBottom } from "./scroll-pin";
 import { Badge, Button, IconButton, Menu, MenuItem, MenuSeparator, Modal, Popover, Skeleton } from "../ui/gr8r";
 import { LaptopChip } from "../components/laptop-chip";
+import { useLiveDeviceName } from "../api/devices";
 import { AgentAvatar } from "./agent-avatar";
 import { JobNoticeLine } from "./job-notice";
 import { ComposerTray } from "./composer-tray";
@@ -847,6 +848,7 @@ export function RoomView({
   const offlineRef = useRef(offline);
   offlineRef.current = offline;
   const { byName, rows: roomRows } = useRooms();
+  const liveRemoteName = useLiveDeviceName(room.device, room.deviceName);
 
   useEffect(() => {
     const controllers = uploadControllersRef.current;
@@ -2025,7 +2027,7 @@ export function RoomView({
           return {
             ok: false,
             message:
-              (room.deviceName || "This laptop") +
+              (liveRemoteName || "Remote device") +
               " is offline. Try again when it reconnects.",
           };
         }
@@ -2034,7 +2036,7 @@ export function RoomView({
         setQuestionBusy(false);
       }
     },
-    [room.deviceName]
+    [liveRemoteName]
   );
 
   const handleQuestionSubmit = useCallback(
@@ -3285,6 +3287,7 @@ export function RoomView({
         <div className="room-head-main">
           <div className="room-head-title">
             <span className="room-head-name">{displayLabel(room)}</span>
+            {room.device && liveRemoteName ? <LaptopChip name={liveRemoteName} /> : null}
             {team ? (
               <GroupHeaderBadge info={headerInfo} />
             ) : room.title ? (
@@ -3356,7 +3359,7 @@ export function RoomView({
                   disabled
                   onClick={() => undefined}
                 >
-                  {"Team on " + (room.deviceName || "linked laptop") + " (read-only)"}
+                  {"Team on " + (liveRemoteName || "remote device") + " (read-only)"}
                 </MenuItem>
               ) : (
                 <MenuItem
@@ -3703,7 +3706,7 @@ export function RoomView({
 
         {offline ? (
           <p className="alert warn room-offline-notice" role="status">
-            {(room.deviceName || "This laptop") + " is offline"}
+            {(liveRemoteName || "Remote device") + " is offline"}
           </p>
         ) : null}
         {!offline && focusUnavailable ? (
@@ -4205,7 +4208,7 @@ function RemoteAgentProfileModal({
   const [overview, setOverview] = useState<AgentOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const laptopName = room.deviceName || "linked laptop";
+  const laptopName = useLiveDeviceName(room.device, room.deviceName) || "remote device";
 
   useEffect(() => {
     if (!room.device) {

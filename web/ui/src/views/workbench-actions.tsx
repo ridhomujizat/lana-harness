@@ -7,13 +7,14 @@ import { Button, Input, Menu, MenuItem, MenuSeparator, Modal } from "../ui/gr8r"
    button, a double-click (rename), or a long press on a phone. */
 
 export type MenuTarget =
-  | { kind: "space"; spaceId: string; anchor: HTMLElement }
-  | { kind: "tab"; spaceId: string; tabId: string; anchor: HTMLElement };
+  /* device: the linked laptop the space is on; undefined for this one. */
+  | { kind: "space"; spaceId: string; anchor: HTMLElement; device?: string }
+  | { kind: "tab"; spaceId: string; tabId: string; anchor: HTMLElement; device?: string };
 
 export type DialogState =
-  | { kind: "rename-space"; spaceId: string; value: string }
-  | { kind: "rename-tab"; spaceId: string; tabId: string; value: string }
-  | { kind: "close-space"; spaceId: string; label: string; terminals: number }
+  | { kind: "rename-space"; spaceId: string; value: string; device?: string }
+  | { kind: "rename-tab"; spaceId: string; tabId: string; value: string; device?: string }
+  | { kind: "close-space"; spaceId: string; label: string; terminals: number; device?: string }
   | null;
 
 /* A long press (500 ms without moving) on touch screens. Plain handlers (no

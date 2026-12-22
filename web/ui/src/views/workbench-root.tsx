@@ -24,6 +24,7 @@ import { isFigcraftPath } from "./workbench-figcraft-model";
 import { ExternalView, FileView } from "./workbench-files";
 import { baseName, defaultOpenGroups, dirName, isUnder, orderRootRepos, relativeTo, rootRows, ROOT_ROW_H, type RootRow } from "./workbench-git-model";
 import { useVirtualRows } from "./workbench-virtual";
+import { useWbDevice } from "./workbench-device";
 
 /* Spec 70: the panel for a pane whose folder holds several repos (a root):
    Changes grouped by repo, Files over the whole root, the root picker. */
@@ -41,6 +42,7 @@ export function useRootSummary(root: string | null, active: boolean, panelOpen: 
   repoTags: Record<string, string>;
   refresh: () => void;
 } {
+  const device = useWbDevice();
   const [summary, setSummary] = useState<GitRootSummary | null>(null);
   const [repoTags, setRepoTags] = useState<Record<string, string>>({});
   const lastEvent = useRef(0);
@@ -48,10 +50,10 @@ export function useRootSummary(root: string | null, active: boolean, panelOpen: 
 
   const fetchNow = useCallback(() => {
     if (!root) return;
-    getGitRoot(root)
+    getGitRoot(root, device)
       .then((s) => setSummary((old) => (old && JSON.stringify(old) === JSON.stringify(s) ? old : s)))
       .catch(() => {});
-  }, [root]);
+  }, [device, root]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- another root starts empty
@@ -60,11 +62,11 @@ export function useRootSummary(root: string | null, active: boolean, panelOpen: 
     lastTag.current = "";
     if (!root || !active) return;
     fetchNow();
-    const sub = () => void subscribeGitRoot(root, CLIENT_ID).catch(() => {});
+    const sub = () => void subscribeGitRoot(root, CLIENT_ID, device).catch(() => {});
     sub();
     const renew = setInterval(sub, RENEW_MS);
     const off = onGitRootEvent((ev) => {
-      if (ev.root !== root) return;
+      if (ev.root !== root || ev.device !== device) return;
       lastEvent.current = Date.now();
       setRepoTags((t) => (JSON.stringify(t) === JSON.stringify(ev.repos) ? t : ev.repos));
       if (ev.etag !== lastTag.current) {
@@ -75,9 +77,9 @@ export function useRootSummary(root: string | null, active: boolean, panelOpen: 
     return () => {
       clearInterval(renew);
       off();
-      void unsubscribeGitRoot(root, CLIENT_ID).catch(() => {});
+      void unsubscribeGitRoot(root, CLIENT_ID, device).catch(() => {});
     };
-  }, [root, active, fetchNow]);
+  }, [root, active, fetchNow, device]);
 
   useEffect(() => {
     if (!root || !active || !panelOpen) return;
@@ -196,6 +198,7 @@ export function RootChangesTab({
   onOpenFile: (worktree: string, path: string) => void;
   phone?: boolean;
 }) {
+  const device = useWbDevice();
   const repos = useMemo(() => summary?.repos ?? [], [summary]);
   const changed = useMemo(() => orderRootRepos(repos, reported), [repos, reported]);
   const clean = useMemo(() => repos.filter((r) => r.changed === 0 && r.worktree !== reported), [repos, reported]);
@@ -229,14 +232,14 @@ export function RootChangesTab({
     let cancelled = false;
     for (const key of wanted) {
       const w = key.split("\u0000")[0] ?? "";
-      getGitStatus(w, "uncommitted")
+      getGitStatus(w, "uncommitted", device)
         .then((s) => !cancelled && setFiles((f) => (f[w] && JSON.stringify(f[w]) === JSON.stringify(s.files) ? f : { ...f, [w]: s.files })))
         .catch(() => !cancelled && setFiles((f) => ({ ...f, [w]: f[w] ?? [] })));
     }
     return () => {
       cancelled = true;
     };
-  }, [wanted]);
+  }, [device, wanted]);
 
   const rows = useMemo(() => rootRows({ changed, clean, open: openSet, files, showAll, reported, cleanOpen }), [changed, clean, openSet, files, showAll, reported, cleanOpen]);
   const heights = useMemo(() => rows.map((r) => ROOT_ROW_H[r.kind]), [rows]);
@@ -438,6 +441,7 @@ export function RootFilesTab({
   onClose?: () => void;
   phone?: boolean;
 }) {
+  const device = useWbDevice();
   const [kids, setKids] = useState<Kids>({});
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -455,7 +459,7 @@ export function RootFilesTab({
       if (node?.worktree !== undefined) {
         /* Inside a repo: the spec 66 tree with git status. */
         const worktree = node.worktree;
-        getGitTree(worktree, node.rel ?? "")
+        getGitTree(worktree, node.rel ?? "", device)
           .then((t) =>
             done(
               t.entries.map((e) => ({
@@ -473,7 +477,7 @@ export function RootFilesTab({
           .catch(fail);
         return;
       }
-      listFolder(key)
+      listFolder(key, device)
         .then((l) =>
           done(
             l.entries.map((e: FolderEntry) => {
@@ -486,7 +490,7 @@ export function RootFilesTab({
         )
         .catch(fail);
     },
-    [root.path]
+    [device, root.path]
   );
 
   useEffect(() => {

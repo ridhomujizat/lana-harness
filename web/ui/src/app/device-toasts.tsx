@@ -7,6 +7,7 @@ import "../styles/pages/devices.css";
 
 interface ToastItem {
   key: string;
+  id: string;
   name: string;
 }
 
@@ -20,8 +21,8 @@ export function DeviceToasts() {
     const unsub = subscribeDeviceOffline((device: Device) => {
       const key = `${device.id}-${Date.now()}`;
       setToasts((cur) => [
-        ...cur.filter((t) => t.name !== device.name),
-        { key, name: device.name },
+        ...cur.filter((t) => t.id !== device.id),
+        { key, id: device.id, name: device.name },
       ]);
       const id = window.setTimeout(() => {
         setToasts((cur) => cur.filter((t) => t.key !== key));

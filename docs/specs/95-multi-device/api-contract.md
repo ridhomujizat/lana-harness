@@ -269,6 +269,7 @@ Allowed paths (anything else → 403 `peer_route_forbidden`):
 | Prefix | Methods |
 |---|---|
 | `workbench/` (everything except `workbench/agent-hook`, `workbench/core` POST) | all |
+| `router/claude-agent`, `router/antigravity`, `router/codex` (the account lists; they hold no tokens) | GET |
 | `rooms`, `rooms/stream`, `rooms/{name}/segments`, `rooms/{name}/messages`, `rooms/{name}/read`, `rooms/{name}/attachments` | as today |
 | `sessions/{id}`, `sessions/{id}/events…`, `sessions/{id}/stream`, `sessions/{id}/attachments/…`, `sessions/{id}/cancel` | as today |
 | `agents` (GET), `agents/{name}/overview` (GET), `agents/{name}/avatar.svg` (GET) | GET |

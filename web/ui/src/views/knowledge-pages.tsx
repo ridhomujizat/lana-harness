@@ -260,10 +260,15 @@ export function PagesTab({
   const [degrees, setDegrees] = useState<Map<string, number> | null>(null);
   const [resolvedOpen, setResolvedOpen] = useState("");
   const colors = useMemo(() => makeScopeColors(scopes.map((item) => item.scope)), [scopes]);
-  const activeRemoteDevice =
-    selectedDevice && onlineDevices.some((d) => d.id === selectedDevice.id)
-      ? selectedDevice
-      : null;
+  const onlineNameById = useMemo(
+    () => new Map(onlineDevices.map((d) => [d.id, d.name])),
+    [onlineDevices]
+  );
+  const activeRemoteDevice = useMemo(() => {
+    if (!selectedDevice) return null;
+    const found = onlineDevices.find((d) => d.id === selectedDevice.id);
+    return found ? { id: found.id, name: found.name } : null;
+  }, [selectedDevice, onlineDevices]);
   const remoteWentOffline = selectedDevice !== null && activeRemoteDevice === null;
   const current = remoteWentOffline ? "" : page || resolvedOpen;
 
@@ -351,10 +356,14 @@ export function PagesTab({
     };
   }, [open, page]);
 
-  const sorted = useMemo(
-    () => (pages ? (sortPages(pages, sort, degrees) as TaggedKnowledgePage[]) : null),
-    [pages, sort, degrees]
-  );
+  const sorted = useMemo(() => {
+    if (!pages) return null;
+    const hydrated = pages.map((p) => {
+      const liveName = p.deviceId ? onlineNameById.get(p.deviceId) : undefined;
+      return liveName && liveName !== p.deviceName ? { ...p, deviceName: liveName } : p;
+    });
+    return sortPages(hydrated, sort, degrees) as TaggedKnowledgePage[];
+  }, [pages, sort, degrees, onlineNameById]);
 
   return (
     <div className={"kg-tab kg-pages-tab" + (current ? " has-page" : "")}>

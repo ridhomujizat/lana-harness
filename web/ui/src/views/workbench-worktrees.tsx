@@ -21,6 +21,7 @@ import { Button, Checkbox, Input, Menu, MenuItem, MenuSeparator, Modal } from ".
 import { Ic } from "../ui/icons";
 import { baseName, plural, shortAge, shortBranch } from "./workbench-git-model";
 import type { SpaceWorktree } from "./workbench-git-panel";
+import { useWbDevice } from "./workbench-device";
 
 /* Spec 66 REQ-WG-080..085: the Worktrees tab and its dialogs. */
 
@@ -69,6 +70,7 @@ export function WorktreesTab({
   /* A change opens the New worktree dialog (the "+" menu, REQ-WG-076). */
   newNonce?: number;
 }) {
+  const device = useWbDevice();
   const [data, setData] = useState<GitWorktreeList | null>(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -89,7 +91,7 @@ export function WorktreesTab({
 
   useEffect(() => {
     let cancelled = false;
-    listGitWorktrees(repo)
+    listGitWorktrees(repo, device)
       .then((d) => {
         if (cancelled) return;
         setData(d);
@@ -101,7 +103,7 @@ export function WorktreesTab({
     return () => {
       cancelled = true;
     };
-  }, [repo, nonce]);
+  }, [repo, nonce, device]);
   const reload = () => setNonce((n) => n + 1);
   const seenNew = useRef(newNonce);
   useEffect(() => {
@@ -135,7 +137,7 @@ export function WorktreesTab({
   };
 
   const prune = () => {
-    pruneGitWorktrees(repo)
+    pruneGitWorktrees(repo, device)
       .then((r) => {
         setNotice(r.pruned.length ? "Pruned " + plural(r.pruned.length, "worktree") + "." : "Nothing to prune.");
         reload();
@@ -296,7 +298,7 @@ export function WorktreesTab({
             onClick={() => {
               const w = menu.w;
               setMenu(null);
-              lockGitWorktree(w.path, !w.locked)
+              lockGitWorktree(w.path, !w.locked, device)
                 .then(reload)
                 .catch((err) => setNotice(errorMessage(err)));
             }}
@@ -387,6 +389,7 @@ function NewWorktreeDialog({
   onClose: () => void;
   onCreated: (w: GitWorktree, start: "claude" | "shell" | "none", newSpace: boolean) => void;
 }) {
+  const device = useWbDevice();
   const [newBranch, setNewBranch] = useState(true);
   const [branch, setBranch] = useState("");
   const [base, setBase] = useState(list.base || "origin/development");
@@ -401,7 +404,7 @@ function NewWorktreeDialog({
   const [error, setError] = useState("");
 
   useEffect(() => {
-    getCopyCandidates(list.repo)
+    getCopyCandidates(list.repo, device)
       .then((r) =>
         setCopy(
           r.files
@@ -411,18 +414,18 @@ function NewWorktreeDialog({
         )
       )
       .catch(() => {});
-  }, [list.repo]);
+  }, [device, list.repo]);
 
   /* The folder follows the branch until the owner edits it (REQ-WG-030). */
   useEffect(() => {
     if (pathEdited || !branch.trim()) return;
     const timer = window.setTimeout(() => {
-      suggestWorktreePath(list.repo, branch.trim())
+      suggestWorktreePath(list.repo, branch.trim(), device)
         .then((r) => setPath(r.path))
         .catch(() => {});
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [branch, pathEdited, list.repo]);
+  }, [branch, pathEdited, list.repo, device]);
 
   const rel = path ? "../" + path.split("/").slice(-2).join("/") : "…";
   const command = [
@@ -441,7 +444,7 @@ function NewWorktreeDialog({
       fetch: fetchFirst,
       path,
       copy: copy.filter((c) => c.on).map((c) => c.path),
-    })
+    }, device)
       .then((w) => onCreated(w, start, newSpace))
       .catch((err) => {
         setBusy(false);
@@ -577,6 +580,7 @@ function CleanupDialog({
   onClose: () => void;
   onDone: (msg: string) => void;
 }) {
+  const device = useWbDevice();
   const rows = list.worktrees.filter((w) => paths.includes(w.path) || (w.merged && !w.main && !w.dirty && !w.prunable));
   const [on, setOn] = useState<Set<string>>(() => new Set(paths.filter((p) => !sessionsIn(p).length)));
   const [deleteBranch, setDeleteBranch] = useState(true);
@@ -588,7 +592,7 @@ function CleanupDialog({
 
   const run = () => {
     setBusy(true);
-    cleanupGitWorktrees(Array.from(on), deleteBranch, deleteRemote)
+    cleanupGitWorktrees(Array.from(on), deleteBranch, deleteRemote, device)
       .then((r) => onDone(resultsMessage(r.results, "Removed")))
       .catch((err) => {
         setBusy(false);
@@ -685,6 +689,7 @@ function RemoveDialog({
   onClose: () => void;
   onDone: (msg: string) => void;
 }) {
+  const device = useWbDevice();
   const [confirm, setConfirm] = useState("");
   const [deleteBranch, setDeleteBranch] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -694,7 +699,7 @@ function RemoveDialog({
   const attempt = (force: boolean) => {
     setBusy(true);
     setError("");
-    removeGitWorktree({ path: w.path, force, confirm: force ? confirm : undefined, delete_branch: deleteBranch })
+    removeGitWorktree({ path: w.path, force, confirm: force ? confirm : undefined, delete_branch: deleteBranch }, device)
       .then(() => onDone("Removed " + w.name + "."))
       .catch((err) => {
         setBusy(false);
@@ -776,6 +781,7 @@ function MoveDialog({
   onClose: () => void;
   onDone: (msg: string) => void;
 }) {
+  const device = useWbDevice();
   const siblings = list.worktrees.filter((w) => w.location === "sibling" && !w.prunable);
   const [targets, setTargets] = useState<Record<string, string>>({});
   const [removeMerged, setRemoveMerged] = useState(true);
@@ -788,7 +794,7 @@ function MoveDialog({
     let cancelled = false;
     for (const w of siblings) {
       if (!w.branch) continue;
-      suggestWorktreePath(list.repo, w.branch)
+      suggestWorktreePath(list.repo, w.branch, device)
         .then((r) => !cancelled && setTargets((t) => ({ ...t, [w.path]: r.path })))
         .catch(() => {});
     }
@@ -811,9 +817,9 @@ function MoveDialog({
     setError("");
     try {
       const results: WorktreeResult[] = [];
-      if (toRemove.length) results.push(...(await cleanupGitWorktrees(toRemove.map((w) => w.path), true, false)).results);
-      if (toMove.length) results.push(...(await moveGitWorktrees(toMove.map((m) => ({ path: m.w.path, to: m.to })))).results);
-      if (remember) await putGitSettings(list.repo, { worktree_root: list.root }).catch(() => undefined);
+      if (toRemove.length) results.push(...(await cleanupGitWorktrees(toRemove.map((w) => w.path), true, false, device)).results);
+      if (toMove.length) results.push(...(await moveGitWorktrees(toMove.map((m) => ({ path: m.w.path, to: m.to })), device)).results);
+      if (remember) await putGitSettings(list.repo, { worktree_root: list.root }, device).catch(() => undefined);
       onDone(resultsMessage(results, "Done:"));
     } catch (err) {
       setBusy(false);
@@ -824,8 +830,8 @@ function MoveDialog({
   /* Keep the settings call honest: read them once so a later save keeps
      the base the owner chose. */
   useEffect(() => {
-    getGitSettings(list.repo).catch(() => undefined);
-  }, [list.repo]);
+    getGitSettings(list.repo, device).catch(() => undefined);
+  }, [device, list.repo]);
 
   return (
     <Modal

@@ -7,6 +7,20 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.41] - 2026-12-22
+
+### Changed
+
+- A linked laptop's Workbench now works like this laptop's: splits show every pane, and chat view, rename, close, zoom, resize, Files, Changes, Worktrees and the account list all act on the laptop on screen. Remote chat and accounts need this version on both laptops.
+- Settings › Devices can rename this laptop, and a new name shows live on linked laptops.
+
+### Fixed
+
+- Workbench shortcuts (`⌘W`, `⌘D`, `⇧⌘T`) act on the laptop on screen instead of closing or splitting a terminal on this one.
+- The ⌘T launcher stays on the chosen laptop when it goes offline and starts nothing until it is back, or until you pick this device.
+- Opening an empty space of a linked laptop shows it empty, and a new terminal starts in the folder of the space on screen.
+- A refused request on a linked laptop no longer signs you out of this one.
+
 ## [0.6.0-beta.40] - 2026-12-22
 
 ### Added

@@ -53,6 +53,7 @@ func (s *Server) devicesConfig() core.DevicesConfig {
 
 func (s *Server) registerDeviceRoutes() {
 	s.Handle("GET /v1/devices", http.HandlerFunc(s.handleGetDevices))
+	s.Handle("PUT /v1/devices/self", s.refuseRemote(http.HandlerFunc(s.handleUpdateSelfDevice)))
 	s.Handle("PUT /v1/devices/settings", s.refuseRemote(http.HandlerFunc(s.handlePutDeviceSettings)))
 	s.Handle("POST /v1/devices/lan-pairing", s.refuseRemote(http.HandlerFunc(s.handleLANPairing)))
 	s.Handle("POST /v1/devices/link", http.HandlerFunc(s.handleStartDeviceLink))
@@ -124,6 +125,40 @@ func (s *Server) handleGetDevices(w http.ResponseWriter, r *http.Request) {
 		},
 		"lan_pairing": lanPairing,
 		"peers":       peers,
+	})
+}
+
+func (s *Server) handleUpdateSelfDevice(w http.ResponseWriter, r *http.Request) {
+	rt := s.devicesRuntime()
+	if rt == nil || rt.Store == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "devices_unavailable", "devices runtime is not configured")
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	if !decodeJSONObject(w, r, 4<<10, &body) {
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		writeAPIError(w, http.StatusUnprocessableEntity, "bad_input", "device name is required")
+		return
+	}
+	if err := rt.Store.SetName(name); err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	cfg := s.devicesConfig()
+	tsHost, _, _, _ := s.ownTailscaleInfo(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":          rt.Store.SelfID(),
+		"name":        rt.Store.Name(),
+		"host":        tsHost,
+		"version":     s.peerVersion(),
+		"lan_addrs":   devices.LocalLANAddrs(),
+		"lan_port":    cfg.LanPort,
+		"cert_sha256": s.peerCertFingerprint(),
 	})
 }
 

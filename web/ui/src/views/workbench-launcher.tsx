@@ -1,5 +1,10 @@
-import { useEffect, useMemo, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+
+import { hasDeviceFeature, useOnlineDevices } from "../api/devices";
+import { LaptopChip } from "../components/laptop-chip";
+import { Menu, MenuItem } from "../ui/gr8r";
+import type { RemoteWorkbenchDevice } from "./workbench-panel";
 
 import {
   getAntigravity,
@@ -26,7 +31,7 @@ import {
 import { Ic } from "../ui/icons";
 import { AgentLogo } from "./agent-logo";
 import { agyMostRoom, agyUsed, codexTitle, mostRoom, sortAccounts, sortCodexAccounts } from "./workbench-accounts";
-import { programName, sessionTitle, shownAgent, statusOf, tabSessions, type WbLayout } from "./workbench-model";
+import { activeSpace as pickSpace, programName, sessionTitle, shownAgent, spaceCwd, spaceLabel, statusOf, tabSessions, type WbLayout } from "./workbench-model";
 
 /* Workbench UX r2: the new terminal launcher (Cmd+T). One dialog picks what
    to start (a shell, Claude Code or Antigravity, optionally on a given
@@ -46,6 +51,7 @@ export interface LaunchRequest {
   account?: string; // claude or agy account name; undefined = default
   split?: "row" | "col"; // Cmd+Enter = "row" (split right), Alt+Enter = "col" (split down); undefined = new tab
   shellBeside?: boolean; // New space mode: a shell split right of the agent (REQ-WNS-003)
+  device?: string; // undefined = local device; set = remote device ID
 }
 export type LauncherMode = "terminal" | "space";
 export interface LauncherFolder {
@@ -63,6 +69,7 @@ export interface NewTerminalLauncherProps {
   layout: WbLayout;
   onLaunch: (req: LaunchRequest) => void; // the page creates the session
   onJump: (sessionId: string) => void; // focus an existing terminal
+  onJumpRemote?: (deviceId: string, sessionId: string) => void; // focus an existing remote terminal
   onNewWorktree: () => void;
   onAllWorktrees: () => void;
   /* A phone: a bottom sheet, no split launches (⌘⏎/⌥⏎), and the filter is
@@ -72,6 +79,15 @@ export interface NewTerminalLauncherProps {
   mode?: LauncherMode;
   /* Spec 91 REQ-WNS-004: the folders of the open terminals in every space. */
   spaceFolders?: LauncherFolder[];
+  /* Multi-device: default target device ID (undefined = local) and online
+     remote devices for jump-to and folder suggestions. */
+  defaultDevice?: string;
+  /* Its name, for when it is offline. */
+  defaultDeviceName?: string;
+  /* The laptop on screen: `defaultDir`, `folders` and `spaceFolders` are its,
+     while `sessions` and `layout` are always this laptop's. */
+  foldersDevice?: string;
+  remoteDevices?: RemoteWorkbenchDevice[];
 }
 
 const JUMP_MAX = 6;
@@ -90,7 +106,7 @@ type Row =
   | { key: string; group: "folder"; kind: "folder"; path: string }
   | { key: string; group: "folder"; kind: "all-worktrees" }
   | { key: string; group: "folder"; kind: "new-worktree" }
-  | { key: string; group: "jump"; kind: "jump"; session: string }
+  | { key: string; group: "jump"; kind: "jump"; session: string; deviceId?: string }
   | { key: string; group: "recent" | "spaces" | "path"; kind: "pick"; path: string }
   | { key: string; group: "elsewhere"; kind: "browse" }
   | { key: string; group: "path"; kind: "path-use" }
@@ -101,12 +117,25 @@ type Row =
 
 /* The last account lists read, so a reopened launcher shows them at once
    while it rereads. */
-let claudeCache: ClaudeAccount[] | null = null;
-let agyCache: AntigravityStatus | null = null;
-let codexCache: CodexStatus | null = null;
+/* Per laptop: "" is this one. */
+interface LauncherCache {
+  claude: ClaudeAccount[] | null;
+  agy: AntigravityStatus | null;
+  codex: CodexStatus | null;
+  settings: NewSpaceSettings | null;
+  recent: WorkbenchRecentFolder[] | null;
+}
+const caches = new Map<string, LauncherCache>();
+function cacheOf(device?: string): LauncherCache {
+  const key = device ?? "";
+  let cache = caches.get(key);
+  if (!cache) {
+    cache = { claude: null, agy: null, codex: null, settings: null, recent: null };
+    caches.set(key, cache);
+  }
+  return cache;
+}
 /* Spec 91: the last settings and recent folders read. */
-let settingsCache: NewSpaceSettings | null = null;
-let recentCache: WorkbenchRecentFolder[] | null = null;
 
 /* Whether closing gives focus back to the element focused before opening. */
 let restoreFocus = true;
@@ -117,18 +146,14 @@ function skipFocusRestore(): void {
 
 /* Spec 91 REQ-WNS-032: the next launcher sees the last pick at once, before
    the daemon answers. */
-function rememberLocally(patch: Partial<NewSpaceSettings>): void {
-  const base = settingsCache ?? NEW_SPACE_DEFAULTS;
-  settingsCache = { ...base, ...patch, last_accounts: { ...base.last_accounts, ...(patch.last_accounts ?? {}) } };
+function rememberLocally(patch: Partial<NewSpaceSettings>, device?: string): void {
+  const base = cacheOf(device).settings ?? NEW_SPACE_DEFAULTS;
+  cacheOf(device).settings = { ...base, ...patch, last_accounts: { ...base.last_accounts, ...(patch.last_accounts ?? {}) } };
 }
 
 /* For tests: forget the cached account lists. */
 export function resetLauncherCache(): void {
-  claudeCache = null;
-  agyCache = null;
-  codexCache = null;
-  settingsCache = null;
-  recentCache = null;
+  caches.clear();
 }
 
 function past(iso?: string | null): boolean {
@@ -303,6 +328,17 @@ function rowId(key: string): string {
   return "wbl-row-" + key.replace(/[^A-Za-z0-9_-]/g, "_");
 }
 
+function openFolders(layout: WbLayout, sessions: Record<string, WorkbenchSession>): LauncherFolder[] {
+  const out = new Map<string, LauncherFolder>();
+  for (const sp of layout.spaces) {
+    for (const id of sp.tabs.flatMap(tabSessions)) {
+      const path = sessions[id] ? sessionFolder(sessions[id]) : "";
+      if (path && !out.has(path)) out.set(path, { path, label: baseName(path), detail: spaceLabel(sp, sessions), color: sp.color });
+    }
+  }
+  return [...out.values()];
+}
+
 function firstFolder(folders: LauncherFolder[], defaultDir: string): string {
   if (folders.some((f) => f.path === defaultDir)) return defaultDir;
   return folders[0]?.path ?? defaultDir;
@@ -390,31 +426,82 @@ function LauncherDialog({
   layout,
   onLaunch,
   onJump,
+  onJumpRemote,
   onNewWorktree,
   onAllWorktrees,
   phone = false,
   mode = "terminal",
   spaceFolders = [],
+  defaultDevice,
+  defaultDeviceName,
+  foldersDevice,
+  remoteDevices = [],
 }: NewTerminalLauncherProps) {
   const space = mode === "space";
+  const onlineDevices = useOnlineDevices().filter((d) => hasDeviceFeature(d, "workbench"));
+  /* The laptop everything here acts on. It changes only when the owner picks
+     another one: when it goes offline the launcher waits for it and starts
+     nothing (REQ-MDV-032, REQ-MDV-033). */
+  const [target, setTarget] = useState<{ id: string; name: string } | undefined>(
+    defaultDevice ? { id: defaultDevice, name: defaultDeviceName || "Laptop" } : undefined
+  );
+  const effectiveDeviceId = target?.id;
+  const targetOnline = target ? onlineDevices.find((d) => d.id === target.id) : undefined;
+  const offline = Boolean(target) && !targetOnline;
+  const targetName = targetOnline?.name || remoteDevices.find((d) => d.deviceId === target?.id)?.deviceName || target?.name || "";
+  const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
+  const deviceBtnRef = useRef<HTMLButtonElement>(null);
+  /* The folders of a laptop: the page's own list for the one on screen, else
+     those of its open terminals, the shown one first. */
+  const foldersOf = (id: string | undefined): { first: string; folders: LauncherFolder[]; spaces: LauncherFolder[] } => {
+    if (id === foldersDevice) return { first: firstFolder(folders, defaultDir), folders, spaces: spaceFolders };
+    const at = id ? remoteDevices.find((d) => d.deviceId === id) : { layout, sessions };
+    if (!at) return { first: "", folders: [], spaces: [] };
+    const sp = pickSpace(at.layout);
+    const list = openFolders(at.layout, at.sessions);
+    const first = (sp && (spaceCwd(sp, at.sessions) || sp.dir)) || list[0]?.path || "";
+    return { first, folders: list, spaces: list };
+  };
+  const { folders: activeFolders, spaces: activeSpaceFolders } = foldersOf(effectiveDeviceId);
+
   const [query, setQuery] = useState("");
-  const [dir, setDir] = useState(() => (space ? (recentCache?.[0]?.path ?? "") : firstFolder(folders, defaultDir)));
+  const [dir, setDir] = useState(() => (space && cacheOf(defaultDevice).recent?.[0]?.path) || (space && !defaultDevice ? "" : foldersOf(defaultDevice).first));
   const [dirPicked, setDirPicked] = useState(false);
-  const [settings, setSettings] = useState<NewSpaceSettings | null>(settingsCache);
+  const [settings, setSettings] = useState<NewSpaceSettings | null>(cacheOf(defaultDevice).settings);
   /* New space opens on the folder list (step 1); ⌘T on START. */
-  const [activeKey, setActiveKey] = useState<string>(() => (space ? "" : "p:" + preferredProgram(settingsCache, mode)));
-  const [lastStart, setLastStart] = useState<string>(() => "p:" + preferredProgram(settingsCache, mode));
+  const [activeKey, setActiveKey] = useState<string>(() => (space ? "" : "p:" + preferredProgram(settings, mode)));
+  const [lastStart, setLastStart] = useState<string>(() => "p:" + preferredProgram(settings, mode));
   const [moved, setMoved] = useState(false); // any row picked by the owner
   const [startPicked, setStartPicked] = useState(false); // a START row picked
   const [expanded, setExpanded] = useState<Partial<Record<AccountProgram, boolean>>>({});
-  const [claude, setClaude] = useState<ClaudeAccount[] | null>(claudeCache);
-  const [agy, setAgy] = useState<AntigravityStatus | null>(agyCache);
-  const [codex, setCodex] = useState<CodexStatus | null>(codexCache);
-  const [recent, setRecent] = useState<WorkbenchRecentFolder[] | null>(recentCache);
+  const [claude, setClaude] = useState<ClaudeAccount[] | null>(cacheOf(defaultDevice).claude);
+  const [agy, setAgy] = useState<AntigravityStatus | null>(cacheOf(defaultDevice).agy);
+  const [codex, setCodex] = useState<CodexStatus | null>(cacheOf(defaultDevice).codex);
+  const [recent, setRecent] = useState<WorkbenchRecentFolder[] | null>(cacheOf(defaultDevice).recent);
   const [view, setView] = useState<LauncherView>(space ? "folders" : "all");
+  const [agyUnknown, setAgyUnknown] = useState<string>();
+  const [codexUnknown, setCodexUnknown] = useState<string>();
   const [browse, setBrowse] = useState<WorkbenchFolderList | null>(null);
   const [pathList, setPathList] = useState<{ parent: string; list: WorkbenchFolderList | null; error: string } | null>(null);
   const listId = "wbl-list";
+
+  const selectTargetDevice = (next: { id: string; name: string } | undefined) => {
+    if (next?.id === target?.id) return;
+    const cache = cacheOf(next?.id);
+    setTarget(next);
+    setBrowse(null);
+    setPathList(null);
+    setDirPicked(false);
+    setDir((space && cache.recent?.[0]?.path) || (space && !next ? "" : foldersOf(next?.id).first));
+    setClaude(cache.claude);
+    setAgy(cache.agy);
+    setCodex(cache.codex);
+    setSettings(cache.settings);
+    setRecent(cache.recent);
+    setExpanded({});
+    if (view === "browse") setView(space ? "folders" : "all");
+    if (!phone) focusInput();
+  };
 
   /* Focus the input, and give focus back to where it was when the launcher
      is dismissed (not after a launch or jump: the page focuses that pane). */
@@ -430,53 +517,61 @@ function LauncherDialog({
   }, []);
 
   useEffect(() => {
+    if (offline) return;
     let alive = true;
-    getClaudeAgent()
+    const device = effectiveDeviceId;
+    const cache = cacheOf(device);
+    /* A linked laptop with an older Lana does not tell its accounts: every
+       agent is offered there, on its default account. */
+    const unknown = Boolean(device);
+    getClaudeAgent(device)
       .then((st) => {
-        const list = sortAccounts(st.accounts || []);
-        claudeCache = list;
-        if (alive) setClaude(list);
+        cache.claude = sortAccounts(st.accounts || []);
+        if (alive) setClaude(cache.claude);
       })
       .catch(() => {});
-    getAntigravity()
+    getAntigravity(device)
       .then((st) => {
-        const value = { ...st, accounts: sortAccounts(st.accounts || []) };
-        agyCache = value;
-        if (alive) setAgy(value);
+        cache.agy = { ...st, accounts: sortAccounts(st.accounts || []) };
+        if (alive) setAgy(cache.agy);
       })
-      .catch(() => {});
-    getCodex()
+      .catch(() => {
+        if (alive && unknown) setAgyUnknown(device);
+      });
+    getCodex(device)
       .then((st) => {
-        const value = { ...st, accounts: sortCodexAccounts(st.accounts || []) };
-        codexCache = value;
-        if (alive) setCodex(value);
+        cache.codex = { ...st, accounts: sortCodexAccounts(st.accounts || []) };
+        if (alive) setCodex(cache.codex);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (alive && unknown) setCodexUnknown(device);
+      });
     Promise.resolve()
-      .then(() => getNewSpaceSettings())
+      .then(() => getNewSpaceSettings(device))
       .then((st) => {
         if (!st || typeof st !== "object") return;
         const value: NewSpaceSettings = { ...NEW_SPACE_DEFAULTS, ...st, last_accounts: st.last_accounts || {} };
-        settingsCache = value;
+        cache.settings = value;
         if (alive) setSettings(value);
       })
       .catch(() => {});
     if (space) {
       Promise.resolve()
-        .then(() => getRecentFolders())
+        .then(() => getRecentFolders(device))
         .then((st) => {
-          const list = Array.isArray(st?.folders) ? st.folders : [];
-          recentCache = list;
-          if (alive) setRecent(list);
+          cache.recent = Array.isArray(st?.folders) ? st.folders : [];
+          if (alive) setRecent(cache.recent);
         })
-        .catch(() => {});
+        .catch(() => {
+          if (alive) setRecent([]);
+        });
     }
     return () => {
       alive = false;
     };
-    // Read once, on open.
+    // Read on open and when target device changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [effectiveDeviceId, offline]);
 
   /* REQ-WNS-031: once the settings arrive, select the preferred row unless
      the owner already moved. REQ-WNS-004: the newest recent folder is the
@@ -493,7 +588,7 @@ function LauncherDialog({
   useEffect(() => {
     if (!pathParent) return;
     let alive = true;
-    listWorkbenchFolders(pathParent)
+    listWorkbenchFolders(pathParent, effectiveDeviceId)
       .then((list) => {
         if (alive) setPathList({ parent: pathParent, list, error: "" });
       })
@@ -505,7 +600,7 @@ function LauncherDialog({
     return () => {
       alive = false;
     };
-  }, [pathParent]);
+  }, [pathParent, effectiveDeviceId]);
   const pathNow = pathList && pathList.parent === pathParent ? pathList : null;
   const pathTitle = pathNow?.list ? "In " + pathNow.list.display : "Folders";
   const pathUpDisplay = pathNow?.list ? parentDisplay(pathNow.list) : "";
@@ -521,8 +616,8 @@ function LauncherDialog({
     const name = agyMostRoom(agyList);
     return agyList.find((a) => a.name === name) ?? null;
   }, [agyList]);
-  const agyInstalled = Boolean(agy?.installed);
-  const codexInstalled = Boolean(codex?.installed);
+  const agyInstalled = Boolean(agy?.installed) || Boolean(target && agyUnknown === target.id);
+  const codexInstalled = Boolean(codex?.installed) || Boolean(target && codexUnknown === target.id);
 
   const accountsOf = (program: LaunchProgram): LauncherAccount[] =>
     program === "claude" ? claudeList : program === "agy" ? agyList : program === "codex" ? codexList : [];
@@ -546,8 +641,8 @@ function LauncherDialog({
 
   /* Folder labels for every folder the launcher can show. */
   const info = new Map<string, FolderInfo>();
-  for (const f of folders) info.set(f.path, { label: f.label, detail: f.detail, color: f.color, git: true });
-  for (const f of spaceFolders) if (!info.has(f.path)) info.set(f.path, { label: f.label, detail: f.detail, color: f.color, git: true });
+  for (const f of activeFolders) info.set(f.path, { label: f.label, detail: f.detail, color: f.color, git: true });
+  for (const f of activeSpaceFolders) if (!info.has(f.path)) info.set(f.path, { label: f.label, detail: f.detail, color: f.color, git: true });
   for (const r of recent ?? []) {
     info.set(r.path, {
       label: baseName(r.path),
@@ -565,7 +660,7 @@ function LauncherDialog({
     }
   }
   const folderLabel = dir ? (info.get(dir)?.label ?? baseName(dir)) : "~";
-  const folder = folders.find((f) => f.path === dir);
+  const folder = activeFolders.find((f) => f.path === dir);
 
   const descOf = (program: AccountProgram): string => {
     const a = defaultAccount(program);
@@ -606,15 +701,33 @@ function LauncherDialog({
   if (codexInstalled) programs.push({ program: "codex", label: "Codex", desc: descOf("codex"), icon: "sparkles" });
 
   const jumpRows = useMemo(() => {
-    const all = layoutSessions(layout).filter((x) => sessions[x.id]);
-    if (!searching) return all.filter((x) => statusOf(sessions[x.id]) === "blocked").slice(0, JUMP_MAX);
+    const all: Array<{ id: string; space: string; deviceId?: string; deviceName?: string; session: WorkbenchSession }> = [
+      ...layoutSessions(layout)
+        .filter((x) => sessions[x.id])
+        .map((x) => ({ id: x.id, space: x.space, session: sessions[x.id]! })),
+      ...remoteDevices.flatMap((dev) =>
+        layoutSessions(dev.layout)
+          .filter((x) => dev.sessions[x.id])
+          .map((x) => ({
+            id: x.id,
+            space: x.space,
+            deviceId: dev.deviceId,
+            deviceName: dev.deviceName,
+            session: dev.sessions[x.id]!,
+          }))
+      ),
+    ];
+    if (!searching) return all.filter((x) => statusOf(x.session) === "blocked").slice(0, JUMP_MAX);
     return all
       .filter((x) => {
-        const s = sessions[x.id] as WorkbenchSession;
-        return matches([sessionTitle(s), programName(s), s.agent, sessionFolder(s), baseName(sessionFolder(s)), x.space], query);
+        const s = x.session;
+        return matches(
+          [sessionTitle(s), programName(s), s.agent, sessionFolder(s), baseName(sessionFolder(s)), x.space, x.deviceName],
+          query
+        );
       })
       .slice(0, JUMP_MAX);
-  }, [layout, sessions, searching, query]);
+  }, [layout, sessions, remoteDevices, searching, query]);
 
   /* The rows on screen, in order. */
   const rows: Row[] = [];
@@ -633,12 +746,23 @@ function LauncherDialog({
     }
   }
   if (!space) {
-    for (const f of folders) {
+    for (const f of activeFolders) {
       if (matches([f.label, f.detail, f.path], query)) rows.push({ key: "f:" + f.path, group: "folder", kind: "folder", path: f.path });
     }
-    if (matches(["All worktrees…"], query)) rows.push({ key: "x:all", group: "folder", kind: "all-worktrees" });
-    if (matches(["New worktree…", "Branch from the base branch"], query)) rows.push({ key: "x:new", group: "folder", kind: "new-worktree" });
-    for (const j of jumpRows) rows.push({ key: "j:" + j.id, group: "jump", kind: "jump", session: j.id });
+    /* The Worktrees tab is the shown laptop's. */
+    if (effectiveDeviceId === foldersDevice && !offline) {
+      if (matches(["All worktrees…"], query)) rows.push({ key: "x:all", group: "folder", kind: "all-worktrees" });
+      if (matches(["New worktree…", "Branch from the base branch"], query)) rows.push({ key: "x:new", group: "folder", kind: "new-worktree" });
+    }
+    for (const j of jumpRows) {
+      rows.push({
+        key: j.deviceId ? `j:${j.deviceId}:${j.id}` : "j:" + j.id,
+        group: "jump",
+        kind: "jump",
+        session: j.id,
+        deviceId: j.deviceId,
+      });
+    }
   } else if (pathMode) {
     if (typedTarget) rows.push({ key: "t:use", group: "path", kind: "path-use" });
     const prefix = (pathParts?.prefix ?? "").toLowerCase();
@@ -662,11 +786,13 @@ function LauncherDialog({
       if (matches([baseName(r.path), r.display, r.branch], query)) rows.push({ key: "r:" + r.path, group: "recent", kind: "pick", path: r.path });
     }
     const recentPaths = new Set((recent ?? []).map((r) => r.path));
-    for (const f of spaceFolders) {
+    for (const f of activeSpaceFolders) {
       if (recentPaths.has(f.path) || !matches([f.label, f.detail, f.path], query)) continue;
       rows.push({ key: "s:" + f.path, group: "spaces", kind: "pick", path: f.path });
     }
-    if (matches(["Browse…", "Any folder on this Mac"], query)) rows.push({ key: "x:browse", group: "elsewhere", kind: "browse" });
+    if (matches(["Browse…", target ? "Any folder on " + targetName : "Browse folders"], query)) {
+      rows.push({ key: "x:browse", group: "elsewhere", kind: "browse" });
+    }
     if (matches(["Type a path"], query)) rows.push({ key: "x:path", group: "elsewhere", kind: "type-path" });
   }
 
@@ -691,16 +817,19 @@ function LauncherDialog({
 
   /* REQ-WNS-032: remember what was launched, for the next launcher. */
   const remember = (req: LaunchRequest) => {
+    const device = req.device;
     const patch: Partial<NewSpaceSettings> = { last_program: req.program };
     if (req.program !== "shell" && req.account) patch.last_accounts = { [req.program]: req.account };
-    rememberLocally(patch);
+    rememberLocally(patch, device);
     Promise.resolve()
-      .then(() => setNewSpaceSettings(patch))
+      .then(() => setNewSpaceSettings(patch, device))
       .catch(() => {});
   };
 
   const launch = (req: LaunchRequest) => {
+    if (offline) return;
     skipFocusRestore();
+    if (effectiveDeviceId) req.device = effectiveDeviceId;
     remember(req);
     onLaunch(req);
     onClose();
@@ -737,7 +866,7 @@ function LauncherDialog({
   };
 
   const openBrowse = (path: string) => {
-    listWorkbenchFolders(path || "~")
+    listWorkbenchFolders(path || "~", effectiveDeviceId)
       .then((list) => {
         setBrowse(list);
         setView("browse");
@@ -830,7 +959,11 @@ function LauncherDialog({
         return;
       case "jump":
         skipFocusRestore();
-        onJump(row.session);
+        if (row.deviceId) {
+          onJumpRemote?.(row.deviceId, row.session);
+        } else {
+          onJump(row.session);
+        }
         onClose();
         return;
     }
@@ -1012,7 +1145,7 @@ function LauncherDialog({
       );
     }
     if (row.kind === "folder") {
-      const f = folders.find((x) => x.path === row.path)!;
+      const f = activeFolders.find((x) => x.path === row.path)!;
       return (
         <div key={row.key} {...rowProps(row)}>
           <span className="wbl-tile wbl-tile-folder" style={f.color ? { color: f.color } : undefined}>
@@ -1077,7 +1210,9 @@ function LauncherDialog({
           : row.kind === "browse-up"
             ? (browse?.display.replace(/\/[^/]+$/, "") || "~")
             : row.kind === "browse"
-              ? "Any folder on this Mac"
+              ? target
+                ? "Any folder on " + targetName
+                : "Browse folders"
               : "Starts with ~ or /, Tab completes";
       return (
         <div key={row.key} {...rowProps(row)}>
@@ -1115,9 +1250,10 @@ function LauncherDialog({
         </div>
       );
     }
-    const s = sessions[row.session] as WorkbenchSession | undefined;
+    const jumpEntry = jumpRows.find((x) => x.id === row.session && x.deviceId === row.deviceId);
+    const s = jumpEntry?.session ?? (sessions[row.session] as WorkbenchSession | undefined);
     const folderOf = s ? sessionFolder(s) : "";
-    const spaceName = layoutSessions(layout).find((x) => x.id === row.session)?.space;
+    const spaceName = jumpEntry?.space ?? layoutSessions(layout).find((x) => x.id === row.session)?.space;
     const blocked = statusOf(s) === "blocked";
     return (
       <div key={row.key} {...rowProps(row)}>
@@ -1128,6 +1264,7 @@ function LauncherDialog({
           <span className="wbl-label">{sessionTitle(s)}</span>
           <span className="wbl-desc">{[programName(s), folderOf ? baseName(folderOf) : "", spaceName].filter(Boolean).join(" · ")}</span>
         </span>
+        {jumpEntry?.deviceName ? <LaptopChip name={jumpEntry.deviceName} /> : null}
         {blocked ? <span className="wbl-dot" aria-label="Needs you" /> : null}
         {on ? enterKbd : null}
       </div>
@@ -1150,6 +1287,73 @@ function LauncherDialog({
     refocus();
   };
 
+  const devicePicker =
+    onlineDevices.length > 0 || target ? (
+      <>
+        {target ? (
+          <button
+            ref={deviceBtnRef}
+            type="button"
+            className={"wbl-folder-chip wbl-device-chip" + (deviceMenuOpen ? " is-open" : "")}
+            aria-label={"Target device: on " + targetName}
+            aria-haspopup="menu"
+            aria-expanded={deviceMenuOpen}
+            onClick={() => setDeviceMenuOpen((o) => !o)}
+          >
+            <Ic name="laptop" size={13} />
+            <span className="wbl-chip-label">{"on " + targetName}</span>
+            <Ic name="chevron-down" size={12} />
+          </button>
+        ) : (
+          <button
+            ref={deviceBtnRef}
+            type="button"
+            className={"wbl-device-btn" + (deviceMenuOpen ? " is-open" : "")}
+            aria-label="Target device"
+            aria-haspopup="menu"
+            aria-expanded={deviceMenuOpen}
+            data-tip="Target device"
+            onClick={() => setDeviceMenuOpen((o) => !o)}
+          >
+            <Ic name="laptop" size={13} />
+            <Ic name="chevron-down" size={11} />
+          </button>
+        )}
+        {deviceMenuOpen ? (
+          <Menu
+            anchorRef={deviceBtnRef}
+            open
+            onClose={() => setDeviceMenuOpen(false)}
+            className="wbl-device-menu"
+            width={220}
+          >
+            <MenuItem
+              checked={!effectiveDeviceId}
+              onClick={() => {
+                setDeviceMenuOpen(false);
+                selectTargetDevice(undefined);
+              }}
+            >
+              This device
+            </MenuItem>
+            {onlineDevices.map((dev) => (
+              <MenuItem
+                key={dev.id}
+                icon="laptop"
+                checked={effectiveDeviceId === dev.id}
+                onClick={() => {
+                  setDeviceMenuOpen(false);
+                  selectTargetDevice({ id: dev.id, name: dev.name });
+                }}
+              >
+                {dev.name}
+              </MenuItem>
+            ))}
+          </Menu>
+        ) : null}
+      </>
+    ) : null;
+
   const crumbs = browse ? browse.display.split("/").filter(Boolean) : [];
   const header = !space ? (
     <>
@@ -1162,6 +1366,7 @@ function LauncherDialog({
         <span className="wbl-chip-label">{folderLabel}</span>
         <Ic name="chevron-down" size={12} />
       </button>
+      {devicePicker}
     </>
   ) : view === "browse" ? (
     <>
@@ -1175,6 +1380,7 @@ function LauncherDialog({
           </span>
         ))}
       </span>
+      {devicePicker}
     </>
   ) : (
     <>
@@ -1191,6 +1397,7 @@ function LauncherDialog({
         <span className="wbl-chip-label">{folderLabel}</span>
         <Ic name={view === "folders" ? "chevron-up" : "chevron-down"} size={12} />
       </button>
+      {devicePicker}
     </>
   );
 
@@ -1293,6 +1500,15 @@ function LauncherDialog({
           />
           <kbd className="wbl-kbd">esc</kbd>
         </div>
+        {offline ? (
+          <div className="wbl-offline" role="alert">
+            <Ic name="laptop" size={14} />
+            <span>{targetName} is offline. Nothing starts until it is back.</span>
+            <button type="button" className="btn btn-sm" onClick={() => selectTargetDevice(undefined)}>
+              Use this device
+            </button>
+          </div>
+        ) : null}
         <div className="wbl-list" id={listId} role="listbox" aria-label={space ? "New space" : "New terminal"}>
           {group(
             "path",

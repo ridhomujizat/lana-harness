@@ -323,7 +323,7 @@ describe("Workbench phone pane", () => {
     expect(buttons.map((b) => b.textContent)).toEqual(["1Yes", "2Yes, and don't ask again", "3No"]);
     expect(buttons[0]!.className).toContain("is-primary");
     fireEvent.click(within(card).getByRole("button", { name: "No" }));
-    expect(chatApi.chatKeys).toHaveBeenCalledWith("s1", ["down", "down", "enter"]);
+    expect(chatApi.chatKeys).toHaveBeenCalledWith("s1", ["down", "down", "enter"], undefined);
     expect(within(card).queryByText("Take over to answer")).toBeNull();
   });
 
@@ -349,7 +349,7 @@ describe("Workbench phone pane", () => {
     await openSpace();
     const card = screen.getByRole("group", { name: "Answer: Would you like to run the following command?" });
     fireEvent.click(within(card).getByRole("button", { name: /Yes, and don't ask again/ }));
-    expect(chatApi.chatOption).toHaveBeenCalledWith("s1", 1);
+    expect(chatApi.chatOption).toHaveBeenCalledWith("s1", 1, undefined);
     expect(chatApi.chatKeys).not.toHaveBeenCalled();
   });
 

@@ -35,6 +35,7 @@ import {
   type View,
   type Viewport,
 } from "./workbench-figcraft-model";
+import { useWbDevice, wbKey } from "./workbench-device";
 
 /* Spec 67 REQ-FV-060…069: a read-only view of a .figcraft file. The daemon
    renders pages with figcraft-cli (or the open FigCraft app in live mode); this
@@ -96,7 +97,8 @@ export function FigcraftView({
   change?: GitFileChange;
   phone?: boolean;
 }) {
-  const key = storageKey(worktree, path);
+  const device = useWbDevice();
+  const key = wbKey(storageKey(worktree, path), device);
   const saved = useMemo(() => loadSaved(key), [key]);
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -129,7 +131,7 @@ export function FigcraftView({
   const fpRef = useRef("");
   const fetchInfo = useCallback(
     (force: boolean) =>
-      getFigInfo(worktree, path, force)
+      getFigInfo(worktree, path, force, device)
         .then((next) => {
           setFailure(null);
           const prev = fpRef.current;
@@ -143,7 +145,7 @@ export function FigcraftView({
           if (err instanceof ApiError && err.code === "figcraft_cli_missing") setFailure({ kind: "missing", message: err.message });
           else setFailure({ kind: "error", message: errorMessage(err) });
         }),
-    [worktree, path]
+    [worktree, path, device]
   );
 
   useEffect(() => {
@@ -173,10 +175,10 @@ export function FigcraftView({
      open ones (REQ-FV-005). */
   const loadChildren = useCallback(
     (node: number) =>
-      getFigLayers(worktree, path, node)
+      getFigLayers(worktree, path, node, device)
         .then((r) => setChildren((m) => new Map(m).set(node, r.children)))
         .catch(() => {}),
-    [worktree, path]
+    [worktree, path, device]
   );
   const fingerprint = info?.fingerprint ?? "";
   useEffect(() => {
@@ -240,7 +242,7 @@ export function FigcraftView({
     const started = performance.now();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- shows the spinner while the new render loads
     setRendering(true);
-    getFigRender(worktree, path, { page: page.id }, scale, fingerprint, ctl.signal)
+    getFigRender(worktree, path, { page: page.id }, scale, fingerprint, ctl.signal, device)
       .then((r) => {
         if (renderUrl.current) URL.revokeObjectURL(renderUrl.current);
         renderUrl.current = r.url;
@@ -255,7 +257,7 @@ export function FigcraftView({
         setFailure({ kind: "error", message: errorMessage(err) });
       });
     return () => ctl.abort();
-  }, [worktree, path, page, fingerprint, scale]);
+  }, [worktree, path, page, fingerprint, scale, device]);
 
   useEffect(
     () => () => {
@@ -281,7 +283,7 @@ export function FigcraftView({
     const ctl = new AbortController();
     const id = window.setTimeout(() => {
       for (const node of missing) {
-        getFigRender(worktree, path, { node }, want.scale, fingerprint, ctl.signal)
+        getFigRender(worktree, path, { node }, want.scale, fingerprint, ctl.signal, device)
           .then((r) =>
             setDetails((cur) => {
               const next = new Map(cur);
@@ -488,11 +490,11 @@ export function FigcraftView({
       .catch((err) => setToast(errorMessage(err)));
   };
   useEffect(() => {
-    if (menu !== "more" || live !== null) return;
+    if (menu !== "more" || live !== null || device) return;
     getFigSettings()
       .then((s) => setLive(s.live))
       .catch(() => {});
-  }, [menu, live]);
+  }, [menu, live, device]);
 
   useEffect(() => {
     if (!menu) return;
@@ -553,7 +555,8 @@ export function FigcraftView({
         {menu === "more" ? (
           <div className="wbg-menu fv-more-menu" role="menu">
             <MenuItem icon="rotate-cw" label="Refresh" onClick={() => (setMenu(""), void fetchInfo(true))} />
-            <MenuItem
+            {/* The FigCraft app and its settings belong to the laptop itself. */}
+            {device ? null : <MenuItem
               icon="external-link"
               label="Open in FigCraft"
               hint="On the Mac that runs Lana"
@@ -561,8 +564,9 @@ export function FigcraftView({
                 setMenu("");
                 openInFigcraft(worktree, path).catch((err) => setToast(errorMessage(err)));
               }}
-            />
+            />}
             <MenuItem icon="copy" label="Copy path" onClick={() => (setMenu(""), void navigator.clipboard?.writeText(absPath))} />
+            {device ? null : <>
             <div className="fv-menu-sep" />
             <MenuItem
               icon={live ? "square-check" : "square"}
@@ -571,6 +575,7 @@ export function FigcraftView({
               onClick={() => (setMenu(""), toggleLive())}
             />
             <MenuItem icon="terminal" label="figcraft-cli path…" hint={info?.cli ? `${info.cli.version} · ${info.cli.path}` : undefined} onClick={() => (setMenu(""), setCliPath())} />
+            </>}
           </div>
         ) : null}
       </span>

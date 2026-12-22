@@ -26,6 +26,7 @@ import { FilesTab } from "./workbench-files";
 import { RemoteWorkbenchFiles } from "./workbench-remote-files";
 import { RootFilesTab } from "./workbench-root";
 import { LaptopChip } from "../components/laptop-chip";
+import { useLiveDeviceName } from "../api/devices";
 import {
   getGitFile,
   isTextFile,
@@ -491,6 +492,7 @@ function OpenProjectPanel({
   onPick,
 }: ProjectPanelProps) {
   const { byName } = useRooms();
+  const liveDeviceName = useLiveDeviceName(device, deviceName);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -1179,7 +1181,7 @@ function OpenProjectPanel({
       instructionFile && instructionFile.path === keyPath
         ? instructionFile
         : null;
-    const remoteLaptop = deviceName || "linked laptop";
+    const remoteLaptop = liveDeviceName || "remote device";
     return (
       <div className="pj-instructions">
         <p className="pj-instructions-note">
@@ -1294,9 +1296,10 @@ function OpenProjectPanel({
               <div style={{ minHeight: 280, display: "flex", flex: "1 1 auto" }}>
                 <RemoteWorkbenchFiles
                   deviceId={device}
-                  deviceName={deviceName || "Linked laptop"}
+                  deviceName={liveDeviceName || "Remote"}
                   dir={project.folder}
                   fullWidth
+                  hideDeviceChip
                   onClose={onClose}
                 />
               </div>
@@ -1448,7 +1451,7 @@ function OpenProjectPanel({
                 >
                   <span className="pj-head-name-row">
                     <span className="pj-head-name">{project.name}</span>
-                    {device && deviceName ? <LaptopChip name={deviceName} /> : null}
+                    {device && liveDeviceName ? <LaptopChip name={liveDeviceName} /> : null}
                     <Ic
                       name="chevron-down"
                       size={13}

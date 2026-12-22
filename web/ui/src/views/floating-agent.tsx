@@ -16,6 +16,7 @@ import {
 } from "../app/floating-agent-store";
 import type { FaState } from "../app/floating-agent-store";
 import { Ic } from "../ui/icons";
+import { LaptopChip } from "../components/laptop-chip";
 import { displayLabel } from "./agent-label";
 import {
   attentionRooms,
@@ -378,7 +379,15 @@ function Pill({
         >
           <Face row={current} colors={colors} size={38} />
           <span className="fa-who-text">
-            <span className="fa-name">{label}</span>
+            <span className="fa-name">
+              {label}
+              {current.device && current.deviceName ? (
+                <>
+                  {" "}
+                  <LaptopChip name={current.deviceName} />
+                </>
+              ) : null}
+            </span>
             <span className="fa-sub">
               <StatusLine row={current} />
             </span>
@@ -448,7 +457,15 @@ function NotifCard({ row, kind, colors }: { row: RoomRow; kind: "waiting" | "rep
       <div className="fa-card-head">
         <Face row={row} colors={colors} size={30} />
         <span className="fa-who-text">
-          <span className="fa-name">{label}</span>
+          <span className="fa-name">
+            {label}
+            {row.device && row.deviceName ? (
+              <>
+                {" "}
+                <LaptopChip name={row.deviceName} />
+              </>
+            ) : null}
+          </span>
           <span className={"fa-card-kind" + (waiting ? " is-waiting" : "")}>
             {waiting ? "Needs you · now" : "New reply · now"}
           </span>

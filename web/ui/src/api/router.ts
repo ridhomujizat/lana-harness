@@ -1,3 +1,4 @@
+import { devicePath } from "./devices";
 import { queryString, request } from "./client";
 
 /* LLM router calls of spec 37 (docs/specs/37-llm-router/api-contract.md,
@@ -689,10 +690,10 @@ function normalizeAccount(value: Partial<ClaudeAccount> | null | undefined): Cla
   };
 }
 
-export async function getClaudeAgent(): Promise<ClaudeAgentStatus> {
+export async function getClaudeAgent(device?: string): Promise<ClaudeAgentStatus> {
   const data = await request<Partial<ClaudeAgentStatus> | null>(
     "GET",
-    "/v1/router/claude-agent"
+    devicePath(device, "/v1/router/claude-agent")
   );
   const value = data || {};
   const status: ClaudeAgentStatus = {
@@ -991,8 +992,8 @@ function normalizeAgyAccount(value: Partial<AntigravityAccount> | null | undefin
   };
 }
 
-export async function getAntigravity(): Promise<AntigravityStatus> {
-  const data = await request<Partial<AntigravityStatus> | null>("GET", "/v1/router/antigravity");
+export async function getAntigravity(device?: string): Promise<AntigravityStatus> {
+  const data = await request<Partial<AntigravityStatus> | null>("GET", devicePath(device, "/v1/router/antigravity"));
   const value = data || {};
   return {
     installed: value.installed === true,
@@ -1178,8 +1179,8 @@ export function normalizeCodexAccount(value: Partial<CodexAccount> | null | unde
   };
 }
 
-export async function getCodex(): Promise<CodexStatus> {
-  const data = await request<Partial<CodexStatus> | null>("GET", "/v1/router/codex");
+export async function getCodex(device?: string): Promise<CodexStatus> {
+  const data = await request<Partial<CodexStatus> | null>("GET", devicePath(device, "/v1/router/codex"));
   const value = data || {};
   return {
     installed: value.installed === true,
