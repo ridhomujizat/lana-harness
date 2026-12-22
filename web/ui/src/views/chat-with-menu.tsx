@@ -127,6 +127,7 @@ export function ChatWithMenu({
                 name={name}
                 color={agentCssColor(info?.color, "var(--violet)")}
                 size="26"
+                device=""
               />
               <span className="cwm-item-text">
                 <span className="cwm-item-name">{label}</span>
@@ -168,7 +169,7 @@ export function ChatWithMenu({
                 aria-current={isCurrent ? "true" : undefined}
                 onClick={() => pick({ kind: "group", name: group.name })}
               >
-                <MemberStack members={group.members} max={3} />
+                <MemberStack members={group.members} max={3} device="" />
                 <span className="cwm-item-text">
                   <span className="cwm-item-name">{label}</span>
                   <span className="cwm-item-sub">

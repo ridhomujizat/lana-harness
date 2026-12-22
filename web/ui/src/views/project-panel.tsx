@@ -418,7 +418,7 @@ function ProjectPicker({
       </p>
       {!current ? (
         <div className="pj-picker-context">
-          <AgentAvatar name={agent} size="sm" />
+          <AgentAvatar name={agent} size="sm" device={device} />
           <span className="pj-picker-source">{label}'s Desk</span>
           <Badge>Current</Badge>
         </div>
@@ -1140,8 +1140,9 @@ function OpenProjectPanel({
               max={3}
               className="pj-chat-avs"
               items={members.map((name) => ({ name }))}
+              device={device}
             />
-          ) : <AgentAvatar name={chat.agent} size="sm" />}
+          ) : <AgentAvatar name={chat.agent} size="sm" device={device} />}
           <span className="pj-chat-main">
             <span className="pj-chat-title">{title}</span>
             {title !== label ? <span className="pj-chat-agent">{label}</span> : null}
@@ -1253,7 +1254,7 @@ function OpenProjectPanel({
             : "#/projects/" + encodeURIComponent(project.id) + "/chats/" + encodeURIComponent(name);
           return (
             <div className="pj-agent-row" key={name}>
-              <AgentAvatar name={name} size="md" />
+              <AgentAvatar name={name} size="md" device={device} />
               <span className="pj-agent-main">
                 <span className="pj-agent-name">{agentLabel(lookupKey, byName)}</span>
                 <span className="pj-agent-activity">{role === "lead" ? "Lead" : "Member"}</span>

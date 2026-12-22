@@ -182,6 +182,7 @@ interface ChatRowProps {
   group: ProjectGroup | null;
   labelOf: (name: string) => string;
   onOpen: (hash: string) => void;
+  device?: string;
 }
 
 function ChatRow({
@@ -192,6 +193,7 @@ function ChatRow({
   group,
   labelOf,
   onOpen,
+  device,
 }: ChatRowProps) {
   const groupName = group ? groupDisplayName(group) : "";
   const members = group
@@ -233,9 +235,10 @@ function ChatRow({
             max={3}
             className="pj-chat-avatar"
             items={members.map((name) => ({ name }))}
+            device={device}
           />
         ) : (
-          <AgentAvatar name={chat.agent} size="28" className="pj-chat-avatar" />
+          <AgentAvatar name={chat.agent} size="28" className="pj-chat-avatar" device={device} />
         )}
         <span className="pj-page-chat-text">
           <span className="pj-page-chat-title">{title}</span>
@@ -713,6 +716,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                   size="sm"
                   max={4}
                   items={agents.map((name) => ({ name }))}
+                  device={project.device}
                 />
                 <span>
                   {agents.length} {agents.length === 1 ? "agent" : "agents"}
@@ -805,6 +809,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                     group={groupFor(chat.agent)}
                     labelOf={labelOf}
                     onOpen={goHash}
+                    device={project.device}
                   />
                 ))}
               </section>
@@ -822,6 +827,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                     group={groupFor(chat.agent)}
                     labelOf={labelOf}
                     onOpen={goHash}
+                    device={project.device}
                   />
                 ))}
               </section>
@@ -841,6 +847,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                       group={groupFor(chat.agent)}
                       labelOf={labelOf}
                       onOpen={goHash}
+                      device={project.device}
                     />
                   ))}
                 {!showAllRecent && recent.length > 8 ? (
@@ -940,6 +947,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                 size="sm"
                 max={4}
                 items={agents.map((name) => ({ name }))}
+                device={project.device}
               />
               <span>
                 {project.lead} leads · {agents.length}{" "}

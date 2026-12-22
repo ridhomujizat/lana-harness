@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setCSRF } from "./client";
 import {
+  getAgentOverview,
+  listRooms,
+  openRoomsStream,
   sendToRoom,
   uploadRoomAttachments,
 } from "./rooms";
-import type { UploadRoomAttachmentsResponse } from "./rooms";
+import type { RoomRow, UploadRoomAttachmentsResponse } from "./rooms";
+import { getAgentAvatar, resetAvatarStore } from "../lib/avatar-store";
+import { sampleAvatar } from "../test/pixel-sample";
 
 function response(status: number, body: unknown): Response {
   return {
@@ -99,5 +104,129 @@ describe("api/rooms first-message attachments (1B)", () => {
         body: JSON.stringify({ text: "hello", session_id: "s_new" }),
       })
     );
+  });
+});
+
+function avatarRoom(overrides: Partial<RoomRow> = {}): RoomRow {
+  return {
+    name: "dana",
+    kind: "agent",
+    title: "Finance",
+    color: "success",
+    avatar: sampleAvatar("#111111"),
+    avatar_source: "saved",
+    members: [],
+    lead: "",
+    presence: { state: "online", label: "Online", since: 0, session_id: "" },
+    last_message: null,
+    unread: 0,
+    turns_7d: 0,
+    last_active_at: 1000,
+    ...overrides,
+  };
+}
+
+function eventsResponse(body: string): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(body));
+      controller.close();
+    },
+  });
+  return { ok: true, status: 200, body: stream } as unknown as Response;
+}
+
+describe("api/rooms avatar store by device", () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", fetchMock);
+    setCSRF("csrf-1");
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    setCSRF("");
+    resetAvatarStore();
+  });
+
+  it("listRooms fills only the entries of the requested device", async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        response(200, { rooms: [avatarRoom({ color: "#0000ff", avatar: sampleAvatar("#111111") })] })
+      )
+      .mockResolvedValueOnce(
+        response(200, { rooms: [avatarRoom({ color: "#ff0000", avatar: sampleAvatar("#222222") })] })
+      );
+
+    await listRooms();
+    expect(getAgentAvatar("dana")?.color).toBe("#0000ff");
+
+    await listRooms("laptop-b");
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("/v1/devices/laptop-b/api/rooms");
+    expect(getAgentAvatar("dana")?.color).toBe("#0000ff");
+    expect(getAgentAvatar("dana", "laptop-b")?.color).toBe("#ff0000");
+  });
+
+  it("getAgentOverview fills only the entry of the requested device", async () => {
+    fetchMock.mockResolvedValueOnce(
+      response(200, {
+        name: "dana",
+        color: "#ff0000",
+        avatar: sampleAvatar("#222222"),
+        avatar_source: "saved",
+      })
+    );
+    await getAgentOverview("dana", "laptop-b");
+    expect(getAgentAvatar("dana")).toBeUndefined();
+    expect(getAgentAvatar("dana", "laptop-b")?.color).toBe("#ff0000");
+  });
+
+  it("rooms stream events fill only the handler's device entries", async () => {
+    const localRooms = avatarRoom({ color: "#0000ff", avatar: sampleAvatar("#111111") });
+    const remoteRooms = avatarRoom({ color: "#ff0000", avatar: sampleAvatar("#222222") });
+    fetchMock
+      .mockResolvedValueOnce(
+        eventsResponse(
+          "event: rooms\ndata: " +
+            JSON.stringify({ rooms: [localRooms] }) +
+            "\n\nevent: room\ndata: " +
+            JSON.stringify({ ...localRooms, color: "#00ff00" }) +
+            "\n\n"
+        )
+      )
+      .mockResolvedValueOnce(
+        eventsResponse(
+          "event: rooms\ndata: " +
+            JSON.stringify({ rooms: [remoteRooms] }) +
+            "\n\nevent: room\ndata: " +
+            JSON.stringify({ ...remoteRooms, color: "#00ffff" }) +
+            "\n\n"
+        )
+      );
+
+    const localOnRooms = vi.fn();
+    const localOnRoom = vi.fn();
+    const localStream = openRoomsStream({
+      onRooms: localOnRooms,
+      onRoom: localOnRoom,
+    });
+    await vi.waitFor(() => expect(localOnRoom).toHaveBeenCalled());
+    localStream.close();
+
+    const remoteOnRooms = vi.fn();
+    const remoteOnRoom = vi.fn();
+    const remoteStream = openRoomsStream({
+      device: "laptop-b",
+      onRooms: remoteOnRooms,
+      onRoom: remoteOnRoom,
+    });
+    await vi.waitFor(() => expect(remoteOnRoom).toHaveBeenCalled());
+    remoteStream.close();
+
+    expect(getAgentAvatar("dana")?.color).toBe("#00ff00");
+    expect(getAgentAvatar("dana", "laptop-b")?.color).toBe("#00ffff");
   });
 });

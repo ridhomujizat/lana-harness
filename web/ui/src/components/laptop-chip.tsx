@@ -6,7 +6,7 @@ export function LaptopChip({ name }: { name: string }) {
   return (
     <span className="mdv-laptop-chip">
       <Ic name="laptop" size={11} />
-      <span>{name}</span>
+      <span data-tip-compact={name}>{name}</span>
     </span>
   );
 }

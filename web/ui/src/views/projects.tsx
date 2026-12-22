@@ -226,6 +226,7 @@ function ProjectCard({
               items={roster.map((name) => ({ name }))}
               max={4}
               size="sm"
+              device={project.device}
             />
             <span className="pj-card-lead">{leadText}</span>
           </span>

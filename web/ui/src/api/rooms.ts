@@ -235,9 +235,7 @@ export interface MarkRoomReadResponse {
 export function listRooms(device?: string): Promise<RoomRow[]> {
   return request<{ rooms: RoomRow[] }>("GET", devicePath(device, "/v1/rooms")).then((response) => {
     const rows = (response && response.rooms) || [];
-    if (!device) {
-      rememberAvatars(rows);
-    }
+    rememberAvatars(rows, device);
     return rows;
   });
 }
@@ -335,9 +333,7 @@ export function getAgentOverview(name: string, device?: string): Promise<AgentOv
     "GET",
     devicePath(device, "/v1/agents/" + encodeURIComponent(name) + "/overview")
   ).then((data) => {
-    if (!device) {
-      rememberAvatar(data);
-    }
+    rememberAvatar(data, device);
     return data;
   });
 }
@@ -372,18 +368,14 @@ export function openRoomsStream(handlers: RoomsStreamHandlers): RoomsStream {
               ? (payload as { rooms?: RoomRow[] }).rooms
               : undefined;
           if (Array.isArray(rows)) {
-            if (!handlers.device) {
-              rememberAvatars(rows);
-            }
+            rememberAvatars(rows, handlers.device);
             handlers.onRooms(rows);
           }
           return;
         }
         if (eventName === "room") {
           if (payload && typeof payload === "object") {
-            if (!handlers.device) {
-              rememberAvatar(payload as RoomRow);
-            }
+            rememberAvatar(payload as RoomRow, handlers.device);
             handlers.onRoom(payload as RoomRow);
           }
           return;
@@ -467,18 +459,14 @@ export function openRoomsStream(handlers: RoomsStreamHandlers): RoomsStream {
           ? (payload as { rooms?: RoomRow[] }).rooms
           : undefined;
       if (Array.isArray(rows)) {
-        if (!handlers.device) {
-          rememberAvatars(rows);
-        }
+        rememberAvatars(rows, handlers.device);
         handlers.onRooms(rows);
       }
       return;
     }
     if (eventName === "room") {
       if (payload && typeof payload === "object") {
-        if (!handlers.device) {
-          rememberAvatar(payload as RoomRow);
-        }
+        rememberAvatar(payload as RoomRow, handlers.device);
         handlers.onRoom(payload as RoomRow);
       }
       return;

@@ -118,9 +118,15 @@
   position: relative;
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: var(--s-2);
+  gap: 6px;
   min-width: 0;
+}
+
+.rooms-row-top .mdv-laptop-chip {
+  flex: 0 1 auto;
+  align-self: center;
+  max-width: min(45%, 160px);
+  overflow: hidden;
 }
 
 /* Spec 85 REQ-ARC-007: the ⋯ button shows on hover (or right-click) in place of
@@ -161,12 +167,14 @@
   color: var(--text);
 }
 
-.rooms-row:hover .rooms-row-time,
-.rooms-row:focus-within .rooms-row-time {
+.rooms-row:hover:has(.rooms-row-more, .rooms-row-unarchive) .rooms-row-time,
+.rooms-row:focus-within:has(.rooms-row-more, .rooms-row-unarchive) .rooms-row-time {
   visibility: hidden;
 }
 
 .rooms-row-name {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   color: var(--text);
   font-size: var(--fs);
@@ -177,6 +185,7 @@
 
 .rooms-row-time {
   flex: 0 0 auto;
+  margin-left: auto;
   color: var(--text-4);
   font-size: var(--fs-2xs);
 }
@@ -187,6 +196,28 @@
   font-size: var(--fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.rooms-row-title.is-project {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rooms-row-title.is-project .rooms-row-title-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rooms-row-title.is-project .project-chip {
+  flex: none;
+  min-width: 0;
+  max-width: min(45%, 160px);
+  overflow: hidden;
 }
 
 .rooms-row-line {

@@ -1,4 +1,5 @@
 import { request } from "./client";
+import { devicePath } from "./devices";
 import { rememberAvatars } from "../lib/avatar-store";
 import type { AvatarDoc, AvatarParts } from "../lib/pixel-avatar";
 import type { ConfigAgent, GetConfigResponse } from "./settings";
@@ -331,9 +332,11 @@ export interface DeleteAvatarResponse {
 export function agentAvatarSvgUrl(
   name: string,
   theme: "light" | "dark",
-  view: "bust" | "full" = "bust"
+  view: "bust" | "full" = "bust",
+  device?: string
 ): string {
-  return avatarPath(name) + ".svg?theme=" + theme + "&view=" + view;
+  const path = avatarPath(name) + ".svg?theme=" + theme + "&view=" + view;
+  return device ? devicePath(device, path) : path;
 }
 
 function avatarPath(name: string): string {

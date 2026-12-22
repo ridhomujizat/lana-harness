@@ -14,6 +14,7 @@ import { Ic } from "../ui/icons";
 import { useSheetDrag } from "../ui/sheet-drag";
 import { displayLabel } from "./agent-label";
 import { PresenceLabel, roomKey } from "./presence";
+import { useProjectNames } from "./project-names";
 import { RoomListRow, RowFace } from "./room-list-row";
 
 /* Spec 85: the archive and clear pieces of the Chats UI. Kept apart from
@@ -183,6 +184,7 @@ export function ArchivedChats({
   onUnarchive: (row: RoomRow) => void;
 }) {
   const [query, setQuery] = useState("");
+  const projectNameOf = useProjectNames(rows);
   const visible = useMemo(() => {
     const text = query.trim().toLowerCase();
     if (!text) {
@@ -226,6 +228,8 @@ export function ArchivedChats({
                   row={row}
                   colors={colors}
                   href={"#/chats/" + encodeURIComponent(rk)}
+                  showDeviceChip={Boolean(row.device)}
+                  projectName={projectNameOf(row)}
                   onUnarchive={row.device ? undefined : () => onUnarchive(row)}
                 />
               </li>
@@ -342,6 +346,7 @@ export function PhoneChatRow({
   active,
   href,
   archivedView,
+  projectName,
   onArchive,
   onClear,
   onUnarchive,
@@ -351,6 +356,7 @@ export function PhoneChatRow({
   active?: boolean;
   href: string;
   archivedView?: boolean;
+  projectName?: string;
   onArchive?: () => void;
   onClear?: () => void;
   onUnarchive?: () => void;
@@ -423,7 +429,14 @@ export function PhoneChatRow({
           }
         }}
       >
-        <RoomListRow row={row} colors={colors} active={active} href={href} />
+        <RoomListRow
+          row={row}
+          colors={colors}
+          active={active}
+          href={href}
+          showDeviceChip={isRemote}
+          projectName={projectName}
+        />
       </div>
       <div className="phone-row-actions" aria-hidden={!reveal}>
         {canOpenSheet ? (

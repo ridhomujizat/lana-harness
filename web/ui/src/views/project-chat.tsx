@@ -37,6 +37,7 @@ interface RailRow {
   subtitle: string;
   chip: RailChip | null;
   updatedAt: number;
+  device?: string;
 }
 
 function chipForStatus(status: string): RailChip | null {
@@ -145,11 +146,12 @@ function RailRowLink({ row }: { row: RailRow }) {
               size="sm"
               max={3}
               items={row.members.map((member) => ({ name: member }))}
+              device={row.device}
             />
           ) : null}
         </span>
       ) : (
-        <AgentAvatar name={row.agent} size="22" className="pcv-chat-av" />
+        <AgentAvatar name={row.agent} size="22" className="pcv-chat-av" device={row.device} />
       )}
       <span className="pcv-chat-main">
         <span className="pcv-chat-title">{row.title}</span>
@@ -316,6 +318,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
         subtitle: isGroup && !(chat.title || "").trim() ? "Group chat" : name,
         chip: chipForStatus(effectiveStatus),
         updatedAt: chat.updated_at,
+        ...(project.device ? { device: project.device } : {}),
       };
       if (bucket === "recent") {
         recentChats.push(row);
@@ -346,6 +349,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
         subtitle: "Group chat",
         chip: groupChip(entry.name, byName),
         updatedAt: 0,
+        ...(project.device ? { device: project.device } : {}),
       });
     }
     return [
@@ -380,6 +384,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
     sessionId,
     agent,
     project.id,
+    project.device,
   ]);
 
   return (
@@ -572,6 +577,7 @@ export function ProjectComposer({
                   name={agent}
                   color={row ? gr8rColor(row.color) : undefined}
                   size="sm"
+                  device={project.device}
                   className="pj-agent-av"
                   aria-hidden="true"
                 />

@@ -7,6 +7,7 @@ import type { AvatarMood } from "../lib/pixel-avatar";
 import { useAgentAvatar } from "../lib/avatar-store";
 import { AvatarImage, useAvatarImage } from "./agent-avatar";
 import { PixelBubble, PixelSprite } from "./pixel-sprite";
+import { useSessionDevice } from "./session-device";
 import type { Presence, RoomRow } from "../api/rooms";
 
 /* The presence kit of REQ-ROOM-006 and REQ-ROOM-013: the agent face, the
@@ -83,6 +84,8 @@ export interface AgentFaceProps {
   style?: CSSProperties;
   /* The motion mood (lib/avatar-motion). */
   mood?: AvatarMood;
+  /* The linked laptop id; omitted reads the session device, "" is local. */
+  device?: string;
 }
 
 export function AgentFace({
@@ -93,13 +96,16 @@ export function AgentFace({
   className = "",
   style,
   mood,
+  device: deviceProp,
 }: AgentFaceProps) {
+  const sessionDevice = useSessionDevice();
+  const device = deviceProp === undefined ? sessionDevice : deviceProp;
   const face = agentFaceColors(color);
-  const stored = useAgentAvatar(name);
+  const stored = useAgentAvatar(name, device);
   const doc = stored && isAvatarDoc(stored.avatar) ? stored.avatar : null;
   /* Spec 62: names the store has not seen use the server-rendered avatar;
      the letter is left for an image that fails (a deleted agent). */
-  const image = useAvatarImage(doc ? "" : name);
+  const image = useAvatarImage(doc ? "" : name, "bust", device);
   const state = presence ? presence.state : "";
   const label = presence ? name + ", " + state : name;
   const pixel = Boolean(doc) || !image.failed;

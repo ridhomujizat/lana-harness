@@ -6,6 +6,7 @@ import { Badge, Menu } from "../ui/gr8r";
 import type { BadgeTone } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { LaptopChip } from "../components/laptop-chip";
+import { ProjectChip } from "../components/project-chip";
 import { AgentAvatar } from "./agent-avatar";
 import { displayLabel } from "./agent-label";
 import { TeamAvatar } from "./discussion";
@@ -90,7 +91,7 @@ export function RowFace({
     const items = [row.lead, ...(row.members || [])]
       .filter(Boolean)
       .map((name) => ({ name: String(name), color: gr8rColor(colors[String(name)]) }));
-    return <TeamAvatar items={items} size={size === "md" ? 30 : 44} />;
+    return <TeamAvatar items={items} size={size === "md" ? 30 : 44} device={row.device} />;
   }
   const state = rowState(row);
   return (
@@ -100,6 +101,7 @@ export function RowFace({
       size={size}
       presence={Boolean(row.presence)}
       mood={still ? undefined : rowMood(row)}
+      device={row.device}
       className={"chat-coin" + (state ? " state-" + state : "")}
     />
   );
@@ -120,6 +122,7 @@ export function RoomListRow({
   menu,
   onUnarchive,
   showDeviceChip = false,
+  projectName = "",
 }: {
   row: RoomRow;
   colors: Record<string, string>;
@@ -131,8 +134,10 @@ export function RoomListRow({
   menu?: ReactNode;
   /* REQ-ARC-008: the archived view shows an Unarchive button on hover. */
   onUnarchive?: () => void;
-  /* Show inline remote LaptopChip (used where subtitle doesn't already carry it). */
+  /* Show the remote LaptopChip beside the row name; local rows never show it. */
   showDeviceChip?: boolean;
+  /* Spec 94 REQ-PJ-036: the resolved project name; empty shows no chip. */
+  projectName?: string;
 }) {
   const moreRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -177,7 +182,14 @@ export function RoomListRow({
             </button>
           ) : null}
         </span>
-        {row.title ? <span className="rooms-row-title">{row.title}</span> : null}
+        {projectName ? (
+          <span className="rooms-row-title is-project">
+            {row.title ? <span className="rooms-row-title-text">{row.title}</span> : null}
+            <ProjectChip name={projectName} />
+          </span>
+        ) : row.title ? (
+          <span className="rooms-row-title">{row.title}</span>
+        ) : null}
         <span className="rooms-row-line">
           <RowStatus row={row} />
         </span>

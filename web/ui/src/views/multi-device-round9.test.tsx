@@ -424,7 +424,7 @@ describe("Round 9 multi-device regressions", () => {
     expect(vi.mocked(sendToRoom).mock.calls[0]?.[2]).toBeUndefined();
   });
 
-  it("does not overwrite local cached avatar when loading remote rooms or agent overview", async () => {
+  it("remembers remote avatars under their device without overwriting local cached avatars", async () => {
     const actualRooms = await vi.importActual<typeof import("../api/rooms")>("../api/rooms");
     const makeDoc = (hex: string) => ({
       kind: "drawn",
@@ -452,12 +452,15 @@ describe("Round 9 multi-device regressions", () => {
 
     await actualRooms.listRooms();
     expect(getAgentAvatar("dana")?.color).toBe("#0000ff");
+    expect(getAgentAvatar("dana", DEVICE_ID)).toBeUndefined();
 
     await actualRooms.listRooms(DEVICE_ID);
     expect(getAgentAvatar("dana")?.color).toBe("#0000ff");
+    expect(getAgentAvatar("dana", DEVICE_ID)?.color).toBe("#ff0000");
 
     await actualRooms.getAgentOverview("dana", DEVICE_ID);
     expect(getAgentAvatar("dana")?.color).toBe("#0000ff");
+    expect(getAgentAvatar("dana", DEVICE_ID)?.color).toBe("#ff0000");
   });
 
   it("excludes remote agents from local RoomSettings member picker", async () => {

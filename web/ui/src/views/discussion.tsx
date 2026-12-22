@@ -47,7 +47,18 @@ export interface TeamAvatarItem {
   color?: string;
 }
 
-export function TeamAvatar({ items, size = 44, className }: { items: TeamAvatarItem[]; size?: number; className?: string }) {
+export function TeamAvatar({
+  items,
+  size = 44,
+  className,
+  device,
+}: {
+  items: TeamAvatarItem[];
+  size?: number;
+  className?: string;
+  /* The linked laptop id; omitted reads the session device, "" is local. */
+  device?: string;
+}) {
   const list = items.filter((item) => item.name);
   const three = list.length >= 3;
   const faceSize = Math.round(size * (three ? 0.56 : 0.64));
@@ -63,10 +74,10 @@ export function TeamAvatar({ items, size = 44, className }: { items: TeamAvatarI
       role="img"
       aria-label={list.map((item) => item.name).join(", ")}
     >
-      {second ? <AgentAvatar className="team-av-face team-av-b1" name={second.name} color={second.color} size="sm" /> : null}
-      {third ? <AgentAvatar className="team-av-face team-av-b2" name={third.name} color={third.color} size="sm" /> : null}
+      {second ? <AgentAvatar className="team-av-face team-av-b1" name={second.name} color={second.color} size="sm" device={device} /> : null}
+      {third ? <AgentAvatar className="team-av-face team-av-b2" name={third.name} color={third.color} size="sm" device={device} /> : null}
       {more > 0 ? <span className="av sm team-av-face team-av-b2 team-av-more">{"+" + more}</span> : null}
-      {first ? <AgentAvatar className="team-av-face team-av-top" name={first.name} color={first.color} size="sm" /> : null}
+      {first ? <AgentAvatar className="team-av-face team-av-top" name={first.name} color={first.color} size="sm" device={device} /> : null}
     </span>
   );
 }

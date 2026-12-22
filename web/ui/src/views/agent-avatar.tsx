@@ -11,6 +11,7 @@ import type { AvatarSize } from "../ui/gr8r";
 import { cn } from "../ui/gr8r";
 import { PixelBubble, PixelSprite } from "./pixel-sprite";
 import type { SpriteView } from "./pixel-sprite";
+import { useSessionDevice } from "./session-device";
 
 /* The agent avatar (spec 43, pixel art since spec 62). Every agent and team
    has a pixel character (a saved one or the default seeded from its name).
@@ -51,6 +52,8 @@ export interface AgentAvatarProps
   mood?: AvatarMood;
   /* "bust" (default) or "full" (the whole character, profile headers). */
   view?: SpriteView;
+  /* The linked laptop id; omitted reads the session device, "" is local. */
+  device?: string;
 }
 
 const LEGACY_SIZES: readonly string[] = ["20", "22", "24", "26", "28", "36", "56", "auto"];
@@ -74,24 +77,29 @@ export function agentFallbackColor(name: string | null | undefined): string {
 }
 
 /* The URL of the server-rendered avatar (frame 0 of the sprite). */
-export function agentAvatarUrl(name: string, view: SpriteView = "bust"): string {
+export function agentAvatarUrl(
+  name: string,
+  view: SpriteView = "bust",
+  device?: string
+): string {
   const dark =
     typeof document !== "undefined" &&
     document.documentElement.getAttribute("data-theme") === "dark";
-  return agentAvatarSvgUrl(name, dark ? "dark" : "light", view);
+  return agentAvatarSvgUrl(name, dark ? "dark" : "light", view, device);
 }
 
 /* The image fallback with its failure state. A failed URL falls back to the
    letter; a new name or view tries again. */
 export function useAvatarImage(
   name: string,
-  view: SpriteView = "bust"
+  view: SpriteView = "bust",
+  device?: string
 ): {
   src: string;
   failed: boolean;
   onError: () => void;
 } {
-  const src = name ? agentAvatarUrl(name, view) : "";
+  const src = name ? agentAvatarUrl(name, view, device) : "";
   const [failedSrc, setFailedSrc] = useState("");
   return {
     src,
@@ -172,15 +180,18 @@ export function AgentAvatar({
   bodyColor,
   mood,
   view = "bust",
+  device: deviceProp,
   className,
   style,
   ...rest
 }: AgentAvatarProps) {
-  const stored = useAgentAvatar(name);
+  const sessionDevice = useSessionDevice();
+  const device = deviceProp === undefined ? sessionDevice : deviceProp;
+  const stored = useAgentAvatar(name, device);
   const shape = resolveAvatar(stored, avatar, bodyColor, color);
   /* An explicit avatar prop never reaches for the image: the dialog shows the
      letter until something is generated. */
-  const image = useAvatarImage(shape || avatar !== undefined ? "" : name, view);
+  const image = useAvatarImage(shape || avatar !== undefined ? "" : name, view, device);
   const letterColor = color || agentFallbackColor(name);
   const animate = Boolean(shape) && isWorkingMood(mood);
   const pixelClass = cn("has-pixel", view === "full" && "is-full", animate && "is-working");
@@ -254,6 +265,7 @@ export interface AgentAvatarStackProps extends HTMLAttributes<HTMLSpanElement> {
   items: AgentAvatarStackItem[];
   max?: number;
   size?: AvatarSize;
+  device?: string;
 }
 
 /* The Gr8r AvatarStack markup with an AgentAvatar per member. */
@@ -261,6 +273,7 @@ export function AgentAvatarStack({
   items,
   max = 4,
   size = "sm",
+  device,
   className,
   ...rest
 }: AgentAvatarStackProps) {
@@ -270,7 +283,13 @@ export function AgentAvatarStack({
     <span className={cn("avs", className)} {...rest}>
       {shown.map((item, index) =>
         item.name ? (
-          <AgentAvatar key={index} name={String(item.name)} color={item.color} size={size} />
+          <AgentAvatar
+            key={index}
+            name={String(item.name)}
+            color={item.color}
+            size={size}
+            device={device}
+          />
         ) : (
           <Avatar key={index} empty size={size} />
         )
@@ -293,6 +312,7 @@ export function AgentName({
   name,
   label,
   size = "sm",
+  device,
   className,
 }: {
   /* name is the agent ID: it seeds the avatar. */
@@ -300,17 +320,18 @@ export function AgentName({
   /* label is the display name to show; it falls back to name. */
   label?: string;
   size?: AvatarSize;
+  device?: string;
   className?: string;
 }) {
   return (
     <span className={cn("agent-name-chip", className)}>
-      <AgentAvatar name={name} size={size} aria-hidden="true" data-tip={undefined} />
+      <AgentAvatar name={name} size={size} device={device} aria-hidden="true" data-tip={undefined} />
       <span className="trunc">{label || name}</span>
     </span>
   );
 }
 
 /* The icon of an agent option in a Gr8r Select or a menu. */
-export function agentOptionIcon(name: string): ReactNode {
-  return name ? <AgentAvatar name={name} size="sm" aria-hidden="true" /> : undefined;
+export function agentOptionIcon(name: string, device?: string): ReactNode {
+  return name ? <AgentAvatar name={name} size="sm" device={device} aria-hidden="true" /> : undefined;
 }
