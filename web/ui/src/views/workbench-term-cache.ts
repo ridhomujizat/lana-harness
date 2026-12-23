@@ -321,6 +321,10 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
     if (host.clientWidth > 0 && host.clientHeight > 0) {
       try {
         fit.fit();
+        /* The first fit after the web font loads can still use the fallback
+           font's cell height; the resize measures the real one, so fit again
+           (a no-op when the size is already right). */
+        fit.fit();
       } catch {
         /* The pane is hidden or detached. */
       }

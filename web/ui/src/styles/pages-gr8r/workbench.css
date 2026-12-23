@@ -858,6 +858,10 @@
    pane's flow (no safe-area pad), keys stay at their natural width and scroll
    sideways in a narrow split while the keyboard toggle stays put. */
 .wb-keybar.is-pane {
+  /* Above the terminal canvas, which can be taller than its box for a moment
+     while it resizes and would then take the taps. */
+  position: relative;
+  z-index: 1;
   flex: none;
   justify-content: flex-start;
   padding: 6px 10px;
