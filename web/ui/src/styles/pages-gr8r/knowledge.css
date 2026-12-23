@@ -387,6 +387,7 @@
 .kg-chip-n { color: var(--text-3); font-variant-numeric: tabular-nums; }
 .kg-chip.on .kg-chip-n { color: inherit; opacity: .75; }
 .kg-dot { display: inline-block; flex: none; border-radius: 50%; }
+.kg-dot-full { width: 8px; height: 8px; background: var(--text-3); }
 .kg-dot-ring { width: 8px; height: 8px; border: 1.5px solid var(--text-3); }
 .kg-dot-square { width: 8px; height: 8px; border-radius: 2px; background: var(--text-3); }
 .kg-learned { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; }
@@ -416,11 +417,15 @@
   background: var(--amber-soft); color: var(--text-2); font-size: 12.5px;
 }
 .kg-legend {
-  left: 16px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+  left: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px;
   max-width: calc(100% - 90px); padding: 7px 12px; border-radius: 8px;
   border: 1px solid var(--border); background: var(--surface); font-size: 12.5px; color: var(--text-2);
 }
-.kg-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.kg-legend-scopes { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.kg-legend-scopes > span { display: inline-flex; align-items: center; gap: 6px; }
+.kg-legend-kinds { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; list-style: none; color: var(--text-3); }
+.kg-legend-kinds li { display: flex; align-items: baseline; gap: 8px; }
+.kg-legend-kinds strong { margin-right: 4px; color: var(--text); font-weight: 500; }
 .kg-zoom {
   right: 14px; bottom: 16px; display: flex; flex-direction: column; gap: 2px; padding: 3px;
   border-radius: 8px; border: 1px solid var(--border); background: var(--surface);
@@ -556,7 +561,7 @@
       .kg-chips { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px; padding: 0 16px; scrollbar-width: none; }
   .kg-chips::-webkit-scrollbar { display: none; }
   .kg-chip { flex: none; }
-  .kg-legend { display: none; }
+  .kg-legend-scopes, .kg-legend:not(:has(.kg-legend-kinds)) { display: none; }
   .kr-card { padding: 16px; }
   .kr-time { margin-left: 0; width: 100%; }
   .ka-run { padding: 14px 16px; }

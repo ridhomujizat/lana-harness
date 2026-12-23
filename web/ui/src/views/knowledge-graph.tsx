@@ -15,7 +15,7 @@ import { Button, EmptyState, IconButton, SearchInput, Select, Skeleton } from ".
 import { useAgentLabel } from "./agent-label";
 import {
   askHref,
-  displayTitle,
+  chatsTitle,
   firstParagraph,
   isSourcePath,
   openHref,
@@ -48,6 +48,7 @@ export interface GraphLinkDatum {
   source: string | GraphNodeDatum;
   target: string | GraphNodeDatum;
   hub: boolean;
+  faint: boolean; // to a hub or a journal
 }
 
 export interface GraphData {
@@ -58,12 +59,29 @@ export interface GraphData {
 
 export const HUB_PREFIX = "hub:";
 
-/* Hub nodes and hub edges are added on the client (API-KGR-001). */
+/* The pull of a link to a journal, next to a link between pages: a day of
+   chats must not drag the unrelated topics it taught together. */
+const JOURNAL_PULL = 0.15;
+
+function originTitle(node: { id: string; title: string }, label: (scope: string) => string): string {
+  const { deviceId, rawPath } = splitRemoteNodeID(node.id);
+  const title = chatsTitle(rawPath, label);
+  if (!title) return node.title;
+  /* A linked laptop's title ends in " · <laptop>". */
+  return title + (deviceId ? node.title.slice(node.title.lastIndexOf(" · ")) : "");
+}
+
+/* Hub nodes and hub edges are added on the client (API-KGR-001). Journals
+   hang on the pages made from them, not on a hub; one that no page cites is
+   left out (REQ-KGR-054). */
 export function buildGraphData(
   graph: KnowledgeGraph,
   label: (scope: string) => string
 ): GraphData {
-  const nodes: GraphNodeDatum[] = graph.hubs.map((hub) => ({
+  const shown = graph.nodes.filter((node) => node.kind !== "journal" || node.degree > 0);
+  /* An agent whose only notes are journals has no page to hold: no hub. */
+  const used = new Set(shown.filter((node) => node.kind !== "journal").map((node) => node.scope));
+  const nodes: GraphNodeDatum[] = graph.hubs.filter((hub) => used.has(hub.scope)).map((hub) => ({
     id: HUB_PREFIX + hub.scope,
     title: label(hub.scope),
     scope: hub.scope,
@@ -72,11 +90,13 @@ export function buildGraphData(
   }));
   const hubIds = new Set(nodes.map((node) => node.id));
   const ids = new Set<string>();
-  for (const node of graph.nodes) {
+  const chats = new Set<string>();
+  for (const node of shown) {
     ids.add(node.id);
+    if (node.kind === "journal") chats.add(node.id);
     nodes.push({
       id: node.id,
-      title: node.kind === "journal" ? displayTitle(node.id, node.title, label) : node.title,
+      title: node.kind === "journal" ? originTitle(node, label) : node.title,
       scope: node.scope,
       kind: node.kind,
       degree: node.degree,
@@ -90,16 +110,16 @@ export function buildGraphData(
     neighbors.get(a)?.add(b);
     neighbors.get(b)?.add(a);
   };
-  for (const node of graph.nodes) {
+  for (const node of shown) {
     const hub = HUB_PREFIX + node.scope;
-    if (hubIds.has(hub)) {
-      links.push({ source: hub, target: node.id, hub: true });
+    if (node.kind !== "journal" && hubIds.has(hub)) {
+      links.push({ source: hub, target: node.id, hub: true, faint: true });
       join(hub, node.id);
     }
   }
   for (const edge of graph.edges) {
     if (ids.has(edge.source) && ids.has(edge.target) && edge.source !== edge.target) {
-      links.push({ source: edge.source, target: edge.target, hub: false });
+      links.push({ source: edge.source, target: edge.target, hub: false, faint: chats.has(edge.source) || chats.has(edge.target) });
       join(edge.source, edge.target);
     }
   }
@@ -113,7 +133,7 @@ function linkEnd(end: string | GraphNodeDatum): string {
 function nodeRadius(node: GraphNodeDatum): number {
   if (node.kind === "hub") return 9;
   if (node.kind === "page") return 2.6 + Math.sqrt(Math.max(0, node.degree)) * 1.3;
-  return 2.2;
+  return node.kind === "source" ? 2.8 : 1.7;
 }
 
 interface Theme {
@@ -216,6 +236,8 @@ export function PageSummary({
   const agent = scope && scope !== "shared" ? scope : defaultAgent;
   const summary = doc ? doc.description || firstParagraph(doc.markdown) : "";
   const change = doc ? latestChange(doc.markdown) : null;
+  /* The words of the graph's legend, not the vault's folder names. */
+  const nameOf = (file: string, title: string) => chatsTitle(file, label) || title;
   const allOut = doc?.links_out || [];
   const out = allOut.filter((link) => !isSourcePath(link.path));
   const incoming = doc?.links_in || [];
@@ -266,10 +288,9 @@ export function PageSummary({
         </div>
       ) : (
         <div className="kg-panel-body">
-          <h2 className="kg-panel-title">{displayTitle(doc.path, doc.title, label)}</h2>
+          <h2 className="kg-panel-title">{nameOf(doc.path, doc.title)}</h2>
           <p className="kg-panel-meta">
             {doc.updated ? "Updated " + shortDate(doc.updated) : doc.path}
-            {sources.length ? " · from " + sources.length + (sources.length === 1 ? " source" : " sources") : ""}
           </p>
           {summary ? (
             <section className="kg-sec">
@@ -297,7 +318,7 @@ export function PageSummary({
                   <li key={link.path}>
                     <button type="button" onClick={() => onSelect(link.path)}>
                       <ScopeDot color={colors(link.scope)} />
-                      <span className="trunc">{displayTitle(link.path, link.title, label)}</span>
+                      <span className="trunc">{nameOf(link.path, link.title)}</span>
                       <span className="kg-links-scope">{link.scope}</span>
                     </button>
                   </li>
@@ -315,7 +336,7 @@ export function PageSummary({
                   <li key={link.path}>
                     <button type="button" onClick={() => onSelect(link.path)} title={link.context}>
                       <ScopeDot color={colors(link.scope)} />
-                      <span className="trunc">{displayTitle(link.path, link.title, label)}</span>
+                      <span className="trunc">{nameOf(link.path, link.title)}</span>
                       <span className="kg-links-scope">{link.scope}</span>
                     </button>
                   </li>
@@ -325,11 +346,11 @@ export function PageSummary({
           </section>
           {sources.length ? (
             <section className="kg-sec">
-              <h3 className="kg-lbl">Original sources · {sources.length}</h3>
+              <h3 className="kg-lbl">Learned from · {sources.length}</h3>
               <ul className="kg-learned">
                 {sources.map((source) => (
                   <li key={source}>
-                    <a href={openHref(source)}>{displayTitle(source, source, label)}</a>
+                    <a href={openHref(source)}>{nameOf(source, source.replace(/^sources\//, ""))}</a>
                   </li>
                 ))}
               </ul>
@@ -370,8 +391,8 @@ export function GraphTab({
   );
   const onlineKey = onlineDevices.map((d) => d.id).join(",");
   const [scope, setScope] = useState(initialScope || "all");
-  const [journals, setJournals] = useState(false);
-  const [sources, setSources] = useState(false);
+  /* REQ-KGR-054: one switch for the chats and files the pages came from. */
+  const [origins, setOrigins] = useState(false);
   const [graph, setGraph] = useState<KnowledgeGraph | null>(null);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState(initialPage || "");
@@ -388,7 +409,7 @@ export function GraphTab({
 
   useEffect(() => {
     let alive = true;
-    const localPromise = getKnowledgeGraph(scope, journals, sources);
+    const localPromise = getKnowledgeGraph(scope, origins, origins);
     if (onlineDevices.length === 0) {
       localPromise
         .then((result) => {
@@ -408,7 +429,7 @@ export function GraphTab({
       };
     }
     const remotePromises = onlineDevices.map((dev) =>
-      getKnowledgeGraph(scope, journals, sources, dev.id)
+      getKnowledgeGraph(scope, origins, origins, dev.id)
         .then((g) => ({ dev, g }))
         .catch(() => null)
     );
@@ -462,7 +483,7 @@ export function GraphTab({
       alive = false;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scope, journals, sources, onlineKey]);
+  }, [scope, origins, onlineKey]);
 
   const data = useMemo(
     () => (graph ? buildGraphData(graph, labelOf) : null),
@@ -502,7 +523,8 @@ export function GraphTab({
       const lit = isLit(node.id);
       const x = node.x || 0;
       const y = node.y || 0;
-      ctx.globalAlpha = lit ? 1 : 0.2;
+      /* A journal stays faint until it, or a page made from it, is in focus. */
+      ctx.globalAlpha = !lit ? 0.2 : node.kind === "journal" && !focusRef.current ? 0.45 : 1;
       if (node.kind === "hub") {
         ctx.beginPath();
         ctx.arc(x, y, r * 1.5, 0, 2 * Math.PI);
@@ -548,13 +570,14 @@ export function GraphTab({
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
         const ty = y + r * (node.kind === "hub" ? 1.5 : 1) + 2 / scale;
+        const text = node.kind === "source" && node.id === focus ? "Your file: " + node.title : node.title;
         if (node.id === focus) {
-          const width = ctx.measureText(node.title).width + 8 / scale;
+          const width = ctx.measureText(text).width + 8 / scale;
           ctx.fillStyle = theme.surface;
           ctx.fillRect(x - width / 2, ty - 1 / scale, width, size + 4 / scale);
         }
         ctx.fillStyle = node.kind === "hub" || node.id === focus ? theme.text : theme.text3;
-        ctx.fillText(node.title, x, ty);
+        ctx.fillText(text, x, ty);
       }
       ctx.globalAlpha = 1;
     },
@@ -580,7 +603,7 @@ export function GraphTab({
       const node = dataRef.current?.nodes.find((item) => item.id === focus);
       return colorsRef.current(node ? node.scope : "shared");
     }
-    const base = link.hub ? theme.line : theme.lineStrong;
+    const base = link.faint ? theme.line : theme.lineStrong;
     return focus ? base + "55" : base;
   }, []);
 
@@ -588,7 +611,7 @@ export function GraphTab({
     const focus = focusRef.current;
     const a = linkEnd(link.source);
     const b = linkEnd(link.target);
-    return focus && (a === focus || b === focus) ? 1.8 : link.hub ? 0.6 : 1;
+    return focus && (a === focus || b === focus) ? 1.8 : link.faint ? 0.6 : 1;
   }, []);
 
   const redraw = useCallback(() => {
@@ -645,6 +668,16 @@ export function GraphTab({
         });
         const charge = (call("d3Force", "charge") as { strength?: (v: number) => void } | undefined);
         charge?.strength?.(-60);
+        type LinkStrength = (link: GraphLinkDatum, index: number, links: GraphLinkDatum[]) => number;
+        const linkForce = call("d3Force", "link") as
+          | { strength?: { (): LinkStrength; (fn: LinkStrength): unknown } }
+          | undefined;
+        const pull = linkForce?.strength?.();
+        if (pull) {
+          linkForce?.strength?.((link, index, links) => {
+            return pull(link, index, links) * (link.faint && !link.hub ? JOURNAL_PULL : 1);
+          });
+        }
         /* A gentle pull to the centre keeps separate clusters (an agent with
            no links to the others) on screen. */
         let pulled: GraphNodeDatum[] = [];
@@ -758,7 +791,7 @@ export function GraphTab({
   }
 
   const counts = graph?.counts;
-  const hubs = graph?.hubs || [];
+  const hubs = data?.nodes.filter((node) => node.kind === "hub") || [];
   const empty = graph !== null && graph.nodes.length === 0;
   const few = graph !== null && graph.nodes.length > 0 && (counts?.pages || 0) < 3;
 
@@ -799,22 +832,11 @@ export function GraphTab({
           <button
             type="button"
             className="kn-toggle"
-            aria-label="Show journals"
-            aria-pressed={journals}
-            data-tip="Each agent's daily notes from its chats (hollow circles), linked to the pages made from them."
-            onClick={() => setJournals(!journals)}
+            aria-pressed={origins}
+            data-tip="Show the chats and files each topic came from"
+            onClick={() => setOrigins(!origins)}
           >
-            Journals
-          </button>
-          <button
-            type="button"
-            className="kn-toggle"
-            aria-label="Show sources"
-            aria-pressed={sources}
-            data-tip="The files you saved (squares), linked to the pages that cite them."
-            onClick={() => setSources(!sources)}
-          >
-            Sources
+            Origins
           </button>
           <SearchInput
             size="sm"
@@ -860,25 +882,33 @@ export function GraphTab({
             </p>
           ) : null}
           {notFound ? <p className="kg-few">No page matches “{query}”.</p> : null}
-          {hubs.length ? (
+          {hubs.length || origins ? (
             <div className="kg-legend" aria-label="Legend">
-              {hubs.map((hub) => (
-                <span key={hub.scope}>
-                  <ScopeDot color={colors(hub.scope)} />
-                  {scopeLabel(hub.scope, label)}
-                </span>
-              ))}
-              {journals ? (
-                <span>
-                  <span className="kg-dot kg-dot-ring" aria-hidden="true" />
-                  journal
-                </span>
+              {hubs.length ? (
+                <div className="kg-legend-scopes">
+                  {hubs.map((hub) => (
+                    <span key={hub.scope}>
+                      <ScopeDot color={colors(hub.scope)} />
+                      {scopeLabel(hub.scope, label)}
+                    </span>
+                  ))}
+                </div>
               ) : null}
-              {sources ? (
-                <span>
-                  <span className="kg-dot kg-dot-square" aria-hidden="true" />
-                  source
-                </span>
+              {origins ? (
+                <ul className="kg-legend-kinds">
+                  <li>
+                    <span className="kg-dot kg-dot-full" aria-hidden="true" />
+                    <span><strong>Topic</strong> what Lana knows</span>
+                  </li>
+                  <li>
+                    <span className="kg-dot kg-dot-ring" aria-hidden="true" />
+                    <span><strong>From your chats</strong> daily notes Lana wrote from your conversations</span>
+                  </li>
+                  <li>
+                    <span className="kg-dot kg-dot-square" aria-hidden="true" />
+                    <span><strong>Your files</strong> documents and links you saved</span>
+                  </li>
+                </ul>
               ) : null}
             </div>
           ) : null}

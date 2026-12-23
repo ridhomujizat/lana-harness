@@ -87,13 +87,19 @@ nightly run and the agents did, and the health of the knowledge).
 - **REQ-KGR-051** Graph tab: force-directed canvas with zoom, pan, drag, fit; hub nodes labelled
   with the agent's display name; page dots coloured by scope; labels shown for larger nodes and on
   hover; hovering or selecting a node dims every node and edge not next to it; scope chips with
-  page counts; search that focuses the first match; toggles for journals and sources; a legend
+  page counts; search that focuses the first match; the Origins toggle (REQ-KGR-054); a legend
   and the counts. Selecting a page opens a side panel (desktop) or bottom sheet (mobile) with
   scope, type, updated, summary (description or first paragraph), the latest superseded change
   when the page has one, links to, linked from, sources, and buttons "Open page" (Pages tab) and
   "Ask <agent>" (agent room with the page title prefilled).
 - **REQ-KGR-052** With fewer than three pages the graph still renders and shows a short note that
   the map grows as agents learn.
+- **REQ-KGR-054** (owner, 2026-12-23; replaces the Journals and Sources toggles) One toggle, Origins,
+  off by default, shows where the pages came from. The words journal and source do not appear: the
+  legend explains the marks as Topic, From your chats and Your files, also on a phone. Journals are
+  small faint rings without a hub link and with a weak pull; their name shows on hover or when a
+  page made from them is selected. A journal no page cites is left out, and so is an agent that
+  has only such journals. The side panel lists the same names under Learned from.
 - **REQ-KGR-053** Pages tab: list with search, scope chips, sort (recently updated, title, most
   linked); reader with path, title, scope and type chips, rendered markdown where `[[links]]` open
   that page in the reader, superseded lines struck through, and a "Linked from" list with

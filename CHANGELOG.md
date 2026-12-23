@@ -12,6 +12,7 @@ but their config keys, events, and tools may still change between betas.
 - The toast for a linked laptop that goes offline stays until you close it, and has a Reconnect button.
 - A new Workbench tab opens in the repo's main checkout when the active terminal is in a worktree. The worktrees
   stay in the launcher's folder list.
+- Knowledge graph: one Origins toggle replaces Journals and Sources, and the legend explains what each mark is.
 
 ### Fixed
 
