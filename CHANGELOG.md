@@ -7,6 +7,14 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+### Changed
+
+- The toast for a linked laptop that goes offline stays until you close it, and has a Reconnect button.
+
+### Fixed
+
+- Connecting to a laptop that unlinked this one shows an error instead of signing you out.
+
 ## [0.6.0-beta.47] - 2026-12-23
 
 ### Fixed

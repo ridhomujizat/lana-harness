@@ -179,7 +179,8 @@ or open its web UI in a separate browser tab through spec 57.
   streams reconnect by themselves, and the laptop stays Online as long as one allowed path answers.
 - **REQ-MDV-097** When a linked laptop goes from Online to Offline, one toast says "<laptop> is offline" with one line
   of what is hidden (MD·15). No toast for coming online or for a path switch. The toast shows on every open Lana
-  page, once per change.
+  page, once per change. It stays until the owner closes it with ×, and has a Reconnect button; when the laptop is
+  online again it says "<laptop> is back online".
 
 ## Non-goals
 

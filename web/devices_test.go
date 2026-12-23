@@ -294,6 +294,12 @@ func TestTwoDaemonPairConnectDisconnectProxyUnlink(t *testing.T) {
 	if _, _, err := rtA.Client.Status(context.Background(), peerB); err == nil {
 		t.Fatalf("expected Status to fail after unlink")
 	}
+	// A 401 here would sign the owner out of the browser.
+	rrGone := httptest.NewRecorder()
+	sA.handleConnectDevice(rrGone, connReq)
+	if rrGone.Code != http.StatusConflict {
+		t.Fatalf("connect after unlink status=%d body=%s, want 409", rrGone.Code, rrGone.Body.String())
+	}
 	_ = tailscale.Status{}
 }
 
