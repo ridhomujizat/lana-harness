@@ -7,6 +7,23 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.45] - 2026-12-23
+
+### Added
+
+- Shared memory syncs between linked laptops: a note that an agent writes on one laptop reaches agents on the other. Changes made while a laptop is offline wait and are sent when it is back. Both laptops need this version and the same project id (`lana memory init`).
+- A note changed on two laptops keeps both versions. Choose one in Knowledge, or with `lana memory conflicts` and `lana memory resolve`.
+- Settings → Devices shows per project whether the notes are synced, pending, offline or in conflict, with a switch for each project and one for all. `lana memory sync on|off [--all]` does the same.
+- Agents can check how fresh the notes are with `status` in `shared_memory_read`.
+
+### Changed
+
+- Shared memory syncs with every linked laptop without Connect. While a laptop is linked over LAN and sync is on, the LAN port stays open for shared memory only. Notes that look like they hold a password or key are not sent.
+
+### Fixed
+
+- Lana reuses its LAN connections to a linked laptop instead of opening a new pool for every request.
+
 ## [0.6.0-beta.44] - 2026-12-23
 
 ### Added
