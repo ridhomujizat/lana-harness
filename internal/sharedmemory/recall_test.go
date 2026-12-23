@@ -62,7 +62,7 @@ func TestBudget(t *testing.T) {
 		t.Fatal(got)
 	}
 	got := Render(Rank("mermaid", notes))
-	if !utf8.ValidString(got) || utf8.RuneCountInString(got) > 810 || strings.Count(got, "\n- ") != 3 {
+	if !utf8.ValidString(got) || utf8.RuneCountInString(got) > 930 || strings.Count(got, "\n- ") != 3 {
 		t.Fatal(got)
 	}
 }

@@ -456,6 +456,8 @@ func runDaemonLocked(ctx context.Context, stderr io.Writer, signals <-chan os.Si
 		// the web brokers approvals and questions.
 		webServer.SetNotifications(rt.Notifications())
 		rt.StartNotifications(runCtx)
+		// Refresh imported shared-memory notes from their source folders.
+		go runMemorySync(runCtx, home)
 		webServer.SetDaemonStore(backend)
 		// Spec 36: the dashboard checks for, downloads, and installs updates.
 		updates = newUpdateService(updateServiceOptions{

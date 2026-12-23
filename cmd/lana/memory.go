@@ -1,29 +1,72 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ridhomujizat/lana-harness/internal/sharedmemory"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/agenthook"
 	"github.com/ridhomujizat/lana-harness/tools"
 )
 
-const memoryUsage = `lana memory init [--worktrees] --readers codex,claude,agy,lana:assistant [--writers codex] <project-id>
-lana memory status | import <directory> | search <query> | read <id> [offset]
+const memoryUsage = `lana memory init [--worktrees] [--subfolders] --readers codex,claude,agy,lana:assistant [--writers codex] <project-id>
+lana memory status | import [--keep] <directory> | sync | search <query> | read <id> [offset]
 lana memory write  (JSON on stdin, use revision from read to edit or archive)
 lana memory hooks install|remove claude|codex|agy
 lana memory hook claude|codex|agy
-lana memory mcp claude|codex|agy`
+lana memory mcp claude|codex|agy|cmd|omp|cursor|dsh`
+
+var (
+	memorySyncFirst = 20 * time.Second
+	memorySyncEvery = 5 * time.Minute
+)
 
 func memoryClientName(name string) bool { return name == "claude" || name == "codex" || name == "agy" }
+
+func memoryMCPClientName(name string) bool {
+	switch name {
+	case "claude", "codex", "agy", "cmd", "omp", "cursor", "dsh":
+		return true
+	}
+	return false
+}
+
+func runMemorySync(ctx context.Context, home string) {
+	timer := time.NewTimer(memorySyncFirst)
+	defer timer.Stop()
+	var prev sharedmemory.SyncResult
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		r, err := sharedmemory.Sync(ctx, home)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			slog.Warn("memory sync", "imported", r.Imported, "updated", r.Updated, "unchanged", r.Unchanged, "kept", r.Kept, "invalid", r.Invalid, "sensitive", r.Sensitive, "error", err)
+		} else if r != prev {
+			slog.Info("memory sync", "imported", r.Imported, "updated", r.Updated, "unchanged", r.Unchanged, "kept", r.Kept, "invalid", r.Invalid, "sensitive", r.Sensitive)
+		}
+		prev = r
+		timer.Reset(memorySyncEvery)
+	}
+}
 
 func cmdMemory(args []string) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
@@ -62,13 +105,14 @@ func memoryCommand(c sharedmemory.Client, args []string) error {
 		readers := flags.String("readers", "", "comma-separated clients or lana:<agent>")
 		writers := flags.String("writers", "", "readers allowed to change notes")
 		trees := flags.Bool("worktrees", false, "also allow Git worktrees of this main checkout")
+		subfolders := flags.Bool("subfolders", false, "also accept any folder inside this workspace")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
 		if flags.NArg() != 1 || *readers == "" {
 			return usage
 		}
-		p := sharedmemory.Project{ID: flags.Arg(0), Readers: strings.Split(*readers, ","), Worktrees: *trees}
+		p := sharedmemory.Project{ID: flags.Arg(0), Readers: strings.Split(*readers, ","), Worktrees: *trees, Subfolders: *subfolders}
 		if *writers != "" {
 			p.Writers = strings.Split(*writers, ",")
 		}
@@ -88,14 +132,37 @@ func memoryCommand(c sharedmemory.Client, args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Directory  %s\nActive notes  %d\nReaders  %s\nWriters  %s\nGit worktrees  %t\n", p.Directory, len(notes), strings.Join(p.Readers, ","), strings.Join(p.Writers, ","), p.Worktrees)
+		imports := "none"
+		if len(p.Imports) > 0 {
+			imports = strings.Join(p.Imports, ",")
+		}
+		fmt.Printf("Directory  %s\nActive notes  %d\nReaders  %s\nWriters  %s\nGit worktrees  %t\nSubfolders  %t\nImport folders  %s\n", p.Directory, len(notes), strings.Join(p.Readers, ","), strings.Join(p.Writers, ","), p.Worktrees, p.Subfolders, imports)
 		return nil
 	case "import":
-		if len(args) != 2 {
+		flags := flag.NewFlagSet("memory import", flag.ContinueOnError)
+		keep := flags.Bool("keep", false, "remember this folder for sync")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 1 {
 			return usage
 		}
-		r, err := c.Import(args[1])
+		dir := flags.Arg(0)
+		r, err := c.Import(dir)
 		fmt.Printf("Imported %d, skipped %d duplicates, %d invalid, %d sensitive\n", r.Imported, r.Duplicate, r.Invalid, r.Sensitive)
+		if err != nil {
+			return err
+		}
+		if *keep {
+			return sharedmemory.AddImport(c.Home, c.Workspace, dir)
+		}
+		return nil
+	case "sync":
+		if len(args) != 1 {
+			return usage
+		}
+		r, err := sharedmemory.Sync(context.Background(), c.Home)
+		fmt.Printf("Synced: imported %d, updated %d, unchanged %d, kept %d, invalid %d, sensitive %d\n", r.Imported, r.Updated, r.Unchanged, r.Kept, r.Invalid, r.Sensitive)
 		return err
 	case "read":
 		if len(args) < 2 || len(args) > 3 {
@@ -129,7 +196,7 @@ func memoryCommand(c sharedmemory.Client, args []string) error {
 		}
 		return configureMemoryHook(args[2], args[1] == "install")
 	case "mcp":
-		if len(args) != 2 || !memoryClientName(args[1]) {
+		if len(args) != 2 || !memoryMCPClientName(args[1]) {
 			return usage
 		}
 		c.Reader = args[1]

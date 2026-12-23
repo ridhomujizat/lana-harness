@@ -23,9 +23,13 @@ type Project struct {
 	ID         string   `json:"id,omitempty"`
 	Workspaces []string `json:"workspaces"`
 	Worktrees  bool     `json:"worktrees,omitempty"`
-	Directory  string   `json:"directory,omitempty"`
-	Readers    []string `json:"readers"`
-	Writers    []string `json:"writers,omitempty"`
+	// Subfolders also accepts any folder inside a bound workspace.
+	Subfolders bool `json:"subfolders,omitempty"`
+	// Imports lists note folders that Sync copies into this catalog.
+	Imports   []string `json:"imports,omitempty"`
+	Directory string   `json:"directory,omitempty"`
+	Readers   []string `json:"readers"`
+	Writers   []string `json:"writers,omitempty"`
 }
 
 // Client identity and workspace come from the host, never tool arguments.
@@ -35,8 +39,17 @@ const Owner = "local-owner"
 
 var ErrUnbound = errors.New("no shared memory for this workspace and reader")
 
+// ExternalClient reports whether name is a supported external agent client.
+func ExternalClient(name string) bool {
+	switch name {
+	case "claude", "codex", "agy", "cmd", "omp", "cursor", "dsh":
+		return true
+	}
+	return false
+}
+
 func ValidReader(r string) bool {
-	return r == "claude" || r == "codex" || r == "agy" || (strings.HasPrefix(r, "lana:") && agenthome.ValidName(strings.TrimPrefix(r, "lana:")))
+	return ExternalClient(r) || (strings.HasPrefix(r, "lana:") && agenthome.ValidName(strings.TrimPrefix(r, "lana:")))
 }
 
 func projects(home string) ([]Project, error) {
@@ -82,7 +95,30 @@ func (p Project) CanWrite(reader string) bool {
 	return p.ID != "" && (reader == Owner || slices.Contains(p.Writers, reader))
 }
 
-func (p Project) matches(cwd string) bool {
+// matchDepth returns the length of the deepest bound workspace root matching
+// cwd, so Resolve can prefer the most specific project.
+func (p Project) matchDepth(cwd string) (int, bool) {
+	best := -1
+	for _, ws := range p.Workspaces {
+		if !filepath.IsAbs(ws) {
+			continue
+		}
+		root, err := filepath.EvalSymlinks(ws)
+		if err != nil {
+			continue
+		}
+		if root == cwd ||
+			p.Subfolders && under(root, cwd) ||
+			p.Worktrees && linkedWorktree(root, cwd) ||
+			p.Subfolders && p.Worktrees && linkedWorktreeBelow(root, cwd) {
+			best = max(best, len(root))
+		}
+	}
+	return best, best >= 0
+}
+
+// boundExactly matches a workspace or its linked worktree, ignoring Subfolders.
+func (p Project) boundExactly(cwd string) bool {
 	for _, ws := range p.Workspaces {
 		if !filepath.IsAbs(ws) {
 			continue
@@ -93,6 +129,33 @@ func (p Project) matches(cwd string) bool {
 		}
 	}
 	return false
+}
+
+func under(root, cwd string) bool {
+	if root == cwd {
+		return true
+	}
+	if root == string(filepath.Separator) {
+		return strings.HasPrefix(cwd, root)
+	}
+	return strings.HasPrefix(cwd, root+string(filepath.Separator))
+}
+
+// linkedWorktreeBelow accepts cwd anywhere below a linked worktree of root.
+// The nearest .git entry decides: a directory is a main checkout, not a worktree.
+func linkedWorktreeBelow(root, cwd string) bool {
+	dir := cwd
+	for {
+		info, err := os.Lstat(filepath.Join(dir, ".git"))
+		if err == nil {
+			return info.Mode().IsRegular() && linkedWorktree(root, dir)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
 }
 
 // Only trust a worktree registered back in the configured main repository.
@@ -131,25 +194,30 @@ func (c Client) Resolve() (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
-	for _, p := range ps {
-		if !p.matches(cwd) {
-			continue
+	var p Project
+	depth := -1
+	for _, candidate := range ps {
+		d, ok := candidate.matchDepth(cwd)
+		if ok && d > depth {
+			p, depth = candidate, d
 		}
-		if c.Reader != Owner && (!ValidReader(c.Reader) || !slices.Contains(p.Readers, c.Reader)) {
-			return Project{}, ErrUnbound
-		}
-		if p.ID != "" {
-			if !agenthome.ValidName(p.ID) {
-				return Project{}, ErrUnbound
-			}
-			p.Directory = filepath.Join(c.Home, "shared-memory", p.ID)
-		}
-		if !filepath.IsAbs(p.Directory) {
-			return Project{}, ErrUnbound
-		}
-		return p, nil
 	}
-	return Project{}, ErrUnbound
+	if depth < 0 {
+		return Project{}, ErrUnbound
+	}
+	if c.Reader != Owner && (!ValidReader(c.Reader) || !slices.Contains(p.Readers, c.Reader)) {
+		return Project{}, ErrUnbound
+	}
+	if p.ID != "" {
+		if !agenthome.ValidName(p.ID) {
+			return Project{}, ErrUnbound
+		}
+		p.Directory = filepath.Join(c.Home, "shared-memory", p.ID)
+	}
+	if !filepath.IsAbs(p.Directory) {
+		return Project{}, ErrUnbound
+	}
+	return p, nil
 }
 
 // Bind does not change another project's ACL or silently reassign a workspace.
@@ -191,11 +259,11 @@ func Bind(home, workspace string, p Project) error {
 	p.Workspaces = []string{ws}
 	p.Directory = ""
 	for _, old := range ps {
-		if old.ID == p.ID || old.matches(ws) {
+		if old.ID == p.ID || old.boundExactly(ws) {
 			return errors.New("project or workspace already bound, edit shared-memory.json to change access")
 		}
 		for _, other := range old.Workspaces {
-			if p.matches(other) {
+			if p.boundExactly(other) {
 				return errors.New("a worktree already has a binding")
 			}
 		}

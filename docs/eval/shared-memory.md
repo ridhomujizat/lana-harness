@@ -33,12 +33,18 @@ or hyphens. Each note can use up to 128 KiB with an 8 KiB header. The active
 folder holds at most 1,000 notes including expired entries.
 
 Re-running import skips existing and archived ids and duplicate descriptions
-after case and whitespace normalization. An import is a snapshot. Later
-changes in Claude's own folder stay there. Use the shared tools for new
-project decisions. To avoid competing copies, turn off native auto memory
-for this project only after reviewing the imported notes and verifying the
-hook. Lana leaves every client's native settings and private memories alone
-until you explicitly install a hook.
+after case and whitespace normalization. Imports are kept in sync with their
+source folders, unless Lana or another client has edited the note. Use the
+shared tools for new project decisions. To avoid competing copies, turn off
+native auto memory for this project only after reviewing the imported notes
+and verifying the hook. Lana leaves every client's native settings and
+private memories alone until you explicitly install a hook.
+
+Use `lana memory import --keep <directory>` to import a folder and remember it
+for sync. `lana memory sync` refreshes imported notes from their source
+folders. The daemon also runs sync about 20 seconds after it starts and every
+5 minutes. Use `lana memory init --subfolders` to set `Project.Subfolders` and
+accept any folder inside a bound workspace.
 
 ## Connect the clients
 
@@ -78,6 +84,10 @@ user configuration and makes a one-time backup of an existing file.
 [Antigravity](https://antigravity.google/docs/hooks/) uses `PreInvocation`,
 skipping multi-workspace calls. To uninstall, run `lana memory hooks remove
 codex` (or `claude`, `agy`) and remove the `lana-memory` server in that client.
+
+`lana memory hooks` and `lana memory hook` work with Claude, Codex and
+Antigravity. `lana memory mcp` also accepts the MCP-only clients `cmd`, `omp`,
+`cursor` and `dsh`.
 
 The MCP process uses its launch directory. Launch it at a bound root.
 Unmapped clients or directories receive an empty tool list. Tool calls
