@@ -428,6 +428,12 @@ export function openDesktopFile(path: string, mode: "open" | "reveal"): Promise<
   return request("POST", "/v1/workbench/file/open", { path, mode });
 }
 
+/* Put text on the clipboard of this laptop, for a copy the browser refused.
+   macOS only, and refused for remote browsers by the daemon. */
+export function copyOnDesktop(text: string): Promise<void> {
+  return request("POST", "/v1/desktop/clipboard", { text });
+}
+
 /* Spec 69 REQ-WA-014: the Claude Code hooks switch (SessionStart + PreToolUse
    pre-edit). The hooks are installed only by the owner's action: "unset" means
    never asked, so the Workbench shows the install notice while needs_install.

@@ -147,6 +147,8 @@ type Server struct {
 	workbenchFigcraftStore *figcraft.SettingsStore
 	figcraftOpen           func(ctx context.Context, abs string) error
 	openDesktopFile        func(ctx context.Context, abs string, reveal bool) error
+	// writeClipboard replaces pbcopy in tests.
+	writeClipboard func(ctx context.Context, text string) error
 	// workbenchReports holds the worktree reports of spec 69 (REQ-WA-031),
 	// persisted under the Lana home. workbenchBus fans the session.updated
 	// events a report change publishes (REQ-WA-033) out to the open
@@ -350,6 +352,7 @@ func New(cfg Config) (*Server, error) {
 	s.registerPeerRoutes()
 	s.registerMemorySyncRoutes()
 	s.registerCodingAgentRoutes()
+	s.registerDesktopRoutes()
 	s.registerEventWSRoutes()
 	s.handler = s.remoteGate(s.securityHeaders(s.compress(s.mux)))
 	return s, nil

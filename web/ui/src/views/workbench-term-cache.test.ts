@@ -33,7 +33,25 @@ const fake = vi.hoisted(() => {
     registerLinkProvider() {
       return { dispose() {} };
     }
-    attachCustomKeyEventHandler() {}
+    onKey: (e: KeyboardEvent) => boolean = () => true;
+    attachCustomKeyEventHandler(fn: (e: KeyboardEvent) => boolean) {
+      this.onKey = fn;
+    }
+    osc: Record<number, (data: string) => boolean> = {};
+    parser = {
+      registerOscHandler: (id: number, fn: (data: string) => boolean) => {
+        this.osc[id] = fn;
+        return { dispose() {} };
+      },
+    };
+    selection = "";
+    hasSelection() {
+      return this.selection !== "";
+    }
+    getSelection() {
+      return this.selection;
+    }
+    pasted: string[] = [];
     onData() {
       return { dispose() {} };
     }
@@ -52,7 +70,9 @@ const fake = vi.hoisted(() => {
     }
     focus() {}
     blur() {}
-    paste() {}
+    paste(text: string) {
+      this.pasted.push(text);
+    }
     clear() {}
     scrollToBottom() {}
     scrollLines() {}
@@ -109,7 +129,15 @@ vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 
 vi.stubGlobal("WebSocket", fake.FakeWebSocket);
 
+vi.mock("../api/workbench", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/workbench")>()),
+  uploadWorkbenchDrops: vi.fn(),
+  copyOnDesktop: vi.fn(),
+}));
+
 import type { ITheme } from "@xterm/xterm";
+
+import { copyOnDesktop, uploadWorkbenchDrops } from "../api/workbench";
 
 import {
   MAX_CACHED_TERMS,
@@ -188,5 +216,97 @@ describe("minimumContrastFor", () => {
     expect(minimumContrastFor({ background: "#FDFCFA" })).toBe(4.5);
     expect(minimumContrastFor({ background: "#151413" })).toBe(1);
     expect(minimumContrastFor({})).toBe(1);
+  });
+});
+
+describe("terminal copy and paste", () => {
+  const shot = new File(["x"], "image.png", { type: "image/png" });
+  const transfer = (files: File[], text = "") => ({
+    files,
+    types: files.length ? ["Files"] : ["text/plain"],
+    getData: () => text,
+  });
+  /* jsdom has no DataTransfer: a plain event carries the fake one. */
+  function fire(entry: TermCacheEntry, type: "paste" | "drop", data: ReturnType<typeof transfer>) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.assign(event, type === "paste" ? { clipboardData: data } : { dataTransfer: data });
+    entry.host.dispatchEvent(event);
+    return event;
+  }
+  function remote(): TermCacheEntry {
+    const entry = getOrCreate({ ...init("r1"), device: "d_nixos" });
+    entry.attach(document.createElement("div"));
+    return entry;
+  }
+  const writeText = vi.fn();
+
+  beforeEach(() => {
+    vi.mocked(uploadWorkbenchDrops).mockReset().mockResolvedValue(["/home/me/drops/a b.png"]);
+    vi.mocked(copyOnDesktop).mockReset().mockResolvedValue(undefined);
+    writeText.mockReset().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  });
+
+  it("sends dropped and pasted files to the linked laptop and types their paths there", async () => {
+    const entry = remote();
+    (window as unknown as { lanaNativeDrag: unknown }).lanaNativeDrag = { paths: ["/Users/me/a b.png"], at: Date.now() };
+    fire(entry, "drop", transfer([shot]));
+    await vi.waitFor(() => expect(fake.terminals[0]!.pasted).toEqual(["/home/me/drops/a\\ b.png"]));
+    expect(uploadWorkbenchDrops).toHaveBeenCalledWith([shot], "d_nixos");
+    expect(fire(entry, "paste", transfer([shot])).defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(fake.terminals[0]!.pasted).toHaveLength(2));
+    expect(uploadWorkbenchDrops).toHaveBeenLastCalledWith([shot], "d_nixos");
+  });
+
+  it("types the path of the app without an upload on this laptop", () => {
+    const entry = mount("l1");
+    (window as unknown as { lanaNativeDrag: unknown }).lanaNativeDrag = { paths: ["/Users/me/a.png"], at: Date.now() };
+    fire(entry, "drop", transfer([shot]));
+    expect(fake.terminals[0]!.pasted).toEqual(["/Users/me/a.png"]);
+    expect(uploadWorkbenchDrops).not.toHaveBeenCalled();
+  });
+
+  it("leaves text to xterm, also when a picture of it comes along", () => {
+    const entry = remote();
+    expect(fire(entry, "paste", transfer([], "ls")).defaultPrevented).toBe(false);
+    expect(fire(entry, "paste", transfer([shot], "a\tb")).defaultPrevented).toBe(false);
+    /* Finder puts the file name there as text: that is a file. */
+    expect(fire(entry, "paste", transfer([shot], "image.png")).defaultPrevented).toBe(true);
+  });
+
+  it("copies what the program copies, but not a replay, a query or a pane out of sight", async () => {
+    const entry = remote();
+    const term = fake.terminals[0]!;
+    term.osc[52]!("c;eA==");
+    expect(writeText).not.toHaveBeenCalled();
+    Object.defineProperties(entry.host, { clientWidth: { value: 800 }, clientHeight: { value: 600 } });
+    entry.attach(document.createElement("div"));
+    term.osc[52]!("c;?");
+    term.osc[52]!("c;***");
+    expect(writeText).not.toHaveBeenCalled();
+    term.osc[52]!("c;ZGFyaSDDqQ==");
+    expect(writeText).toHaveBeenCalledWith("dari é");
+    /* WebKit refuses a copy without a key press: this laptop's daemon does it. */
+    writeText.mockRejectedValue(new Error("NotAllowedError"));
+    term.osc[52]!("c;eA==");
+    await vi.waitFor(() => expect(copyOnDesktop).toHaveBeenCalledWith("x"));
+    writeText.mockClear();
+    fake.sockets[0]!.onopen?.();
+    term.osc[52]!("c;eA==");
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("copies the selection with ⌘C and Ctrl+Shift+C, and leaves Ctrl+C alone", () => {
+    remote();
+    const term = fake.terminals[0]!;
+    const press = (init: KeyboardEventInit) => term.onKey(new KeyboardEvent("keydown", { cancelable: true, ...init }));
+    expect(press({ key: "c", metaKey: true })).toBe(true);
+    term.selection = "hasil";
+    expect(press({ key: "c", ctrlKey: true })).toBe(true);
+    expect(writeText).not.toHaveBeenCalled();
+    expect(press({ key: "c", metaKey: true })).toBe(false);
+    expect(press({ key: "C", ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(writeText.mock.calls).toEqual([["hasil"], ["hasil"]]);
   });
 });
