@@ -54,6 +54,10 @@ vi.mock("./workbench-remote", async () => {
     RemoteControlBar: () => null,
   };
 });
+vi.mock("./workbench-git-hooks", async (orig) => ({
+  ...(await orig<typeof import("./workbench-git-hooks")>()),
+  parentDir: (dir: string) => (dir.startsWith("/Users/me/code/lana-worktree/") ? "/Users/me/code/lana" : dir),
+}));
 vi.mock("./workbench-git-state", async () => {
   const React = await import("react");
   return {
@@ -89,10 +93,11 @@ vi.mock("./workbench-launcher", () => ({
   NewTerminalLauncher: (props: {
     open: boolean;
     mode?: string;
+    defaultDir: string;
     onLaunch: (req: { program: "shell" | "claude"; dir: string; shellBeside?: boolean }) => void;
   }) =>
     props.open ? (
-      <div role="dialog" aria-label="New terminal launcher" data-mode={props.mode}>
+      <div role="dialog" aria-label="New terminal launcher" data-mode={props.mode} data-dir={props.defaultDir}>
         <button type="button" onClick={() => props.onLaunch({ program: "shell", dir: "/tmp/launched" })}>
           launch shell
         </button>
@@ -390,6 +395,23 @@ describe("Workbench new terminal", () => {
     expect(made?.tabs[0]?.root.type).toBe("split");
     expect(made?.tabs[0]?.root.children?.map((c) => c.session)).toEqual(["s8", "s9"]);
     expect(made?.tabs[0]?.focus).toBe("s8");
+  });
+
+  it("a new tab starts in the main checkout, not in the worktree of the active terminal or the one its agent reported", async () => {
+    const wt = "/Users/me/code/lana-worktree/";
+    setup(
+      [session("s1", { program: "claude", agent: "claude", cwd: wt + "login", work_dir: wt + "other" })],
+      [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1")], activeTab: "t1" }],
+      "sp1"
+    );
+    vi.mocked(api.createWorkbenchSession).mockResolvedValue(session("s9"));
+    render(<WorkbenchPage />);
+    await flush();
+    fireEvent.keyDown(window, { key: "t", code: "KeyT", metaKey: true });
+    expect(screen.getByRole("dialog", { name: "New terminal launcher" }).getAttribute("data-dir")).toBe("/Users/me/code/lana");
+    fireEvent.click(screen.getByRole("button", { name: "New terminal" }), { shiftKey: true });
+    await flush();
+    expect(api.createWorkbenchSession).toHaveBeenCalledWith(expect.objectContaining({ dir: "/Users/me/code/lana" }), undefined);
   });
 
   it("⇧-click on + skips the launcher", async () => {

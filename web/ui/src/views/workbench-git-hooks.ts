@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { errorMessage } from "../api/client";
-import { getGitStatus, resolveGitDirs, type GitResolved, type GitScope, type GitStatus } from "../api/workbench-git";
+import { getGitStatus, isGitInfo, resolveGitDirs, type GitResolved, type GitScope, type GitStatus } from "../api/workbench-git";
 import { useWbDevice, wbKey } from "./workbench-device";
 
 /* Spec 66 REQ-WG-070: the git worktree of each session directory, resolved in
@@ -11,8 +11,19 @@ import { useWbDevice, wbKey } from "./workbench-device";
 const RESOLVE_TTL_MS = 30_000;
 const resolved = new Map<string, { at: number; value: GitResolved }>();
 
-export function useGitResolve(dirs: string[]): { map: Record<string, GitResolved>; refresh: () => void; failed: boolean } {
-  const device = useWbDevice();
+/* The folder a new tab opens in for a pane in `dir`: the repo's main checkout
+   when `dir` is in a linked worktree, else `dir` itself (owner, 2026-12-23).
+   Answers from the cache; a folder not resolved yet stays as it is. */
+export function parentDir(dir: string, device?: string): string {
+  const info = resolved.get(wbKey(dir, device))?.value;
+  if (!isGitInfo(info) || info.main || !info.repo.endsWith("/.git")) return dir;
+  return info.repo.slice(0, -"/.git".length) || dir;
+}
+
+/* `on` asks another laptop than the one on screen. */
+export function useGitResolve(dirs: string[], on?: { device?: string }): { map: Record<string, GitResolved>; refresh: () => void; failed: boolean } {
+  const shown = useWbDevice();
+  const device = on ? on.device : shown;
   const [, setTick] = useState(0);
   const key = Array.from(new Set(dirs.filter(Boolean))).sort().join("\n");
   const [nonce, setNonce] = useState(0);

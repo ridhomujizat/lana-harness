@@ -31,6 +31,7 @@ import {
 import { Ic } from "../ui/icons";
 import { AgentLogo } from "./agent-logo";
 import { agyMostRoom, agyUsed, codexTitle, mostRoom, sortAccounts, sortCodexAccounts } from "./workbench-accounts";
+import { parentDir, useGitResolve } from "./workbench-git-hooks";
 import { activeSpace as pickSpace, programName, sessionTitle, shownAgent, spaceCwd, spaceLabel, statusOf, tabSessions, type WbLayout } from "./workbench-model";
 
 /* Workbench UX r2: the new terminal launcher (Cmd+T). One dialog picks what
@@ -63,7 +64,7 @@ export interface LauncherFolder {
 export interface NewTerminalLauncherProps {
   open: boolean;
   onClose: () => void;
-  defaultDir: string; // the focused pane's folder ("" = home)
+  defaultDir: string; // the folder a new tab opens in ("" = home)
   folders: LauncherFolder[]; // worktrees/folders in use in the active space (first = default)
   sessions: Record<string, WorkbenchSession>;
   layout: WbLayout;
@@ -339,6 +340,12 @@ function openFolders(layout: WbLayout, sessions: Record<string, WorkbenchSession
   return [...out.values()];
 }
 
+/* `path` leads the list, also when no terminal is open in it. */
+function withFolder(folders: LauncherFolder[], path: string): LauncherFolder[] {
+  if (!path) return folders;
+  return [folders.find((f) => f.path === path) ?? { path, label: baseName(path) }, ...folders.filter((f) => f.path !== path)];
+}
+
 function firstFolder(folders: LauncherFolder[], defaultDir: string): string {
   if (folders.some((f) => f.path === defaultDir)) return defaultDir;
   return folders[0]?.path ?? defaultDir;
@@ -453,16 +460,21 @@ function LauncherDialog({
   const deviceBtnRef = useRef<HTMLButtonElement>(null);
   /* The folders of a laptop: the page's own list for the one on screen, else
      those of its open terminals, the shown one first. */
-  const foldersOf = (id: string | undefined): { first: string; folders: LauncherFolder[]; spaces: LauncherFolder[] } => {
+  const foldersOf = (id: string | undefined): { first: string; cwd?: string; folders: LauncherFolder[]; spaces: LauncherFolder[] } => {
     if (id === foldersDevice) return { first: firstFolder(folders, defaultDir), folders, spaces: spaceFolders };
     const at = id ? remoteDevices.find((d) => d.deviceId === id) : { layout, sessions };
     if (!at) return { first: "", folders: [], spaces: [] };
     const sp = pickSpace(at.layout);
     const list = openFolders(at.layout, at.sessions);
-    const first = (sp && (spaceCwd(sp, at.sessions) || sp.dir)) || list[0]?.path || "";
-    return { first, folders: list, spaces: list };
+    const cwd = sp ? spaceCwd(sp, at.sessions) : "";
+    const first = parentDir(cwd, id) || sp?.dir || list[0]?.path || "";
+    return { first, cwd, folders: withFolder(list, first), spaces: list };
   };
-  const { folders: activeFolders, spaces: activeSpaceFolders } = foldersOf(effectiveDeviceId);
+  const { first: firstDir, cwd: firstCwd, folders: activeFolders, spaces: activeSpaceFolders } = foldersOf(effectiveDeviceId);
+  /* The page resolves the folders of the laptop on screen; another one's are
+     resolved here, to know the main checkout of a worktree. */
+  const elsewhere = effectiveDeviceId !== foldersDevice;
+  useGitResolve(elsewhere && !offline && !space && firstCwd ? [firstCwd] : [], { device: effectiveDeviceId });
 
   const [query, setQuery] = useState("");
   const [dir, setDir] = useState(() => (space && cacheOf(defaultDevice).recent?.[0]?.path) || (space && !defaultDevice ? "" : foldersOf(defaultDevice).first));
@@ -581,6 +593,7 @@ function LauncherDialog({
   if (!moved && view === "all" && activeKey !== preferredKey) setActiveKey(preferredKey);
   const newestRecent = recent?.[0]?.path ?? "";
   if (space && !dirPicked && newestRecent && dir !== newestRecent) setDir(newestRecent);
+  if (!space && !dirPicked && elsewhere && firstDir && dir !== firstDir) setDir(firstDir);
 
   const pathMode = space && view !== "browse" && isPathQuery(query);
   const pathParts = pathMode ? splitPath(query) : null;
