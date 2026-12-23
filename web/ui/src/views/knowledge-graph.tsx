@@ -11,7 +11,7 @@ import type {
 } from "../api/knowledge";
 import { Ic } from "../ui/icons";
 import { useSheetDrag } from "../ui/sheet-drag";
-import { Button, Checkbox, EmptyState, IconButton, SearchInput, Skeleton } from "../ui/gr8r";
+import { Button, EmptyState, IconButton, SearchInput, Select, Skeleton } from "../ui/gr8r";
 import { useAgentLabel } from "./agent-label";
 import {
   askHref,
@@ -27,6 +27,8 @@ import {
   shortDate,
 } from "./knowledge-shared";
 import type { ScopeColors } from "./knowledge-shared";
+import { refHref, typeLabel } from "./knowledge-model";
+import { NoteBar, useShell } from "./knowledge-shell";
 
 /* Spec 48 REQ-KGR-051, -052: the knowledge map. Agents are hub nodes, pages
    are dots in the agent's colour, [[links]] are lines. Hover or select a node
@@ -152,44 +154,6 @@ interface GraphInstance {
   [key: string]: unknown;
 }
 
-function ScopeChips({
-  scopes,
-  value,
-  onChange,
-  colors,
-}: {
-  scopes: KnowledgeScopeStat[];
-  value: string;
-  onChange: (scope: string) => void;
-  colors: ScopeColors;
-}) {
-  const label = useAgentLabel();
-  const all = scopes.reduce((sum, item) => sum + (item.pages || 0), 0);
-  const items = [{ scope: "all", pages: all }, ...scopes];
-  return (
-    <div className="kg-chips" role="group" aria-label="Knowledge scope">
-      {items.map((item) => {
-        const on = item.scope === value;
-        return (
-          <button
-            key={item.scope}
-            type="button"
-            className={"kg-chip" + (on ? " on" : "")}
-            aria-pressed={on}
-            onClick={() => onChange(item.scope)}
-          >
-            {item.scope === "all" ? null : <ScopeDot color={colors(item.scope)} />}
-            <span>{item.scope === "all" ? "All" : scopeLabel(item.scope, label)}</span>
-            <span className="kg-chip-n">{item.pages}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-export { ScopeChips };
-
 function splitRemoteNodeID(id: string): { deviceId?: string; rawPath: string } {
   const m = /^(d_[0-9a-f]+):(.+)$/i.exec(id);
   if (m && m[1] && m[2]) {
@@ -284,7 +248,7 @@ export function PageSummary({
               <ScopeDot color={colors(scope)} />
               <span>{scopeLabel(scope, label)}</span>
             </span>
-            {doc.type ? <span className="kg-type-chip">{doc.type}</span> : null}
+            {doc.type ? <span className="kg-type-chip">{typeLabel(doc.type)}</span> : null}
           </>
         ) : null}
         <IconButton icon="x" size="sm" label="Close" onClick={onClose} className="kg-panel-x" />
@@ -344,7 +308,7 @@ export function PageSummary({
           <section className="kg-sec">
             <h3 className="kg-lbl">Linked from · {incoming.length}</h3>
             {incoming.length === 0 ? (
-              <p className="kg-none">No page links here yet.</p>
+              <p className="kg-none">No other note links here yet.</p>
             ) : (
               <ul className="kg-links">
                 {incoming.map((link) => (
@@ -361,7 +325,7 @@ export function PageSummary({
           </section>
           {sources.length ? (
             <section className="kg-sec">
-              <h3 className="kg-lbl">Learned from</h3>
+              <h3 className="kg-lbl">Original sources · {sources.length}</h3>
               <ul className="kg-learned">
                 {sources.map((source) => (
                   <li key={source}>
@@ -375,8 +339,8 @@ export function PageSummary({
       )}
       {doc ? (
         <div className="kg-panel-acts">
-          <Button variant="primary" as="a" href={pageHref(doc.path)}>
-            Open page
+          <Button variant="primary" icon="book-open" as="a" href={pageHref(doc.path, deviceId)}>
+            Read note
           </Button>
           {agent ? (
             <Button variant="secondary" as="a" href={askHref(agent, doc.title)}>
@@ -798,55 +762,81 @@ export function GraphTab({
   const empty = graph !== null && graph.nodes.length === 0;
   const few = graph !== null && graph.nodes.length > 0 && (counts?.pages || 0) < 3;
 
+  const { phone } = useShell();
+  const countText = counts
+    ? counts.pages + (counts.pages === 1 ? " page" : " pages") + " · " + counts.links +
+      (counts.links === 1 ? " link" : " links") +
+      (counts.broken ? " · " + counts.broken + " broken" : "") +
+      (graph?.truncated ? " · showing the most linked" : "")
+    : "";
+
   return (
-    <div className="kg-tab kg-graph-tab">
-      <div className="kg-toolbar">
-        <SearchInput
-          size="sm"
-          kbd={null}
-          placeholder="Search pages"
-          aria-label="Search pages in the graph"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setNotFound(false);
-          }}
-          onKeyDown={onSearchKey}
-          wrapClassName="kg-search"
-        />
-        <ScopeChips
-          scopes={scopes}
-          value={scope}
-          onChange={(value) => {
-            setScope(value);
-            setSelected("");
-          }}
-          colors={colors}
-        />
-        <div className="kg-toggles">
-          <label
-            className="kg-toggle"
-            data-tip="Show each agent's daily notes from its chats (hollow circles), linked to the pages made from them."
+    <>
+      <section className="kn-view kn-graph">
+        {phone ? (
+          <NoteBar
+            crumbs={[{ label: "Graph" }]}
+            back={{ label: "Notes", href: refHref({ kind: "files" }) }}
+          />
+        ) : null}
+        <div className="kn-bar kn-graph-bar">
+          <Select
+            size="sm"
+            aria-label="Notes in the graph"
+            value={scope}
+            onChange={(value) => {
+              setScope(value);
+              setSelected("");
+            }}
+            options={[
+              { value: "all", label: "All notes" },
+              ...scopes.map((item) => ({
+                value: item.scope,
+                label: scopeLabel(item.scope, label) + " · " + item.pages,
+              })),
+            ]}
+          />
+          <button
+            type="button"
+            className="kn-toggle"
+            aria-label="Show journals"
+            aria-pressed={journals}
+            data-tip="Each agent's daily notes from its chats (hollow circles), linked to the pages made from them."
+            onClick={() => setJournals(!journals)}
           >
-            <Checkbox checked={journals} onChange={setJournals} aria-label="Show journals" />
-            <span>Journals</span>
-          </label>
-          <label
-            className="kg-toggle"
-            data-tip="Show the files you uploaded (squares), linked to the pages that cite them."
+            Journals
+          </button>
+          <button
+            type="button"
+            className="kn-toggle"
+            aria-label="Show sources"
+            aria-pressed={sources}
+            data-tip="The files you saved (squares), linked to the pages that cite them."
+            onClick={() => setSources(!sources)}
           >
-            <Checkbox checked={sources} onChange={setSources} aria-label="Show sources" />
-            <span>Sources</span>
-          </label>
+            Sources
+          </button>
+          <SearchInput
+            size="sm"
+            kbd={null}
+            placeholder="Find in graph"
+            aria-label="Find in graph"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setNotFound(false);
+            }}
+            onKeyDown={onSearchKey}
+            wrapClassName="kn-graph-search"
+          />
+          {countText ? <span className="kn-quiet kn-graph-n">{countText}</span> : null}
         </div>
-      </div>
-      {error ? (
-        <div className="alert danger" role="alert">
-          <Ic name="circle-alert" size={15} />
-          <span className="grow">{error}</span>
-        </div>
-      ) : null}
-      <div className={"kg-stage" + (selected ? " has-panel" : "")}>
+        {error ? (
+          <div className="alert danger" role="alert">
+            <Ic name="circle-alert" size={15} />
+            <span className="grow">{error}</span>
+          </div>
+        ) : null}
         <div className="kg-canvas-wrap">
           <div ref={containerRef} className="kg-canvas" data-testid="graph-canvas" />
           {graph === null && !error ? (
@@ -863,18 +853,6 @@ export function GraphTab({
                 text="Pages appear as agents learn from their chats. The map fills in after the nightly run."
               />
             </div>
-          ) : null}
-          <p className="kg-hint">
-            <Ic name="info" size={13} />
-            Each dot is a page an agent wrote. Lines are [[links]] between pages.
-          </p>
-          {counts ? (
-            <p className="kg-counts">
-              {counts.pages} {counts.pages === 1 ? "page" : "pages"} · {counts.links}{" "}
-              {counts.links === 1 ? "link" : "links"}
-              {counts.broken ? " · " + counts.broken + " broken" : ""}
-              {graph?.truncated ? " · showing the most linked" : ""}
-            </p>
           ) : null}
           {few ? (
             <p className="kg-few">
@@ -915,6 +893,7 @@ export function GraphTab({
             />
           </div>
         </div>
+      </section>
         {selected && !selected.startsWith(HUB_PREFIX) ? (
           <PageSummary
             key={selected}
@@ -925,7 +904,6 @@ export function GraphTab({
             onClose={() => setSelected("")}
           />
         ) : null}
-      </div>
-    </div>
+    </>
   );
 }

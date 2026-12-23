@@ -848,6 +848,9 @@ describe("sidebar All tools group in the mobile drawer", () => {
 describe("Workbench folds the sidebar to the rail (Workbench UX r2)", () => {
   it("shows the rail on the Workbench at desktop widths without the saved preference", () => {
     expect(autoRail("workbench", false)).toBe(true);
+    /* Spec 96: Knowledge has its own files panel and folds it as well. */
+    expect(autoRail("knowledge", false)).toBe(true);
+    expect(autoRail("knowledge", true)).toBe(false);
     expect(effectiveCollapsed(false, "workbench", false, null)).toBe(true);
     expect(effectiveCollapsed(true, "workbench", false, null)).toBe(true);
   });

@@ -53,6 +53,10 @@ vi.mock("force-graph", () => {
    two more for its actions (API-KNU-005, API-KNU-006). The module is mocked so
    the render and the calls can be observed (AC-KNU-008); the real error
    helpers are kept so the busy and unavailable cases are exercised. */
+vi.mock("../api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/client")>()),
+  request: vi.fn(async () => []),
+}));
 vi.mock("../api/knowledge", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/knowledge")>();
   return {
@@ -160,6 +164,7 @@ const gajiDetail = {
 beforeEach(() => {
   fakeGraph.instances.length = 0;
   window.location.hash = "";
+  window.localStorage.clear();
   vi.mocked(getKnowledge).mockResolvedValue(makeStatus());
   vi.mocked(getKnowledgeReport).mockResolvedValue(null);
   vi.mocked(getKnowledgePages).mockResolvedValue({ pages: [], total: 0 });
@@ -178,28 +183,27 @@ beforeEach(() => {
 });
 
 describe("knowledge page shell (AC-KNU-008, AC-KGR-006)", () => {
-  it("opens on the graph tab with the six tabs", async () => {
+  it("shows the notes as a file tree next to an empty tab", async () => {
     render(<KnowledgePage />);
-    const tabs = await screen.findAllByRole("tab");
-    expect(tabs.map((tab) => tab.textContent)).toEqual([
+    expect(await screen.findByRole("heading", { name: "Open a note" })).toBeTruthy();
+    const places = screen.getByRole("navigation", { name: "Knowledge views" });
+    expect(within(places).getAllByRole("link").map((link) => link.textContent)).toEqual([
       "Graph",
-      "Pages42",
-      "Sources",
-      "Shared memory",
       "Review",
       "Activity",
     ]);
-    expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
-    await waitFor(() => {
-      expect(vi.mocked(getKnowledgeGraph)).toHaveBeenCalledWith("all", false, false);
-    });
+    const tree = screen.getByRole("navigation", { name: "Notes" });
+    expect(within(tree).getByRole("link", { name: "PPh 21" }).getAttribute("href")).toBe(
+      "#/knowledge?tab=pages&page=wiki%2FPPh+21.md"
+    );
+    expect(within(tree).getByRole("button", { name: /Agent notes/ }).getAttribute("aria-expanded")).toBe("false");
   });
 
   it("explains when the knowledge service is not running", async () => {
     vi.mocked(getKnowledge).mockResolvedValue(makeStatus({ available: false }));
     render(<KnowledgePage />);
     expect(await screen.findByText(/not running/)).toBeTruthy();
-    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Knowledge views" })).toBeNull();
   });
 
   it("uploads picked files right away and reports the saved paths", async () => {
@@ -222,12 +226,6 @@ describe("knowledge page shell (AC-KNU-008, AC-KGR-006)", () => {
     render(<KnowledgePage />);
     fireEvent.click(await screen.findByRole("button", { name: "Run now" }));
     expect(await screen.findByText("A consolidation is already running")).toBeTruthy();
-  });
-
-  it("switches tabs through the route", async () => {
-    render(<KnowledgePage />);
-    fireEvent.click(await screen.findByRole("tab", { name: /Activity/ }));
-    expect(window.location.hash).toBe("#/knowledge?tab=activity");
   });
 });
 
@@ -254,7 +252,7 @@ describe("knowledge graph (REQ-KGR-051)", () => {
 
   it("hands the data to the canvas and opens the summary on a node click", async () => {
     vi.mocked(getKnowledge).mockResolvedValue(makeStatus({ scopes }));
-    render(<KnowledgePage />);
+    render(<KnowledgePage params={{ tab: "graph" }} />);
     expect(await screen.findByText(/3 pages · 2 links · 1 broken/)).toBeTruthy();
     await waitFor(() => {
       expect(fakeGraph.instances[0]?.data).toBeTruthy();
@@ -270,7 +268,7 @@ describe("knowledge graph (REQ-KGR-051)", () => {
     expect(within(panel).getByText("Linked from · 1")).toBeTruthy();
     expect(within(panel).getByText("4%")).toBeTruthy();
     expect(
-      within(panel).getByRole("link", { name: "Open page" }).getAttribute("href")
+      within(panel).getByRole("link", { name: "Read note" }).getAttribute("href")
     ).toBe("#/knowledge?tab=pages&page=agents%2Fdana%2Fwiki%2FGaji.md");
     expect(within(panel).getByRole("link", { name: /Ask dana/ }).getAttribute("href")).toContain(
       "#/chats/dana?draft="
@@ -295,20 +293,14 @@ describe("knowledge graph (REQ-KGR-051)", () => {
       nodes: graph.nodes.slice(0, 2),
       counts: { pages: 2, links: 1, broken: 0 },
     });
-    render(<KnowledgePage />);
+    render(<KnowledgePage params={{ tab: "graph" }} />);
     expect(await screen.findByText(/The map grows as agents learn. 2 pages so far./)).toBeTruthy();
   });
 });
 
 describe("knowledge pages (REQ-KGR-053)", () => {
-  it("lists pages and reads one with links and backlinks", async () => {
+  it("reads a page with its links and backlinks", async () => {
     vi.mocked(getKnowledge).mockResolvedValue(makeStatus({ scopes }));
-    vi.mocked(getKnowledgePages).mockResolvedValue({
-      pages: [
-        { path: "agents/dana/wiki/Gaji.md", title: "Gaji", scope: "dana", type: "topic", description: "", updated: "2026-11-10", mtime: 2 },
-      ],
-      total: 1,
-    });
     render(<KnowledgePage params={{ tab: "pages", page: "agents/dana/wiki/Gaji.md" }} />);
     const reader = await screen.findByRole("article", { name: "Gaji" });
     await within(reader).findByText(/Gaji dibayar tanggal 25/);
@@ -317,11 +309,12 @@ describe("knowledge pages (REQ-KGR-053)", () => {
     );
     expect(within(reader).getByRole("link", { name: "pajak" })).toBeTruthy();
     expect(within(reader).getByText("Slip").className).toContain("is-broken");
-    expect(within(reader).getByText("transfer gaji tanggal 25")).toBeTruthy();
+    expect(screen.getByText("transfer gaji tanggal 25")).toBeTruthy();
     /* Front matter and the title heading are not repeated in the body. */
     expect(within(reader).queryByText(/type: topic/)).toBeNull();
-    const row = await screen.findByRole("link", { name: /Gaji/, current: "page" });
-    expect(row).toBeTruthy();
+    /* Its folders open, so the note is marked in the tree. */
+    const tree = screen.getByRole("navigation", { name: "Notes" });
+    expect(within(tree).getByRole("link", { name: "Gaji", current: "page" })).toBeTruthy();
   });
 
   it("resolves an ?open= title from the log", async () => {
@@ -333,7 +326,7 @@ describe("knowledge pages (REQ-KGR-053)", () => {
     }));
     render(<KnowledgePage params={{ tab: "pages", open: "gaji" }} />);
     await waitFor(() => {
-      expect(vi.mocked(getKnowledgePageDetail)).toHaveBeenCalledWith("agents/dana/wiki/Gaji.md");
+      expect(window.location.hash).toBe("#/knowledge?tab=pages&page=agents%2Fdana%2Fwiki%2FGaji.md");
     });
   });
 });

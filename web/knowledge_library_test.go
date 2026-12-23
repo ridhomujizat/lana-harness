@@ -38,6 +38,52 @@ func (b *fakeLibrary) ClipArticle(_ context.Context, url string) (string, string
 	return "Draft", url, nil
 }
 
+func (b *fakeLibrary) FindText(_ context.Context, text string, limit int, sources bool) ([]core.KnowledgeHit, error) {
+	if text == "nothing" {
+		return nil, nil
+	}
+	hits := []core.KnowledgeHit{{Path: "wiki/A.md", Title: "A", Kind: "page", Snippet: text}}
+	if sources {
+		hits = append(hits, core.KnowledgeHit{Path: "sources/a.md", Kind: "source"})
+	}
+	return hits, nil
+}
+
+// TestKnowledgeSearchRoute covers API-KRD-001: the shape, the limits, and that
+// a phone or linked laptop never gets text from the original sources.
+func TestKnowledgeSearchRoute(t *testing.T) {
+	b := &fakeLibrary{&testPublisher{newFakeKnowledgeBackend(), nil}}
+	s, cookie, csrf := newLoggedInSessionServer(t, b)
+	get := func(query string) *httptest.ResponseRecorder {
+		return serveAuth(s, sessionTestRequest("GET", "/v1/knowledge/search?"+query, "", cookie, csrf))
+	}
+	rr := get("q=alur&limit=5")
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"snippet":"alur"`) || !strings.Contains(rr.Body.String(), "sources/a.md") {
+		t.Fatalf("%d %s", rr.Code, rr.Body)
+	}
+	if rr := get("q=nothing"); strings.TrimSpace(rr.Body.String()) != `{"hits":[]}` {
+		t.Fatalf("%s", rr.Body)
+	}
+	for _, bad := range []string{"q=a&limit=0", "q=a&limit=51", "q=a&limit=x", "q=" + strings.Repeat("a", 201)} {
+		if rr := get(bad); rr.Code != 400 {
+			t.Fatalf("%s: %d", bad, rr.Code)
+		}
+	}
+	if rr := serveAuth(s, sessionTestRequest("GET", "/v1/knowledge/search?q=a", "", nil, "")); rr.Code == 200 {
+		t.Fatal("anonymous search")
+	}
+	for name, ctx := range map[string]context.Context{
+		"phone":  context.WithValue(t.Context(), remoteContextKey, remoteRequest{}),
+		"laptop": context.WithValue(t.Context(), peerContextKey, peerIdentity{ID: "d_1"}),
+	} {
+		rr := httptest.NewRecorder()
+		s.searchKnowledge(rr, httptest.NewRequest("GET", "/v1/knowledge/search?q=a", nil).WithContext(ctx))
+		if rr.Code != 200 || strings.Contains(rr.Body.String(), "sources/") {
+			t.Fatalf("%s: %d %s", name, rr.Code, rr.Body)
+		}
+	}
+}
+
 func TestLibraryRoutes(t *testing.T) {
 	v, err := knowledge.Open(t.TempDir())
 	if err != nil {

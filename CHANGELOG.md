@@ -11,6 +11,11 @@ but their config keys, events, and tools may still change between betas.
 
 - Share local project memory across Lana agents, Claude Code, Codex and Antigravity with `lana memory`. Import Claude notes, recall short summaries on demand, and use MCP to read and edit versioned notes.
 - Other agent harnesses can list and call tools from Lana's configured MCP servers through one stdio command, `lana mcp proxy [server ...]`.
+- Find a note by the text inside it: ⌘K in Knowledge searches wiki pages, journals, sources and shared memory.
+
+### Changed
+
+- Knowledge is a place to read: a file tree, tabs, a text column with outline, nearby notes and backlinks, and link previews. Graph, Review and Activity are views in the same page, and a phone shows the files or one note. Links to Knowledge pages still work.
 
 ## [0.6.0-beta.42] - 2026-12-22
 

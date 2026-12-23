@@ -580,6 +580,66 @@ func matchTerms(terms []string) string {
 	return strings.Join(quoted, " OR ")
 }
 
+// findRows bounds the chunks FindText reads before it keeps one per file.
+const findRows = 200
+
+// FindText is the reader's search as the owner types (spec 96 REQ-KRD-030):
+// every word of text must start a word of the same section. It is keyword
+// only, so a keystroke never calls the embedding provider, and unlike Search it
+// keeps stop words. sources adds the original source files to pages and
+// journals. It returns one hit per file, best first.
+func (i *Index) FindText(ctx context.Context, text string, limit int, sources bool) ([]Hit, error) {
+	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	if len(words) == 0 {
+		return nil, nil
+	}
+	if len(words) > queryTermMax {
+		words = words[:queryTermMax]
+	}
+	if limit <= 0 {
+		limit = 8
+	}
+	for n, word := range words {
+		words[n] = `"` + word + `"*`
+	}
+	query := `
+SELECT c.path, f.title, c.heading, c.start_line, f.kind, f.type, f.scope, f.description, f.updated,
+       snippet(chunks_fts, 2, '', '', '…', 18)
+FROM chunks_fts
+JOIN chunks c ON c.id = chunks_fts.rowid
+JOIN files f ON f.path = c.path
+WHERE chunks_fts MATCH ?`
+	args := []any{strings.Join(words, " ")}
+	if !sources {
+		query += " AND f.kind <> ?"
+		args = append(args, kindSource)
+	}
+	query += " ORDER BY bm25(chunks_fts, 5.0, 2.0, 1.0), c.id LIMIT ?"
+	args = append(args, findRows)
+	rows, err := i.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	seen := map[string]bool{}
+	var out []Hit
+	for rows.Next() && len(out) < limit {
+		var h Hit
+		if err := rows.Scan(&h.Path, &h.Title, &h.Heading, &h.StartLine, &h.Kind, &h.Type, &h.Scope, &h.Description, &h.Updated, &h.Snippet); err != nil {
+			return nil, err
+		}
+		if seen[h.Path] {
+			continue
+		}
+		seen[h.Path] = true
+		h.Snippet = strings.Join(strings.Fields(h.Snippet), " ")
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
 // scopeAllowed reports whether scope passes a scopes filter. An empty filter
 // allows every scope.
 func scopeAllowed(scopes []string, scope string) bool {

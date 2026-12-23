@@ -201,11 +201,16 @@ export function useNarrow(): boolean {
   return useSyncExternalStore(subscribeNarrow, readNarrow, () => false);
 }
 
-/* Workbench UX r2: the Workbench folds the sidebar to the icon rail while it
-   is open (desktop widths only), without touching the saved preference.
-   override is the Workbench-only toggle (null: not toggled there yet). */
+/* The Workbench and Knowledge fill the window with their own panels. */
+export function isBarePage(view: string): boolean {
+  return view === "workbench" || view === "knowledge";
+}
+
+/* Workbench UX r2 and spec 96: those pages fold the sidebar to the icon rail
+   while one is open (desktop widths only), without touching the saved
+   preference. override is the toggle used there (null: not toggled yet). */
 export function autoRail(view: string, narrow: boolean): boolean {
-  return view === "workbench" && !narrow;
+  return isBarePage(view) && !narrow;
 }
 
 export function effectiveCollapsed(

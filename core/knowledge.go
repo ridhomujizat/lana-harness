@@ -453,6 +453,9 @@ type KnowledgeLibrary interface {
 	LibraryPDF(string) (io.ReadSeekCloser, error)
 	WikiRules() (WikiRules, error)
 	SaveWikiRules(WikiRules) (WikiRules, error)
+	// FindText searches inside notes while the owner types: every word must
+	// match, as a word start. sources also searches the original sources.
+	FindText(ctx context.Context, text string, limit int, sources bool) ([]KnowledgeHit, error)
 }
 
 type LibrarySource struct {

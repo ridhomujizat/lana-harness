@@ -56,6 +56,7 @@ vi.mock("../views/home", () => ({
 vi.mock("./Sidebar", () => ({
   Sidebar: () => <aside>Sidebar</aside>,
   autoRail: () => false,
+  isBarePage: () => false,
   effectiveCollapsed: () => false,
   readCollapsed: () => false,
   saveCollapsed: () => {},

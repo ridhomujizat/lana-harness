@@ -72,9 +72,18 @@ export function knowledgeHref(params: Record<string, string | undefined>): strin
   return "#/knowledge" + (text ? "?" + text : "");
 }
 
-export function pageHref(path: string): string {
+export function pageHref(path: string, device?: string): string {
   if (path.startsWith("sources/")) return openHref(path);
-  return knowledgeHref({ tab: "pages", page: path });
+  return knowledgeHref({ tab: "pages", page: path, device });
+}
+
+/* Spec 96: shared memory of one project, and one of its notes. */
+export function projectHref(project: string): string {
+  return knowledgeHref({ tab: "memory", project });
+}
+
+export function noteHref(project: string, note: string): string {
+  return knowledgeHref({ tab: "memory", project, note });
 }
 
 /* A wikilink target from the log or a page whose path is unknown: the Pages

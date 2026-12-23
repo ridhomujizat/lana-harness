@@ -30,6 +30,22 @@ func (s *Service) LibrarySources(ctx context.Context) ([]core.LibrarySource, err
 	return items, nil
 }
 
+// FindText serves the reader's quick switcher (spec 96 REQ-KRD-030).
+func (s *Service) FindText(ctx context.Context, text string, limit int, sources bool) ([]core.KnowledgeHit, error) {
+	_, idx, err := s.open()
+	if err != nil {
+		return nil, err
+	}
+	if err := idx.Sync(ctx); err != nil {
+		return nil, err
+	}
+	hits, err := idx.FindText(ctx, text, limit, sources)
+	if err != nil {
+		return nil, err
+	}
+	return knowledgeHits(hits), nil
+}
+
 const sourceChunk = 64 << 10
 
 func (s *Service) LibrarySource(ctx context.Context, rel string, offset int64) (core.LibraryDocument, error) {
@@ -49,7 +65,7 @@ func (s *Service) LibrarySource(ctx context.Context, rel string, offset int64) (
 	if err != nil {
 		return doc, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	doc.LibrarySource = core.LibrarySource{Path: rel, Status: st.Status, Updated: st.UpdatedAt}
 	doc.Error = st.Error
 	doc.Pages = []core.KnowledgeBacklink{}
@@ -105,7 +121,7 @@ func (s *Service) LibraryPDF(rel string) (io.ReadSeekCloser, error) {
 	}
 	var header [5]byte
 	if _, err := f.ReadAt(header[:], 0); err != nil || string(header[:]) != "%PDF-" {
-		f.Close()
+		_ = f.Close()
 		return nil, fs.ErrNotExist
 	}
 	return f, nil

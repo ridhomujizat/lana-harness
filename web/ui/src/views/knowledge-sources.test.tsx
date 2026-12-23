@@ -1,41 +1,51 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { request } from "../api/client";
-import { SourcesTab } from "./knowledge-sources";
 import { openHref, pageHref } from "./knowledge-shared";
+import { forgetKnowledgeSession } from "./knowledge-shell";
+import { answer, daemonAnswers, RoutedKnowledge } from "./knowledge-testing";
 
 vi.mock("../api/client", async (orig) => ({
   ...await orig<typeof import("../api/client")>(),
   request: vi.fn(),
 }));
 
-const item = { path: "sources/Branch notes.md", status: "done", updated: 1700000000000 };
+const PATH = "sources/Branch notes.md";
 const base = "/v1/knowledge/";
+
 beforeEach(() => {
-  vi.mocked(request).mockReset().mockImplementation(async (method, path) => {
-    const resource = path.split("?")[0];
-    if (resource === base + "sources" && method === "GET") return [item];
-    if (resource === base + "sources") return { path: item.path, queued: true };
-    if (resource === base + "rules") return { text: "Cite sources.", revision: "v1" };
-    if (resource === base + "clip") return { title: "Public article", text: "Clip preview" };
-    if (resource === base + "source") return { ...item, text: "A **decision**", pages: [{ title: "Build", path: "wiki/Build.md" }] };
-    throw new Error(path);
-  });
+  window.localStorage.clear();
+  window.history.replaceState(null, "", "#/knowledge?tab=sources");
+  forgetKnowledgeSession();
+  const answers = daemonAnswers();
+  vi.mocked(request).mockReset().mockImplementation(((method: string, path: string) => answer(answers, method, path)) as typeof request);
 });
 
 describe("Lana source library", () => {
+  it("lists the sources with their state", async () => {
+    render(<RoutedKnowledge />);
+    const list = await screen.findByRole("list", { name: "Sources" });
+    expect(within(list).getAllByRole("link").map((row) => row.getAttribute("href"))).toEqual([
+      openHref(PATH), openHref("sources/Scan.pdf"),
+    ]);
+    expect(within(list).getByText("Failed")).toBeTruthy();
+  });
+
   it("navigates between evidence and compiled pages", async () => {
-    render(<SourcesTab agent="lana" reload={0} />);
+    window.location.hash = openHref(PATH);
+    render(<RoutedKnowledge />);
     await screen.findByText("decision");
-    expect(screen.getByRole("link", { name: "Build" }).getAttribute("href")).toBe(pageHref("wiki/Build.md"));
+    const side = screen.getByRole("complementary", { name: "Note details" });
+    expect(within(side).getByRole("link", { name: "Build" }).getAttribute("href")).toBe(pageHref("wiki/Build.md"));
     expect(openHref("sources/Branch notes")).toBe("#/knowledge?tab=sources&source=sources%2FBranch+notes.md");
     fireEvent.click(screen.getByText("Raw Markdown"));
     expect(screen.getByText("A **decision**")).toBeTruthy();
   });
 
   it("previews a URL and saves only the reviewed content", async () => {
-    render(<SourcesTab agent="lana" reload={0} />);
-    fireEvent.click(screen.getByText("Add source"));
+    render(<RoutedKnowledge />);
+    await screen.findByRole("list", { name: "Sources" });
+    fireEvent.click(screen.getAllByRole("button", { name: "Add source" })[0] as HTMLElement);
     fireEvent.change(screen.getByLabelText("Public article URL"), { target: { value: "https://example.org/" } });
     fireEvent.click(screen.getByText("Preview article"));
     const body = await screen.findByDisplayValue("Clip preview");
@@ -44,12 +54,12 @@ describe("Lana source library", () => {
     fireEvent.click(screen.getByText("Save and compile"));
     await screen.findByText(/Lana will compile/);
     expect(request).toHaveBeenCalledWith("POST", base + "sources", { title: "Public article", text: "Reviewed" });
-    expect(window.location.hash).toBe(openHref(item.path));
+    expect(window.location.hash).toBe(openHref(PATH));
   });
 
   it("uses the rules revision when submitting edits", async () => {
-    render(<SourcesTab agent="lana" reload={0} />);
-    fireEvent.click(screen.getByText("Wiki rules"));
+    render(<RoutedKnowledge />);
+    fireEvent.click(await screen.findByRole("button", { name: "Wiki rules" }));
     const textarea = await screen.findByDisplayValue("Cite sources.");
     fireEvent.change(textarea, { target: { value: "Keep references." } });
     fireEvent.click(screen.getByText("Save rules"));

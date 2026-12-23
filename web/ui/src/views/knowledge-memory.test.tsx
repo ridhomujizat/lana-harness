@@ -1,64 +1,124 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { request } from "../api/client";
-import { MemoryTab } from "./knowledge-memory";
+import { ApiError, request } from "../api/client";
+import { noteHref, projectHref } from "./knowledge-shared";
+import { forgetKnowledgeSession } from "./knowledge-shell";
+import { answer, daemonAnswers, RoutedKnowledge, testStatus } from "./knowledge-testing";
+import type { Answers } from "./knowledge-testing";
 
 vi.mock("../api/client", async (orig) => ({
   ...await orig<typeof import("../api/client")>(),
   request: vi.fn(),
 }));
 
-const base = "/v1/knowledge/memory/";
-const note = {
-  id: "branch", description: "Branch policy", source: "codex", updated: "2026-12-03",
-  active: true, revision: "abc", body: "Full **details**", preview: "- branch.md — Branch policy",
-};
-const expired = { ...note, id: "old", active: false, description: "Old policy" };
+let answers: Answers;
+const FOLDER = projectHref("demo");
 
 beforeEach(() => {
-  vi.mocked(request).mockReset().mockImplementation(async (method, path) => {
-    const url = new URL(path, "http://localhost");
-    if (url.pathname === base + "projects") return [{ id: "demo", readers: ["codex"], writers: [] }];
-    if (url.pathname === base + "notes") return [note, expired];
-    if (url.pathname === base + "note") return url.searchParams.get("id") === "old" ? expired : note;
-    if (method === "POST" && path === base + "publish") return { queued: true, path: "sources/Branch #1.md" };
-    throw new Error("Unexpected request " + path);
+  window.localStorage.clear();
+  window.history.replaceState(null, "", FOLDER);
+  forgetKnowledgeSession();
+  answers = daemonAnswers();
+  vi.mocked(request).mockReset().mockImplementation(((method: string, path: string) => answer(answers, method, path)) as typeof request);
+});
+
+const shown = async () =>
+  within(await screen.findByRole("list", { name: "Project notes" })).getAllByRole("link").map((row) => row.querySelector("strong")?.textContent);
+
+describe("a shared project (REQ-KRD-040)", () => {
+  it("counts the filters within the search and the writer", async () => {
+    render(<RoutedKnowledge />);
+    expect(await shown()).toEqual(["Starting a branch", "Proxy tests"]);
+    expect(screen.getByRole("button", { name: "Active 2" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search notes"), { target: { value: "branch" } });
+    expect(await screen.findByText(/2 of 3 notes match “branch”/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Active 1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Expired 1" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(await shown()).toEqual(["Starting a branch", "Proxy tests"]);
+  });
+
+  it("keeps the search when a note is read and left again", async () => {
+    render(<RoutedKnowledge />);
+    await shown();
+    fireEvent.change(screen.getByLabelText("Search notes"), { target: { value: "branch" } });
+    await screen.findByText(/2 of 3 notes match/);
+    act(() => { window.location.hash = noteHref("demo", "starting-a-branch"); });
+    await screen.findByRole("article");
+    act(() => { window.location.hash = FOLDER; });
+    expect(await screen.findByText(/2 of 3 notes match/)).toBeTruthy();
+    expect((screen.getByLabelText("Search notes") as HTMLInputElement).value).toBe("branch");
+  });
+
+  it("points to matches that another filter hides", async () => {
+    render(<RoutedKnowledge />);
+    await shown();
+    fireEvent.change(screen.getByLabelText("Search notes"), { target: { value: "demo" } });
+    expect(await screen.findByText("1 expired note matches.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show expired" }));
+    expect(await shown()).toEqual(["Old demo"]);
+  });
+
+  it("reports a failure instead of an empty project", async () => {
+    answers["GET /v1/knowledge/memory/notes"] = new ApiError(500, "internal", "locked");
+    render(<RoutedKnowledge />);
+    expect(await screen.findByText("Could not read shared memory")).toBeTruthy();
+    expect(screen.queryByText(/No active notes/)).toBeNull();
+    answers = daemonAnswers();
+    fireEvent.click(within(screen.getByText("Could not read shared memory").closest(".kn-state") as HTMLElement).getByRole("button", { name: "Try again" }));
+    expect(await shown()).toHaveLength(2);
+  });
+
+  it("shows how to share the first project", async () => {
+    answers["GET /v1/knowledge/memory/projects"] = [];
+    window.history.replaceState(null, "", "#/knowledge?tab=memory");
+    render(<RoutedKnowledge />);
+    expect(await screen.findByText("No shared projects on this device")).toBeTruthy();
+    expect(screen.getByText(/lana memory init/)).toBeTruthy();
   });
 });
 
-describe("Shared memory", () => {
-  it("shows the actual preview and publishes only the reviewed version after confirmation", async () => {
-    render(<MemoryTab agent="assistant" />);
-    expect(await screen.findByText("details")).toBeTruthy();
-    fireEvent.click(screen.getByText("Agent view"));
-    expect(screen.getByText(note.preview)).toBeTruthy();
-    expect(screen.queryByText("details")).toBeNull();
-    fireEvent.click(screen.getByText("Add to wiki"));
+describe("a shared note (REQ-KRD-041)", () => {
+  it("says who saved it, what agents get, and shares only the reviewed version", async () => {
+    window.history.replaceState(null, "", noteHref("demo", "starting-a-branch"));
+    render(<RoutedKnowledge />);
+    const note = await screen.findByRole("article", { name: "Starting a branch" });
+    expect(within(note).getByText("from client setup, not verified")).toBeTruthy();
+    expect(screen.getByText(/Example only/)).toBeTruthy();
+    expect(screen.getByText("- starting-a-branch.md — Branch policy")).toBeTruthy();
+    expect(screen.getByText("Codex, Claude Code")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Review and add to wiki" }));
     expect(screen.getByText(/Other agents can find/)).toBeTruthy();
     expect(vi.mocked(request).mock.calls.some(([method]) => method === "POST")).toBe(false);
     fireEvent.click(screen.getByText("Save and compile"));
     const source = await screen.findByText("Read source");
     expect(source.getAttribute("href")).toBe("#/knowledge?tab=sources&source=sources%2FBranch+%231.md");
-    expect(request).toHaveBeenCalledWith("POST", base + "publish", { project: "demo", id: "branch", revision: "abc" });
+    expect(request).toHaveBeenCalledWith("POST", "/v1/knowledge/memory/publish", {
+      project: "demo", id: "starting-a-branch", revision: "rev-starting-a-branch",
+    });
   });
 
-  it("keeps expired notes readable and out of automatic recall and publication", async () => {
-    render(<MemoryTab agent="assistant" />);
-    await screen.findByText("details");
-    fireEvent.click(screen.getByText("Expired"));
-    await screen.findByRole("heading", { name: "Old" });
-    expect(screen.queryByText("Add to wiki")).toBeNull();
-    fireEvent.click(screen.getByText("Agent view"));
-    expect(screen.getByText("Excluded from automatic recall.")).toBeTruthy();
+  it("keeps an expired note readable but does not share it", async () => {
+    window.history.replaceState(null, "", noteHref("demo", "old-demo"));
+    render(<RoutedKnowledge />);
+    await screen.findByRole("article", { name: "Old demo" });
+    expect(screen.getByText(/They can still open it by its ID/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Review and add to wiki" })).toBeNull();
   });
 
-  it("allows searching while compilation is unavailable", async () => {
-    render(<MemoryTab agent="" />);
-    await screen.findByText("details");
-    expect(screen.queryByText("Add to wiki")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Search notes"), { target: { value: "a & b" } });
-    await waitFor(() => expect(request).toHaveBeenCalledWith(
-      "GET", base + "notes?project=demo&q=a+%26+b", undefined, expect.anything()
-    ));
+  it("says when the note was archived", async () => {
+    window.history.replaceState(null, "", noteHref("demo", "nope"));
+    render(<RoutedKnowledge />);
+    expect(await screen.findByText("This note is no longer available")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to demo" }).getAttribute("href")).toBe(FOLDER);
+  });
+
+  it("stays readable while the wiki is off", async () => {
+    answers["GET /v1/knowledge"] = { ...testStatus, available: false, agent: "" };
+    render(<RoutedKnowledge />);
+    expect(await shown()).toHaveLength(2);
+    act(() => { window.location.hash = "#/knowledge?tab=graph"; });
+    expect(await screen.findByText("Knowledge is off")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("link", { name: "Proxy tests" })).toBeTruthy());
   });
 });
