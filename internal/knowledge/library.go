@@ -29,7 +29,7 @@ func (v *Vault) OpenSource(rel string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	dir, err := root.Lstat(sourcesDir)
 	if err != nil || !dir.IsDir() {
 		return nil, fs.ErrNotExist
@@ -38,7 +38,7 @@ func (v *Vault) OpenSource(rel string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer files.Close()
+	defer func() { _ = files.Close() }()
 	st, err := files.Lstat(name)
 	if err != nil || !st.Mode().IsRegular() || st.Size() > maxSourceBytes {
 		return nil, fs.ErrNotExist
@@ -51,7 +51,7 @@ func (v *Vault) WikiRules() (core.WikiRules, error) {
 	if err != nil {
 		return core.WikiRules{}, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	st, err := root.Lstat(rulesFile)
 	if err != nil || !st.Mode().IsRegular() {
 		return core.WikiRules{}, fs.ErrNotExist
@@ -60,7 +60,7 @@ func (v *Vault) WikiRules() (core.WikiRules, error) {
 	if err != nil {
 		return core.WikiRules{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxRulesBytes+1))
 	if err != nil {
 		return core.WikiRules{}, err
