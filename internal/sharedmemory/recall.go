@@ -48,7 +48,7 @@ func load(dir string, includeExpired bool) ([]Note, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -69,7 +69,7 @@ func load(dir string, includeExpired bool) ([]Note, error) {
 			continue
 		}
 		data, err := io.ReadAll(io.LimitReader(file, maxHeader))
-		file.Close()
+		_ = file.Close()
 		if err != nil {
 			continue
 		}

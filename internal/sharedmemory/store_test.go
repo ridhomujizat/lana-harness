@@ -56,7 +56,7 @@ func TestCrossClientEdits(t *testing.T) {
 		}(c)
 	}
 	a, b := <-result, <-result
-	if !(a == nil && errors.Is(b, errConflict) || b == nil && errors.Is(a, errConflict)) {
+	if (a != nil || !errors.Is(b, errConflict)) && (b != nil || !errors.Is(a, errConflict)) {
 		t.Fatalf("concurrent edit results %v %v", a, b)
 	}
 	got, err := agy.Read(ReadInput{ID: "branch"})

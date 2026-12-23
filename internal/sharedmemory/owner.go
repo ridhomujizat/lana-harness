@@ -52,11 +52,11 @@ func ownerRoot(home, project string) (*os.Root, error) {
 	for _, part := range []string{"shared-memory", project} {
 		st, err := root.Lstat(part)
 		if err != nil || !st.IsDir() {
-			root.Close()
+			_ = root.Close()
 			return nil, fs.ErrNotExist
 		}
 		child, err := root.OpenRoot(part)
-		root.Close()
+		_ = root.Close()
 		if err != nil {
 			return nil, err
 		}
@@ -91,7 +91,7 @@ func readOwnerNote(root *os.Root, id string) (OwnerNote, error) {
 	if err != nil {
 		return n, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil || len(data) > maxBytes || !utf8.Valid(data) || secretlike.Match(name+" "+string(data)) {
 		return n, fs.ErrNotExist
@@ -114,7 +114,7 @@ func OwnerNotes(ctx context.Context, home, project, query string) ([]OwnerNote, 
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return nil, err
@@ -153,7 +153,7 @@ func ReadOwnerNote(home, project, id string) (OwnerNote, error) {
 	if err != nil {
 		return OwnerNote{}, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	n, err := readOwnerNote(root, id)
 	if err == nil && n.Active {
 		n.Preview = Render([]Note{{Name: n.ID + ".md", Description: n.Description}})

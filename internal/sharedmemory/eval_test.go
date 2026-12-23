@@ -81,7 +81,7 @@ func TestRecallEval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer idx.Close()
+	defer func() { _ = idx.Close() }()
 	if err := idx.Sync(t.Context()); err != nil {
 		t.Fatal(err)
 	}
