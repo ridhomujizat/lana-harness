@@ -7,6 +7,12 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.46] - 2026-12-23
+
+### Added
+
+- Settings → Hooks connects Claude Code, Codex and Antigravity to Lana with one button each: the Workbench hooks, the shared memory hook and the `lana-memory` MCP server. It shows when an update of Lana needs a new install, and can reinstall or remove it. It replaces the hook switch in Settings → Workbench.
+
 ## [0.6.0-beta.45] - 2026-12-23
 
 ### Added
