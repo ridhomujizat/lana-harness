@@ -111,15 +111,60 @@ func FetchMarkdown(ctx context.Context, rawURL string) (title, markdown string, 
 	return title, markdown, err
 }
 
+// ClipArticle is the dashboard's public web reader. Unlike web_fetch it has
+// no approval step for private development servers. Validate each resolved
+// destination at dial time, including redirects, without a proxy.
+func ClipArticle(ctx context.Context, rawURL string) (string, string, error) {
+	transport := webFetchTransport.Clone()
+	transport.Proxy = nil
+	transport.DialContext = (&net.Dialer{Timeout: webFetchTimeout, Control: publicArticleAddress}).DialContext
+	defer transport.CloseIdleConnections()
+	title, md, _, err := fetchWithTransport(ctx, rawURL, transport, true)
+	if err != nil {
+		return "", "", err
+	}
+	if title == "" {
+		u, _ := url.Parse(rawURL)
+		title = u.Hostname()
+	}
+	return title, sourceURLFrontmatter(rawURL) + md, nil
+}
+
+func publicArticleAddress(network, addr string, conn syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	ip := net.ParseIP(host)
+	v4 := ip.To4()
+	shared := v4 != nil && v4[0] == 100 && v4[1]&0xc0 == 64 // carrier-grade NAT, 100.64.0.0/10
+	if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || shared {
+		return errors.New("expected a public website")
+	}
+	return blockDialAddress(network, addr, conn)
+}
+
+func validArticleURL(u *url.URL) bool {
+	return (u.Scheme == "https" || u.Scheme == "http") && u.User == nil && u.Hostname() != "" &&
+		(u.Port() == "" || u.Port() == "80" || u.Port() == "443")
+}
+
 func fetchMarkdownWithStats(ctx context.Context, rawURL string) (title, markdown string, savedChars int, err error) {
+	return fetchWithTransport(ctx, rawURL, webFetchTransport, false)
+}
+
+func fetchWithTransport(ctx context.Context, rawURL string, transport *http.Transport, publicOnly bool) (title, markdown string, savedChars int, err error) {
 	parsed, err := url.Parse(rawURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || publicOnly && !validArticleURL(parsed) {
 		return "", "", 0, errors.New("url must be http or https")
 	}
 	client := &http.Client{
 		Timeout:   webFetchTimeout,
-		Transport: webFetchTransport,
+		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if publicOnly && !validArticleURL(req.URL) {
+				return errors.New("expected a public website")
+			}
 			if len(via) >= 5 {
 				return fmt.Errorf("too many redirects")
 			}

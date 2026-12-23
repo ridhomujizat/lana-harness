@@ -1,3 +1,4 @@
+import { knowledgeGraph, knowledgePage, knowledgePages, knowledgeSearch } from "./knowledge-fixtures";
 import { mockToolbox } from "./toolbox-fixtures";
 import { mockWorkflows } from "./workflow-fixtures";
 import { mockProjects } from "./projects-fixtures";
@@ -1457,7 +1458,12 @@ export const knowledgeFixture: KnowledgeStatus = {
   available: true,
   path: "/Users/ridho/lana/knowledge",
   exists: true,
-  counts: { pages: 48, sources: 31, journal_days: 12 },
+  counts: { pages: 12, sources: 5, journal_days: 4 },
+  scopes: [
+    { scope: "shared", pages: 10, journal_days: 4, updated_at: world },
+    { scope: "research", pages: 2, journal_days: 0, updated_at: world },
+  ],
+  review_pending: 2,
   sources_pending: ["inbox/context-caching.md", "inbox/rooms-redesign.md"],
   sources_failed: [
     {
@@ -2120,6 +2126,59 @@ export function mockApi(method: string, url: URL, body?: unknown): MockResult {
     case "questions":
       return { status: 200, body: questionAnswerFixture };
     case "knowledge": {
+      if (at(2) === "rules") return { status: 200, body: m === "PUT" ? body : {
+        revision: "preview", text: "# Pedoman wiki\n\nTulis keputusan dalam bahasa Indonesia. Sertakan sumber, tanggal dan alasan. Gunakan [[Judul]] untuk menghubungkan topik terkait.",
+      } };
+      if (at(2) === "clip") return { status: 200, body: { title: "Dokumentasi proyek", text: "Catatan rilis untuk ditinjau." } };
+      if (at(2) === "sources" || at(2) === "source") {
+        const list = ["Workflow decision.md", "Team meeting notes.txt", "Release guide for Lana.md", "Proxy test results.md", "Glossary.md"].map((file, i) => ({
+          path: "sources/" + file, updated: world - i * DAY, status: i === 2 ? "pending" : "done",
+        }));
+        if (m === "POST") return { status: 200, body: { path: list[0]?.path, queued: true } };
+        if (at(2) === "sources") return { status: 200, body: list };
+        const item = list.find((s) => s.path === url.searchParams.get("path")) ?? list[0];
+        return { status: 200, body: { ...item,
+          text: "The team agreed on a workflow for changes that several agents make at the same time.\n\n## Decision\n\nUse one worktree per feature. Every branch starts from the newest `origin/development`.\n\n## Why separate folders\n\nAn agent can test its change without disturbing other work. Keep the test results next to the decision.\n\n## Before merging\n\n1. Update the remote refs.\n2. Check what came in since the last test.\n3. Run the tests of the change in the feature worktree.",
+          pages: knowledgePages.filter((entry) => entry.sources.includes(item?.path || "")).map(({ path, title }) => ({ path, title })),
+        } };
+      }
+      if (at(2) === "memory") {
+        const project = { id: "lana-harness", readers: ["claude", "codex", "agy", "lana:assistant"], writers: ["claude", "codex"] };
+        if (at(3) === "projects") return { status: 200, body: [project] };
+        if (at(3) === "publish") return { status: 200, body: { queued: true, duplicate: false, path: "sources/Workflow decision.md" } };
+        const notes = [
+          ["starting-a-branch", "claude", "Start every feature from the newest origin/development. Use a separate worktree so local changes stay safe.",
+            "## Why a worktree\n\nSeveral agents work on the same project at the same time. With its own folder, each agent has its own branch and local changes.\n\n## First steps\n\n1. Check the running work with `git worktree list`.\n2. Update the remote refs with `git fetch origin`.\n3. Create the feature branch from `origin/development`."],
+          ["proxy-tests", "codex", "Measure the response time of the first connection and of a warm connection separately.", "Write down the median and p95. Use the same worktree for both runs."],
+          ["writing-style", "import", "Explain technical decisions in plain words and keep code terms as they are.", "Keep identifiers and errors in English."],
+          ["checking-the-screen", "agy", "Check Knowledge on a phone and on a desktop, dark theme included.", "Try the keyboard as well. Use the preview of the feature worktree."],
+          ["demo-guide", "codex", "Show the sample notes.", "For the old demo session, in its own worktree."],
+        ].map(([id, source, description, body], i) => ({
+          id, source, description, body, revision: String(i), updated: "2026-12-" + (22 - i),
+          active: i !== 4, preview: "- " + id + ".md — " + description,
+        }));
+        if (at(3) === "note") return { status: 200, body: notes.find(n => n.id === url.searchParams.get("id")) };
+        const query = (url.searchParams.get("q") || "").toLowerCase();
+        return { status: 200, body: notes.filter(n => JSON.stringify(n).toLowerCase().includes(query)) };
+      }
+      if (at(2) === "graph") return { status: 200, body: knowledgeGraph(url) };
+      if (at(2) === "search") return { status: 200, body: knowledgeSearch(url.searchParams.get("q") || "") };
+      if (at(2) === "pages") {
+        const query = (url.searchParams.get("q") || "").toLowerCase();
+        const pages = knowledgePages.filter((item) => item.title.toLowerCase().includes(query));
+        return { status: 200, body: { pages, total: pages.length } };
+      }
+      if (at(2) === "page") {
+        const found = knowledgePage(url.searchParams.get("path") || "");
+        return found
+          ? { status: 200, body: found }
+          : { status: 404, body: { error: { code: "not_found", message: "no such page" } } };
+      }
+      if (at(2) === "health") return { status: 200, body: {
+        last_run: { at: "2026-12-22T20:15:00Z", journaled: 4, applied: 6, skipped: 1, error: "" },
+        next_at: "2026-12-23T20:15:00Z", lint: null, review_pending: 0,
+        memory: [{ agent: "lana", characters: 1480, limit: 4000 }],
+      } };
       if (at(2) === "report") return { status: 200, body: knowledgeReportFixture };
       if (at(2) === "upload") return { status: 200, body: knowledgeUploadFixture };
       if (at(2) === "consolidate") return { status: 200, body: { started: true } };

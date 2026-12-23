@@ -18,7 +18,6 @@ import { Ic } from "../ui/icons";
 import { useSheetDrag } from "../ui/sheet-drag";
 import { useEmailText } from "../lib/mask-email";
 import {
-  KEY_SEQUENCES,
   STATUS_LABEL,
   STATUS_ORDER,
   activeSpace as pickSpace,
@@ -27,7 +26,6 @@ import {
   addTab,
   age,
   closeTab,
-  ctrlKey,
   focusPane,
   agentFinished,
   locate,
@@ -68,7 +66,8 @@ import {
   type WbSpace,
   type WbTab,
 } from "./workbench-model";
-import { TermPane, type SendInput } from "./workbench-term";
+import { TermPane } from "./workbench-term";
+import { TermKeyBar, paneKeyBarVisible, useCoarsePointer, useTermKeys } from "./workbench-keybar";
 import { ChatPane } from "./workbench-chat";
 import { chatSupport, setPaneView, togglePaneView, usePaneView } from "./workbench-chat-view";
 import { markAgentStarting, startingAgent, usePaneChat, useStartingAgent, useStartingVersion, withStarting, type PaneChat } from "./workbench-chat-boot";
@@ -499,6 +498,16 @@ function PaneView({
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
   const chat = usePaneChat(id, session, phone);
   const { support, view } = chat;
+  const coarse = useCoarsePointer();
+  const keyBar = paneKeyBarVisible({
+    coarse,
+    focused,
+    chat: view === "chat",
+    hasSession: !!session,
+    exited: status === "exited",
+    mode: access.mode,
+  });
+  const keys = useTermKeys(keyBar);
   /* Spec 66 REQ-WG-071, 075: the pane's worktree, and a warning when another
      agent works in the same one. */
   const git = useWbGit();
@@ -708,6 +717,9 @@ function PaneView({
             fontSize={fontSize}
             onFocus={() => actions.onFocus(id)}
             onOpenFile={actions.onOpenFile}
+            sendRef={keys.sendRef}
+            transformRef={keys.transformRef}
+            keyboardRef={keys.keyboardRef}
             sessionSize={{ cols: session.cols, rows: session.rows }}
           />
           </div>
@@ -715,6 +727,7 @@ function PaneView({
           <p className="wb-pane-missing">This terminal is gone.</p>
         )}
       </div>
+      {keyBar ? <PaneKeyBar keys={keys} /> : null}
       {status === "exited" ? (
         <div className="wb-exited">
           <StatusDot status="exited" />
@@ -729,6 +742,21 @@ function PaneView({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function PaneKeyBar({ keys }: { keys: ReturnType<typeof useTermKeys> }) {
+  const viewport = useVisualViewport();
+  return (
+    <TermKeyBar
+      className="is-pane"
+      ctrl={keys.ctrl}
+      onKey={keys.key}
+      keyboard={Boolean(viewport?.keyboard)}
+      onToggleKeyboard={() =>
+        viewport?.keyboard ? keys.keyboardRef.current?.blur() : keys.keyboardRef.current?.focus()
+      }
+    />
   );
 }
 
@@ -1141,28 +1169,17 @@ function PhoneWorkbench(props: PhoneProps) {
   const tab = pickTab(space);
   const [sheet, setSheet] = useState(false);
   const { attach: tabSheetAttach, full: tabSheetFull, gripProps: tabSheetGrip } = useSheetDrag(() => setSheet(false));
-  const [ctrl, setCtrl] = useState(false);
+  const keys = useTermKeys();
   const fontSize = usePhoneFont();
-  const keyboardRef = useRef<{ focus: () => void; blur: () => void } | null>(null);
   const viewport = useVisualViewport();
-  const sendRef = useRef<SendInput | null>(null);
   const claimRef = useRef<(() => void) | null>(null);
   const [owner, setOwner] = useState(true);
-  const transformRef = useRef<((data: string) => string) | null>(null);
   /* Spec 71 D2: a Claude pane opens in Chat on a phone. */
   const phoneIds = tab ? tabSessions(tab) : [];
   const phoneCurrent = tab && tab.focus && phoneIds.includes(tab.focus) ? tab.focus : phoneIds[0];
   const device = useWbDevice();
   const phoneChat = usePaneChat(phoneCurrent || "", phoneCurrent ? sessions[phoneCurrent] : undefined, true);
   const phoneView = phoneChat.view;
-  useEffect(() => {
-    transformRef.current = ctrl
-      ? (data) => {
-          setCtrl(false);
-          return ctrlKey(data);
-        }
-      : null;
-  }, [ctrl]);
 
   /* Workbench UX r2: the bottom tab bar, hidden while the on-screen
      keyboard is up (the key bar rides on the keyboard then). */
@@ -1217,13 +1234,6 @@ function PhoneWorkbench(props: PhoneProps) {
     if (!tab || ids.length < 2) return;
     const next = ids[(index + delta + ids.length) % ids.length];
     if (next) props.onFocus(space.id, tab.id, next);
-  };
-  const key = (k: string) => {
-    if (k === "ctrl") {
-      setCtrl((v) => !v);
-      return;
-    }
-    sendRef.current?.(KEY_SEQUENCES[k] ?? k);
   };
 
   /* The space view pins itself to the visual viewport, so the key bar rides
@@ -1366,11 +1376,11 @@ function PhoneWorkbench(props: PhoneProps) {
               pid={session?.pid ?? 0}
               onControlLost={access.onControlLost}
               fontSize={fontSize}
-              sendRef={sendRef}
-              transformRef={transformRef}
+              sendRef={keys.sendRef}
+              transformRef={keys.transformRef}
               sessionSize={session ? { cols: session.cols, rows: session.rows } : undefined}
               claimRef={claimRef}
-              keyboardRef={keyboardRef}
+              keyboardRef={keys.keyboardRef}
               onOwnerChange={setOwner}
               onOpenFile={props.onOpenFile}
             />
@@ -1397,33 +1407,14 @@ function PhoneWorkbench(props: PhoneProps) {
               </button>
             </div>
           ) : (
-            <div className="wb-keybar">
-              <div className="wb-keybar-keys">
-                {["esc", "tab", "ctrl", "^C", "up", "down", "left", "right", "/"].map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    className={k === "ctrl" && ctrl ? "is-on" : ""}
-                    /* Keep the terminal focused so the phone keyboard stays up. */
-                    onMouseDown={(e) => e.preventDefault()}
-                    onPointerDown={(e) => e.preventDefault()}
-                    onClick={() => key(k)}
-                  >
-                    {{ up: "↑", down: "↓", left: "←", right: "→", "^C": "⌃C" }[k] ?? k}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="wb-keybar-done"
-                aria-label={viewport?.keyboard ? "Hide keyboard" : "Show keyboard"}
-                onMouseDown={(e) => e.preventDefault()}
-                onPointerDown={(e) => e.preventDefault()}
-                onClick={() => (viewport?.keyboard ? keyboardRef.current?.blur() : keyboardRef.current?.focus())}
-              >
-                <Ic name={viewport?.keyboard ? "keyboard-off" : "keyboard"} size={16} />
-              </button>
-            </div>
+            <TermKeyBar
+              ctrl={keys.ctrl}
+              onKey={keys.key}
+              keyboard={Boolean(viewport?.keyboard)}
+              onToggleKeyboard={() =>
+                viewport?.keyboard ? keys.keyboardRef.current?.blur() : keys.keyboardRef.current?.focus()
+              }
+            />
           )}
         </>
       ) : (

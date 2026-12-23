@@ -33,7 +33,7 @@ type hookOutput struct {
 }
 
 // hookSpecificOutput carries the context the hook adds; the event name is
-// fixed to SessionStart.
+// SessionStart or UserPromptSubmit.
 type hookSpecificOutput struct {
 	HookEventName     string `json:"hookEventName"`
 	AdditionalContext string `json:"additionalContext"`

@@ -53,6 +53,52 @@ func TestSearchKeywordAndFilter(t *testing.T) {
 	}
 }
 
+// FindText matches every word as a word start, returns one hit per file, and
+// reads the original sources only when asked.
+func TestFindText(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Open(dir); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	writeVaultFile(t, dir, "wiki/Rilis.md", "# Rilis\n\nLangkah tes mengikuti alur pengembangan.\n\n## Alur kedua\n\nAlur lain.\n")
+	writeVaultFile(t, dir, "wiki/Proxy.md", "# Proxy\n\nCatat median koneksi.\n")
+	writeVaultFile(t, dir, "sources/rapat.txt", "Alur pengembangan dibahas di rapat.\n")
+	idx := newIndex(t, dir)
+	ctx := context.Background()
+	if err := idx.Sync(ctx); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	find := func(text string, sources bool) []string {
+		t.Helper()
+		hits, err := idx.FindText(ctx, text, 10, sources)
+		if err != nil {
+			t.Fatalf("FindText(%q): %v", text, err)
+		}
+		paths := []string{}
+		for _, h := range hits {
+			paths = append(paths, h.Path)
+			if h.Snippet == "" || strings.ContainsAny(h.Snippet, "\n«»") {
+				t.Fatalf("snippet of %s = %q", h.Path, h.Snippet)
+			}
+		}
+		return paths
+	}
+	if got := find("alur peng", false); len(got) != 1 || got[0] != "wiki/Rilis.md" {
+		t.Fatalf("prefix search = %v", got)
+	}
+	if got := find("alur peng", true); len(got) != 2 {
+		t.Fatalf("with sources = %v", got)
+	}
+	if got := find("alur median", true); len(got) != 0 {
+		t.Fatalf("every word must match, got %v", got)
+	}
+	for _, text := range []string{"", "  ", `" OR *`, "NEAR(", "-"} {
+		if _, err := idx.FindText(ctx, text, 10, true); err != nil {
+			t.Fatalf("FindText(%q): %v", text, err)
+		}
+	}
+}
+
 // The recall rule: a page qualifies with at least two distinct query tokens,
 // pages only, and one token is not enough.
 func TestRecallRule(t *testing.T) {

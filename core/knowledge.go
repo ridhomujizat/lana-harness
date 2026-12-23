@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 )
 
@@ -443,3 +444,38 @@ type KnowledgeHealthMemory struct {
 	Characters int    `json:"characters"`
 	Limit      int    `json:"limit"`
 }
+
+// KnowledgeLibrary is the owner's source reader and wiki conventions editor.
+// These operations are intentionally separate from the agent tool surface.
+type KnowledgeLibrary interface {
+	LibrarySources(context.Context) ([]LibrarySource, error)
+	LibrarySource(context.Context, string, int64) (LibraryDocument, error)
+	LibraryPDF(string) (io.ReadSeekCloser, error)
+	WikiRules() (WikiRules, error)
+	SaveWikiRules(WikiRules) (WikiRules, error)
+	// FindText searches inside notes while the owner types: every word must
+	// match, as a word start. sources also searches the original sources.
+	FindText(ctx context.Context, text string, limit int, sources bool) ([]KnowledgeHit, error)
+}
+
+type LibrarySource struct {
+	Path    string `json:"path"`
+	Status  string `json:"status"`
+	Updated int64  `json:"updated"`
+}
+
+type LibraryDocument struct {
+	LibrarySource
+	Text  string              `json:"text"`
+	Next  int64               `json:"next,omitempty"`
+	Error string              `json:"error,omitempty"`
+	Pages []KnowledgeBacklink `json:"pages"`
+}
+
+type WikiRules struct {
+	Text     string `json:"text"`
+	Revision string `json:"revision"`
+}
+
+var ErrRulesChanged = errors.New("wiki rules changed")
+var ErrInvalidRules = errors.New("provide nonempty wiki rules up to 32 KiB without credentials")

@@ -12,7 +12,9 @@ import {
 import { rememberAvatars, resetAvatarStore, setAgentAvatar } from "../lib/avatar-store";
 import { sampleAvatar, sampleDrawn, sampleSprite } from "../test/pixel-sample";
 import { AgentAvatar, AgentAvatarStack } from "./agent-avatar";
+import { TeamAvatar } from "./discussion";
 import { AgentFace, gr8rColor } from "./presence";
+import { SessionDeviceContext } from "./session-device";
 
 /* Spec 62: pixel-art agent avatars. The sprite comes from the server as a
    palette and two layers; the client composes frames, adds the outline, and
@@ -222,6 +224,83 @@ describe("AgentAvatar", () => {
     fireEvent.error(avatar.querySelector("img") as HTMLImageElement);
     expect(avatar.className).toMatch(/avatar-20 tone-/);
     expect(avatar.textContent).toBe("L");
+  });
+
+  it("sends a remote avatar fallback through the device proxy and leaves local unchanged", () => {
+    const remote = render(<AgentAvatar name="cody" size="md" device="laptop-b" />);
+    const remoteImg = remote.container.querySelector("img.av-img") as HTMLImageElement;
+    expect(remoteImg.getAttribute("src")).toBe(
+      "/v1/devices/laptop-b/api/agents/cody/avatar.svg?theme=light&view=bust"
+    );
+
+    const local = render(<AgentAvatar name="cody" size="md" />);
+    const localImg = local.container.querySelector("img.av-img") as HTMLImageElement;
+    expect(localImg.getAttribute("src")).toBe("/v1/agents/cody/avatar.svg?theme=light&view=bust");
+  });
+
+  it("resolves the session device from context, with an explicit empty device local", () => {
+    rememberAvatars(
+      [{ name: "lana", avatar: sampleAvatar("#111111"), color: "#111111" }]
+    );
+    rememberAvatars(
+      [{ name: "lana", avatar: sampleAvatar("#222222"), color: "#222222" }],
+      "laptop-b"
+    );
+
+    const inside = render(
+      <SessionDeviceContext.Provider value="laptop-b">
+        <AgentAvatar name="lana" size="md" />
+      </SessionDeviceContext.Provider>
+    );
+    expect(
+      (inside.container.querySelector(".av") as HTMLElement).style.getPropertyValue("--pxc")
+    ).toBe("#222222");
+
+    const forcedLocal = render(
+      <SessionDeviceContext.Provider value="laptop-b">
+        <AgentAvatar name="lana" size="md" device="" />
+      </SessionDeviceContext.Provider>
+    );
+    expect(
+      (forcedLocal.container.querySelector(".av") as HTMLElement).style.getPropertyValue("--pxc")
+    ).toBe("#111111");
+
+    const outside = render(<AgentAvatar name="lana" size="md" />);
+    expect(
+      (outside.container.querySelector(".av") as HTMLElement).style.getPropertyValue("--pxc")
+    ).toBe("#111111");
+  });
+});
+
+describe("TeamAvatar with a device", () => {
+  it("renders its AgentAvatar faces from that device", () => {
+    rememberAvatars([
+      { name: "dana", avatar: sampleAvatar("#111111"), color: "#0000ff" },
+      { name: "ops", avatar: sampleAvatar("#111111"), color: "#0000ff" },
+    ]);
+    rememberAvatars(
+      [
+        { name: "dana", avatar: sampleAvatar("#222222"), color: "#ff0000" },
+        { name: "ops", avatar: sampleAvatar("#222222"), color: "#ff0000" },
+      ],
+      "laptop-b"
+    );
+
+    const remote = render(
+      <TeamAvatar items={[{ name: "dana" }, { name: "ops" }]} device="laptop-b" />
+    );
+    const remoteFaces = Array.from(remote.container.querySelectorAll(".av"));
+    expect(remoteFaces).toHaveLength(2);
+    for (const face of remoteFaces) {
+      expect((face as HTMLElement).style.getPropertyValue("--pxc")).toBe("#ff0000");
+    }
+
+    const local = render(<TeamAvatar items={[{ name: "dana" }, { name: "ops" }]} />);
+    const localFaces = Array.from(local.container.querySelectorAll(".av"));
+    expect(localFaces).toHaveLength(2);
+    for (const face of localFaces) {
+      expect((face as HTMLElement).style.getPropertyValue("--pxc")).toBe("#0000ff");
+    }
   });
 });
 

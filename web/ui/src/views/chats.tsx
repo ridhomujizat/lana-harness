@@ -14,10 +14,9 @@ import {
 import { Ic } from "../ui/icons";
 import { archiveRoom, clearRoom } from "../api/rooms";
 import type { RoomRow } from "../api/rooms";
-import { listProjects } from "../api/projects";
-import type { Project } from "../api/projects";
 import { cancelTurn } from "../api/turns";
 import { NewGroupRoom } from "./new-group-room";
+import { useProjectNames } from "./project-names";
 import { RoomListRow, rowState, isArchived, rowTime } from "./room-list-row";
 import {
   ArchivedChats,
@@ -29,6 +28,8 @@ import {
   useIsPhone,
   useListToast,
 } from "./chat-archive";
+
+export { resetProjectNamesCache } from "./project-names";
 
 /* The Chats page of REQ-ROOM-001 to REQ-ROOM-005: the room list column and the
    room timeline. The list rows come from the live useRooms() store; the
@@ -43,39 +44,6 @@ const FILTERS = [
 ] as const;
 
 type FilterKey = (typeof FILTERS)[number]["key"];
-
-/* Spec 94 REQ-PJ-036: the list subtitle names the newest topic's project. The
-   names are looked up once and cached for the page's lifetime. */
-let projectNamesCache: Record<string, string> | null = null;
-let projectNamesRequest: Promise<Record<string, string>> | null = null;
-
-function loadProjectNames(): Promise<Record<string, string>> {
-  if (projectNamesCache) {
-    return Promise.resolve(projectNamesCache);
-  }
-  if (!projectNamesRequest) {
-    projectNamesRequest = listProjects()
-      .then((projects: Project[]) => {
-        const names: Record<string, string> = {};
-        for (const entry of projects || []) {
-          names[entry.id] = entry.name;
-        }
-        projectNamesCache = names;
-        return names;
-      })
-      .catch(() => {
-        projectNamesRequest = null;
-        return {} as Record<string, string>;
-      });
-  }
-  return projectNamesRequest;
-}
-
-/* Tests reset the module cache between cases. */
-export function resetProjectNamesCache(): void {
-  projectNamesCache = null;
-  projectNamesRequest = null;
-}
 
 /* A module-scope helper: assigning window.location inside a component function
    trips react-hooks/immutability, so navigation goes through here. */
@@ -120,19 +88,8 @@ export function ChatsPage({
   }, [rows]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterKey>("all");
-  /* Spec 94 REQ-PJ-036: id -> name for the row subtitles (once per page). */
-  const [projectNames, setProjectNames] = useState<Record<string, string>>({});
-  useEffect(() => {
-    let alive = true;
-    void loadProjectNames().then((names) => {
-      if (alive) {
-        setProjectNames(names);
-      }
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
+  /* Spec 94 REQ-PJ-036: id -> name per device for the row project chips. */
+  const projectNameOf = useProjectNames(rows);
 
   /* Spec 95: local-only rows for local group creation and settings. */
   const localRows = useMemo(() => rows.filter((row) => !row.device), [rows]);
@@ -225,24 +182,6 @@ export function ChatsPage({
       return counts.all;
     }
     return key === "working" ? counts.working : counts.needs;
-  }
-
-  /* Spec 94 REQ-PJ-036: the newest topic's project joins the row subtitle.
-     Spec 95 REQ-MDV-040: remote agents show their laptop label. */
-  function subtitleRow(row: RoomRow): RoomRow {
-    const id = row.project;
-    const name = id ? projectNames[id] : "";
-    const parts: string[] = [];
-    if (row.title) parts.push(row.title);
-    if (id && name) parts.push("in " + name);
-    if (row.deviceName) parts.push(row.deviceName);
-    if (parts.length === 0) {
-      return row;
-    }
-    return {
-      ...row,
-      title: parts.join(" · "),
-    };
   }
 
   /* REQ-ARC-002/007/008: archive or unarchive, patch the row at once, and show
@@ -423,19 +362,22 @@ export function ChatsPage({
                       <li key={rk}>
                         {phone ? (
                           <PhoneChatRow
-                            row={subtitleRow(row)}
+                            row={row}
                             colors={colors}
                             active={rk === roomName}
                             href={"#/chats/" + encodeURIComponent(rk)}
+                            projectName={projectNameOf(row)}
                             onArchive={row.device ? undefined : () => void setArchived(row, true)}
                             onClear={row.device ? undefined : () => setClearTarget(row)}
                           />
                         ) : (
                           <RoomListRow
-                            row={subtitleRow(row)}
+                            row={row}
                             colors={colors}
                             active={rk === roomName}
                             href={"#/chats/" + encodeURIComponent(rk)}
+                            showDeviceChip={Boolean(row.device)}
+                            projectName={projectNameOf(row)}
                             menu={
                               row.device ? undefined : (
                               <ChatMenuItems

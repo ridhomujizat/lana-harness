@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChangeEvent, ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { ChangeEvent, MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { ApiError, errorMessage } from "../api/client";
 import {
   consolidateKnowledge,
@@ -9,250 +9,58 @@ import {
   uploadKnowledge,
 } from "../api/knowledge";
 import type { KnowledgeStatus } from "../api/knowledge";
-import { detailText } from "../ui/ui";
+import { useNarrow } from "../app/Sidebar";
+import { dragRegion, isMacAppShell } from "../app/shell";
 import { Ic } from "../ui/icons";
+import { Button, EmptyState, ErrorState, IconButton } from "../ui/gr8r";
 import { useAgentLabel } from "./agent-label";
-import {
-  Badge,
-  Button,
-  EmptyState,
-  ErrorState,
-  Panel,
-  Skeleton,
-  Tabs,
-} from "../ui/gr8r";
-import { AgentName } from "./agent-avatar";
 import { ActivityTab } from "./knowledge-activity";
+import { DetailsList, KnowledgeDetails } from "./knowledge-details";
 import { GraphTab } from "./knowledge-graph";
-import { PagesTab } from "./knowledge-pages";
+import { useKnowledgeLibrary } from "./knowledge-library";
+import { MemoryNoteView, MemoryProjectView, MemoryView } from "./knowledge-memory";
+import {
+  closeTab,
+  libraryEntries,
+  loadTabs,
+  parseHref,
+  parseRef,
+  refHref,
+  refTitle,
+  saveTabs,
+  syncTabs,
+} from "./knowledge-model";
+import type { KnowledgeRef } from "./knowledge-model";
+import { EmptyTab, OpenView, PageView } from "./knowledge-pages";
 import { ReviewTab } from "./knowledge-review";
-import { knowledgeHref } from "./knowledge-shared";
+import { makeScopeColors, openHref } from "./knowledge-shared";
+import {
+  NoteBar,
+  NoteLoading,
+  replaceRoute,
+  ShellContext,
+  useLinkPreview,
+  useNoteHistory,
+  useScrollMemory,
+} from "./knowledge-shell";
+import type { KnowledgeShell } from "./knowledge-shell";
+import { RulesEditor, SourceEditor, SourcesView, SourceView } from "./knowledge-sources";
+import { QuickSwitcher, SWITCH_KEY } from "./knowledge-switcher";
+import { FileTree } from "./knowledge-tree";
 
-/* REQ-KNU-040, REQ-KNU-041 (spec 31) and spec 48 REQ-KGR-050, -056: the
-   Knowledge page. A header with the last run, Upload and Run now, then tabs:
-   Graph (default), Pages, Review, Activity. The vault, sources and
-   consolidation details live at the end of the Activity tab. The status is
-   polled while a run is in progress. */
-
-type TabKey = "graph" | "pages" | "review" | "activity";
-const TAB_KEYS: TabKey[] = ["graph", "pages", "review", "activity"];
+/* Spec 96: Knowledge is a place to read. The notes of this device are a file
+   tree on the left, the open ones are tabs in the middle, and what surrounds a
+   note (outline, links, sources) is on the right. Graph, Review and Activity
+   are views in the same frame. A phone shows the files or one note. The route
+   names the shown note, so links from chats and the log keep working. */
 
 const POLL_MS = 10000;
-
-function count(value: number | null | undefined): string {
-  return Number(value || 0).toLocaleString("en-US");
-}
-
-/* Times are Unix ms with 0 meaning "never" (API-KNU-003). */
-function formatTime(ms: number | null | undefined): string {
-  const value = Number(ms) || 0;
-  if (value <= 0) {
-    return "";
-  }
-  return new Date(value).toLocaleString();
-}
-
-function embeddingText(status: KnowledgeStatus): string {
-  const embedding = status.embedding;
-  if (!embedding || !embedding.provider) {
-    return "keyword search only";
-  }
-  return (
-    embedding.provider +
-    " " +
-    embedding.model +
-    " · " +
-    count(embedding.vectors) +
-    "/" +
-    count(embedding.chunks)
-  );
-}
+const WIDE_QUERY = "(min-width: 1181px)";
+const SIDE_KEY = "lana.knowledge.details";
 
 interface Feedback {
-  tone: string;
+  tone: "ok" | "warn";
   message: string;
-}
-
-/* Gr8r inline alert for the upload and consolidation feedback. */
-function Alert({ tone, children }: { tone: string; children: ReactNode }) {
-  const warn = tone === "warn";
-  return (
-    <div
-      className={"alert " + (warn ? "warn" : "ok")}
-      role="status"
-      aria-live="polite"
-    >
-      <Ic name={warn ? "triangle-alert" : "circle-check"} size={15} />
-      <span className="grow">{children}</span>
-    </div>
-  );
-}
-
-function DetailsList({ details }: { details: unknown[] }) {
-  if (!details || details.length === 0) {
-    return null;
-  }
-  return (
-    <ul className="knowledge-details">
-      {details.map((detail, index) => (
-        <li key={index}>{detailText(detail)}</li>
-      ))}
-    </ul>
-  );
-}
-
-/* One vault source row: an icon tile, the path, and the error when it failed. */
-function SourceRow({
-  icon,
-  path,
-  error,
-}: {
-  icon: string;
-  path: string;
-  error?: string;
-}) {
-  return (
-    <div className="mini knowledge-source">
-      <span
-        className={"knowledge-tile" + (error ? " is-error" : "")}
-        aria-hidden="true"
-      >
-        <Ic name={icon} size={15} />
-      </span>
-      <span className="knowledge-source-main">
-        <code className="mono knowledge-path">{path}</code>
-        {error ? <span className="knowledge-source-error">{error}</span> : null}
-      </span>
-    </div>
-  );
-}
-
-/* Vault, consolidation and sources: the spec 31 panels, now under Activity →
-   Details (REQ-KGR-055). */
-function KnowledgeDetails({
-  data,
-  label,
-}: {
-  data: KnowledgeStatus;
-  label: (name: string) => string;
-}) {
-  const consolidation = data.consolidation;
-  const pending = data.sources_pending || [];
-  const failed = data.sources_failed || [];
-  const unsupported = data.inbox_unsupported || [];
-  const lastAt = formatTime(consolidation.last_at);
-  const nextAt = formatTime(consolidation.next_at);
-  return (
-    <div className="knowledge-details-grid">
-      <Panel
-        title="Vault"
-        actions={
-          data.exists ? (
-            <Badge tone="green" dot>
-              Ready
-            </Badge>
-          ) : (
-            <Badge tone="amber" dot>
-              Not created
-            </Badge>
-          )
-        }
-      >
-        <div>
-          <p className="knowledge-note">
-            <code className="mono knowledge-path">{data.path}</code>
-          </p>
-          {data.exists ? null : (
-            <p className="knowledge-note">
-              The vault has not been created yet; the first ingest creates it.
-            </p>
-          )}
-          <dl className="knowledge-facts">
-            <dt>Pages</dt>
-            <dd>{count(data.counts.pages)}</dd>
-            <dt>Sources</dt>
-            <dd>{count(data.counts.sources)}</dd>
-            <dt>Journal days</dt>
-            <dd>{count(data.counts.journal_days)}</dd>
-            <dt>Embedding</dt>
-            <dd>{embeddingText(data)}</dd>
-          </dl>
-          <p className="knowledge-note">
-            Knowledge agent:{" "}
-            {data.agent ? <AgentName name={data.agent} label={label(data.agent)} /> : "none configured"}
-          </p>
-          {data.agent_error ? (
-            <div className="alert danger" role="alert">
-              <Ic name="circle-alert" size={15} />
-              <span className="grow">{data.agent_error}</span>
-            </div>
-          ) : null}
-        </div>
-      </Panel>
-
-      <Panel title="Consolidation">
-        <dl className="knowledge-facts">
-          <dt>Last run</dt>
-          <dd>{lastAt || "never"}</dd>
-          <dt>Next run</dt>
-          <dd>{nextAt || "not scheduled"}</dd>
-          <dt>Report</dt>
-          <dd>{consolidation.report || "—"}</dd>
-        </dl>
-        {consolidation.last_error ? (
-          <div className="alert danger knowledge-inline-alert" role="alert">
-            <Ic name="circle-alert" size={15} />
-            <span className="grow">
-              {"Last consolidation error: " + consolidation.last_error}
-            </span>
-          </div>
-        ) : null}
-        <p className="knowledge-note">
-          Upload takes Markdown, text, PDF, or HTML files (up to 30 MB each). They land in
-          inbox/ and are compiled into wiki pages.
-        </p>
-      </Panel>
-
-      <Panel title="Sources">
-        <h3 className="knowledge-subtitle">
-          Pending <span className="cnt">{pending.length}</span>
-        </h3>
-        {pending.length === 0 ? (
-          <p className="knowledge-empty">None</p>
-        ) : (
-          <div className="knowledge-rows">
-            {pending.map((path) => (
-              <SourceRow key={path} icon="hourglass" path={path} />
-            ))}
-          </div>
-        )}
-        <h3 className="knowledge-subtitle">
-          Failed <span className="cnt">{failed.length}</span>
-        </h3>
-        {failed.length === 0 ? (
-          <p className="knowledge-empty">None</p>
-        ) : (
-          <div className="knowledge-rows">
-            {failed.map((item) => (
-              <SourceRow key={item.path} icon="file-x" path={item.path} error={item.error} />
-            ))}
-          </div>
-        )}
-        <h3 className="knowledge-subtitle">
-          Unsupported inbox files <span className="cnt">{unsupported.length}</span>
-        </h3>
-        {unsupported.length === 0 ? (
-          <p className="knowledge-empty">None</p>
-        ) : (
-          <div className="knowledge-rows">
-            {unsupported.map((path) => (
-              <SourceRow key={path} icon="file-warning" path={path} />
-            ))}
-          </div>
-        )}
-      </Panel>
-    </div>
-  );
 }
 
 function lastRunLine(data: KnowledgeStatus): string {
@@ -274,31 +82,97 @@ function lastRunLine(data: KnowledgeStatus): string {
   );
 }
 
-export function KnowledgePage({
-  params = {},
-}: {
-  params?: Record<string, string>;
-} = {}) {
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(
-    "loading"
-  );
+function clock(ms: number): string {
+  const date = new Date(ms);
+  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return date.toDateString() === new Date().toDateString()
+    ? time
+    : date.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + " " + time;
+}
+
+/* One line for the foot of the files panel. */
+function statusLine(data: KnowledgeStatus, queued: number): { tone: string; text: string } {
+  const { running, last_at, last_error } = data.consolidation;
+  if (running) return { tone: "amber", text: "Compiling…" };
+  if (queued) return { tone: "amber", text: queued + (queued === 1 ? " source queued" : " sources queued") };
+  if (last_error) return { tone: "red", text: "Last run failed" };
+  return Number(last_at) > 0
+    ? { tone: "green", text: "Up to date · " + clock(last_at) }
+    : { tone: "gray", text: "No nightly run yet" };
+}
+
+function subscribeWide(onChange: () => void): () => void {
+  const query = window.matchMedia?.(WIDE_QUERY);
+  query?.addEventListener?.("change", onChange);
+  return () => query?.removeEventListener?.("change", onChange);
+}
+
+function readWide(): boolean {
+  return window.matchMedia?.(WIDE_QUERY).matches ?? true;
+}
+
+/* The details panel has its own column on a wide window, where the choice is
+   remembered. On a narrower one it lies over the note and starts closed. */
+function useSide(): [boolean, () => void] {
+  const wide = useSyncExternalStore(subscribeWide, readWide, () => true);
+  const [saved, setSaved] = useState(() => {
+    try {
+      return window.localStorage.getItem(SIDE_KEY) !== "off";
+    } catch {
+      return true;
+    }
+  });
+  const [over, setOver] = useState(false);
+  const toggle = () => {
+    if (!wide) {
+      setOver(!over);
+      return;
+    }
+    setSaved(!saved);
+    try {
+      window.localStorage.setItem(SIDE_KEY, saved ? "off" : "on");
+    } catch {
+      /* Private browsing: the choice lasts until the page closes. */
+    }
+  };
+  return [wide ? saved : over, toggle];
+}
+
+const HAS_SIDE = new Set<KnowledgeRef["kind"]>(["page", "source", "note"]);
+const FILES_HREF = refHref({ kind: "files" });
+const NEW_HREF = refHref({ kind: "new" });
+
+export function KnowledgePage({ params = {} }: { params?: Record<string, string> } = {}) {
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [data, setData] = useState<KnowledgeStatus | null>(null);
   const [error, setError] = useState("");
   const [details, setDetails] = useState<unknown[]>([]);
-
   const [uploading, setUploading] = useState(false);
   const [starting, setStarting] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
-
   const [reloadToken, setReloadToken] = useState(0);
+  const [editor, setEditor] = useState<"source" | "rules" | "">("");
+  const [switcher, setSwitcher] = useState<string | null>(null);
+  const [side, toggleSide] = useSide();
   const inputRef = useRef<HTMLInputElement>(null);
   const label = useAgentLabel();
+  const phone = useNarrow();
+  const library = useKnowledgeLibrary(reloadToken);
 
-  const tab: TabKey = TAB_KEYS.includes(params.tab as TabKey)
-    ? (params.tab as TabKey)
-    : params.page || params.open
-      ? "pages"
-      : "graph";
+  const ref = parseRef(params);
+  const href = refHref(ref);
+  const nav = useNoteHistory(href);
+  const [sheetAt, setSheetAt] = useState({ href: "", id: "" });
+
+  const [tabs, setTabs] = useState(() => syncTabs(loadTabs(), href));
+  if (tabs.route !== href) setTabs(syncTabs(tabs, href));
+  useEffect(() => saveTabs(tabs), [tabs]);
+
+  /* Knowledge without a note continues with the tab that was open last. */
+  const resume = ref.kind === "files" && !phone ? tabs.active : "";
+  useEffect(() => {
+    if (resume) replaceRoute(resume);
+  }, [resume]);
 
   /* A failed refresh keeps the last data and shows the notice; only the first
      load leaves the loading state. */
@@ -336,15 +210,47 @@ export function KnowledgePage({
     }, POLL_MS);
     return () => clearInterval(timer);
   }, [running, fetchStatus]);
+  /* A finished run wrote new pages: load the tree and the open note again. */
+  const [wasRunning, setWasRunning] = useState(false);
+  if (wasRunning !== running) {
+    setWasRunning(running);
+    if (!running) setReloadToken(reloadToken + 1);
+  }
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "k") return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      event.preventDefault();
+      setSwitcher("");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   function reload() {
     setReloadToken((value) => value + 1);
   }
 
-  function selectTab(next: string) {
-    const keep: Record<string, string | undefined> = { tab: next };
-    if (params.scope) keep.scope = params.scope;
-    window.location.hash = knowledgeHref(keep);
+  const openTab = useCallback((next: string) => {
+    setTabs((current) => ({ ...current, pending: next }));
+    window.location.hash = next;
+  }, []);
+
+  function close(target: string) {
+    const next = closeTab(tabs, target);
+    setTabs(next);
+    if (target === tabs.active) window.location.hash = next.active || FILES_HREF;
+  }
+
+  /* ⌘-click opens a note in its own tab, wherever the link is. */
+  function onClickCapture(event: ReactMouseEvent) {
+    if (!(event.metaKey || event.ctrlKey) || event.button !== 0) return;
+    const link = (event.target as Element).closest?.('a[href^="#/knowledge"]');
+    if (!link) return;
+    event.preventDefault();
+    const next = refHref(parseHref(link.getAttribute("href") || ""));
+    if (next !== href && next !== FILES_HREF) openTab(next);
   }
 
   /* Upload starts as soon as files are picked (API-KNU-005). */
@@ -411,192 +317,309 @@ export function KnowledgePage({
     }
   }
 
-  const subtitle = "Everything your agents have learned, drawn as a map.";
-
-  if (!data) {
-    return (
-      <main id="main" className="page knowledge-page">
-        <header className="ph">
-          <div>
-            <h1>Knowledge</h1>
-            <p>{subtitle}</p>
-          </div>
-          <div className="acts">
-            <Button
-              variant="secondary"
-              icon="refresh-cw"
-              onClick={reload}
-              disabled={status === "loading"}
-            >
-              Refresh
-            </Button>
-          </div>
-        </header>
-
-        {status === "error" ? (
-          <div className="panel" role="alert">
-            <ErrorState
-              icon="cloud-alert"
-              title="Could not load knowledge"
-              text={error}
-              action={
-                <Button variant="secondary" onClick={reload}>
-                  Try again
-                </Button>
-              }
-            >
-              <DetailsList details={details} />
-            </ErrorState>
-          </div>
-        ) : (
-          <div className="panel knowledge-loading" aria-busy="true">
-            <span className="sr">Loading knowledge…</span>
-            <Skeleton width="42%" height={14} />
-            <Skeleton width="100%" height={64} radius={10} />
-            <Skeleton width="88%" height={12} />
-            <Skeleton width="70%" height={12} />
-          </div>
-        )}
-      </main>
-    );
-  }
-
-  if (!data.available) {
-    return (
-      <main id="main" className="page knowledge-page">
-        <header className="ph">
-          <div>
-            <h1>Knowledge</h1>
-            <p>{subtitle}</p>
-          </div>
-        </header>
-        <div className="panel">
-          <EmptyState
-            icon="database"
-            title="Knowledge is off"
-            text="The knowledge service is not running, so there is nothing to show here. It starts with the daemon (lana daemon)."
-          />
-        </div>
-      </main>
-    );
-  }
-
-  const scopes =
-    data.scopes && data.scopes.length > 0
-      ? data.scopes
-      : [
-          {
+  const scopes = useMemo(
+    () =>
+      data?.scopes && data.scopes.length > 0
+        ? data.scopes
+        : [{
             scope: "shared",
-            pages: data.counts.pages,
-            journal_days: data.counts.journal_days,
+            pages: data?.counts.pages || 0,
+            journal_days: data?.counts.journal_days || 0,
             updated_at: 0,
-          },
-        ];
-  const pending = Number(data.review_pending) || 0;
-  const defaultAgent = data.agent || "";
+          }],
+    [data]
+  );
+  const colors = useMemo(() => makeScopeColors(scopes.map((item) => item.scope)), [scopes]);
+  const titles = useMemo(
+    () => new Map(libraryEntries(library, label).map((entry) => [entry.href, entry.title])),
+    [library, label]
+  );
+  const preview = useLinkPreview();
 
-  return (
-    <main id="main" className={"page knowledge-page kg-page kg-on-" + tab}>
-      <header className="ph">
-        <div>
-          <h1>Knowledge</h1>
-          <p>{subtitle}</p>
-        </div>
-        <div className="acts">
-          <span className="kg-lastrun">{lastRunLine(data)}</span>
-          {/* hidden, not .sr: a global input width rule beats .sr and the
-              absolute input then widens the page (horizontal scroll). */}
-          <input
-            id="knowledge-upload"
-            ref={inputRef}
-            hidden
-            type="file"
-            multiple
-            accept=".md,.txt,.pdf,.html"
-            aria-label="Files to upload"
-            onChange={onPick}
-          />
-          <Button
-            variant="secondary"
-            icon="upload"
-            loading={uploading}
-            disabled={uploading}
-            onClick={() => inputRef.current?.click()}
-          >
-            {uploading ? "Uploading…" : "Upload"}
-          </Button>
-          <Button
-            variant="secondary"
-            icon="play"
-            disabled={starting || running}
-            loading={starting}
-            onClick={runNow}
-          >
-            {running ? "Running…" : "Run now"}
-          </Button>
-        </div>
-      </header>
-
-      {feedback ? <Alert tone={feedback.tone}>{feedback.message}</Alert> : null}
-
-      {error ? (
-        <div className="knowledge-error" role="alert">
+  if (!data && status === "error") {
+    return (
+      <main id="main" className="kn-page is-failed">
+        <div className="kn-state" role="alert">
           <ErrorState
-            icon="cloud-alert"
-            title="Could not refresh knowledge"
+            title="Could not load knowledge"
             text={error}
-            action={
-              <Button variant="secondary" icon="refresh-cw" onClick={reload}>
-                Retry
-              </Button>
-            }
+            action={<Button variant="secondary" icon="refresh-cw" onClick={reload}>Try again</Button>}
           >
             <DetailsList details={details} />
           </ErrorState>
         </div>
+      </main>
+    );
+  }
+
+  const available = data?.available !== false;
+  const defaultAgent = data?.agent || "";
+  const pending = Number(data?.review_pending) || 0;
+  const queued = (library.sources.data || []).filter((item) => item.status === "pending").length;
+  const line = data && available ? statusLine(data, queued) : null;
+  const shell: KnowledgeShell = {
+    phone,
+    library,
+    colors,
+    defaultAgent,
+    side,
+    sheet: sheetAt.href === href ? sheetAt.id : "",
+    setSheet: (id) => setSheetAt({ href, id }),
+    nav,
+    search: (query = "") => setSwitcher(query),
+    closeTab: () => close(tabs.active),
+    addSource: () => setEditor("source"),
+  };
+
+  function view() {
+    if (resume || !data) {
+      return <section className="kn-view"><div className="kn-scroll"><NoteLoading /></div></section>;
+    }
+    switch (ref.kind) {
+      case "memory":
+        return <MemoryView />;
+      case "project":
+        return <MemoryProjectView key={href} project={ref.project} />;
+      case "note":
+        return <MemoryNoteView key={href} project={ref.project} id={ref.id} version={reloadToken} />;
+    }
+    if (!available) {
+      return (
+        <section className="kn-view">
+          <NoteBar crumbs={[{ label: "Knowledge" }]} back={{ label: "Notes", href: FILES_HREF }} />
+          <div className="kn-state">
+            <EmptyState
+              icon="database"
+              title="Knowledge is off"
+              text="The wiki is not running. Start the daemon (lana daemon) to read and compile it. Shared memory still opens from the list."
+            />
+          </div>
+        </section>
+      );
+    }
+    switch (ref.kind) {
+      case "graph":
+        return <GraphTab key={href} scopes={scopes} initialScope={ref.scope} initialPage={ref.page} defaultAgent={defaultAgent} />;
+      case "review":
+        return <PanelView key={href} title="Review"><ReviewTab onChanged={() => void fetchStatus(false)} /></PanelView>;
+      case "activity":
+        return (
+          <PanelView key={href} title="Activity">
+            <ActivityTab status={data} details={<KnowledgeDetails data={data} label={label} />} />
+          </PanelView>
+        );
+      case "page":
+        return <PageView key={href} path={ref.path} device={ref.device} version={reloadToken} />;
+      case "open":
+        return <OpenView key={href} target={ref.target} />;
+      case "sources":
+        return <SourcesView />;
+      case "source":
+        return <SourceView key={href} path={ref.path} />;
+      default:
+        return <EmptyTab />;
+    }
+  }
+
+  const places = [
+    { kind: "graph" as const, icon: "share-2", label: "Graph" },
+    { kind: "review" as const, icon: "inbox", label: "Review", count: pending },
+    { kind: "activity" as const, icon: "activity", label: "Activity" },
+  ];
+  const files = (
+    <section className="kn-files" aria-label="Files">
+      <header className="kn-files-h">
+        {phone ? (
+          <button
+            type="button"
+            className="ibtn kn-menu"
+            aria-label="Open navigation"
+            onClick={() => window.dispatchEvent(new Event("lana:open-nav"))}
+          >
+            <Ic name="menu" size={18} />
+          </button>
+        ) : null}
+        <h1>Knowledge</h1>
+        {available ? (
+          <span className="kn-files-acts">
+            <IconButton icon="sliders-horizontal" size={phone ? "md" : "sm"} tip="Wiki rules" onClick={() => setEditor("rules")} />
+            <IconButton
+              icon={uploading ? "hourglass" : "upload"}
+              size={phone ? "md" : "sm"}
+              tip={uploading ? "Uploading…" : "Upload files"}
+              disabled={uploading}
+              onClick={() => inputRef.current?.click()}
+            />
+            <IconButton
+              icon="plus"
+              size={phone ? "md" : "sm"}
+              label="Add source"
+              tip={defaultAgent ? "Add source" : "Configure a knowledge agent to add sources"}
+              aria-disabled={!defaultAgent}
+              onClick={() => {
+                if (defaultAgent) setEditor("source");
+              }}
+            />
+          </span>
+        ) : null}
+        <input
+          ref={inputRef}
+          hidden
+          type="file"
+          multiple
+          accept=".md,.txt,.pdf,.html"
+          aria-label="Files to upload"
+          onChange={onPick}
+        />
+      </header>
+      <button type="button" className="kn-find" onClick={() => setSwitcher("")}>
+        <Ic name="search" size={14} />
+        <span className="trunc">Find or jump to a note</span>
+        {phone ? null : <kbd>{SWITCH_KEY}</kbd>}
+      </button>
+      {available ? (
+        <nav className="kn-places" aria-label="Knowledge views">
+          {places.map((item) => (
+            <a
+              key={item.kind}
+              href={refHref({ kind: item.kind })}
+              className={"kn-row is-place" + (ref.kind === item.kind ? " on" : "")}
+              aria-current={ref.kind === item.kind ? "page" : undefined}
+            >
+              <Ic name={item.icon} size={15} />
+              <span className="kn-row-t">{item.label}</span>
+              {item.count ? <span className="kn-count is-amber" aria-label={item.count + " waiting"}>{item.count}</span> : null}
+            </a>
+          ))}
+        </nav>
       ) : null}
+      {feedback ? (
+        <div className={"alert kn-feedback " + feedback.tone} role="status" aria-live="polite">
+          <Ic name={feedback.tone === "warn" ? "triangle-alert" : "circle-check"} size={15} />
+          <span className="grow">{feedback.message}</span>
+          <IconButton icon="x" size="xs" label="Dismiss" onClick={() => setFeedback(null)} />
+        </div>
+      ) : null}
+      <FileTree active={ref.kind === "files" ? tabs.active : href} available={available} />
+      {data && available && line ? (
+        <footer className="kn-status">
+          {error ? (
+            <>
+              <span className="kn-dot is-red" aria-hidden="true" />
+              <span className="trunc" data-tip={error} data-tip-pos="top">Could not refresh</span>
+              <button type="button" className="kn-link" onClick={reload}>Retry</button>
+            </>
+          ) : (
+            <>
+              <span className={"kn-dot is-" + line.tone} aria-hidden="true" />
+              <span className="trunc" data-tip={data.consolidation.last_error || lastRunLine(data)} data-tip-pos="top">{line.text}</span>
+              <button type="button" className="kn-link" disabled={starting || running} onClick={() => void runNow()}>
+                {starting || running ? "Running…" : "Run now"}
+              </button>
+            </>
+          )}
+        </footer>
+      ) : null}
+    </section>
+  );
 
-      <Tabs
-        className="kg-tabs"
-        aria-label="Knowledge views"
-        value={tab}
-        onChange={selectTab}
-        items={[
-          { value: "graph", label: "Graph", icon: "share-2" },
-          { value: "pages", label: "Pages", count: data.counts.pages },
-          {
-            value: "review",
-            label: (
-              <>
-                Review
-                {pending > 0 ? <span className="kg-badge-red">{pending}</span> : null}
-              </>
-            ),
-          },
-          { value: "activity", label: "Activity" },
-        ]}
-      />
+  return (
+    <ShellContext.Provider value={shell}>
+      <main
+        id="main"
+        className={"kn-page" + (phone ? " is-phone" : "") + (side && HAS_SIDE.has(ref.kind) ? " has-side" : "")}
+        onClickCapture={onClickCapture}
+        {...preview.handlers}
+      >
+        {!phone || ref.kind === "files" ? files : null}
+        {phone && ref.kind === "files" ? null : (
+          <div className="kn-main">
+            {phone ? null : (
+              <div className="kn-tabs" {...dragRegion(isMacAppShell())}>
+                <nav className="kn-tabs-list" aria-label="Open notes">
+                  {tabs.tabs.map((item) => {
+                    const shown = refTitle(parseHref(item), label);
+                    const title = titles.get(item) || shown.title;
+                    const on = item === tabs.active;
+                    return (
+                      <span key={item} className={"kn-tab" + (on ? " on" : "")}>
+                        <a href={item} aria-current={on ? "page" : undefined}>
+                          <Ic name={shown.icon} size={14} />
+                          <span className="trunc" data-tip-compact={title}>{title}</span>
+                        </a>
+                        <button type="button" aria-label={"Close " + title} onClick={() => close(item)}>
+                          <Ic name="x" size={13} />
+                        </button>
+                      </span>
+                    );
+                  })}
+                  <IconButton icon="plus" size="sm" tip="New tab" onClick={() => openTab(NEW_HREF)} />
+                </nav>
+                {HAS_SIDE.has(ref.kind) ? (
+                  <IconButton
+                    icon="panel-right"
+                    size="sm"
+                    on={side}
+                    label="Note details"
+                    tip={side ? "Hide details" : "Show details"}
+                    onClick={toggleSide}
+                  />
+                ) : null}
+              </div>
+            )}
+            {view()}
+          </div>
+        )}
+        {preview.card}
+        {editor === "source" ? (
+          <SourceEditor
+            agent={defaultAgent}
+            close={() => setEditor("")}
+            saved={(path, note) => {
+              setEditor("");
+              setFeedback({ tone: "ok", message: note });
+              reload();
+              window.location.hash = openHref(path);
+            }}
+          />
+        ) : null}
+        {editor === "rules" ? (
+          <RulesEditor
+            close={() => setEditor("")}
+            saved={() => {
+              setEditor("");
+              setFeedback({ tone: "ok", message: "Wiki rules saved." });
+            }}
+          />
+        ) : null}
+        {switcher !== null ? (
+          <QuickSwitcher
+            initial={switcher}
+            onClose={() => setSwitcher(null)}
+            onOpen={(target, newTab) => {
+              setSwitcher(null);
+              if (target === href) return;
+              if (newTab) openTab(target);
+              else window.location.hash = target;
+            }}
+          />
+        ) : null}
+      </main>
+    </ShellContext.Provider>
+  );
+}
 
-      {tab === "graph" ? (
-        <GraphTab
-          scopes={scopes}
-          initialScope={params.scope}
-          initialPage={params.page}
-          defaultAgent={defaultAgent}
-        />
-      ) : tab === "pages" ? (
-        <PagesTab
-          scopes={scopes}
-          initialScope={params.scope}
-          page={params.page}
-          open={params.open}
-          defaultAgent={defaultAgent}
-        />
-      ) : tab === "review" ? (
-        <ReviewTab onChanged={() => void fetchStatus(false)} />
-      ) : (
-        <ActivityTab status={data} details={<KnowledgeDetails data={data} label={label} />} />
-      )}
-    </main>
+function PanelView({ title, children }: { title: string; children: ReactNode }) {
+  const { ref, onScroll } = useScrollMemory(title, true);
+  return (
+    <section className="kn-view">
+      <NoteBar crumbs={[{ label: title }]} back={{ label: "Notes", href: FILES_HREF }} />
+      <div ref={ref} onScroll={onScroll} className="kn-scroll" tabIndex={-1}>
+        <div className="kn-wide">
+          <h1 className="kn-title">{title}</h1>
+          {children}
+        </div>
+      </div>
+    </section>
   );
 }

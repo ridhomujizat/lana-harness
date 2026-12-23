@@ -53,16 +53,18 @@ export function groupChatHref(projectId: string, groupName: string): string {
 export function MemberStack({
   members,
   max = 3,
+  device,
 }: {
   members: string[];
   max?: number;
+  device?: string;
 }) {
   const shown = members.slice(0, max);
   const extra = members.length - shown.length;
   return (
     <span className="cpg-avstack" aria-hidden="true">
       {shown.map((name) => (
-        <AgentAvatar key={name} name={name} size="24" />
+        <AgentAvatar key={name} name={name} size="24" device={device} />
       ))}
       {extra > 0 ? (
         <span className="agent-avatar avatar-24 cpg-avstack-more">+{extra}</span>
@@ -207,7 +209,7 @@ function NewGroupDialogBody({
                       aria-label={"Include " + label}
                       onChange={(on) => toggle(agentName, on)}
                     />
-                    <AgentAvatar name={agentName} color={agentColor(info)} size="26" />
+                    <AgentAvatar name={agentName} color={agentColor(info)} size="26" device="" />
                     <span className="cpg-member-text">
                       <span className="cpg-member-name">{label}</span>
                       {sub ? <span className="cpg-member-sub">{sub}</span> : null}
@@ -282,7 +284,7 @@ function GroupRow({
   const chatsLine = group.chats === 1 ? "1 chat" : group.chats + " chats";
   return (
     <li className="cpg-group-row">
-      <MemberStack members={group.members} />
+      <MemberStack members={group.members} device="" />
       <div className="cpg-group-main">
         <span className="cpg-group-name">{label}</span>
         <span className="cpg-group-sub">{agentsLine + " · " + chatsLine}</span>

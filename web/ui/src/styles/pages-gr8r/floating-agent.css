@@ -203,7 +203,10 @@
 
 .fa-sub {
   display: flex;
+  align-items: center;
+  gap: 5px;
   overflow: hidden;
+  min-width: 0;
   max-width: 180px;
   color: var(--text-3);
   font-size: 12px;
@@ -213,9 +216,18 @@
 
 .fa-sub .presence-label,
 .fa-sub-text {
+  flex: 0 1 auto;
   overflow: hidden;
   min-width: 0;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fa-sub .project-chip {
+  flex: none;
+  min-width: 0;
+  max-width: 60%;
+  overflow: hidden;
 }
 
 .fa-divider {
@@ -385,7 +397,67 @@
 }
 
 .fa-room .fa-head {
+  container-type: inline-size;
   padding-left: 4px;
+}
+
+/* ChatRoom head only: the name and sub lines keep a 3px gap so the laptop and
+   project chips never touch, and both lines shrink inside the panel width. */
+.fa-room .fa-head .fa-who-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  row-gap: 3px;
+}
+
+.fa-room .fa-head .fa-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fa-room .fa-head .fa-name-text {
+  flex: 0 1 auto;
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fa-room .fa-head .mdv-laptop-chip {
+  flex: 0 1 auto;
+  min-width: 44px;
+  overflow: hidden;
+}
+
+.fa-room .fa-head .fa-sub {
+  max-width: 100%;
+}
+
+.fa-room .fa-head .fa-sub .presence-label,
+.fa-room .fa-head .fa-sub-text {
+  flex-shrink: 99;
+}
+
+.fa-room .fa-head .fa-sub .project-chip {
+  flex: 0 1 auto;
+  min-width: 44px;
+  max-width: 160px;
+  overflow: hidden;
+}
+
+.fa-room .fa-head > button,
+.fa-room .fa-head > a,
+.fa-room .fa-head .ibtn {
+  flex: none;
+}
+
+/* Narrow head: the plain title gives way to the project chip. A presence
+   label is a live state and never hides. */
+@container (max-width: 340px) {
+  .fa-room .fa-head .fa-sub:has(.project-chip) .fa-sub-text {
+    display: none;
+  }
 }
 
 .fa-list-title {

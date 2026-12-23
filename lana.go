@@ -873,7 +873,7 @@ func validateAttachments(root string, paths []string) error {
 	return nil
 }
 
-func (rt *Runtime) openSession(ctx context.Context, req Request, agentName string) (core.SessionInfo, error) {
+func (rt *Runtime) openSession(ctx context.Context, req Request, agentName, channel string) (core.SessionInfo, error) {
 	if info, found, err := rt.resolveExisting(ctx, req.SessionID); err != nil || found {
 		if err != nil {
 			return core.SessionInfo{}, err
@@ -896,7 +896,7 @@ func (rt *Runtime) openSession(ctx context.Context, req Request, agentName strin
 	if err := validateAttachments(workspace, req.Attachments); err != nil {
 		return core.SessionInfo{}, err
 	}
-	return rt.store.Create(ctx, core.NewSession{Agent: agentName, Channel: "library", Workspace: workspace})
+	return rt.store.Create(ctx, core.NewSession{Agent: agentName, Channel: channel, Workspace: workspace})
 }
 
 func normalizeWorkspace(path string) (string, error) {
@@ -962,6 +962,16 @@ const (
 
 // Run executes one turn.
 func (rt *Runtime) Run(ctx context.Context, req Request) (Result, error) {
+	return rt.run(ctx, req, "library")
+}
+
+// RunCLI starts a one-shot CLI turn with the configured agent workspace.
+// Leave its address empty so it never becomes the last interactive chat.
+func (rt *Runtime) RunCLI(ctx context.Context, req Request) (Result, error) {
+	return rt.run(ctx, req, "cli")
+}
+
+func (rt *Runtime) run(ctx context.Context, req Request, channel string) (Result, error) {
 	if err := rt.closedError(); err != nil {
 		return Result{}, err
 	}
@@ -975,7 +985,7 @@ func (rt *Runtime) Run(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	info, err := rt.openSession(ctx, req, agentName)
+	info, err := rt.openSession(ctx, req, agentName, channel)
 	if err != nil {
 		return Result{Model: rt.turnModel(ctx, "", "", agentName)}, err
 	}
@@ -1187,7 +1197,7 @@ func (rt *Runtime) Stream(ctx context.Context, req Request) iter.Seq2[Event, err
 			yield(nil, err)
 			return
 		}
-		info, err := rt.openSession(ctx, req, agentName)
+		info, err := rt.openSession(ctx, req, agentName, "library")
 		if err != nil {
 			yield(nil, err)
 			return
@@ -2913,4 +2923,10 @@ func jobAgeLabel(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%dd", int(d.Hours()/24))
 	}
+}
+
+// KnowledgeLibrary returns the local dashboard's library when knowledge is enabled.
+func (rt *Runtime) KnowledgeLibrary() core.KnowledgeLibrary {
+	library, _ := rt.knowledgeAdmin().(core.KnowledgeLibrary)
+	return library
 }

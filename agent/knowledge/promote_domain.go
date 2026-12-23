@@ -37,7 +37,7 @@ const (
 )
 
 // domainSystem is the system prompt of one domain-promotion call (design §4.2).
-const domainSystem = `You maintain the domain knowledge of one agent, written as Obsidian markdown pages. You receive the agent's job, its catalog of pages, related pages, new journal notes, proposals from other agents, and sometimes its memory entries.
+const domainSystem = `You maintain the domain knowledge of one agent, written as Markdown pages with double-bracket links. You receive the agent's job, its catalog of pages, related pages, new journal notes, proposals from other agents, and sometimes its memory entries.
 - Keep what is durable and belongs to the agent's job: facts, decisions with reasons, procedures, numbers, names, dates. Put facts that the whole team needs (people, organizations, places, shared projects) in scope "shared"; put facts of the agent's field in scope "domain". Leave out what is neither.
 - Prefer updating an existing page over a near-duplicate; use the exact existing title of that scope.
 - When a fact changed, use op "supersede" on the one line that holds the old fact; never delete.

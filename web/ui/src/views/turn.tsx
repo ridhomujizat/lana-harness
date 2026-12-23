@@ -14,6 +14,7 @@ import { Button } from "../ui/gr8r";
 import { AgentFace, gr8rColor, TypingDots } from "./presence";
 import { useAgentAvatar } from "../lib/avatar-store";
 import { AgentAvatar } from "./agent-avatar";
+import { useSessionDevice } from "./session-device";
 import { TeamBlock } from "./team";
 import type { TeamChildRequest } from "./team";
 import { ToolResultCard } from "./tool-cards";
@@ -1124,7 +1125,8 @@ export const TurnBlock = memo(function TurnBlock({
   sessionId = "",
 }: TurnBlockProps) {
   /* Spec 43: an agent with a generated avatar shows it through AgentFace. */
-  const storedAvatar = useAgentAvatar(agent);
+  const device = useSessionDevice();
+  const storedAvatar = useAgentAvatar(agent, device);
   const [now, setNow] = useState(() => Date.now());
   const [cardDismissed, setCardDismissed] = useState(false);
 

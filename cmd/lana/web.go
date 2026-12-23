@@ -40,6 +40,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/internal/usage"
 	"github.com/ridhomujizat/lana-harness/internal/webfiles"
 	"github.com/ridhomujizat/lana-harness/router"
+	"github.com/ridhomujizat/lana-harness/tools"
 	"github.com/ridhomujizat/lana-harness/tools/permission"
 	"github.com/ridhomujizat/lana-harness/web"
 )
@@ -2414,4 +2415,24 @@ func pathWithin(path, root string) bool {
 		prefix += string(filepath.Separator)
 	}
 	return strings.HasPrefix(path, prefix)
+}
+
+// PublishSource uses the same immutable source store and background compiler
+// as /save. The dashboard does not attach a chat session to a publication.
+func (b *webBackend) PublishSource(ctx context.Context, agent, title string, data []byte) (core.KnowledgeIngestResult, error) {
+	if b.rt == nil {
+		return core.KnowledgeIngestResult{}, web.ErrKnowledgeUnavailable
+	}
+	return b.rt.IngestKnowledge(ctx, lana.KnowledgeSave{Agent: agent, Title: title, Ext: "md", Data: data})
+}
+
+func (b *webBackend) KnowledgeLibrary() core.KnowledgeLibrary {
+	if b.rt == nil {
+		return nil
+	}
+	return b.rt.KnowledgeLibrary()
+}
+
+func (b *webBackend) ClipArticle(ctx context.Context, url string) (string, string, error) {
+	return tools.ClipArticle(ctx, url)
 }

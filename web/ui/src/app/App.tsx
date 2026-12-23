@@ -19,6 +19,7 @@ import {
   Sidebar,
   autoRail,
   effectiveCollapsed,
+  isBarePage,
   readCollapsed,
   saveCollapsed,
   useNarrow,
@@ -706,9 +707,9 @@ export function App() {
           onClick={() => setMnav(false)}
         />
       ) : null}
-      {/* Spec 55: the Workbench fills the whole height; its own bars carry the
-          navigation, so the shell topbar is hidden there. */}
-      <div className={route.view === "workbench" ? "main is-bare" : "main"}>
+      {/* Spec 55 and 96: the Workbench and Knowledge fill the whole height;
+          their own bars carry the navigation, so the shell topbar is hidden. */}
+      <div className={isBarePage(route.view) ? "main is-bare" : "main"}>
         <header className="topbar" {...dragRegion(shell)}>
           <button
             type="button"

@@ -3,11 +3,13 @@ import type { RoomRow } from "../api/rooms";
 import { openRoom, showList } from "../app/floating-agent-store";
 import { Ic } from "../ui/icons";
 import { LaptopChip } from "../components/laptop-chip";
+import { ProjectChip } from "../components/project-chip";
 import { EmptyState, SearchInput, Seg } from "../ui/gr8r";
 import { AgentAvatar } from "./agent-avatar";
 import { displayLabel } from "./agent-label";
 import { TeamAvatar } from "./discussion";
 import { gr8rColor, PresenceLabel, roomKey } from "./presence";
+import { useProjectNames } from "./project-names";
 import { needsYou, RoomListRow, rowState, rowTime } from "./room-list-row";
 import { RoomView } from "./room-timeline";
 
@@ -106,13 +108,14 @@ export function Face({
       {row.kind === "team" ? (
         <TeamAvatar
           size={inner}
+          device={row.device}
           items={[row.lead, ...(row.members || [])]
             .filter(Boolean)
             .map((name) => ({ name: String(name), color: gr8rColor(colors[String(name)]) }))}
         />
       ) : (
         <span className="fa-face-av" style={{ width: inner, height: inner }}>
-          <AgentAvatar name={row.name} color={gr8rColor(row.color)} size="auto" />
+          <AgentAvatar name={row.name} color={gr8rColor(row.color)} size="auto" device={row.device} />
         </span>
       )}
     </span>
@@ -161,6 +164,7 @@ export function ChatList({
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterKey>("all");
+  const projectNameOf = useProjectNames(rows);
   const counts = useMemo(() => {
     let working = 0;
     let needs = 0;
@@ -245,6 +249,7 @@ export function ChatList({
                   colors={colors}
                   active={rk === current}
                   showDeviceChip
+                  projectName={projectNameOf(row)}
                   onSelect={() => openRoom(rk)}
                 />
               </li>
@@ -282,6 +287,7 @@ export function ChatRoom({
 }) {
   const rk = roomKey(row);
   const label = displayLabel(row);
+  const projectName = useProjectNames(rows)(row);
   const pending = othersPending(rows, rk);
   const asking = rows.find((other) => roomKey(other) !== rk && isWaiting(other));
   return (
@@ -300,16 +306,12 @@ export function ChatRoom({
         <Face row={row} colors={colors} size={34} />
         <span className="fa-who-text">
           <span className="fa-name">
-            {label}
-            {row.device && row.deviceName ? (
-              <>
-                {" "}
-                <LaptopChip name={row.deviceName} />
-              </>
-            ) : null}
+            <span className="fa-name-text">{label}</span>
+            {row.device && row.deviceName ? <LaptopChip name={row.deviceName} /> : null}
           </span>
           <span className="fa-sub">
             <StatusLine row={row} />
+            {projectName ? <ProjectChip name={projectName} /> : null}
           </span>
         </span>
         <span className="sp" />

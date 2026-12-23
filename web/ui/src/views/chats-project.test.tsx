@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
-/* Spec 94 REQ-PJ-036: a room whose newest topic is in a project shows
-   "in <project>" in the row subtitle. */
+/* Spec 94 REQ-PJ-036: a room whose newest topic is in a project shows the
+   project as a chip in the row subtitle, never as "in <project>" text. */
 vi.mock("../api/rooms", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/rooms")>();
   return {
@@ -107,11 +107,15 @@ afterEach(() => {
 });
 
 describe("Chat list project subtitle (REQ-PJ-036)", () => {
-  it("shows the newest topic's project in the row subtitle", async () => {
+  it("shows the newest topic's project as a chip in the row subtitle", async () => {
     installRows([room({ name: "dana", title: "Finance", project: "postmen" })]);
 
     render(<ChatsPage roomName={NO_ROOM} />);
 
-    expect(await screen.findByText("Finance · in Postmen")).toBeTruthy();
+    expect(await screen.findByText("Postmen")).toBeTruthy();
+    const row = screen.getByText("Finance").closest(".rooms-row") as HTMLElement;
+    expect(row.querySelector(".rooms-row-title .project-chip")?.textContent).toBe("Postmen");
+    expect(row.querySelector(".rooms-row-title-text")?.textContent).toBe("Finance");
+    expect(screen.queryByText(/in Postmen/)).toBeNull();
   });
 });

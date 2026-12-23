@@ -34,9 +34,15 @@ vi.mock("../api/attachments", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/attachments")>();
   return { ...actual, uploadAttachments: vi.fn() };
 });
+vi.mock("../api/projects", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/projects")>();
+  return { ...actual, listProjects: vi.fn() };
+});
 
 import { openStream } from "../api/client";
 import type { StreamHandlers } from "../api/client";
+import { listProjects } from "../api/projects";
+import type { Project } from "../api/projects";
 import {
   archiveRoom,
   clearRoom,
@@ -49,8 +55,11 @@ import type { RoomRow, Segment } from "../api/rooms";
 import { listEvents } from "../api/sessions";
 import type { SessionEvent } from "../api/sessions";
 import { cancelTurn } from "../api/turns";
+import { PhoneChatRow } from "./chat-archive";
 import { ChatsPage } from "./chats";
+import { ChatList, ChatRoom } from "./floating-agent-panel";
 import { resetRoomsStore, roomNeedsYou } from "./presence";
+import { resetProjectNamesCache } from "./project-names";
 
 /* A room name that matches no row keeps the list rendered without mounting the
    timeline, so the list assertions are unambiguous. */
@@ -109,6 +118,8 @@ function installRows(rows: RoomRow[]): void {
 }
 
 beforeEach(() => {
+  resetProjectNamesCache();
+  vi.mocked(listProjects).mockResolvedValue([]);
   vi.mocked(roomSegments).mockResolvedValue({ segments: [], has_more: false });
   vi.mocked(listEvents).mockResolvedValue({ events: [], last_seq: 0 });
   vi.mocked(sendToRoom).mockResolvedValue({
@@ -174,6 +185,67 @@ describe("Chats list (REQ-ROOM-001)", () => {
     expect(screen.getByLabelText("2 unread")).toBeTruthy();
     expect(screen.getByText("cody")).toBeTruthy();
     expect(screen.getByText("All tests green.")).toBeTruthy();
+  });
+
+  it("shows the laptop chip beside the name for remote rows, never in the subtitle or on local rows", async () => {
+    installRows([
+      room({
+        name: "dana",
+        title: "Finance",
+        device: "d_remote",
+        deviceName: "NixOS laptop",
+      }),
+      room({ name: "cody", title: "Coding" }),
+    ]);
+
+    const { container } = render(<ChatsPage roomName={NO_ROOM} />);
+    expect(await screen.findByText("dana")).toBeTruthy();
+
+    const rows = Array.from(container.querySelectorAll(".rooms-rows .rooms-row"));
+    const remote = rows.find((row) => row.textContent?.includes("dana")) as HTMLElement;
+    const local = rows.find((row) => row.textContent?.includes("cody")) as HTMLElement;
+    const chips = remote.querySelectorAll(".rooms-row-top .mdv-laptop-chip");
+    expect(chips).toHaveLength(1);
+    expect(chips[0]?.textContent).toBe("NixOS laptop");
+    expect(remote.querySelector(".rooms-row-title")?.textContent).not.toContain(
+      "NixOS laptop"
+    );
+    expect(local.querySelectorAll(".mdv-laptop-chip")).toHaveLength(0);
+  });
+
+  it("still searches remote rows by device name", async () => {
+    installRows([
+      room({
+        name: "dana",
+        title: "Finance",
+        device: "d_remote",
+        deviceName: "NixOS laptop",
+      }),
+      room({ name: "cody", title: "Coding" }),
+    ]);
+
+    render(<ChatsPage roomName={NO_ROOM} />);
+    expect(await screen.findByText("dana")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Search agents and messages"), {
+      target: { value: "NixOS" },
+    });
+    expect(screen.getByText("dana")).toBeTruthy();
+    expect(screen.queryByText("cody")).toBeNull();
+  });
+
+  it("shows the laptop chip on the phone row for remote rows only", () => {
+    const remote = room({ name: "dana", device: "d_remote", deviceName: "NixOS laptop" });
+    const local = room({ name: "cody" });
+    const { container } = render(
+      <>
+        <PhoneChatRow row={remote} colors={{ dana: "success" }} href="#/chats/d_remote~dana" />
+        <PhoneChatRow row={local} colors={{ cody: "success" }} href="#/chats/cody" />
+      </>
+    );
+    const rows = container.querySelectorAll(".rooms-row");
+    expect(rows[0]?.querySelectorAll(".rooms-row-top .mdv-laptop-chip")).toHaveLength(1);
+    expect(rows[1]?.querySelectorAll(".mdv-laptop-chip")).toHaveLength(0);
   });
 
   it("narrows the rows when Needs you is picked", async () => {
@@ -754,5 +826,162 @@ describe("Chats list History and load error (UX 4-0, 2B)", () => {
     );
     expect(shown).toEqual(rows.filter(roomNeedsYou).map((row) => row.name));
     expect(shown).toEqual(["dana", "opi"]);
+  });
+});
+
+describe("Room project chip (REQ-PJ-036)", () => {
+  function project(id: string, name: string, device?: string): Project {
+    return {
+      id,
+      name,
+      icon: "folder",
+      color: "blue",
+      folder: "/Users/me/Projects/" + id,
+      linked: false,
+      lead: "lana",
+      members: [],
+      groups: [],
+      instructions: { source: "folder" },
+      attachments_in_folder: false,
+      pinned: false,
+      created_at: 1,
+      updated_at: 2,
+      folder_info: {
+        exists: true,
+        git: true,
+        agents_root: undefined,
+      } as unknown as Project["folder_info"],
+      attach_root: "/Users/me/.lana/projects/" + id,
+      stats: { chats: 1, needs_you: 0, working: 0, last_active: 5 },
+      device,
+    } as Project;
+  }
+
+  it("shows the local project chip with the local project's name", async () => {
+    vi.mocked(listProjects).mockResolvedValue([project("postmen", "Postmen")]);
+    installRows([room({ name: "dana", title: "Finance", project: "postmen" })]);
+
+    const { container } = render(<ChatsPage roomName={NO_ROOM} />);
+    expect(await screen.findByText("Postmen")).toBeTruthy();
+    const chip = container.querySelector(".rooms-row-title .project-chip");
+    expect(chip?.textContent).toBe("Postmen");
+    expect(container.querySelector(".rooms-row-title-text")?.textContent).toBe("Finance");
+    expect(screen.queryByText(/in Postmen/)).toBeNull();
+    expect(vi.mocked(listProjects)).toHaveBeenCalledWith();
+  });
+
+  it("loads the remote project name from its own laptop, not the local one", async () => {
+    vi.mocked(listProjects).mockImplementation(async (_opts, device) =>
+      device === "d_remote"
+        ? [project("shared", "Remote Project", "d_remote")]
+        : [project("shared", "Local Project")]
+    );
+    installRows([
+      room({
+        name: "dana",
+        title: "Finance",
+        device: "d_remote",
+        deviceName: "NixOS laptop",
+        project: "shared",
+      }),
+      room({ name: "cody", title: "Coding", project: "shared" }),
+    ]);
+
+    const { container } = render(<ChatsPage roomName={NO_ROOM} />);
+    expect(await screen.findByText("Remote Project")).toBeTruthy();
+    const rows = Array.from(container.querySelectorAll(".rooms-rows .rooms-row"));
+    const remote = rows.find((row) => row.textContent?.includes("dana")) as HTMLElement;
+    const local = rows.find((row) => row.textContent?.includes("cody")) as HTMLElement;
+    expect(remote.querySelector(".rooms-row-title .project-chip")?.textContent).toBe(
+      "Remote Project"
+    );
+    expect(local.querySelector(".rooms-row-title .project-chip")?.textContent).toBe(
+      "Local Project"
+    );
+    expect(vi.mocked(listProjects)).toHaveBeenCalledWith(undefined, "d_remote");
+  });
+
+  it("shows no badge and never the raw id when the project lookup fails", async () => {
+    vi.mocked(listProjects).mockRejectedValue(new Error("offline"));
+    installRows([room({ name: "dana", title: "Finance", project: "secret-proj-id" })]);
+
+    const { container } = render(<ChatsPage roomName={NO_ROOM} />);
+    expect(await screen.findByText("Finance")).toBeTruthy();
+    expect(container.querySelector(".project-chip")).toBeNull();
+    expect(container.textContent).not.toContain("secret-proj-id");
+  });
+
+  it("does not retry a failed lookup in a loop", async () => {
+    vi.mocked(listProjects).mockRejectedValue(new Error("offline"));
+    installRows([room({ name: "dana", title: "Finance", project: "postmen" })]);
+
+    render(<ChatsPage roomName={NO_ROOM} />);
+    expect(await screen.findByText("Finance")).toBeTruthy();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(vi.mocked(listProjects)).toHaveBeenCalledTimes(1);
+  });
+
+  it("refetches a device once for a project the cache lacks and stops after that", async () => {
+    vi.mocked(listProjects).mockResolvedValue([project("alpha", "Alpha")]);
+    installRows([room({ name: "dana", title: "Finance", project: "alpha" })]);
+    const first = render(<ChatsPage roomName={NO_ROOM} />);
+    expect(await screen.findByText("Alpha")).toBeTruthy();
+    first.unmount();
+    expect(vi.mocked(listProjects)).toHaveBeenCalledTimes(1);
+
+    installRows([room({ name: "dana", title: "Ops", project: "ghost" })]);
+    const second = render(<ChatsPage roomName={NO_ROOM} />);
+    expect(await screen.findByText("Ops")).toBeTruthy();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(vi.mocked(listProjects)).toHaveBeenCalledTimes(2);
+
+    second.rerender(<ChatsPage roomName={NO_ROOM} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(vi.mocked(listProjects)).toHaveBeenCalledTimes(2);
+    expect(second.container.querySelector(".project-chip")).toBeNull();
+  });
+
+  it("shows the badge in the floating agent's list", async () => {
+    vi.mocked(listProjects).mockResolvedValue([project("postmen", "Postmen")]);
+    const rows = [room({ name: "dana", title: "Finance", project: "postmen" })];
+
+    const { container } = render(
+      <ChatList rows={rows} colors={{ dana: "success" }} current="" onClose={() => {}} />
+    );
+    expect(await screen.findByText("Postmen")).toBeTruthy();
+    expect(container.querySelector(".fa-list .project-chip")?.textContent).toBe("Postmen");
+  });
+
+  it("shows the badge in the floating agent's room head", async () => {
+    vi.mocked(listProjects).mockResolvedValue([project("postmen", "Postmen")]);
+    const row = room({ name: "dana", title: "Finance", project: "postmen" });
+
+    const { container } = render(
+      <ChatRoom row={row} rows={[row]} colors={{ dana: "success" }} onClose={() => {}} />
+    );
+    expect(await screen.findByText("Postmen")).toBeTruthy();
+    expect(container.querySelector(".fa-sub .project-chip")?.textContent).toBe("Postmen");
+    expect(container.querySelector(".fa-name")?.textContent).not.toContain("Postmen");
+  });
+
+  it("forwards the project chip through the phone row", () => {
+    const row = room({ name: "dana", title: "Finance", project: "postmen" });
+    const { container } = render(
+      <PhoneChatRow
+        row={row}
+        colors={{ dana: "success" }}
+        href="#/chats/dana"
+        projectName="Postmen"
+      />
+    );
+    expect(container.querySelector(".rooms-row-title .project-chip")?.textContent).toBe(
+      "Postmen"
+    );
   });
 });

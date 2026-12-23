@@ -405,3 +405,28 @@ export async function getKnowledgeHealth(): Promise<KnowledgeHealth> {
     memory: h?.memory ?? [],
   };
 }
+
+/* Spec 96 API-KRD-001: a note whose text matches while the owner types. */
+export interface KnowledgeSearchHit {
+  path: string;
+  title: string;
+  kind: "page" | "journal" | "source";
+  type: string;
+  scope: string;
+  heading: string;
+  snippet: string;
+  updated: string;
+}
+
+export async function searchKnowledge(
+  q: string,
+  signal?: AbortSignal
+): Promise<KnowledgeSearchHit[]> {
+  const result = await request<{ hits: KnowledgeSearchHit[] | null }>(
+    "GET",
+    "/v1/knowledge/search?" + new URLSearchParams({ q, limit: "12" }).toString(),
+    undefined,
+    { signal }
+  );
+  return result && Array.isArray(result.hits) ? result.hits : [];
+}

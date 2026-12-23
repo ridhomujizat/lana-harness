@@ -35,6 +35,7 @@ interface DecisionItem {
   label: string;
   timing: string;
   href: string;
+  device?: string;
   deviceName?: string;
 }
 
@@ -43,6 +44,7 @@ interface WorkingItem {
   who: string;
   what: string;
   elapsed: string;
+  device?: string;
   deviceName?: string;
 }
 
@@ -53,6 +55,7 @@ interface RecentItem {
   who: string;
   time: string;
   href: string;
+  device?: string;
   deviceName?: string;
 }
 
@@ -284,6 +287,7 @@ export function HomePage() {
         label: presenceDecisionLabel(row.presence.label, row.presence.state),
         timing: waitingSince(row.presence.since),
         href: "#/chats/" + encodeURIComponent(rk),
+        ...(row.device ? { device: row.device } : {}),
         ...(row.deviceName ? { deviceName: row.deviceName } : {}),
       });
     }
@@ -330,6 +334,7 @@ export function HomePage() {
           who: displayLabel(row),
           what: row.presence.label || "Working",
           elapsed: elapsedText(row.presence.since, now),
+          ...(row.device ? { device: row.device } : {}),
           ...(row.deviceName ? { deviceName: row.deviceName } : {}),
         })),
     [activeRows, now]
@@ -364,6 +369,7 @@ export function HomePage() {
         who: entry.row.device ? (entry.message.agent || displayLabel(entry.row)) : labelOf(agentId),
         time: shortTime(entry.message.at, now),
         href: "#/chats/" + encodeURIComponent(rk),
+        ...(entry.row.device ? { device: entry.row.device } : {}),
         ...(entry.row.deviceName ? { deviceName: entry.row.deviceName } : {}),
       };
     });
@@ -398,6 +404,7 @@ export function HomePage() {
                         name={item.avatar}
                         color={item.color}
                         size="md"
+                        device={item.device}
                         className="hm-decision-avatar"
                       />
                       <div className="hm-decision-text">

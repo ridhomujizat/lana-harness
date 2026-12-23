@@ -332,6 +332,40 @@ for event, err := range stream { /* core.ChatTextDelta, core.ChatUsage, ... */ }
 
 `router.WithRecorder` receives one record per attempt, with tokens and cost.
 
+## Share MCP tools with another agent harness
+
+Register Lana as one stdio MCP server in the other harness. For a client that uses
+`mcpServers`, add this entry to its configuration (use an absolute path if
+`lana` is outside the client's PATH).
+
+```json
+{
+  "mcpServers": {
+    "lana": { "command": "lana", "args": ["mcp", "proxy"] }
+  }
+}
+```
+
+The client starts Lana directly. No running daemon is required. By default the
+client can call tools from **every server** in `lana mcp list`, including ones
+that no Lana agent uses. To share only selected servers, pass their names.
+For example, a TOML client with a server table can use
+
+```toml
+[mcp_servers.lana]
+command = "lana"
+args = ["mcp", "proxy", "docs", "github"]
+```
+
+Lana reads the same `LANA_HOME`, stdio commands, environment variables and HTTP
+headers as `lana mcp tools <server>`. Make sure the harness supplies any environment
+variables referenced by that config. The harness controls tool approvals. Lana
+agent permissions do not apply, so choose servers you trust the harness to use.
+
+The proxy exposes tools as `mcp__<server>__<tool>` and skips unavailable servers
+and ambiguous tool names with a warning on stderr. Restart the client's MCP
+connection after changing the config or bringing a server back online.
+
 ## Claude Agent
 
 A Claude Agent runs your own [Claude Code](https://code.claude.com/docs) as the
@@ -361,6 +395,24 @@ with it like any agent.
 See [ADR 0018](docs/adr/0018-claude-code-as-external-agent-runtime.md) for the design.
 
 ## Turn on memory and knowledge
+
+### Shared project memory
+
+Lana, Claude Code, Codex and Antigravity can share local Markdown notes.
+Run this at the main Git checkout with the name of your Lana agent.
+
+```sh
+lana memory init --worktrees --readers lana:assistant,claude,codex,agy --writers lana:assistant,claude,codex,agy demo
+lana memory import "$HOME/.claude/projects/<project>/memory"
+lana memory status
+```
+
+The import is optional and keeps Claude's original files intact. Lana adds up
+to three relevant summaries to a prompt. Standalone clients use hooks for
+recall and MCP for full reads and edits. See the [setup instructions and
+benchmarks](docs/eval/shared-memory.md) for client registration and access controls.
+
+### Private memory and the knowledge vault
 
 Agents get only the tools listed in their `tools` array. Add these to each agent that should
 remember and learn:
