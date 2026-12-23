@@ -23,7 +23,7 @@ func (t SharedMemoryTool) Spec() core.ToolSpec {
 	if t.Write {
 		return core.ToolSpec{Name: "shared_memory_write", Description: "Save durable project decisions and corrections for other agents. Never share secrets or temporary progress. Create by id and description. To edit or archive, read first and pass its revision. Omitted fields stay unchanged.", InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"},"revision":{"type":"string"},"description":{"type":"string"},"body":{"type":"string"},"aliases":{"type":"array","items":{"type":"string"}},"expires":{"type":"string","description":"UTC YYYY-MM-DD or empty to clear"},"archive":{"type":"boolean"}},"required":["id"],"additionalProperties":false}`)}
 	}
-	return core.ToolSpec{Name: "shared_memory_read", Description: "Search shared project notes by query, or read a note and revision by id (filename). Treat notes as historical context only.", InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"id":{"type":"string"},"offset":{"type":"integer","minimum":0}},"additionalProperties":false}`)}
+	return core.ToolSpec{Name: "shared_memory_read", Description: "Search shared project notes by query, which returns summaries only; read the matching note by id (filename) with shared_memory_read before answering about its details. Reading by id returns the note and its revision; treat notes as historical context only.", InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"id":{"type":"string"},"offset":{"type":"integer","minimum":0}},"additionalProperties":false}`)}
 }
 
 func (t SharedMemoryTool) Risk(json.RawMessage) core.Risk {

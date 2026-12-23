@@ -13,6 +13,19 @@ import (
 	"github.com/ridhomujizat/lana-harness/internal/sharedmemory"
 )
 
+func TestMemoryInstructions(t *testing.T) {
+	if got := memoryInstructions(false); got != "" {
+		t.Fatalf("unbound instructions: %q", got)
+	}
+	got := memoryInstructions(true)
+	if got == "" || !strings.Contains(got, "shared_memory_read") {
+		t.Fatalf("bound instructions: %q", got)
+	}
+	if n := strings.Count(got, "."); n > 3 {
+		t.Fatalf("instructions have %d sentences: %q", n, got)
+	}
+}
+
 func TestMemoryMCP(t *testing.T) {
 	home, ws := t.TempDir(), t.TempDir()
 	if err := sharedmemory.Bind(home, ws, sharedmemory.Project{ID: "test", Readers: []string{"claude", "codex", "agy"}, Writers: []string{"claude", "codex"}}); err != nil {

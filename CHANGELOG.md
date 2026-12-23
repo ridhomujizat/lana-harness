@@ -7,6 +7,18 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.44] - 2026-12-23
+
+### Added
+
+- Imported Claude notes stay current: Lana checks their folders every five minutes, or on `lana memory sync`. Notes edited in Lana are never overwritten.
+- Shared memory can cover the subfolders of a project (`lana memory init --subfolders`).
+- Command Code, omp, Cursor and dsh can read and write shared memory through `lana memory mcp`.
+
+### Changed
+
+- Agents are told that recalled notes are summaries, and to open a note before they answer about its details.
+
 ## [0.6.0-beta.43] - 2026-12-23
 
 ### Added

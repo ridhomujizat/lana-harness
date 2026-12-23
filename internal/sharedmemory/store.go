@@ -305,18 +305,9 @@ func (c Client) Import(dir string) (ImportResult, error) {
 	if !p.CanWrite(c.Reader) {
 		return result, ErrUnbound
 	}
-	catalog, err := catalogForWrite(p.Directory)
+	catalog, err := catalogForImport(p.Directory)
 	if err != nil {
 		return result, err
-	}
-	// An export may contain multiple filenames for the same decision.
-	// Re-import must also skip duplicates of archived descriptions.
-	archived, err := load(filepath.Join(p.Directory, ".archive"), true)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return result, err
-	}
-	for _, n := range archived {
-		catalog.bySummary[normalize(n.Description)] = strings.TrimSuffix(n.Name, ".md")
 	}
 	files, err := os.ReadDir(dir)
 	if err != nil {
@@ -326,29 +317,12 @@ func (c Client) Import(dir string) (ImportResult, error) {
 		if !isNote(f) {
 			continue
 		}
-		id, err := noteID(f.Name())
+		id, h, body, err := parseSourceNote(dir, f.Name())
 		if err != nil {
 			result.Invalid++
 			continue
 		}
-		data, err := readRegular(filepath.Join(dir, f.Name()), maxBytes)
-		if err != nil {
-			result.Invalid++
-			continue
-		}
-		raw := strings.ReplaceAll(string(data), "\r\n", "\n")
-		_, body, ok := strings.Cut(raw, "\n---\n")
-		if !ok || !strings.HasPrefix(raw, "---\n") {
-			result.Invalid++
-			continue
-		}
-		n := parseNote(f.Name(), raw)
-		if n.Description == "" || utf8.RuneCountInString(n.Description) > 1024 {
-			result.Invalid++
-			continue
-		}
-		h := header{Description: n.Description, Aliases: n.aliases, Expires: n.expires}
-		_, err = catalog.save(id, "import", h, strings.TrimPrefix(body, "\n"), false)
+		_, err = catalog.save(id, "import", h, body, false)
 		switch {
 		case err == nil:
 			result.Imported++
@@ -361,4 +335,44 @@ func (c Client) Import(dir string) (ImportResult, error) {
 		}
 	}
 	return result, nil
+}
+
+// parseSourceNote reads one source note without changing its folder.
+func parseSourceNote(dir, name string) (string, header, string, error) {
+	id, err := noteID(name)
+	if err != nil {
+		return "", header{}, "", err
+	}
+	data, err := readRegular(filepath.Join(dir, name), maxBytes)
+	if err != nil {
+		return "", header{}, "", err
+	}
+	raw := strings.ReplaceAll(string(data), "\r\n", "\n")
+	_, body, ok := strings.Cut(raw, "\n---\n")
+	if !ok || !strings.HasPrefix(raw, "---\n") {
+		return "", header{}, "", errors.New("missing note frontmatter")
+	}
+	n := parseNote(name, raw)
+	if n.Description == "" || utf8.RuneCountInString(n.Description) > 1024 {
+		return "", header{}, "", errors.New("provide a description of 1 to 1024 characters")
+	}
+	h := header{Description: n.Description, Aliases: n.aliases, Expires: n.expires}
+	return id, h, strings.TrimPrefix(body, "\n"), nil
+}
+
+// catalogForImport includes archived descriptions, so imports and sync skip
+// duplicates of archived notes.
+func catalogForImport(dir string) (*catalog, error) {
+	catalog, err := catalogForWrite(dir)
+	if err != nil {
+		return nil, err
+	}
+	archived, err := load(filepath.Join(dir, ".archive"), true)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, n := range archived {
+		catalog.bySummary[normalize(n.Description)] = strings.TrimSuffix(n.Name, ".md")
+	}
+	return catalog, nil
 }
