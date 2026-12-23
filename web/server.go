@@ -182,11 +182,14 @@ type Server struct {
 	remote core.WebRemoteConfig
 	// tailscale calls the Tailscale CLI for serve status, serve, and whois
 	// (REQ-RA-051..053). A fake replaces it in tests.
-	tailscale  tailscaleClient
-	devicesRT  *DevicesRuntime
-	devicesCfg core.DevicesConfig
-	approvals  *Approvals
-	questions  *Questions
+	tailscale    tailscaleClient
+	devicesRT    *DevicesRuntime
+	codingAgents CodingAgentsConfig
+	// agentHookMu orders the changes to the agent hook switch and hook files.
+	agentHookMu sync.Mutex
+	devicesCfg  core.DevicesConfig
+	approvals   *Approvals
+	questions   *Questions
 	// secretRequests is the secure secret input broker (spec 53).
 	secretRequests *SecretRequests
 	// roomHub pushes changed room rows to the room streams (REQ-ROOM-007).
@@ -346,6 +349,7 @@ func New(cfg Config) (*Server, error) {
 	s.registerDeviceRoutes()
 	s.registerPeerRoutes()
 	s.registerMemorySyncRoutes()
+	s.registerCodingAgentRoutes()
 	s.registerEventWSRoutes()
 	s.handler = s.remoteGate(s.securityHeaders(s.compress(s.mux)))
 	return s, nil

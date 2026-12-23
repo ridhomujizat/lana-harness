@@ -407,6 +407,13 @@ func runDaemonLocked(ctx context.Context, stderr io.Writer, signals <-chan os.Si
 			Folders: workbenchHookFolders(home, func() bool { return rt != nil && rt.AntigravityInstalled(context.Background()) }),
 			Allowed: isDefaultLanaHome(home),
 		})
+		// Spec 97 REQ-MSY-050: Settings > Hooks sets up the coding agents,
+		// under the same gate.
+		webServer.SetCodingAgents(web.CodingAgentsConfig{
+			Binary:  stableBinaryPath(lanaBinaryPath()),
+			Agents:  memoryAgents(home, func() bool { return rt != nil && rt.AntigravityInstalled(context.Background()) }),
+			Allowed: isDefaultLanaHome(home),
+		})
 		// Spec 77 REQ-WRA-001: every Router Claude Code account shares its
 		// history, projects and user settings with the default Claude Code
 		// folder, linked on save and once here, in the background. Like the

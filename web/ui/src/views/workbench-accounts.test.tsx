@@ -16,7 +16,6 @@ import {
   agyLine,
   agyMostRoom,
   agyWindowLabel,
-  agentHookCount,
   codexLine,
   codexSwitchBlocked,
   codexTitle,
@@ -1122,28 +1121,12 @@ describe("account helpers", () => {
   });
 });
 
-/* Spec 77 REQ-WRA-009: the hook switch covers Claude Code and Antigravity and
-   counts the folders of both kinds. */
+/* Spec 77 REQ-WRA-009: the hook summary counts the folders of every agent. */
 describe("Agent hook switch", () => {
   const claudeDir = { dir: "/Users/me/.claude", account: "claude-code", kind: "claude" as const, installed: true };
   const agyDir = { dir: "/Users/me/.gemini/config", account: "antigravity", kind: "antigravity" as const, installed: true };
 
-  it("counts both kinds; a folder without a kind is Claude", () => {
-    expect(agentHookCount([claudeDir, { ...claudeDir, dir: "/w", kind: undefined }, agyDir])).toBe(
-      "Installed in 3 of 3 folders (Claude 2, Antigravity 1).",
-    );
-    expect(agentHookCount([claudeDir, { ...agyDir, installed: false }])).toBe(
-      "Installed in 1 of 2 folders (Claude 1, Antigravity 1).",
-    );
-    expect(agentHookCount([claudeDir])).toBe("Installed in 1 of 1 folders (Claude 1).");
-    /* Spec 90 REQ-WCH-005: Codex folders are counted on their own. */
-    expect(
-      agentHookCount([claudeDir, { dir: "/Users/me/.codex", account: "codex", kind: "codex", installed: false }]),
-    ).toBe("Installed in 1 of 2 folders (Claude 1, Codex 1).");
-    expect(agentHookCount([])).toBe("Installed in 0 of 0 folders.");
-  });
-
-  it("the popup has no switch, only a line that links to Settings > Workbench", async () => {
+  it("the popup has no switch, only a line that links to Settings > Hooks", async () => {
     vi.mocked(workbench.getAgentHook).mockResolvedValue({
       enabled: true,
       state: "on",
@@ -1153,7 +1136,7 @@ describe("Agent hook switch", () => {
     const onClose = vi.fn();
     render(<AccountsPanel actions={actions()} onClose={onClose} />);
     const link = await screen.findByRole("link", { name: "Hooks: 1/2 folders" });
-    expect(link.getAttribute("href")).toBe("#/settings/workbench");
+    expect(link.getAttribute("href")).toBe("#/settings/hooks");
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();
     fireEvent.click(link);

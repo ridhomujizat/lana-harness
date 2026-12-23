@@ -1,6 +1,6 @@
 # Spec 97: Shared memory sync between laptops
 
-- **Status**: Draft r1, implemented on feature/memory-device-sync 2026-12-23 (from the owner's plan of 2026-12-23)
+- **Status**: Draft r1, released in 0.6.0-beta.45. r2 adds REQ-MSY-050 to 054, released in 0.6.0-beta.46 (from the owner's plan of 2026-12-23)
 - **Related**: spec 95 (linked laptops), spec 96 (knowledge reader), [design and API](design.md)
 
 ## Goal
@@ -68,3 +68,18 @@ It stays, and this spec adds the part between laptops.
   the other laptop is off.
 - **REQ-MSY-041** `shared_memory_read` answers `status: true` with the state per laptop. A read says so when a laptop is
   not in sync, and when the note has a conflict, with the id to read the other version.
+
+## Setup in the coding agents (r2)
+
+- **REQ-MSY-050** Settings › Hooks is the one place that connects Claude Code, Codex and Antigravity to
+  Lana. One action per agent sets up the Workbench hooks (specs 69, 77 and 90) and shared memory: its prompt hook in every
+  account and the `lana-memory` MCP server in the agent's own configuration. The actions are Install, Update or Reinstall,
+  and Remove. It replaces the hook switch in Settings › Workbench.
+- **REQ-MSY-051** The state is **Installed**, **Update needed** with the parts that are missing or run another Lana than this
+  one, **Not installed** or **Not found**. A memory command that reaches this Lana by another path counts as installed and is
+  kept, since Codex asks for trust again when a hook changes.
+- **REQ-MSY-052** Everything else in the agents' files stays as it was, with the owner's own options of the entry. A file
+  that cannot be read or edited safely is left alone, with the reason on the row.
+- **REQ-MSY-053** Only the owner's action adds shared memory to these files, and only on the main daemon of the laptop.
+- **REQ-MSY-054** Install and Remove also turn the Workbench hooks of that agent on or off. The daemon keeps the hooks of the
+  agents that are on up to date, and leaves the others alone.

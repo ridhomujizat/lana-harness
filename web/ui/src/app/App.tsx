@@ -48,6 +48,7 @@ import { SettingsMemoryPage } from "../views/settings-memory";
 import { SettingsRemotePage } from "../views/settings-remote";
 import { SettingsDevicesPage } from "../views/settings-devices";
 import { SettingsWorkbenchPage } from "../views/settings-workbench";
+import { SettingsHooksPage } from "../views/coding-agents";
 import { PairingDialog } from "./pairing-dialog";
 import { DeviceToasts } from "./device-toasts";
 import { resetDevicesStore, startDevicesStore } from "../api/devices";
@@ -229,6 +230,8 @@ function routeContent(
           return <SettingsSecretsPage />;
         case "config":
           return <SettingsConfigPage />;
+        case "hooks":
+          return <SettingsHooksPage />;
         case "audit":
           return <SettingsAuditPage />;
         default:

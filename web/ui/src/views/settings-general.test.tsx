@@ -164,6 +164,6 @@ describe("settings general without the workbench", () => {
     renderGeneral();
     await screen.findByRole("heading", { name: "Appearance" });
     expect(screen.queryByRole("heading", { name: "Workbench" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Agent hooks" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Coding agents" })).toBeNull();
   });
 });

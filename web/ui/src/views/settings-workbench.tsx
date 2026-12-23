@@ -16,7 +16,6 @@ import {
   type WorkbenchRestoreMode,
 } from "../api/workbench";
 import { Button, Select, Seg, Skeleton } from "../ui/gr8r";
-import { AgentHookSection } from "./agent-hook-settings";
 import { SettingsPanel, SettingsTabs } from "./settings-pages";
 import { WorkbenchCoreRow } from "./workbench-core";
 
@@ -357,7 +356,7 @@ export function SettingsWorkbenchPage() {
       <SettingsPanel
         active="workbench"
         title="Workbench"
-        description="New spaces, how terminal panes come back after a restart, the Workbench core, dropped files, and the agent hooks."
+        description="New spaces, how terminal panes come back after a restart, the Workbench core, and dropped files."
       >
         <NewSpaceSection />
         <section className="sblock" aria-labelledby="settings-workbench-restore-title">
@@ -367,7 +366,6 @@ export function SettingsWorkbenchPage() {
           <WorkbenchCoreRow />
         </section>
         <DroppedFilesSection />
-        <AgentHookSection />
       </SettingsPanel>
     </main>
   );

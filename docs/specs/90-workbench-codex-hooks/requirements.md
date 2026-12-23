@@ -44,7 +44,7 @@ once with `/hooks` in Codex.
   else from `tool_input.file_path` / `tool_input.path`, resolves it against
   `cwd`, and reports it like the agy post-edit (workbenchReportEdit). It
   prints nothing and exits 0 on every path, so it never blocks Codex.
-- REQ-WCH-005: Settings > Workbench > Agent hooks names Codex: title
+- REQ-WCH-005: Settings > Hooks (spec 97 REQ-MSY-050) names Codex: title
   "Connect Claude Code, Antigravity and Codex to the Workbench", the folder
   count lists Codex, and while a Codex folder is listed the row says Codex
   asks to trust new hooks once with `/hooks`.

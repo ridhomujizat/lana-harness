@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/ridhomujizat/lana-harness/internal/workbench/agenthook"
@@ -184,7 +185,9 @@ func (s *Server) agentHookConfig() (AgentHookConfig, bool) {
 // It runs in the background, so a failure is only logged. An unset or off
 // switch installs nothing: the owner has not asked.
 func (s *Server) installAgentHook(cfg AgentHookConfig) {
-	state, err := s.agentHookState()
+	s.agentHookMu.Lock()
+	defer s.agentHookMu.Unlock()
+	state, off, err := s.agentHookSwitch()
 	if err != nil {
 		s.logger.Warn("web: read agent hook setting", "error", err)
 		return
@@ -192,7 +195,7 @@ func (s *Server) installAgentHook(cfg AgentHookConfig) {
 	if state != agentHookOn {
 		return
 	}
-	for _, folder := range agentHookFolders(cfg) {
+	for _, folder := range agentHookFoldersOn(cfg, off) {
 		if err := folder.install(cfg.Binary); err != nil {
 			s.logger.Warn("web: install Workbench agent hooks", "dir", folder.Dir, "kind", folder.kind(), "error", err)
 		}
@@ -238,13 +241,15 @@ func (s *Server) handleAgentHookGet(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, agentHookNotAllowedResponse(cfg))
 		return
 	}
-	state, err := s.agentHookState()
+	s.agentHookMu.Lock()
+	defer s.agentHookMu.Unlock()
+	state, off, err := s.agentHookSwitch()
 	if err != nil {
 		s.logger.Error("web: read agent hook setting", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 		return
 	}
-	folders := agentHookFolders(cfg)
+	folders := agentHookFoldersOn(cfg, off)
 	views := make([]agentHookFolderView, 0, len(folders))
 	for _, folder := range folders {
 		view := folder.view()
@@ -276,7 +281,9 @@ func (s *Server) handleAgentHookPut(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONObject(w, r, agentHookBodyLimit, &body) {
 		return
 	}
-	if err := s.saveAgentHookEnabled(body.Enabled); err != nil {
+	s.agentHookMu.Lock()
+	defer s.agentHookMu.Unlock()
+	if err := s.saveAgentHookSwitch(body.Enabled, nil); err != nil {
 		s.logger.Error("web: save agent hook setting", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 		return
@@ -371,6 +378,14 @@ func agentHookFolders(cfg AgentHookConfig) []AgentHookFolder {
 	return cfg.Folders()
 }
 
+// agentHookFoldersOn leaves out the folders of the agents in off, so Lana
+// neither installs into them nor asks for it.
+func agentHookFoldersOn(cfg AgentHookConfig, off []string) []AgentHookFolder {
+	return slices.DeleteFunc(agentHookFolders(cfg), func(f AgentHookFolder) bool {
+		return slices.Contains(off, f.kind())
+	})
+}
+
 // agentHookSettingsPath is the settings.json of a Claude Code config folder.
 func agentHookSettingsPath(dir string) string {
 	return filepath.Join(dir, "settings.json")
@@ -385,35 +400,69 @@ func (s *Server) agentHookEnabledPath() string {
 	return filepath.Join(s.cfg.Home, "workbench", "agent-hook.json")
 }
 
-// agentHookState reads the switch: {"enabled": true} is on, {"enabled": false}
-// is off. A missing file, an empty Home path, or JSON without a boolean enabled
-// key is unset, so the owner was never asked. Any other read error is returned.
+// agentHookState is the state of agentHookSwitch.
 func (s *Server) agentHookState() (agentHookState, error) {
+	state, _, err := s.agentHookSwitch()
+	return state, err
+}
+
+// agentHookSwitch reads the switch: {"enabled": true} is on, {"enabled": false}
+// is off. "off" lists the agent kinds that stay out while the switch is on
+// (spec 97 REQ-MSY-054). A missing file, an empty Home path, or JSON without a
+// boolean enabled key is unset, so the owner was never asked. Any other read
+// error is returned.
+func (s *Server) agentHookSwitch() (agentHookState, []string, error) {
 	path := s.agentHookEnabledPath()
 	if path == "" {
-		return agentHookUnset, nil
+		return agentHookUnset, nil, nil
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return agentHookUnset, nil
+		return agentHookUnset, nil, nil
 	}
 	if err != nil {
-		return agentHookUnset, err
+		return agentHookUnset, nil, err
 	}
 	var doc struct {
-		Enabled *bool `json:"enabled"`
+		Enabled *bool    `json:"enabled"`
+		Off     []string `json:"off"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil || doc.Enabled == nil {
-		return agentHookUnset, nil
+		return agentHookUnset, nil, nil
 	}
 	if *doc.Enabled {
-		return agentHookOn, nil
+		return agentHookOn, doc.Off, nil
 	}
-	return agentHookOff, nil
+	return agentHookOff, nil, nil
 }
 
-// saveAgentHookEnabled writes the switch.
-func (s *Server) saveAgentHookEnabled(enabled bool) error {
+// switchAgentHook turns the hooks of one agent kind on or off. The first agent
+// that is turned on leaves the others out: the owner did not ask for them. The
+// caller holds agentHookMu.
+func (s *Server) switchAgentHook(kind string, on bool) error {
+	kinds := []string{AgentHookClaude, AgentHookAntigravity, AgentHookCodex}
+	state, off, err := s.agentHookSwitch()
+	if err != nil {
+		return err
+	}
+	if state != agentHookOn {
+		if !on {
+			return nil
+		}
+		off = kinds
+	}
+	off = slices.DeleteFunc(slices.Clone(off), func(k string) bool { return k == kind })
+	if !on {
+		off = append(off, kind)
+	}
+	if len(off) == len(kinds) {
+		return s.saveAgentHookSwitch(false, nil)
+	}
+	return s.saveAgentHookSwitch(true, off)
+}
+
+// saveAgentHookSwitch writes the switch.
+func (s *Server) saveAgentHookSwitch(enabled bool, off []string) error {
 	path := s.agentHookEnabledPath()
 	if path == "" {
 		return nil
@@ -422,8 +471,9 @@ func (s *Server) saveAgentHookEnabled(enabled bool) error {
 		return err
 	}
 	data, err := json.Marshal(struct {
-		Enabled bool `json:"enabled"`
-	}{enabled})
+		Enabled bool     `json:"enabled"`
+		Off     []string `json:"off,omitempty"`
+	}{enabled, off})
 	if err != nil {
 		return err
 	}

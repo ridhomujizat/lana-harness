@@ -56,6 +56,7 @@ const SEGMENTS = [
   "providers",
   "secrets",
   "config",
+  "hooks",
   "audit",
   "unlock",
   "provider",
@@ -286,6 +287,12 @@ describe("spec 94 projects routes (REQ-PJ-020)", () => {
       tab: "chats",
       agent: "qa-engineer",
     });
+  });
+});
+
+describe("spec 97 hooks settings route", () => {
+  it("opens Settings > Hooks", () => {
+    expect(parseRoute("#/settings/hooks").params.tab).toBe("hooks");
   });
 });
 

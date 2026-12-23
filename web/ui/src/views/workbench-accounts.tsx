@@ -57,7 +57,6 @@ import { clearAgentStarting, markAgentStarting } from "./workbench-chat-boot";
    A search box filters every group; each group collapses (remembered). */
 
 /* Kept here for the callers that import it with the popup. */
-export { agentHookCount } from "./agent-hook-settings";
 
 export interface AccountActions {
   /* Opens a shell in a new tab of the current space, in the focused folder,
@@ -1111,7 +1110,7 @@ export function AgentHookNotice() {
 }
 
 /* The popup's footer: one line with the hook state, linking to Settings >
-   General, where the switch lives (spec 77 REQ-WRA-009). Nothing shows while
+   Hooks (spec 77 REQ-WRA-009). Nothing shows while
    the state is unknown. */
 function AgentHookLink({ onClose }: { onClose: () => void }) {
   const [state, setState] = useState<AgentHookState | null>(null);

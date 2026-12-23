@@ -56,6 +56,7 @@ const SETTINGS_NAV_GROUPS = [
     items: [
       { key: "secrets", label: "Secrets", icon: "key-round" },
       { key: "config", label: "Config file", icon: "file-code" },
+      { key: "hooks", label: "Hooks", icon: "plug" },
       { key: "audit", label: "Audit log", icon: "scroll-text" },
     ],
   },
