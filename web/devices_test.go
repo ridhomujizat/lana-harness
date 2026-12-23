@@ -377,7 +377,15 @@ func TestLANPairingRequiresExplicitWindowAndCertVerification(t *testing.T) {
 		t.Fatalf("expected B LAN listener closed after DisablePairing with no connected peers")
 	}
 
-	// 7. Manual Connect over LAN succeeds against pinned TLS server and sets connected=true.
+	// 7. Manual Connect over LAN is refused until B opens its window (the test
+	// server answers where the real listener is closed or serves only memory
+	// sync), then succeeds against the pinned TLS server.
+	if st, err := rtA.Monitor.Connect(context.Background(), peerID); err == nil || st.Connected {
+		t.Fatalf("Connect with B closed: st=%+v err=%v", st, err)
+	}
+	if _, err := rtB.LAN.AllowPairing(time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	st, err := rtA.Monitor.Connect(context.Background(), peerID)
 	if err != nil || !st.Connected || st.Status != "online" {
 		t.Fatalf("LAN Connect failed: st=%+v err=%v", st, err)

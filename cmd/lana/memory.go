@@ -21,6 +21,8 @@ import (
 
 const memoryUsage = `lana memory init [--worktrees] [--subfolders] --readers codex,claude,agy,lana:assistant [--writers codex] <project-id>
 lana memory status | import [--keep] <directory> | sync | search <query> | read <id> [offset]
+lana memory sync on|off [--all]  (between linked laptops, for this project or all)
+lana memory conflicts | resolve <id> <revision>
 lana memory write  (JSON on stdin, use revision from read to edit or archive)
 lana memory hooks install|remove claude|codex|agy
 lana memory hook claude|codex|agy
@@ -137,7 +139,11 @@ func memoryCommand(c sharedmemory.Client, args []string) error {
 			imports = strings.Join(p.Imports, ",")
 		}
 		fmt.Printf("Directory  %s\nActive notes  %d\nReaders  %s\nWriters  %s\nGit worktrees  %t\nSubfolders  %t\nImport folders  %s\n", p.Directory, len(notes), strings.Join(p.Readers, ","), strings.Join(p.Writers, ","), p.Worktrees, p.Subfolders, imports)
-		return nil
+		lines, err := sharedmemory.StatusLines(c.Home, p.ID)
+		for _, line := range lines {
+			fmt.Println("Sync  " + line)
+		}
+		return err
 	case "import":
 		flags := flag.NewFlagSet("memory import", flag.ContinueOnError)
 		keep := flags.Bool("keep", false, "remember this folder for sync")
@@ -158,12 +164,22 @@ func memoryCommand(c sharedmemory.Client, args []string) error {
 		}
 		return nil
 	case "sync":
-		if len(args) != 1 {
-			return usage
+		if len(args) > 1 {
+			return switchMemorySync(c, args[1:], usage)
 		}
 		r, err := sharedmemory.Sync(context.Background(), c.Home)
 		fmt.Printf("Synced: imported %d, updated %d, unchanged %d, kept %d, invalid %d, sensitive %d\n", r.Imported, r.Updated, r.Unchanged, r.Kept, r.Invalid, r.Sensitive)
 		return err
+	case "conflicts":
+		if len(args) != 1 {
+			return usage
+		}
+		return printMemoryConflicts(c)
+	case "resolve":
+		if len(args) != 3 {
+			return usage
+		}
+		return resolveMemoryConflict(c, args[1], args[2])
 	case "read":
 		if len(args) < 2 || len(args) > 3 {
 			return usage
@@ -208,6 +224,85 @@ func memoryCommand(c sharedmemory.Client, args []string) error {
 		fmt.Println(text)
 	}
 	return err
+}
+
+func switchMemorySync(c sharedmemory.Client, args []string, usage error) error {
+	if args[0] != "on" && args[0] != "off" || len(args) > 2 || len(args) == 2 && args[1] != "--all" {
+		return usage
+	}
+	project, what := "", "all projects"
+	if len(args) == 1 {
+		p, err := c.Resolve()
+		if err != nil {
+			return err
+		}
+		if p.ID == "" {
+			return errors.New("this catalog is not a Lana project and never leaves this laptop")
+		}
+		project, what = p.ID, p.ID
+	}
+	if err := sharedmemory.SetSync(c.Home, project, args[0] == "on"); err != nil {
+		return err
+	}
+	fmt.Printf("Sync between laptops is %s for %s\n", args[0], what)
+	return nil
+}
+
+func printMemoryConflicts(c sharedmemory.Client) error {
+	p, err := c.Resolve()
+	if err != nil {
+		return err
+	}
+	if p.ID == "" {
+		return nil
+	}
+	ids, err := sharedmemory.Conflicts(c.Home, p.ID)
+	if err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		fmt.Println("No conflicts")
+	}
+	for _, id := range ids {
+		versions, err := sharedmemory.ReadConflict(c.Home, p.ID, id)
+		if err != nil {
+			return err
+		}
+		fmt.Println(id)
+		for _, v := range versions {
+			mark := ""
+			if v.Current {
+				mark = " (in use)"
+			}
+			fmt.Printf("  %s  %s  %s%s  %s\n", v.Revision, v.DeviceName, v.Time.Local().Format("2006-01-02 15:04"), mark, v.Description)
+		}
+	}
+	return nil
+}
+
+func resolveMemoryConflict(c sharedmemory.Client, id, keep string) error {
+	p, err := c.Resolve()
+	if err != nil {
+		return err
+	}
+	id = strings.TrimSuffix(id, ".md")
+	versions, err := sharedmemory.ReadConflict(c.Home, p.ID, id)
+	if err != nil {
+		return err
+	}
+	if len(versions) == 0 {
+		return errors.New("this note has no conflict")
+	}
+	var seen []string
+	for _, v := range versions {
+		seen = append(seen, v.Revision)
+	}
+	// The daemon's own name for this laptop is already in the sync data.
+	if err := sharedmemory.ResolveConflict(c.Home, p.ID, id, keep, seen, sharedmemory.Device{}); err != nil {
+		return err
+	}
+	fmt.Println("Kept " + keep + " of " + id)
+	return nil
 }
 
 func configureMemoryHook(reader string, install bool) error {

@@ -229,8 +229,8 @@ func TestPairingFlowTriesExpiryRateLimit(t *testing.T) {
 
 func TestFeaturesMissing(t *testing.T) {
 	got := Missing(LocalFeatures(), []string{FeatureWorkbench, FeatureChats})
-	if len(got) != 3 {
-		t.Fatalf("Missing = %v, want 3 features", got)
+	if len(got) != 4 {
+		t.Fatalf("Missing = %v, want 4 features", got)
 	}
 }
 
@@ -526,5 +526,57 @@ func TestStatusEventPropagatesPeerRename(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatalf("expected device/status event when peer name changed")
+	}
+}
+
+func TestMemorySyncKeepsTheListenerOpenForItselfOnly(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := LoadOrCreateLANCert(t.TempDir(), store.SelfID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lan := NewLANServer(store, cert, 18397, "test", http.NotFoundHandler())
+	defer lan.Stop()
+	on := true
+	lan.SetHasMemorySync(func() bool { return on })
+	if err := lan.Reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	if !lan.IsOpen() || lan.PeerRoutesOpen() {
+		t.Fatal("want an open listener for the memory routes only")
+	}
+	lan.TouchInbound("d_1")
+	if !lan.PeerRoutesOpen() {
+		t.Fatal("a connected laptop may use the other routes")
+	}
+	lan.DropInbound("d_1")
+	if !lan.IsOpen() || lan.PeerRoutesOpen() {
+		t.Fatal("back to the memory routes only")
+	}
+	on = false
+	if err := lan.Reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	if lan.IsOpen() {
+		t.Fatal("the listener must close with sync off")
+	}
+}
+
+func TestMemoryFailureKeepsTheLaptopConnected(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := Peer{ID: "d_1", Name: "nix", SecretIn: "i", SecretOut: "o", Connection: ConnectionLAN, LANAddrs: []string{"127.0.0.1"}, LANPort: 1, CertSHA256: "x"}
+	client := NewClient(store, nil)
+	client.OnFailed = func(string) { t.Error("disconnected") }
+	if err := client.Memory(context.Background(), peer, "check", time.Second, map[string]any{}, nil); !errors.Is(err, ErrLaptopOffline) {
+		t.Fatal(err)
+	}
+	if a, b := client.Paths.Candidates(peer), client.Paths.Candidates(peer); a[0].Transport != b[0].Transport {
+		t.Fatal("every request opens a new connection pool")
 	}
 }

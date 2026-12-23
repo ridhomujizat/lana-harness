@@ -3,7 +3,8 @@ import { errorMessage, request } from "../api/client";
 import { useKnowledgeResource } from "../api/knowledge-resource";
 import { Markdown } from "../lib/markdown";
 import { Ic } from "../ui/icons";
-import { Button, Drawer, EmptyState, IconButton, SearchInput, Select, Skeleton } from "../ui/gr8r";
+import { Badge, Button, Drawer, EmptyState, IconButton, SearchInput, Select, Skeleton } from "../ui/gr8r";
+import { ConflictNotice, useNoteVersions, useProjectConflicts } from "./knowledge-conflict";
 import { fullDate, noteTitle, outlineOf, refHref } from "./knowledge-model";
 import type { MemoryNote, MemoryProject } from "./knowledge-model";
 import { knowledgeHref, noteHref, openHref, projectHref } from "./knowledge-shared";
@@ -15,6 +16,7 @@ import {
   NoteSide,
   PhoneBar,
   Properties,
+  replaceRoute,
   useOutline,
   useScrollMemory,
   useSessionState,
@@ -109,9 +111,11 @@ export function MemoryNoteView({ project, id, version }: { project: string; id: 
   const { library, defaultAgent, phone, setSheet } = useShell();
   const [again, setAgain] = useState(0);
   const [publishing, setPublishing] = useState(false);
+  const [outcome, setOutcome] = useState("");
   const { data: note, error, status } = useKnowledgeResource<MemoryNote>(
     "memory/note?" + new URLSearchParams({ project, id }), 0, version + again
   );
+  const versions = useNoteVersions(project, id, version + again);
   const { ref, onScroll } = useScrollMemory(noteHref(project, id), Boolean(note));
   const outline = useMemo(() => outlineOf(note?.body || ""), [note]);
   const { track, section } = useOutline(ref, outline);
@@ -119,6 +123,11 @@ export function MemoryNoteView({ project, id, version }: { project: string; id: 
   const folder = { label: project, href: projectHref(project) };
   const imported = note?.source === "import";
   const canShare = Boolean(note?.active && defaultAgent);
+  const reload = (text: string) => {
+    setOutcome(text);
+    setAgain(again + 1);
+    library.refresh();
+  };
 
   return (
     <>
@@ -187,6 +196,19 @@ export function MemoryNoteView({ project, id, version }: { project: string; id: 
                   Agents no longer get this note automatically. They can still open it by its ID.
                 </p>
               )}
+              {outcome ? <p className="kn-sub kn-outcome" role="status">{outcome}</p> : null}
+              {versions.length > 1 ? (
+                <ConflictNotice
+                  project={project}
+                  id={id}
+                  versions={versions}
+                  onKept={(kept) => {
+                    reload("Kept the version from " + (kept.device_name || "the other laptop") + ".");
+                    if (kept.deleted) replaceRoute(folder.href);
+                  }}
+                  onChanged={() => reload("The note changed while you were choosing, so nothing was saved. This is what it looks like now.")}
+                />
+              ) : null}
               <div className="kn-prose">
                 <p className="kn-lead">{note.description}</p>
                 <Markdown
@@ -278,6 +300,7 @@ export function MemoryProjectView({ project }: { project: string }) {
   const part = library.notes[project];
   const known = library.projects.data?.some((item) => item.id === project);
   const all = part?.data;
+  const conflicts = useProjectConflicts(project, all);
   /* The filters and the scroll position survive reading a note. */
   const [filters, setFilters] = useSessionState<FolderFilters>("memory/" + project, NO_FILTERS);
   const { query, source, filter } = filters;
@@ -419,7 +442,10 @@ export function MemoryProjectView({ project }: { project: string }) {
                   <li key={note.id}>
                     <a href={noteHref(project, note.id)}>
                       <span className="kn-notes-h">
-                        <strong>{noteTitle(note.id)}</strong>
+                        <strong>
+                          {noteTitle(note.id)}
+                          {conflicts.has(note.id) ? <>{" "}<Badge tone="red">Conflict</Badge></> : null}
+                        </strong>
                         <span className="kn-quiet">{note.updated ? fullDate(note.updated.slice(0, 10)) : ""}</span>
                       </span>
                       <span className="kn-notes-d">{note.description}</span>

@@ -26,6 +26,15 @@ vi.mock("../api/devices", async (orig) => {
   };
 });
 
+/* Its own test covers the sync panel; here only whether the page shows it. */
+vi.mock("../api/memory-sync", async (orig) => ({
+  ...await orig<typeof import("../api/memory-sync")>(),
+  getMemorySync: vi.fn().mockResolvedValue({
+    enabled: true, self: { id: "d_7f3a9c2e", name: "MacBook Pro" }, devices: [], projects: [],
+  }),
+}));
+
+import { getMemorySync } from "../api/memory-sync";
 import {
   connectDevice,
   disconnectDevice,
@@ -106,6 +115,20 @@ describe("SettingsDevicesPage", () => {
     expect(screen.getByRole("button", { name: "Allow LAN pairing" })).toBeTruthy();
     // Never show latency in ms.
     expect(screen.queryByText(/ms\b/)).toBeNull();
+  });
+
+  it("shows shared memory sync only while a laptop is linked (REQ-MSY-023)", async () => {
+    vi.mocked(getDevices).mockResolvedValue({ ...fixtureDevicesState, peers: [] });
+    const { unmount } = render(<SettingsDevicesPage />);
+    expect(await screen.findByText(/No laptops paired yet/)).toBeTruthy();
+    expect(screen.queryByText("Sync shared memory")).toBeNull();
+    expect(getMemorySync).not.toHaveBeenCalled();
+    unmount();
+
+    /* A linked laptop syncs without Connect. */
+    vi.mocked(getDevices).mockResolvedValue({ ...fixtureDevicesState, peers: [fixtureOfflinePeer] });
+    render(<SettingsDevicesPage />);
+    expect(await screen.findByText("Sync shared memory")).toBeTruthy();
   });
 
   it("connects and disconnects paired laptops explicitly", async () => {

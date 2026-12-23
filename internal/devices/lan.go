@@ -216,10 +216,11 @@ func NormalizeLANAddr(addr string, defaultPort int) (string, int, error) {
 //
 // The listener stays open ONLY when:
 //   - the user explicitly enabled "Allow LAN pairing" (5-minute window), OR
-//   - at least one LAN peer is actively connected (outbound or inbound lease).
+//   - at least one LAN peer is actively connected (outbound or inbound lease), OR
+//   - shared memory syncs with a LAN peer (spec 97). Alone, this opens only the
+//     memory routes: see PeerRoutesOpen.
 //
-// As soon as all LAN connections disconnect and no pairing window is active,
-// the listener closes automatically.
+// As soon as none of these holds, the listener closes automatically.
 type LANServer struct {
 	store     *Store
 	cert      *LANCert
@@ -228,6 +229,7 @@ type LANServer struct {
 	handler   http.Handler
 	bus       *Bus
 	hasActive func() bool
+	hasMemory func() bool
 	now       func() time.Time
 
 	mu           sync.Mutex
@@ -268,6 +270,28 @@ func (l *LANServer) SetHasActiveLAN(fn func() bool) {
 	l.mu.Lock()
 	l.hasActive = fn
 	l.mu.Unlock()
+}
+
+// SetHasMemorySync registers the callback reporting whether shared memory syncs
+// with any LAN peer.
+func (l *LANServer) SetHasMemorySync(fn func() bool) {
+	l.mu.Lock()
+	l.hasMemory = fn
+	l.mu.Unlock()
+}
+
+// PeerRoutesOpen reports whether a linked laptop may use more than the shared
+// memory routes: the owner connected a LAN laptop or opened the pairing window.
+func (l *LANServer) PeerRoutesOpen() bool {
+	l.mu.Lock()
+	now := l.now()
+	open := now.Before(l.pairingUntil)
+	for _, until := range l.inboundUntil {
+		open = open || now.Before(until)
+	}
+	hasActive := l.hasActive
+	l.mu.Unlock()
+	return open || hasActive != nil && hasActive()
 }
 
 // SetClock overrides time.Now for unit tests.
@@ -385,11 +409,11 @@ func (l *LANServer) Reconcile() error {
 		}
 	}
 	hasInbound := len(l.inboundUntil) > 0
-	hasActiveFn := l.hasActive
+	hasActiveFn, hasMemoryFn := l.hasActive, l.hasMemory
 	l.mu.Unlock()
 
 	hasOutbound := hasActiveFn != nil && hasActiveFn()
-	want := pairingActive || hasInbound || hasOutbound
+	want := pairingActive || hasInbound || hasOutbound || hasMemoryFn != nil && hasMemoryFn()
 
 	l.mu.Lock()
 	if l.closed {

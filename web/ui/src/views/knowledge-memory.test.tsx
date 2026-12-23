@@ -122,3 +122,103 @@ describe("a shared note (REQ-KRD-041)", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: "Proxy tests" })).toBeTruthy());
   });
 });
+
+describe("a note that two laptops changed (REQ-MSY-013, REQ-MSY-023)", () => {
+  const version = (revision: string, device_name: string, body: string, more = {}) => ({
+    revision, device_name, body, description: "Branch policy", time: "2026-12-23T10:02:00Z", deleted: false, current: false, ...more,
+  });
+  const mac = version("aaa", "MacBook Pro", "Same line\nUse worktrees", { current: true });
+  const nixos = version("bbb", "NixOS laptop", "Same line\nUse branches");
+  const posts = () => vi.mocked(request).mock.calls.filter(([method]) => method === "POST");
+  const noteCalls = () => vi.mocked(request).mock.calls.filter(([, path]) => path.startsWith("/v1/knowledge/memory/note?")).length;
+  const conflict = (...versions: unknown[]) => { answers["GET /v1/memory/sync/conflict"] = { versions }; };
+  const from = async (laptop: string) => within(await screen.findByRole("region", { name: "Version from " + laptop }));
+
+  beforeEach(() => {
+    window.history.replaceState(null, "", noteHref("demo", "starting-a-branch"));
+  });
+
+  it("shows both versions and keeps the chosen one", async () => {
+    conflict(mac, nixos);
+    answers["POST /v1/memory/sync/resolve"] = () => {
+      conflict();
+      return {};
+    };
+    render(<RoutedKnowledge />);
+    expect(await screen.findByText("MacBook Pro and NixOS laptop changed this note")).toBeTruthy();
+    expect(screen.getByText(".conflicts")).toBeTruthy();
+    expect((await from("MacBook Pro")).getByText("Shown below")).toBeTruthy();
+    const other = await from("NixOS laptop");
+    expect(other.getByText(/23 Dec 2026/)).toBeTruthy();
+    expect(other.getByText("Use branches").tagName).toBe("MARK");
+    expect(other.getByText("Same line").tagName).not.toBe("MARK");
+    const before = noteCalls();
+    fireEvent.click(other.getByRole("button", { name: "Keep this version" }));
+    expect(await screen.findByText("Kept the version from NixOS laptop.")).toBeTruthy();
+    expect(posts()).toEqual([["POST", "/v1/memory/sync/resolve", {
+      project: "demo", id: "starting-a-branch", keep: "bbb", seen: ["aaa", "bbb"],
+    }]]);
+    expect(noteCalls()).toBe(before + 1);
+    expect(screen.queryByRole("region", { name: "Conflict" })).toBeNull();
+  });
+
+  it("keeps a deletion and leaves the note", async () => {
+    conflict(mac, version("deleted", "NixOS laptop", "", { deleted: true, description: "" }));
+    answers["POST /v1/memory/sync/resolve"] = {};
+    render(<RoutedKnowledge />);
+    const gone = await from("NixOS laptop");
+    expect(gone.getByText("Deleted on NixOS laptop")).toBeTruthy();
+    fireEvent.click(gone.getByRole("button", { name: "Keep this version" }));
+    expect(await shown()).toHaveLength(2);
+    expect(posts()[0]?.[2]).toEqual({
+      project: "demo", id: "starting-a-branch", keep: "deleted", seen: ["aaa", "deleted"],
+    });
+  });
+
+  it("reads the versions again when they changed meanwhile", async () => {
+    conflict(mac, nixos);
+    answers["POST /v1/memory/sync/resolve"] = () => {
+      conflict(mac, version("ccc", "NixOS laptop", "Third text"));
+      return new ApiError(409, "conflict", "the note changed");
+    };
+    render(<RoutedKnowledge />);
+    fireEvent.click((await from("NixOS laptop")).getByRole("button", { name: "Keep this version" }));
+    expect(await screen.findByText(/The note changed while you were choosing/)).toBeTruthy();
+    expect((await from("NixOS laptop")).getByText("Third text")).toBeTruthy();
+  });
+
+  it("keeps the choice open when saving fails", async () => {
+    conflict(mac, nixos);
+    answers["POST /v1/memory/sync/resolve"] = new ApiError(500, "internal", "disk full");
+    render(<RoutedKnowledge />);
+    fireEvent.click((await from("NixOS laptop")).getByRole("button", { name: "Keep this version" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("disk full");
+    expect((await from("NixOS laptop")).getByRole<HTMLButtonElement>("button", { name: "Keep this version" }).disabled).toBe(false);
+  });
+
+  it("marks the note in the project", async () => {
+    window.history.replaceState(null, "", FOLDER);
+    answers["GET /v1/memory/sync"] = {
+      enabled: true, devices: [], projects: [{ id: "demo", conflicts: [{ id: "proxy-tests", description: "" }] }],
+    };
+    render(<RoutedKnowledge />);
+    const marked = (await screen.findByText("Conflict")).closest("a");
+    expect(marked?.getAttribute("href")).toBe(noteHref("demo", "proxy-tests"));
+  });
+
+  it.each([
+    ["an older daemon", new ApiError(404, "not_found", "no route")],
+    ["an answer without versions", {}],
+  ])("shows the note as usual with %s", async (_name, value) => {
+    answers["GET /v1/memory/sync"] = value;
+    answers["GET /v1/memory/sync/conflict"] = value;
+    const { unmount } = render(<RoutedKnowledge />);
+    expect(await screen.findByRole("article", { name: "Starting a branch" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Conflict" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    unmount();
+    window.history.replaceState(null, "", FOLDER);
+    render(<RoutedKnowledge />);
+    expect(await shown()).toHaveLength(2);
+  });
+});

@@ -7,6 +7,7 @@ import {
   connectDevice,
   disconnectDevice,
   formatFingerprint,
+  formatLastSeen,
   getDevices,
   putDeviceSettings,
   sendLinkCode,
@@ -30,20 +31,9 @@ import {
   Skeleton,
   Toggle,
 } from "../ui/gr8r";
+import { MemorySyncPanel } from "./settings-memory-sync";
 import { Alert, SettingsPanel, SettingsTabs } from "./settings-pages";
 import "../styles/pages/devices.css";
-
-function formatLastSeen(iso?: string): string {
-  if (!iso) return "";
-  const ms = Date.now() - new Date(iso).getTime();
-  if (!Number.isFinite(ms) || ms < 0) return "";
-  const min = Math.floor(ms / 60000);
-  if (min < 1) return "just now";
-  if (min < 60) return `${min} min ago`;
-  const hrs = Math.floor(min / 60);
-  if (hrs < 24) return `${hrs} h ago`;
-  return new Date(iso).toLocaleDateString();
-}
 
 function formatCountdown(expiresAt: string | undefined, now: number): string {
   if (!expiresAt) return "";
@@ -476,8 +466,9 @@ export function SettingsDevicesPage() {
         <div>
           <h1 style={{ margin: 0, fontSize: 20 }}>Devices</h1>
           <p className="mdv-help" style={{ marginTop: 4 }}>
-            Add laptops manually by Tailscale or LAN address. Paired laptops
-            stay disconnected until you click Connect.
+            Add laptops by Tailscale or LAN address. Shared memory syncs with
+            every linked laptop by itself. Click Connect to use a laptop&apos;s
+            terminals, chats and tools.
           </p>
         </div>
 
@@ -566,10 +557,11 @@ export function SettingsDevicesPage() {
                 ) : (
                   <div className="mdv-row">
                     <p className="mdv-help">
-                      LAN port {selfLanPort} is closed by default and never
-                      broadcasts on Wi-Fi. Click{" "}
-                      <strong>Allow LAN pairing</strong> for a 5-minute window
-                      when pairing or connecting over a local network.
+                      LAN port {selfLanPort} never broadcasts on Wi-Fi. Click{" "}
+                      <strong>Allow LAN pairing</strong> to open it for 5
+                      minutes when pairing or connecting over a local network.
+                      It also stays open, for shared memory only, while a laptop
+                      is linked over LAN and shared memory sync is on.
                     </p>
                   </div>
                 )}
@@ -579,7 +571,7 @@ export function SettingsDevicesPage() {
             <SettingsPanel
               active="devices"
               title="Linked laptops"
-              description="Paired laptops are remembered here. Live sync only runs while a laptop is connected."
+              description="Paired laptops are remembered here. Connect one to use its terminals, chats and tools."
             >
               <div className="mdv-list">
                 {state.peers.length === 0 ? (
@@ -719,10 +711,12 @@ export function SettingsDevicesPage() {
               </div>
             </SettingsPanel>
 
+            {state.peers.length > 0 ? <MemorySyncPanel /> : null}
+
             <SettingsPanel
               active="devices"
-              title="Knowledge and memory"
-              description="Each laptop keeps its own, as today."
+              title="Knowledge and agent memory"
+              description="Each laptop keeps its own. Only shared memory is copied."
             >
               <p className="mdv-help">
                 While a linked laptop is connected, its knowledge shows in

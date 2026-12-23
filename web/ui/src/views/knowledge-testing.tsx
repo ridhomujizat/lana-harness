@@ -89,6 +89,8 @@ export function daemonAnswers(): Answers {
     },
     "GET /v1/knowledge/memory/note": (url: URL) =>
       memoryNotes.find((note) => note.id === url.searchParams.get("id")) || new ApiError(404, "not_found", "gone"),
+    "GET /v1/memory/sync": { enabled: true, self: { id: "d_1", name: "MacBook Pro" }, devices: [], projects: [] },
+    "GET /v1/memory/sync/conflict": { versions: [] },
     "POST /v1/knowledge/memory/publish": { queued: true, duplicate: false, path: "sources/Branch #1.md" },
     "POST /v1/knowledge/clip": { title: "Public article", text: "Clip preview" },
     "POST /v1/knowledge/sources": { path: "sources/Branch notes.md", queued: true },

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ridhomujizat/lana-harness/internal/agenthome"
 	"github.com/ridhomujizat/lana-harness/internal/knowledge"
@@ -64,6 +65,27 @@ func syncProject(ctx context.Context, home string, p Project, result *SyncResult
 		*errs = append(*errs, err)
 		return nil
 	}
+	// With linked laptops an import is one more writer: it must not replace
+	// what another laptop wrote (REQ-MSY-015).
+	var devices *catalogSync
+	if st, err := loadReplica(home, p.ID); err != nil {
+		*errs = append(*errs, err)
+		return nil
+	} else if st != nil && p.ID != "" {
+		if devices, err = openSync(home, p, Device{}); err != nil {
+			*errs = append(*errs, err)
+			return nil
+		}
+		defer func() {
+			err := devices.scan(false)
+			if err == nil {
+				err = devices.commit()
+			}
+			if err != nil {
+				*errs = append(*errs, err)
+			}
+		}()
+	}
 	claimed := map[string]bool{}
 	for _, dir := range p.Imports {
 		if err := ctx.Err(); err != nil {
@@ -105,13 +127,13 @@ func syncProject(ctx context.Context, home string, p Project, result *SyncResult
 				continue
 			}
 			claimed[id] = true
-			syncNote(dir, f.Name(), id, catalog, result)
+			syncNote(dir, f.Name(), id, catalog, devices, result)
 		}
 	}
 	return nil
 }
 
-func syncNote(dir, name, id string, catalog *catalog, result *SyncResult) {
+func syncNote(dir, name, id string, catalog *catalog, devices *catalogSync, result *SyncResult) {
 	_, h, body, err := parseSourceNote(dir, name)
 	if err != nil {
 		result.Invalid++
@@ -127,7 +149,14 @@ func syncNote(dir, name, id string, catalog *catalog, result *SyncResult) {
 		desc := strings.Join(strings.Fields(h.Description), " ")
 		catalogDesc := strings.Join(strings.Fields(ch.Description), " ")
 		if desc == catalogDesc && h.Expires == ch.Expires && body == catalogBody {
+			if devices != nil {
+				devices.st.Sources[id] = sourceHash(desc, h.Expires, body)
+			}
 			result.Unchanged++
+			return
+		}
+		if devices != nil && !devices.sourceMayReplace(id, sourceHash(desc, h.Expires, body), sourceHash(catalogDesc, ch.Expires, catalogBody)) {
+			result.Kept++
 			return
 		}
 		nh := header{Description: desc, Aliases: mergeAliases(ch.Aliases, h.Aliases), Expires: h.Expires}
@@ -137,7 +166,17 @@ func syncNote(dir, name, id string, catalog *catalog, result *SyncResult) {
 			delete(catalog.bySummary, oldKey)
 			deleted = true
 		}
-		_, err = catalog.save(id, "import", nh, body, true)
+		if devices != nil && devices.changedElsewhere(id, sourceHash(catalogDesc, ch.Expires, catalogBody)) {
+			var text []byte
+			if text, err = catalog.render(id, "import", nh, body, true); err == nil {
+				devices.addVersion(id, string(text))
+			}
+		} else {
+			_, err = catalog.save(id, "import", nh, body, true)
+		}
+		if err == nil && devices != nil {
+			devices.st.Sources[id] = sourceHash(desc, h.Expires, body)
+		}
 		if err != nil && deleted {
 			catalog.bySummary[oldKey] = id
 		}
@@ -161,8 +200,16 @@ func syncNote(dir, name, id string, catalog *catalog, result *SyncResult) {
 		result.Kept++
 		return
 	}
+	source := sourceHash(strings.Join(strings.Fields(h.Description), " "), h.Expires, body)
+	if devices != nil && devices.st.Notes[id] != nil && devices.st.Sources[id] == source {
+		result.Kept++ // deleted here since the last import of the same text
+		return
+	}
 	nh := header{Description: h.Description, Aliases: h.Aliases, Expires: h.Expires}
 	_, err = catalog.save(id, "import", nh, body, false)
+	if err == nil && devices != nil {
+		devices.st.Sources[id] = source
+	}
 	switch {
 	case err == nil:
 		result.Imported++
@@ -173,6 +220,48 @@ func syncNote(dir, name, id string, catalog *catalog, result *SyncResult) {
 	default:
 		result.Invalid++
 	}
+}
+
+func sourceHash(description, expires, body string) string {
+	return hashText(description + "\x00" + expires + "\x00" + body)
+}
+
+// sourceMayReplace reports whether the source text is news for the catalog. An
+// unchanged source never undoes an edit made since its last import.
+func (s *catalogSync) sourceMayReplace(id, source, catalog string) bool {
+	last := s.st.Sources[id]
+	if last == "" {
+		// First look at this source: a note from another laptop wins, and the
+		// source counts again when it changes.
+		if rec := s.st.Notes[id]; rec != nil && len(rec.Versions) > 0 && rec.Versions[0].Device != s.device.ID {
+			s.st.Sources[id] = source
+			return false
+		}
+		s.st.Sources[id] = catalog
+		return true
+	}
+	return last != source
+}
+
+// changedElsewhere reports whether the catalog no longer holds the last import.
+func (s *catalogSync) changedElsewhere(id, catalog string) bool {
+	return s.st.Notes[id] != nil && s.st.Sources[id] != catalog
+}
+
+// addVersion puts a source text next to the version in the note file, as a
+// conflict. It replaces the previous text of the same source.
+func (s *catalogSync) addVersion(id, text string) {
+	have := s.versions(id)
+	v := Version{Revision: revision([]byte(text)), Content: text, Time: time.Now().UTC()}
+	base := clock(nil)
+	for _, old := range have {
+		h, body, err := parseCatalogNote(id+".md", []byte(old.Content))
+		if err == nil && s.st.Sources[id] == sourceHash(strings.Join(strings.Fields(h.Description), " "), h.Expires, body) {
+			base = old.Clock
+		}
+	}
+	s.stamp(&v, base, have)
+	s.st.Notes[id].Versions = mergeVersions(have, []Version{v})
 }
 
 func parseCatalogNote(name string, data []byte) (header, string, error) {
