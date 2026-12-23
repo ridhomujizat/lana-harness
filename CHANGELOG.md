@@ -7,6 +7,15 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.47] - 2026-12-23
+
+### Fixed
+
+- Workbench terminals of a linked laptop: a dropped file is sent to that laptop and typed as its path, instead of being ignored.
+- Pasting a screenshot or a file into a Workbench terminal types its path, on this laptop and on a linked one.
+- Text that a program in a Workbench terminal copies (OSC 52) reaches the clipboard of the laptop you sit at.
+- Ctrl+Shift+C copies the selection of a Workbench terminal on Linux. Option+drag (Shift+drag on Linux) selects text while a program uses the mouse.
+
 ## [0.6.0-beta.46] - 2026-12-23
 
 ### Added
