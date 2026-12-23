@@ -43,6 +43,7 @@ export const SETTINGS_TABS = [
   "devices",
   "secrets",
   "config",
+  "hooks",
   "audit",
 ] as const;
 export const LEGACY_SETTINGS_TABS = ["agents", "skills"] as const;

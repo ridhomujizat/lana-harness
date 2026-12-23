@@ -26,8 +26,7 @@ import { SettingsUpdatesSection } from "./settings-updates";
 /* Settings > General (REQ-WEB-054). The theme choice of REQ-WEB-031 stays here;
    the daemon, web dashboard, and about sections come from API-WEB-022,
    API-WEB-024, API-WEB-029, and API-WEB-013. "Change password" (REQ-WLG-007,
-   API-WLG-007) sets a new password and signs out the other browsers. The
-   Workbench section holds the agent hook switch (spec 77 REQ-WRA-009). */
+   API-WLG-007) sets a new password and signs out the other browsers. */
 
 const MIN_PASSWORD = 8;
 const SHORT_PASSWORD_TEXT = "Use at least 8 characters.";

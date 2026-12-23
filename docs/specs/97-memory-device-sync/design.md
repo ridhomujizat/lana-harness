@@ -84,6 +84,24 @@ effect while `enabled` is false. Without a linked laptop `devices` is empty and 
 - **API-MSY-014** `POST /v1/memory/sync/resolve` `{"project", "id", "keep": "<revision>", "seen": ["<revision>", …]}` → 200 `{}`.
   409 `conflict` when the versions are not the ones in `seen`; read them again.
 
+## Coding agents (r2)
+
+- **API-MSY-015** `GET /v1/coding-agents` →
+  `{"allowed": true, "projects": 3, "agents": [{"id": "claude"|"codex"|"agy", "state": "installed"|"outdated"|"none"|"absent", "missing": ["workbench", "memory"], "error"?}]}`.
+- **API-MSY-016** `PUT /v1/coding-agents` `{"id", "install": bool}` → API-MSY-015, with a failure in `error` of that agent.
+  409 `not_allowed` on a dev, scratch or test daemon.
+- `workbench/agent-hook.json` is `{"enabled": true, "off": ["codex"]}`: `off` lists the agents that stay out. The Workbench
+  notice (`PUT /v1/workbench/agent-hook`) still turns on all of them.
+
+| Agent | Hook, per account | MCP server |
+| --- | --- | --- |
+| Claude Code | `settings.json` | `.claude.json`, copied to accounts by spec 81 |
+| Codex | `hooks.json` | `config.toml`, linked to accounts by spec 88 |
+| Antigravity | `hooks.json` | `mcp_config.json`, linked to accounts by spec 77 |
+
+`internal/memoryagents` compares and writes them. In `config.toml` it replaces only the `lana-memory` tables, and it writes
+nothing unless the rest of the file still parses to the same values.
+
 ## Settings from the terminal
 
 `lana memory sync on|off [--all]`, `lana memory status` (with a line per laptop), `lana memory conflicts`,

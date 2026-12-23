@@ -2599,3 +2599,35 @@ button.settings-memory-agent-row:hover .settings-memory-agent-chevron {
     min-height: 44px;
   }
 }
+
+/* Settings > Hooks (spec 97). */
+.coding-agent-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.coding-agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-2);
+}
+
+.coding-agent-error {
+  margin: 4px 0 0;
+  color: var(--red);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.sblock > .coding-agent-error,
+.coding-agent-note {
+  margin: 0;
+  padding: 12px 18px;
+}
+
+.coding-agent-note {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}

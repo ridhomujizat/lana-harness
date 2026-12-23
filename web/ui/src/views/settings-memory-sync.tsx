@@ -178,7 +178,13 @@ export function MemorySyncPanel() {
     <SettingsPanel
       active="devices"
       title="Shared memory"
-      description="Notes that your coding agents and Lana share in a project. Linked laptops keep them the same by themselves, also while they are not connected above."
+      description={
+        <>
+          Notes that your coding agents and Lana share in a project. Linked laptops keep them the same by themselves, also
+          while they are not connected above. Connect Claude Code, Codex and Antigravity in{" "}
+          <a href="#/settings/hooks">Settings › Hooks</a>.
+        </>
+      }
       actions={
         <Button
           variant="secondary"
