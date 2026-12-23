@@ -1227,6 +1227,14 @@
   user-select: none;
 }
 
+/* Touch devices get 16px fields (gr8r/base.css), so the visible text behind
+   the field must be 16px too, or the caret drifts away from it. */
+@media (pointer: coarse) {
+  .wbc-backdrop {
+    font-size: 16px;
+  }
+}
+
 .wbc-pill {
   position: relative;
   /* Vertical padding on an inline box does not move the text, so the
