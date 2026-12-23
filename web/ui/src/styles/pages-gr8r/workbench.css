@@ -854,6 +854,31 @@
   font-weight: 500;
 }
 
+/* Touch devices show the key bar under a desktop pane too: it sits in the
+   pane's flow (no safe-area pad), keys stay at their natural width and scroll
+   sideways in a narrow split while the keyboard toggle stays put. */
+.wb-keybar.is-pane {
+  flex: none;
+  justify-content: flex-start;
+  padding: 6px 10px;
+  border-radius: 0 0 13px 13px;
+}
+
+.wb-keybar.is-pane .wb-keybar-keys {
+  flex: 0 1 auto;
+  justify-content: flex-start;
+}
+
+.wb-keybar.is-pane button {
+  flex: none;
+  height: 36px;
+  min-width: 44px;
+}
+
+.wb-keybar.is-pane .wb-keybar-done {
+  min-width: 44px;
+}
+
 .wb-size-bar {
   display: flex;
   align-items: center;
