@@ -7,15 +7,23 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.43] - 2026-12-23
+
 ### Added
 
 - Share local project memory across Lana agents, Claude Code, Codex and Antigravity with `lana memory`. Import Claude notes, recall short summaries on demand, and use MCP to read and edit versioned notes.
 - Other agent harnesses can list and call tools from Lana's configured MCP servers through one stdio command, `lana mcp proxy [server ...]`.
 - Find a note by the text inside it: ⌘K in Knowledge searches wiki pages, journals, sources and shared memory.
+- Knowledge can add sources in the app: write a note, preview and save a public article, upload files, and edit the wiki rules.
+- Tablets get the Workbench key bar (Esc, Tab, Ctrl, arrows) under the focused terminal.
 
 ### Changed
 
 - Knowledge is a place to read: a file tree, tabs, a text column with outline, nearby notes and backlinks, and link previews. Graph, Review and Activity are views in the same page, and a phone shows the files or one note. Links to Knowledge pages still work.
+
+### Fixed
+
+- The Workbench chat caret stays on the text on touch tablets.
 
 ## [0.6.0-beta.42] - 2026-12-22
 
