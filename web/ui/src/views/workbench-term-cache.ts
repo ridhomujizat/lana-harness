@@ -9,6 +9,7 @@ import type { MutableRefObject } from "react";
 import { LAYOUT_SETTLED, layoutAnimating } from "../app/layout-motion";
 import { wbKey } from "./workbench-device";
 import { attachURL, uploadWorkbenchDrops, type AttachMode } from "../api/workbench";
+import { copyText, isCopyKey, osc52Text, pastedFiles } from "./workbench-clipboard";
 import { dropText, openTerminalLink, takeNativeDragPaths, terminalKey, type NativeDrag } from "./workbench-model";
 import { splitReplay, startsWithSizeMarker } from "./workbench-replay";
 import { createIIPSizer } from "./workbench-iip";
@@ -176,6 +177,9 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
     scrollback: 5000,
     allowProposedApi: true,
     macOptionIsMeta: true,
+    /* Option+drag selects text while a program (Claude Code, vim) has the
+       mouse, as in iTerm2; Shift+drag does it on Linux. */
+    macOptionClickForcesSelection: true,
     linkHandler: {
       /* A file:// OSC 8 link goes to the preview on ⌘/Ctrl+click (a tap on
          touch); everything else keeps opening in a new tab (REQ-WP-010). */
@@ -401,11 +405,25 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
   /* macOS terminal keys (Shift+Enter newline, Cmd/Option editing). The browser
      default is cancelled too: Cmd+Left would go back in history. */
   term.attachCustomKeyEventHandler((e) => {
+    if (isCopyKey(e) && (term.hasSelection() || e.ctrlKey)) {
+      e.preventDefault();
+      if (e.type === "keydown" && term.hasSelection()) void copyText(term.getSelection());
+      return false;
+    }
     const seq = terminalKey(e);
     if (seq === null) return true;
     e.preventDefault();
     if (e.type === "keydown") send(seq);
     return false;
+  });
+
+  /* A program that copies (OSC 52) reaches the clipboard here, also from a
+     linked laptop. The replayed history must not copy again, nor a pane that
+     the owner does not see. */
+  const copySub = term.parser.registerOscHandler(52, (data) => {
+    const text = osc52Text(data);
+    if (text !== null && !replaying && shown && document.hasFocus()) void copyText(text);
+    return true;
   });
 
   const dataSub = term.onData((data) => {
@@ -704,6 +722,21 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
     term.focus();
     term.paste(text);
   };
+  /* Files go to the laptop the program runs on; it reads them there. fallback
+     is typed when the upload fails (too large, control locked). */
+  const typeFiles = (files: File[], fallback: string) => {
+    uploadWorkbenchDrops(files, device)
+      .then((paths) => typeDrop(dropText(paths)))
+      .catch(() => typeDrop(fallback));
+  };
+  /* xterm pastes text only. A pasted screenshot or file works like a drop. */
+  const paste = (e: ClipboardEvent) => {
+    const files = mode === "control" ? pastedFiles(e.clipboardData) : [];
+    if (files.length === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    typeFiles(files, e.clipboardData!.getData("text/plain"));
+  };
   const drop = (e: DragEvent) => {
     const dt = e.dataTransfer;
     dragHover.end();
@@ -712,24 +745,14 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
     e.stopPropagation();
     const holder = window as unknown as { lanaNativeDrag?: NativeDrag | null };
     if (dragHasFiles(dt)) {
-      // Never leak local file paths or upload dropped files to the wrong daemon
-      // when attached to a remote laptop terminal (spec 95).
-      if (device) {
-        holder.lanaNativeDrag = null;
-        return;
-      }
       const native = takeNativeDragPaths(holder, Date.now());
-      if (native) {
+      /* The app's paths are on this laptop: a linked one gets the files. */
+      if (native && !device) {
         typeDrop(dropText(native));
         return;
       }
       const files = Array.from(dt!.files);
-      if (files.length === 0) return;
-      uploadWorkbenchDrops(files)
-        .then((paths) => typeDrop(dropText(paths)))
-        .catch(() => {
-          /* The upload failed (too large, control locked): nothing is typed. */
-        });
+      if (files.length > 0) typeFiles(files, "");
       return;
     }
     holder.lanaNativeDrag = null;
@@ -739,6 +762,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
   host.addEventListener("dragover", dragOver);
   host.addEventListener("dragleave", dragLeave);
   host.addEventListener("drop", drop);
+  host.addEventListener("paste", paste, true);
   host.addEventListener("mousedown", focusHandler);
   host.addEventListener("touchstart", focusHandler, { passive: true });
   window.addEventListener("focus", windowFocus);
@@ -828,11 +852,13 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
     host.removeEventListener("dragover", dragOver);
     host.removeEventListener("dragleave", dragLeave);
     host.removeEventListener("drop", drop);
+    host.removeEventListener("paste", paste, true);
     host.removeEventListener("touchstart", touchStart);
     host.removeEventListener("touchmove", touchMove);
     host.removeEventListener("touchend", touchEnd);
     host.removeEventListener("touchcancel", touchEnd);
     dataSub.dispose();
+    copySub.dispose();
     binarySub.dispose();
     resizeSub.dispose();
     linkProvider.dispose();
