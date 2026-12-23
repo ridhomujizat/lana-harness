@@ -41,6 +41,9 @@ type PathManager struct {
 
 	mu       sync.Mutex
 	lastGood map[string]Endpoint
+	// lan keeps one transport per certificate. A new one for each request
+	// would leave its idle connection open.
+	lan map[string]*http.Transport
 }
 
 // NewPathManager creates a PathManager. tsBase nil uses http.DefaultTransport.
@@ -53,6 +56,7 @@ func NewPathManager(store *Store, tsBase http.RoundTripper) *PathManager {
 		tsBase:    tsBase,
 		lanDialer: defaultLANTransport,
 		lastGood:  map[string]Endpoint{},
+		lan:       map[string]*http.Transport{},
 	}
 }
 
@@ -60,6 +64,7 @@ func NewPathManager(store *Store, tsBase http.RoundTripper) *PathManager {
 func (pm *PathManager) SetLANTransportFactory(fn func(pinSHA256 string, timeout time.Duration) *http.Transport) {
 	pm.mu.Lock()
 	pm.lanDialer = fn
+	pm.lan = map[string]*http.Transport{}
 	pm.mu.Unlock()
 }
 
@@ -73,7 +78,7 @@ func (pm *PathManager) Candidates(peer Peer) []Endpoint {
 	switch mode {
 	case ConnectionLAN:
 		if peer.LANPort > 0 && peer.CertSHA256 != "" {
-			tr := pm.lanDialer(peer.CertSHA256, timeout)
+			tr := pm.lanTransport(peer.CertSHA256, timeout)
 			for _, ip := range peer.LANAddrs {
 				ordered = append(ordered, Endpoint{
 					Path:      PathLAN,
@@ -107,6 +112,17 @@ func (pm *PathManager) Candidates(peer Peer) []Endpoint {
 		}
 	}
 	return ordered
+}
+
+func (pm *PathManager) lanTransport(pin string, timeout time.Duration) *http.Transport {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	tr := pm.lan[pin]
+	if tr == nil {
+		tr = pm.lanDialer(pin, timeout)
+		pm.lan[pin] = tr
+	}
+	return tr
 }
 
 // Remember records ep as the last working endpoint for peerID.
@@ -191,5 +207,6 @@ func defaultLANTransport(pinSHA256 string, timeout time.Duration) *http.Transpor
 			},
 		},
 		ForceAttemptHTTP2: false,
+		IdleConnTimeout:   90 * time.Second,
 	}
 }

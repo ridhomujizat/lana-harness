@@ -29,6 +29,7 @@ type ReadInput struct {
 	Query  string `json:"query,omitempty"`
 	ID     string `json:"id,omitempty"`
 	Offset int    `json:"offset,omitempty"`
+	Status bool   `json:"status,omitempty"`
 }
 type WriteInput struct {
 	ID          string   `json:"id"`
@@ -93,6 +94,19 @@ func (c Client) Read(in ReadInput) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if in.Status {
+		if in.ID != "" || in.Query != "" || in.Offset != 0 {
+			return "", errors.New("status takes no other field")
+		}
+		lines, err := StatusLines(c.Home, p.ID)
+		if err != nil {
+			return "", err
+		}
+		if len(lines) == 0 {
+			return "No linked laptops. These notes are only on this laptop.", nil
+		}
+		return strings.Join(lines, "\n"), nil
+	}
 	if in.ID == "" {
 		if strings.TrimSpace(in.Query) == "" || in.Offset != 0 {
 			return "", errors.New("provide a query or id")
@@ -103,19 +117,26 @@ func (c Client) Read(in ReadInput) (string, error) {
 		}
 		text := Render(Rank(in.Query, notes))
 		if text == "" {
-			return "No matching notes.", nil
+			text = "No matching notes."
 		}
-		return text, nil
+		return text + staleNote(c.Home, p.ID), nil
 	}
 	if in.Query != "" || in.Offset < 0 {
 		return "", errors.New("provide one id and a nonnegative offset")
 	}
-	id, err := noteID(in.ID)
+	name, rev, other := strings.Cut(in.ID, "@")
+	id, err := noteID(name)
 	if err != nil {
 		return "", err
 	}
-	data, err := readRegular(filepath.Join(p.Directory, id+".md"), maxBytes)
-	if err != nil {
+	var data []byte
+	if other {
+		text, err := otherVersion(c.Home, p.ID, id, rev)
+		if err != nil {
+			return "", err
+		}
+		data = []byte(text)
+	} else if data, err = readRegular(filepath.Join(p.Directory, id+".md"), maxBytes); err != nil {
 		return "", errors.New("note unavailable")
 	}
 	if secretlike.Match(string(data)) {
@@ -130,6 +151,10 @@ func (c Client) Read(in ReadInput) (string, error) {
 	if end < len(runes) {
 		tail = fmt.Sprintf("\n[next offset %d]", end)
 	}
+	if other {
+		return fmt.Sprintf("%s other version %s, not editable\n%s%s", id, rev, string(runes[in.Offset:end]), tail), nil
+	}
+	tail += conflictNote(c.Home, p.ID, id) + staleNote(c.Home, p.ID)
 	return fmt.Sprintf("%s revision %s\n%s%s", id, revision(data), string(runes[in.Offset:end]), tail), nil
 }
 
@@ -237,50 +262,59 @@ func catalogForWrite(dir string) (*catalog, error) {
 
 // save is called under the shared lock. Imports only create, never replace.
 func (c *catalog) save(id, source string, h header, body string, exists bool) (string, error) {
+	data, err := c.render(id, source, h, body, exists)
+	if err != nil {
+		return "", err
+	}
+	if err := webfiles.AtomicWriteMode(filepath.Join(c.dir, id+".md"), data, 0600); err != nil {
+		return "", err
+	}
+	c.bySummary[normalize(h.Description)] = id
+	if !exists {
+		c.count++
+	}
+	return id + " revision " + revision(data), nil
+}
+
+// render checks a note and returns the text of its file.
+func (c *catalog) render(id, source string, h header, body string, exists bool) ([]byte, error) {
 	if !exists {
 		for _, dir := range []string{c.dir, filepath.Join(c.dir, ".archive")} {
 			if _, err := os.Lstat(filepath.Join(dir, id+".md")); err == nil {
-				return "", errDuplicate
+				return nil, errDuplicate
 			} else if !errors.Is(err, os.ErrNotExist) {
-				return "", err
+				return nil, err
 			}
 		}
 		if c.count >= maxFiles {
-			return "", errors.New("catalog full, archive old notes first")
+			return nil, errors.New("catalog full, archive old notes first")
 		}
 	}
 	h.Description = strings.Join(strings.Fields(h.Description), " ")
 	if h.Description == "" || utf8.RuneCountInString(h.Description) > 1024 {
-		return "", errors.New("provide a description of 1 to 1024 characters")
+		return nil, errors.New("provide a description of 1 to 1024 characters")
 	}
 	key := normalize(h.Description)
 	if other, ok := c.bySummary[key]; ok && other != id {
-		return "", fmt.Errorf("%w: %s", errDuplicate, other)
+		return nil, fmt.Errorf("%w: %s", errDuplicate, other)
 	}
 	h.Updated = time.Now().UTC().Format(time.RFC3339Nano)
 	h.Source = source
 	front, err := yaml.Marshal(h)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if len(front)+8 > maxHeader {
-		return "", errors.New("note header too large")
+		return nil, errors.New("note header too large")
 	}
 	data := []byte("---\n" + string(front) + "---\n\n" + body)
 	if len(data) > maxBytes {
-		return "", errors.New("note exceeds 128 KiB")
+		return nil, errors.New("note exceeds 128 KiB")
 	}
 	if secretlike.Match(string(data)) {
-		return "", errSecret
+		return nil, errSecret
 	}
-	if err := webfiles.AtomicWriteMode(filepath.Join(c.dir, id+".md"), data, 0600); err != nil {
-		return "", err
-	}
-	c.bySummary[key] = id
-	if !exists {
-		c.count++
-	}
-	return id + " revision " + revision(data), nil
+	return data, nil
 }
 
 type ImportResult struct{ Imported, Duplicate, Invalid, Sensitive int }

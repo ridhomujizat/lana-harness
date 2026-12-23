@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -311,4 +312,66 @@ func TestMemorySyncLoopCancelled(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("runMemorySync did not return after cancel")
 	}
+}
+
+func TestMemorySyncCommands(t *testing.T) {
+	home, c := memoryBind(t, sharedmemory.Project{})
+	t.Chdir(c.Workspace)
+	memorySilenceStderr(t)
+	run := func(want int, args ...string) string {
+		t.Helper()
+		out, code := captureStdout(t, func() int { return cmdMemory(args) })
+		if code != want {
+			t.Fatalf("%v: exit %d, output %s", args, code, out)
+		}
+		return out
+	}
+	if out := run(0, "status"); strings.Contains(out, "Sync  ") {
+		t.Fatal("no linked laptop, no sync line", out)
+	}
+	nix := sharedmemory.Device{ID: "d_nix", Name: "nix"}
+	service := sharedmemory.NewSyncService(home, func() sharedmemory.Device { return sharedmemory.Device{ID: "d_mac", Name: "mac"} },
+		func() []sharedmemory.Device { return []sharedmemory.Device{nix} }, nil)
+	body := "from mac"
+	if _, err := c.Write(sharedmemory.WriteInput{ID: "note", Description: "Note", Body: &body}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Check(nix, sharedmemory.CheckRequest{Protocol: sharedmemory.SyncProtocol, Projects: map[string]string{"testing": ""}}); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(0, "status"); !strings.Contains(out, "Sync  nix: pending") || !strings.Contains(out, "1 change") {
+		t.Fatal(out)
+	}
+	run(0, "sync", "off")
+	if out := run(0, "status"); !strings.Contains(out, "Sync is off on this laptop") {
+		t.Fatal(out)
+	}
+	run(0, "sync", "on")
+	run(0, "sync", "off", "--all")
+	run(0, "sync", "on", "--all")
+	run(1, "sync", "maybe")
+
+	text := "---\ndescription: Note\n---\n\nfrom nix"
+	item := fmt.Sprintf(`{"protocol":1,"project":"testing","items":[{"id":"note","versions":[{"clock":{"n":1},"change":"n:1","revision":%q,"device":"d_nix","device_name":"nix","time":"2026-01-01T00:00:00Z","content":%q}]}]}`,
+		fmt.Sprintf("%x", sha256.Sum256([]byte(text)))[:24], text)
+	var in sharedmemory.ExchangeRequest
+	if err := json.Unmarshal([]byte(item), &in); err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := service.Exchange(nix, in); err != nil || len(resp.Refused) != 0 {
+		t.Fatal(resp, err)
+	}
+	out := run(0, "conflicts")
+	if !strings.Contains(out, "nix") || !strings.Contains(out, "mac") || !strings.Contains(out, "(in use)") {
+		t.Fatal(out)
+	}
+	run(1, "resolve", "note", "wrong")
+	run(0, "resolve", "note", in.Items[0].Versions[0].Revision)
+	if out := run(0, "read", "note"); !strings.Contains(out, "from nix") {
+		t.Fatal(out)
+	}
+	if out := run(0, "conflicts"); !strings.Contains(out, "No conflicts") {
+		t.Fatal(out)
+	}
+	run(1, "resolve", "note", "wrong")
 }

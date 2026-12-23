@@ -12,6 +12,7 @@ import (
 
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/devices"
+	"github.com/ridhomujizat/lana-harness/internal/sharedmemory"
 	"github.com/ridhomujizat/lana-harness/internal/webfiles"
 )
 
@@ -64,6 +65,7 @@ type DevicesRuntime struct {
 	Tools     PeerToolRunner
 	Knowledge PeerKnowledge
 	Providers PeerProviderCopier
+	Memory    *sharedmemory.SyncService
 	OnConfig  func(core.DevicesConfig)
 	// Counts returns live local agent and space counts for GET /v1/peer/status.
 	Counts func(ctx context.Context) devices.Counts
@@ -212,6 +214,8 @@ func (s *Server) registerPeerRoutesOnMux(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/peer/providers", s.requirePeer(s.handlePeerProviders))
 	mux.HandleFunc("POST /v1/peer/knowledge/search", s.requirePeer(s.handlePeerKnowledgeSearch))
 	mux.HandleFunc("GET /v1/peer/knowledge/read", s.requirePeer(s.handlePeerKnowledgeRead))
+	mux.HandleFunc("POST "+peerMemoryPrefix+"check", s.requirePeer(s.handlePeerMemoryCheck))
+	mux.HandleFunc("POST "+peerMemoryPrefix+"exchange", s.requirePeer(s.handlePeerMemoryExchange))
 }
 
 func (s *Server) registerPeerRoutes() {

@@ -377,6 +377,18 @@ func (c *Client) CopyProvider(ctx context.Context, peer Peer, name string, cfg a
 	return resp.Name, nil
 }
 
+// memoryPath is the prefix of the shared memory routes (spec 97). They run
+// whether or not the owner connected the laptop.
+const memoryPath = "/v1/peer/memory/"
+
+// Memory calls POST /v1/peer/memory/<step>. A failure does not disconnect the
+// laptop, since terminals and chats have their own checks.
+func (c *Client) Memory(ctx context.Context, peer Peer, step string, timeout time.Duration, in, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return c.doPeerJSON(ctx, peer, http.MethodPost, memoryPath+step, in, out)
+}
+
 // Transport returns the endpoint (base URL + RoundTripper) for proxying to peer.
 func (c *Client) Transport(peer Peer) (Endpoint, error) {
 	return c.Paths.BestEndpoint(peer)
@@ -385,7 +397,7 @@ func (c *Client) Transport(peer Peer) (Endpoint, error) {
 func (c *Client) doPeerJSON(ctx context.Context, peer Peer, method, path string, body, out any) error {
 	cands := c.Paths.Candidates(peer)
 	if len(cands) == 0 {
-		if c.OnFailed != nil {
+		if c.OnFailed != nil && !strings.HasPrefix(path, memoryPath) {
 			c.OnFailed(peer.ID)
 		}
 		return ErrLaptopOffline
@@ -418,7 +430,7 @@ func (c *Client) doPeerJSON(ctx context.Context, peer Peer, method, path string,
 	}
 	// Status polls are managed by Monitor.recordFailure (OfflineThreshold = 3);
 	// do not immediately disconnect on a single poll failure.
-	if c.OnFailed != nil && path != "/v1/peer/disconnect" && path != "/v1/peer/status" {
+	if c.OnFailed != nil && path != "/v1/peer/disconnect" && path != "/v1/peer/status" && !strings.HasPrefix(path, memoryPath) {
 		c.OnFailed(peer.ID)
 	}
 	if lastErr != nil {

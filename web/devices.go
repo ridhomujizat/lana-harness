@@ -601,6 +601,12 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := rt.Monitor.SyncPeer(updated)
+	if rt.LAN != nil {
+		_ = rt.LAN.Reconcile() // memory sync may start or stop using the LAN
+	}
+	if rt.Memory != nil {
+		rt.Memory.Wake()
+	}
 	writeJSON(w, http.StatusOK, st)
 }
 

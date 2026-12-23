@@ -10,6 +10,7 @@ const (
 	FeatureTools      = "tools"
 	FeatureKnowledge  = "knowledge"
 	FeatureRouterCopy = "router_copy"
+	FeatureMemorySync = "memory_sync" // spec 97
 )
 
 // LocalFeatures returns the ordered list of features supported by this build.
@@ -20,6 +21,7 @@ func LocalFeatures() []string {
 		FeatureTools,
 		FeatureKnowledge,
 		FeatureRouterCopy,
+		FeatureMemorySync,
 	}
 }
 

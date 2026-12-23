@@ -119,6 +119,18 @@ export function formatFingerprint(hex?: string): string {
   return clean.match(/.{1,4}/g)?.join(" ") ?? clean;
 }
 
+export function formatLastSeen(iso?: string): string {
+  if (!iso) return "";
+  const ms = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  const min = Math.floor(ms / 60000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  const hrs = Math.floor(min / 60);
+  if (hrs < 24) return `${hrs} h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
 export function getDevices(): Promise<DevicesState> {
   return request<DevicesState>("GET", "/v1/devices");
 }

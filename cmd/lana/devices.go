@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -78,16 +79,25 @@ func setupDevices(ctx context.Context, home string, cfg core.DevicesConfig, rt *
 	client.OnFailed = mon.MarkFailed
 	client.OnUnknown = mon.MarkUnlinkedRemotely
 
+	// Spec 97: shared memory syncs with every linked laptop, connected or not.
+	memory := web.NewMemorySync(home, store, client)
+	usesLAN := func() bool {
+		return memory.Active() && slices.ContainsFunc(store.Peers(), func(p devices.Peer) bool { return devices.AllowsLAN(p.Connection) })
+	}
+
 	var lanSrv *devices.LANServer
 	if cert != nil {
 		lanSrv = devices.NewLANServer(store, cert, cfg.LanPort, version, webServer.PeerLANHandler())
 		lanSrv.SetBus(bus)
 		lanSrv.SetHasActiveLAN(mon.HasConnectedLAN)
-		mon.OnConnectionChange = func() {
+		lanSrv.SetHasMemorySync(usesLAN)
+		reconcile := func() {
 			if err := lanSrv.Reconcile(); err != nil {
 				slog.Warn("devices: LAN listener reconcile failed", "error", err)
 			}
 		}
+		mon.OnConnectionChange = reconcile
+		memory.OnChange = reconcile
 	}
 
 	reg := rt.ToolRegistry()
@@ -125,6 +135,7 @@ func setupDevices(ctx context.Context, home string, cfg core.DevicesConfig, rt *
 		Tools:     toolRunner,
 		Knowledge: peerKnowledge,
 		Providers: &daemonProviderCopier{home: home},
+		Memory:    memory,
 		OnConfig: func(next core.DevicesConfig) {
 			if lt != nil {
 				lt.SetUseLinked(next.UseLinked)
@@ -143,6 +154,8 @@ func setupDevices(ctx context.Context, home string, cfg core.DevicesConfig, rt *
 			slog.Warn("devices: LAN listener failed to start", "error", err)
 		}
 	}
+
+	go memory.Run(ctx)
 
 	return func() {
 		if lanSrv != nil {

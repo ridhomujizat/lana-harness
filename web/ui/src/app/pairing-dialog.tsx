@@ -90,7 +90,8 @@ export function PairingDialog() {
       </div>
       <p className="mdv-help" style={{ marginTop: 8 }}>
         Type this code on {request.from_name} to pair the two laptops. After
-        pairing, laptops stay disconnected until you click Connect.
+        pairing, shared memory syncs by itself. Terminals, chats and tools wait
+        until you click Connect.
       </p>
       <div className="mdv-pair-code" data-testid="pairing-code">
         {formatCode(request.code)}

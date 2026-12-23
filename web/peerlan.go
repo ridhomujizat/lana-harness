@@ -17,6 +17,8 @@ import (
 //     user explicitly enabled "Allow LAN pairing" (5-minute window).
 //   - Authenticated peer routes require a valid Lana-Peer secret belonging to
 //     a peer configured for LAN (never a Tailscale-only peer).
+//   - While the listener is open for shared memory alone, only the memory
+//     routes answer (spec 97 REQ-MSY-031).
 func (s *Server) PeerLANHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rt := s.devicesRuntime()
@@ -39,7 +41,10 @@ func (s *Server) PeerLANHandler() http.Handler {
 			if !ok {
 				return
 			}
-			if rt.LAN != nil && path != "/v1/peer/disconnect" && path != "/v1/peer/unlink" {
+			if rt.LAN != nil && path != "/v1/peer/disconnect" && path != "/v1/peer/unlink" && !isPeerMemoryPath(path) {
+				if !lanPeerRoutesOpen(w, rt) {
+					return
+				}
 				rt.LAN.TouchInbound(peer.ID)
 			}
 			ctx := context.WithValue(r.Context(), peerContextKey, peerIdentity{ID: peer.ID, Name: peer.Name, FromLAN: true})
@@ -57,6 +62,9 @@ func (s *Server) PeerLANHandler() http.Handler {
 				return
 			}
 			if rt.LAN != nil {
+				if !lanPeerRoutesOpen(w, rt) {
+					return
+				}
 				rt.LAN.TouchInbound(peer.ID)
 			}
 			ctx := context.WithValue(r.Context(), peerContextKey, peerIdentity{ID: peer.ID, Name: peer.Name, FromLAN: true})
@@ -65,6 +73,15 @@ func (s *Server) PeerLANHandler() http.Handler {
 		}
 		http.NotFound(w, r)
 	})
+}
+
+// lanPeerRoutesOpen writes the refusal when it returns false.
+func lanPeerRoutesOpen(w http.ResponseWriter, rt *DevicesRuntime) bool {
+	if rt.LAN.PeerRoutesOpen() {
+		return true
+	}
+	writeAPIError(w, http.StatusForbidden, "not_connected", "This laptop only syncs shared memory now. Click Connect or Allow LAN pairing in Settings → Devices on it.")
+	return false
 }
 
 func authenticateLANPeer(w http.ResponseWriter, r *http.Request, rt *DevicesRuntime) (devices.Peer, bool) {
