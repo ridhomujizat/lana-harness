@@ -1371,8 +1371,9 @@ function PhoneWorkbench(props: PhoneProps) {
             ) : null}
             <div className="wb-term-host" style={{ width: "100%", height: "100%" }}>
             <TermPane
-              key={current + ":" + (session?.pid ?? 0) + ":" + access.mode}
+              key={wbKey(current, device) + ":" + (session?.pid ?? 0) + ":" + access.mode}
               sessionId={current}
+              device={device}
               mode={access.mode}
               pid={session?.pid ?? 0}
               onControlLost={access.onControlLost}
