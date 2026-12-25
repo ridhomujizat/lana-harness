@@ -263,6 +263,68 @@
   color: var(--text);
 }
 
+/* An answered or unavailable ask_user call in the chat: the question and the
+   owner's reply, always visible (never collapsed). */
+.turn-question {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 2px 0 6px;
+}
+.turn-question-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.turn-question-title,
+.turn-question-text,
+.turn-question-body,
+.turn-question-muted,
+.turn-question-answer {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.turn-question-title,
+.turn-question-text {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.turn-question-title {
+  font-weight: 500;
+}
+.turn-question-body,
+.turn-question-answer {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+.turn-question-muted {
+  color: var(--text-4);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+.turn-question-answer {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+}
+.turn-question-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.turn-question-line {
+  overflow-wrap: anywhere;
+}
+
 /* API-WF-005: the muted "via workflow …" line above an out-of-band message.
    API reply: it carries the Reply action of a sourced message. */
 .turn-via {
