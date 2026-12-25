@@ -67,8 +67,11 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* A solid highlight with its own text colour: a tint of the accent vanished on
+   the dark surfaces, and muted or accent text would not show on a highlight. */
 ::selection {
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--blue) 40%, var(--surface));
+  color: var(--text);
 }
 
 h1,

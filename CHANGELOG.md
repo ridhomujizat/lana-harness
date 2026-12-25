@@ -33,6 +33,8 @@ but their config keys, events, and tools may still change between betas.
 ### Fixed
 
 - Connecting to a laptop that unlinked this one shows an error instead of signing you out.
+- Selected text is clearly highlighted in dark mode, and stays readable on every background.
+- Nothing a linked laptop sends after you disconnect it reaches an open page.
 
 ## [0.6.0-beta.47] - 2026-12-23
 
