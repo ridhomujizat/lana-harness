@@ -157,24 +157,33 @@ func (e *testEnv) page(t *testing.T, title string) kv.Page {
 	return page
 }
 
+// compiledEvents returns the session's compile events. The service records the
+// source state before it appends the event, so a test that waited for the state
+// waits here for the first event.
 func compiledEvents(t *testing.T, store *memstore.Store, sessionID string) []core.KnowledgeCompiled {
 	t.Helper()
-	events, err := store.ChainEvents(context.Background(), sessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []core.KnowledgeCompiled
-	for _, event := range events {
-		if event.Kind != core.KindKnowledgeCompiled {
-			continue
-		}
-		var payload core.KnowledgeCompiled
-		if err := json.Unmarshal(event.Payload, &payload); err != nil {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		events, err := store.ChainEvents(context.Background(), sessionID)
+		if err != nil {
 			t.Fatal(err)
 		}
-		out = append(out, payload)
+		var out []core.KnowledgeCompiled
+		for _, event := range events {
+			if event.Kind != core.KindKnowledgeCompiled {
+				continue
+			}
+			var payload core.KnowledgeCompiled
+			if err := json.Unmarshal(event.Payload, &payload); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, payload)
+		}
+		if len(out) > 0 || time.Now().After(deadline) {
+			return out
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
-	return out
 }
 
 func contains(values []string, want string) bool {
