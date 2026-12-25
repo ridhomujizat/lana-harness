@@ -56,6 +56,9 @@ func newTestDaemonForDevices(t *testing.T, tsHost, tsLogin string) (*Server, *De
 	lanSrv.SetHasActiveLAN(mon.HasConnectedLAN)
 	mon.OnConnectionChange = func() { _ = lanSrv.Reconcile() }
 	t.Cleanup(lanSrv.Stop)
+	// A chat topic starts a hub that polls until it is stopped; left running it
+	// races the chat tests that come after.
+	stopHubsAfter(t, s)
 
 	rt := &DevicesRuntime{
 		Store:   store,

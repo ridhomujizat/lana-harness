@@ -536,9 +536,6 @@ func (p *agyPickerScript) pressed() []string {
 // with a fake backend, plus that backend.
 func newAgyChatTestServer(t *testing.T) (*Server, *http.Cookie, string, *fakeWorkbench) {
 	t.Helper()
-	// The model routes drive the picker without an SSE subscriber; keep the hub
-	// from idling out under them while the shortened test timers run.
-	chatIdleStop = time.Minute
 	stubChatHome(t, t.TempDir())
 	stubLocateAgy(t, claudechat.Conversation{}, false)
 	s, cookie, csrf := newWorkbenchServer(t)

@@ -328,6 +328,7 @@ func newWorkbenchLiveServer(t *testing.T) (*Server, string) {
 		defer cancel()
 		_ = s.Shutdown(ctx)
 	})
+	stopHubsAfter(t, s)
 	return s, s.Addr()
 }
 

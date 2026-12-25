@@ -177,18 +177,23 @@ func (rt *Runtime) runCodexSignIn(ctx context.Context, cancel context.CancelFunc
 	}
 	cmd.Env = env
 
+	// The command is shared only once it has started: Start writes cmd.Process,
+	// which a cancel reads. A cancel that comes before that is seen here.
+	startErr := cmd.Start()
 	s.mu.Lock()
-	run.cmd = cmd
+	if startErr == nil {
+		run.cmd = cmd
+	}
 	cancelled := run.cancelled
 	s.mu.Unlock()
 
-	if err := cmd.Start(); err != nil {
+	if startErr != nil {
 		_ = pw.Close()
 		_ = pr.Close()
 		if cancelled {
 			finishCodexSignIn(s, run, CodexSignInIdle, "")
 		} else {
-			finishCodexSignIn(s, run, CodexSignInFailed, err.Error())
+			finishCodexSignIn(s, run, CodexSignInFailed, startErr.Error())
 		}
 		return
 	}
