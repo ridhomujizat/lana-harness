@@ -184,6 +184,10 @@ type Service struct {
 	actions   Actions
 	notifier  Notifier
 
+	// googleChanged tells the Google link that an item waits for a push. It is
+	// set by NewGoogle, before the service is used.
+	googleChanged func()
+
 	subMu  sync.Mutex
 	subs   map[int]chan Change
 	subSeq int
@@ -706,6 +710,13 @@ func (s *Service) markGooglePending(ctx context.Context, it *Item) {
 	it.Google = &GoogleRef{CalendarID: target, Sync: SyncPending}
 }
 
+// pushGoogle asks for a push of a saved item that Google should have.
+func (s *Service) pushGoogle(it Item) {
+	if it.Google != nil && s.googleChanged != nil {
+		s.googleChanged()
+	}
+}
+
 func (s *Service) history(ctx context.Context, itemID, by, summary string) {
 	err := s.store.AppendHistory(ctx, HistoryLine{ItemID: itemID, At: s.now().UnixMilli(), By: by, Summary: summary})
 	if err != nil {
@@ -736,6 +747,7 @@ func (s *Service) CreateItem(ctx context.Context, it Item, by string) (Item, err
 	}
 	s.history(ctx, it.ID, by, "Created")
 	s.broadcast(ChangeItem, it.ID)
+	s.pushGoogle(it)
 	return it, nil
 }
 
@@ -842,6 +854,7 @@ func (s *Service) UpdateItem(ctx context.Context, id string, patch json.RawMessa
 	}
 	s.history(ctx, id, by, "Updated "+strings.Join(changed, ", "))
 	s.broadcast(ChangeItem, id)
+	s.pushGoogle(next)
 	return next, nil
 }
 
@@ -888,6 +901,7 @@ func (s *Service) DeleteItem(ctx context.Context, id, by string) error {
 	}
 	s.history(ctx, id, by, "Deleted")
 	s.broadcast(ChangeItem, id)
+	s.pushGoogle(it)
 	return nil
 }
 

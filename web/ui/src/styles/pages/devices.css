@@ -365,11 +365,12 @@
   text-align: center;
 }
 
-/* Offline toast (MD·15) */
+/* Offline toast (MD·15). It stays until closed, so it sits above the floating
+   agent, and on a phone at the top, clear of the composer. */
 .mdv-toast-stack {
   position: fixed;
   right: 20px;
-  bottom: 20px;
+  bottom: 92px;
   z-index: 900;
   display: flex;
   flex-direction: column;
@@ -393,6 +394,21 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.mdv-toast-body .btn {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+
+@media (max-width: 640px) {
+  .mdv-toast-stack {
+    left: 12px;
+    right: 12px;
+    top: calc(64px + env(safe-area-inset-top, 0px));
+    bottom: auto;
+    max-width: none;
+  }
 }
 
 .mdv-toast-body strong {

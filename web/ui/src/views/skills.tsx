@@ -51,7 +51,7 @@ const DESCRIPTION_LIMIT = 300;
 const INSTRUCTIONS_LIMIT = 20000;
 const SKILL_NAME_RE = /^[a-z][a-z0-9_-]{0,63}$/;
 
-function skillsHref(scope: string, name: string): string {
+export function skillsHref(scope: string, name: string): string {
   return "#/skills/" + encodeURIComponent(scope) + "/" + encodeURIComponent(name);
 }
 
@@ -59,7 +59,7 @@ function scopeLabel(scope: string | undefined): string {
   return scope === "global" ? "Global" : String(scope || "");
 }
 
-function scopeAgent(scope: string | undefined): string {
+export function scopeAgent(scope: string | undefined): string {
   return String(scope || "").startsWith("agent:")
     ? String(scope).slice(6)
     : "";

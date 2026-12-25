@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
+import { __setDevicesForTest, resetDevicesStore, type Device } from "../api/devices";
 import type { WorkbenchSession } from "../api/workbench";
 import * as api from "../api/workbench";
 import * as chatApi from "../api/workbench-chat";
@@ -47,7 +48,9 @@ vi.mock("./workbench-usage", () => ({
   WorkbenchUsageButton: () => null,
   WorkbenchUsagePanel: () => <div data-testid="usage-panel" />,
 }));
-vi.mock("./workbench-term", () => ({ TermPane: () => <div data-testid="term" /> }));
+vi.mock("./workbench-term", () => ({
+  TermPane: (p: { device?: string }) => <div data-testid="term" data-device={p.device ?? ""} />,
+}));
 vi.mock("./workbench-chat", () => ({ ChatPane: () => <div data-testid="chat" /> }));
 vi.mock("./workbench-term-cache", () => ({ prune: () => {} }));
 vi.mock("./workbench-sound", () => ({
@@ -100,11 +103,25 @@ vi.mock("./workbench-accounts", async (orig) => ({
 }));
 vi.mock("./workbench-panel", async (orig) => ({
   ...(await orig<typeof import("./workbench-panel")>()),
-  WorkbenchPanel: (props: { layout: { spaces: { id: string }[] }; onSelectSpace: (id: string) => void }) => (
+  WorkbenchPanel: (props: {
+    layout: { spaces: { id: string }[] };
+    onSelectSpace: (id: string) => void;
+    remoteDevices?: { deviceId: string; layout: { spaces: { id: string }[] } }[];
+    onSelectRemoteSpace?: (deviceId: string, id: string) => void;
+  }) => (
     <aside data-testid="panel">
       <button type="button" onClick={() => props.onSelectSpace(props.layout.spaces[0]!.id)}>
         open space
       </button>
+      {(props.remoteDevices ?? []).map((dev) => (
+        <button
+          key={dev.deviceId}
+          type="button"
+          onClick={() => props.onSelectRemoteSpace?.(dev.deviceId, dev.layout.spaces[0]!.id)}
+        >
+          open remote space {dev.deviceId}
+        </button>
+      ))}
     </aside>
   ),
 }));
@@ -400,5 +417,37 @@ describe("Workbench phone pane", () => {
     await openSpace();
     expect(chatApi.getChat).not.toHaveBeenCalled();
     expect(screen.queryByRole("group", { name: /^Answer:/ })).toBeNull();
+  });
+});
+
+describe("Workbench phone linked laptop", () => {
+  const NIX = "d_nix";
+  const peer = (): Device => ({
+    id: NIX, name: "NixOS", host: "nix", linked_at: "", connected: true, status: "online",
+    features: ["workbench"], missing: [], connection: "lan",
+  });
+
+  afterEach(() => {
+    resetDevicesStore();
+    __setDevicesForTest([]);
+  });
+
+  it("hands the selected laptop's device id to the terminal, and none for this laptop", async () => {
+    setPaneView("s1", "terminal");
+    setup([session("s1")]);
+    __setDevicesForTest([peer()]);
+    render(<WorkbenchPage />);
+    await flush();
+
+    fireEvent.click(screen.getByRole("button", { name: "open space" }));
+    await flush();
+    expect(screen.getByTestId("term").getAttribute("data-device")).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await flush();
+    await waitFor(() => expect(screen.getByRole("button", { name: "open remote space " + NIX })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "open remote space " + NIX }));
+    await flush();
+    expect(screen.getByTestId("term").getAttribute("data-device")).toBe(NIX);
   });
 });

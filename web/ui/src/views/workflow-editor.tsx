@@ -141,8 +141,8 @@ function Palette({
             </button>
           ))}
           {commands.length === 0 ? (
-            <a className="wf-pal-empty" href="#/tools">
-              Install programs on the Tools page
+            <a className="wf-pal-empty" href="#/connect">
+              Install programs on the Connect page
             </a>
           ) : null}
         </div>

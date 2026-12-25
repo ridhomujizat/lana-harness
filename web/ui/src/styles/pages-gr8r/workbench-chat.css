@@ -1209,11 +1209,14 @@
 
 /* Sits exactly behind the field with the same text metrics; folder tokens
    show as pills here while the field's own text stays transparent. */
+/* Both layers must reserve the same vertical scrollbar space so the wrapping
+   matches the textarea; the backdrop's scrollbar thumb is hidden. */
 .wbc-backdrop {
   position: absolute;
   inset: 0;
   z-index: 0;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: scroll;
   padding: 0;
   border: 0;
   color: var(--wb-term-text);
@@ -1225,6 +1228,11 @@
   overflow-wrap: break-word;
   pointer-events: none;
   user-select: none;
+}
+
+.wbc-backdrop::-webkit-scrollbar-thumb,
+.wbc-backdrop::-webkit-scrollbar-thumb:hover {
+  background: transparent;
 }
 
 /* Touch devices get 16px fields (gr8r/base.css), so the visible text behind
@@ -1272,7 +1280,7 @@
   flex: 1 1 auto;
   min-height: 44px;
   max-height: 220px;
-  overflow-y: auto;
+  overflow-y: scroll;
   overscroll-behavior: contain;
   padding: 0;
   border: 0;

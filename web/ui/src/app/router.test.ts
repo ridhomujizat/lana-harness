@@ -35,8 +35,9 @@ const ROUTES = [
   "#/skills",
   "#/skills/{scope}/{name}",
   "#/skills/new",
-  "#/mcp",
-  "#/mcp/{name}",
+  "#/connect",
+  "#/connect/app/google",
+  "#/connect/{name}",
   "#/channels",
   "#/channels/telegram",
   "#/settings/{tab}",
@@ -359,5 +360,15 @@ describe("theme UX 4 tasks and usage routes", () => {
   it("keeps Chats as the default route", () => {
     expect(parseRoute("").path).toBe("#/chats");
     expect(parseRoute("#/").view).toBe("chats");
+  });
+});
+
+describe("Connect page links", () => {
+  it("sends old MCP links to Connect", () => {
+    expect(redirectHash("#/mcp")).toBe("#/connect");
+    expect(redirectHash("#/tools")).toBe("#/connect");
+    expect(redirectHash("#/tools/obscura")).toBe("");
+    expect(redirectHash("#/mcp/my%20server")).toBe("#/connect/my%20server");
+    expect(redirectHash("#/connect")).toBe("");
   });
 });

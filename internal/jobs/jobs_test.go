@@ -386,7 +386,7 @@ func waitForChildPID(t *testing.T, reg *Registry, sessionID, id string) int {
 	return 0
 }
 
-// A background job sees the registry's extra PATH dirs (Tools page installs).
+// A background job sees the registry's extra PATH dirs (Connect page installs).
 func TestStartExtraPath(t *testing.T) {
 	reg := newTestRegistry(t)
 	bin := t.TempDir()

@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,16 +19,8 @@ import (
 const (
 	// calendarBodyLimit is the largest accepted /v1/calendar body.
 	calendarBodyLimit = 1 << 20
-	// calendarOAuthTTL is how long a Google OAuth state stays valid
-	// (API-CAL-013).
-	calendarOAuthTTL = 10 * time.Minute
-	// calendarOAuthMaxStates bounds the pending OAuth states kept in memory.
-	calendarOAuthMaxStates = 64
 	// calendarActor is the "by" value of an owner request.
 	calendarActor = calendar.Owner
-
-	calendarGoogleLinked = "/#/calendar?google=linked"
-	calendarGoogleError  = "/#/calendar?google=error"
 )
 
 // CalendarBackend is the subset of *calendar.Service the calendar handlers use
@@ -64,45 +54,28 @@ type CalendarBackend interface {
 // CalendarGoogle is the Google Calendar link of API-CAL-012 through
 // API-CAL-014. Link and Put return the link state object of API-CAL-012; it is
 // written as JSON as is. Errors with a contract code (calendar.ErrorCode) map
-// like the other calendar errors: invalid_target, client_missing and
-// invalid_client are 400, not_linked is 409.
+// like the other calendar errors: invalid_target and google_access are 400,
+// not_linked is 409.
 type CalendarGoogle interface {
 	// Link returns the link state (API-CAL-012).
 	Link(ctx context.Context) (any, error)
 	// Put saves the calendar selection, keyed by calendar id, and the target
 	// calendar, and returns the new link state (API-CAL-012).
 	Put(ctx context.Context, selected map[string]bool, target string) (any, error)
-	// SetClient stores the OAuth client in the secret store (API-CAL-013).
-	SetClient(ctx context.Context, clientID, clientSecret string) error
-	// AuthURL returns the Google consent URL for redirectURI and state
-	// (API-CAL-013).
-	AuthURL(ctx context.Context, redirectURI, state string) (string, error)
-	// Exchange trades the authorization code for a token and links the
-	// account (API-CAL-013).
-	Exchange(ctx context.Context, code, redirectURI string) error
+	// Connect syncs with one account of the Connect page and returns the new
+	// link state (API-CAL-013).
+	Connect(ctx context.Context, alias string) (any, error)
 	// Sync pulls then pushes now (API-CAL-014).
 	Sync(ctx context.Context) error
-	// Disconnect revokes the token and unlinks the account (API-CAL-014).
+	// Disconnect ends the sync; the account stays signed in (API-CAL-014).
 	Disconnect(ctx context.Context) error
 }
 
-// calendarPort holds the calendar ports and the pending Google OAuth states.
-// The zero value has no ports.
+// calendarPort holds the calendar ports. The zero value has no ports.
 type calendarPort struct {
 	mu      sync.RWMutex
 	backend CalendarBackend
 	google  CalendarGoogle
-
-	statesMu sync.Mutex
-	states   map[string]calendarOAuthState
-}
-
-// calendarOAuthState is one pending Google OAuth state, bound to the browser
-// session that started the connect.
-type calendarOAuthState struct {
-	session     [32]byte
-	redirectURI string
-	expiresAt   time.Time
 }
 
 // SetCalendar installs the calendar port. Call it before Start; a nil port
@@ -161,14 +134,9 @@ func (s *Server) googleOrError(w http.ResponseWriter) CalendarGoogle {
 // registerCalendarRoutes registers API-CAL-001 through API-CAL-015. The /v1
 // routes go through Handle so the Host, Origin, cookie, and CSRF checks apply.
 // The ICS feed (API-CAL-011) is on the raw mux: a calendar app carries only the
-// token in the path. The OAuth callback (API-CAL-013) keeps only the Host
-// check: the session cookie is SameSite=Strict, so it is not sent on the
-// redirect from Google. The callback bounces to a same-site finish route that
-// checks the session.
+// token in the path.
 func (s *Server) registerCalendarRoutes() {
 	s.mux.Handle("GET /cal/{file}", http.HandlerFunc(s.handleCalendarFeed))
-	s.mux.Handle("GET /v1/calendar/google/callback", s.checkHost(http.HandlerFunc(s.handleCalendarGoogleCallback)))
-	s.mux.Handle("GET /v1/calendar/google/callback/finish", s.checkHost(http.HandlerFunc(s.handleCalendarGoogleFinish)))
 
 	s.Handle("GET /v1/calendar/entries", http.HandlerFunc(s.handleCalendarEntries))
 	s.Handle("GET /v1/calendar/stream", http.HandlerFunc(s.handleCalendarStream))
@@ -186,7 +154,6 @@ func (s *Server) registerCalendarRoutes() {
 	s.Handle("POST /v1/calendar/ics/rotate", http.HandlerFunc(s.handleCalendarRotateICS))
 	s.Handle("GET /v1/calendar/google", http.HandlerFunc(s.handleCalendarGoogle))
 	s.Handle("PUT /v1/calendar/google", http.HandlerFunc(s.handleCalendarPutGoogle))
-	s.Handle("PUT /v1/calendar/google/client", http.HandlerFunc(s.handleCalendarGoogleClient))
 	s.Handle("POST /v1/calendar/google/connect", http.HandlerFunc(s.handleCalendarGoogleConnect))
 	s.Handle("POST /v1/calendar/google/sync", http.HandlerFunc(s.handleCalendarGoogleSync))
 	s.Handle("POST /v1/calendar/google/disconnect", http.HandlerFunc(s.handleCalendarGoogleDisconnect))
@@ -576,13 +543,13 @@ func (s *Server) handleCalendarStream(w http.ResponseWriter, r *http.Request) {
 // calendarGoogleOff is the link state of API-CAL-012 when no Google port is
 // installed.
 type calendarGoogleOff struct {
-	ClientConfigured bool   `json:"client_configured"`
-	State            string `json:"state"`
-	Account          string `json:"account"`
-	Calendars        []any  `json:"calendars"`
-	Target           string `json:"target"`
-	LastSync         int64  `json:"last_sync"`
-	Error            string `json:"error"`
+	State     string `json:"state"`
+	Alias     string `json:"alias"`
+	Account   string `json:"account"`
+	Calendars []any  `json:"calendars"`
+	Target    string `json:"target"`
+	LastSync  int64  `json:"last_sync"`
+	Error     string `json:"error"`
 }
 
 // handleCalendarGoogle serves the GET of API-CAL-012 (REQ-CAL-012).
@@ -631,153 +598,25 @@ func (s *Server) handleCalendarPutGoogle(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, link)
 }
 
-// handleCalendarGoogleClient serves PUT /v1/calendar/google/client of
-// API-CAL-013 (REQ-CAL-012).
-func (s *Server) handleCalendarGoogleClient(w http.ResponseWriter, r *http.Request) {
-	google := s.googleOrError(w)
-	if google == nil {
-		return
-	}
-	var body struct {
-		ClientID     string `json:"client_id"`
-		ClientSecret string `json:"client_secret"`
-	}
-	if !decodeJSONObject(w, r, calendarBodyLimit, &body) {
-		return
-	}
-	if err := google.SetClient(r.Context(), body.ClientID, body.ClientSecret); err != nil {
-		s.writeCalendarError(w, "save google client", err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// calendarCallbackURI is the OAuth redirect URI of API-CAL-013.
-func calendarCallbackURI(r *http.Request) string {
-	return "http://" + r.Host + "/v1/calendar/google/callback"
-}
-
 // handleCalendarGoogleConnect serves POST /v1/calendar/google/connect of
-// API-CAL-013 (REQ-CAL-012). It issues a one-use state bound to the browser
-// session.
+// API-CAL-013 (REQ-CAL-012).
 func (s *Server) handleCalendarGoogleConnect(w http.ResponseWriter, r *http.Request) {
 	google := s.googleOrError(w)
 	if google == nil {
 		return
 	}
-	sess, ok := sessionFromContext(r.Context())
-	if !ok {
-		writeAPIError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
+	var body struct {
+		Alias string `json:"alias"`
+	}
+	if !decodeJSONObject(w, r, calendarBodyLimit, &body) {
 		return
 	}
-	state, err := randomToken()
+	link, err := google.Connect(r.Context(), body.Alias)
 	if err != nil {
-		s.writeCalendarError(w, "google oauth state", err)
+		s.writeCalendarError(w, "google calendar connect", err)
 		return
 	}
-	redirectURI := calendarCallbackURI(r)
-	s.putCalendarOAuthState(state, calendarOAuthState{
-		session:     sess.key,
-		redirectURI: redirectURI,
-		expiresAt:   s.nowTime().Add(calendarOAuthTTL),
-	})
-	authURL, err := google.AuthURL(r.Context(), redirectURI, state)
-	if err != nil {
-		s.takeCalendarOAuthState(state)
-		s.writeCalendarError(w, "google auth url", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, struct {
-		AuthURL string `json:"auth_url"`
-	}{AuthURL: authURL})
-}
-
-// handleCalendarGoogleCallback serves GET /v1/calendar/google/callback of
-// API-CAL-013. Google redirects here cross-site, so the SameSite=Strict
-// session cookie is absent. A known state gets a small page that refreshes to
-// the same-site finish route, where the cookie is sent and checked.
-func (s *Server) handleCalendarGoogleCallback(w http.ResponseWriter, r *http.Request) {
-	if s.calendarOrError(w) == nil {
-		return
-	}
-	if s.calendarGoogle() == nil {
-		writeAPIError(w, http.StatusNotFound, "not_found", "Google Calendar is not available")
-		return
-	}
-	query := r.URL.Query()
-	if !s.peekCalendarOAuthState(query.Get("state")) {
-		calendarRedirect(w, calendarGoogleError)
-		return
-	}
-	next := url.Values{}
-	for _, key := range []string{"code", "state", "error"} {
-		if value := query.Get(key); value != "" {
-			next.Set(key, value)
-		}
-	}
-	target := html.EscapeString("/v1/calendar/google/callback/finish?" + next.Encode())
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_, _ = fmt.Fprintf(w, "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url=%s\"><title>lana</title><a href=\"%s\">Continue</a>\n", target, target)
-}
-
-// handleCalendarGoogleFinish completes API-CAL-013. It consumes the state,
-// checks that the browser session that started the connect sent this request,
-// exchanges the code, and redirects to the calendar page.
-func (s *Server) handleCalendarGoogleFinish(w http.ResponseWriter, r *http.Request) {
-	if s.calendarOrError(w) == nil {
-		return
-	}
-	google := s.calendarGoogle()
-	if google == nil {
-		writeAPIError(w, http.StatusNotFound, "not_found", "Google Calendar is not available")
-		return
-	}
-	query := r.URL.Query()
-	state, ok := s.takeCalendarOAuthState(query.Get("state"))
-	if !ok {
-		calendarRedirect(w, calendarGoogleError)
-		return
-	}
-	sess, ok := s.calendarRequestSession(r)
-	if !ok || sess.key != state.session {
-		calendarRedirect(w, calendarGoogleError)
-		return
-	}
-	code := query.Get("code")
-	if query.Get("error") != "" || code == "" {
-		calendarRedirect(w, calendarGoogleError)
-		return
-	}
-	if err := google.Exchange(r.Context(), code, state.redirectURI); err != nil {
-		s.logger.Error("web: google calendar exchange", "error", err)
-		calendarRedirect(w, calendarGoogleError)
-		return
-	}
-	calendarRedirect(w, calendarGoogleLinked)
-}
-
-// calendarRequestSession reads the browser session of a request that is not
-// behind requireSession.
-func (s *Server) calendarRequestSession(r *http.Request) (session, bool) {
-	cookie, err := r.Cookie(sessionCookieName)
-	if err != nil {
-		return session{}, false
-	}
-	sess, ok, err := s.sessions.touch(cookie.Value, s.nowTime())
-	if err != nil {
-		s.logger.Warn("web: save browser session", "error", err)
-	}
-	return sess, ok
-}
-
-// calendarRedirect answers 302 to a page of the web UI. The Location is set
-// directly so the fragment is kept as is.
-func calendarRedirect(w http.ResponseWriter, location string) {
-	w.Header().Set("Location", location)
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusFound)
+	writeJSON(w, http.StatusOK, link)
 }
 
 // handleCalendarGoogleSync serves POST /v1/calendar/google/sync of
@@ -806,61 +645,6 @@ func (s *Server) handleCalendarGoogleDisconnect(w http.ResponseWriter, r *http.R
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// putCalendarOAuthState stores a pending OAuth state. Expired states are
-// dropped first, and the oldest one goes when the store is full.
-func (s *Server) putCalendarOAuthState(key string, state calendarOAuthState) {
-	now := s.nowTime()
-	s.calendar.statesMu.Lock()
-	defer s.calendar.statesMu.Unlock()
-	if s.calendar.states == nil {
-		s.calendar.states = map[string]calendarOAuthState{}
-	}
-	for k, v := range s.calendar.states {
-		if !now.Before(v.expiresAt) {
-			delete(s.calendar.states, k)
-		}
-	}
-	if len(s.calendar.states) >= calendarOAuthMaxStates {
-		oldest := ""
-		for k, v := range s.calendar.states {
-			if oldest == "" || v.expiresAt.Before(s.calendar.states[oldest].expiresAt) {
-				oldest = k
-			}
-		}
-		delete(s.calendar.states, oldest)
-	}
-	s.calendar.states[key] = state
-}
-
-// peekCalendarOAuthState reports whether key is a pending, unexpired state.
-func (s *Server) peekCalendarOAuthState(key string) bool {
-	if key == "" {
-		return false
-	}
-	s.calendar.statesMu.Lock()
-	defer s.calendar.statesMu.Unlock()
-	state, ok := s.calendar.states[key]
-	return ok && s.nowTime().Before(state.expiresAt)
-}
-
-// takeCalendarOAuthState removes key and returns it when it was unexpired.
-func (s *Server) takeCalendarOAuthState(key string) (calendarOAuthState, bool) {
-	if key == "" {
-		return calendarOAuthState{}, false
-	}
-	s.calendar.statesMu.Lock()
-	defer s.calendar.statesMu.Unlock()
-	state, ok := s.calendar.states[key]
-	if !ok {
-		return calendarOAuthState{}, false
-	}
-	delete(s.calendar.states, key)
-	if !s.nowTime().Before(state.expiresAt) {
-		return calendarOAuthState{}, false
-	}
-	return state, true
 }
 
 // readJSONObject reads a body of at most maxBytes, checks it is one JSON
@@ -904,7 +688,7 @@ func (s *Server) writeCalendarError(w http.ResponseWriter, operation string, err
 		writeAPIErrorDetails(w, http.StatusBadRequest, code, "the item is not valid", details)
 	case "invalid_range", "range_too_large", "not_repeating", "no_such_occurrence",
 		"not_completable", "invalid_settings", "invalid_override",
-		"invalid_target", "client_missing", "invalid_client":
+		"invalid_target", "google_access":
 		writeAPIError(w, http.StatusBadRequest, code, message)
 	case "already_running", "already_done", "not_linked":
 		writeAPIError(w, http.StatusConflict, code, message)

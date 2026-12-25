@@ -75,16 +75,18 @@ func stubChatLocate(t *testing.T, conv claudechat.Conversation, ok bool) {
 	t.Cleanup(func() { chatHome, chatLocate = oldHome, oldLocate })
 }
 
-// shortenChatTimers makes the hub poll and its writer/mode waits fast, and
-// restores them afterwards.
+// shortenChatTimers makes the hub poll and its mode waits fast, and restores
+// them afterwards. The idle timers stay long: a loaded machine can pause a test
+// longer than any short one, which would close the hub or its control stream in
+// the middle of a request.
 func shortenChatTimers(t *testing.T) {
 	t.Helper()
 	poll, idle, writer, enter, gap := chatPollInterval, chatIdleStop, chatWriterIdle, chatEnterDelay, chatKeyGap
 	live, modeWait, modePoll, cmdGap := chatLiveInterval, chatModeWait, chatModePoll, chatCmdGap
 	questionWait, questionPoll := chatQuestionOpenWait, chatQuestionPoll
 	chatPollInterval = 5 * time.Millisecond
-	chatIdleStop = 60 * time.Millisecond
-	chatWriterIdle = 60 * time.Millisecond
+	chatIdleStop = time.Minute
+	chatWriterIdle = time.Minute
 	chatEnterDelay = time.Millisecond
 	chatKeyGap = time.Millisecond
 	chatLiveInterval = 0
@@ -839,7 +841,6 @@ func TestWorkbenchChatSayReopensBrokenControl(t *testing.T) {
 
 func TestChatHubControlStreamDrained(t *testing.T) {
 	shortenChatTimers(t)
-	chatIdleStop = time.Minute
 	stubChatLocate(t, claudechat.Conversation{}, false)
 	s, _, _ := newWorkbenchServer(t)
 
@@ -882,7 +883,6 @@ func TestChatHubControlStreamDrained(t *testing.T) {
 
 func TestChatHubControlRetryFails(t *testing.T) {
 	shortenChatTimers(t)
-	chatIdleStop = time.Minute
 	stubChatLocate(t, claudechat.Conversation{}, false)
 	s, _, _ := newWorkbenchServer(t)
 
@@ -917,7 +917,6 @@ func TestChatHubControlRetryFails(t *testing.T) {
 
 func TestChatHubControlClearedOnDrainEOF(t *testing.T) {
 	shortenChatTimers(t)
-	chatIdleStop = time.Minute
 	stubChatLocate(t, claudechat.Conversation{}, false)
 	s, _, _ := newWorkbenchServer(t)
 
@@ -1290,6 +1289,7 @@ func TestWorkbenchChatControlLocked(t *testing.T) {
 
 func TestWorkbenchChatHubIdleStop(t *testing.T) {
 	shortenChatTimers(t)
+	chatIdleStop = 60 * time.Millisecond
 	path := chatTranscriptFile(t, chatTestdata(t, "basic.jsonl"))
 	stubChatLocate(t, claudechat.Conversation{PID: 7, SessionID: "sid-1", Cwd: "/work", Path: path}, true)
 
@@ -1317,9 +1317,6 @@ func TestWorkbenchChatHubIdleStop(t *testing.T) {
 func TestChatHubResizeReattaches(t *testing.T) {
 	shortenChatTimers(t)
 	lengthenChatSwapWait(t)
-	// addView alone leaves the hub with no subscriber, so keep it from idling
-	// out while the test drives it.
-	chatIdleStop = time.Minute
 	path := chatTranscriptFile(t, chatTestdata(t, "basic.jsonl"))
 	stubChatLocate(t, claudechat.Conversation{PID: 7, SessionID: "sid-1", Cwd: "/work", Path: path}, true)
 
@@ -1358,9 +1355,6 @@ func TestChatHubResizeReattaches(t *testing.T) {
 func TestChatHubResizeWaitsForReplay(t *testing.T) {
 	shortenChatTimers(t)
 	lengthenChatSwapWait(t)
-	// addView alone leaves the hub with no subscriber, so keep it from idling
-	// out while the test drives it.
-	chatIdleStop = time.Minute
 	path := chatTranscriptFile(t, chatTestdata(t, "basic.jsonl"))
 	stubChatLocate(t, claudechat.Conversation{PID: 7, SessionID: "sid-1", Cwd: "/work", Path: path}, true)
 

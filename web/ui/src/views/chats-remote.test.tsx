@@ -290,8 +290,10 @@ describe("Remote chats Round 5 regressions", () => {
     );
     expect(container.querySelector("aside.rooms-list")?.textContent).toContain("dana");
 
-    const segmentsBefore = vi.mocked(roomSegments).mock.calls.length;
     const streamMock = vi.mocked(openStream);
+    // The stream opens after the history shows; count it before going offline.
+    await waitFor(() => expect(streamMock).toHaveBeenCalled());
+    const segmentsBefore = vi.mocked(roomSegments).mock.calls.length;
     const streamCallsBefore = streamMock.mock.calls.length;
 
     act(() => {

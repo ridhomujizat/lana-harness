@@ -281,10 +281,13 @@ describe("knowledge graph (REQ-KGR-051)", () => {
     await waitFor(() => {
       expect(vi.mocked(getKnowledgeGraph)).toHaveBeenCalledWith("dana", false, false);
     });
-    fireEvent.click(screen.getByLabelText("Show journals"));
+    expect(screen.queryByText("From your chats")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Origins" }));
     await waitFor(() => {
-      expect(vi.mocked(getKnowledgeGraph)).toHaveBeenCalledWith("dana", true, false);
+      expect(vi.mocked(getKnowledgeGraph)).toHaveBeenCalledWith("dana", true, true);
     });
+    expect(screen.getByText("From your chats")).toBeTruthy();
+    expect(screen.getByText("Your files")).toBeTruthy();
   });
 
   it("notes a small map", async () => {
@@ -486,11 +489,18 @@ describe("knowledge helpers", () => {
         nodes: [
           ...graph.nodes,
           { id: "agents/dana/journal/2026-11-05.md", title: "2026-11-05", scope: "dana", kind: "journal", type: "", updated: "", degree: 1 },
+          { id: "journal/2026-11-06.md", title: "2026-11-06", scope: "shared", kind: "journal", type: "", updated: "", degree: 0 },
+          { id: "d_1a:journal/2026-11-07.md", title: "2026-11-07 · NixOS", scope: "shared", kind: "journal", type: "", updated: "", degree: 2 },
         ],
       },
       label
     );
-    expect(data.nodes.find((node) => node.kind === "journal")?.title).toBe("Dana journal (5 Nov 2026)");
+    /* The graph says where a page came from; a journal nothing cites is left out. */
+    expect(data.nodes.filter((node) => node.kind === "journal").map((node) => node.title)).toEqual([
+      "Dana chats, 5 Nov 2026",
+      "Your chats, 7 Nov 2026 · NixOS",
+    ]);
+    expect(data.links.some((link) => link.hub && String(link.target).includes("journal/"))).toBe(false);
   });
 
   it("gives every agent its own stable colour and shared grey", () => {

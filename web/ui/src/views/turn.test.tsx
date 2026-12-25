@@ -11,6 +11,7 @@ import {
   buildTurns,
   friendlyTurnError,
   ReplyChip,
+  segmentProcess,
   TurnBlock,
   UserBubble,
   thoughtTail,
@@ -20,7 +21,7 @@ import {
 import { getEvent } from "../api/sessions";
 import { resetAvatarStore, setAgentAvatar } from "../lib/avatar-store";
 import { sampleAvatar } from "../test/pixel-sample";
-import type { ReplyTarget, TurnStep } from "./turn";
+import type { ReplyTarget, TurnGroup, TurnStep } from "./turn";
 import type { SessionEvent, EventPayload } from "../api/sessions";
 
 function event(
@@ -921,5 +922,388 @@ describe("view=chat truncation (payload diet)", () => {
     fireEvent.click(container.querySelector(".tp-head") as Element);
     fireEvent.click(container.querySelector(".tp-row") as Element);
     expect(screen.queryByRole("button", { name: "Show full" })).toBeNull();
+  });
+});
+
+function callEvent(
+  seq: number,
+  callId: string,
+  name: string,
+  input: unknown
+): SessionEvent {
+  return event(seq, "tool/call", "t1", { call_id: callId, name, input });
+}
+
+function resultEvent(
+  seq: number,
+  callId: string,
+  status: string,
+  output: unknown
+): SessionEvent {
+  return event(seq, "tool/result", "t1", { call_id: callId, status, output });
+}
+
+function turnOf(
+  events: SessionEvent[],
+  live: { running?: boolean; turnId?: string } = {}
+) {
+  const items = buildTurns(events, live);
+  const item = items.find((entry) => entry.kind === "turn");
+  if (!item || item.kind !== "turn") {
+    throw new Error("expected a turn item");
+  }
+  return item.turn;
+}
+
+const QUESTION_INPUT = {
+  questions: [
+    {
+      question: "Which files?",
+      header: "Files",
+      multi_select: false,
+      options: [{ label: "one" }, { label: "two" }],
+    },
+  ],
+};
+
+describe("ask_user question records", () => {
+  it("shows an answered question between the process lines around it", () => {
+    const turn = turnOf([
+      callEvent(1, "c1", "read_file", { path: "a.txt" }),
+      resultEvent(2, "c1", "success", "ok"),
+      callEvent(3, "c2", "ask_user", QUESTION_INPUT),
+      resultEvent(
+        4,
+        "c2",
+        "success",
+        JSON.stringify({
+          status: "answered",
+          state: "answered",
+          answers: [{ question: "Which files?", selected: ["two"] }],
+        })
+      ),
+      callEvent(5, "c3", "bash", { command: "ls" }),
+      resultEvent(6, "c3", "success", "a"),
+      event(7, "assistant/message", "t1", {
+        content: [{ type: "text", text: "the answer" }],
+      }),
+      event(8, "turn/end", "t1", { reason: "end_turn" }),
+    ]);
+    const { container } = render(<TurnBlock turn={turn} agent="lana" />);
+    expect(screen.getByText("Which files?")).toBeTruthy();
+    const answer = container.querySelector(".turn-question-answer");
+    expect(answer?.textContent).toContain("two");
+    expect(answer?.querySelector(".sr-only")?.textContent).toBe("Your answer: ");
+    expect(container.textContent).not.toContain("one");
+    const order = Array.from(
+      container.querySelectorAll(".turn-process, .turn-question")
+    ).map((node) =>
+      node.classList.contains("turn-question") ? "turn-question" : "turn-process"
+    );
+    expect(order).toEqual(["turn-process", "turn-question", "turn-process"]);
+    const heads = Array.from(container.querySelectorAll(".tp-head-text")).map(
+      (node) => node.textContent
+    );
+    expect(heads).toContain("Read 1 file");
+    expect(heads).toContain("Ran 1 command");
+    expect(container.textContent).not.toContain("Used 1 tool");
+  });
+
+  it("shows several questions with other text and a skipped answer", () => {
+    const turn = turnOf([
+      callEvent(1, "c1", "ask_user", {
+        questions: [
+          {
+            question: "Pick one",
+            header: "First",
+            multi_select: false,
+            options: [{ label: "alpha" }, { label: "beta" }],
+          },
+          {
+            question: "Pick another",
+            header: "Second",
+            multi_select: false,
+            options: [{ label: "gamma" }, { label: "delta" }],
+          },
+        ],
+      }),
+      resultEvent(2, "c1", "success", {
+        status: "answered",
+        state: "answered",
+        answers: [
+          { question: "Pick one", selected: ["alpha"], other: "custom" },
+          { question: "Pick another", skipped: true },
+        ],
+      }),
+      event(3, "turn/end", "t1", { reason: "end_turn" }),
+    ]);
+    const { container } = render(<TurnBlock turn={turn} agent="lana" />);
+    expect(screen.getByText("Pick one")).toBeTruthy();
+    expect(screen.getByText("Pick another")).toBeTruthy();
+    const answers = Array.from(container.querySelectorAll(".turn-question-answer"));
+    expect(answers).toHaveLength(1);
+    expect(answers[0]?.textContent).toContain("alpha, custom");
+    expect(container.querySelector(".turn-question-muted")?.textContent).toBe(
+      "Skipped"
+    );
+  });
+
+  it("shows No answer (expired) for an unavailable timeout", () => {
+    const turn = turnOf([
+      callEvent(1, "c1", "ask_user", QUESTION_INPUT),
+      resultEvent(2, "c1", "success", {
+        status: "unavailable",
+        state: "expired",
+        reason: "timeout",
+      }),
+      event(3, "turn/end", "t1", { reason: "end_turn" }),
+    ]);
+    const { container } = render(<TurnBlock turn={turn} agent="lana" />);
+    expect(screen.getByText("Which files?")).toBeTruthy();
+    expect(
+      container.querySelector(".turn-question-muted")?.textContent
+    ).toBe("No answer (expired)");
+    expect(container.querySelector(".turn-question-answer")).toBeNull();
+  });
+
+  it("shows the action label of a confirm block", () => {
+    const turn = turnOf([
+      callEvent(1, "c1", "ask_user", {
+        block: {
+          kind: "confirm",
+          title: "Delete the file?",
+          body: "This cannot be undone.",
+          actions: [
+            { id: "yes", label: "Delete" },
+            { id: "no", label: "Keep" },
+          ],
+        },
+      }),
+      resultEvent(2, "c1", "success", {
+        status: "answered",
+        state: "answered",
+        action_id: "yes",
+      }),
+      event(3, "turn/end", "t1", { reason: "end_turn" }),
+    ]);
+    const { container } = render(<TurnBlock turn={turn} agent="lana" />);
+    expect(screen.getByText("Delete the file?")).toBeTruthy();
+    expect(screen.getByText("This cannot be undone.")).toBeTruthy();
+    expect(
+      container.querySelector(".turn-question-answer")?.textContent
+    ).toContain("Delete");
+    expect(container.textContent).not.toContain("Keep");
+  });
+
+  it("shows the field values of a form block", () => {
+    const turn = turnOf([
+      callEvent(1, "c1", "ask_user", {
+        block: {
+          kind: "form",
+          title: "Details",
+          fields: [
+            { id: "name", label: "Name", type: "text" },
+            { id: "agree", label: "Agree", type: "checkbox" },
+            { id: "note", label: "Note", type: "textarea" },
+          ],
+        },
+      }),
+      resultEvent(2, "c1", "success", {
+        status: "answered",
+        state: "answered",
+        values: { name: "Bima", agree: "true" },
+      }),
+      event(3, "turn/end", "t1", { reason: "end_turn" }),
+    ]);
+    const { container } = render(<TurnBlock turn={turn} agent="lana" />);
+    expect(screen.getByText("Details")).toBeTruthy();
+    const lines = container.querySelector(".turn-question-lines");
+    expect(lines?.textContent).toContain("Name: Bima");
+    expect(lines?.textContent).toContain("Agree: Yes");
+    expect(lines?.textContent).not.toContain("Note");
+  });
+
+  it("keeps an open ask_user call as a normal step", () => {
+    const turn = turnOf([
+      callEvent(1, "c1", "ask_user", QUESTION_INPUT),
+      event(2, "turn/end", "t1", { reason: "end_turn" }),
+    ]);
+    const { container } = render(<TurnBlock turn={turn} agent="lana" />);
+    expect(container.querySelector(".turn-question")).toBeNull();
+    expect(container.textContent).toContain("Using 1 tool");
+  });
+
+  it("keeps an ask_user validation error as a normal step", () => {
+    const turn = turnOf([
+      callEvent(1, "c1", "ask_user", QUESTION_INPUT),
+      resultEvent(2, "c1", "error", "invalid input: bad questions"),
+      event(3, "turn/end", "t1", { reason: "end_turn" }),
+    ]);
+    const { container } = render(<TurnBlock turn={turn} agent="lana" />);
+    expect(container.querySelector(".turn-question")).toBeNull();
+    expect(container.textContent).toContain("Used 1 tool");
+  });
+
+  it("keeps an ask_user step with output status error as a normal step", () => {
+    const turn = turnOf([
+      callEvent(1, "c1", "ask_user", QUESTION_INPUT),
+      resultEvent(2, "c1", "success", {
+        status: "error",
+        message: "bad questions",
+      }),
+      event(3, "turn/end", "t1", { reason: "end_turn" }),
+    ]);
+    const { container } = render(<TurnBlock turn={turn} agent="lana" />);
+    expect(container.querySelector(".turn-question")).toBeNull();
+    expect(container.textContent).toContain("Used 1 tool");
+  });
+
+  it("reads input and output given as JSON strings", () => {
+    const turn = turnOf([
+      callEvent(1, "c1", "ask_user", JSON.stringify(QUESTION_INPUT)),
+      resultEvent(
+        2,
+        "c1",
+        "success",
+        JSON.stringify({
+          status: "answered",
+          state: "answered",
+          answers: [{ question: "Which files?", selected: ["one"] }],
+        })
+      ),
+      event(3, "turn/end", "t1", { reason: "end_turn" }),
+    ]);
+    const { container } = render(<TurnBlock turn={turn} agent="lana" />);
+    expect(screen.getByText("Which files?")).toBeTruthy();
+    expect(
+      container.querySelector(".turn-question-answer")?.textContent
+    ).toContain("one");
+  });
+
+  it("renders the live process line after a question that ends the process", () => {
+    const turn = turnOf(
+      [
+        callEvent(1, "c1", "ask_user", QUESTION_INPUT),
+        resultEvent(2, "c1", "success", {
+          status: "answered",
+          state: "answered",
+          answers: [{ question: "Which files?", selected: ["two"] }],
+        }),
+      ],
+      { running: true, turnId: "t1" }
+    );
+    const { container } = render(<TurnBlock turn={turn} agent="lana" />);
+    const order = Array.from(
+      container.querySelectorAll(".turn-question, .turn-process")
+    ).map((node) =>
+      node.classList.contains("turn-question") ? "turn-question" : "turn-process"
+    );
+    expect(order).toEqual(["turn-question", "turn-process"]);
+    expect(container.querySelector(".turn-process.is-live")).not.toBeNull();
+  });
+});
+
+describe("segmentProcess", () => {
+  it("splits an activity group around a qualifying question", () => {
+    const answered: TurnStep = {
+      key: "c2",
+      callId: "c2",
+      name: "ask_user",
+      input: QUESTION_INPUT,
+      status: "success",
+      output: {
+        status: "answered",
+        state: "answered",
+        answers: [{ question: "Which files?", selected: ["one"] }],
+      },
+      approval: null,
+    };
+    const before: TurnStep = {
+      key: "c1",
+      callId: "c1",
+      name: "read_file",
+      input: { path: "a.txt" },
+      status: "success",
+      output: "ok",
+      approval: null,
+    };
+    const after: TurnStep = {
+      key: "c3",
+      callId: "c3",
+      name: "bash",
+      input: { command: "ls" },
+      status: "success",
+      output: "a",
+      approval: null,
+    };
+    const groups: TurnGroup[] = [
+      { kind: "activity", key: "a1", steps: [before, answered] },
+      { kind: "text", key: "t1", text: "hello" },
+      { kind: "activity", key: "a2", steps: [after] },
+    ];
+    const segments = segmentProcess(groups);
+    expect(segments.map((segment) => segment.kind)).toEqual([
+      "steps",
+      "question",
+      "note",
+      "steps",
+    ]);
+    expect(segments[1]).toMatchObject({ kind: "question", key: "c2" });
+    const first = segments[0];
+    if (first?.kind === "steps") {
+      expect(first.groups[0]?.steps?.map((step) => step.key)).toEqual(["c1"]);
+    }
+    const second = segments[3];
+    if (second?.kind === "steps") {
+      expect(second.groups[0]?.steps?.map((step) => step.key)).toEqual(["c3"]);
+    }
+    expect(groups[0]?.steps).toHaveLength(2);
+  });
+
+  it("keeps steps in order when a question sits between them", () => {
+    const step = (key: string, name: string, input: unknown, output: unknown): TurnStep => ({
+      key,
+      callId: key,
+      name,
+      input,
+      status: "success",
+      output,
+      approval: null,
+    });
+    const groups: TurnGroup[] = [
+      {
+        kind: "activity",
+        key: "a1",
+        steps: [
+          step("c1", "read_file", { path: "a.txt" }, "ok"),
+          step(
+            "c2",
+            "ask_user",
+            QUESTION_INPUT,
+            { status: "answered", state: "answered", answers: [{ selected: ["one"] }] }
+          ),
+          step("c3", "bash", { command: "ls" }, "a"),
+          step(
+            "c4",
+            "ask_user",
+            { questions: [{ question: "Again?", options: [{ label: "yes" }] }] },
+            { status: "unavailable", state: "expired", reason: "timeout" }
+          ),
+          step("c5", "glob", { pattern: "*.ts" }, "x"),
+        ],
+      },
+    ];
+    const segments = segmentProcess(groups);
+    expect(segments.map((segment) => segment.kind)).toEqual([
+      "steps",
+      "question",
+      "steps",
+      "question",
+      "steps",
+    ]);
+    expect(segments.map((segment) => segment.key).filter((key) => key.startsWith("c"))).toEqual([
+      "c2",
+      "c4",
+    ]);
   });
 });

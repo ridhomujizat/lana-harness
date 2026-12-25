@@ -445,10 +445,9 @@ var (
 	ErrAlreadyDone      error = &codedError{"already_done", "firing is already done"}
 	// Google link errors (API-CAL-012 … API-CAL-014).
 	ErrInvalidTarget error = &codedError{"invalid_target", "target must be a selected, writable Google calendar"}
-	ErrClientMissing error = &codedError{"client_missing", "the Google OAuth client is not set"}
-	ErrInvalidClient error = &codedError{"invalid_client", "client_id and client_secret are required"}
+	ErrGoogleAccess  error = &codedError{"google_access", "sign in to this Google account in Connect and allow Google Calendar"}
 	ErrNotLinked     error = &codedError{"not_linked", "no Google account is linked"}
-	ErrGoogleReauth  error = &codedError{"google_reauth", "Google access was revoked or expired; connect again"}
+	ErrGoogleReauth  error = &codedError{"google_reauth", "Google access was revoked or expired; sign in again in Connect"}
 )
 
 // FieldError is one validation problem of an item.

@@ -42,7 +42,7 @@ const (
 type BlockAction struct {
 	ID            string `json:"id"`
 	Label         string `json:"label"`
-	Style         string `json:"style,omitempty"` // "primary", "danger", "secondary"
+	Style         string `json:"style,omitempty"` // "primary", "danger", "secondary", "quiet"
 	HoldToConfirm bool   `json:"hold_to_confirm,omitempty"`
 }
 
@@ -75,6 +75,17 @@ type QuestionBlock struct {
 	Actions      []BlockAction `json:"actions,omitempty"`
 	QuickReplies []QuickReply  `json:"quick_replies,omitempty"`
 	Fields       []FormField   `json:"fields,omitempty"`
+	// Rows and Text show outside content as plain text, never as Markdown.
+	// Source says where the request comes from, such as "Gmail · personal".
+	Rows   []BlockRow `json:"rows,omitempty"`
+	Text   string     `json:"text,omitempty"`
+	Source string     `json:"source,omitempty"`
+}
+
+// BlockRow is one labelled value of a UI block, such as To or Subject.
+type BlockRow struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 // IsDestructive reports whether the block represents a destructive action

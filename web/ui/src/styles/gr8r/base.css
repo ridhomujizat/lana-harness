@@ -43,9 +43,6 @@ svg.i {
   flex-shrink: 0;
   display: block;
 }
-::selection {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-}
 input,
 textarea,
 [contenteditable] {

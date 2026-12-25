@@ -125,8 +125,8 @@ const settings: CalendarSettings = {
 };
 
 const google: GoogleLink = {
-  client_configured: true,
   state: "linked",
+  alias: "personal",
   account: "owner@example.com",
   calendars: [
     { id: "primary", name: "Owner", color: "#4285f4", selected: true, writable: true },
@@ -441,11 +441,7 @@ export function mockCalendar(method: string, parts: string[], url: URL, body: un
       return { status: 204 };
     }
     if (sub === "connect") {
-      return { status: 200, body: { auth_url: "#/calendar?google=linked" } };
-    }
-    if (sub === "client") {
-      google.client_configured = true;
-      return { status: 204 };
+      google.state = "linked";
     }
     return { status: 200, body: google };
   }

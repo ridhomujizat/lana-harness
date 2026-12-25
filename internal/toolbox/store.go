@@ -50,6 +50,9 @@ type Stored struct {
 	Source    string
 }
 
+// problemMissing is the Problem of a directory that has no tool.toml.
+const problemMissing = "tool.toml is missing"
+
 // List reads every <id>/tool.toml. A directory without a valid manifest is
 // returned with Problem set rather than failing the whole list.
 func (s *Store) List() ([]Stored, error) {
@@ -68,7 +71,7 @@ func (s *Store) List() ([]Stored, error) {
 		stored, err := s.entry(entry.Name())
 		if err != nil {
 			if errors.Is(err, ErrNotFound) {
-				out = append(out, Stored{ID: entry.Name(), Problem: "tool.toml is missing"})
+				out = append(out, Stored{ID: entry.Name(), Problem: problemMissing})
 				continue
 			}
 			out = append(out, Stored{ID: entry.Name(), Problem: err.Error()})

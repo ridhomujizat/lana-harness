@@ -13,7 +13,7 @@ vi.mock("../api/mcp", () => ({
 
 import { listMcpServers, listAgents } from "../api/mcp";
 import type { Agent } from "../api/agents";
-import { McpPage, McpDetailPage } from "./mcp";
+import { McpDetailPage } from "./mcp";
 
 const AGENT: Agent = {
   name: "scout",
@@ -35,46 +35,6 @@ const AGENT: Agent = {
   sessions_count: 0,
   last_active_at: null,
 };
-
-describe("mcp list", () => {
-  it("shows the empty state when no servers are configured", async () => {
-    vi.mocked(listMcpServers).mockResolvedValue({ version: "v1", servers: [] });
-    render(<McpPage />);
-    expect(await screen.findByText("No MCP servers yet.")).toBeTruthy();
-    expect(
-      screen.getByText("Add a server once, then pick which agents use it.")
-    ).toBeTruthy();
-  });
-
-  it("shows a server row with its status and agents", async () => {
-    vi.mocked(listMcpServers).mockResolvedValue({
-      version: "v1",
-      servers: [
-        {
-          name: "docs",
-          type: "command",
-          command: "npx",
-          args: ["-y", "docs-server"],
-          url: "",
-          env_keys: [],
-          header_keys: [],
-          tools_count: 2,
-          agents: ["scout"],
-          state: "running",
-          status: "connected",
-          error: "",
-          running_for_ms: 65000,
-        },
-      ],
-    });
-    render(<McpPage />);
-    expect(await screen.findByText("docs")).toBeTruthy();
-    expect(screen.getByText("npx -y docs-server")).toBeTruthy();
-    expect(screen.getAllByText("Connected").length).toBeGreaterThan(0);
-    expect(screen.getByText("1 server · 0 unreachable")).toBeTruthy();
-    expect(screen.getByText("Used by scout")).toBeTruthy();
-  });
-});
 
 describe("mcp detail", () => {
   it("loads the connection form, tools, and the agent list", async () => {

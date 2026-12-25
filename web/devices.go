@@ -534,7 +534,8 @@ func (s *Server) handleConnectDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, devices.ErrPeerUnknown) {
-			writeAPIError(w, http.StatusUnauthorized, "peer_unknown", peer.Name+" was unlinked on the other laptop.")
+			// Not 401: that would sign the owner out of this browser.
+			writeAPIError(w, http.StatusConflict, "peer_unknown", peer.Name+" was unlinked on the other laptop.")
 			return
 		}
 		if peer.Connection == devices.ConnectionLAN {

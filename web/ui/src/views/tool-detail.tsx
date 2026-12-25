@@ -226,7 +226,7 @@ export function ToolDetailPage({ id }: { id: string }) {
   if (error && !pkg) {
     return (
       <main id="main" className="page tl-page">
-        <ErrorState title="Could not open this tool" text={error} action={<Button as="a" href="#/tools">All tools</Button>} />
+        <ErrorState title="Could not open this tool" text={error} action={<Button as="a" href="#/connect">Back to Connect</Button>} />
       </main>
     );
   }
@@ -247,8 +247,8 @@ export function ToolDetailPage({ id }: { id: string }) {
 
   return (
     <main id="main" className="page tl-page tl-detail">
-      <a className="tl-back" href="#/tools">
-        <Ic name="arrow-left" size={14} /> Tools
+      <a className="tl-back" href="#/connect">
+        <Ic name="arrow-left" size={14} /> Connect
       </a>
       <header className="tl-hero">
         <AppIcon pkg={pkg} size="lg" />
@@ -471,7 +471,7 @@ export function ToolDetailPage({ id }: { id: string }) {
                       await uninstallPackage(id);
                     } else {
                       await deletePackage(id, installed);
-                      window.location.hash = "#/tools";
+                      window.location.hash = "#/connect";
                     }
                     setConfirm("");
                   })

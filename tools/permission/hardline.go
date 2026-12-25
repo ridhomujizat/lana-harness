@@ -763,6 +763,8 @@ func isProtectedPath(resolved, home string) bool {
 	lana := filepath.Join(home, ".lana")
 	if strings.EqualFold(resolved, filepath.Join(lana, "secrets.env")) ||
 		strings.EqualFold(resolved, filepath.Join(lana, "daemon.secret")) ||
+		// Holds the approval mode of each Google account (spec 98).
+		strings.EqualFold(resolved, filepath.Join(lana, "google-accounts.json")) ||
 		strings.EqualFold(resolved, filepath.Join(lana, "config.toml")) {
 		return true
 	}

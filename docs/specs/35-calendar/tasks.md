@@ -69,7 +69,7 @@ Built 2026-11-05 by Opus subagents (dsh paused), reviewed and gated in the main 
 - [x] `T-007` Google OAuth (PKCE) + two-way sync — `internal/calendar/google.go`, secrets in `secrets.env`
   (`CALENDAR_GOOGLE_*`)
   - Evidence: AC-CAL-020/021/022 tests against a fake Google API (sync tokens, 410, If-Match, 412 LWW, invalid_grant)
-  - Not exercised live: needs the owner's OAuth client.
+  - Live-tested on 2026-12-25 against real Google. The sign-in then moved to the accounts of spec 98.
 - [x] `T-008` Wiring `cmd/lana` + live smoke
   - Evidence (2026-11-05, LANA_HOME copy, port 18399, Telegram off, real DeepSeek): every `/v1/calendar/*` route answered
     as in the contract (range_too_large 400, invalid_item details, not_repeating 400, invalid_settings 400, delete → 404);
@@ -85,4 +85,4 @@ Built 2026-11-05 by Opus subagents (dsh paused), reviewed and gated in the main 
 - Moving or skipping one occurrence of a Google-synced repeating item is not written to Google as an instance exception.
 - A cached Google event edited in lana does not become a lana item yet (Google events stay read-only in the web UI).
 - `send_message` with target `web` falls back to Telegram; the web has no notice channel yet.
-- Not exercised live: Telegram delivery and `/agenda`, Google OAuth, the daily agenda at 07:00.
+- Not exercised live: Telegram delivery and `/agenda`, the daily agenda at 07:00.

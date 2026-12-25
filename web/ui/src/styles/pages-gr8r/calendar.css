@@ -797,46 +797,6 @@
 .cset-time {
   width: 110px;
 }
-.cset-box {
-  padding: 10px;
-  border-radius: var(--r);
-  background: var(--sunken);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-items: flex-start;
-}
-.cset-box .field {
-  width: 100%;
-}
-.cset-acc {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.cset-cals {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: var(--r);
-  overflow: hidden;
-}
-.cset-cal {
-  display: grid;
-  grid-template-columns: 48px 1fr 130px;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-top: 1px solid var(--divider);
-  font-size: var(--fs-sm);
-}
-.cset-cal-h {
-  border-top: 0;
-  font-size: var(--fs-2xs);
-  color: var(--text-3);
-  background: var(--sunken);
-}
-
 /* ---------- phones ---------- */
 .cal-mday {
   display: none;
@@ -1030,9 +990,6 @@
   }
   .cdr-kind {
     max-width: 50vw;
-  }
-  .cset-cal {
-    grid-template-columns: 40px 1fr 90px;
   }
 }
 

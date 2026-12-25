@@ -1,0 +1,319 @@
+/* The Connect page (spec 98): one list of rows, and the Google accounts. The
+   account rows reuse the list of devices.css. */
+
+.connect-section + .connect-section {
+  margin-top: 28px;
+}
+
+.connect-section > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+}
+
+.connect-section h2 {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.connect-section > header a,
+.connect-more {
+  color: var(--text-2);
+}
+
+.connect-section > header a:hover,
+.connect-more:hover {
+  color: var(--text);
+}
+
+.connect-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  gap: 2px 24px;
+  margin: 0 -10px;
+  padding: 0;
+  list-style: none;
+}
+
+.connect-rows.wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.connect-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: 10px;
+}
+
+.connect-row:hover {
+  background: var(--surface-2);
+}
+
+.connect-logo {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.connect-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.connect-name {
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The whole row opens the item; its own button stays on top. */
+.connect-name::after {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  content: "";
+}
+
+.connect-name:focus-visible {
+  outline: none;
+}
+
+.connect-name:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.connect-row > .btn {
+  position: relative;
+  flex: none;
+}
+
+.connect-detail {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connect-status {
+  flex: none;
+  color: var(--text-3);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.connect-status.green {
+  color: var(--green);
+}
+
+.connect-status.amber {
+  color: var(--amber);
+}
+
+.connect-status.red {
+  color: var(--red);
+}
+
+.connect-more {
+  height: auto;
+  margin-top: 6px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.connect-none {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.connect-form,
+.connect-token {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.connect-form p {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.connect-form .connect-where {
+  color: var(--text-3);
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.connect-token {
+  margin-top: 6px;
+}
+
+.connect-token label {
+  font-weight: 600;
+}
+
+.connect-token .btn {
+  align-self: flex-start;
+}
+
+.connect-page .mcp-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.connect-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gacc-products {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.gacc-open {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.gacc-cal {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider);
+}
+
+.gacc-cal-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-height: 28px;
+}
+
+.gacc-cal-name {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.gacc-cals {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+
+.gacc-cals-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 130px;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--divider);
+  font-size: 13px;
+}
+
+.gacc-cals-head {
+  border-top: 0;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  background: var(--sunken);
+}
+
+.gacc-cals-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .gacc-cals-row {
+    grid-template-columns: 40px minmax(0, 1fr) 72px;
+  }
+}
+
+.gacc-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gacc-steps > li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.gacc-steps input[type="text"],
+.gacc-steps textarea,
+.gacc-steps .mdv-field-label {
+  width: 100%;
+}
+
+.gacc-steps input[type="file"] {
+  width: 100%;
+  height: auto;
+  padding: 8px;
+  font-size: 12.5px;
+}
+
+.gacc-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}

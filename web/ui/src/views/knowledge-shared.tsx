@@ -229,6 +229,17 @@ export function journalTitle(path: string, label: (name: string) => string): str
   return who + " journal (" + Number(match[4]) + " " + month + " " + match[2] + ")";
 }
 
+/* The same file as the graph names it: "Dana chats, 5 Nov 2026", or "Your
+   chats, 5 Nov 2026" when it belongs to no agent. */
+export function chatsTitle(path: string, label: (name: string) => string): string | null {
+  const match = JOURNAL_PATH.exec(String(path || "").trim());
+  if (!match) {
+    return null;
+  }
+  const month = MONTHS[Number(match[3]) - 1] || match[3];
+  return (match[1] ? scopeLabel(match[1], label) : "Your") + " chats, " + Number(match[4]) + " " + month + " " + match[2];
+}
+
 export function displayTitle(
   path: string,
   title: string,

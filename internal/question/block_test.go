@@ -162,3 +162,37 @@ func TestBlockStateTransitionsAndSingleOpenRequest(t *testing.T) {
 		t.Fatal("cancelled outcome must transition to closed")
 	}
 }
+
+// A channel without blocks answers the questions that came with the block; a
+// question answer that fits no option is still refused.
+func TestBlockAnsweredThroughItsQuestions(t *testing.T) {
+	st := memstore.New()
+	info, err := st.Create(context.Background(), core.NewSession{Agent: "a", Channel: "telegram", Address: "u", Workspace: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	picked := "Allow once"
+	hooks := core.NewHooks()
+	hooks.QuestionAsk.SetDefault(func(_ context.Context, req core.QuestionRequest) (core.QuestionOutcome, error) {
+		return core.QuestionOutcome{Status: core.QuestionStatusAnswered, Answers: []core.QuestionAnswer{{Question: req.Questions[0].Text, Selected: []string{picked}}}}, nil
+	})
+	svc := New(st, hooks)
+	ask := func() core.QuestionOutcome {
+		out, err := svc.Ask(context.Background(), core.QuestionRequest{
+			SessionID: info.ID, TurnID: "t", CallID: "c",
+			Block:     &core.QuestionBlock{Kind: core.QuestionBlockConfirm, Title: "Send?", Actions: []core.BlockAction{{ID: "yes", Label: "Allow once"}}},
+			Questions: []core.Question{{Text: "Send?", Options: []core.QuestionOption{{Label: "Allow once"}, {Label: "No"}}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := ask(); out.Status != core.QuestionStatusAnswered || out.Answers[0].Selected[0] != "Allow once" {
+		t.Fatalf("outcome = %+v", out)
+	}
+	picked = "Something else"
+	if out := ask(); out.Status != core.QuestionStatusUnavailable {
+		t.Fatalf("outcome = %+v", out)
+	}
+}

@@ -18,6 +18,7 @@ import { useSessionDevice } from "./session-device";
 import { TeamBlock } from "./team";
 import type { TeamChildRequest } from "./team";
 import { ToolResultCard } from "./tool-cards";
+import { QuestionRecord, questionRecordOf } from "./question-record";
 
 /* One assistant turn of the chat view (REQ-WEB-038). The turn block is kept
    separate from the session view so a team block (spec #10) can wrap or
@@ -511,6 +512,9 @@ export function turnSummary(steps: TurnStep[] | null | undefined): string {
   }
   const tally = new Map<string, { count: number; running: boolean }>();
   for (const step of steps) {
+    if (questionRecordOf(step)) {
+      continue;
+    }
     const category = toolCategory(step.name);
     const entry = tally.get(category) || { count: 0, running: false };
     entry.count += 1;
@@ -838,12 +842,14 @@ export function splitTurn(groups: TurnGroup[] | undefined): { process: TurnGroup
    the agent wrote between tool calls ("Let me check the config…"). */
 export type ProcessSegment =
   | { kind: "steps"; key: string; groups: TurnGroup[] }
-  | { kind: "note"; key: string; group: TurnGroup };
+  | { kind: "note"; key: string; group: TurnGroup }
+  | { kind: "question"; key: string; step: TurnStep };
 
 /* Splits the process at the agent's messages (owner request 2026-11-24): a
    message between tool calls shows in the chat like the answer, so the owner
    sees the agent talk while it works, and each run of steps between messages
-   folds into its own process line. */
+   folds into its own process line. A closed ask_user call that yields a
+   question or block becomes its own segment, splitting the steps around it. */
 export function segmentProcess(groups: TurnGroup[]): ProcessSegment[] {
   const segments: ProcessSegment[] = [];
   let run: TurnGroup[] = [];
@@ -853,16 +859,51 @@ export function segmentProcess(groups: TurnGroup[]): ProcessSegment[] {
       run = [];
     }
   };
+  const pushSteps = (group: TurnGroup, steps: TurnStep[]) => {
+    if (steps.length === 0) {
+      return;
+    }
+    const whole = steps.length === (group.steps || []).length;
+    run.push(
+      whole
+        ? group
+        : {
+            ...group,
+            key: group.key + "-" + (steps[0]?.key || run.length),
+            steps,
+          }
+    );
+  };
   for (const group of groups) {
-    if (group.kind !== "text") {
+    if (group.kind === "text") {
+      if (!(group.text || "").trim()) {
+        continue;
+      }
+      flush();
+      segments.push({ kind: "note", key: group.key, group });
+      continue;
+    }
+    if (group.kind !== "activity") {
       run.push(group);
       continue;
     }
-    if (!(group.text || "").trim()) {
+    const steps = group.steps || [];
+    if (steps.length === 0) {
+      run.push(group);
       continue;
     }
-    flush();
-    segments.push({ kind: "note", key: group.key, group });
+    let pending: TurnStep[] = [];
+    for (const step of steps) {
+      if (questionRecordOf(step)) {
+        pushSteps(group, pending);
+        pending = [];
+        flush();
+        segments.push({ kind: "question", key: step.key, step });
+        continue;
+      }
+      pending.push(step);
+    }
+    pushSteps(group, pending);
   }
   flush();
   return segments;
@@ -1270,10 +1311,14 @@ export const TurnBlock = memo(function TurnBlock({
           <span className="turn-time">{formatClock(startedAt)}</span>
         </div>
       )}
-      {segments.map((segment, index) =>
-        segment.kind === "note" ? (
-          textBlock(segment.group, "turn-text turn-note")
-        ) : index === segments.length - 1 ? (
+      {segments.map((segment, index) => {
+        if (segment.kind === "note") {
+          return textBlock(segment.group, "turn-text turn-note");
+        }
+        if (segment.kind === "question") {
+          return <QuestionRecord key={segment.key} step={segment.step} />;
+        }
+        return index === segments.length - 1 ? (
           liveProcess(segment.groups, turnKey + "-" + index)
         ) : (
           <TurnProcess
@@ -1285,8 +1330,8 @@ export const TurnBlock = memo(function TurnBlock({
             waitingForInput={false}
             turnKey={turnKey + "-" + index}
           />
-        )
-      )}
+        );
+      })}
       {lastIsSteps ? null : liveProcess([], turnKey)}
       {parts.answer.map((segment) => textBlock(segment, "turn-text turn-answer"))}
       {turnFailed ? (

@@ -292,6 +292,7 @@ func (s *Server) handleDeviceProxy(w http.ResponseWriter, r *http.Request) {
 		// out of this browser.
 		ModifyResponse: func(resp *http.Response) error {
 			if resp.StatusCode != http.StatusUnauthorized {
+				resp.Body = &onlinePeerBody{ReadCloser: resp.Body, monitor: rt.Monitor, id: id}
 				return nil
 			}
 			_ = resp.Body.Close()
@@ -324,6 +325,23 @@ func (s *Server) handleDeviceProxy(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	proxy.ServeHTTP(w, r.WithContext(proxyCtx))
+}
+
+// onlinePeerBody ends a proxied response at the first read after its laptop was
+// disconnected, so nothing the laptop sent later reaches the browser. The bus
+// event cancels an idle stream; it can come after such a read.
+type onlinePeerBody struct {
+	io.ReadCloser
+	monitor *devices.Monitor
+	id      string
+}
+
+func (b *onlinePeerBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if cur, ok := b.monitor.Get(b.id); !ok || !cur.Connected || cur.Status != "online" {
+		return 0, context.Canceled
+	}
+	return n, err
 }
 
 func isDeviceDisconnectedEvent(ev devices.Event, deviceID string) bool {

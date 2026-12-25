@@ -140,8 +140,9 @@ export interface GoogleCalendar {
 }
 
 export interface GoogleLink {
-  client_configured: boolean;
   state: GoogleState;
+  /* The name of the account in Connect. */
+  alias: string;
   account: string;
   calendars: GoogleCalendar[];
   target: string;
@@ -223,12 +224,8 @@ export function putGoogle(calendars: { id: string; selected: boolean }[], target
   return request("PUT", base + "/google", { calendars, target });
 }
 
-export function putGoogleClient(clientId: string, clientSecret: string): Promise<void> {
-  return request("PUT", base + "/google/client", { client_id: clientId, client_secret: clientSecret });
-}
-
-export function connectGoogle(): Promise<{ auth_url: string }> {
-  return request("POST", base + "/google/connect");
+export function connectGoogle(alias: string): Promise<GoogleLink> {
+  return request("POST", base + "/google/connect", { alias });
 }
 
 export function syncGoogle(): Promise<void> {

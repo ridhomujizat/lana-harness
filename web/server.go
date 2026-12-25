@@ -105,6 +105,8 @@ type Server struct {
 	// guarded by toolboxMu so SetToolbox may run after Start.
 	toolbox   ToolboxBackend
 	toolboxMu sync.RWMutex
+	// google is the port of the /v1/google routes (spec 98).
+	google GoogleBackend
 	// calendar holds the calendar and Google ports of the /v1/calendar routes
 	// (spec #35) and the pending Google OAuth states.
 	calendar calendarPort
@@ -340,6 +342,7 @@ func New(cfg Config) (*Server, error) {
 	s.registerWorkflowRoutes()
 	s.registerToolboxRoutes()
 	s.registerCalendarRoutes()
+	s.registerGoogleRoutes()
 	s.registerRouterRoutes()
 	s.registerWorkbenchRoutes()
 	s.registerWorkbenchAgentHookRoutes()

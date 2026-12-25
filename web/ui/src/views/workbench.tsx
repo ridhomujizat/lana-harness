@@ -73,6 +73,7 @@ import { chatSupport, setPaneView, togglePaneView, usePaneView } from "./workben
 import { markAgentStarting, startingAgent, usePaneChat, useStartingAgent, useStartingVersion, withStarting, type PaneChat } from "./workbench-chat-boot";
 import { WbDeviceContext, useWbDevice, wbKey } from "./workbench-device";
 import { WorkbenchHub, storeState, type Sessions, type SessionChange, type WorkbenchStore } from "./workbench-store";
+import { parentDir } from "./workbench-git-hooks";
 import { WbGitContext, useWbGit, useWorkbenchGit } from "./workbench-git-state";
 import { baseName, isUnder, repoDisplay } from "./workbench-git-model";
 import { ProgramTile, TabTiles, programKey } from "./workbench-tile";
@@ -1370,8 +1371,9 @@ function PhoneWorkbench(props: PhoneProps) {
             ) : null}
             <div className="wb-term-host" style={{ width: "100%", height: "100%" }}>
             <TermPane
-              key={current + ":" + (session?.pid ?? 0) + ":" + access.mode}
+              key={wbKey(current, device) + ":" + (session?.pid ?? 0) + ":" + access.mode}
               sessionId={current}
+              device={device}
               mode={access.mode}
               pid={session?.pid ?? 0}
               onControlLost={access.onControlLost}
@@ -2084,12 +2086,13 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     setPhoneView("space");
   };
 
-  /* herdr behaviour: a new terminal opens in the folder of the space's
-     active terminal; in an empty space it opens in the home folder. The
-     launcher passes its own folder and, for a split, the direction. */
+  /* A new tab opens in the folder of the space's active terminal, or in the
+     repo's main checkout when that terminal is in a worktree (owner,
+     2026-12-23); in an empty space it opens in the home folder. The launcher
+     passes its own folder and, for a split, the direction. */
   const newDirOf = (on: WorkbenchStore): string => {
     const sp = pickSpace(on.state.layout);
-    return sp ? spaceCwd(sp, on.state.sessions) || (on.device ? sp.dir : "") : "";
+    return sp ? parentDir(spaceCwd(sp, on.state.sessions), on.device) || (on.device ? sp.dir : "") : "";
   };
   const newTerminal = async (opts?: { dir?: string; split?: "row" | "col" }, on: WorkbenchStore = store) => {
     const sp = pickSpace(on.state.layout);
@@ -2288,7 +2291,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     newTab: (line, title, claudeAccount, agyAccount) => {
       const sp = pickSpace(store.state.layout);
       if (!sp) return;
-      createAccount(spaceCwd(sp, store.state.sessions), line, title, claudeAccount, agyAccount)
+      createAccount(newDirOf(store), line, title, claudeAccount, agyAccount)
         .then((s) => {
           markEntering(s.id);
           update((l) => addTab(l, sp.id, s.id, title));
@@ -2936,13 +2939,9 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     />
   );
 
-  /* The launcher's folders: the focused pane's folder first, then the
-     space's worktrees. */
-  const launcherDir = (() => {
-    const ids = tab ? tabSessions(tab) : [];
-    const focus = tab?.focus && ids.includes(tab.focus) ? tab.focus : ids[0];
-    return sessionDirOf(focus ? sessions[focus] : undefined) || newDirOf(store);
-  })();
+  /* The launcher's folders: the new tab folder first, then the space's
+     worktrees. */
+  const launcherDir = newDirOf(store);
   const launcherFolders: LauncherFolder[] = (() => {
     const trees: LauncherFolder[] = git.inSpace.map((w) => ({
       path: w.info.worktree,

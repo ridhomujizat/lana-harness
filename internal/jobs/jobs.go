@@ -78,7 +78,7 @@ type Registry struct {
 	Root          string
 	MaxPerSession int
 	// ExtraPath returns dirs prepended to a job's PATH when it starts, such as
-	// the bin dirs of programs installed on the Tools page. Nil keeps PATH.
+	// the bin dirs of programs installed on the Connect page. Nil keeps PATH.
 	// Set it before the first Start.
 	ExtraPath func() []string
 	// OnEnd is called once when a job ends and a notice must be sent: an exit

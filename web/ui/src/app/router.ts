@@ -80,6 +80,8 @@ export const ROUTE_REDIRECTS: Record<string, string> = {
   "#/router/proxy": "#/router/endpoint",
   "#/router/models": "#/router/providers",
   "#/tasks": "#/workflows",
+  "#/mcp": "#/connect",
+  "#/tools": "#/connect",
 };
 
 /* The hash an old link should be replaced with, or "" when it is current.
@@ -92,7 +94,10 @@ export function redirectHash(hash: string): string {
     const query = queryIndex >= 0 ? hash.slice(queryIndex + 1) : "";
     return parseQuery(query).tab === "schedules" ? "#/schedules" : "#/workflows";
   }
-  const target = ROUTE_REDIRECTS[path];
+  /* The MCP page became Connect (spec 98), with its server pages. */
+  const target = path.startsWith("#/mcp/")
+    ? "#/connect/" + path.slice("#/mcp/".length)
+    : ROUTE_REDIRECTS[path];
   if (!target) {
     return "";
   }
@@ -120,7 +125,6 @@ export type RouteView =
   | "project"
   | "usage"
   | "logs"
-  | "tools"
   | "tool"
   | "schedules"
   | "calendar"
@@ -141,7 +145,8 @@ export type RouteView =
   | "new-skill"
   | "skill"
   | "knowledge"
-  | "mcp"
+  | "connect"
+  | "connect-google"
   | "mcp-detail"
   | "channels"
   | "telegram"
@@ -186,8 +191,7 @@ export const ROUTE_TABLE: RouteEntry[] = [
   { path: "#/projects/{id}/chats/{agent}", view: "project", section: "projects" },
   { path: "#/usage", view: "usage", section: "usage" },
   { path: "#/logs", view: "logs", section: "logs" },
-  { path: "#/tools", view: "tools", section: "tools" },
-  { path: "#/tools/{id}", view: "tool", section: "tools" },
+  { path: "#/tools/{id}", view: "tool", section: "connect" },
   { path: "#/schedules", view: "schedules", section: "schedules" },
   { path: "#/calendar", view: "calendar", section: "calendar" },
   { path: "#/workflows", view: "workflows", section: "workflows" },
@@ -221,8 +225,9 @@ export const ROUTE_TABLE: RouteEntry[] = [
   { path: "#/skills/new", view: "new-skill", section: "skills" },
   { path: "#/skills/{scope}/{name}", view: "skill", section: "skills" },
   { path: "#/knowledge", view: "knowledge", section: "knowledge" },
-  { path: "#/mcp", view: "mcp", section: "mcp" },
-  { path: "#/mcp/{name}", view: "mcp-detail", section: "mcp" },
+  { path: "#/connect", view: "connect", section: "connect" },
+  { path: "#/connect/app/google", view: "connect-google", section: "connect" },
+  { path: "#/connect/{name}", view: "mcp-detail", section: "connect" },
   { path: "#/channels", view: "channels", section: "channels" },
   { path: "#/channels/telegram", view: "telegram", section: "channels" },
   {

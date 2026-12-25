@@ -52,7 +52,7 @@ flowchart LR
   SVC -->|WorkflowSource| WF["internal/workflow.Service"]
   WF -->|SlotFilter| SVC
   SVC -->|Actions| RT["lana.Runtime (lana_calendar.go): room turn, StartRun, owner message"]
-  SVC --> G["google sync (pull 5 min, push 1 min)"]
+  SVC --> G["google sync (pull 5 min, push at once)"]
   G -->|HTTPS| GAPI["Google Calendar API v3"]
 ```
 
@@ -111,7 +111,7 @@ stateDiagram-v2
 | `scheduler.go` | 30 s loop: due firings, moved workflow slots, daily agenda, missed scan at start. |
 | `agenda.go` | Text for `API-CAL-017` and the tool `list`. |
 | `ics.go` | RFC 5545 writer (folding at 75 octets, escaping, `DTSTART;TZID`, all-day `VALUE=DATE`). |
-| `google.go` | OAuth (code exchange, refresh), events list with `syncToken`, insert/patch/delete with `If-Match` etag, mapping. Uses `net/http` only. |
+| `google.go` | Account choice, events list with `syncToken`, insert/patch/delete with `If-Match` etag, mapping. Uses `net/http` only. |
 
 ### Scheduler
 
@@ -157,8 +157,7 @@ CREATE TABLE calendar_google_events (calendar_id TEXT, event_id TEXT, etag TEXT,
 CREATE TABLE calendar_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- settings, ics token hash, google link, sync tokens, last_tick
 ```
 
-Google tokens and the OAuth client are in the secret store (`calendar.google.client_id`, `…client_secret`,
-`…refresh_token`), not in `calendar_kv`.
+The Google sign-in belongs to the accounts of spec 98; `calendar_kv` only holds the name of the account.
 
 ## Google sync
 
@@ -166,9 +165,10 @@ Google tokens and the OAuth client are in the secret store (`calendar.google.cli
   (window −30 d … +365 d). Events with `extendedProperties.private.lana_item` map to that item; others are cached in
   `calendar_google_events` and shown as `google` entries. A cached event the owner edits in lana becomes an item
   (`created_by: google`) linked to it.
-- Push within 1 min of a change: items with `google_sync = pending` → insert/patch/delete with `If-Match`. 412 →
+- Push about 1 s after a change, and every minute for retries: items with `google_sync = pending` → insert/patch/delete with `If-Match`. 412 →
   re-read, compare `updated` (REQ-CAL-012), write the loser into `calendar_history.snapshot`.
-- 401/invalid_grant → link state `needs_reauth`; no local deletes. Network errors: backoff 1, 2, 5, 10 min.
+- Ended sign-in → link state `needs_reauth`; no local deletes. The sync goes on by itself after a new sign-in. A removed
+  account ends the link. Network errors: backoff 1, 2, 5, 10 min.
 - Repeats map to `RRULE` (`FREQ`, `BYDAY`, `UNTIL`); a moved occurrence of a synced repeating item is written as a
   Google instance exception.
 
