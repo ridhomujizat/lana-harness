@@ -29,6 +29,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/internal/attach"
 	"github.com/ridhomujizat/lana-harness/internal/calendar"
 	"github.com/ridhomujizat/lana-harness/internal/file"
+	"github.com/ridhomujizat/lana-harness/internal/googleacct"
 	"github.com/ridhomujizat/lana-harness/internal/jobs"
 	"github.com/ridhomujizat/lana-harness/internal/llmcall"
 	"github.com/ridhomujizat/lana-harness/internal/pattern"
@@ -307,6 +308,12 @@ type Runtime struct {
 	calendar *calendar.Service
 	// calendarGoogle is the Google Calendar link of the calendar (REQ-CAL-012).
 	calendarGoogle *calendar.Google
+	// google holds the owner's Google accounts for the agents (spec 98).
+	google *googleacct.Service
+	// googleMu guards googleLinked, the sign-in time each managed Google
+	// server was built from.
+	googleMu     sync.Mutex
+	googleLinked map[string]int64
 	// calendarOnce makes StartCalendar start the scheduler at most once.
 	calendarOnce sync.Once
 	// calSender is the Telegram owner sender of calendar messages and notices
@@ -609,7 +616,10 @@ func New(ctx context.Context, opts Options, options ...Option) (*Runtime, error)
 	}, nil)
 	// Spec #35: the calendar service shares the session store when it
 	// implements calendar.Store and reads workflow slots and runs from wfStore.
+	// Its Google sync uses the accounts of spec 98.
+	rt.newGoogle()
 	rt.newCalendar(wfStore)
+	rt.syncGoogle()
 	// The workflow and usage_stats agent tools read the services built above.
 	rt.registerWorkflowTool()
 	rt.registerUsageStatsTool()
@@ -1318,6 +1328,9 @@ func (rt *Runtime) Close() error {
 	// registry closes, so a run goroutine waiting on an agent turn ends first.
 	// Close cancels the engine context, which cancels its turns. The calendar
 	// stops first, since its actions start agent turns and workflow runs.
+	if rt.google != nil {
+		rt.google.Close()
+	}
 	if rt.calendarGoogle != nil {
 		rt.calendarGoogle.Close()
 	}
@@ -1597,6 +1610,7 @@ func (rt *Runtime) ToolCatalog(agentName string) ([]ToolGroup, error) {
 
 	// MCP tools are grouped by server. The agent's own server list carries the
 	// config order; any other configured server follows in name order.
+	managed := rt.managedServers()
 	servers := rt.catalogMCPServers(agentCfg, mcpCfg)
 	for _, server := range servers {
 		entries := make([]ToolEntry, 0)
@@ -1609,7 +1623,7 @@ func (rt *Runtime) ToolCatalog(agentName string) ([]ToolGroup, error) {
 			if !ok {
 				continue
 			}
-			attached := slices.Contains(agentCfg.MCP, server)
+			attached := slices.Contains(agentCfg.MCP, server) || slices.Contains(managed, server)
 			source := "not_attached"
 			if attached {
 				source = "attached"

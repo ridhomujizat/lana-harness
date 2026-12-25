@@ -37,7 +37,6 @@ import { ChatsPage } from "../views/chats";
 import { WorkflowsPage } from "../views/workflows";
 import { UsagePage } from "../views/usage-page";
 import { LogsPage } from "../views/logs";
-import { ToolsPage } from "../views/tools";
 import { ToolDetailPage } from "../views/tool-detail";
 import { SchedulesPage } from "../views/schedules";
 import { CalendarPage } from "../views/calendar";
@@ -64,7 +63,8 @@ import { AgentsPage } from "../views/agents";
 import { AgentDetailPage } from "../views/agent-detail";
 import { SkillsPage, SkillEditorPage } from "../views/skills";
 import { KnowledgePage } from "../views/knowledge";
-import { McpPage, McpDetailPage } from "../views/mcp";
+import { ConnectGooglePage, ConnectPage } from "../views/connect";
+import { McpDetailPage } from "../views/mcp";
 import { SetupWizard, setupNeeded } from "../views/setup";
 import { ChannelsPage, TelegramPage } from "../views/channels";
 import { UpdateCard } from "../views/update-card";
@@ -152,8 +152,6 @@ function routeContent(
       );
     case "logs":
       return <LogsPage />;
-    case "tools":
-      return <ToolsPage />;
     case "tool":
       return <ToolDetailPage key={params.id} id={params.id || ""} />;
     case "schedules":
@@ -204,8 +202,10 @@ function routeContent(
           name={params.name}
         />
       );
-    case "mcp":
-      return <McpPage />;
+    case "connect":
+      return <ConnectPage />;
+    case "connect-google":
+      return <ConnectGooglePage />;
     case "mcp-detail":
       return <McpDetailPage key={params.name} name={params.name || ""} />;
     case "channels":
@@ -292,10 +292,8 @@ export function crumbsFor(
       ];
     case "logs":
       return [{ label: "Logs" }];
-    case "tools":
-      return [{ label: "Tools & plugins" }];
     case "tool":
-      return [{ label: "Tools & plugins", href: "#/tools" }, { label: params.id || "Tool" }];
+      return [{ label: "Connect", href: "#/connect" }, { label: params.id || "Tool" }];
     case "schedules":
       return [{ label: "Schedules" }];
     case "calendar":
@@ -338,11 +336,13 @@ export function crumbsFor(
       ];
     case "knowledge":
       return [{ label: "Knowledge" }];
-    case "mcp":
-      return [{ label: "MCP" }];
+    case "connect":
+      return [{ label: "Connect" }];
+    case "connect-google":
+      return [{ label: "Connect", href: "#/connect" }, { label: "Google" }];
     case "mcp-detail":
       return [
-        { label: "MCP", href: "#/mcp" },
+        { label: "Connect", href: "#/connect" },
         { label: params.name || "Server" },
       ];
     case "channels":

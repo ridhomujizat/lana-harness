@@ -85,8 +85,7 @@ add or change items themselves.
 
 - Workflow runs and schedule triggers exist as in spec #33 (`trigger.schedule` with cron + time zone,
   `trigger.interval` with minutes). — Source: `internal/workflow`.
-- The web server binds to loopback. The Google OAuth redirect uses the loopback address; an ICS subscriber
-  outside the machine needs a tunnel, as with webhooks. — Source: spec #9, spec #33.
+- The web server binds to loopback. An ICS subscriber outside the machine needs a tunnel, as with webhooks. — Source: spec #9, spec #33.
 - An agent turn can be started for a named agent's room from inside the daemon. — Source: spec #32.
 - The Telegram owner chat can receive a plain message from the daemon. — Source: spec #6.
 
@@ -260,7 +259,7 @@ item from Telegram happens by talking to an agent, which uses the `calendar` too
 
 ### REQ-CAL-012: Google Calendar
 
-The system shall link one Google account through OAuth, chosen by the owner, and sync two ways:
+The system shall sync two ways with one Google account of the Connect page (spec 98), chosen by the owner:
 
 - Google events from the calendars the owner selects appear as entries.
 - An event created, changed or deleted in lana on a synced calendar is written to Google.
@@ -275,7 +274,7 @@ The system shall link one Google account through OAuth, chosen by the owner, and
 - `AC-CAL-020`: Given a linked account, when an event is created in Google, then it appears in lana within
   one sync interval (default 5 minutes) or right after "Sync now".
 - `AC-CAL-021`: Given a lana event linked to Google, when it is moved in lana, then the Google event has the
-  new time after the next push (within 1 minute).
+  new time after the next push (within seconds).
 - `AC-CAL-022`: Given Google returns an auth error, when sync runs, then the link state becomes
   `needs_reauth`, the web UI shows it, and lana items are not deleted.
 
@@ -316,8 +315,7 @@ override, sync), so the calendar refreshes without reload.
 
 - All `/v1/calendar/*` calls use the web session and CSRF rules of spec #9.
 - The ICS feed authenticates by a 32-byte random token in the path; it is compared in constant time.
-- Google OAuth client id/secret and the refresh token live in the secret store and never reach a model
-  prompt or the browser.
+- The Google sign-in follows REQ-GGL-005 of spec 98: no secret reaches a model prompt or the browser.
 - An `agent_prompt` action runs with the target agent's permissions; the calendar adds no rights.
   `send_message` can only reach the owner.
 

@@ -22,6 +22,7 @@ const (
 	MaxBlockLabelRunes   = 80
 	MaxFieldOptions      = 20
 	MaxFieldValueRunes   = 4000
+	MaxBlockRows         = 10
 )
 
 // ErrSecretFieldRejected is returned when a form block tries to collect a secret.
@@ -45,6 +46,20 @@ func ValidateBlock(block *core.QuestionBlock) error {
 	}
 	if utf8.RuneCountInString(block.Body) > MaxBlockBodyRunes {
 		return fmt.Errorf("block.body must be at most %d characters", MaxBlockBodyRunes)
+	}
+	if utf8.RuneCountInString(block.Text) > MaxBlockBodyRunes {
+		return fmt.Errorf("block.text must be at most %d characters", MaxBlockBodyRunes)
+	}
+	if utf8.RuneCountInString(block.Source) > MaxBlockTitleRunes {
+		return fmt.Errorf("block.source must be at most %d characters", MaxBlockTitleRunes)
+	}
+	if len(block.Rows) > MaxBlockRows {
+		return fmt.Errorf("block.rows must have at most %d items", MaxBlockRows)
+	}
+	for i, row := range block.Rows {
+		if utf8.RuneCountInString(row.Label) > MaxBlockLabelRunes || utf8.RuneCountInString(row.Value) > MaxFieldValueRunes {
+			return fmt.Errorf("block.rows[%d] is too long", i)
+		}
 	}
 
 	switch block.Kind {
@@ -101,7 +116,7 @@ func validateBlockActions(actions []core.BlockAction) error {
 			return fmt.Errorf("%s.label must be 1 to %d characters", prefix, MaxBlockLabelRunes)
 		}
 		switch a.Style {
-		case "", "primary", "danger", "secondary":
+		case "", "primary", "danger", "secondary", "quiet":
 		default:
 			return fmt.Errorf("%s.style %q is invalid", prefix, a.Style)
 		}

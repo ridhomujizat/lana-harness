@@ -1,16 +1,14 @@
 package calendar
 
 // This file holds the Google Calendar link (spec #35, REQ-CAL-012,
-// API-CAL-012 … API-CAL-014, design "Google sync"): OAuth with PKCE, access
-// token refresh, the pull of events with sync tokens, the push of pending
-// items with etags, last-writer-wins conflicts, and the sync loop.
+// API-CAL-012 … API-CAL-014, design "Google sync"): the choice of the account,
+// the pull of events with sync tokens, the push of pending items with etags,
+// last-writer-wins conflicts, and the sync loop. The sign-in belongs to the
+// Google accounts of the Connect page (spec 98).
 
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,29 +21,19 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/ridhomujizat/lana-harness/internal/googleacct"
 )
 
-// Google endpoints (overridable with WithGoogleEndpoints).
-const (
-	DefaultGoogleAuthURL   = "https://accounts.google.com/o/oauth2/v2/auth"
-	DefaultGoogleTokenURL  = "https://oauth2.googleapis.com/token"
-	DefaultGoogleRevokeURL = "https://oauth2.googleapis.com/revoke"
-	DefaultGoogleAPIURL    = "https://www.googleapis.com/calendar/v3"
-	// GoogleScope is the OAuth scope the link asks for (API-CAL-013).
-	GoogleScope = "https://www.googleapis.com/auth/calendar"
-)
-
-// Secret names of the Google link (design "Data"). They live in the secret
-// store, never in calendar_kv.
-const (
-	SecretGoogleClientID     = "calendar.google.client_id"
-	SecretGoogleClientSecret = "calendar.google.client_secret"
-	SecretGoogleRefreshToken = "calendar.google.refresh_token"
-)
+// DefaultGoogleAPIURL is the Google Calendar API.
+const DefaultGoogleAPIURL = "https://www.googleapis.com/calendar/v3"
 
 // KV keys written by the Google link. "google.state", "google.target" and
 // "google.calendars" are declared in service.go.
 const (
+	// kvGoogleAlias is the name of the Connect account, kvGoogleAccount its
+	// address.
+	kvGoogleAlias    = "google.alias"
 	kvGoogleAccount  = "google.account"
 	kvGoogleLastSync = "google.last_sync"
 	kvGoogleError    = "google.error"
@@ -69,33 +57,27 @@ const (
 	googleAhead        = 365 * 24 * time.Hour
 	googlePageSize     = 250
 	googleReminderSpan = 30 * time.Minute
-	googlePKCETTL      = 10 * time.Minute
-	googlePKCEMax      = 64
-	googleTokenSlack   = time.Minute
-	googleBodyLimit    = 8 << 20
-	googleLanaProp     = "lana_item"
-	googleReauthText   = "Google access was revoked or expired. Connect again."
+	// googleSettle collects quick edits into one push.
+	googleSettle     = time.Second
+	googleBodyLimit  = 8 << 20
+	googleLanaProp   = "lana_item"
+	googleReauthText = "Google Calendar has no working sign-in. Sign in again in Connect > Google."
 )
 
 // googleBackoff is the wait before the next push attempt of an item after
 // its n-th failed attempt (design: 1, 2, 5, 10 min; then 10 min).
 var googleBackoff = []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute}
 
-// Secrets is the secret store the Google link keeps its OAuth client and
-// refresh token in. The runtime adapts its secret store to it.
-type Secrets interface {
-	// Get returns one secret and whether it is set.
-	Get(ctx context.Context, name string) (string, bool, error)
-	// Set writes one secret.
-	Set(ctx context.Context, name, value string) error
-	// Delete removes one secret; a missing one is not an error.
-	Delete(ctx context.Context, name string) error
-}
-
-// GoogleEndpoints are the OAuth and API base URLs. Empty fields keep the
-// defaults.
-type GoogleEndpoints struct {
-	Auth, Token, Revoke, API string
+// GoogleAccounts are the Google accounts of the Connect page (spec 98). The
+// calendar has no sign-in of its own. *googleacct.Service implements it.
+type GoogleAccounts interface {
+	// CalendarAccess reports whether the account exists, and whether it is
+	// signed in with access to Google Calendar.
+	CalendarAccess(alias string) (exists, ready bool)
+	// AccessToken returns a valid access token. rejected is a token that
+	// Google just refused, or empty. googleacct.ErrNeedsReauth means that the
+	// owner must sign in again.
+	AccessToken(alias, rejected string) (string, error)
 }
 
 // GoogleOption configures a Google link.
@@ -110,8 +92,7 @@ func WithGoogleHTTPClient(c *http.Client) GoogleOption {
 	}
 }
 
-// WithGoogleClock replaces the clock used for tokens, sync windows and
-// retries.
+// WithGoogleClock replaces the clock used for sync windows and retries.
 func WithGoogleClock(now func() time.Time) GoogleOption {
 	return func(g *Google) {
 		if now != nil {
@@ -120,23 +101,10 @@ func WithGoogleClock(now func() time.Time) GoogleOption {
 	}
 }
 
-// WithGoogleEndpoints replaces the Google base URLs; tests point them at an
+// WithGoogleAPI replaces the Calendar API base URL; tests point it at an
 // httptest server.
-func WithGoogleEndpoints(e GoogleEndpoints) GoogleOption {
-	return func(g *Google) {
-		if e.Auth != "" {
-			g.ep.Auth = e.Auth
-		}
-		if e.Token != "" {
-			g.ep.Token = e.Token
-		}
-		if e.Revoke != "" {
-			g.ep.Revoke = e.Revoke
-		}
-		if e.API != "" {
-			g.ep.API = strings.TrimRight(e.API, "/")
-		}
-	}
+func WithGoogleAPI(base string) GoogleOption {
+	return func(g *Google) { g.apiURL = strings.TrimRight(base, "/") }
 }
 
 // WithGoogleIntervals sets the pull and push periods of the loop (default
@@ -172,38 +140,32 @@ type GoogleLinkCalendar struct {
 
 // GoogleLink is the link state object of API-CAL-012.
 type GoogleLink struct {
-	ClientConfigured bool                 `json:"client_configured"`
-	State            string               `json:"state"`
-	Account          string               `json:"account"`
-	Calendars        []GoogleLinkCalendar `json:"calendars"`
-	Target           string               `json:"target"`
-	LastSync         int64                `json:"last_sync"`
-	Error            string               `json:"error"`
+	State string `json:"state"`
+	// Alias names the account in Connect; Account is its address.
+	Alias     string               `json:"alias"`
+	Account   string               `json:"account"`
+	Calendars []GoogleLinkCalendar `json:"calendars"`
+	Target    string               `json:"target"`
+	LastSync  int64                `json:"last_sync"`
+	Error     string               `json:"error"`
 }
 
 // Google is the two-way Google Calendar link of one account (REQ-CAL-012).
 // Its methods match web.CalendarGoogle. It is safe for concurrent use.
 type Google struct {
-	svc     *Service
-	store   Store
-	secrets Secrets
-	client  *http.Client
-	now     func() time.Time
-	logger  *slog.Logger
-	ep      GoogleEndpoints
+	svc      *Service
+	store    Store
+	accounts GoogleAccounts
+	client   *http.Client
+	now      func() time.Time
+	logger   *slog.Logger
+	apiURL   string
 
 	pullEvery, pushEvery time.Duration
 
 	// syncMu serializes sync passes and every change of the link.
 	syncMu  sync.Mutex
 	syncing atomic.Bool
-
-	tokenMu     sync.Mutex
-	accessToken string
-	tokenExpiry time.Time
-
-	pkceMu sync.Mutex
-	pkce   map[string]googlePKCE
 
 	retryMu sync.Mutex
 	retry   map[string]googleRetry
@@ -214,13 +176,7 @@ type Google struct {
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 	kickCh  chan struct{}
-}
-
-// googlePKCE is the PKCE verifier of one pending consent.
-type googlePKCE struct {
-	verifier    string
-	redirectURI string
-	created     time.Time
+	pushCh  chan struct{}
 }
 
 // googleRetry is the push backoff of one item, kept in memory only.
@@ -230,25 +186,27 @@ type googleRetry struct {
 	updatedAt int64
 }
 
-// NewGoogle builds the Google link over svc and its store st.
-func NewGoogle(svc *Service, st Store, secrets Secrets, opts ...GoogleOption) *Google {
+// NewGoogle builds the Google link over svc and its store st. From then on a
+// change of a synced item is pushed right away while the loop runs.
+func NewGoogle(svc *Service, st Store, accounts GoogleAccounts, opts ...GoogleOption) *Google {
 	g := &Google{
 		svc:       svc,
 		store:     st,
-		secrets:   secrets,
+		accounts:  accounts,
 		client:    &http.Client{Timeout: 30 * time.Second},
 		now:       time.Now,
 		logger:    slog.Default(),
-		ep:        GoogleEndpoints{Auth: DefaultGoogleAuthURL, Token: DefaultGoogleTokenURL, Revoke: DefaultGoogleRevokeURL, API: DefaultGoogleAPIURL},
+		apiURL:    DefaultGoogleAPIURL,
 		pullEvery: defaultGooglePull,
 		pushEvery: defaultGooglePush,
-		pkce:      map[string]googlePKCE{},
 		retry:     map[string]googleRetry{},
 		kickCh:    make(chan struct{}, 1),
+		pushCh:    make(chan struct{}, 1),
 	}
 	for _, opt := range opts {
 		opt(g)
 	}
+	svc.googleChanged = func() { signal(g.pushCh) }
 	return g
 }
 
@@ -304,25 +262,6 @@ func (g *Google) saveCalendars(ctx context.Context, cals []googleCalendarKV) err
 	return g.setKV(ctx, kvGoogleCalendars, string(raw))
 }
 
-func (g *Google) secret(ctx context.Context, name string) string {
-	if g.secrets == nil {
-		return ""
-	}
-	v, ok, err := g.secrets.Get(ctx, name)
-	if err != nil {
-		g.logger.Error("calendar: google secret", "name", name, "error", err)
-		return ""
-	}
-	if !ok {
-		return ""
-	}
-	return v
-}
-
-func (g *Google) clientConfigured(ctx context.Context) bool {
-	return g.secret(ctx, SecretGoogleClientID) != "" && g.secret(ctx, SecretGoogleClientSecret) != ""
-}
-
 // Link returns the link state (API-CAL-012). The stored state is off,
 // linked or needs_reauth; a linked account reports syncing during a pass
 // and error when the last pass failed.
@@ -342,12 +281,12 @@ func (g *Google) link(ctx context.Context) GoogleLink {
 		}
 	}
 	out := GoogleLink{
-		ClientConfigured: g.clientConfigured(ctx),
-		State:            state,
-		Calendars:        []GoogleLinkCalendar{},
-		Error:            errText,
+		State:     state,
+		Calendars: []GoogleLinkCalendar{},
+		Error:     errText,
 	}
 	if state != GoogleOff {
+		out.Alias = g.kv(ctx, kvGoogleAlias)
 		out.Account = g.kv(ctx, kvGoogleAccount)
 		out.Target = g.kv(ctx, kvGoogleTarget)
 		for _, c := range g.calendars(ctx) {
@@ -426,166 +365,39 @@ func (g *Google) dropCalendarCache(ctx context.Context, calendarID string) error
 	return g.setKV(ctx, kvGoogleSyncPfx+calendarID, "")
 }
 
-// SetClient stores the OAuth client in the secret store (API-CAL-013). A
-// different client id on a linked account needs a new consent.
-func (g *Google) SetClient(ctx context.Context, clientID, clientSecret string) error {
-	clientID, clientSecret = strings.TrimSpace(clientID), strings.TrimSpace(clientSecret)
-	if clientID == "" || clientSecret == "" {
-		return ErrInvalidClient
-	}
-	if g.secrets == nil {
-		return errors.New("calendar: no secret store")
-	}
+// ---- account (API-CAL-013) ----------------------------------------------------------
+
+// Connect syncs the calendar with one account of the Connect page. On a first
+// link the primary calendar is selected and becomes the target; the same
+// account keeps its selection. Another account replaces the old link's local
+// Google data. Without access to the calendar nothing changes.
+func (g *Google) Connect(ctx context.Context, alias string) (any, error) {
 	g.syncMu.Lock()
 	defer g.syncMu.Unlock()
-	prev := g.secret(ctx, SecretGoogleClientID)
-	if err := g.secrets.Set(ctx, SecretGoogleClientID, clientID); err != nil {
-		return err
+	if _, ready := g.accounts.CalendarAccess(alias); !ready {
+		return nil, ErrGoogleAccess
 	}
-	if err := g.secrets.Set(ctx, SecretGoogleClientSecret, clientSecret); err != nil {
-		return err
+	if err := g.readCalendars(ctx, alias); err != nil {
+		return nil, err
 	}
-	g.dropAccessToken()
-	if prev != "" && prev != clientID && g.svc.googleState(ctx) == GoogleLinked {
-		if err := g.markReauth(ctx); err != nil {
-			return err
+	for _, kv := range [][2]string{
+		{kvGoogleAlias, alias},
+		{kvGoogleError, ""},
+		{kvGoogleState, GoogleLinked},
+	} {
+		if err := g.setKV(ctx, kv[0], kv[1]); err != nil {
+			return nil, err
 		}
 	}
 	g.svc.broadcast(ChangeGoogle, "")
-	return nil
+	g.kick()
+	return g.link(ctx), nil
 }
 
-// ---- OAuth (API-CAL-013) ----------------------------------------------------------
-
-// AuthURL returns the Google consent URL for redirectURI and state, with
-// offline access and a PKCE S256 challenge. The verifier is kept in memory
-// for Exchange.
-func (g *Google) AuthURL(ctx context.Context, redirectURI, state string) (string, error) {
-	clientID := g.secret(ctx, SecretGoogleClientID)
-	if clientID == "" || g.secret(ctx, SecretGoogleClientSecret) == "" {
-		return "", ErrClientMissing
-	}
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	verifier := base64.RawURLEncoding.EncodeToString(buf)
-	sum := sha256.Sum256([]byte(verifier))
-	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
-	g.putPKCE(state, googlePKCE{verifier: verifier, redirectURI: redirectURI, created: g.now()})
-	q := url.Values{}
-	q.Set("client_id", clientID)
-	q.Set("redirect_uri", redirectURI)
-	q.Set("response_type", "code")
-	q.Set("scope", GoogleScope)
-	q.Set("access_type", "offline")
-	q.Set("prompt", "consent")
-	q.Set("state", state)
-	q.Set("code_challenge", challenge)
-	q.Set("code_challenge_method", "S256")
-	sep := "?"
-	if strings.Contains(g.ep.Auth, "?") {
-		sep = "&"
-	}
-	return g.ep.Auth + sep + q.Encode(), nil
-}
-
-func (g *Google) putPKCE(state string, p googlePKCE) {
-	g.pkceMu.Lock()
-	defer g.pkceMu.Unlock()
-	now := g.now()
-	for k, v := range g.pkce {
-		if now.Sub(v.created) > googlePKCETTL {
-			delete(g.pkce, k)
-		}
-	}
-	for len(g.pkce) >= googlePKCEMax {
-		oldest := ""
-		for k, v := range g.pkce {
-			if oldest == "" || v.created.Before(g.pkce[oldest].created) {
-				oldest = k
-			}
-		}
-		delete(g.pkce, oldest)
-	}
-	g.pkce[state] = p
-}
-
-// takePKCE returns and drops the newest live verifier issued for
-// redirectURI. Exchange does not receive the OAuth state, so the newest
-// consent for the redirect URI wins.
-func (g *Google) takePKCE(redirectURI string) (string, bool) {
-	g.pkceMu.Lock()
-	defer g.pkceMu.Unlock()
-	now := g.now()
-	best := ""
-	for k, v := range g.pkce {
-		if now.Sub(v.created) > googlePKCETTL {
-			delete(g.pkce, k)
-			continue
-		}
-		if v.redirectURI != redirectURI {
-			continue
-		}
-		if best == "" || v.created.After(g.pkce[best].created) {
-			best = k
-		}
-	}
-	if best == "" {
-		return "", false
-	}
-	v := g.pkce[best].verifier
-	delete(g.pkce, best)
-	return v, true
-}
-
-// googleToken is a token endpoint response.
-type googleToken struct {
-	AccessToken  string `json:"access_token"`
-	RefreshToken string `json:"refresh_token"`
-	ExpiresIn    int64  `json:"expires_in"`
-	Error        string `json:"error"`
-	Description  string `json:"error_description"`
-}
-
-// Exchange trades the authorization code for tokens, stores the refresh
-// token, reads the calendar list and links the account (API-CAL-013). The
-// primary calendar is selected and becomes the target on a first link; a
-// new consent for the same account keeps the selection. Another account
-// replaces the old link's local Google data.
-func (g *Google) Exchange(ctx context.Context, code, redirectURI string) error {
-	clientID := g.secret(ctx, SecretGoogleClientID)
-	clientSecret := g.secret(ctx, SecretGoogleClientSecret)
-	if clientID == "" || clientSecret == "" {
-		return ErrClientMissing
-	}
-	verifier, ok := g.takePKCE(redirectURI)
-	if !ok {
-		return errors.New("calendar: no pending Google consent for this redirect URI")
-	}
-	form := url.Values{}
-	form.Set("grant_type", "authorization_code")
-	form.Set("code", code)
-	form.Set("redirect_uri", redirectURI)
-	form.Set("client_id", clientID)
-	form.Set("client_secret", clientSecret)
-	form.Set("code_verifier", verifier)
-	tok, err := g.tokenRequest(ctx, form)
-	if err != nil {
-		return err
-	}
-	if tok.RefreshToken == "" {
-		return errors.New("calendar: Google returned no refresh token")
-	}
-
-	g.syncMu.Lock()
-	defer g.syncMu.Unlock()
-	if err := g.secrets.Set(ctx, SecretGoogleRefreshToken, tok.RefreshToken); err != nil {
-		return err
-	}
-	g.setAccessToken(tok)
-
-	list, err := g.calendarList(ctx)
+// readCalendars saves the calendar list of the account. Known calendars keep
+// their selection, and the target stays while it is selected and writable.
+func (g *Google) readCalendars(ctx context.Context, alias string) error {
+	list, err := g.calendarList(ctx, alias)
 	if err != nil {
 		return err
 	}
@@ -607,7 +419,8 @@ func (g *Google) Exchange(ctx context.Context, code, redirectURI string) error {
 		}
 	}
 	cals := make([]googleCalendarKV, 0, len(list))
-	target := ""
+	target, oldTarget := "", g.kv(ctx, kvGoogleTarget)
+	keepTarget := false
 	for _, c := range list {
 		name := c.SummaryOverride
 		if name == "" {
@@ -622,35 +435,57 @@ func (g *Google) Exchange(ctx context.Context, code, redirectURI string) error {
 		}
 		if p, ok := prev[c.ID]; ok {
 			kc.Selected = p.Selected
+			keepTarget = keepTarget || (c.ID == oldTarget && kc.Selected && kc.Writable)
+			delete(prev, c.ID)
 		}
 		if c.Primary {
 			target = c.ID
 		}
 		cals = append(cals, kc)
 	}
-	if old := g.kv(ctx, kvGoogleTarget); len(prev) > 0 && old != "" {
-		for _, c := range cals {
-			if c.ID == old && c.Selected && c.Writable {
-				target = old
-			}
+	if keepTarget {
+		target = oldTarget
+	}
+	// What is left in prev is gone at Google.
+	for id := range prev {
+		if err := g.dropCalendarCache(ctx, id); err != nil {
+			return err
 		}
 	}
 	if err := g.saveCalendars(ctx, cals); err != nil {
 		return err
 	}
-	for _, kv := range [][2]string{
-		{kvGoogleAccount, account},
-		{kvGoogleTarget, target},
-		{kvGoogleError, ""},
-		{kvGoogleState, GoogleLinked},
-	} {
-		if err := g.setKV(ctx, kv[0], kv[1]); err != nil {
-			return err
-		}
+	if err := g.setKV(ctx, kvGoogleAccount, account); err != nil {
+		return err
 	}
-	g.svc.broadcast(ChangeGoogle, "")
-	g.kick()
-	return nil
+	return g.setKV(ctx, kvGoogleTarget, target)
+}
+
+// usable follows the account of the link and reports whether a pass can run.
+// A removed account ends the link, and an account without a working sign-in
+// waits for the owner. Callers hold syncMu.
+func (g *Google) usable(ctx context.Context) bool {
+	state := g.svc.googleState(ctx)
+	if state == GoogleOff {
+		return false
+	}
+	// A link of an older version has its own sign-in and no alias. It waits
+	// until the owner picks an account.
+	alias := g.kv(ctx, kvGoogleAlias)
+	exists, ready := g.accounts.CalendarAccess(alias)
+	var err error
+	switch {
+	case ready:
+		return true
+	case alias != "" && !exists:
+		err = g.unlink(ctx)
+	case state != GoogleNeedsReauth:
+		err = g.markReauth(ctx)
+	}
+	if err != nil {
+		g.logger.Error("calendar: google account", "error", err)
+	}
+	return false
 }
 
 // googleListCalendar is one calendarList entry.
@@ -663,7 +498,7 @@ type googleListCalendar struct {
 	Primary         bool   `json:"primary"`
 }
 
-func (g *Google) calendarList(ctx context.Context) ([]googleListCalendar, error) {
+func (g *Google) calendarList(ctx context.Context, alias string) ([]googleListCalendar, error) {
 	var out []googleListCalendar
 	page := ""
 	for {
@@ -676,7 +511,11 @@ func (g *Google) calendarList(ctx context.Context) ([]googleListCalendar, error)
 			Items         []googleListCalendar `json:"items"`
 			NextPageToken string               `json:"nextPageToken"`
 		}
-		if err := g.apiJSON(ctx, http.MethodGet, "/users/me/calendarList?"+q.Encode(), nil, "", &resp); err != nil {
+		data, err := g.request(ctx, alias, http.MethodGet, "/users/me/calendarList?"+q.Encode(), nil, "")
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(data, &resp); err != nil {
 			return nil, err
 		}
 		out = append(out, resp.Items...)
@@ -687,30 +526,22 @@ func (g *Google) calendarList(ctx context.Context) ([]googleListCalendar, error)
 	}
 }
 
-// Disconnect revokes the token, deletes it, and unlinks the account
-// (API-CAL-014): cached Google events and sync tokens are dropped and items
-// lose their Google link but stay. A failing revoke is logged only.
+// Disconnect ends the sync (API-CAL-014): cached Google events and sync tokens
+// are dropped, and items lose their Google link but stay. The account stays
+// signed in, because agents use the same sign-in for mail and files.
 func (g *Google) Disconnect(ctx context.Context) error {
 	g.syncMu.Lock()
 	defer g.syncMu.Unlock()
-	if tok := g.secret(ctx, SecretGoogleRefreshToken); tok != "" {
-		form := url.Values{}
-		form.Set("token", tok)
-		if err := g.postForm(ctx, g.ep.Revoke, form, nil); err != nil {
-			g.logger.Warn("calendar: google revoke", "error", err)
-		}
-	}
-	if g.secrets != nil {
-		if err := g.secrets.Delete(ctx, SecretGoogleRefreshToken); err != nil {
-			return err
-		}
-	}
-	g.dropAccessToken()
+	return g.unlink(ctx)
+}
+
+func (g *Google) unlink(ctx context.Context) error {
 	if err := g.clearLocal(ctx); err != nil {
 		return err
 	}
 	for _, kv := range [][2]string{
 		{kvGoogleState, GoogleOff},
+		{kvGoogleAlias, ""},
 		{kvGoogleAccount, ""},
 		{kvGoogleTarget, ""},
 		{kvGoogleCalendars, "[]"},
@@ -766,7 +597,7 @@ func (g *Google) clearLocal(ctx context.Context) error {
 	return nil
 }
 
-// ---- tokens --------------------------------------------------------------------------
+// ---- requests ------------------------------------------------------------------------
 
 // googleHTTPError is a non-2xx Google response.
 type googleHTTPError struct {
@@ -790,109 +621,16 @@ func httpStatus(err error) int {
 	return 0
 }
 
-func (g *Google) dropAccessToken() {
-	g.tokenMu.Lock()
-	g.accessToken, g.tokenExpiry = "", time.Time{}
-	g.tokenMu.Unlock()
-}
-
-func (g *Google) setAccessToken(tok googleToken) {
-	g.tokenMu.Lock()
-	defer g.tokenMu.Unlock()
-	g.accessToken = tok.AccessToken
-	exp := tok.ExpiresIn
-	if exp <= 0 {
-		exp = 3600
-	}
-	g.tokenExpiry = g.now().Add(time.Duration(exp) * time.Second)
-}
-
-// token returns a cached access token, refreshing it with the refresh token
-// when it expires within a minute. A refused refresh returns ErrGoogleReauth.
-func (g *Google) token(ctx context.Context) (string, error) {
-	g.tokenMu.Lock()
-	if g.accessToken != "" && g.now().Add(googleTokenSlack).Before(g.tokenExpiry) {
-		tok := g.accessToken
-		g.tokenMu.Unlock()
-		return tok, nil
-	}
-	g.tokenMu.Unlock()
-	refresh := g.secret(ctx, SecretGoogleRefreshToken)
-	clientID := g.secret(ctx, SecretGoogleClientID)
-	clientSecret := g.secret(ctx, SecretGoogleClientSecret)
-	if refresh == "" || clientID == "" || clientSecret == "" {
-		return "", ErrGoogleReauth
-	}
-	form := url.Values{}
-	form.Set("grant_type", "refresh_token")
-	form.Set("refresh_token", refresh)
-	form.Set("client_id", clientID)
-	form.Set("client_secret", clientSecret)
-	tok, err := g.tokenRequest(ctx, form)
-	if err != nil {
-		return "", err
-	}
-	if tok.RefreshToken != "" && tok.RefreshToken != refresh {
-		if err := g.secrets.Set(ctx, SecretGoogleRefreshToken, tok.RefreshToken); err != nil {
-			g.logger.Warn("calendar: save rotated google refresh token", "error", err)
-		}
-	}
-	g.setAccessToken(tok)
-	return tok.AccessToken, nil
-}
-
-// tokenRequest posts to the token endpoint. invalid_grant, invalid_client,
-// unauthorized_client and HTTP 401 return ErrGoogleReauth.
-func (g *Google) tokenRequest(ctx context.Context, form url.Values) (googleToken, error) {
-	var tok googleToken
-	err := g.postForm(ctx, g.ep.Token, form, &tok)
-	if err != nil {
-		var he *googleHTTPError
-		if errors.As(err, &he) {
-			var body googleToken
-			_ = json.Unmarshal([]byte(he.Body), &body)
-			switch {
-			case body.Error == "invalid_grant", body.Error == "invalid_client", body.Error == "unauthorized_client", he.Status == http.StatusUnauthorized:
-				return googleToken{}, fmt.Errorf("%w (%s)", ErrGoogleReauth, he.Error())
-			}
-		}
-		return googleToken{}, err
-	}
-	if tok.AccessToken == "" {
-		return googleToken{}, errors.New("calendar: Google token response has no access_token")
-	}
-	return tok, nil
-}
-
-func (g *Google) postForm(ctx context.Context, endpoint string, form url.Values, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	resp, err := g.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, googleBodyLimit))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &googleHTTPError{Status: resp.StatusCode, Body: string(body)}
-	}
-	if out == nil || len(bytes.TrimSpace(body)) == 0 {
-		return nil
-	}
-	return json.Unmarshal(body, out)
-}
-
-// api sends one Calendar API request with a bearer token and returns the
-// body of a 2xx response. A 401 refreshes the token once; a second 401
-// returns ErrGoogleReauth. Other non-2xx responses return *googleHTTPError.
+// api sends one Calendar API request as the linked account.
 func (g *Google) api(ctx context.Context, method, path string, body any, ifMatch string) ([]byte, error) {
+	return g.request(ctx, g.kv(ctx, kvGoogleAlias), method, path, body, ifMatch)
+}
+
+// request sends one Calendar API request with the token of an account and
+// returns the body of a 2xx response. A 401 gets one new token. Other non-2xx
+// responses return *googleHTTPError; ErrGoogleReauth means that the owner must
+// sign in again.
+func (g *Google) request(ctx context.Context, alias, method, path string, body any, ifMatch string) ([]byte, error) {
 	var payload []byte
 	if body != nil {
 		var err error
@@ -900,8 +638,12 @@ func (g *Google) api(ctx context.Context, method, path string, body any, ifMatch
 			return nil, err
 		}
 	}
-	for attempt := 0; ; attempt++ {
-		tok, err := g.token(ctx)
+	rejected := ""
+	for {
+		tok, err := g.accounts.AccessToken(alias, rejected)
+		if errors.Is(err, googleacct.ErrNeedsReauth) {
+			return nil, ErrGoogleReauth
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -909,7 +651,7 @@ func (g *Google) api(ctx context.Context, method, path string, body any, ifMatch
 		if payload != nil {
 			rd = bytes.NewReader(payload)
 		}
-		req, err := http.NewRequestWithContext(ctx, method, g.ep.API+path, rd)
+		req, err := http.NewRequestWithContext(ctx, method, g.apiURL+path, rd)
 		if err != nil {
 			return nil, err
 		}
@@ -930,12 +672,9 @@ func (g *Google) api(ctx context.Context, method, path string, body any, ifMatch
 		if err != nil {
 			return nil, err
 		}
-		if resp.StatusCode == http.StatusUnauthorized {
-			g.dropAccessToken()
-			if attempt == 0 {
-				continue
-			}
-			return nil, fmt.Errorf("%w (%s)", ErrGoogleReauth, (&googleHTTPError{Status: resp.StatusCode, Body: string(data)}).Error())
+		if resp.StatusCode == http.StatusUnauthorized && rejected == "" {
+			rejected = tok
+			continue
 		}
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
 			return nil, &googleHTTPError{Status: resp.StatusCode, Body: string(data)}
@@ -965,9 +704,9 @@ func eventPath(calendarID, eventID string) string {
 
 // ---- loop -------------------------------------------------------------------------------
 
-// Start starts the sync loop: a pull every 5 minutes, a push every minute,
-// both right away and after a kick. Passes are no-ops while no account is
-// linked. A second Start is a no-op.
+// Start starts the sync loop: a pull every 5 minutes, a push every minute and
+// after a change, and both right away and after a kick. Passes are no-ops while
+// no account is linked. A second Start is a no-op.
 func (g *Google) Start(ctx context.Context) {
 	g.loopMu.Lock()
 	defer g.loopMu.Unlock()
@@ -993,9 +732,15 @@ func (g *Google) Close() {
 }
 
 // kick asks the loop for a pull and push soon.
-func (g *Google) kick() {
+func (g *Google) kick() { signal(g.kickCh) }
+
+// AccountsChanged tells the link that a Google account was added, signed in,
+// signed out or removed.
+func (g *Google) AccountsChanged() { g.kick() }
+
+func signal(ch chan struct{}) {
 	select {
-	case g.kickCh <- struct{}{}:
+	case ch <- struct{}{}:
 	default:
 	}
 }
@@ -1006,6 +751,7 @@ func (g *Google) loop(ctx context.Context) {
 	defer pull.Stop()
 	push := time.NewTicker(g.pushEvery)
 	defer push.Stop()
+	var settled <-chan time.Time
 	g.loopPass(ctx, true)
 	for {
 		select {
@@ -1017,6 +763,13 @@ func (g *Google) loop(ctx context.Context) {
 			g.loopPass(ctx, false)
 		case <-g.kickCh:
 			g.loopPass(ctx, true)
+		case <-g.pushCh:
+			if settled == nil {
+				settled = time.After(googleSettle)
+			}
+		case <-settled:
+			settled = nil
+			g.loopPass(ctx, false)
 		}
 	}
 }
@@ -1024,20 +777,26 @@ func (g *Google) loop(ctx context.Context) {
 func (g *Google) loopPass(ctx context.Context, pull bool) {
 	g.syncMu.Lock()
 	defer g.syncMu.Unlock()
-	if g.svc.googleState(ctx) != GoogleLinked {
-		return
+	if g.usable(ctx) {
+		g.pass(ctx, pull)
 	}
-	g.pass(ctx, pull)
 }
 
-// Sync pulls then pushes now (API-CAL-014). It also retries a link that
-// needs a new consent. Failures are recorded in the link state, not
-// returned; an unlinked account returns ErrNotLinked.
+// Sync reads the calendar list again, then pulls and pushes now (API-CAL-014).
+// Failures are recorded in the link state, not returned; without a linked
+// account it returns ErrNotLinked.
 func (g *Google) Sync(ctx context.Context) error {
 	g.syncMu.Lock()
 	defer g.syncMu.Unlock()
-	if g.svc.googleState(ctx) == GoogleOff || g.secret(ctx, SecretGoogleRefreshToken) == "" {
+	if g.svc.googleState(ctx) == GoogleOff {
 		return ErrNotLinked
+	}
+	if !g.usable(ctx) {
+		return nil
+	}
+	// A failure here shows up in the pass too.
+	if err := g.readCalendars(ctx, g.kv(ctx, kvGoogleAlias)); err != nil {
+		g.logger.Warn("calendar: google calendar list", "error", err)
 	}
 	g.pass(ctx, true)
 	return nil
@@ -1098,7 +857,6 @@ func (g *Google) reauthIn(errs []error) bool {
 
 // markReauth sets the link to needs_reauth (AC-CAL-022). Local data stays.
 func (g *Google) markReauth(ctx context.Context) error {
-	g.dropAccessToken()
 	if err := g.setKV(ctx, kvGoogleState, GoogleNeedsReauth); err != nil {
 		return err
 	}

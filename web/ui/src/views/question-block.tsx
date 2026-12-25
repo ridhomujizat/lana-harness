@@ -12,6 +12,11 @@ import { Markdown } from "../lib/markdown";
 
 const HOLD_MS = 1200;
 
+/* Quiet actions go last, after the ones a reader should look at first. */
+function orderedActions(actions: BlockAction[]): BlockAction[] {
+  return [...actions].sort((a, b) => Number(a.style === "quiet") - Number(b.style === "quiet"));
+}
+
 function isDestructiveBlock(block: QuestionBlock): boolean {
   if (block.destructive) {
     return true;
@@ -258,6 +263,7 @@ export function QuestionBlockCard({
     >
       <div className="qb-head">
         {block.title ? <h3 className="qb-title">{block.title}</h3> : null}
+        {block.source ? <span className="qb-source">{block.source}</span> : null}
         {destructive && block.risk ? (
           <span className="qb-badge qb-risk">{block.risk}</span>
         ) : null}
@@ -272,9 +278,25 @@ export function QuestionBlockCard({
         </div>
       ) : null}
 
+      {block.rows?.length || block.text ? (
+        <div className="qb-paper">
+          {block.rows?.length ? (
+            <dl className="qb-rows">
+              {block.rows.map((row, index) => (
+                <div key={index}>
+                  <dt>{row.label}</dt>
+                  <dd>{row.value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {block.text ? <p className="qb-text">{block.text}</p> : null}
+        </div>
+      ) : null}
+
       {block.kind === "confirm" ? (
         <div className="qb-actions">
-          {(block.actions || []).map((action) => {
+          {orderedActions(block.actions || []).map((action) => {
             const mustHold =
               action.hold_to_confirm || (destructive && action.style === "danger");
             const chosen = chosenAction && chosenAction === action.id;
@@ -292,7 +314,7 @@ export function QuestionBlockCard({
               <button
                 key={action.id}
                 type="button"
-                className={`btn ${action.style === "danger" ? "btn-danger" : action.style === "primary" ? "btn-primary" : "btn-ghost"}${chosen ? " is-chosen" : ""}`}
+                className={`btn ${action.style === "danger" ? "btn-danger" : action.style === "primary" ? "btn-primary" : action.style === "quiet" ? "btn-ghost btn-sm qb-quiet" : block.source ? "btn-secondary" : "btn-ghost"}${chosen ? " is-chosen" : ""}`}
                 disabled={frozen || working}
                 onClick={() => void submitAction(action.id)}
               >

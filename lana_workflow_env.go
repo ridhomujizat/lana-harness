@@ -38,6 +38,7 @@ func (d workflowDeps) AssistEnv(ctx context.Context, wf workflow.Workflow) workf
 	for name := range rt.mcpConfig() {
 		servers = append(servers, name)
 	}
+	servers = append(servers, rt.managedServers()...)
 	sort.Strings(servers)
 	if len(servers) > 0 {
 		if service, ok := rt.coreCtx.Lookup(core.ServiceMCP); ok {

@@ -25,9 +25,14 @@ type toolWrapper struct {
 	tool        string
 	spec        core.ToolSpec
 	annotations *sdk.ToolAnnotations
+	managed     bool
 }
 
-func newToolWrapper(manager *Manager, server string, tool *sdk.Tool) *toolWrapper {
+func newToolWrapper(manager *Manager, server string, tool *sdk.Tool, managed bool) *toolWrapper {
+	descriptionLimit := maxDescription
+	if managed {
+		descriptionLimit = managedDescription
+	}
 	schema := tool.InputSchema
 	if schema == nil {
 		schema = map[string]any{"type": "object"}
@@ -40,8 +45,9 @@ func newToolWrapper(manager *Manager, server string, tool *sdk.Tool) *toolWrappe
 		manager:     manager,
 		server:      server,
 		tool:        tool.Name,
-		spec:        core.ToolSpec{Name: toolName(server, tool.Name), Description: truncateRunes(tool.Description, maxDescription), InputSchema: raw},
+		spec:        core.ToolSpec{Name: toolName(server, tool.Name), Description: truncateRunes(tool.Description, descriptionLimit), InputSchema: raw},
 		annotations: tool.Annotations,
+		managed:     managed,
 	}
 }
 
@@ -51,10 +57,16 @@ func (t *toolWrapper) Risk(json.RawMessage) core.Risk {
 	if t.annotations != nil && t.annotations.ReadOnlyHint {
 		return core.RiskRead
 	}
+	if t.managed {
+		// Like the calendar tool, a change needs no approval of Lana's own:
+		// the server asks for the sensitive ones (Managed.Confirm). A "never"
+		// policy and deny rules still stop it.
+		return core.RiskMemory
+	}
 	return core.RiskExec
 }
 
-func (t *toolWrapper) Call(ctx context.Context, _ core.ToolCtx, input json.RawMessage) (core.ToolOutput, error) {
+func (t *toolWrapper) Call(ctx context.Context, tc core.ToolCtx, input json.RawMessage) (core.ToolOutput, error) {
 	s, ok := t.manager.lookupServer(t.server)
 	if !ok {
 		return unreachableOutput(t.server, "not running"), nil
@@ -87,11 +99,15 @@ func (t *toolWrapper) Call(ctx context.Context, _ core.ToolCtx, input json.RawMe
 		s.mu.Unlock()
 	}()
 
-	callCtx, cancel := context.WithTimeout(ctx, t.manager.CallTimeout)
-	defer cancel()
+	callCtx, clock := newCallClock(ctx, t.manager.CallTimeout)
+	defer clock.stop()
+	call := &managedCall{tc: tc, tool: t.tool, clock: clock}
+	if s.managed != nil {
+		callCtx = context.WithValue(callCtx, managedCallKey{}, call)
+	}
 	result, err := session.CallTool(callCtx, &sdk.CallToolParams{Name: t.tool, Arguments: args})
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || callCtx.Err() == context.DeadlineExceeded {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(context.Cause(callCtx), errCallTimeout) {
 			return errorOutput(fmt.Sprintf("timed out after %d seconds", int(t.manager.CallTimeout.Seconds()))), nil
 		}
 		if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
@@ -108,11 +124,26 @@ func (t *toolWrapper) Call(ctx context.Context, _ core.ToolCtx, input json.RawMe
 	if result.IsError {
 		status = core.ToolStatusError
 	}
-	return core.ToolOutput{Status: status, Output: formatResult(result)}, nil
+	output := formatResult(result)
+	if s.managed != nil {
+		if declined := call.reason(); declined != nil {
+			return core.ToolOutput{Status: core.ToolStatusRejected, Output: "The action did not run: " + declined.Error()}, nil
+		}
+		if status == core.ToolStatusSuccess && s.managed.Result != nil {
+			if text, ok := s.managed.Result(tc, t.tool, resultText(result)); ok {
+				output = truncateText(text, maxOutputLength)
+			}
+		}
+	}
+	return core.ToolOutput{Status: status, Output: output}, nil
 }
 
 // formatResult renders a tool result for the model.
 func formatResult(result *sdk.CallToolResult) string {
+	return truncateText(resultText(result), maxOutputLength)
+}
+
+func resultText(result *sdk.CallToolResult) string {
 	if result == nil {
 		return ""
 	}
@@ -131,10 +162,10 @@ func formatResult(result *sdk.CallToolResult) string {
 	}
 	if len(parts) == 0 && result.StructuredContent != nil {
 		if raw, err := json.Marshal(result.StructuredContent); err == nil {
-			return truncateText(string(raw), maxOutputLength)
+			return string(raw)
 		}
 	}
-	return truncateText(strings.Join(parts, "\n"), maxOutputLength)
+	return strings.Join(parts, "\n")
 }
 
 // toolName returns the model-facing name of an MCP tool.

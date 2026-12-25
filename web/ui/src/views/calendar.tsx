@@ -511,9 +511,9 @@ export function CalendarPage({ params }: { params: Record<string, string> }) {
         <div className="cal-banner warn" role="status">
           <Ic name="calendar" size={15} />
           <span className="grow">Google Calendar needs you to sign in again. Your lana items are safe.</span>
-          <Button size="sm" onClick={() => setSettingsOpen(true)}>
-            Open settings
-          </Button>
+          <a className="btn btn-secondary btn-sm" href="#/connect/app/google">
+            Open Connect
+          </a>
         </div>
       ) : null}
 

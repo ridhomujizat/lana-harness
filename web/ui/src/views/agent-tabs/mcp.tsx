@@ -234,7 +234,7 @@ export function McpTab({ name }: McpTabProps) {
         </label>
         <span className="agent-tabs-toolbar-spacer"></span>
         <p className="agent-tabs-summary">{summaryText}</p>
-        <a className="btn btn-primary btn-sm" href="#/mcp">
+        <a className="btn btn-primary btn-sm" href="#/connect">
           <Ic name="plus" size={13} />
           Add server
         </a>
@@ -242,7 +242,7 @@ export function McpTab({ name }: McpTabProps) {
 
       {servers.length === 0 ? (
         <p className="agent-tabs-empty">
-          No MCP servers configured. Add one on the MCP page.
+          No MCP servers configured. Add one on the Connect page.
         </p>
       ) : visibleServers.length === 0 ? (
         <p className="agent-tabs-empty">No servers match “{query}”.</p>
@@ -324,7 +324,7 @@ export function McpTab({ name }: McpTabProps) {
                     <td className="agent-tabs-col-action">
                       <a
                         className="agent-tabs-row-link"
-                        href={"#/mcp/" + encodeURIComponent(server.name)}
+                        href={"#/connect/" + encodeURIComponent(server.name)}
                         aria-label={
                           "Open " + server.name + " on the MCP page"
                         }
