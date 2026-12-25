@@ -12,7 +12,7 @@ import (
 // (REQ-TB-001, REQ-TB-009, REQ-TB-011).
 func TestCatalogLoads(t *testing.T) {
 	svc := testService(t)
-	for _, id := range []string{"claude-swap", "ffmpeg", "obscura", "pandoc", "yt-dlp"} {
+	for _, id := range []string{"ffmpeg", "obscura", "pandoc", "yt-dlp"} {
 		manifest, ok := svc.catalog.byID[id]
 		if !ok {
 			t.Fatalf("catalog is missing %q: %+v", id, svc.catalog.byID)
@@ -21,8 +21,8 @@ func TestCatalogLoads(t *testing.T) {
 			t.Fatalf("%s issues: %+v", id, issues)
 		}
 	}
-	if len(svc.catalog.manifests) != 5 {
-		t.Fatalf("catalog has %d manifests want 5", len(svc.catalog.manifests))
+	if len(svc.catalog.manifests) != 4 {
+		t.Fatalf("catalog has %d manifests want 4", len(svc.catalog.manifests))
 	}
 
 	obscura := svc.catalog.byID["obscura"]
@@ -51,6 +51,36 @@ func TestCatalogLoads(t *testing.T) {
 	pandoc := svc.catalog.byID["pandoc"]
 	if got := pandoc.Install[0].Requires; len(got) != 1 || got[0] != "brew" {
 		t.Fatalf("pandoc requires=%v", got)
+	}
+}
+
+// TestLeftoverOfRemovedCatalogPackageIsHidden: a package that left the catalog
+// leaves its data folder behind; the list must not show it as a broken tool.
+func TestLeftoverOfRemovedCatalogPackageIsHidden(t *testing.T) {
+	svc := testService(t)
+	if err := os.MkdirAll(svc.store.DataDir("claude-swap"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	broken := svc.store.Dir("broken")
+	if err := os.MkdirAll(broken, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(broken, "tool.toml"), []byte("id = "), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	items, err := svc.entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sawBroken := false
+	for _, item := range items {
+		if item.ID == "claude-swap" {
+			t.Fatalf("leftover folder is listed: %+v", item)
+		}
+		sawBroken = sawBroken || (item.ID == "broken" && item.Problem != "")
+	}
+	if !sawBroken {
+		t.Fatal("a package with a broken tool.toml must stay listed")
 	}
 }
 

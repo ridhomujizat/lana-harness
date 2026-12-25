@@ -124,8 +124,8 @@ while cswap is installed.
 ### REQ-WRA-007: cswap leaves the Workbench
 
 The "Claude accounts" plugin entry is removed from Tools & plugins (the Plugins section hides when it has
-none), and the claude-swap Toolbox package drops its `list`/`switch` commands. claude-swap stays installable
-as a plain tool.
+none), and the claude-swap Toolbox package drops its `list`/`switch` commands. Since 2026-12-25 the package is
+gone from the catalog too (owner request); an installed `cswap` is not touched.
 
 ### REQ-WRA-008: Accounts popup for every subscription provider (revision 2)
 
