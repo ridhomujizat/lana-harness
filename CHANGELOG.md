@@ -7,6 +7,8 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.6.0-beta.48] - 2026-12-25
+
 ### Added
 
 - Connect page (All tools > Connect) replaces the MCP and Tools & plugins pages: Google, MCP servers, installable tools and skills in one list, with ready-made connections (GitHub, Playwright, Context7, DeepWiki, Hugging Face). Lana tests a ready-made connection before it saves it.
