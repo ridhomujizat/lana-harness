@@ -752,7 +752,8 @@ agent = "assistant"
 	var lastAssistant string
 	var stopReason string
 	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) && stopReason == "" {
+	// Frames and the log poll are separate, so the frame may come after the turn.
+	for time.Now().Before(deadline) && (stopReason == "" || frames.Len() == 0) {
 		block := nextSSEBlock(t, reader)
 		switch block.Name {
 		case "frame":

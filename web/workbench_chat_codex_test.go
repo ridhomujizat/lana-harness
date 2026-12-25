@@ -345,7 +345,6 @@ func newCodexChatTestServer(t *testing.T) (*Server, *http.Cookie, string, *fakeW
 	t.Helper()
 	shortenChatTimers(t)
 	shortenAgyPickerTimers(t)
-	chatIdleStop = time.Minute
 	stubChatHome(t, t.TempDir())
 	s, cookie, csrf := newWorkbenchServer(t)
 	stopHubsAfter(t, s)
@@ -637,7 +636,7 @@ func TestWorkbenchChatCodexMode(t *testing.T) {
 	assertAuthError(t, rr, http.StatusBadRequest, "invalid_request")
 
 	// 5. Refuse while Codex is working.
-	fake.sessions[0].AgentState = "working"
+	fake.setSession("abc", func(s *workbench.Session) { s.AgentState = "working" })
 	rr = workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/mode", `{"mode":"plan"}`, cookie, csrf)
 	assertAuthError(t, rr, http.StatusConflict, "busy")
 }
