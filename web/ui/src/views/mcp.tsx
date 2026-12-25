@@ -6,7 +6,7 @@ import { errorMessage, ApiError } from "../api/client";
 import { detailText } from "../ui/ui";
 import { Ic } from "../ui/icons";
 import { splitModel } from "./agent-common";
-import { displayLabel, useAgentLabel } from "./agent-label";
+import { displayLabel } from "./agent-label";
 import {
   listMcpServers,
   saveMcpServer,
@@ -29,37 +29,24 @@ import {
   Field,
   IconButton,
   Input,
-  Lbl,
-  Menu,
-  MenuItem,
   Modal,
   Panel,
-  SearchInput,
   Seg,
   Select,
   Skeleton,
   Tabs,
   Textarea,
 } from "../ui/gr8r";
-import { AgentAvatar, AgentAvatarStack, agentFallbackColor } from "./agent-avatar";
+import { AgentAvatar, agentFallbackColor } from "./agent-avatar";
 import type { BadgeTone } from "../ui/gr8r";
 
-/* T-032: the MCP list (REQ-WEB-050), the MCP detail page, and the add-server
+/* T-032: the MCP detail page, and the add-server
    dialog with the inline test (REQ-WEB-051). The daemon never returns env or
    header values; "***" is the mask that keeps a stored value on save. */
-
-const PAGE_SIZE = 8;
 
 const TYPE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "command", label: "Command" },
   { value: "url", label: "URL" },
-];
-
-const STATUS_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: "", label: "All status" },
-  { value: "connected", label: "Connected" },
-  { value: "unreachable", label: "Unreachable" },
-  { value: "idle", label: "Idle" },
 ];
 
 interface KeyValueRow {
@@ -132,7 +119,7 @@ function formatDuration(milliseconds: number | null | undefined): string {
 
 /* The API status is authoritative when it is one of the three real values.
    A reserved value falls back to Idle without showing its label. */
-function effectiveStatus(
+export function effectiveStatus(
   server: McpServerRow | null | undefined
 ): McpStatus {
   const status = server && server.status ? String(server.status) : "";
@@ -157,7 +144,7 @@ function agentColor(name: string): string {
   return agentFallbackColor(name);
 }
 
-function statusTone(status: McpStatus): BadgeTone {
+export function statusTone(status: McpStatus): BadgeTone {
   if (status === "connected") {
     return "green";
   }
@@ -167,7 +154,7 @@ function statusTone(status: McpStatus): BadgeTone {
   return "gray";
 }
 
-function statusLabel(status: McpStatus): string {
+export function statusLabel(status: McpStatus): string {
   if (status === "connected") {
     return "Connected";
   }
@@ -232,15 +219,11 @@ function serverType(
   return "command";
 }
 
-function typeLabel(type: string): string {
-  return type === "url" ? "URL" : "Command";
+export function serverHref(name: string): string {
+  return "#/connect/" + encodeURIComponent(name);
 }
 
-function serverHref(name: string): string {
-  return "#/mcp/" + encodeURIComponent(name);
-}
-
-function serverTarget(server: McpServerRow): string {
+export function serverTarget(server: McpServerRow): string {
   if (serverType(server) === "url") {
     return server && server.url ? String(server.url) : "";
   }
@@ -250,25 +233,6 @@ function serverTarget(server: McpServerRow): string {
     .concat(args.map((arg) => String(arg)))
     .filter(Boolean)
     .join(" ");
-}
-
-function matchesQuery(server: McpServerRow, query: string): boolean {
-  if (!query) {
-    return true;
-  }
-  const fields: Array<string | null | undefined> = [
-    server.name,
-    server.command,
-    server.url,
-  ];
-  if (Array.isArray(server.args)) {
-    fields.push(server.args.join(" "));
-  }
-  return fields
-    .filter((value) => value !== null && value !== undefined)
-    .join(" ")
-    .toLowerCase()
-    .includes(query);
 }
 
 function parseArgs(text: string): string[] {
@@ -567,7 +531,7 @@ interface AddServerDialogProps {
   onAdded?: (name: string) => void;
 }
 
-function AddServerDialog({
+export function AddServerDialog({
   version,
   onClose,
   onAdded,
@@ -893,426 +857,11 @@ function AddServerDialog({
   );
 }
 
-interface ServerRowProps {
-  server: McpServerRow;
-  restarting: boolean;
-  onRestart: () => void;
-  onOpen: (event: MouseEvent<HTMLElement>, server: McpServerRow) => void;
-}
-
-/* One server row. The name opens the detail page; the ellipsis opens the row
-   actions (open or restart). */
-function ServerRow({ server, restarting, onRestart, onOpen }: ServerRowProps) {
-  const label = useAgentLabel();
-  const moreRef = useRef<HTMLSpanElement>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const target = serverTarget(server);
-  const agentNames = Array.isArray(server.agents)
-    ? server.agents.map(String)
-    : [];
-  const shown = agentNames.slice(0, 4);
-
-  return (
-    <div className="mini mcp-row" onClick={(event) => onOpen(event, server)}>
-      <span className="mcp-tile" aria-hidden="true">
-        <Ic name="server" size={16} />
-      </span>
-      <span className="mcp-row-main">
-        <a className="mcp-row-name" href={serverHref(server.name)}>
-          {server.name}
-        </a>
-        <span className="mcp-row-target mono">{target || "—"}</span>
-      </span>
-      <span className="mcp-row-transport">
-        <Lbl color="var(--text-4)">{typeLabel(serverType(server))}</Lbl>
-      </span>
-      <span className="mcp-row-tools num">
-        {Number(server.tools_count) || 0}
-      </span>
-      <span className="mcp-row-agents">
-        {agentNames.length === 0 ? (
-          <span className="mcp-muted">No agents</span>
-        ) : (
-          <>
-            <AgentAvatarStack
-              size="sm"
-              max={4}
-              items={shown.map((agentName) => ({
-                name: agentName,
-                color: agentColor(agentName),
-              }))}
-            />
-            {agentNames.length > shown.length ? (
-              <span className="mcp-agent-more">
-                +{agentNames.length - shown.length}
-              </span>
-            ) : null}
-            <span className="sr">Used by {agentNames.map((agentName) => label(agentName)).join(", ")}</span>
-          </>
-        )}
-      </span>
-      <span className="mcp-row-status">
-        <StatusBadge server={server} />
-      </span>
-      <span className="mcp-row-actions">
-        <span className="mcp-row-more" ref={moreRef}>
-          <IconButton
-            icon="ellipsis"
-            size="sm"
-            label={"Actions for " + server.name}
-            on={menuOpen}
-            onMouseDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              setMenuOpen((current) => !current);
-            }}
-          />
-          <Menu
-            anchorRef={moreRef}
-            open={menuOpen}
-            onClose={() => setMenuOpen(false)}
-          >
-            <MenuItem
-              icon="arrow-up-right"
-              onClick={() => {
-                setMenuOpen(false);
-                window.location.hash = serverHref(server.name);
-              }}
-            >
-              Open server
-            </MenuItem>
-            <MenuItem
-              icon="refresh-cw"
-              disabled={restarting}
-              onClick={() => {
-                setMenuOpen(false);
-                onRestart();
-              }}
-            >
-              Restart server
-            </MenuItem>
-          </Menu>
-        </span>
-      </span>
-    </div>
-  );
-}
-
-export function McpPage() {
-  const [status, setStatus] = useState<LoadStatus>("loading");
-  const [servers, setServers] = useState<McpServerRow[]>([]);
-  const [version, setVersion] = useState("");
-  const [error, setError] = useState("");
-  const [details, setDetails] = useState<unknown[]>([]);
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("");
-  const [page, setPage] = useState(1);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [live, setLive] = useState("");
-  const [restarting, setRestarting] = useState("");
-  const [reloadToken, setReloadToken] = useState(0);
-
-  useEffect(() => {
-    let alive = true;
-    setStatus("loading");
-    setError("");
-    setDetails([]);
-    listMcpServers()
-      .then((result) => {
-        if (!alive) {
-          return;
-        }
-        setServers(
-          result && Array.isArray(result.servers) ? result.servers : []
-        );
-        setVersion(result && result.version ? String(result.version) : "");
-        setStatus("ready");
-      })
-      .catch((failure) => {
-        if (!alive) {
-          return;
-        }
-        setError(errorMessage(failure));
-        setDetails(failure instanceof ApiError ? failure.details : []);
-        setStatus("error");
-        setLive("Could not load MCP servers. " + errorMessage(failure));
-      });
-    return () => {
-      alive = false;
-    };
-  }, [reloadToken]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [query, filter]);
-
-  const search = query.trim().toLowerCase();
-  const filtered = useMemo(() => {
-    return servers.filter((server) => {
-      if (filter && effectiveStatus(server) !== filter) {
-        return false;
-      }
-      return matchesQuery(server, search);
-    });
-  }, [servers, filter, search]);
-
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount);
-  const start = (currentPage - 1) * PAGE_SIZE;
-  const rows = filtered.slice(start, start + PAGE_SIZE);
-  const unreachable = servers.filter(
-    (server) => effectiveStatus(server) === "unreachable"
-  ).length;
-  const summary =
-    countLabel(servers.length, "server") +
-    " · " +
-    unreachable +
-    " unreachable";
-
-  function handleAdded() {
-    setDialogOpen(false);
-    setLive("Server added");
-    setReloadToken((current) => current + 1);
-  }
-
-  function openRow(event: MouseEvent<HTMLElement>, server: McpServerRow) {
-    const target = event.target;
-    if (
-      target instanceof Element &&
-      target.closest("a, button, input, select, textarea, label")
-    ) {
-      return;
-    }
-    window.location.hash = serverHref(server.name);
-  }
-
-  async function restartServer(serverName: string) {
-    if (restarting) {
-      return;
-    }
-    setRestarting(serverName);
-    setLive("");
-    try {
-      const result = await restartMcpServer(serverName);
-      const nextState = result && result.state ? String(result.state) : "";
-      const nextError = result && result.error ? String(result.error) : "";
-      setServers((current) =>
-        current.map((server) =>
-          server.name === serverName
-            ? {
-                ...server,
-                state: nextState || "stopped",
-                error: nextError,
-                status:
-                  nextState === "running"
-                    ? "connected"
-                    : nextState === "unavailable"
-                      ? "unreachable"
-                      : "idle",
-              }
-            : server
-        )
-      );
-      setLive(serverName + ". " + restartLine(nextState, nextError));
-    } catch (failure) {
-      setLive("Could not restart " + serverName + ". " + errorMessage(failure));
-    } finally {
-      setRestarting("");
-    }
-  }
-
-  return (
-    <main id="main" className="page mcp-page">
-      <header className="ph">
-        <div>
-          <h1>MCP</h1>
-          <p>
-            {status === "ready"
-              ? summary
-              : "External tools from Model Context Protocol servers."}
-          </p>
-        </div>
-        <div className="acts">
-          <Button
-            variant="primary"
-            icon="plus"
-            disabled={status !== "ready" || !version}
-            onClick={() => setDialogOpen(true)}
-          >
-            Add server
-          </Button>
-        </div>
-      </header>
-
-      <div className="mcp-toolbar">
-        <SearchInput
-          wrapClassName="mcp-search"
-          aria-label="Search servers"
-          placeholder="Search servers"
-          autoComplete="off"
-          spellCheck={false}
-          kbd={null}
-          value={query}
-          onChange={(event: ChangeEvent<HTMLInputElement>) =>
-            setQuery(event.target.value)
-          }
-        />
-        <Seg
-          className="mcp-status-seg"
-          aria-label="Filter by status"
-          options={STATUS_OPTIONS}
-          value={filter}
-          onChange={setFilter}
-        />
-      </div>
-
-      <p className={live ? "mcp-live" : "sr"} role="status" aria-live="polite">
-        {live}
-      </p>
-
-      {status === "loading" ? (
-        <section className="panel mcp-list" aria-busy="true">
-          <span className="sr">Loading MCP servers…</span>
-          {Array.from({ length: 3 }).map((_, index) => (
-            <div key={index} className="mini mcp-row mcp-row-skeleton">
-              <Skeleton width={30} height={30} radius={8} />
-              <span className="mcp-row-main">
-                <Skeleton width="40%" height={12} />
-                <Skeleton width="70%" height={10} />
-              </span>
-            </div>
-          ))}
-        </section>
-      ) : null}
-
-      {status === "error" ? (
-        <div className="panel" role="alert">
-          <ErrorState
-            icon="cloud-alert"
-            title="Could not load MCP servers"
-            text={error}
-            action={
-              <Button
-                variant="secondary"
-                onClick={() => setReloadToken((current) => current + 1)}
-              >
-                Try again
-              </Button>
-            }
-          >
-            <DetailsList details={details} />
-          </ErrorState>
-        </div>
-      ) : null}
-
-      {status === "ready" && servers.length === 0 ? (
-        <div className="panel">
-          <EmptyState
-            icon="server"
-            title="No MCP servers yet."
-            text="Add a server once, then pick which agents use it."
-            action={
-              <Button
-                variant="primary"
-                icon="plus"
-                disabled={!version}
-                onClick={() => setDialogOpen(true)}
-              >
-                Add server
-              </Button>
-            }
-          />
-        </div>
-      ) : null}
-
-      {status === "ready" && servers.length > 0 && filtered.length === 0 ? (
-        <div className="panel">
-          <EmptyState
-            icon="search-x"
-            size="sm"
-            title="No servers match"
-            text={
-              query.trim()
-                ? "No servers match “" + query.trim() + "”."
-                : "No servers match this status filter."
-            }
-            action={
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setQuery("");
-                  setFilter("");
-                }}
-              >
-                Clear filters
-              </Button>
-            }
-            role="status"
-          />
-        </div>
-      ) : null}
-
-      {status === "ready" && rows.length > 0 ? (
-        <section className="panel mcp-list" aria-label="MCP servers">
-          <div className="mcp-list-head" aria-hidden="true">
-            <span>Server</span>
-            <span>Transport</span>
-            <span>Tools</span>
-            <span>Agents</span>
-            <span>Status</span>
-            <span></span>
-          </div>
-          {rows.map((server) => (
-            <ServerRow
-              key={server.name}
-              server={server}
-              restarting={restarting === server.name}
-              onRestart={() => restartServer(server.name)}
-              onOpen={openRow}
-            />
-          ))}
-          <nav className="mcp-pagination" aria-label="Pagination">
-            <p className="mcp-pagination-text">
-              Showing {start + 1}–{start + rows.length} of {filtered.length}
-            </p>
-            <div className="mcp-pagination-actions">
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={currentPage <= 1}
-                onClick={() => setPage(Math.max(1, currentPage - 1))}
-              >
-                Previous
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={currentPage >= pageCount}
-                onClick={() => setPage(Math.min(pageCount, currentPage + 1))}
-              >
-                Next
-              </Button>
-            </div>
-          </nav>
-        </section>
-      ) : null}
-
-      {dialogOpen ? (
-        <AddServerDialog
-          version={version}
-          onClose={() => setDialogOpen(false)}
-          onAdded={handleAdded}
-        />
-      ) : null}
-    </main>
-  );
-}
-
 function DetailBack() {
   return (
-    <a className="mcp-back" href="#/mcp">
+    <a className="mcp-back" href="#/connect">
       <Ic name="arrow-left" size={14} />
-      MCP
+      Connect
     </a>
   );
 }
@@ -1776,7 +1325,7 @@ export function McpDetailPage({ name }: McpDetailPageProps) {
               </>
             }
             action={
-              <Button as="a" variant="secondary" href="#/mcp">
+              <Button as="a" variant="secondary" href="#/connect">
                 Back to MCP servers
               </Button>
             }
@@ -1805,7 +1354,7 @@ export function McpDetailPage({ name }: McpDetailPageProps) {
                 <Button variant="secondary" onClick={reload}>
                   Try again
                 </Button>
-                <Button as="a" variant="secondary" href="#/mcp">
+                <Button as="a" variant="secondary" href="#/connect">
                   Back to MCP servers
                 </Button>
               </div>

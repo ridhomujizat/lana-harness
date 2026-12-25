@@ -357,6 +357,11 @@ func (rn *Runner) resolve(ctx context.Context) (resolvedAgent, error) {
 	if overlay, ok := rn.reg.agentServers(cfgName); ok {
 		mcpServers = overlay
 	}
+	// Spec 98: the servers the runtime added itself (the owner's Google
+	// accounts) are offered to every agent.
+	if managed, ok := rn.reg.mcpManager().(interface{ ManagedServers() []string }); ok {
+		mcpServers = mergeDelegates(mcpServers, managed.ManagedServers())
+	}
 	primary := core.LLMTarget{}
 	if len(targets) > 0 {
 		primary = targets[0]

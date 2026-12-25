@@ -12,7 +12,7 @@
 
 | Topic | Decision or authority |
 |---|---|
-| Authentication | Web session cookie + CSRF header via `Server.Handle` (spec #9). Exceptions: `API-CAL-011` (ICS token in path) and `API-CAL-013` callback (OAuth `state`). |
+| Authentication | Web session cookie + CSRF header via `Server.Handle` (spec #9). Exception: `API-CAL-011` (ICS token in path). |
 | Errors | `{"error":{"code","message","details"}}`. Validation: `details = [{"field","message"}]`. |
 | Serialization | JSON, snake_case. Instants are Unix milliseconds. Dates are `YYYY-MM-DD`, times of day `HH:MM`, both in the calendar time zone. |
 | Versioning | Paths under `/v1`; additions only. |
@@ -33,7 +33,7 @@
 | `API-CAL-010` | `POST` | `/v1/calendar/ics/rotate` | REQ-CAL-013 |
 | `API-CAL-011` | `GET` | `/cal/{token}.ics` | REQ-CAL-013 |
 | `API-CAL-012` | `GET` / `PUT` | `/v1/calendar/google` | REQ-CAL-012 |
-| `API-CAL-013` | `PUT` / `POST` / `GET` | `/v1/calendar/google/client`, `/connect`, `/callback` | REQ-CAL-012 |
+| `API-CAL-013` | `POST` | `/v1/calendar/google/connect` | REQ-CAL-012 |
 | `API-CAL-014` | `POST` | `/v1/calendar/google/sync`, `/v1/calendar/google/disconnect` | REQ-CAL-012 |
 | `API-CAL-015` | SSE `GET` | `/v1/calendar/stream` | REQ-CAL-014 |
 | `API-CAL-016` | agent tool | `calendar` | REQ-CAL-009 |
@@ -258,31 +258,28 @@ Google events are not included. Wrong token → `404` with an empty body.
 `GET /v1/calendar/google` →
 
 ```json
-{"client_configured": true, "state": "linked", "account": "owner@example.com",
+{"state": "linked", "alias": "personal", "account": "owner@example.com",
  "calendars": [{"id": "primary", "name": "Owner", "color": "#4285f4", "selected": true, "writable": true}],
  "target": "primary", "last_sync": 1793080000000, "error": ""}
 ```
 
-- `state`: `off`, `linked`, `syncing`, `needs_reauth`, `error`.
+- `state`: `off`, `linked`, `syncing`, `needs_reauth`, `error`. `alias` names the account in Connect (spec 98).
 
 `PUT /v1/calendar/google` body `{"calendars": [{"id","selected"}], "target": "<calendar id>"}` →
 `200` same shape. `target` must be selected and writable: `400 invalid_target`.
 
-### `API-CAL-013` Google OAuth
+### `API-CAL-013` Google account
 
-- `PUT /v1/calendar/google/client` body `{"client_id","client_secret"}` → `204`. Stored in the secret
-  store; never returned.
-- `POST /v1/calendar/google/connect` → `200 {"auth_url": "https://accounts.google.com/o/oauth2/v2/auth?…"}`.
-  Scope `https://www.googleapis.com/auth/calendar`. Redirect URI
-  `http://127.0.0.1:<port>/v1/calendar/google/callback`. `400 client_missing` without a client.
-- `GET /v1/calendar/google/callback?code=&state=` → `302` to `/#/calendar?google=linked` or
-  `/#/calendar?google=error`. `state` is a one-use value bound to the browser session.
+`POST /v1/calendar/google/connect` body `{"alias": "<account name>"}` → `200` with the shape of `API-CAL-012`. The account
+is one of Connect > Google, and its sign-in is used (spec 98). `400 google_access` when it is not signed in or the owner
+did not allow the calendar. Another account replaces the linked one. The calendar has no OAuth client, sign-in or callback of
+its own since 2026-12-25.
 
 ### `API-CAL-014` Google sync and disconnect
 
-- `POST /v1/calendar/google/sync` → `202`. Pull then push now.
-- `POST /v1/calendar/google/disconnect` → `204`. Revokes the token. Linked lana items stay, without
-  `google`.
+- `POST /v1/calendar/google/sync` → `202`. Reads the calendar list, then pulls and pushes now.
+- `POST /v1/calendar/google/disconnect` → `204`. Ends the sync. Linked lana items stay, without `google`. The account stays
+  signed in for the agents.
 
 ### `API-CAL-015` Stream
 

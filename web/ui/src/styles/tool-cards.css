@@ -224,9 +224,65 @@
   color: var(--text-secondary);
 }
 
+.qb-source {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+/* What the owner is asked to allow, such as a mail: labelled values, a line,
+   and the text. It wraps and scrolls, so nothing is hidden. */
+.qb-paper {
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md, 8px);
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+
+.qb-rows {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 14px;
+}
+
+.qb-rows > div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.qb-rows dt {
+  color: var(--text-tertiary);
+}
+
+.qb-rows dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.qb-text {
+  max-height: 40vh;
+  margin: 0;
+  padding: 12px 14px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.qb-rows + .qb-text {
+  border-top: 1px solid var(--divider);
+}
+
+.qb-quiet {
+  color: var(--text-tertiary);
+}
+
 .qb-actions,
 .qb-chips {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }

@@ -19,7 +19,7 @@ export interface QuestionPrompt {
 export interface BlockAction {
   id: string;
   label: string;
-  style?: "primary" | "danger" | "secondary";
+  style?: "primary" | "danger" | "secondary" | "quiet";
   hold_to_confirm?: boolean;
 }
 
@@ -48,6 +48,10 @@ export interface QuestionBlock {
   actions?: BlockAction[];
   quick_replies?: QuickReply[];
   fields?: FormField[];
+  /* Outside content as plain text: labelled values, then a text. */
+  rows?: { label: string; value: string }[];
+  text?: string;
+  source?: string;
 }
 
 export type QuestionBlockState = "pending" | "answered" | "expired" | "closed";

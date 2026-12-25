@@ -387,6 +387,9 @@ func runDaemonLocked(ctx context.Context, stderr io.Writer, signals <-chan os.Si
 		if google := rt.CalendarGoogle(); google != nil {
 			webServer.SetCalendarGoogle(google)
 		}
+		// Spec 98: the Google accounts whose Gmail, Drive, Docs and Sheets the
+		// agents use.
+		webServer.SetGoogle(googleBackend{Service: rt.Google(), rt: rt})
 		webServer.SetToolbox(rt.Toolbox())
 		// Spec 55: the Workbench page proxies the terminal core. The core is
 		// started lazily on the first API call and is never stopped here, so

@@ -211,6 +211,11 @@ func (s *Service) entries() ([]Stored, error) {
 				out = append(out, Stored{ID: item.ID, Manifest: manifest, Source: SourceCatalog, UpdatedAt: item.UpdatedAt})
 				continue
 			}
+			// Without a catalog entry it is what a package that left the
+			// catalog wrote (its data/ folder), so there is nothing to show.
+			if item.Problem == problemMissing {
+				continue
+			}
 		}
 		item.Source = SourceCustom
 		out = append(out, item)

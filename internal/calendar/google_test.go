@@ -2,8 +2,6 @@ package calendar
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ridhomujizat/lana-harness/internal/googleacct"
 )
 
 // ---- fake Google ---------------------------------------------------------------
@@ -23,7 +23,7 @@ import (
 const (
 	fakePrimary  = "owner@example.com"
 	fakeHolidays = "holidays@group.v.calendar.google.com"
-	fakeRedirect = "http://127.0.0.1:7777/v1/calendar/google/callback"
+	fakeAlias    = "personal"
 )
 
 type fakeEvent struct {
@@ -38,23 +38,26 @@ type fakeRequest struct {
 	body         map[string]any
 }
 
-// fakeGoogle is an httptest Google: token, revoke, calendarList and events.
+// fakeGoogle is an httptest Calendar API (calendarList and events) and the
+// Google accounts of the Connect page.
 type fakeGoogle struct {
-	mu        sync.Mutex
-	clock     *fakeClock
-	seq       int
-	nextID    int
-	events    map[string]map[string]*fakeEvent
-	challenge string
-	// refreshInvalid makes the refresh grant fail with invalid_grant.
-	refreshInvalid bool
+	mu     sync.Mutex
+	clock  *fakeClock
+	seq    int
+	nextID int
+	events map[string]map[string]*fakeEvent
+	// removed and signedOut are the states of the only account.
+	removed, signedOut bool
+	// badToken is refused by the API; tokens counts the ones handed out.
+	badToken string
+	tokens   int
+	// hidden leaves the holidays out of the calendar list; extra adds one.
+	hidden, extra bool
 	// goneOnce answers the next incremental list with 410.
 	goneOnce bool
 	// failInsert answers event inserts with 503.
 	failInsert bool
-	revoked    []string
 	requests   []fakeRequest
-	tokens     int
 }
 
 func newFakeGoogle(clock *fakeClock) *fakeGoogle {
@@ -136,29 +139,23 @@ func (f *fakeGoogle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = json.Unmarshal(data, &req.body)
 		}
 	}
-	switch r.URL.Path {
-	case "/token":
-		_ = r.ParseForm()
-		f.requests = append(f.requests, req)
-		f.token(w, r.PostForm)
-		return
-	case "/revoke":
-		_ = r.ParseForm()
-		f.revoked = append(f.revoked, r.PostForm.Get("token"))
-		w.WriteHeader(http.StatusOK)
-		return
-	}
 	f.requests = append(f.requests, req)
-	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer at") {
+	if auth := r.Header.Get("Authorization"); !strings.HasPrefix(auth, "Bearer at") || auth == "Bearer "+f.badToken {
 		writeJSONResp(w, http.StatusUnauthorized, map[string]any{"error": "unauthenticated"})
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/api")
 	if path == "/users/me/calendarList" {
-		writeJSONResp(w, http.StatusOK, map[string]any{"items": []map[string]any{
+		items := []map[string]any{
 			{"id": fakePrimary, "summary": fakePrimary, "summaryOverride": "Owner", "backgroundColor": "#4285f4", "accessRole": "owner", "primary": true},
-			{"id": fakeHolidays, "summary": "Holidays", "backgroundColor": "#0b8043", "accessRole": "reader"},
-		}})
+		}
+		if !f.hidden {
+			items = append(items, map[string]any{"id": fakeHolidays, "summary": "Holidays", "backgroundColor": "#0b8043", "accessRole": "reader"})
+		}
+		if f.extra {
+			items = append(items, map[string]any{"id": "work", "summary": "Work", "accessRole": "owner"})
+		}
+		writeJSONResp(w, http.StatusOK, map[string]any{"items": items})
 		return
 	}
 	rest, ok := strings.CutPrefix(path, "/calendars/")
@@ -223,27 +220,24 @@ func (f *fakeGoogle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (f *fakeGoogle) token(w http.ResponseWriter, form url.Values) {
-	switch form.Get("grant_type") {
-	case "authorization_code":
-		sum := sha256.Sum256([]byte(form.Get("code_verifier")))
-		if form.Get("code") != "code1" || form.Get("redirect_uri") != fakeRedirect ||
-			base64.RawURLEncoding.EncodeToString(sum[:]) != f.challenge || form.Get("client_id") != "cid" {
-			writeJSONResp(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant"})
-			return
-		}
-		f.tokens++
-		writeJSONResp(w, http.StatusOK, map[string]any{"access_token": fmt.Sprintf("at%d", f.tokens), "refresh_token": "rt1", "expires_in": 3600})
-	case "refresh_token":
-		if f.refreshInvalid || form.Get("refresh_token") != "rt1" {
-			writeJSONResp(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant", "error_description": "Token has been expired or revoked."})
-			return
-		}
-		f.tokens++
-		writeJSONResp(w, http.StatusOK, map[string]any{"access_token": fmt.Sprintf("at%d", f.tokens), "expires_in": 3600})
-	default:
-		writeJSONResp(w, http.StatusBadRequest, map[string]any{"error": "unsupported_grant_type"})
+// CalendarAccess and AccessToken are the GoogleAccounts port.
+func (f *fakeGoogle) CalendarAccess(alias string) (exists, ready bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	exists = alias == fakeAlias && !f.removed
+	return exists, exists && !f.signedOut
+}
+
+func (f *fakeGoogle) AccessToken(alias, rejected string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if alias != fakeAlias || f.removed || f.signedOut {
+		return "", googleacct.ErrNeedsReauth
 	}
+	if f.tokens == 0 || rejected != "" {
+		f.tokens++
+	}
+	return fmt.Sprintf("at%d", f.tokens), nil
 }
 
 func (f *fakeGoogle) list(w http.ResponseWriter, q url.Values, events map[string]*fakeEvent) {
@@ -271,41 +265,14 @@ func (f *fakeGoogle) list(w http.ResponseWriter, q url.Values, events map[string
 
 // ---- harness -------------------------------------------------------------------
 
-type memSecrets struct {
-	mu sync.Mutex
-	m  map[string]string
-}
-
-func (s *memSecrets) Get(_ context.Context, name string) (string, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v, ok := s.m[name]
-	return v, ok, nil
-}
-
-func (s *memSecrets) Set(_ context.Context, name, value string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.m[name] = value
-	return nil
-}
-
-func (s *memSecrets) Delete(_ context.Context, name string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.m, name)
-	return nil
-}
-
 type googleHarness struct {
-	t       *testing.T
-	ctx     context.Context
-	fake    *fakeGoogle
-	g       *Google
-	svc     *Service
-	st      *MemStore
-	clock   *fakeClock
-	secrets *memSecrets
+	t     *testing.T
+	ctx   context.Context
+	fake  *fakeGoogle
+	g     *Google
+	svc   *Service
+	st    *MemStore
+	clock *fakeClock
 }
 
 func newGoogleHarness(t *testing.T, opts ...GoogleOption) *googleHarness {
@@ -316,34 +283,19 @@ func newGoogleHarness(t *testing.T, opts ...GoogleOption) *googleHarness {
 	t.Cleanup(srv.Close)
 	st := NewMemStore()
 	svc := NewService(st, WithClock(clock.Now), WithLocation(time.UTC))
-	secrets := &memSecrets{m: map[string]string{}}
 	all := append([]GoogleOption{
 		WithGoogleHTTPClient(srv.Client()),
 		WithGoogleClock(clock.Now),
-		WithGoogleEndpoints(GoogleEndpoints{
-			Auth:   "https://accounts.example/o/oauth2/v2/auth",
-			Token:  srv.URL + "/token",
-			Revoke: srv.URL + "/revoke",
-			API:    srv.URL + "/api",
-		}),
+		WithGoogleAPI(srv.URL + "/api"),
 	}, opts...)
-	g := NewGoogle(svc, st, secrets, all...)
-	return &googleHarness{t: t, ctx: context.Background(), fake: fake, g: g, svc: svc, st: st, clock: clock, secrets: secrets}
+	g := NewGoogle(svc, st, fake, all...)
+	return &googleHarness{t: t, ctx: context.Background(), fake: fake, g: g, svc: svc, st: st, clock: clock}
 }
 
-// link runs the OAuth flow against the fake.
+// link picks the account for the sync.
 func (h *googleHarness) link() {
 	h.t.Helper()
-	if err := h.g.SetClient(h.ctx, "cid", "csecret"); err != nil {
-		h.t.Fatal(err)
-	}
-	raw, err := h.g.AuthURL(h.ctx, fakeRedirect, "state1")
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	u, _ := url.Parse(raw)
-	h.fake.set(func() { h.fake.challenge = u.Query().Get("code_challenge") })
-	if err := h.g.Exchange(h.ctx, "code1", fakeRedirect); err != nil {
+	if _, err := h.g.Connect(h.ctx, fakeAlias); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -410,53 +362,26 @@ func hasEntry(entries []Entry, source, title string) bool {
 
 // ---- tests ---------------------------------------------------------------------
 
-// API-CAL-013: the consent URL carries the scope, offline access and a PKCE
-// S256 challenge; the exchange stores the refresh token, the calendars and
-// links the account.
-func TestGoogleAuthURLAndExchange(t *testing.T) {
+// API-CAL-013: the calendar uses an account of the Connect page; a first link
+// selects the primary calendar.
+func TestGoogleConnect(t *testing.T) {
 	h := newGoogleHarness(t)
-	if _, err := h.g.AuthURL(h.ctx, fakeRedirect, "s"); !errors.Is(err, ErrClientMissing) || ErrorCode(err) != "client_missing" {
-		t.Fatalf("auth url without client: %v", err)
-	}
-	if err := h.g.SetClient(h.ctx, " ", "x"); ErrorCode(err) != "invalid_client" {
-		t.Fatalf("empty client: %v", err)
-	}
-	if l := h.linkState(); l.State != GoogleOff || l.ClientConfigured || l.Calendars == nil {
+	if l := h.linkState(); l.State != GoogleOff || l.Calendars == nil {
 		t.Fatalf("initial link %+v", l)
 	}
-	if err := h.g.SetClient(h.ctx, "cid", "csecret"); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := h.g.AuthURL(h.ctx, fakeRedirect, "state1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, err := url.Parse(raw)
-	if err != nil || !strings.HasPrefix(raw, "https://accounts.example/o/oauth2/v2/auth?") {
-		t.Fatalf("auth url %q", raw)
-	}
-	q := u.Query()
-	want := map[string]string{
-		"client_id": "cid", "redirect_uri": fakeRedirect, "response_type": "code", "scope": GoogleScope,
-		"access_type": "offline", "prompt": "consent", "state": "state1", "code_challenge_method": "S256",
-	}
-	for k, v := range want {
-		if q.Get(k) != v {
-			t.Fatalf("%s = %q, want %q", k, q.Get(k), v)
+	h.fake.set(func() { h.fake.signedOut = true })
+	for _, alias := range []string{fakeAlias, "nobody", ""} {
+		if _, err := h.g.Connect(h.ctx, alias); ErrorCode(err) != "google_access" {
+			t.Fatalf("connect %q without access: %v", alias, err)
 		}
 	}
-	if len(q.Get("code_challenge")) != 43 {
-		t.Fatalf("challenge %q", q.Get("code_challenge"))
+	if l := h.linkState(); l.State != GoogleOff {
+		t.Fatalf("link after a refused connect %+v", l)
 	}
-	h.fake.set(func() { h.fake.challenge = q.Get("code_challenge") })
-	if err := h.g.Exchange(h.ctx, "code1", fakeRedirect); err != nil {
-		t.Fatal(err)
-	}
-	if v, _, _ := h.secrets.Get(h.ctx, SecretGoogleRefreshToken); v != "rt1" {
-		t.Fatalf("refresh token %q", v)
-	}
+	h.fake.set(func() { h.fake.signedOut = false })
+	h.link()
 	l := h.linkState()
-	if l.State != GoogleLinked || l.Account != fakePrimary || l.Target != fakePrimary || !l.ClientConfigured || l.Error != "" {
+	if l.State != GoogleLinked || l.Alias != fakeAlias || l.Account != fakePrimary || l.Target != fakePrimary || l.Error != "" {
 		t.Fatalf("link %+v", l)
 	}
 	if len(l.Calendars) != 2 {
@@ -471,16 +396,58 @@ func TestGoogleAuthURLAndExchange(t *testing.T) {
 	if res, _ := h.svc.Entries(h.ctx, h.clock.Now(), h.clock.Now().Add(time.Hour), nil); res.GoogleState != GoogleLinked {
 		t.Fatalf("entries google state %q", res.GoogleState)
 	}
-	// The verifier is used once.
-	if err := h.g.Exchange(h.ctx, "code1", fakeRedirect); err == nil {
-		t.Fatal("second exchange without a consent succeeded")
-	}
 	// The link object is the contract JSON.
 	data, _ := json.Marshal(l)
-	for _, key := range []string{`"client_configured":true`, `"state":"linked"`, `"last_sync":`, `"writable":true`, `"target":"owner@example.com"`} {
+	for _, key := range []string{`"alias":"personal"`, `"state":"linked"`, `"last_sync":`, `"writable":true`, `"target":"owner@example.com"`} {
 		if !strings.Contains(string(data), key) {
 			t.Fatalf("link json %s lacks %s", data, key)
 		}
+	}
+}
+
+// Sync reads the calendar list again, because the owner no longer signs in to
+// see a new calendar. The selection stays.
+func TestGoogleSyncRefreshesCalendars(t *testing.T) {
+	h := newGoogleHarness(t)
+	h.link()
+	if _, err := h.g.Put(h.ctx, map[string]bool{fakeHolidays: true}, ""); err != nil {
+		t.Fatal(err)
+	}
+	start := h.clock.Now().Add(26 * time.Hour)
+	h.fake.put(fakeHolidays, map[string]any{"id": "h1", "summary": "Holiday", "start": timed(start), "end": timed(start.Add(time.Hour))})
+	h.fake.set(func() { h.fake.extra, h.fake.events["work"] = true, map[string]*fakeEvent{} })
+	h.sync()
+	l := h.linkState()
+	if len(l.Calendars) != 3 || !l.Calendars[1].Selected || l.Calendars[2].ID != "work" || l.Calendars[2].Selected {
+		t.Fatalf("calendars %+v", l.Calendars)
+	}
+	if _, err := h.g.Put(h.ctx, map[string]bool{"work": true}, "work"); err != nil {
+		t.Fatal(err)
+	}
+	h.sync()
+	if l := h.linkState(); l.Target != "work" {
+		t.Fatalf("target %q", l.Target)
+	}
+	// Calendars that are gone at Google take their events along; the target
+	// goes back to the primary calendar.
+	h.fake.set(func() { h.fake.hidden, h.fake.extra = true, false })
+	h.sync()
+	if l := h.linkState(); len(l.Calendars) != 1 || l.Target != fakePrimary {
+		t.Fatalf("link after removal %+v", l)
+	}
+	if hasEntry(h.entries(), SourceGoogle, "Holiday") {
+		t.Fatal("event of a removed calendar still shown")
+	}
+}
+
+// A token that Google refuses early is replaced once.
+func TestGoogleRejectedToken(t *testing.T) {
+	h := newGoogleHarness(t)
+	h.link()
+	h.fake.set(func() { h.fake.badToken = "at1" })
+	h.sync()
+	if l := h.linkState(); l.State != GoogleLinked || h.fake.tokens != 2 {
+		t.Fatalf("link %+v, tokens %d", l, h.fake.tokens)
 	}
 }
 
@@ -792,15 +759,15 @@ func TestGoogleDeleteItemDeletesEvent(t *testing.T) {
 	}
 }
 
-// AC-CAL-022: an auth error makes the link needs_reauth and keeps every lana
-// item; the loop stays idle until the owner connects again.
-func TestGoogleInvalidGrantNeedsReauth(t *testing.T) {
+// AC-CAL-022: an ended sign-in makes the link needs_reauth and keeps every
+// lana item; the loop goes on by itself after the owner signs in again.
+func TestGoogleSignedOutNeedsReauth(t *testing.T) {
 	h := newGoogleHarness(t)
 	h.link()
 	it := h.createEvent("Keep me", time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC))
 	h.sync()
-	h.fake.set(func() { h.fake.refreshInvalid = true })
-	h.advance(2 * time.Hour) // the access token expired
+	h.fake.set(func() { h.fake.signedOut = true })
+	h.advance(2 * time.Hour)
 	if _, err := h.svc.UpdateItem(h.ctx, it.ID, json.RawMessage(`{"title":"Keep me too"}`), Owner); err != nil {
 		t.Fatal(err)
 	}
@@ -826,10 +793,9 @@ func TestGoogleInvalidGrantNeedsReauth(t *testing.T) {
 	if n := len(h.fake.calls(http.MethodGet, "")) + len(h.fake.calls(http.MethodPost, "")); n != requests {
 		t.Fatal("loop ran while needs_reauth")
 	}
-	// Connecting again pushes the collected changes.
-	h.fake.set(func() { h.fake.refreshInvalid = false })
-	h.link()
-	h.sync()
+	// The next pass after the sign-in pushes the collected changes.
+	h.fake.set(func() { h.fake.signedOut = false })
+	h.g.loopPass(h.ctx, true)
 	if l := h.linkState(); l.State != GoogleLinked {
 		t.Fatalf("relinked %+v", l)
 	}
@@ -838,9 +804,22 @@ func TestGoogleInvalidGrantNeedsReauth(t *testing.T) {
 	}
 }
 
-// API-CAL-014: disconnect revokes the token and drops the Google data;
-// items stay without a Google link.
+// API-CAL-014: disconnect and a removed account drop the Google data; items
+// stay without a Google link.
 func TestGoogleDisconnect(t *testing.T) {
+	t.Run("disconnect", func(t *testing.T) {
+		testGoogleUnlink(t, func(h *googleHarness) error { return h.g.Disconnect(h.ctx) })
+	})
+	t.Run("account removed", func(t *testing.T) {
+		testGoogleUnlink(t, func(h *googleHarness) error {
+			h.fake.set(func() { h.fake.removed = true })
+			h.g.loopPass(h.ctx, false)
+			return nil
+		})
+	})
+}
+
+func testGoogleUnlink(t *testing.T, unlink func(*googleHarness) error) {
 	h := newGoogleHarness(t)
 	h.link()
 	start := h.clock.Now().Add(26 * time.Hour)
@@ -850,16 +829,10 @@ func TestGoogleDisconnect(t *testing.T) {
 	if evs, _ := h.st.ListGoogleEvents(h.ctx); len(evs) != 1 {
 		t.Fatalf("cache %+v", evs)
 	}
-	if err := h.g.Disconnect(h.ctx); err != nil {
+	if err := unlink(h); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.fake.revoked) != 1 || h.fake.revoked[0] != "rt1" {
-		t.Fatalf("revoked %v", h.fake.revoked)
-	}
-	if _, ok, _ := h.secrets.Get(h.ctx, SecretGoogleRefreshToken); ok {
-		t.Fatal("refresh token kept")
-	}
-	if l := h.linkState(); l.State != GoogleOff || len(l.Calendars) != 0 || l.Account != "" || !l.ClientConfigured {
+	if l := h.linkState(); l.State != GoogleOff || len(l.Calendars) != 0 || l.Account != "" || l.Alias != "" {
 		t.Fatalf("link %+v", l)
 	}
 	if evs, _ := h.st.ListGoogleEvents(h.ctx); len(evs) != 0 {
@@ -990,4 +963,55 @@ func TestGoogleLoop(t *testing.T) {
 	}
 	h.g.Close()
 	h.g.Start(h.ctx) // no-op after Close
+}
+
+// A change in lana reaches Google without waiting for the push period.
+func TestGooglePushRightAway(t *testing.T) {
+	h := newGoogleHarness(t, WithGoogleIntervals(time.Hour, time.Hour))
+	h.link()
+	h.g.Start(h.ctx)
+	defer h.g.Close()
+	wait := func(what string, done func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s did not reach Google", what)
+			}
+		}
+	}
+	wait("the first pass", func() bool { return len(h.fake.calls(http.MethodGet, "/events")) > 0 })
+	it := h.createEvent("Now", h.clock.Now().Add(26*time.Hour))
+	wait("the insert", func() bool { return h.item(it.ID).Google.Sync == SyncSynced })
+	evID := h.item(it.ID).Google.EventID
+	h.advance(time.Minute)
+	if _, err := h.svc.UpdateItem(h.ctx, it.ID, json.RawMessage(`{"title":"Later"}`), Owner); err != nil {
+		t.Fatal(err)
+	}
+	wait("the edit", func() bool { return h.fake.event(fakePrimary, evID)["summary"] == "Later" })
+	if err := h.svc.DeleteItem(h.ctx, it.ID, Owner); err != nil {
+		t.Fatal(err)
+	}
+	wait("the delete", func() bool { return h.fake.event(fakePrimary, evID)["status"] == "cancelled" })
+}
+
+// A link of an older version, with its own sign-in, waits for the owner and
+// keeps its data; the same account then goes on.
+func TestGoogleOldLink(t *testing.T) {
+	h := newGoogleHarness(t)
+	h.link()
+	it := h.createEvent("Old", h.clock.Now().Add(26*time.Hour))
+	h.sync()
+	if err := h.st.SetKV(h.ctx, kvGoogleAlias, ""); err != nil {
+		t.Fatal(err)
+	}
+	h.g.loopPass(h.ctx, true)
+	if l := h.linkState(); l.State != GoogleNeedsReauth || l.Account != fakePrimary {
+		t.Fatalf("link %+v", l)
+	}
+	evID := h.item(it.ID).Google.EventID
+	h.link()
+	h.sync()
+	if got := h.item(it.ID).Google; h.linkState().State != GoogleLinked || got == nil || got.EventID != evID {
+		t.Fatalf("item link %+v", got)
+	}
 }

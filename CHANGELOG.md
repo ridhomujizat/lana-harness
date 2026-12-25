@@ -7,12 +7,28 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+### Added
+
+- Connect page (All tools > Connect) replaces the MCP and Tools & plugins pages: Google, MCP servers, installable tools and skills in one list, with ready-made connections (GitHub, Playwright, Context7, DeepWiki, Hugging Face). Lana tests a ready-made connection before it saves it.
+- Google accounts (Connect > Google): connect one or more personal Google accounts, and every agent and workflow can use
+  Gmail, Drive, Docs and Sheets. Google's question before mail to another recipient or before the trash appears in the
+  chat; per account you can let Lana approve it for you.
+- Google Calendar uses the same sign-in (Connect > Google > Sync with Lana Calendar). An event you or an agent adds,
+  moves or deletes in Lana reaches Google within seconds instead of a minute, and "Sync now" finds new Google calendars.
+- Workflow template "Morning email digest".
+
 ### Changed
 
 - The toast for a linked laptop that goes offline stays until you close it, and has a Reconnect button.
 - A new Workbench tab opens in the repo's main checkout when the active terminal is in a worktree. The worktrees
   stay in the launcher's folder list.
 - Knowledge graph: one Origins toggle replaces Journals and Sources, and the legend explains what each mark is.
+
+### Removed
+
+- The separate Google sign-in of the calendar settings. An existing calendar link asks you once to pick the account in
+  Connect > Google; its events and settings stay.
+- Claude Swap is no longer offered as an installable tool; the Router manages the Claude Code accounts. An installed `cswap` is not touched.
 
 ### Fixed
 

@@ -124,7 +124,7 @@ func TestToolboxCommandTool(t *testing.T) {
 }
 
 // REQ-TB-003: tools_request is always registered with admin risk, names the
-// Tools page for an unknown package, and reports an installed package.
+// Connect page for an unknown package, and reports an installed package.
 func TestToolsRequestTool(t *testing.T) {
 	rt := newToolboxRuntime(t)
 	tool, ok := rt.coreCtx.Tools.Get(toolsRequestToolName)
@@ -139,7 +139,7 @@ func TestToolsRequestTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("call: %v", err)
 	}
-	if out.Status != core.ToolStatusError || !strings.Contains(out.Output, "Tools page") {
+	if out.Status != core.ToolStatusError || !strings.Contains(out.Output, "Connect page") {
 		t.Fatalf("unknown package out=%+v", out)
 	}
 
@@ -200,7 +200,7 @@ func catalogGroupIDs(groups []ToolGroup) []string {
 	return ids
 }
 
-// REQ-TB-006: Browse asks for the Tools page when no package provides obscura
+// REQ-TB-006: Browse asks for the Connect page when no package provides obscura
 // and obscura is not on PATH.
 func TestToolboxBrowseMissing(t *testing.T) {
 	rt := newToolboxRuntime(t)
@@ -208,7 +208,7 @@ func TestToolboxBrowseMissing(t *testing.T) {
 	_, err := rt.WorkflowDeps().Browse(context.Background(), workflow.BrowseRequest{
 		WorkflowID: "wf1", URL: "https://example.com",
 	})
-	if err == nil || !strings.Contains(err.Error(), "Obscura is not installed. Add it on the Tools page.") {
+	if err == nil || !strings.Contains(err.Error(), "Obscura is not installed. Add it on the Connect page.") {
 		t.Fatalf("Browse error=%v", err)
 	}
 }
@@ -232,7 +232,7 @@ func TestToolboxSyncKeepsBuiltins(t *testing.T) {
 
 // An installed package's own bin dir is on PATH for the agent bash tool, the
 // background jobs and the workflow bash node; after uninstall it is not
-// (Tools page installs callable by plain name).
+// (Connect page installs callable by plain name).
 func TestToolboxBinariesOnBashPath(t *testing.T) {
 	rt := newToolboxRuntime(t)
 	ctx := context.Background()

@@ -198,6 +198,11 @@ func (d workflowDeps) CallTool(ctx context.Context, req workflow.ToolRequest) (s
 	if err != nil {
 		return "", err
 	}
+	// An email that was not sent must fail the node, not pass its refusal on
+	// as output (spec 98).
+	if output.Status != core.ToolStatusSuccess && rt.isManagedTool(req.Name) {
+		return "", errors.New(output.Output)
+	}
 	return output.Output, nil
 }
 
@@ -246,7 +251,7 @@ func (d workflowDeps) Browse(ctx context.Context, req workflow.BrowseRequest) (s
 	rt := d.rt
 	binary, ok := rt.toolbox.FindBinary("obscura")
 	if !ok {
-		return "", errors.New("Obscura is not installed. Add it on the Tools page.") //nolint:staticcheck // ST1005: the workflow node shows this exact text.
+		return "", errors.New("Obscura is not installed. Add it on the Connect page.") //nolint:staticcheck // ST1005: the workflow node shows this exact text.
 	}
 	format := req.Format
 	if format == "" {

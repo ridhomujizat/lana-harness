@@ -21,14 +21,14 @@ import (
 // built-in, and the Obscura resolution the workflow browser node uses.
 
 // toolsRequestToolName is the built-in an agent calls to ask the owner to
-// install a package from the Tools page (REQ-TB-003).
+// install a package from the Connect page (REQ-TB-003).
 const toolsRequestToolName = "tools_request"
 
 // toolsRequestDescription is the model-facing description of tools_request.
-const toolsRequestDescription = "Ask the owner to install a program from the Tools page so you can use its commands."
+const toolsRequestDescription = "Ask the owner to install a program from the Connect page so you can use its commands."
 
 // toolsRequestSpec is the input schema of tools_request.
-var toolsRequestSpec = json.RawMessage(`{"type":"object","properties":{"package":{"type":"string","description":"Package id as shown on the Tools page"},"reason":{"type":"string","description":"Why you need this program"}},"required":["package"],"additionalProperties":false}`)
+var toolsRequestSpec = json.RawMessage(`{"type":"object","properties":{"package":{"type":"string","description":"Package id as shown on the Connect page"},"reason":{"type":"string","description":"Why you need this program"}},"required":["package"],"additionalProperties":false}`)
 
 // toolsRequestTimeout bounds how long tools_request waits for the install job
 // it started (REQ-TB-003).
@@ -271,7 +271,7 @@ func (t *toolsRequestTool) Call(ctx context.Context, _ core.ToolCtx, raw json.Ra
 	pkg, err := t.rt.toolbox.Get(ctx, id)
 	if err != nil {
 		if errors.Is(err, toolbox.ErrNotFound) {
-			return toolboxError(fmt.Sprintf("package %s is not on the Tools page; ask the owner to add it there", id)), nil
+			return toolboxError(fmt.Sprintf("package %s is not on the Connect page; ask the owner to add it there", id)), nil
 		}
 		return toolboxError(err.Error()), nil
 	}

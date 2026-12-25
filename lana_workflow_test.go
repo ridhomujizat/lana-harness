@@ -233,7 +233,7 @@ func TestWorkflowDepsBrowseMissing(t *testing.T) {
 	_, err := rt.WorkflowDeps().Browse(context.Background(), workflow.BrowseRequest{
 		WorkflowID: "wf1", URL: "https://example.com",
 	})
-	if err == nil || !strings.Contains(err.Error(), "Obscura is not installed. Add it on the Tools page.") {
+	if err == nil || !strings.Contains(err.Error(), "Obscura is not installed. Add it on the Connect page.") {
 		t.Fatalf("Browse error=%v", err)
 	}
 }

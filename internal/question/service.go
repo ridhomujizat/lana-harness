@@ -194,7 +194,10 @@ func (s *Service) mapResult(parent, callCtx context.Context, req core.QuestionRe
 	}
 	switch res.outcome.Status {
 	case core.QuestionStatusAnswered:
-		if req.Block != nil {
+		// A channel without blocks (Telegram, the terminal) answers the
+		// questions that came with the block.
+		asQuestions := res.outcome.ActionID == "" && len(req.Questions) > 0
+		if req.Block != nil && !asQuestions {
 			if err := ValidateBlockAnswer(req.Block, res.outcome.ActionID, res.outcome.Values); err != nil {
 				slog.Warn("question responder returned invalid block answer", "error", err)
 				return unavailable(core.QuestionReasonNoResponder)

@@ -6,15 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/calendar"
-	"github.com/ridhomujizat/lana-harness/internal/webfiles"
 	"github.com/ridhomujizat/lana-harness/internal/workflow"
 	"github.com/ridhomujizat/lana-harness/tools"
 )
@@ -68,7 +65,7 @@ func (rt *Runtime) newCalendar(wfStore workflow.Store) {
 	rt.calendar = calendar.NewService(calStore,
 		calendar.WithLocation(time.Local),
 		calendar.WithLogger(slog.Default()))
-	rt.calendarGoogle = calendar.NewGoogle(rt.calendar, calStore, newCalendarSecrets(rt.home),
+	rt.calendarGoogle = calendar.NewGoogle(rt.calendar, calStore, rt.google,
 		calendar.WithGoogleLogger(slog.Default()))
 	rt.calendar.SetWorkflows(calendarWorkflows{svc: rt.workflows, store: wfStore})
 	rt.calendar.SetActions(calendarActions{rt: rt})
@@ -316,83 +313,4 @@ func (rt *Runtime) roomSession(ctx context.Context, agentName, title string) (co
 		return list[0], nil
 	}
 	return rt.createChannelSession(ctx, calendarRoomChannel, calendarRoomAddress, agentName, title)
-}
-
-// calendarSecrets adapts the runtime's secret store, <home>/secrets.env, to
-// calendar.Secrets for the Google link (design "Data"). secrets.env names are
-// env names, so "calendar.google.client_id" is stored as
-// CALENDAR_GOOGLE_CLIENT_ID. Reads go to the file each time, so values the
-// link writes are seen without a restart; a set environment variable wins,
-// as in the config loader. Without a home the values live in memory.
-type calendarSecrets struct {
-	home string
-	mu   sync.Mutex
-	mem  map[string]string
-}
-
-func newCalendarSecrets(home string) *calendarSecrets {
-	return &calendarSecrets{home: home, mem: map[string]string{}}
-}
-
-// calendarSecretEnvName maps "calendar.google.client_id" to
-// "CALENDAR_GOOGLE_CLIENT_ID".
-func calendarSecretEnvName(name string) string {
-	return strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(name))
-}
-
-// Get returns one secret and whether it is set.
-func (s *calendarSecrets) Get(_ context.Context, name string) (string, bool, error) {
-	env := calendarSecretEnvName(name)
-	if v, ok := os.LookupEnv(env); ok && v != "" {
-		return v, true, nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.home == "" {
-		v, ok := s.mem[env]
-		return v, ok && v != "", nil
-	}
-	values, err := webfiles.ReadSecrets(filepath.Join(s.home, "secrets.env"))
-	if err != nil {
-		return "", false, err
-	}
-	v, ok := values[env]
-	return v, ok && v != "", nil
-}
-
-// Set writes one secret and its update time.
-func (s *calendarSecrets) Set(_ context.Context, name, value string) error {
-	env := calendarSecretEnvName(name)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.home == "" {
-		s.mem[env] = value
-		return nil
-	}
-	if err := webfiles.SetSecret(filepath.Join(s.home, "secrets.env"), env, value); err != nil {
-		return err
-	}
-	if err := webfiles.SetSecretMeta(filepath.Join(s.home, webfiles.SecretsMetaFileName), env, time.Now().UnixMilli()); err != nil {
-		slog.Warn("calendar: write secrets meta", "error", err)
-	}
-	return nil
-}
-
-// Delete removes one secret; a missing one is not an error.
-func (s *calendarSecrets) Delete(_ context.Context, name string) error {
-	env := calendarSecretEnvName(name)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.home == "" {
-		delete(s.mem, env)
-		return nil
-	}
-	err := webfiles.RemoveSecret(filepath.Join(s.home, "secrets.env"), env)
-	if err != nil && !errors.Is(err, webfiles.ErrSecretNotFound) {
-		return err
-	}
-	if err := webfiles.RemoveSecretMeta(filepath.Join(s.home, webfiles.SecretsMetaFileName), env); err != nil {
-		slog.Warn("calendar: remove secrets meta", "error", err)
-	}
-	return nil
 }

@@ -5,10 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"html"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -118,26 +116,20 @@ func (f *fakeCalendarBackend) DismissFiring(_ context.Context, itemID string, oc
 type fakeCalendarGoogle struct {
 	mu sync.Mutex
 
-	link    map[string]any
-	putErr  error
-	authErr error
-	exchErr error
+	link       map[string]any
+	putErr     error
+	connectErr error
 
-	selected      map[string]bool
-	target        string
-	clientID      string
-	clientSecret  string
-	authRedirect  string
-	authState     string
-	exchanges     []string
-	syncs         int
-	disconnects   int
-	exchRedirects []string
+	selected    map[string]bool
+	target      string
+	connected   []string
+	syncs       int
+	disconnects int
 }
 
 func newFakeCalendarGoogle() *fakeCalendarGoogle {
 	return &fakeCalendarGoogle{link: map[string]any{
-		"client_configured": true, "state": "linked", "account": "owner@example.com",
+		"state": "linked", "alias": "personal", "account": "owner@example.com",
 		"calendars": []any{}, "target": "primary", "last_sync": 0, "error": "",
 	}}
 }
@@ -158,29 +150,14 @@ func (g *fakeCalendarGoogle) Put(_ context.Context, selected map[string]bool, ta
 	return g.link, nil
 }
 
-func (g *fakeCalendarGoogle) SetClient(_ context.Context, clientID, clientSecret string) error {
+func (g *fakeCalendarGoogle) Connect(_ context.Context, alias string) (any, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.clientID, g.clientSecret = clientID, clientSecret
-	return nil
-}
-
-func (g *fakeCalendarGoogle) AuthURL(_ context.Context, redirectURI, state string) (string, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.authErr != nil {
-		return "", g.authErr
+	if g.connectErr != nil {
+		return nil, g.connectErr
 	}
-	g.authRedirect, g.authState = redirectURI, state
-	return "https://accounts.google.com/o/oauth2/v2/auth?state=" + url.QueryEscape(state), nil
-}
-
-func (g *fakeCalendarGoogle) Exchange(_ context.Context, code, redirectURI string) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.exchanges = append(g.exchanges, code)
-	g.exchRedirects = append(g.exchRedirects, redirectURI)
-	return g.exchErr
+	g.connected = append(g.connected, alias)
+	return g.link, nil
 }
 
 func (g *fakeCalendarGoogle) Sync(_ context.Context) error {
@@ -261,7 +238,7 @@ func TestCalendarRoutesWithoutBackend(t *testing.T) {
 		{http.MethodPost, "/v1/calendar/ics/rotate", ""},
 		{http.MethodGet, "/v1/calendar/stream", ""},
 		{http.MethodGet, "/v1/calendar/google", ""},
-		{http.MethodPost, "/v1/calendar/google/connect", ""},
+		{http.MethodPost, "/v1/calendar/google/connect", `{"alias":"personal"}`},
 	} {
 		rr := serveAuth(s, sessionTestRequest(tc.method, tc.target, tc.body, cookie, csrf))
 		assertAuthError(t, rr, http.StatusNotFound, "not_found")
@@ -701,18 +678,16 @@ func TestCalendarGoogleWithoutPort(t *testing.T) {
 
 	rr := serveAuth(s, sessionTestRequest(http.MethodGet, "/v1/calendar/google", "", cookie, ""))
 	expectStatus(t, rr, http.StatusOK)
-	want := `{"client_configured":false,"state":"off","account":"","calendars":[],"target":"","last_sync":0,"error":""}`
+	want := `{"state":"off","alias":"","account":"","calendars":[],"target":"","last_sync":0,"error":""}`
 	if got := strings.TrimSpace(rr.Body.String()); got != want {
 		t.Fatalf("body = %s, want %s", got, want)
 	}
 
 	for _, tc := range []struct{ method, target, body string }{
 		{http.MethodPut, "/v1/calendar/google", `{"calendars":[],"target":""}`},
-		{http.MethodPut, "/v1/calendar/google/client", `{"client_id":"a","client_secret":"b"}`},
-		{http.MethodPost, "/v1/calendar/google/connect", ""},
+		{http.MethodPost, "/v1/calendar/google/connect", `{"alias":"personal"}`},
 		{http.MethodPost, "/v1/calendar/google/sync", ""},
 		{http.MethodPost, "/v1/calendar/google/disconnect", ""},
-		{http.MethodGet, "/v1/calendar/google/callback?code=c&state=s", ""},
 	} {
 		rr := serveAuth(s, sessionTestRequest(tc.method, tc.target, tc.body, cookie, csrf))
 		assertAuthError(t, rr, http.StatusNotFound, "not_found")
@@ -748,13 +723,13 @@ func TestCalendarGoogleRoutes(t *testing.T) {
 	rr = serveAuth(s, sessionTestRequest(http.MethodPut, "/v1/calendar/google", `{"calendars":[],"target":"work"}`, cookie, csrf))
 	assertAuthError(t, rr, http.StatusBadRequest, "invalid_target")
 
-	rr = serveAuth(s, sessionTestRequest(http.MethodPut, "/v1/calendar/google/client", `{"client_id":"id-1","client_secret":"secret-1"}`, cookie, csrf))
-	expectStatus(t, rr, http.StatusNoContent)
+	rr = serveAuth(s, sessionTestRequest(http.MethodPost, "/v1/calendar/google/connect", `{"alias":"personal"}`, cookie, csrf))
+	expectStatus(t, rr, http.StatusOK)
 	google.mu.Lock()
-	clientID, clientSecret := google.clientID, google.clientSecret
+	connected := google.connected
 	google.mu.Unlock()
-	if clientID != "id-1" || clientSecret != "secret-1" {
-		t.Fatalf("client = %q %q", clientID, clientSecret)
+	if len(connected) != 1 || connected[0] != "personal" {
+		t.Fatalf("connected = %v", connected)
 	}
 
 	rr = serveAuth(s, sessionTestRequest(http.MethodPost, "/v1/calendar/google/sync", "", cookie, csrf))
@@ -763,124 +738,12 @@ func TestCalendarGoogleRoutes(t *testing.T) {
 	expectStatus(t, rr, http.StatusNoContent)
 	google.mu.Lock()
 	syncs, disconnects := google.syncs, google.disconnects
-	google.authErr = codeError{"client_missing"}
+	google.connectErr = codeError{"google_access"}
 	google.mu.Unlock()
 	if syncs != 1 || disconnects != 1 {
 		t.Fatalf("syncs = %d, disconnects = %d", syncs, disconnects)
 	}
 
-	rr = serveAuth(s, sessionTestRequest(http.MethodPost, "/v1/calendar/google/connect", "", cookie, csrf))
-	assertAuthError(t, rr, http.StatusBadRequest, "client_missing")
-}
-
-// googleConnect starts a connect and returns the issued state.
-func googleConnect(t *testing.T, s *Server, google *fakeCalendarGoogle, cookie *http.Cookie, csrf string) string {
-	t.Helper()
-	rr := serveAuth(s, sessionTestRequest(http.MethodPost, "/v1/calendar/google/connect", "", cookie, csrf))
-	expectStatus(t, rr, http.StatusOK)
-	var resp struct {
-		AuthURL string `json:"auth_url"`
-	}
-	decodeCalendarBody(t, rr, &resp)
-	google.mu.Lock()
-	state, redirect := google.authState, google.authRedirect
-	google.mu.Unlock()
-	if state == "" || !strings.Contains(resp.AuthURL, url.QueryEscape(state)) {
-		t.Fatalf("auth url = %q, state = %q", resp.AuthURL, state)
-	}
-	if redirect != "http://"+authTestAddr+"/v1/calendar/google/callback" {
-		t.Fatalf("redirect = %q", redirect)
-	}
-	return state
-}
-
-// googleCallback follows the cookie-less Google redirect and returns the
-// finish URL of the bounce page.
-func googleCallback(t *testing.T, s *Server, query string) string {
-	t.Helper()
-	rr := serveAuth(s, authRequest(http.MethodGet, "/v1/calendar/google/callback?"+query, ""))
-	expectStatus(t, rr, http.StatusOK)
-	body := rr.Body.String()
-	const marker = `url=`
-	start := strings.Index(body, marker)
-	if start < 0 {
-		t.Fatalf("bounce page = %q", body)
-	}
-	rest := body[start+len(marker):]
-	end := strings.Index(rest, `"`)
-	finish := html.UnescapeString(rest[:end])
-	if !strings.HasPrefix(finish, "/v1/calendar/google/callback/finish?") {
-		t.Fatalf("finish = %q", finish)
-	}
-	return finish
-}
-
-func expectRedirect(t *testing.T, rr *httptest.ResponseRecorder, location string) {
-	t.Helper()
-	expectStatus(t, rr, http.StatusFound)
-	if got := rr.Header().Get("Location"); got != location {
-		t.Fatalf("Location = %q, want %q", got, location)
-	}
-}
-
-// API-CAL-013: the OAuth state is one-use and bound to the browser session.
-// The Google redirect carries no cookie (SameSite=Strict), so the callback
-// bounces to the same-site finish route, which checks the session.
-func TestCalendarGoogleOAuth(t *testing.T) {
-	google := newFakeCalendarGoogle()
-	s, cookie, csrf := newCalendarTestServer(t, newFakeCalendarBackend())
-	s.SetCalendarGoogle(google)
-
-	state := googleConnect(t, s, google, cookie, csrf)
-	finish := googleCallback(t, s, "code=auth-code&state="+url.QueryEscape(state))
-
-	// The finish route without the session cookie fails and burns the state.
-	rr := serveAuth(s, authRequest(http.MethodGet, finish, ""))
-	expectRedirect(t, rr, "/#/calendar?google=error")
-	rr = serveAuth(s, sessionTestRequest(http.MethodGet, finish, "", cookie, ""))
-	expectRedirect(t, rr, "/#/calendar?google=error")
-
-	state = googleConnect(t, s, google, cookie, csrf)
-	finish = googleCallback(t, s, "code=auth-code&state="+url.QueryEscape(state))
-	rr = serveAuth(s, sessionTestRequest(http.MethodGet, finish, "", cookie, ""))
-	expectRedirect(t, rr, "/#/calendar?google=linked")
-	google.mu.Lock()
-	exchanges, redirects := append([]string(nil), google.exchanges...), append([]string(nil), google.exchRedirects...)
-	google.mu.Unlock()
-	if len(exchanges) != 1 || exchanges[0] != "auth-code" || redirects[0] != "http://"+authTestAddr+"/v1/calendar/google/callback" {
-		t.Fatalf("exchanges = %v %v", exchanges, redirects)
-	}
-
-	// A replayed state is rejected.
-	rr = serveAuth(s, sessionTestRequest(http.MethodGet, finish, "", cookie, ""))
-	expectRedirect(t, rr, "/#/calendar?google=error")
-	rr = serveAuth(s, authRequest(http.MethodGet, "/v1/calendar/google/callback?code=x&state="+url.QueryEscape(state), ""))
-	expectRedirect(t, rr, "/#/calendar?google=error")
-
-	// An unknown state and a Google error are rejected.
-	rr = serveAuth(s, authRequest(http.MethodGet, "/v1/calendar/google/callback?code=x&state=forged", ""))
-	expectRedirect(t, rr, "/#/calendar?google=error")
-	state = googleConnect(t, s, google, cookie, csrf)
-	finish = googleCallback(t, s, "error=access_denied&state="+url.QueryEscape(state))
-	rr = serveAuth(s, sessionTestRequest(http.MethodGet, finish, "", cookie, ""))
-	expectRedirect(t, rr, "/#/calendar?google=error")
-
-	// An expired state is rejected.
-	state = googleConnect(t, s, google, cookie, csrf)
-	s.calendar.statesMu.Lock()
-	pending := s.calendar.states[state]
-	pending.expiresAt = s.nowTime().Add(-time.Second)
-	s.calendar.states[state] = pending
-	s.calendar.statesMu.Unlock()
-	rr = serveAuth(s, authRequest(http.MethodGet, "/v1/calendar/google/callback?code=x&state="+url.QueryEscape(state), ""))
-	expectRedirect(t, rr, "/#/calendar?google=error")
-
-	// A failed exchange redirects to the error page.
-	google.mu.Lock()
-	google.exchErr = errors.New("token endpoint down")
-	google.mu.Unlock()
-	state = googleConnect(t, s, google, cookie, csrf)
-	finish = googleCallback(t, s, "code=c2&state="+url.QueryEscape(state))
-	rr = serveAuth(s, sessionTestRequest(http.MethodGet, finish, "", cookie, ""))
-	expectRedirect(t, rr, "/#/calendar?google=error")
+	rr = serveAuth(s, sessionTestRequest(http.MethodPost, "/v1/calendar/google/connect", `{"alias":"personal"}`, cookie, csrf))
+	assertAuthError(t, rr, http.StatusBadRequest, "google_access")
 }

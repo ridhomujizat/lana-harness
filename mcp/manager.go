@@ -37,6 +37,9 @@ const (
 type server struct {
 	name string
 	cfg  core.MCPConfig
+	// managed is set for a server the runtime added itself (managed.go). It
+	// never changes after the server is created.
+	managed *Managed
 
 	mu        sync.Mutex
 	state     string
@@ -46,6 +49,8 @@ type server struct {
 	lastUsed  time.Time
 	startedAt time.Time
 	inflight  int
+	// retryAt is when a managed server that failed may be tried again.
+	retryAt time.Time
 }
 
 // Manager connects the configured MCP servers and registers their tools.
@@ -123,6 +128,11 @@ func (m *Manager) Ensure(ctx context.Context, servers []string) ([]string, map[s
 			unavailable[name] = "not configured"
 			continue
 		}
+		if s.state == stateUnavailable && m.now().Before(s.retryAt) {
+			unavailable[name] = s.reason
+			s.mu.Unlock()
+			continue
+		}
 		if s.state != stateRunning {
 			if err := m.connectLocked(ctx, s); err != nil {
 				reason := shortReason(err)
@@ -131,6 +141,10 @@ func (m *Manager) Ensure(ctx context.Context, servers []string) ([]string, map[s
 				s.session = nil
 				s.tools = nil
 				s.startedAt = time.Time{}
+				if s.managed != nil && ctx.Err() == nil {
+					s.retryAt = m.now().Add(managedRetry)
+				}
+				logManagedUnavailable(s)
 				s.mu.Unlock()
 				unavailable[name] = reason
 				slog.Info("mcp: server unavailable", "server", name, "reason", reason)
@@ -157,11 +171,16 @@ func (m *Manager) connectLocked(ctx context.Context, s *server) error {
 	ctx, cancel := context.WithTimeout(ctx, m.ConnectTimeout)
 	defer cancel()
 
-	transport, err := m.transport(ctx, s.name, s.cfg)
-	if err != nil {
-		return err
+	var transport sdk.Transport
+	if s.managed != nil {
+		transport = m.managedTransport(s.managed)
+	} else {
+		var err error
+		if transport, err = m.transport(ctx, s.name, s.cfg); err != nil {
+			return err
+		}
 	}
-	client := sdk.NewClient(&sdk.Implementation{Name: "lana", Version: "dev"}, nil)
+	client := sdk.NewClient(&sdk.Implementation{Name: "lana", Version: "dev"}, s.clientOptions())
 	session, err := client.Connect(ctx, transport, nil)
 	if err != nil {
 		return err
@@ -173,7 +192,7 @@ func (m *Manager) connectLocked(ctx context.Context, s *server) error {
 	}
 	if m.registry != nil {
 		for _, tool := range tools {
-			wrapper := newToolWrapper(m, s.name, tool)
+			wrapper := newToolWrapper(m, s.name, tool, s.managed != nil)
 			if _, ok := m.registry.Get(wrapper.spec.Name); ok {
 				continue
 			}
@@ -413,7 +432,8 @@ func (m *Manager) ReapIdle() {
 	now := m.now()
 	for _, s := range m.snapshotServers() {
 		s.mu.Lock()
-		if s.state == stateRunning && s.inflight == 0 && now.Sub(s.lastUsed) >= m.IdleTimeout {
+		// A managed server holds no process or open stream, so it stays ready.
+		if s.managed == nil && s.state == stateRunning && s.inflight == 0 && now.Sub(s.lastUsed) >= m.IdleTimeout {
 			stopServer(s)
 			s.mu.Unlock()
 			slog.Info("mcp: server stopped (idle)", "server", s.name)
@@ -453,6 +473,11 @@ func (m *Manager) Close() error {
 // first; the next Ensure starts the new definition lazily.
 func (m *Manager) Put(name string, cfg core.MCPConfig) {
 	s, ok := m.lookupServer(name)
+	if ok && s.managed != nil {
+		// The owner's config wins over a server the runtime added.
+		m.RemoveManaged(name)
+		ok = false
+	}
 	if !ok {
 		m.mu.Lock()
 		if existing, exists := m.servers[name]; exists {
@@ -484,6 +509,9 @@ func (m *Manager) Put(name string, cfg core.MCPConfig) {
 func (m *Manager) Remove(name string) {
 	for {
 		s, ok := m.lookupServer(name)
+		if ok && s.managed != nil {
+			return
+		}
 		if !ok {
 			m.mu.Lock()
 			if _, exists := m.servers[name]; exists {
