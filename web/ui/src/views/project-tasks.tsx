@@ -316,8 +316,7 @@ export function ProjectTasks({ project }: { project: Project }) {
   );
 
   const openSession = (attempt: TaskAttempt) => {
-    window.location.hash =
-      attempt.session_kind === "workbench" ? "#/workbench" : "#/sessions/" + encodeURIComponent(attempt.session_id);
+    window.location.hash = "#/sessions/" + encodeURIComponent(attempt.session_id);
   };
   const views: CardsProps = {
     cards,
@@ -501,9 +500,7 @@ export function ProjectTasks({ project }: { project: Project }) {
             labelOf={labelOf}
             onOpenTask={open}
             onOpenSession={openSession}
-            onOpenChanges={(attempt) => {
-              window.location.hash = "#/workbench?dir=" + encodeURIComponent(attempt.worktree || project.folder);
-            }}
+            canOpenSession={(attempt) => attempt.session_kind === "chat"}
           />
         </Drawer>
       ) : null}

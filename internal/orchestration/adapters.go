@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -45,6 +46,7 @@ func (c AdapterCapabilities) SupportsRole(role string) bool {
 // unrelated chat, raw terminal output and credentials are never passed.
 type ExecutionRequest struct {
 	EvidenceDir        string            `json:"-"`
+	Log                io.Writer         `json:"-"` // shows the work of a background worker
 	StructuredReview   bool              `json:"structured_review,omitempty"`
 	Scope              Scope             `json:"scope"`
 	TaskID             string            `json:"task_id"`
@@ -547,18 +549,25 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
+	var stderr bytes.Buffer
+	stdout := &eventReader{log: req.Log}
+	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
+	if req.Log != nil {
+		cmd.Stderr = io.MultiWriter(&stderr, req.Log)
+		if a.id == "codex" {
+			stdout.log = nil // Codex shows its work and its answer on stderr.
+		}
+	}
 	started := time.Now()
 	if err := cmd.Run(); err != nil {
 		return ExecutionStatus{
 			State: "failed",
-			Error: a.exitDiagnostic(err, stdout.String(), stderr.String()),
+			Error: a.exitDiagnostic(err, stdout.text(), stderr.String()),
 			Usage: UsageMetrics{DurationMS: time.Since(started).Milliseconds(), Unknown: true},
 		}, nil
 	}
-	outText := RedactSensitive(strings.TrimSpace(stdout.String()))
+	outText := RedactSensitive(strings.TrimSpace(stdout.text()))
 	if signInPrompt(outText) || (outText == "" && signInPrompt(stderr.String())) {
 		return ExecutionStatus{
 			State: "failed",

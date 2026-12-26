@@ -1133,6 +1133,20 @@ export interface NewTask {
    session, so an agent that asks for the same task at the same time gets this
    one and not a second one. It takes no approval mode or coordinator, so a
    request that names one is created directly and keeps what the owner chose. */
+export interface AttemptOutput {
+  available: boolean;
+  text: string;
+  /* Pass it back to read only what is new. */
+  next: number;
+  running: boolean;
+}
+
+/* What a background worker has shown since `after`. */
+export async function readAttemptOutput(scope: TaskScope, taskId: string, attemptId: string, after: number): Promise<AttemptOutput> {
+  const out = rec(await request<unknown>("GET", taskPath(scope, taskId) + "/attempts/" + enc(attemptId) + "/output?after=" + after));
+  return { available: out.available === true, text: str(out.text), next: num(out.next, after), running: out.running === true };
+}
+
 export async function createTask(scope: TaskScope, input: NewTask): Promise<Task> {
   const { parent_id, ...rest } = input;
   if (input.source_session_id && !input.autonomy && !input.coordinator && !input.done_when?.length && !input.stage_overrides && !input.evidence_requests?.length && !parent_id) {

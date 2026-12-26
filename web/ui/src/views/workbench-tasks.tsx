@@ -46,7 +46,6 @@ export interface WbTasksValue {
   closeGraph: () => void;
   /* Opens the dialog that turns this conversation into a task. */
   adopt: (sessionId: string, title: string) => void;
-  openChanges: (sessionId?: string) => void;
 }
 
 /* Null outside the Workbench page: the chat then shows no task card. */
@@ -66,7 +65,6 @@ export function SessionTaskCard({ sessionId }: { sessionId: string }) {
       onViewGraph={tasks.openGraph}
       onViewProof={(id) => tasks.openGraph(id, "proof")}
       onHideGraph={tasks.closeGraph}
-      onOpenChanges={(attempt) => tasks.openChanges(attempt?.session_id)}
     />
   );
 }
@@ -89,7 +87,6 @@ export interface UseWorkbenchTasksInput {
   /* A coding agent runs in it now, so it can take a message. */
   hasAgent: (id: string) => boolean;
   openSession: (id: string) => void;
-  openChanges: (sessionId?: string) => void;
   /* The panel shares its place with Files and Changes: one shows at a time. */
   onOpenChange: (open: boolean) => void;
 }
@@ -155,14 +152,9 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
     [show]
   );
   const adopt = useCallback((id: string, title: string) => setCreating({ session: { id, title } }), []);
-  const openChanges = useCallback((sessionId?: string) => {
-    setOpen(false);
-    setMaximized(false);
-    latest.current.openChanges(sessionId);
-  }, []);
   const context = useMemo<WbTasksValue>(
-    () => ({ feed, openTaskId: open ? shown : "", proofOpen: tab === "proof", openGraph, closeGraph: close, adopt, openChanges }),
-    [feed, open, shown, tab, openGraph, close, adopt, openChanges]
+    () => ({ feed, openTaskId: open ? shown : "", proofOpen: tab === "proof", openGraph, closeGraph: close, adopt }),
+    [feed, open, shown, tab, openGraph, close, adopt]
   );
 
   const openTasks = feed.tasks.filter(isOpen);
@@ -213,7 +205,6 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
         if (phone || maximized) close();
         input.openSession(attempt.session_id);
       }}
-      onOpenChanges={(attempt) => openChanges(attempt.session_id)}
     />
   ) : null;
 
@@ -250,7 +241,6 @@ interface TasksPanelProps {
   canAsk: (sessionId: string) => boolean;
   onAsk: (sessionId: string, message: string) => Promise<void>;
   onOpenSession: (attempt: TaskAttempt) => void;
-  onOpenChanges: (attempt: TaskAttempt) => void;
 }
 
 function TasksPanel(props: TasksPanelProps) {
@@ -397,7 +387,6 @@ function TasksPanelContent(props: TasksPanelProps) {
               onOpenTask={onShow}
               onOpenSession={props.onOpenSession}
               canOpenSession={props.canOpenSession}
-              onOpenChanges={props.onOpenChanges}
               onAskLeader={
                 props.canAsk(task.source_session_id) ? (message) => props.onAsk(task.source_session_id, message) : undefined
               }

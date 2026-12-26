@@ -699,6 +699,10 @@ func (s *Service) runLocalNodeAttempt(
 	if runCtx.Err() != nil {
 		return
 	}
+	if log := s.evidence.newWorkerLog(att.ID); log != nil && !att.ReusedSourceSession {
+		execReq.Log = log
+		defer log.Close()
+	}
 	handle, err := adapter.Start(runCtx, execReq)
 	if err != nil {
 		releaseLease()

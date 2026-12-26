@@ -2372,10 +2372,6 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     hasSession: (id) => Boolean(sessions[id]),
     hasAgent: (id) => Boolean(sessions[id]?.agent),
     openSession: (id) => openSession(id),
-    openChanges: (id) => {
-      if (id && sessions[id]) openSession(id);
-      if (!git.open || git.tab !== "changes") git.toggle("changes");
-    },
     onOpenChange: (open) => {
       if (open && git.open) git.close();
     },

@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/ridhomujizat/lana-harness/internal/orchestration"
@@ -23,6 +24,21 @@ func (s *Server) handleOrchEvidence(w http.ResponseWriter, r *http.Request, scop
 	}
 	defer func() { _ = f.Close() }()
 	serveEvidence(w, r, f, e)
+}
+
+// handleOrchAttemptOutput returns what a background worker has shown since ?after.
+func (s *Server) handleOrchAttemptOutput(w http.ResponseWriter, r *http.Request, scope orchestration.Scope) {
+	svc := s.orchestrationOrError(w)
+	if svc == nil {
+		return
+	}
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	out, err := svc.ReadAttemptOutput(r.Context(), scope, r.PathValue("task"), r.PathValue("attempt"), after)
+	if err != nil {
+		s.writeOrchError(w, "read worker output", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func serveEvidence(w http.ResponseWriter, r *http.Request, f *os.File, e orchestration.Evidence) {

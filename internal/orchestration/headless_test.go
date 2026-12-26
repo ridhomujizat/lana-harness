@@ -29,10 +29,10 @@ func TestHeadlessRoleArguments(t *testing.T) {
 	for _, tc := range []struct {
 		id, bin, work, review string
 	}{
-		{"claude-code", "claude", "-p --output-format text --dangerously-skip-permissions --model chosen", "-p --output-format text --permission-mode plan --model chosen"},
+		{"claude-code", "claude", "-p --output-format stream-json --verbose --dangerously-skip-permissions --model chosen", "-p --output-format stream-json --verbose --permission-mode plan --model chosen"},
 		{"codex", "codex", "exec --sandbox workspace-write --model chosen", "exec --sandbox read-only --model chosen"},
-		{"antigravity", "agy", "--dangerously-skip-permissions --model chosen -p", "--mode plan --model chosen -p"},
-		{"command-code", "cmd", "--yolo --trust --model chosen -p", "--permission-mode plan --model chosen -p"},
+		{"antigravity", "agy", "--dangerously-skip-permissions --model chosen --output-format stream-json -p", "--mode plan --model chosen --output-format stream-json -p"},
+		{"command-code", "cmd", "--yolo --trust --model chosen --output-format json -p", "--permission-mode plan --model chosen --output-format json -p"},
 		{"omp", "omp", "-p --approval-mode write --model chosen", "-p --approval-mode always-ask --no-tools --tools read,grep --model chosen"},
 		{"dsh", "dsh", "--profile headless", "--profile headless"},
 	} {
@@ -43,9 +43,9 @@ func TestHeadlessRoleArguments(t *testing.T) {
 					case "command-code":
 						t.Skip("this worker needs the macOS sandbox")
 					case "claude-code":
-						flags = "-p --output-format text --permission-mode acceptEdits --model chosen"
+						flags = "-p --output-format stream-json --verbose --permission-mode acceptEdits --model chosen"
 					case "antigravity":
-						flags = "--mode accept-edits --model chosen -p"
+						flags = "--mode accept-edits --model chosen --output-format stream-json -p"
 					}
 				}
 				dir := t.TempDir()

@@ -214,7 +214,6 @@ describe("TaskGraph in the detail", () => {
   });
 
   it("shows one verified Changes row, clean review text, and branch/worktree under Advanced with data-tip-compact", () => {
-    const onOpenChanges = vi.fn();
     const onOpenSession = vi.fn();
     const longBranch = "lana/task_06hb19bms699h4jn313-in_progress-1798259963162127000";
     const longPath = "/private/tmp/claude-501/s/556980177476/scratchpad/e2e/.lana-worktrees/sample/task_06hb19bms699h4jn313";
@@ -231,28 +230,31 @@ describe("TaskGraph in the detail", () => {
         { id: "at2", node_id: "review", sequence: 1, state: "passed", executor: "lana", agent: "lana-default", session_id: "chat-2", worktree: "/tmp/old-2", branch: "old-2" },
       ],
       progress: { completed: 3, total: 3 },
+      evidence: [
+        { id: "old", kind: "text", title: "Candidate diff", node_id: "query", origin: "runtime", status: "outdated" },
+        { id: "new", kind: "text", title: "Candidate diff", node_id: "query", origin: "runtime", status: "valid" },
+      ],
     });
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response("diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new"))));
     render(
       <Detail
         feed={feedOf([t])}
         task={t}
         start="overview"
-        onOpenChanges={onOpenChanges}
         onOpenSession={onOpenSession}
       />
     );
     expect(screen.getByText("NL-1")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Open session" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open chat" })).toBeTruthy();
     expect(screen.getByText("File checked.")).toBeTruthy();
     expect(screen.queryByText(/VERDICT:/)).toBeNull();
 
     const changes = screen.getByRole("region", { name: "Changes" });
     expect(within(changes).getByText("5 files changed")).toBeTruthy();
     expect(within(changes).getByText("a.ts, b.ts, c.ts, +2 more")).toBeTruthy();
-    const openBtns = within(changes).getAllByRole("button", { name: "Open changes" });
-    expect(openBtns).toHaveLength(1);
-    fireEvent.click(openBtns[0]!);
-    expect(onOpenChanges).toHaveBeenCalledWith(expect.objectContaining({ worktree: longPath }));
+    /* The changes open here, not on another page. */
+    fireEvent.click(within(changes).getByRole("button", { name: "View changes" }));
+    expect(document.querySelector(".proof-gallery")).not.toBeNull();
 
     /* Branch and worktree live under Advanced with data-tip-compact. */
     expect(within(changes).queryByText(longBranch)).toBeNull();

@@ -1,7 +1,7 @@
 import { DoneList, EditList } from "./task-done-when";
 import { TaskProof } from "./task-proof";
 import { useState } from "react";
-import type { Task, TaskAttempt } from "../api/orchestration";
+import type { Task } from "../api/orchestration";
 import { Badge, Button, IconButton } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { taskErrorText } from "./task-feed";
@@ -15,13 +15,13 @@ import {
   pendingDecision,
   stepCounts,
   stepOrder,
-  taskChanges,
   taskKey,
   taskProgressText,
   timeAgo,
 } from "./task-model";
 import { AgentMark, AgentMarks, DecisionCard, InlineError, useTaskAgentLabel } from "./task-parts";
 import { TaskScopeProvider } from "./task-profiles";
+import { ViewChanges } from "./task-terminal";
 import "../styles/pages/tasks.css";
 
 /* Spec 99 REQ-OR-34: the task inside the conversation that started it. It
@@ -36,7 +36,6 @@ export interface InlineTaskCardProps {
   onViewProof?: (id: string) => void;
   onViewGraph: (id: string) => void;
   onHideGraph?: () => void;
-  onOpenChanges?: (attempt?: TaskAttempt) => void;
 }
 
 /* A hidden card stays away until its task moves to another state, so a
@@ -81,7 +80,6 @@ function InlineTaskCardContent({
   onViewProof,
   onViewGraph,
   onHideGraph,
-  onOpenChanges,
   onHide,
 }: InlineTaskCardProps & { onHide: () => void }) {
   const labelOf = useTaskAgentLabel(feed.scope);
@@ -92,8 +90,6 @@ function InlineTaskCardContent({
   const approval = hasList && decision && isPlanApproval(decision) ? decision : null;
   const line = currentLine(task, labelOf);
   const device = feed.scope?.device;
-  const changes = taskChanges(task);
-  const changed = changes?.attempt;
   const applicable = stepOrder(task.plan).filter((n) => n.state !== "skipped");
   const steps = applicable.length ? applicable : stepOrder(task.plan);
   const done = task.state === "done";
@@ -154,11 +150,7 @@ function InlineTaskCardContent({
             {decision ? decision.title : stepCounts(task)}
           </span>
           <span className="tk-spacer" />
-          {onOpenChanges && changed ? (
-            <Button size="sm" icon="git-compare" onClick={() => onOpenChanges(changed)}>
-              Open changes
-            </Button>
-          ) : null}
+          <ViewChanges feed={feed} task={task} />
           <Button
             size="sm"
             icon="panel-right-close"
@@ -207,16 +199,10 @@ function InlineTaskCardContent({
             </Button>
           ) : null}
           {hasList && !done && <EditList task={task} feed={feed} />}
-          {hasList || !done || !onOpenChanges || !changed ? (
-            <Button size="sm" icon="workflow" onClick={() => onViewGraph(task.id)}>
-              {hasList && done ? "View details" : "View graph"}
-            </Button>
-          ) : null}
-          {onOpenChanges && changed ? (
-            <Button size="sm" icon="git-compare" onClick={() => onOpenChanges(changed)}>
-              Open changes
-            </Button>
-          ) : null}
+          <Button size="sm" icon="workflow" onClick={() => onViewGraph(task.id)}>
+            View graph
+          </Button>
+          <ViewChanges feed={feed} task={task} />
           {!hasList && <span className="tk-inline-meta">
             {taskProgressText(task)}
             {task.updated_at ? " · Updated " + timeAgo(task.updated_at) : ""}

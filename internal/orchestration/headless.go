@@ -84,9 +84,9 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 	var args []string
 	switch a.id {
 	case "claude-code":
-		args = []string{"-p", "--output-format", "text", "--permission-mode", mode("acceptEdits", "plan")}
+		args = []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", mode("acceptEdits", "plan")}
 		if a.skipsPermissions(req.Role) {
-			args = []string{"-p", "--output-format", "text", "--dangerously-skip-permissions"}
+			args = []string{"-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"}
 		}
 	case "codex":
 		args = []string{"exec", "--sandbox", mode("workspace-write", "read-only")}
@@ -119,6 +119,12 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 	}
 	if req.ModelID != "" {
 		args = append(args, "--model", req.ModelID)
+	}
+	switch a.id {
+	case "command-code":
+		args = append(args, "--output-format", "json")
+	case "antigravity":
+		args = append(args, "--output-format", "stream-json")
 	}
 	// Keep the query next to -p for clients that parse it as a flag value.
 	if a.id == "command-code" || a.id == "antigravity" {

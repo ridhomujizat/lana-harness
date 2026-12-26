@@ -515,6 +515,9 @@ func (s *Service) removeTaskEvidence(t Task) error {
 			_ = os.Remove(filepath.Join(s.evidence.path("exclusions", t.ID), a.ID))
 		}
 		s.evidence.cleanupAttempt(t.ID, a.ID)
+		if p := s.evidence.path("output", a.ID); p != "" {
+			_ = os.Remove(p)
+		}
 	}
 	if !safeComponent(t.ID) {
 		return ErrNotFound

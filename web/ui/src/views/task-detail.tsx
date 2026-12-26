@@ -40,6 +40,7 @@ import {
 import { AgentMark, DecisionCard, ImpactDialog, InlineError, MidCut, StatusGlyph, useTaskAgentLabel } from "./task-parts";
 import type { ImpactDialogProps } from "./task-parts";
 import { TaskScopeProvider } from "./task-profiles";
+import { StepTerminal, ViewChanges } from "./task-terminal";
 import "../styles/pages/tasks.css";
 
 /* Spec 99 REQ-OR-23, REQ-OR-24, REQ-OR-26: one task, the same in Projects and
@@ -61,7 +62,6 @@ export interface TaskDetailProps {
   /* Opens the agent's session; canOpenSession says when that is possible. */
   onOpenSession?: (attempt: TaskAttempt) => void;
   canOpenSession?: (attempt: TaskAttempt) => boolean;
-  onOpenChanges?: (attempt: TaskAttempt) => void;
   /* Types a message into the leader's own session. Without it a plan change
      goes through the task service, which can only add a step. */
   onAskLeader?: (message: string) => Promise<void>;
@@ -504,6 +504,10 @@ function Checks({ checks }: { checks: Task["checks"] }) {
   );
 }
 
+/* A Lana agent works in a chat, a coding tool in a Workbench terminal. */
+const sessionLabel = (a: TaskAttempt) => (a.session_kind === "chat" ? "Open chat" : "Go to terminal");
+const sessionIcon = (a: TaskAttempt) => (a.session_kind === "chat" ? "message-square" : "square-terminal");
+
 const AUTONOMY_LABEL: Record<string, string> = { ask_first: "Ask first", auto: "Auto", full_auto: "Full auto" };
 
 function Overview({
@@ -514,7 +518,6 @@ function Overview({
   onOpenTask,
   onOpenSession,
   canOpenSession,
-  onOpenChanges,
   onSelectStep,
 }: TaskDetailProps & { labelOf: (name: string) => string; onSelectStep: (id: string) => void }) {
   const decision = pendingDecision(task);
@@ -533,6 +536,7 @@ function Overview({
       ),
     [task.attempts, onOpenSession, canOpenSession]
   );
+  const working = task.attempts.find((a) => a.state === "running");
 
   return (
     <>
@@ -594,8 +598,12 @@ function Overview({
             View graph
           </Button>
           {openable ? (
-            <Button size="sm" icon="square-terminal" onClick={() => onOpenSession?.(openable)}>
-              Open session
+            <Button size="sm" icon={sessionIcon(openable)} onClick={() => onOpenSession?.(openable)}>
+              {sessionLabel(openable)}
+            </Button>
+          ) : working ? (
+            <Button size="sm" icon="square-terminal" onClick={() => onSelectStep(working.node_id)}>
+              Show terminal
             </Button>
           ) : null}
         </div>
@@ -642,11 +650,7 @@ function Overview({
                 <b>{changeSummary.title}</b>
                 {changeSummary.detail ? <span>{changeSummary.detail}</span> : null}
               </span>
-              {onOpenChanges && changes.attempt ? (
-                <Button size="sm" onClick={() => onOpenChanges(changes.attempt!)}>
-                  Open changes
-                </Button>
-              ) : null}
+              <ViewChanges feed={feed} task={task} />
             </li>
           </ul>
         </Section>
@@ -774,10 +778,10 @@ function NodeDetail({
   onBack,
   onOpenSession,
   canOpenSession,
-  onOpenChanges,
 }: NodeDetailProps) {
   const [guiding, setGuiding] = useState(false);
   const [guidance, setGuidance] = useState("");
+  const [older, setOlder] = useState("");
   const attempts = attemptsOf(task, node.id);
   const attempt = attempts[0];
   const actions = nodeActions(task, node);
@@ -835,8 +839,8 @@ function NodeDetail({
       {(attempt && openable(attempt)) || actions.length ? (
         <div className="tk-node-acts">
           {attempt && openable(attempt) ? (
-            <Button size="sm" icon="square-terminal" onClick={() => onOpenSession?.(attempt)}>
-              Open session
+            <Button size="sm" icon={sessionIcon(attempt)} onClick={() => onOpenSession?.(attempt)}>
+              {sessionLabel(attempt)}
             </Button>
           ) : null}
           {actions.map((action) =>
@@ -887,6 +891,7 @@ function NodeDetail({
           </Button>
         </form>
       ) : null}
+      {attempt && feed.scope && !openable(attempt) ? <StepTerminal key={attempt.id} scope={feed.scope} task={task} attempt={attempt} /> : null}
       {node.goal && node.goal !== node.title ? (
         <Section title="Goal">
           <p className="tk-pre">{node.goal}</p>
@@ -921,11 +926,15 @@ function NodeDetail({
                   <Fact label="Usage" value={a.usage || "Unknown"} />
                   <Fact label="Started" value={timeAgo(a.started_at)} />
                 </dl>
-                {onOpenChanges && (a.worktree || a.branch) ? (
-                  <Button size="sm" variant="ghost" icon="git-compare" onClick={() => onOpenChanges(a)}>
-                    Open changes
-                  </Button>
-                ) : null}
+                <div className="tk-node-acts">
+                  <ViewChanges feed={feed} task={task} attempt={a.id} ghost />
+                  {a !== attempt && !openable(a) ? (
+                    <Button size="sm" variant="ghost" icon="square-terminal" aria-expanded={older === a.id} onClick={() => setOlder(older === a.id ? "" : a.id)}>
+                      {older === a.id ? "Hide terminal" : "Show terminal"}
+                    </Button>
+                  ) : null}
+                </div>
+                {older === a.id && feed.scope ? <StepTerminal scope={feed.scope} task={task} attempt={a} /> : null}
               </li>
             ))}
           </ul>

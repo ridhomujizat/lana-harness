@@ -181,6 +181,9 @@ func (s *Server) registerOrchestrationRoutes() {
 		s.Handle("GET "+entry.base+"/tasks/{task}/evidence/{evidence}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			s.handleOrchEvidence(w, r, resolveScope(r))
 		}))
+		s.Handle("GET "+entry.base+"/tasks/{task}/attempts/{attempt}/output", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s.handleOrchAttemptOutput(w, r, resolveScope(r))
+		}))
 		s.Handle("GET "+entry.base+"/tasks", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			s.handleOrchListTasks(w, r, resolveScope(r))
 		}))

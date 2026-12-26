@@ -12,6 +12,7 @@ vi.mock("../api/orchestration", async (orig) => ({
   createTask: vi.fn(),
   getOrchestrationSettings: vi.fn(),
   listTriggers: vi.fn(),
+  readAttemptOutput: vi.fn(),
 }));
 
 import { ApiError } from "../api/client";
@@ -24,6 +25,7 @@ import {
   listTriggers,
   normalizeSettings,
   normalizeTask,
+  readAttemptOutput,
 } from "../api/orchestration";
 import { chatSay } from "../api/workbench-chat";
 import { SessionTaskCard, WbTasksContext, useWorkbenchTasks } from "./workbench-tasks";
@@ -51,7 +53,6 @@ function Page(props: Partial<UseWorkbenchTasksInput> & { chat?: string }) {
     hasSession: () => true,
     hasAgent: () => true,
     openSession: () => {},
-    openChanges: () => {},
     onOpenChange: () => {},
     ...props,
   });
@@ -117,17 +118,20 @@ describe("Workbench tasks", () => {
     fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
     const graph = within(panel()).getByRole("group", { name: /Graph of/ });
     fireEvent.click(within(graph).getByRole("button", { name: /Filtered query/ }));
-    fireEvent.click(within(panel()).getByRole("button", { name: "Open session" }));
+    fireEvent.click(within(panel()).getByRole("button", { name: "Go to terminal" }));
     expect(openSession).toHaveBeenCalledWith("s1");
   });
 
-  it("gives its place to the changes", async () => {
-    const openChanges = vi.fn();
-    render(<Page openChanges={openChanges} />);
+  it("shows a background worker's terminal in its step", async () => {
+    vi.mocked(readAttemptOutput).mockResolvedValue({ available: true, text: "$ go test\n  ok\n", next: 15, running: true });
+    render(<Page hasSession={() => false} />);
     fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
-    fireEvent.click(screen.getAllByRole("button", { name: "Open changes" })[0]!);
-    expect(openChanges).toHaveBeenCalledWith("s1");
-    expect(screen.queryByRole("complementary", { name: "Tasks" })).toBeNull();
+    const graph = within(panel()).getByRole("group", { name: /Graph of/ });
+    fireEvent.click(within(graph).getByRole("button", { name: /Filtered query/ }));
+    const terminal = await within(panel()).findByRole("region", { name: "Terminal" });
+    expect(within(terminal).getByText("$ go test")).toBeTruthy();
+    expect(within(terminal).getByText("Live")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Go to terminal" })).toBeNull();
   });
 
   it("turns the focused session into a task and stays in the conversation", async () => {
