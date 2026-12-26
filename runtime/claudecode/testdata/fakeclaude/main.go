@@ -64,6 +64,11 @@
 //	    call the tool on the MCP server of --mcp-config (URL and bearer token
 //	    from the argv), log the result, and emit the user tool_result
 //	{"fake":"mcp_list","server":"lana"}       log the server's tool names
+//	{"fake":"lifecycle","state":"started"}    emit a command_lifecycle line with
+//	                                          the uuid of the user message
+//
+// A "result" line with "fake_continue":true does not end the turn of the
+// fixture.
 //
 // The fixture session ID 00000000-0000-4000-8000-000000000001 is replaced by
 // the --session-id or --resume value.
@@ -346,6 +351,7 @@ func main() {
 		if len(turns) == 0 {
 			continue
 		}
+		messageID, _ := m["uuid"].(string)
 		lines := turns[turn%len(turns)]
 		turn++
 		interrupted = false
@@ -374,6 +380,8 @@ func main() {
 					}) {
 						return
 					}
+				case "lifecycle":
+					outJSON(map[string]any{"type": "command_lifecycle", "command_uuid": messageID, "state": probe["state"], "session_id": session})
 				case "mcp_list":
 					server, _ := probe["server"].(string)
 					entry := map[string]any{"kind": "mcp_list"}
@@ -479,9 +487,10 @@ func loadFixture(path string) [][]string {
 		}
 		cur = append(cur, line)
 		var probe struct {
-			Type string `json:"type"`
+			Type     string `json:"type"`
+			Continue bool   `json:"fake_continue"`
 		}
-		if json.Unmarshal([]byte(line), &probe) == nil && probe.Type == "result" {
+		if json.Unmarshal([]byte(line), &probe) == nil && probe.Type == "result" && !probe.Continue {
 			turns = append(turns, cur)
 			cur = nil
 		}
