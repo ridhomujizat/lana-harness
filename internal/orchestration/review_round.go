@@ -64,8 +64,15 @@ func (t *Task) queueRepair(n *PlanNode, stages []Stage, now time.Time) bool {
 			}
 		}
 	}
+	var files []string
 	for _, f := range t.blockers() {
 		issues = append(issues, asPrompt(f))
+		if f.File != "" {
+			files = append(files, f.File)
+		}
+	}
+	if w := reworkTarget(t.Plan, files); target == "" && w != nil && len(files) > len(InspectScope(files, w.ScopePaths)) && slices.Contains(n.DependsOn, w.ID) {
+		target = w.ID // One of several parallel steps, whose own files need the repair.
 	}
 	idx := -1
 	for i, w := range t.Plan.Nodes {
@@ -84,6 +91,7 @@ func (t *Task) queueRepair(n *PlanNode, stages []Stage, now time.Time) bool {
 		return false
 	}
 	w := &t.Plan.Nodes[idx]
+	w.ScopePaths = repairScope(t.Plan, *w)
 	InvalidateEvidenceForNode(t, w.ID, now)
 	w.RetryCount++
 	w.State = NodePending
@@ -97,6 +105,30 @@ func (t *Task) queueRepair(n *PlanNode, stages []Stage, now time.Time) bool {
 	t.Reason = ""
 	t.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
 	return true
+}
+
+// repairScope adds the files of the steps that w builds on. The review covers
+// their work too, and w holds it.
+func repairScope(plan Plan, w PlanNode) []string {
+	scope := slices.Clone(w.ScopePaths)
+	if len(scope) == 0 {
+		return nil // It may change every file already.
+	}
+	before := ancestorNodes(plan, w.ID)
+	for _, n := range plan.Nodes {
+		if n.Kind != "work" || n.State == NodeSkipped || n.ID == w.ID || !before[n.ID] {
+			continue
+		}
+		if len(n.ScopePaths) == 0 {
+			return nil
+		}
+		for _, p := range n.ScopePaths {
+			if !slices.Contains(scope, p) {
+				scope = append(scope, p)
+			}
+		}
+	}
+	return scope
 }
 
 func rejectedEvidenceReason(t *Task) string {

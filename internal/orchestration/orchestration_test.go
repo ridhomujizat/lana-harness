@@ -1325,6 +1325,8 @@ func initTempGitRepo(t *testing.T) string {
 		}
 	}
 	run("init")
+	run("config", "maintenance.auto", "false") // It works on after the test and stops the cleanup.
+	run("config", "gc.auto", "0")
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
