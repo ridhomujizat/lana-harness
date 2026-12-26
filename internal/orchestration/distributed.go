@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // RemoteCapabilities advertises a linked device's orchestration capabilities,
@@ -447,6 +448,23 @@ func (r *RemoteExecutor) snapshotAttempt(req RemoteDispatchRequest, proof []Evid
 	}
 	defer func() { _ = os.Remove(filepath.Join(es.path("exclusions", req.TaskID), req.AttemptID)) }()
 	return r.svc.workspace.SnapshotTaskWorktree(es.gitContext(context.Background(), req.TaskID), req.WorkspacePath, req.TaskID, req.NodeID)
+}
+
+// RecentAuthorities names the laptops that still wait for a step here or asked
+// for one since the given time. After a restart they need a way in, to learn
+// that the step stopped.
+func (r *RemoteExecutor) RecentAuthorities(ctx context.Context, since time.Time) []string {
+	recs, err := r.svc.store.ListRemoteReceipts(ctx)
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, rec := range recs {
+		if (rec.State == "running" || rec.UpdatedAt.After(since)) && !slices.Contains(ids, rec.AuthorityDevice) {
+			ids = append(ids, rec.AuthorityDevice)
+		}
+	}
+	return ids
 }
 
 // linkedRestart is the result of an attempt whose program is gone.

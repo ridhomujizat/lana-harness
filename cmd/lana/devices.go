@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
 	lana "github.com/ridhomujizat/lana-harness"
@@ -155,6 +156,13 @@ func setupDevices(ctx context.Context, home string, cfg core.DevicesConfig, rt *
 			monitor: mon,
 			client:  client,
 		}, store.SelfID())
+		if lanSrv != nil {
+			for _, id := range orch.Remote().RecentAuthorities(ctx, time.Now().Add(-devices.LANWorkLease)) {
+				if _, linked := store.FindByID(id); linked {
+					lanSrv.HoldInbound(id)
+				}
+			}
+		}
 	}
 
 	mon.Start(ctx)
