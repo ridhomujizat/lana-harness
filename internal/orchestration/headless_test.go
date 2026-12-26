@@ -302,3 +302,16 @@ func TestUnaskedWorkersWriteOnlyToTheirFolders(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexWorkerMayWriteProof(t *testing.T) {
+	a := NewCLIAdapter("codex", "Codex", "codex", fullCaps(false), nil)
+	for role, want := range map[string]bool{RoleWorker: true, RoleReviewer: false} {
+		args, err := a.headlessArgs(ExecutionRequest{Role: role, EvidenceDir: "/proof"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i := slices.Index(args, "--add-dir"); (i >= 0 && args[i+1] == "/proof") != want {
+			t.Fatalf("%s args = %v", role, args)
+		}
+	}
+}

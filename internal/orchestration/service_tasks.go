@@ -1869,6 +1869,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 			dispatchAfter = dispatch
 		} else {
 			task.State = TaskQueued
+			task.Reason = ""
 			dispatchAfter = true
 		}
 

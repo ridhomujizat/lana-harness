@@ -90,6 +90,10 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 		}
 	case "codex":
 		args = []string{"exec", "--sandbox", mode("workspace-write", "read-only")}
+		if req.Role == RoleWorker && req.EvidenceDir != "" {
+			// Its sandbox covers the project folder only, and proof goes elsewhere.
+			args = append(args, "--add-dir", req.EvidenceDir)
+		}
 	case "antigravity":
 		args = []string{"--mode", mode("accept-edits", "plan")}
 		if a.skipsPermissions(req.Role) {
