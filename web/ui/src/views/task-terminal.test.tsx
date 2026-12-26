@@ -41,13 +41,9 @@ it("adds only what is new and stops when the worker ends", async () => {
   expect(read).toHaveBeenCalledTimes(calls);
 });
 
-it("stays away when the attempt has no recorded output", async () => {
+it("says when the attempt has no recorded output", async () => {
   read.mockResolvedValue({ available: false, text: "", next: 0, running: false });
-  const { container } = render(<StepTerminal scope={scope} task={task} attempt={attempt} />);
-  await tick(0);
-  expect(container.innerHTML).toBe("");
-  cleanup();
-  render(<StepTerminal asked scope={scope} task={task} attempt={attempt} />);
+  render(<StepTerminal scope={scope} task={task} attempt={attempt} />);
   await tick(0);
   expect(screen.getByText("No terminal output was recorded for this attempt.")).toBeTruthy();
 });

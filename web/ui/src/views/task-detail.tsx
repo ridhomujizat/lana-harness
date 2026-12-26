@@ -781,7 +781,8 @@ function NodeDetail({
 }: NodeDetailProps) {
   const [guiding, setGuiding] = useState(false);
   const [guidance, setGuidance] = useState("");
-  const [older, setOlder] = useState("");
+  // The attempt whose terminal is open.
+  const [shown, setShown] = useState("");
   const attempts = attemptsOf(task, node.id);
   const attempt = attempts[0];
   const actions = nodeActions(task, node);
@@ -789,6 +790,12 @@ function NodeDetail({
   const before = node.depends_on.map((id) => task.plan.nodes.find((n) => n.id === id)?.title ?? id);
   const target = { node_id: node.id, attempt_id: attempt?.id || undefined };
   const openable = (a: TaskAttempt) => Boolean(a.session_id && onOpenSession && (!canOpenSession || canOpenSession(a)));
+  const terminalButton = (a: TaskAttempt, ghost = false) =>
+    a.agent !== "You" && !openable(a) ? (
+      <Button size="sm" variant={ghost ? "ghost" : "secondary"} icon="square-terminal" aria-expanded={shown === a.id} onClick={() => setShown(shown === a.id ? "" : a.id)}>
+        {shown === a.id ? "Hide terminal" : "Show terminal"}
+      </Button>
+    ) : null;
   const owned = attempt?.input_owner === "owner";
   const reason = node.reason ? plainReason(summaryText(node.reason)) : "";
 
@@ -803,8 +810,8 @@ function NodeDetail({
     } else if (action === "stop_attempt") {
       onConfirm({
         input: { action, ...target },
-        title: "Stop this attempt?",
-        confirmLabel: "Stop attempt",
+        title: "Stop this step?",
+        confirmLabel: "Stop step",
         danger: true,
       });
     } else if ((await act({ action, ...target })) && action === "take_over" && attempt && openable(attempt)) {
@@ -836,13 +843,14 @@ function NodeDetail({
           You control this session. The coordinator waits until you give it back.
         </p>
       ) : null}
-      {(attempt && openable(attempt)) || actions.length ? (
+      {attempt || actions.length ? (
         <div className="tk-node-acts">
           {attempt && openable(attempt) ? (
             <Button size="sm" icon={sessionIcon(attempt)} onClick={() => onOpenSession?.(attempt)}>
               {sessionLabel(attempt)}
             </Button>
           ) : null}
+          {attempt ? terminalButton(attempt) : null}
           {actions.map((action) =>
             action === "steer" ? (
               <Button key={action} size="sm" icon="message-square" aria-expanded={guiding} onClick={() => setGuiding((v) => !v)}>
@@ -854,6 +862,7 @@ function NodeDetail({
                 size="sm"
                 icon={NODE_ICON[action]}
                 variant={action === "stop_attempt" ? "danger-ghost" : "secondary"}
+                className={action === "stop_attempt" ? "tk-stop" : undefined}
                 loading={busy === action}
                 disabled={Boolean(busy)}
                 onClick={() => void run(action)}
@@ -891,7 +900,7 @@ function NodeDetail({
           </Button>
         </form>
       ) : null}
-      {attempt && feed.scope && attempt.agent !== "You" && !openable(attempt) ? <StepTerminal key={attempt.id} scope={feed.scope} task={task} attempt={attempt} /> : null}
+      {attempt && feed.scope && shown === attempt.id ? <StepTerminal key={attempt.id} scope={feed.scope} task={task} attempt={attempt} /> : null}
       {node.goal && node.goal !== node.title ? (
         <Section title="Goal">
           <p className="tk-pre">{node.goal}</p>
@@ -928,13 +937,9 @@ function NodeDetail({
                 </dl>
                 <div className="tk-node-acts">
                   <ViewChanges feed={feed} task={task} attempt={a.id} ghost />
-                  {a !== attempt && a.agent !== "You" && !openable(a) ? (
-                    <Button size="sm" variant="ghost" icon="square-terminal" aria-expanded={older === a.id} onClick={() => setOlder(older === a.id ? "" : a.id)}>
-                      {older === a.id ? "Hide terminal" : "Show terminal"}
-                    </Button>
-                  ) : null}
+                  {a !== attempt ? terminalButton(a, true) : null}
                 </div>
-                {older === a.id && feed.scope ? <StepTerminal asked scope={feed.scope} task={task} attempt={a} /> : null}
+                {a !== attempt && shown === a.id && feed.scope ? <StepTerminal scope={feed.scope} task={task} attempt={a} /> : null}
               </li>
             ))}
           </ul>

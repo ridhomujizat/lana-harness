@@ -10,9 +10,10 @@ import "../styles/pages/task-terminal.css";
 const POLL_MS = 1500;
 const KEEP_LINES = 3000;
 
-/* What a background worker shows, live, inside its step. A worker in a
-   Workbench terminal has its own pane and does not use this. */
-export function StepTerminal({ scope, task, attempt, asked }: { scope: TaskScope; task: Task; attempt: TaskAttempt; asked?: boolean }) {
+/* What a background worker shows. The step mounts it only while the owner has
+   it open, so nothing is read before that. A worker in a Workbench terminal
+   has its own pane and does not use this. */
+export function StepTerminal({ scope, task, attempt }: { scope: TaskScope; task: Task; attempt: TaskAttempt }) {
   const [text, setText] = useState("");
   const [state, setState] = useState<"loading" | "none" | "live" | "ended" | "error">("loading");
   const box = useRef<HTMLPreElement>(null);
@@ -50,8 +51,8 @@ export function StepTerminal({ scope, task, attempt, asked }: { scope: TaskScope
     if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [text]);
 
-  if (state === "none" && asked) return <p className="tk-note">No terminal output was recorded for this attempt.</p>;
-  if (state === "loading" || state === "none") return null;
+  if (state === "none") return <p className="tk-note">No terminal output was recorded for this attempt.</p>;
+  if (state === "loading") return null;
   return (
     <section className="tk-section tk-terminal" aria-label="Terminal">
       <div className="tk-terminal-head">

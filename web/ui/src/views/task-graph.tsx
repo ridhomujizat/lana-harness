@@ -81,6 +81,10 @@ function clampZoom(value: number): number {
   return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
 }
 
+export function fitScale(room: number, width: number): number {
+  return room > 0 ? Math.min(1, room / width) : 1;
+}
+
 /* A hidden tab measures its scroller as 0. Keeping the last real width stops
    the graph from shrinking and bringing scrollbars back on return. */
 export function measuredRoom(previous: number, measured: number): number {
@@ -117,8 +121,9 @@ export function TaskGraph({
 
   const narrow = compact ?? (room > 0 && room < 370);
   const layout = useMemo(() => layoutGraph(task.plan, narrow), [task.plan, narrow]);
-  /* Fit never overflows: the floored wrapper width stays within the room. */
-  const fit = room > 0 ? clampZoom(Math.min(1, room / layout.width)) : 1;
+  /* Fit never overflows, also below ZOOM_MIN: a plan with many branches side
+     by side would otherwise lose its first card at the edge. */
+  const fit = fitScale(room, layout.width);
   const scale = zoom ?? fit;
   const sizeW = Math.floor(layout.width * scale);
   const sizeH = Math.floor(layout.height * scale);

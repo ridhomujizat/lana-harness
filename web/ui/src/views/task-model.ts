@@ -961,7 +961,7 @@ export const ACTION_LABEL: Record<TaskAction, string> = {
   steer: "Send guidance",
   take_over: "Take over",
   give_back: "Give back",
-  stop_attempt: "Stop attempt",
+  stop_attempt: "Stop step",
   retry: "Retry step",
   cancel: "Cancel task",
   reopen: "Reopen task",

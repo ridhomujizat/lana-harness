@@ -168,6 +168,8 @@ describe("Workbench tasks", () => {
     fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
     const graph = within(panel()).getByRole("group", { name: /Graph of/ });
     fireEvent.click(within(graph).getByRole("button", { name: /Filtered query/ }));
+    expect(readAttemptOutput).not.toHaveBeenCalled();
+    fireEvent.click(within(panel()).getByRole("button", { name: "Show terminal" }));
     const terminal = await within(panel()).findByRole("region", { name: "Terminal" });
     expect(within(terminal).getByText("$ go test")).toBeTruthy();
     expect(within(terminal).getByText("Live")).toBeTruthy();

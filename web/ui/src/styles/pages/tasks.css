@@ -807,6 +807,9 @@
 .tk-back { align-self: flex-start; margin-left: -6px; }
 .tk-who { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: var(--fs-sm); }
 .tk-node-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.tk-node-acts:empty { display: none; }
+.tk-node-acts .tk-stop { margin-left: auto; background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
+.tk-node-acts .tk-stop:hover { background: color-mix(in srgb, var(--red) 24%, transparent); }
 .tk-guide { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .tk-lines { padding-left: 16px; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.5; list-style: disc; }
 .tk-attempts > li + li { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--divider); }
