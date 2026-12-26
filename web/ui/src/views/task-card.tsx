@@ -18,12 +18,14 @@ import {
   resultArtifacts,
   stepCounts,
   stepOrder,
+  summaryText,
   taskChanges,
   taskKey,
   taskProgressText,
   timeAgo,
 } from "./task-model";
 import { AgentMark, AgentMarks, DecisionCard, InlineError, StatusGlyph, useTaskAgentLabel } from "./task-parts";
+import { TaskScopeProvider } from "./task-profiles";
 import "../styles/pages/tasks.css";
 
 /* Spec 99 REQ-OR-34: the task inside the conversation that started it. It
@@ -41,7 +43,15 @@ export interface InlineTaskCardProps {
   onOpenChanges?: (attempt?: TaskAttempt) => void;
 }
 
-export function InlineTaskCard({
+export function InlineTaskCard(props: InlineTaskCardProps) {
+  return (
+    <TaskScopeProvider scope={props.feed.scope}>
+      <InlineTaskCardContent {...props} />
+    </TaskScopeProvider>
+  );
+}
+
+function InlineTaskCardContent({
   feed,
   task,
   graphOpen = false,
@@ -51,7 +61,7 @@ export function InlineTaskCard({
   onHideGraph,
   onOpenChanges,
 }: InlineTaskCardProps) {
-  const labelOf = useTaskAgentLabel();
+  const labelOf = useTaskAgentLabel(feed.scope);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
   const decision = pendingDecision(task);
@@ -62,6 +72,7 @@ export function InlineTaskCard({
   const changes = taskChanges(task);
   const changeSummary = changes ? changedFilesSummary(changes.files) : null;
   const results = resultArtifacts(task.artifacts);
+  const outcome = summaryText(task.outcome);
   const changed = changes?.attempt;
   const applicable = stepOrder(task.plan).filter((n) => n.state !== "skipped");
   const steps = applicable.length ? applicable : stepOrder(task.plan);
@@ -167,7 +178,7 @@ export function InlineTaskCard({
                 <StatusGlyph glyph="check" size={15} />
                 <span>
                   {a.title}
-                  {a.detail ? <span className="tk-muted"> · {a.detail}</span> : null}
+                  {a.detail ? <span className="tk-muted"> · {summaryText(a.detail)}</span> : null}
                 </span>
               </div>
             ))}
@@ -180,8 +191,8 @@ export function InlineTaskCard({
                 </span>
               </div>
             ) : null}
-            {task.outcome ? <p className="tk-inline-line">{task.outcome}</p> : null}
-            {!task.checks.length && !results.length && !changes && !task.outcome ? (
+            {outcome ? <p className="tk-inline-line">{outcome}</p> : null}
+            {!task.checks.length && !results.length && !changes && !outcome ? (
               <p className="tk-inline-line">{taskProgressText(task)}</p>
             ) : null}
           </div>

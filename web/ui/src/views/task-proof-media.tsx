@@ -6,7 +6,7 @@ import { Badge } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { PdfPreview } from "./file-preview-body";
 import { ImageViewer } from "./message-files";
-import { clockOf } from "./task-model";
+import { clockOf, summaryText } from "./task-model";
 
 interface Context {
   task: Task;
@@ -64,7 +64,7 @@ function Download({ url, title }: { url: string; title: string }) {
 function Thumbnail({ item, url, small = false }: { item: Evidence; url: string; small?: boolean }) {
   const [state, setState] = useState("loading");
   if (isChanges(item)) return <Ic name="file-text" size={small ? 16 : 18} />;
-  if (item.kind === "text") return <span className="proof-code">{item.excerpt}</span>;
+  if (item.kind === "text") return <span className="proof-code">{summaryText(item.excerpt ?? "")}</span>;
   if (item.kind === "file") return <FileIcon name={item.title || "File"} size={20} />;
   if (item.kind === "link") return <Ic name="external-link" size={17} />;
   if (state === "failed") return <span>Unavailable</span>;
@@ -120,7 +120,7 @@ function Content({ item, url }: { item: Evidence; url: string }) {
     path: "", dir: "", line: 0, col: 0 }} />;
   if (error) return <span role="alert">{error}</span>;
   if (item.kind !== "link" && text === undefined) return <span role="status">Loading…</span>;
-  if (item.kind === "text") return <pre className="proof-full" tabIndex={0}>{text}</pre>;
+  if (item.kind === "text") return <pre className="proof-full" tabIndex={0}>{summaryText(text ?? "")}</pre>;
   return url ? <a href={url} target="_blank" rel="noopener noreferrer" className="proof-open">
     <Ic name="external-link" size={16} />Open {title}
   </a> : <span>Link unavailable</span>;

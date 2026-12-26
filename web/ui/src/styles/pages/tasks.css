@@ -2,7 +2,7 @@
    tokens, so light and dark need no hardcoded theme palettes. */
 
 .tone-gray { color: var(--text-3); }
-.tone-accent { color: var(--accent); }
+.tone-accent { color: var(--text-brand-secondary); }
 .tone-violet { color: var(--violet); }
 .tone-amber { color: var(--amber); }
 .tone-red { color: var(--red); }
@@ -213,8 +213,14 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-width: none;
   cursor: grab;
 }
+
+/* Panning is by drag, wheel, trackpad and keyboard; hidden scrollbars also
+   keep their width out of the measurement that sizes the graph. */
+.tk-graph-view::-webkit-scrollbar { display: none; }
+.tk-graph-view::-webkit-scrollbar-corner { background: transparent; }
 
 .tk-graph-view:active { cursor: grabbing; }
 .tk-graph-size { position: relative; margin: 0 auto; }
@@ -239,7 +245,7 @@
 
 .tk-edge.is-taken .tk-edge-line,
 .tk-edge.is-taken .tk-edge-tip {
-  stroke: var(--accent);
+  stroke: var(--fg-brand-primary);
 }
 
 .tk-edge.is-skipped:not(.is-taken) .tk-edge-line {
@@ -275,8 +281,8 @@
 }
 
 .tk-node:hover { border-color: color-mix(in srgb, var(--border-strong) 55%, var(--text-3)); }
-.tk-node.is-on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-.tk-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.tk-node.is-on { border-color: var(--fg-brand-primary); box-shadow: 0 0 0 2px var(--accent-soft); }
+.tk-node:focus-visible { outline: 2px solid var(--fg-brand-primary); outline-offset: 3px; }
 .tk-node.is-needs_input { border-color: var(--amber); }
 .tk-node.is-failed { border-color: var(--red); }
 
@@ -418,10 +424,10 @@
   stroke-width: 2;
 }
 
-.tk-run-track { stroke: var(--accent-line); }
+.tk-run-track { stroke: color-mix(in srgb, var(--fg-brand-primary) 38%, transparent); }
 
 .tk-run-line {
-  stroke: var(--accent);
+  stroke: var(--fg-brand-primary);
   stroke-dasharray: 16 84;
   stroke-linecap: round;
   animation: tkRun 2.6s linear infinite;
@@ -1187,7 +1193,7 @@
   transition: background var(--dur), outline-color var(--dur);
 }
 
-.tk-column.is-over { background: var(--accent-soft); outline-color: var(--accent); }
+.tk-column.is-over { background: var(--accent-soft); outline-color: var(--fg-brand-primary); }
 
 .tk-col-head {
   display: flex;
@@ -1253,7 +1259,7 @@
 
 .tk-card[draggable="true"] { cursor: grab; }
 .tk-card:hover { border-color: var(--border-strong); }
-.tk-card.is-on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.tk-card.is-on { border-color: var(--fg-brand-primary); box-shadow: 0 0 0 2px var(--accent-soft); }
 .tk-card.is-dim { background: var(--surface-2); box-shadow: none; }
 
 .tk-card-hit {

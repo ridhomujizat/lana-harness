@@ -15,18 +15,21 @@ vi.mock("../api/orchestration", async (orig) => ({
   importBoard: vi.fn(),
   previewTaskAction: vi.fn(),
   runTaskAction: vi.fn(),
+  getOrchestrationSettings: vi.fn(),
 }));
 
 import { ApiError } from "../api/client";
 import {
   createBoard,
   createTask,
+  getOrchestrationSettings,
   importBoard,
   listBoards,
   listChoices,
   listTaskEvents,
   listTasks,
   normalizeBoard,
+  normalizeSettings,
   normalizeTask,
   previewTaskAction,
   runTaskAction,
@@ -65,9 +68,10 @@ function phone(on: boolean): void {
 beforeEach(() => {
   vi.unstubAllGlobals();
   window.location.hash = "#/projects/postmen/tasks";
-  for (const fn of [listTasks, listTaskEvents, listBoards, listChoices, createTask, createBoard, importBoard, previewTaskAction, runTaskAction]) {
+  for (const fn of [listTasks, listTaskEvents, listBoards, listChoices, createTask, createBoard, importBoard, previewTaskAction, runTaskAction, getOrchestrationSettings]) {
     vi.mocked(fn as () => unknown).mockReset();
   }
+  vi.mocked(getOrchestrationSettings).mockResolvedValue(normalizeSettings({ revision: 1 }));
   vi.mocked(listTasks).mockResolvedValue({
     tasks: [
       task("t1", "Export CSV", { key: "PM-1" }),

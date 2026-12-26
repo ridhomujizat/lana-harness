@@ -405,8 +405,22 @@ describe("boards and settings", () => {
       limits: { max_scope_concurrent: 3 },
       hard_budget: true,
       sources: { limits: "chat" },
-      profiles: [{ id: "claude-code", name: "Claude Code" }],
+      profiles: [{ id: "claude-code", name: "Claude Code", executor: "claude-code" }],
     });
+  });
+
+  it("keeps the executor and agent name of saved profiles", () => {
+    const settings = normalizeSettings({
+      revision: 2,
+      profiles: [
+        { id: "luna-high", name: "GPT-6 Luna High", executor: "codex", model_id: "gpt-6-luna" },
+        { id: "luna-lead", name: "Luna Lead", executor: "lana", agent_name: "rina" },
+      ],
+    });
+    expect(settings.profiles).toMatchObject([
+      { id: "luna-high", name: "GPT-6 Luna High", executor: "codex" },
+      { id: "luna-lead", name: "Luna Lead", executor: "lana", agent_name: "rina" },
+    ]);
   });
 
   it("sends the routing of a space as whole steps with their policies", async () => {

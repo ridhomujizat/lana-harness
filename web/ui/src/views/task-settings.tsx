@@ -6,6 +6,7 @@ import type { OrchestrationProfile, OrchestrationSettings, SettingsPatch, TaskSc
 import { Button, ErrorState, Field, Input, Radio, Skeleton, Textarea, Toggle } from "../ui/gr8r";
 import { TaskAgents } from "./task-agents";
 import { InlineError } from "./task-parts";
+import { setScopeProfiles } from "./task-profiles";
 import { StageDoneWhen } from "./stage-done-when";
 import { taskErrorText } from "./task-feed";
 import { AUTONOMY_OPTIONS } from "./task-new";
@@ -101,6 +102,7 @@ export function TaskSettings({ scope, onBack }: { scope: TaskScope; onBack: () =
     getOrchestrationSettings(scope)
       .then((next) => {
         if (!alive) return;
+        setScopeProfiles(scope, next.profiles);
         setSaved(next);
         setDraft(next);
         setLoadError("");
@@ -164,6 +166,7 @@ export function TaskSettings({ scope, onBack }: { scope: TaskScope; onBack: () =
     setError("");
     try {
       const next = await patchOrchestrationSettings(scope, saved.revision, patch);
+      setScopeProfiles(scope, next.profiles);
       setSaved(next);
       setDraft(next);
       setNote("Saved. New work uses these settings.");
@@ -285,6 +288,7 @@ export function TaskSettings({ scope, onBack }: { scope: TaskScope; onBack: () =
               profile={profile}
               revision={saved.revision}
               onSaved={(next) => {
+                setScopeProfiles(scope, next.profiles);
                 setSaved(next);
                 /* Unsaved changes above stay as they are. */
                 setDraft((d) => (d ? { ...d, revision: next.revision, profiles: next.profiles, sources: next.sources } : next));

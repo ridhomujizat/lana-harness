@@ -64,7 +64,7 @@
 .dw-row .input:focus-visible,
 .dw-field > .input:focus-visible,
 .dw-field > .select-btn:focus-visible,
-.dw-row .select-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.dw-row .select-btn:focus-visible { outline: 2px solid var(--fg-brand-primary); outline-offset: -2px; }
 .dw-fields .dw-add { justify-content: flex-start; font-weight: 400; color: var(--text-2); }
 .dw-list,
 .dw-decision { overflow-wrap: anywhere; font-size: var(--fs-sm); line-height: 1.5; }

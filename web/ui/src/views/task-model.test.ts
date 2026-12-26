@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { normalizeTask } from "../api/orchestration";
 import type { Task } from "../api/orchestration";
 import {
@@ -24,6 +24,7 @@ import {
   stageId,
   stageOf,
   stepOrder,
+  summaryText,
   taskChanges,
   taskKey,
   taskOfSession,
@@ -198,6 +199,118 @@ describe("status text", () => {
       ],
     });
     expect(taskChanges(fallback)?.worktree).toBe("/tmp/wt-review");
+  });
+});
+
+describe("summaryText", () => {
+  it("turns a lana-result block into plain lines", () => {
+    const raw = '```lana-result\n{"delivered":["A","B"],"left_out":["C",{"item":"D","reason":"blocked"}],"added":["E","F"]}\n```';
+    expect(summaryText(raw)).toBe("A; B\nNot done: C\nNot done: D (blocked)\nAlso added: E; F");
+  });
+
+  it("keeps the text around the block after the delivered line", () => {
+    const raw = 'Before\n```lana-result\n{"delivered":["A"],"left_out":[],"added":[]}\n```\nAfter';
+    expect(summaryText(raw)).toBe("A\nBefore\nAfter");
+  });
+
+  it("drops broken JSON and keeps the rest", () => {
+    expect(summaryText('Before\n```lana-result\n{not json}\n```\nAfter')).toBe("Before\nAfter");
+  });
+
+  it("drops a cut-off block that has no closing fence", () => {
+    expect(summaryText('Before\n```lana-result\n{"delivered":["A"]')).toBe("Before");
+    expect(summaryText('```lana-result\n{"delivered":')).toBe("");
+  });
+
+  it("leaves text without a block exactly as it is", () => {
+    const plain = "Plain text\nwith lines  ";
+    expect(summaryText(plain)).toBe(plain);
+  });
+
+  it("ignores non-string entries", () => {
+    const raw = '```lana-result\n{"delivered":[1,"A",null],"left_out":[{"item":2},{"item":"X"},"Y"],"added":[true,"Z"]}\n```';
+    expect(summaryText(raw)).toBe("A\nNot done: X\nNot done: Y\nAlso added: Z");
+  });
+});
+
+describe("nodeLine running and waiting steps", () => {
+  it("shows when a running step started, not its goal", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T12:00:00Z"));
+    try {
+      const t = task({
+        plan: { nodes: [node("work", [], "running", { goal: "Do the whole job", title: "Work" })] },
+        attempts: [{ id: "a1", node_id: "work", sequence: 1, state: "running", started_at: "2026-12-26T11:57:00Z" }],
+      });
+      expect(nodeLine(t, t.plan.nodes[0]!)).toBe("Started 3m ago");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps activity first for a running step", () => {
+    const t = task({
+      plan: { nodes: [node("work", [], "running", { activity: "go test ./..." })] },
+      attempts: [{ id: "a1", node_id: "work", sequence: 1, state: "running", started_at: "2026-12-26T11:57:00Z" }],
+    });
+    expect(nodeLine(t, t.plan.nodes[0]!)).toBe("go test ./...");
+  });
+
+  it("says Running when the running step has no start time", () => {
+    const t = task({ plan: { nodes: [node("work", [], "running", { title: "Work" })] } });
+    expect(nodeLine(t, t.plan.nodes[0]!)).toBe("Running");
+  });
+
+  it("names the step titles a waiting step waits for", () => {
+    const t = task({
+      plan: {
+        nodes: [
+          node("core", [], "running", { title: "Core akun, build.sh dan Info.plist" }),
+          node("next", ["core"], "pending", { reason: "waiting for core (running)" }),
+        ],
+      },
+    });
+    expect(nodeLine(t, t.plan.nodes[1]!)).toBe("Waiting for Core akun, build.sh dan Info.plist");
+  });
+
+  it("joins several known steps with joinNames", () => {
+    const t = task({
+      plan: {
+        nodes: [
+          node("a", [], "running", { title: "Core akun" }),
+          node("b", [], "running", { title: "build.sh" }),
+          node("next", ["a", "b"], "pending", { reason: "waiting for a (running), b (running)" }),
+        ],
+      },
+    });
+    expect(nodeLine(t, t.plan.nodes[2]!)).toBe("Waiting for Core akun and build.sh");
+  });
+
+  it("keeps plainReason when the waiting id is not in the plan", () => {
+    const t = task({
+      plan: { nodes: [node("next", [], "pending", { reason: "waiting for ghost (running)" })] },
+    });
+    expect(nodeLine(t, t.plan.nodes[0]!)).toBe(plainReason("waiting for ghost (running)"));
+  });
+
+  it("shows a passed step summary without the lana-result block", () => {
+    const t = task({
+      plan: { nodes: [node("work", [], "passed")] },
+      attempts: [
+        {
+          id: "a1",
+          node_id: "work",
+          sequence: 1,
+          state: "passed",
+          summary: 'Fixed it.\n```lana-result\n{"delivered":["Parser fixed"],"left_out":[],"added":[]}\n```',
+          ended_at: "2026-12-26T11:57:00Z",
+        },
+      ],
+    });
+    const line = nodeLine(t, t.plan.nodes[0]!);
+    expect(line).toBe("Parser fixed");
+    expect(line).not.toContain("```");
+    expect(line).not.toContain("{");
   });
 });
 

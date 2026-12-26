@@ -5,7 +5,6 @@ import { Badge, IconButton, cn } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import {
   COORDINATOR_ID,
-  displayAgentName,
   isOpen,
   layoutGraph,
   neighbour,
@@ -13,9 +12,10 @@ import {
   nodeLook,
   plainReason,
   stepOrder,
+  summaryText,
   taskLook,
 } from "./task-model";
-import { AgentMark, StatusGlyph } from "./task-parts";
+import { AgentMark, StatusGlyph, useTaskAgentLabel } from "./task-parts";
 import "../styles/pages/tasks.css";
 
 /* Spec 99 REQ-OR-24, REQ-OR-25: the task graph, always top to bottom, and the
@@ -81,14 +81,22 @@ function clampZoom(value: number): number {
   return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
 }
 
+/* A hidden tab measures its scroller as 0. Keeping the last real width stops
+   the graph from shrinking and bringing scrollbars back on return. */
+export function measuredRoom(previous: number, measured: number): number {
+  return measured > 0 ? measured : previous;
+}
+
 export function TaskGraph({
   task,
   selected = "",
   onSelect,
-  labelOf = displayAgentName,
+  labelOf: labelOfProp,
   device,
   compact,
 }: TaskGraphProps) {
+  const fallbackLabelOf = useTaskAgentLabel();
+  const labelOf = labelOfProp ?? fallbackLabelOf;
   const viewRef = useRef<HTMLDivElement>(null);
   const hintId = useId();
   const [room, setRoom] = useState(0);
@@ -99,7 +107,7 @@ export function TaskGraph({
   useEffect(() => {
     const el = viewRef.current;
     if (!el) return undefined;
-    const measure = () => setRoom(el.clientWidth);
+    const measure = () => setRoom((previous) => measuredRoom(previous, el.clientWidth));
     measure();
     if (typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(measure);
@@ -109,8 +117,11 @@ export function TaskGraph({
 
   const narrow = compact ?? (room > 0 && room < 370);
   const layout = useMemo(() => layoutGraph(task.plan, narrow), [task.plan, narrow]);
+  /* Fit never overflows: the floored wrapper width stays within the room. */
   const fit = room > 0 ? clampZoom(Math.min(1, room / layout.width)) : 1;
   const scale = zoom ?? fit;
+  const sizeW = Math.floor(layout.width * scale);
+  const sizeH = Math.floor(layout.height * scale);
 
   /* Drag the empty canvas to pan; touch pans with the normal scroll. */
   const startPan = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -191,7 +202,7 @@ export function TaskGraph({
         <span id={hintId} className="sr">
           Use the arrow keys to move between the steps.
         </span>
-        <div className="tk-graph-size" style={{ width: layout.width * scale, height: layout.height * scale }}>
+        <div className="tk-graph-size" style={{ width: sizeW, height: sizeH }}>
           <div
             className="tk-graph-canvas"
             style={{ width: layout.width, height: layout.height, transform: `scale(${scale})` }}
@@ -238,7 +249,7 @@ export function TaskGraph({
               }
               const look = nodeLook(node.state);
               if (node.state === "skipped") {
-                const reason = node.reason ? plainReason(node.reason) : "Not needed";
+                const reason = node.reason ? plainReason(summaryText(node.reason)) : "Not needed";
                 return (
                   <button
                     key={placed.id}
@@ -298,7 +309,9 @@ export function TaskGraph({
 /* The same plan as a list: the coordinator first, then every step in order.
    A step is named by its title and state. Its agent and the steps it waits for
    are the description, so no button carries the name of another step. */
-export function StepList({ task, selected = "", onSelect, labelOf = displayAgentName, device }: TaskGraphProps) {
+export function StepList({ task, selected = "", onSelect, labelOf: labelOfProp, device }: TaskGraphProps) {
+  const fallbackLabelOf = useTaskAgentLabel();
+  const labelOf = labelOfProp ?? fallbackLabelOf;
   const uid = useId();
   const steps = useMemo(() => stepOrder(task.plan), [task.plan]);
   const byId = useMemo(() => new Map(task.plan.nodes.map((n) => [n.id, n.title])), [task.plan]);
@@ -333,10 +346,10 @@ export function StepList({ task, selected = "", onSelect, labelOf = displayAgent
         const detail =
           node.state === "skipped"
             ? node.reason
-              ? plainReason(node.reason)
+              ? plainReason(summaryText(node.reason))
               : "Not needed"
             : node.reason
-              ? plainReason(node.reason)
+              ? plainReason(summaryText(node.reason))
               : node.activity || (after.length ? "After " + after.join(", ") : "");
         const who = node.assignee ? labelOf(node.assignee) : node.state === "skipped" ? "" : "Not assigned";
         return (

@@ -113,14 +113,14 @@ const asIs: LabelOf = (name) => name;
 export function currentLine(task: Task, labelOf: LabelOf = asIs): string {
   const pending = pendingDecision(task);
   if (pending) return pending.title;
-  if (task.reason && !taskLook(task.state).live) return plainReason(task.reason);
+  if (task.reason && !taskLook(task.state).live) return plainReason(summaryText(task.reason));
   const live = task.plan.nodes.filter((n) => nodeLook(n.state).live);
   if (live.length) {
     return live.map((n) => (n.assignee ? labelOf(n.assignee) + ": " : "") + n.title).join(", ");
   }
   const queued = task.plan.nodes.find((n) => n.state === "queued" && n.reason);
-  if (queued) return plainReason(queued.reason);
-  return task.state === "done" ? task.outcome : "";
+  if (queued) return plainReason(summaryText(queued.reason));
+  return task.state === "done" ? summaryText(task.outcome) : "";
 }
 
 export function pendingDecision(task: Task): TaskDecision | null {
@@ -191,12 +191,80 @@ function firstLine(text: string): string {
   return (text.trim().split("\n")[0] ?? "").trim();
 }
 
+/* Worker summaries can carry a fenced lana-result block meant for the daemon.
+   The owner sees plain words only: what was delivered, what was left out and
+   what was added. A broken or cut-off block is dropped and the rest stays. */
+export function summaryText(summary: string): string {
+  const open = /```[ \t]*lana-result[^\n]*(?:\n|$)/i.exec(summary);
+  if (!open) return summary;
+  const start = open.index + open[0].length;
+  const closeAt = summary.indexOf("```", start);
+  const before = summary.slice(0, open.index);
+  const after = closeAt >= 0 ? summary.slice(closeAt + 3) : "";
+  const outside = [before.trim(), after.trim()].filter(Boolean).join("\n");
+  if (closeAt < 0) return outside;
+  let data: unknown;
+  try {
+    data = JSON.parse(summary.slice(start, closeAt).trim());
+  } catch {
+    return outside;
+  }
+  const fields =
+    typeof data === "object" && data !== null && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
+  const strings = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === "string" && item.trim() !== "")
+      : [];
+  const delivered = strings(fields.delivered);
+  const added = strings(fields.added);
+  const leftOut = Array.isArray(fields.left_out) ? fields.left_out : [];
+  const lines: string[] = [];
+  if (delivered.length) lines.push(delivered.join("; "));
+  if (outside) lines.push(outside);
+  for (const entry of leftOut) {
+    let item = "";
+    let reason = "";
+    if (typeof entry === "string") {
+      item = entry.trim();
+    } else if (typeof entry === "object" && entry !== null) {
+      const row = entry as Record<string, unknown>;
+      if (typeof row.item === "string") item = row.item.trim();
+      if (typeof row.reason === "string") reason = row.reason.trim();
+    }
+    if (!item) continue;
+    lines.push("Not done: " + item + (reason ? " (" + reason + ")" : ""));
+  }
+  if (added.length) lines.push("Also added: " + added.join("; "));
+  return lines.join("\n");
+}
+
+/* The daemon says "waiting for <step id> (<state>)"; the step title reads
+   better. Any id that is not in the plan keeps the plain reason. */
+function waitingLine(task: Task, reason: string): string | null {
+  const match = /^waiting for\s+(.+)$/i.exec(reason.trim());
+  if (!match) return null;
+  const parts = (match[1] ?? "")
+    .split(/\s*(?:,|;|\band\b)\s*/i)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (!parts.length) return null;
+  const titles = new Map(task.plan.nodes.map((n) => [n.id, n.title]));
+  const found: string[] = [];
+  for (const part of parts) {
+    const id = part.replace(/\s*\([^()]*\)\s*$/, "").trim();
+    const title = titles.get(id);
+    if (!title) return null;
+    found.push(title);
+  }
+  return "Waiting for " + joinNames(found);
+}
+
 /* What one step does now, or what it waits for. */
 export function nodeLine(task: Task, node: TaskNode): string {
   const asks = task.decisions.find((d) => d.pending && d.node_id === node.id);
   if (asks) return asks.title;
   if (node.state === "pending" || node.state === "queued") {
-    if (node.reason) return plainReason(node.reason);
+    if (node.reason) return waitingLine(task, node.reason) ?? plainReason(summaryText(node.reason));
     const before = (dependenciesOf(task.plan).get(node.id) ?? []).flatMap((id) =>
       task.plan.nodes.filter((n) => n.id === id && n.state !== "passed" && n.state !== "skipped")
     );
@@ -205,12 +273,17 @@ export function nodeLine(task: Task, node: TaskNode): string {
     if (before.length > 2) return "Waiting for " + before.length + " steps";
     return node.state === "queued" ? "Starts soon" : "Not started yet";
   }
+  if (node.state === "running") {
+    if (node.activity) return node.activity;
+    const ago = timeAgo(attemptsOf(task, node.id)[0]?.started_at ?? "");
+    return ago ? "Started " + ago : "Running";
+  }
   if (node.state === "passed") {
     const last = attemptsOf(task, node.id)[0];
     const ago = timeAgo(last?.ended_at ?? "");
-    return firstLine(last?.summary ?? "") || (ago ? "Finished " + ago : "Finished");
+    return firstLine(summaryText(last?.summary ?? "")) || (ago ? "Finished " + ago : "Finished");
   }
-  return node.activity || plainReason(node.reason) || (node.goal !== node.title ? firstLine(node.goal) : "");
+  return node.activity || plainReason(summaryText(node.reason)) || (node.goal !== node.title ? firstLine(node.goal) : "");
 }
 
 const NUMBERS = ["No", "One", "Two", "Three", "Four", "Five", "Six"];
@@ -251,7 +324,7 @@ export function planSentence(task: Task, labelOf: LabelOf = asIs): string {
 /* Strip machine verdict markers such as "VERDICT: ACCEPTED." from review check
    details so the owner reads a normal sentence. */
 export function cleanCheckDetail(detail: string): string {
-  const stripped = detail
+  const stripped = summaryText(detail)
     .trim()
     .replace(/^verdict\s*:\s*(?:accepted|rejected|approved|pass(?:ed)?|fail(?:ed)?)\b[\s.:;\-—]*/i, "")
     .trim();
@@ -266,10 +339,10 @@ export function taskSummary(task: Task, labelOf: LabelOf = asIs): { title: strin
   const only = skipped.length === 1 ? skipped[0] : undefined;
   const skips = skipped.length
     ? joinNames(skipped.map((n) => n.title)) +
-      (only ? " was skipped" + (only.reason ? ": " + plainReason(only.reason) : "") : " were skipped")
+      (only ? " was skipped" + (only.reason ? ": " + plainReason(summaryText(only.reason)) : "") : " were skipped")
     : "";
-  const reason = task.reason ? plainReason(task.reason) : skips;
-  if (task.state === "done") return { title: "This task is done", detail: firstLine(task.outcome) || skips };
+  const reason = task.reason ? plainReason(summaryText(task.reason)) : skips;
+  if (task.state === "done") return { title: "This task is done", detail: firstLine(summaryText(task.outcome)) || skips };
   if (task.state === "canceled") return { title: "This task was canceled", detail: reason };
   if (task.state === "canceling") return { title: "Stopping the agents", detail: "" };
   if (task.state === "failed") return { title: "A step failed", detail: reason };
@@ -287,7 +360,7 @@ export function taskSummary(task: Task, labelOf: LabelOf = asIs): { title: strin
   }
   if (task.state === "needs_input") return { title: "The work waits for you", detail: reason };
   const queued = nodes.find((n) => n.state === "queued");
-  if (queued) return { title: queued.title + " starts next", detail: queued.reason ? plainReason(queued.reason) : skips };
+  if (queued) return { title: queued.title + " starts next", detail: queued.reason ? plainReason(summaryText(queued.reason)) : skips };
   return { title: task.state === "todo" && nodes.length ? "Nothing runs yet" : "", detail: skips };
 }
 
@@ -940,9 +1013,9 @@ export function eventNode(event: EventLike, task: Task): TaskNode | undefined {
 /* The same words with the step named, and the reason on its own line. */
 export function eventView(event: EventLike, task: Task): { title: string; detail: string } {
   const node = eventNode(event, task);
-  const text = eventText({ type: event.type, message: event.message });
+  const text = eventText({ type: event.type, message: summaryText(event.message) });
   return {
     title: node && !event.message ? text.replace(/\ba (running )?step\b/i, () => node.title) : text,
-    detail: event.detail ? plainReason(event.detail) : "",
+    detail: event.detail ? plainReason(summaryText(event.detail)) : "",
   };
 }

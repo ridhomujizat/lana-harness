@@ -27,6 +27,7 @@ import {
   plainReason,
   resultArtifacts,
   stepOrder,
+  summaryText,
   taskById,
   taskChanges,
   taskKey,
@@ -38,6 +39,7 @@ import {
 } from "./task-model";
 import { AgentMark, DecisionCard, ImpactDialog, InlineError, MidCut, StatusGlyph, useTaskAgentLabel } from "./task-parts";
 import type { ImpactDialogProps } from "./task-parts";
+import { TaskScopeProvider } from "./task-profiles";
 import "../styles/pages/tasks.css";
 
 /* Spec 99 REQ-OR-23, REQ-OR-24, REQ-OR-26: one task, the same in Projects and
@@ -69,8 +71,16 @@ interface Confirm
 }
 
 export function TaskDetail(props: TaskDetailProps) {
+  return (
+    <TaskScopeProvider scope={props.feed.scope}>
+      <TaskDetailContent {...props} />
+    </TaskScopeProvider>
+  );
+}
+
+function TaskDetailContent(props: TaskDetailProps) {
   const { feed, task, tab, onTab, wide, stages } = props;
-  const defaultLabelOf = useTaskAgentLabel();
+  const defaultLabelOf = useTaskAgentLabel(feed.scope);
   const labelOf = props.labelOf ?? defaultLabelOf;
   const [node, setNode] = useState("");
   const hasList = !!task.done_when?.length;
@@ -506,6 +516,7 @@ function Overview({
   const changes = taskChanges(task);
   const changeSummary = changes ? changedFilesSummary(changes.files) : null;
   const results = resultArtifacts(task.artifacts);
+  const outcome = summaryText(task.outcome);
   const openable = useMemo(
     () =>
       task.attempts.find(
@@ -544,7 +555,7 @@ function Overview({
               const sub =
                 node.state === "skipped"
                   ? node.reason
-                    ? plainReason(node.reason)
+                    ? plainReason(summaryText(node.reason))
                     : "Not needed"
                   : node.assignee
                     ? labelOf(node.assignee)
@@ -581,9 +592,9 @@ function Overview({
         </div>
       </Section>
       <TaskProof mode="overview" feed={feed} task={task} onView={() => onTab("proof")} />
-      {task.outcome ? (
+      {outcome ? (
         <Section title="Outcome">
-          <p className="tk-pre">{task.outcome}</p>
+          <p className="tk-pre">{outcome}</p>
         </Section>
       ) : null}
       {task.brief ? (
@@ -639,7 +650,7 @@ function Overview({
                 <Ic name="file-text" size={15} />
                 <span className="tk-row-text">
                   <b>{a.title}</b>
-                  {a.detail ? <span>{a.detail}</span> : null}
+                  {a.detail ? <span>{summaryText(a.detail)}</span> : null}
                 </span>
               </li>
             ))}
@@ -766,6 +777,7 @@ function NodeDetail({
   const target = { node_id: node.id, attempt_id: attempt?.id || undefined };
   const openable = (a: TaskAttempt) => Boolean(a.session_id && onOpenSession && (!canOpenSession || canOpenSession(a)));
   const owned = attempt?.input_owner === "owner";
+  const reason = node.reason ? plainReason(summaryText(node.reason)) : "";
 
   const run = async (action: TaskAction) => {
     if (action === "skip") {
@@ -799,7 +811,7 @@ function NodeDetail({
         {node.assignee ? labelOf(node.assignee) : "Not assigned"}
         {node.role ? <span className="tk-muted">{node.role}</span> : null}
       </p>
-      {node.reason ? <p className="tk-note">{plainReason(node.reason)}</p> : null}
+      {reason ? <p className="tk-note">{reason}</p> : null}
       {node.activity ? (
         <p className="tk-running">
           <Ic name="square-terminal" size={14} />

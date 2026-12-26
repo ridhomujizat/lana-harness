@@ -2,8 +2,8 @@ import { isReviewDecision, ReviewDecision } from "./task-review-decision";
 import { TaskProof } from "./task-proof";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { isStale, previewTaskAction } from "../api/orchestration";
-import type { ActionInput, Impact, Task, TaskDecision } from "../api/orchestration";
+import { isStale, previewTaskAction, scopeKey } from "../api/orchestration";
+import type { ActionInput, Impact, Task, TaskDecision, TaskScope } from "../api/orchestration";
 import { Button, Field, Modal, Skeleton, Textarea, cn } from "../ui/gr8r";
 import { Ic, LanaMark } from "../ui/icons";
 import { AgentAvatar } from "./agent-avatar";
@@ -23,14 +23,26 @@ import {
   stageKind,
 } from "./task-model";
 import type { Glyph } from "./task-model";
+import { scopeProfile, useProfilesVersion, useTaskProfile, useTaskScopeKey } from "./task-profiles";
 
 /* Spec 99: small pieces the task card, the panel and the board share. */
 
-/* Display name resolver for tasks: prefers a Lana agent's configured display
-   name and maps tool IDs like "claude-code" to "Claude Code". */
-export function useTaskAgentLabel(): (name: string) => string {
+/* Display name resolver for tasks: prefers a saved profile's name, then a Lana
+   agent's configured display name, then maps tool IDs to readable labels. */
+export function useTaskAgentLabel(scope?: TaskScope | null): (name: string) => string {
   const roomLabel = useAgentLabel();
-  return useCallback((name: string) => displayAgentName(name, roomLabel), [roomLabel]);
+  const contextKey = useTaskScopeKey();
+  const version = useProfilesVersion();
+  const key = scope ? scopeKey(scope) : contextKey;
+  return useCallback(
+    (name: string) => {
+      void version;
+      const profile = scopeProfile(key, name);
+      if (profile) return profile.name;
+      return displayAgentName(name, roomLabel);
+    },
+    [key, roomLabel, version]
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -206,6 +218,7 @@ function OmpTile({ size }: { size: number }) {
 /* A coding tool shows its logo, Lana its mark, a person their initials, and a
    Lana agent its pixel avatar. */
 export function AgentMark({ name, device, size = 20 }: { name: string; device?: string; size?: number }) {
+  const profile = useTaskProfile(name);
   const clean = cleanAgentId(name);
   const box = { width: size, height: size, "--tk-av-sz": size + "px" } as CSSProperties;
   if (!clean) {
@@ -241,7 +254,15 @@ export function AgentMark({ name, device, size = 20 }: { name: string; device?: 
       </span>
     );
   }
-  const tool = toolOf(clean);
+  if (profile && profile.executor.toLowerCase() === "lana" && profile.agent_name) {
+    return (
+      <span className="tk-agent is-avatar" style={box} aria-hidden="true">
+        <AgentAvatar name={profile.agent_name} size="auto" device={device} />
+      </span>
+    );
+  }
+  const source = profile && profile.executor ? profile.executor : clean;
+  const tool = toolOf(source);
   if (tool) {
     return (
       <span className="tk-agent is-tool" style={box} aria-hidden="true">
@@ -249,7 +270,7 @@ export function AgentMark({ name, device, size = 20 }: { name: string; device?: 
       </span>
     );
   }
-  const provider = providerToolOf(clean);
+  const provider = providerToolOf(source);
   if (provider) {
     return (
       <span className="tk-agent is-tool" style={box} aria-hidden="true">
@@ -257,7 +278,7 @@ export function AgentMark({ name, device, size = 20 }: { name: string; device?: 
       </span>
     );
   }
-  if (cleanAgentId(clean).toLowerCase() === "omp") {
+  if (cleanAgentId(source).toLowerCase() === "omp") {
     return (
       <span className="tk-agent is-tool" style={box} aria-hidden="true">
         <OmpTile size={Math.max(13, Math.round(size * 0.78))} />
@@ -274,7 +295,7 @@ export function AgentMark({ name, device, size = 20 }: { name: string; device?: 
 /* names are agent IDs: the avatar comes from the ID, the words from labelOf. */
 export function AgentMarks({
   names,
-  labelOf = displayAgentName,
+  labelOf,
   device,
   max = 4,
   size = 20,
@@ -285,9 +306,11 @@ export function AgentMarks({
   max?: number;
   size?: number;
 }) {
+  const fallbackLabelOf = useTaskAgentLabel();
+  const label = labelOf ?? fallbackLabelOf;
   if (!names.length) return null;
   return (
-    <span className="tk-agents" role="img" aria-label={"Agents: " + names.map(labelOf).join(", ")}>
+    <span className="tk-agents" role="img" aria-label={"Agents: " + names.map(label).join(", ")}>
       {names.slice(0, max).map((name) => (
         <AgentMark key={name} name={name} device={device} size={size} />
       ))}
@@ -339,7 +362,7 @@ export function DecisionCard({
   feed,
   task,
   decision,
-  labelOf = displayAgentName,
+  labelOf,
   plain = false,
 }: {
   feed: TaskFeed;
@@ -349,6 +372,8 @@ export function DecisionCard({
   /* Plain under the graph (W7): no tinted box around the question. */
   plain?: boolean;
 }) {
+  const fallbackLabelOf = useTaskAgentLabel(feed.scope);
+  const label = labelOf ?? fallbackLabelOf;
   const [text, setText] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
   const [sending, setSending] = useState("");
@@ -361,7 +386,7 @@ export function DecisionCard({
   ] : decision.choices.length ? decision.choices : asksText ? [] : APPROVAL;
   const planApproval = isPlanApproval(decision);
   const heading = planApproval ? "Approve the plan?" : decision.title;
-  const reason = planApproval ? planSentence(task, labelOf) : decision.reason ? plainReason(decision.reason) : "";
+  const reason = planApproval ? planSentence(task, label) : decision.reason ? plainReason(decision.reason) : "";
   const uncommitted = planApproval ? decision.uncommitted_files : 0;
 
   const answer = async (response: string, comment?: string) => {

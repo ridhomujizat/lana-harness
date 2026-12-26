@@ -4,6 +4,7 @@ import { Badge, Button, Input, Select, Toggle } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { taskErrorText, type TaskFeed } from "./task-feed";
 import { AgentMark, useTaskAgentLabel } from "./task-parts";
+import { TaskScopeProvider } from "./task-profiles";
 import { credit, EarlierVersions, isChanges, ProofMedia, ProofViewer, sortProof } from "./task-proof-media";
 import "../styles/pages/task-proof.css";
 
@@ -141,8 +142,16 @@ interface ProofProps {
   onHide?: () => void;
 }
 
-export function TaskProof({ task, feed, mode, node, onView, onHide }: ProofProps) {
-  const labelOf = useTaskAgentLabel();
+export function TaskProof(props: ProofProps) {
+  return (
+    <TaskScopeProvider scope={props.feed.scope}>
+      <TaskProofContent {...props} />
+    </TaskScopeProvider>
+  );
+}
+
+function TaskProofContent({ task, feed, mode, node, onView, onHide }: ProofProps) {
+  const labelOf = useTaskAgentLabel(feed.scope);
   const [current, setCurrent] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [earlierOpen, setEarlierOpen] = useState<Record<string, boolean>>({});

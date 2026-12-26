@@ -357,6 +357,10 @@ export interface AssignmentPreview {
 export interface OrchestrationProfile {
   id: string;
   name: string;
+  /* The tool or agent that runs this profile, for example "codex". */
+  executor: string;
+  /* The Lana agent of a native agent profile. */
+  agent_name: string;
 }
 
 /* A schedule or another automatic start of a task. */
@@ -1016,7 +1020,12 @@ export function normalizeSettings(value: unknown): OrchestrationSettings {
     git,
     profiles: list(r.profiles).map((item) => {
       const p = rec(item);
-      return { id: str(p.id), name: str(p.name, p.id) };
+      return {
+        id: str(p.id),
+        name: str(p.name, p.id),
+        executor: str(p.executor),
+        agent_name: str(p.agent_name),
+      };
     }),
     sources,
     done_when: doneWhenOf(r.done_when),

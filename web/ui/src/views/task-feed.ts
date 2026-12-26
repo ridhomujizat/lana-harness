@@ -3,6 +3,7 @@ import { ApiError, errorMessage } from "../api/client";
 import {
   createTask,
   decideTask,
+  getOrchestrationSettings,
   isCursorExpired,
   isStale,
   isTasksUnavailable,
@@ -14,6 +15,7 @@ import {
 import type { ActionInput, NewTask, Task, TaskDecision, TaskEvent, TaskScope } from "../api/orchestration";
 import { watchVisibility } from "../api/visibility";
 import { taskLook } from "./task-model";
+import { setScopeProfiles } from "./task-profiles";
 
 /* Spec 99: the live tasks of one project or Workbench space. A snapshot gives
    the state, the event cursor says when to read it again. The daemon is the
@@ -114,6 +116,22 @@ export function useTaskFeed(scope: TaskScope | null): TaskFeed {
   const liveRef = useRef<LiveFeed | null>(null);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the key names the whole scope
   const stableScope = useMemo(() => scope, [key]);
+
+  /* Saved profile names and executors come once per scope, beside the task
+     loop. A missing list only means unknown IDs stay as they are. */
+  useEffect(() => {
+    if (!stableScope) return undefined;
+    let alive = true;
+    void Promise.resolve()
+      .then(() => getOrchestrationSettings(stableScope))
+      .then((settings) => {
+        if (alive) setScopeProfiles(key, settings?.profiles ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [key, stableScope]);
 
   useEffect(() => {
     if (!stableScope) return undefined;

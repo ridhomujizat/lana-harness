@@ -55,6 +55,7 @@ import {
 import type { StageKind } from "./task-model";
 import { NewTaskDialog } from "./task-new";
 import { AgentMark, AgentMarks, ImpactDialog, InlineError, StageGlyph, StatusGlyph, useTaskAgentLabel } from "./task-parts";
+import { TaskScopeProvider } from "./task-profiles";
 import { TaskSettings } from "./task-settings";
 import "../styles/pages/tasks.css";
 
@@ -149,7 +150,7 @@ const STAGE_BADGE_TONE: Record<StageKind, BadgeTone> = {
 export function ProjectTasks({ project }: { project: Project }) {
   const scope = useMemo(() => projectScope(project.id, project.device), [project.id, project.device]);
   const feed = useTaskFeed(scope);
-  const labelOf = useTaskAgentLabel();
+  const labelOf = useTaskAgentLabel(scope);
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
   const [view, setView] = useTaskView(phone);
   const [page, setPage] = useState<"tasks" | "board" | "settings">("tasks");
@@ -441,7 +442,9 @@ export function ProjectTasks({ project }: { project: Project }) {
       ) : null}
       {error ? <InlineError>{error}</InlineError> : null}
 
-      {view === "board" ? <BoardView {...views} /> : phone ? <PhoneListView {...views} /> : <TableListView {...views} />}
+      <TaskScopeProvider scope={scope}>
+        {view === "board" ? <BoardView {...views} /> : phone ? <PhoneListView {...views} /> : <TableListView {...views} />}
+      </TaskScopeProvider>
       {!cards.length ? (
         <EmptyState
           size="sm"

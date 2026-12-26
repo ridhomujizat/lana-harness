@@ -14,6 +14,7 @@ import { TaskBadge } from "./task-graph";
 import { assigneesOf, currentLine, isOpen, taskById, taskLook, taskOfSession, taskProgressText, topTasks } from "./task-model";
 import { NewTaskDialog } from "./task-new";
 import { AgentMarks, useTaskAgentLabel } from "./task-parts";
+import { TaskScopeProvider } from "./task-profiles";
 import { TaskSettings } from "./task-settings";
 import "../styles/pages/tasks.css";
 
@@ -246,8 +247,16 @@ interface TasksPanelProps {
 }
 
 function TasksPanel(props: TasksPanelProps) {
+  return (
+    <TaskScopeProvider scope={props.feed.scope}>
+      <TasksPanelContent {...props} />
+    </TaskScopeProvider>
+  );
+}
+
+function TasksPanelContent(props: TasksPanelProps) {
   const { feed, phone, maximized, shown, onShow, onClose } = props;
-  const labelOf = useTaskAgentLabel();
+  const labelOf = useTaskAgentLabel(feed.scope);
   const { attach, full, gripProps } = useSheetDrag(onClose);
   const [width, setWidth] = useState(readWidth);
   /* Where the list was scrolled to, for the way back from a task. */

@@ -7,10 +7,19 @@ vi.mock("../api/orchestration", async (orig) => ({
   listTaskEvents: vi.fn(),
   runTaskAction: vi.fn(),
   createTask: vi.fn(),
+  getOrchestrationSettings: vi.fn(),
 }));
 
 import { ApiError } from "../api/client";
-import { createTask, listTaskEvents, listTasks, normalizeTask, runTaskAction } from "../api/orchestration";
+import {
+  createTask,
+  getOrchestrationSettings,
+  listTaskEvents,
+  listTasks,
+  normalizeSettings,
+  normalizeTask,
+  runTaskAction,
+} from "../api/orchestration";
 import type { Task, TaskScope } from "../api/orchestration";
 import { mergeEvents, mergeTasks, useTaskFeed } from "./task-feed";
 
@@ -43,6 +52,8 @@ beforeEach(() => {
   vi.mocked(listTaskEvents).mockReset();
   vi.mocked(runTaskAction).mockReset();
   vi.mocked(createTask).mockReset();
+  vi.mocked(getOrchestrationSettings).mockReset();
+  vi.mocked(getOrchestrationSettings).mockResolvedValue(normalizeSettings({ revision: 1 }));
   vi.mocked(listTasks).mockResolvedValue({ tasks: [task("a")], cursor: 5 });
   vi.mocked(listTaskEvents).mockResolvedValue({ events: [], cursor: 5 });
 });
@@ -72,6 +83,15 @@ describe("merging", () => {
 });
 
 describe("useTaskFeed", () => {
+  it("loads saved profiles once per scope, not on every tick", async () => {
+    renderHook(() => useTaskFeed(SCOPE));
+    await settle();
+    await settle(2000);
+    await settle(2000);
+    expect(getOrchestrationSettings).toHaveBeenCalledTimes(1);
+    expect(getOrchestrationSettings).toHaveBeenCalledWith(SCOPE);
+  });
+
   it("reads a snapshot, then a new one only when an event arrives", async () => {
     const { result } = renderHook(() => useTaskFeed(SCOPE));
     expect(result.current.status).toBe("loading");
