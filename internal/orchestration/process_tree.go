@@ -3,10 +3,14 @@ package orchestration
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -21,6 +25,62 @@ type processTree struct {
 	root int
 	mu   sync.Mutex
 	seen map[int]string // process ID and start time, because IDs come back
+}
+
+// runDir holds a small file for every running command, so that the next start
+// finds the tools that a crash of Lana left alive.
+var runDir atomic.Pointer[string]
+
+// EndLeftoverTools ends the tools that an earlier Lana process started and
+// could not end, because it crashed. They would write in the same folders as
+// the steps that start again. From then on dir records the running tools.
+func EndLeftoverTools(dir string) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		slog.Warn("orchestration: cannot record running tools", "error", err)
+		return
+	}
+	runDir.Store(&dir)
+	files, _ := os.ReadDir(dir)
+	if len(files) == 0 {
+		return
+	}
+	list := listProcesses()
+	for _, f := range files {
+		file := filepath.Join(dir, f.Name())
+		raw, err := os.ReadFile(file)
+		pid, perr := strconv.Atoi(f.Name())
+		parts := strings.Split(string(raw), "\n")
+		if err != nil || perr != nil || len(parts) != 3 {
+			_ = os.Remove(file)
+			continue
+		}
+		if owner, _ := strconv.Atoi(parts[1]); list[owner].start == parts[2] {
+			continue // Another Lana process that still runs looks after it.
+		}
+		tree := &processTree{root: pid, seen: map[int]string{pid: parts[0]}}
+		if n := len(tree.scan()); n > 0 {
+			slog.Info("orchestration: ending a tool that outlived Lana", "pid", pid, "processes", n)
+			tree.kill()
+		}
+		_ = os.Remove(file)
+	}
+}
+
+// record writes the file for this command. It returns "" when it could not.
+func (p *processTree) record() string {
+	dir := runDir.Load()
+	p.mu.Lock()
+	start := p.seen[p.root]
+	p.mu.Unlock()
+	owner := listProcesses()[os.Getpid()].start
+	if dir == nil || start == "" || owner == "" {
+		return ""
+	}
+	file := filepath.Join(*dir, strconv.Itoa(p.root))
+	if os.WriteFile(file, []byte(start+"\n"+strconv.Itoa(os.Getpid())+"\n"+owner), 0o600) != nil {
+		return ""
+	}
+	return file
 }
 
 type processInfo struct {
@@ -123,6 +183,10 @@ func runWithTree(cmd *exec.Cmd, wait time.Duration) error {
 		defer close(done)
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
+		tree.scan()
+		if file := tree.record(); file != "" {
+			defer func() { _ = os.Remove(file) }()
+		}
 		for {
 			tree.scan()
 			select {

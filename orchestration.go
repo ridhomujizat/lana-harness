@@ -60,6 +60,7 @@ func (rt *Runtime) initOrchestration() {
 		}
 	}
 
+	orchestration.EndLeftoverTools(filepath.Join(rt.home, "orchestration", "running"))
 	rt.orchestration = orchestration.NewService(orchestration.ServiceOptions{
 		EvidenceHome: rt.home,
 		Store:        st,

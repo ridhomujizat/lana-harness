@@ -5,7 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -59,5 +61,54 @@ func TestCancelWorksWithoutPs(t *testing.T) {
 	time.Sleep(2500 * time.Millisecond)
 	if _, err := os.Stat(left); err == nil {
 		t.Fatal("a child kept working")
+	}
+}
+
+// A crash of Lana leaves its tools alive. The next start ends them.
+func TestNextStartEndsLeftoverTools(t *testing.T) {
+	dir := t.TempDir()
+	start := func(pid int) string { return listProcesses()[pid].start }
+	launch := func() *exec.Cmd {
+		cmd := exec.Command("/bin/sh", "-c", ownGroup+`/dev/null; true`)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return cmd
+	}
+	write := func(pid int, tool, owner string) {
+		if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(pid)), []byte(tool+"\n"+owner), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	me := strconv.Itoa(os.Getpid()) + "\n"
+	left, reused, watched := launch(), launch(), launch()
+	time.Sleep(300 * time.Millisecond)
+	write(left.Process.Pid, start(left.Process.Pid), me+"an earlier process")
+	write(reused.Process.Pid, "an earlier process", me+"an earlier process")
+	write(watched.Process.Pid, start(watched.Process.Pid), me+start(os.Getpid()))
+	EndLeftoverTools(dir)
+	t.Cleanup(func() { runDir.Store(nil) })
+	if err := left.Wait(); err == nil {
+		t.Error("the tool that a crash left alive went on")
+	}
+	if reused.Wait() != nil || watched.Wait() != nil {
+		t.Error("ended a process that is not a leftover")
+	}
+	if files, _ := os.ReadDir(dir); len(files) != 1 {
+		t.Errorf("records = %v", files)
+	}
+	cmd := exec.CommandContext(t.Context(), "/bin/sleep", "1")
+	done := make(chan error)
+	go func() { done <- runWithTree(cmd, time.Second) }()
+	time.Sleep(600 * time.Millisecond)
+	if files, _ := os.ReadDir(dir); len(files) != 2 {
+		t.Errorf("a running tool has no record: %v", files)
+	}
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	if files, _ := os.ReadDir(dir); len(files) != 1 {
+		t.Errorf("a finished tool kept its record: %v", files)
 	}
 }
