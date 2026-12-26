@@ -359,6 +359,7 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 		node.State = NodeRunning
 		if node.Kind == "review" {
 			node.State = NodeReviewing
+			task.dropReviewQuestions(node.ID)
 		}
 		node.Reason = ""
 		node.InputOwner = InputOwnerCoordinator

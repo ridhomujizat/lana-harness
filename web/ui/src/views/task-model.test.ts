@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { normalizeTask } from "../api/orchestration";
 import type { Task } from "../api/orchestration";
 import {
+  pendingDecision,
   COORDINATOR_ID,
   DEFAULT_STAGES,
   NODE_W,
@@ -413,5 +414,15 @@ describe("task lookup", () => {
   it("shows a child whose parent is not here", () => {
     const list = [task({ id: "p" }), task({ id: "c", parent_task_id: "p" }), task({ id: "orphan", parent_task_id: "gone" })];
     expect(topTasks(list).map((t) => t.id)).toEqual(["p", "orphan"]);
+  });
+});
+
+describe("open questions", () => {
+  it("shows the newest of several questions about one step", () => {
+    const ask = (id: string, node_id: string, status = "pending") => ({ id, node_id, status, kind: "review_unclear", choices: ["retry"] });
+    const of = (...decisions: unknown[]) => pendingDecision(normalizeTask({ id: "t", title: "T", decisions } as never))?.id;
+    expect(of(ask("old", "review"), ask("new", "review"), ask("other", "app"))).toBe("new");
+    expect(of(ask("old", "review"), ask("done", "review", "resolved"))).toBe("old");
+    expect(of()).toBeUndefined();
   });
 });

@@ -114,6 +114,8 @@
 .dw-decision p { margin: 6px 0; color: var(--text-2); }
 .dw-decision .dw-actions { margin: 16px 0 10px; }
 .tk-inline > .dw-list { border-top: 1px solid var(--divider); padding-top: 12px; } .tk-inline .dw-item:last-child { border-bottom: 0; }
+/* The chat card names the result; the full review text is in the task panel. */
+.tk-inline .dw-met small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dw-plan { border-top: 1px solid var(--divider); padding-top: 12px; margin-top: 10px; }
 .tk-graph-bar { flex-wrap: wrap; }
 .tk-graph-bar .seg button { white-space: nowrap; }

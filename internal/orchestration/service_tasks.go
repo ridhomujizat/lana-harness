@@ -1791,6 +1791,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 	dec.Actor = actor
 	dec.Comment = req.Comment
 	dec.ResolvedAt = &now
+	task.dropReviewQuestions(dec.NodeID)
 
 	stages, _, _ := s.resolveStagesForScope(ctx, scope, task.BoardID)
 	prevRev := task.Revision

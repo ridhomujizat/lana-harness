@@ -124,7 +124,9 @@ export function currentLine(task: Task, labelOf: LabelOf = asIs): string {
 }
 
 export function pendingDecision(task: Task): TaskDecision | null {
-  return task.decisions.find((d) => d.pending) ?? null;
+  const open = task.decisions.filter((d) => d.pending);
+  /* Of several questions about one step, only the newest still counts. */
+  return open.filter((d) => d.node_id === open[0]?.node_id).at(-1) ?? null;
 }
 
 export function isPlanApproval(decision: TaskDecision): boolean {

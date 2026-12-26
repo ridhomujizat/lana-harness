@@ -7,6 +7,21 @@ import (
 	"time"
 )
 
+// dropReviewQuestions closes the open questions about earlier reviews of a
+// step. A new review, a new question or an answer makes them outdated.
+func (t *Task) dropReviewQuestions(nodeID string) {
+	for i := range t.Decisions {
+		d := &t.Decisions[i]
+		if d.Status != "pending" || d.NodeID != nodeID {
+			continue
+		}
+		switch d.Kind {
+		case "review_unclear", "review_not_converging", "done_when_owner":
+			d.Status = "invalidated"
+		}
+	}
+}
+
 func (t *Task) askReviewOwner(n *PlanNode, a *Attempt, stages []Stage, now time.Time, kind, reason string, choices ...string) {
 	n.State = NodeNeedsInput
 	n.Reason = reason
@@ -16,6 +31,7 @@ func (t *Task) askReviewOwner(n *PlanNode, a *Attempt, stages []Stage, now time.
 	t.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
 	t.CandidateRef = a.CandidateRef
 	t.CandidateWorktree = a.WorktreePath
+	t.dropReviewQuestions(n.ID)
 	d := Decision{ID: newID("dec"), TaskID: t.ID, NodeID: n.ID, AttemptID: a.ID, Kind: kind, Action: kind, Reason: reason, Choices: choices, Status: "pending", CandidateRef: a.CandidateRef, CreatedAt: now}
 	for _, item := range t.DoneWhen {
 		if kind == "done_when_owner" {

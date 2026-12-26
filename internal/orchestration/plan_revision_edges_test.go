@@ -577,3 +577,30 @@ func TestScopeIgnoresFilesFromEarlierSteps(t *testing.T) {
 		})
 	}
 }
+
+// Only the newest question about a review waits for the owner.
+func TestNewReviewQuestionReplacesOlderOnes(t *testing.T) {
+	task := Task{Plan: Plan{Nodes: []PlanNode{{ID: "review", Kind: "review"}, {ID: "other", Kind: "review"}}},
+		Decisions: []Decision{{ID: "plan", Kind: "plan_approval", Status: "pending"}}}
+	att := &Attempt{ID: "a"}
+	ask := func(node int, kind string) {
+		task.askReviewOwner(&task.Plan.Nodes[node], att, nil, time.Now(), kind, kind, "retry")
+	}
+	ask(1, "review_unclear")
+	ask(0, "review_unclear")
+	ask(0, "review_unclear")
+	ask(0, "review_not_converging")
+	var open []string
+	for _, d := range task.Decisions {
+		if d.Status == "pending" {
+			open = append(open, d.NodeID+" "+d.Kind)
+		}
+	}
+	if want := []string{" plan_approval", "other review_unclear", "review review_not_converging"}; !slices.Equal(open, want) {
+		t.Fatalf("open questions = %q, want %q", open, want)
+	}
+	task.dropReviewQuestions("review")
+	if d := task.Decisions[len(task.Decisions)-1]; d.Status != "invalidated" {
+		t.Fatalf("question after a new review = %s", d.Status)
+	}
+}
