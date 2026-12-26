@@ -268,7 +268,7 @@ describe("Done when", () => {
   });
 
   it("keeps accepted results distinct from met results", () => {
-    render(card(snapshot({ state: "done", done_when: [items[0], { ...items[1], status: "accepted" }] })));
+    render(card(snapshot({ state: "running", done_when: [items[0], { ...items[1], status: "accepted" }] })));
     expect(screen.getByText("1 of 2 met")).toBeTruthy();
     const accepted = screen.getByText("Exclude archives");
     expect(within(accepted).getByText("Accepted by you")).toBeTruthy();
@@ -330,53 +330,5 @@ describe("Done when", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Steps" }));
     fireEvent.click(screen.getByRole("button", { name: /Export/ }));
     expect(screen.getByText("Keep titles")).toBeTruthy();
-  });
-
-  it("shows Done when, changed files with diff stat, Proof, and buttons on a finished card without repeating checks or verified_changes", () => {
-    const finished = snapshot({
-      state: "done",
-      done_when: [
-        { id: "dw_1", text: "Commas stay in one column", source: "owner", check: { kind: "review" }, status: "met", reason: "checked" },
-      ],
-      checks: [
-        { id: "chk_1", name: "Review", state: "passed", observed: "1 of 1 met." },
-      ],
-      artifacts: [
-        { id: "art_1", name: "verified_changes", kind: "code", summary: "Verified changes preserved for inspection at /private/tmp/wt" },
-      ],
-      changed_files: ["export.go", "export_test.go"],
-      changed_added: 12,
-      changed_deleted: 3,
-      evidence: [
-        { id: "evd_1", kind: "text", title: "CSV preview", origin: "agent", status: "valid", excerpt: "title,tags" },
-      ],
-    });
-    render(card(finished));
-    const list = screen.getByText("Commas stay in one column");
-    const files = screen.getByText(/2 files changed/);
-    expect(files.textContent).toContain("+12");
-    expect(files.textContent).toContain("-3");
-    const proof = screen.getByText("CSV preview");
-    const details = button("View details");
-    expect(list.compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(files.compareDocumentPosition(proof) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(proof.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByText("1 of 1 met.")).toBeNull();
-    expect(screen.queryByText(/verified_changes/i)).toBeNull();
-    expect(screen.queryByText(/Verified changes preserved/)).toBeNull();
-  });
-
-  it("omits the changed files line on a finished Done when card when no changed files are known", () => {
-    const finished = snapshot({
-      state: "done",
-      done_when: [
-        { id: "dw_1", text: "Commas stay in one column", source: "owner", check: { kind: "review" }, status: "met", reason: "checked" },
-      ],
-      candidate_worktree: "/tmp/wt",
-      changed_files: [],
-    });
-    render(card(finished));
-    expect(screen.queryByText(/Changes ready/)).toBeNull();
-    expect(screen.queryByText(/files? changed/)).toBeNull();
   });
 });

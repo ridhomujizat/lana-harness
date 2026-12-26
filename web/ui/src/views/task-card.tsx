@@ -2,29 +2,25 @@ import { DoneList, EditList } from "./task-done-when";
 import { TaskProof } from "./task-proof";
 import { useState } from "react";
 import type { Task, TaskAttempt } from "../api/orchestration";
-import { Badge, Button } from "../ui/gr8r";
+import { Badge, Button, IconButton } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { taskErrorText } from "./task-feed";
 import type { TaskFeed } from "./task-feed";
 import { TaskBadge } from "./task-graph";
 import {
   assigneesOf,
-  changedFilesSummary,
-  cleanCheckDetail,
   currentLine,
   nodeLook,
   isPlanApproval,
   pendingDecision,
-  resultArtifacts,
   stepCounts,
   stepOrder,
-  summaryText,
   taskChanges,
   taskKey,
   taskProgressText,
   timeAgo,
 } from "./task-model";
-import { AgentMark, AgentMarks, DecisionCard, InlineError, StatusGlyph, useTaskAgentLabel } from "./task-parts";
+import { AgentMark, AgentMarks, DecisionCard, InlineError, useTaskAgentLabel } from "./task-parts";
 import { TaskScopeProvider } from "./task-profiles";
 import "../styles/pages/tasks.css";
 
@@ -43,10 +39,36 @@ export interface InlineTaskCardProps {
   onOpenChanges?: (attempt?: TaskAttempt) => void;
 }
 
+/* A hidden card stays away until its task moves to another state, so a
+   question or a result is never missed. */
+const HIDDEN_KEY = "lana.task-card.hidden.";
+
+function useHiddenCard(task: Task): [boolean, () => void] {
+  const key = HIDDEN_KEY + task.id;
+  const [local, setLocal] = useState("");
+  let saved = local;
+  try {
+    saved = window.localStorage.getItem(key) ?? local;
+  } catch {
+    /* Storage is off: the card stays hidden until the page reloads. */
+  }
+  const hide = () => {
+    setLocal(task.state);
+    try {
+      window.localStorage.setItem(key, task.state);
+    } catch {
+      /* As above. */
+    }
+  };
+  return [saved === task.state, hide];
+}
+
 export function InlineTaskCard(props: InlineTaskCardProps) {
+  const [hidden, hide] = useHiddenCard(props.task);
+  if (hidden) return null;
   return (
     <TaskScopeProvider scope={props.feed.scope}>
-      <InlineTaskCardContent {...props} />
+      <InlineTaskCardContent {...props} onHide={hide} />
     </TaskScopeProvider>
   );
 }
@@ -60,7 +82,8 @@ function InlineTaskCardContent({
   onViewGraph,
   onHideGraph,
   onOpenChanges,
-}: InlineTaskCardProps) {
+  onHide,
+}: InlineTaskCardProps & { onHide: () => void }) {
   const labelOf = useTaskAgentLabel(feed.scope);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
@@ -70,13 +93,11 @@ function InlineTaskCardContent({
   const line = currentLine(task, labelOf);
   const device = feed.scope?.device;
   const changes = taskChanges(task);
-  const changeSummary = changes ? changedFilesSummary(changes.files) : null;
-  const results = resultArtifacts(task.artifacts);
-  const outcome = summaryText(task.outcome);
   const changed = changes?.attempt;
   const applicable = stepOrder(task.plan).filter((n) => n.state !== "skipped");
   const steps = applicable.length ? applicable : stepOrder(task.plan);
   const done = task.state === "done";
+  const over = done || task.state === "canceled";
 
   const start = async () => {
     setStarting(true);
@@ -91,8 +112,22 @@ function InlineTaskCardContent({
     }
   };
 
-  const passedChecks = task.checks.filter((c) => c.state === "passed").length;
-  const allChecksPassed = task.checks.length > 0 && passedChecks === task.checks.length;
+  const hide = <IconButton icon="x" size="sm" label="Hide this card" onClick={onHide} />;
+
+  /* Finished: one line. The results are one click away. */
+  if (over && !graphOpen && !proofOpen) {
+    return (
+      <section className="tk-inline is-line" aria-label={"Lana task: " + task.title}>
+        <span className="tk-mono tk-inline-id">{taskKey(task)}</span>
+        <span className="tk-inline-status" data-tip-compact={task.title}>{task.title}</span>
+        <TaskBadge state={task.state} />
+        <Button size="sm" icon="workflow" onClick={() => onViewGraph(task.id)}>
+          View details
+        </Button>
+        {hide}
+      </section>
+    );
+  }
 
   return (
     <section className={"tk-inline" + (graphOpen ? " is-compact" : "")} aria-label={"Lana task: " + task.title}>
@@ -104,6 +139,7 @@ function InlineTaskCardContent({
         <span className="tk-muted">This session</span>
         <span className="tk-spacer" />
         <TaskBadge state={task.state} />
+        {hide}
       </div>
       <h3>{task.title}</h3>
 
@@ -131,72 +167,6 @@ function InlineTaskCardContent({
             Hide graph
           </Button>
         </div>
-      ) : done ? (
-        hasList ? (
-          changes && changes.files.length > 0 && changeSummary ? (
-            <div className="tk-inline-results">
-              <div className="tk-inline-result">
-                <StatusGlyph glyph="check" size={15} />
-                <span>
-                  {changeSummary.title}
-                  {changes.added !== undefined || changes.deleted !== undefined ? (
-                    <span className="tk-muted tk-diff-stat">
-                      {" "}
-                      +{changes.added ?? 0} -{changes.deleted ?? 0}
-                    </span>
-                  ) : null}
-                </span>
-              </div>
-            </div>
-          ) : null
-        ) : (
-          <div className="tk-inline-results">
-            {allChecksPassed && task.checks.length > 2 ? (
-              <div className="tk-inline-result">
-                <StatusGlyph glyph="check" size={15} />
-                <span>All {task.checks.length} checks passed</span>
-              </div>
-            ) : (
-              task.checks.map((c) => {
-                const detail = cleanCheckDetail(c.detail);
-                return (
-                  <div key={c.id || c.title} className="tk-inline-result">
-                    <StatusGlyph
-                      glyph={c.state === "passed" ? "check" : c.state === "failed" ? "cross" : "empty"}
-                      size={15}
-                    />
-                    <span>
-                      {c.title}
-                      {detail ? <span className="tk-muted"> · {detail}</span> : null}
-                    </span>
-                  </div>
-                );
-              })
-            )}
-            {results.map((a) => (
-              <div key={a.id || a.title} className="tk-inline-result">
-                <StatusGlyph glyph="check" size={15} />
-                <span>
-                  {a.title}
-                  {a.detail ? <span className="tk-muted"> · {summaryText(a.detail)}</span> : null}
-                </span>
-              </div>
-            ))}
-            {changes && changeSummary ? (
-              <div className="tk-inline-result">
-                <StatusGlyph glyph="check" size={15} />
-                <span>
-                  {changeSummary.title}
-                  {changeSummary.detail ? <span className="tk-muted"> · {changeSummary.detail}</span> : null}
-                </span>
-              </div>
-            ) : null}
-            {outcome ? <p className="tk-inline-line">{outcome}</p> : null}
-            {!task.checks.length && !results.length && !changes && !outcome ? (
-              <p className="tk-inline-line">{taskProgressText(task)}</p>
-            ) : null}
-          </div>
-        )
       ) : hasList ? null : steps.length ? (
         <ul className="tk-inline-steps">
           {steps.map((node) => {

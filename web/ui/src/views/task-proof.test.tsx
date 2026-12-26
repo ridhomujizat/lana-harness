@@ -74,7 +74,7 @@ it("shows requested kinds in chat until a result arrives, omits outdated items, 
   const { rerender } = render(card(normalizeTask({ ...base, state: "running", evidence_requests: requests })));
   expect(screen.getByText("Screenshot")).toBeTruthy();
   expect(screen.getByText("Waiting")).toBeTruthy();
-  rerender(card(task));
+  rerender(card({ ...task, state: "running" }));
   expect(screen.getByText("Filter dialog")).toBeTruthy();
   expect(screen.getByText("61 passed")).toBeTruthy();
   expect(screen.getByText("notes.csv")).toBeTruthy();
@@ -93,7 +93,7 @@ it("shows requested kinds in chat until a result arrives, omits outdated items, 
       { ...shot, id: "old", kind: "image", title: "Old shot", status: "outdated" },
     ],
   });
-  rerender(card(mixed));
+  rerender(card({ ...mixed, state: "running" }));
   const titles = [...document.querySelectorAll(".proof-chat .proof-title")].map((el) => el.textContent);
   expect(titles).toEqual(["Result shot", "Demo video", "Test log"]);
   expect(screen.queryByText("Old shot")).toBeNull();

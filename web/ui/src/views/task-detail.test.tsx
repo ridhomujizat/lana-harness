@@ -444,41 +444,32 @@ describe("InlineTaskCard", () => {
     expect(feed.decide).toHaveBeenCalledWith(t, t.decisions[0], "semi", "");
   });
 
-  it("omits the verified-changes artifact from the inline results", () => {
-    const t = task({
-      state: "done",
-      candidate_worktree: "/tmp/wt",
-      artifacts: [
-        { id: "verified_changes", kind: "verified_changes", title: "Verified changes", detail: "/tmp/wt/task_csv" },
-        { id: "art_06HB2", name: "verified_changes", kind: "code", summary: "Verified changes preserved for inspection at /private/tmp/wt" },
-        { id: "notes", kind: "report", title: "Test report", detail: "61 passed" },
-      ],
-      progress: { completed: 3, total: 3 },
-    });
-    render(<InlineTaskCard feed={feedOf([t])} task={t} onViewGraph={() => {}} />);
-    expect(screen.getByText("Test report")).toBeTruthy();
-    expect(screen.queryByText("Verified changes")).toBeNull();
-    expect(screen.queryByText(/verified_changes/i)).toBeNull();
-    expect(screen.queryByText(/Verified changes preserved/)).toBeNull();
+  it("is one line once the task is over", () => {
+    const onViewGraph = vi.fn();
+    for (const state of ["done", "canceled"] as const) {
+      const t = task({ key: "NL-4", state, changed_files: ["notes.ts"], progress: { completed: 3, total: 3 } });
+      const { unmount } = render(<InlineTaskCard feed={feedOf([t])} task={t} onViewGraph={onViewGraph} />);
+      expect(screen.getByText("NL-4")).toBeTruthy();
+      expect(screen.queryByText("notes.ts")).toBeNull();
+      expect(screen.getAllByRole("button")).toHaveLength(2);
+      fireEvent.click(screen.getByRole("button", { name: "View details" }));
+      expect(onViewGraph).toHaveBeenLastCalledWith(t.id);
+      unmount();
+    }
   });
 
-  it("shows checks and changed files in the result state", () => {
-    const t = task({
-      key: "NL-4",
-      state: "done",
-      candidate_worktree: "/tmp/wt",
-      candidate_branch: "feat/csv",
-      changed_files: ["notes.ts"],
-      checks: [{ id: "c1", title: "Review", state: "passed", detail: "VERDICT: ACCEPTED. All 61 tests passed." }],
-      attempts: [{ id: "at1", node_id: "query", sequence: 1, state: "passed", agent: "claude-code", branch: "feat/csv" }],
-      progress: { completed: 3, total: 3 },
-    });
-    render(<InlineTaskCard feed={feedOf([t])} task={t} onViewGraph={() => {}} onOpenChanges={() => {}} />);
-    expect(screen.getByText("NL-4")).toBeTruthy();
-    expect(screen.getByText(/All 61 tests passed\./)).toBeTruthy();
-    expect(screen.queryByText(/VERDICT:/)).toBeNull();
-    expect(screen.getByText(/1 file changed/)).toBeTruthy();
-    expect(screen.getByText(/notes\.ts/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Open changes" })).toBeTruthy();
+  it("stays hidden after ×, also after a reload, until the task changes state", () => {
+    window.localStorage.clear();
+    const running = task({ state: "running" });
+    const card = (t: Task) => <InlineTaskCard feed={feedOf([t])} task={t} onViewGraph={() => {}} />;
+    const { unmount } = render(card(running));
+    fireEvent.click(screen.getByRole("button", { name: "Hide this card" }));
+    expect(screen.queryByRole("region")).toBeNull();
+    unmount();
+    const again = render(card(running));
+    expect(screen.queryByRole("region")).toBeNull();
+    again.rerender(card(task({ state: "needs_input" })));
+    expect(screen.getByRole("region")).toBeTruthy();
+    window.localStorage.clear();
   });
 });

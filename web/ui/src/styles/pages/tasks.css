@@ -1057,26 +1057,9 @@
   font-size: var(--fs-xs);
 }
 
-.tk-inline-results {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding-top: 10px;
-  border-top: 1px solid var(--divider);
-}
-
-.tk-inline-result {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0;
-  font-size: var(--fs-sm);
-  color: var(--text);
-}
-
-.tk-inline-result > .tk-glyph { margin-top: 2px; }
-.tk-inline-result > span { min-width: 0; overflow-wrap: anywhere; }
-.tk-diff-stat { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tk-inline.is-line { flex-direction: row; align-items: center; padding: 6px 8px 6px 14px; }
+.tk-inline.is-line .tk-inline-id { flex: none; color: var(--text-3); font-size: var(--fs-xs); }
+.tk-inline.is-line .tk-inline-status { flex: 1; min-width: 0; overflow: hidden; color: var(--text); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
 
 .tk-inline-acts {
   display: flex;
