@@ -199,6 +199,20 @@ describe("Workbench deep link", () => {
     );
   });
 
+  it("keeps the new space when the layout is read again before it was saved", async () => {
+    const dir = "/Users/me/proj";
+    setup([], [space("sp1", "", [], undefined)], "sp1");
+    window.location.hash = "#/workbench?dir=" + encodeURIComponent(dir);
+    render(<WorkbenchPage />);
+    await screen.findByRole("button", { name: "terminal in " + dir });
+    const connected = vi.mocked(api.subscribeWorkbench).mock.calls.at(-1)?.[1] as () => void;
+    act(() => connected());
+    await flush();
+    await waitFor(() => expect(api.putWorkbenchLayout).toHaveBeenCalled(), { timeout: 2000 });
+    const saved = vi.mocked(api.putWorkbenchLayout).mock.calls.at(-1)?.[0] as { spaces: { dir: string }[] };
+    expect(saved.spaces.map((sp) => sp.dir)).toEqual(["", dir]);
+  });
+
   it("asks again in a space for the folder that has no terminals", async () => {
     setup([], [space("sp1", "", [], undefined), space("sp2", "/Users/me/proj", [], undefined)], "sp1");
     window.location.hash = "#/workbench?dir=" + encodeURIComponent("/Users/me/proj");

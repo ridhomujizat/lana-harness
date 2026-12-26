@@ -32,6 +32,7 @@ import { Ic } from "../ui/icons";
 import { AgentLogo } from "./agent-logo";
 import { agyMostRoom, agyUsed, codexTitle, mostRoom, sortAccounts, sortCodexAccounts } from "./workbench-accounts";
 import { parentDir, useGitResolve } from "./workbench-git-hooks";
+import { taskFolderLabel, taskWorktree } from "./workbench-task-folder";
 import { activeSpace as pickSpace, programName, sessionTitle, shownAgent, spaceCwd, spaceLabel, statusOf, tabSessions, type WbLayout } from "./workbench-model";
 
 /* Workbench UX r2: the new terminal launcher (Cmd+T). One dialog picks what
@@ -259,6 +260,8 @@ function codexLaunchable(a: CodexAccount): boolean {
 
 function baseName(path: string): string {
   if (!path) return "~";
+  const task = taskWorktree(path) === path ? taskFolderLabel(path) : "";
+  if (task) return task;
   const parts = path.replace(/\/+$/, "").split("/");
   return parts[parts.length - 1] || path;
 }
