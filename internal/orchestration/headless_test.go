@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -28,17 +29,24 @@ func TestHeadlessRoleArguments(t *testing.T) {
 	for _, tc := range []struct {
 		id, bin, work, review string
 	}{
-		{"claude-code", "claude", "-p --output-format text --permission-mode acceptEdits --model chosen", "-p --output-format text --permission-mode plan --model chosen"},
+		{"claude-code", "claude", "-p --output-format text --dangerously-skip-permissions --model chosen", "-p --output-format text --permission-mode plan --model chosen"},
 		{"codex", "codex", "exec --sandbox workspace-write --model chosen", "exec --sandbox read-only --model chosen"},
-		{"antigravity", "agy", "--mode accept-edits --model chosen -p", "--mode plan --model chosen -p"},
+		{"antigravity", "agy", "--dangerously-skip-permissions --model chosen -p", "--mode plan --model chosen -p"},
 		{"command-code", "cmd", "--yolo --trust --model chosen -p", "--permission-mode plan --model chosen -p"},
 		{"omp", "omp", "-p --approval-mode write --model chosen", "-p --approval-mode always-ask --no-tools --tools read,grep --model chosen"},
 		{"dsh", "dsh", "--profile headless", "--profile headless"},
 	} {
 		for role, flags := range map[string]string{RoleWorker: tc.work, RoleReviewer: tc.review} {
 			t.Run(tc.id+"/"+role, func(t *testing.T) {
-				if tc.id == "command-code" && role == RoleWorker && runtime.GOOS != "darwin" {
-					t.Skip("this worker needs the macOS sandbox")
+				if role == RoleWorker && runtime.GOOS != "darwin" {
+					switch tc.id {
+					case "command-code":
+						t.Skip("this worker needs the macOS sandbox")
+					case "claude-code":
+						flags = "-p --output-format text --permission-mode acceptEdits --model chosen"
+					case "antigravity":
+						flags = "--mode accept-edits --model chosen -p"
+					}
 				}
 				dir := t.TempDir()
 				t.Setenv("PATH", dir)
@@ -231,60 +239,66 @@ wait`)
 	}
 }
 
-// Command Code works without its own permission checks, so macOS must keep its
-// writes inside the step's folders.
-func TestCommandCodeWorkerWritesOnlyToItsFolders(t *testing.T) {
-	base := t.TempDir()
-	dir := func(name string) string {
-		d := filepath.Join(base, name)
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		return d
-	}
-	bin, work, evidence, outside := dir("bin"), dir("work (1)"), dir("evidence"), dir("outside")
-	home, tmp := dir("home"), dir("tmp")
-	dir("work (1)/.git")
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("HOME", home)
-	t.Setenv("TMPDIR", tmp)
-	t.Setenv("OUTSIDE", outside)
-	fakePrintClient(t, bin, "cmd", `for f in ./own.txt "$LANA_EVIDENCE_DIR/shot.txt" "$TMPDIR/t.txt" "$HOME/.commandcode/s.txt" \
-  "$OUTSIDE/x.txt" "$HOME/.zshrc" ./.git/config; do
-  echo x 2>/dev/null >"$f"
-done
-echo done`)
-	reg := NewAdapterRegistry()
-	RegisterDefaultAdapters(reg, nil)
-	ad, _ := reg.Get("command-code")
-	handle, err := ad.Start(t.Context(), ExecutionRequest{Role: RoleWorker, AttemptID: "sandbox", Goal: "x", Workspace: work, WorktreePath: work, EvidenceDir: evidence})
-	if err != nil {
-		t.Fatal(err)
-	}
-	status, err := ad.Wait(t.Context(), handle)
-	if err != nil {
-		t.Fatal(err)
-	}
+// These tools work without their own permission checks, so macOS must keep
+// their writes inside the step's folders.
+func TestUnaskedWorkersWriteOnlyToTheirFolders(t *testing.T) {
 	if runtime.GOOS != "darwin" {
-		if status.State != "failed" || !strings.Contains(status.Error, "only work on a Mac") {
-			t.Fatalf("without a sandbox = %+v", status)
-		}
-		return
+		t.Skip("the sandbox is part of macOS")
 	}
-	if status.State != "completed" {
-		t.Fatalf("status = %+v", status)
-	}
-	for path, want := range map[string]bool{
-		filepath.Join(work, "own.txt"):               true,
-		filepath.Join(evidence, "shot.txt"):          true,
-		filepath.Join(tmp, "t.txt"):                  true,
-		filepath.Join(home, ".commandcode", "s.txt"): true,
-		filepath.Join(outside, "x.txt"):              false,
-		filepath.Join(home, ".zshrc"):                false,
-		filepath.Join(work, ".git", "config"):        false,
+	for _, tc := range []struct {
+		id, bin string
+		account bool
+		allowed []string
+		refused []string
+	}{
+		{"command-code", "cmd", false, []string{"home/.commandcode/s.txt"}, []string{"home/.claude/s.txt"}},
+		{"claude-code", "claude", false, []string{"home/.claude/s.txt", "home/.claude.json", "home/.claude.json.tmp.1"}, []string{"home/.claude/settings.json", "home/.claude/hooks/h.sh"}},
+		{"claude-code", "claude", true, []string{"account/s.txt", "home/.claude/s.txt"}, []string{"account/settings.json", "home/.claude/settings.json", "home/.claude.json"}},
+		{"antigravity", "agy", false, []string{"home/.gemini/s.txt"}, []string{"home/.gemini/GEMINI.md", "home/.gemini/config/c.json"}},
+		{"antigravity", "agy", true, []string{"account/.gemini/s.txt"}, []string{"home/.gemini/s.txt", "account/.gemini/config/c.json"}},
 	} {
-		if _, err := os.Stat(path); (err == nil) != want {
-			t.Errorf("%s written = %v, want %v", path, err == nil, want)
-		}
+		t.Run(fmt.Sprintf("%s/account=%v", tc.id, tc.account), func(t *testing.T) {
+			base := t.TempDir()
+			for _, d := range []string{"bin", "work (1)/.git", "evidence", "outside", "tmp", "home/.claude/hooks", "home/.gemini/config", "account/.gemini/config"} {
+				if err := os.MkdirAll(filepath.Join(base, d), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			work := filepath.Join(base, "work (1)")
+			t.Setenv("PATH", filepath.Join(base, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("HOME", filepath.Join(base, "home"))
+			t.Setenv("TMPDIR", filepath.Join(base, "tmp"))
+			allowed := append([]string{"work (1)/own.txt", "evidence/shot.txt", "tmp/t.txt"}, tc.allowed...)
+			refused := append([]string{"outside/x.txt", "home/.zshrc", "work (1)/.git/config"}, tc.refused...)
+			script := ""
+			for _, f := range append(slices.Clone(allowed), refused...) {
+				script += fmt.Sprintf("echo x 2>/dev/null >'%s'\n", filepath.Join(base, f))
+			}
+			fakePrintClient(t, filepath.Join(base, "bin"), tc.bin, script+"echo done")
+			reg := NewAdapterRegistry()
+			RegisterDefaultAdapters(reg, nil)
+			ad, _ := reg.Get(tc.id)
+			req := ExecutionRequest{Role: RoleWorker, AttemptID: "sandbox", Goal: "x", Workspace: work, WorktreePath: work, EvidenceDir: filepath.Join(base, "evidence")}
+			if tc.account {
+				req.AccountRef = filepath.Join(base, "account")
+			}
+			handle, err := ad.Start(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status, err := ad.Wait(t.Context(), handle); err != nil || status.State != "completed" {
+				t.Fatalf("status = %+v, %v", status, err)
+			}
+			for _, f := range allowed {
+				if _, err := os.Stat(filepath.Join(base, f)); err != nil {
+					t.Errorf("%s was refused", f)
+				}
+			}
+			for _, f := range refused {
+				if _, err := os.Stat(filepath.Join(base, f)); err == nil {
+					t.Errorf("%s was written", f)
+				}
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ridhomujizat/lana-harness/internal/agyenv"
@@ -84,15 +85,19 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 	switch a.id {
 	case "claude-code":
 		args = []string{"-p", "--output-format", "text", "--permission-mode", mode("acceptEdits", "plan")}
+		if a.skipsPermissions(req.Role) {
+			args = []string{"-p", "--output-format", "text", "--dangerously-skip-permissions"}
+		}
 	case "codex":
 		args = []string{"exec", "--sandbox", mode("workspace-write", "read-only")}
 	case "antigravity":
 		args = []string{"--mode", mode("accept-edits", "plan")}
+		if a.skipsPermissions(req.Role) {
+			args = []string{"--dangerously-skip-permissions"}
+		}
 	case "command-code":
-		// In print mode Command Code refuses every write and shell command
-		// without --yolo. runHeadlessCLI puts such a worker in a sandbox.
 		args = []string{"--permission-mode", "plan"}
-		if req.Role == RoleWorker {
+		if a.skipsPermissions(req.Role) {
 			args = []string{"--yolo", "--trust"}
 		}
 	case "omp":
@@ -120,22 +125,15 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 
 const sandboxExec = "/usr/bin/sandbox-exec"
 
-// sandboxProfile lets a worker write only to its own folders. The git data of
-// the worktree stays read-only: Lana runs git there, outside the sandbox.
-const sandboxProfile = `(version 1)
-(allow default)
-(deny file-write*)
-(allow file-write* (subpath (param "WORK")) (subpath (param "EVIDENCE")) (subpath (param "TMP"))
-  (subpath (param "CACHE")) (subpath (param "DATA")) (subpath "/dev"))
-(deny file-write* (subpath (param "GIT")))
-`
-
-// sandboxCommand wraps a worker that runs without permission checks of its own.
+// sandboxCommand wraps a worker that runs without permission checks of its own,
+// so macOS keeps its writes inside the step's folders and the tool's own data.
+// The git data of the worktree stays read-only: Lana runs git there, outside
+// the sandbox. So do the tool's settings and hooks, which later runs obey.
 func (a *BuiltinCLIAdapter) sandboxCommand(ctx context.Context, req ExecutionRequest, bin string, args []string) (string, []string, error) {
-	if a.id != "command-code" || req.Role != RoleWorker {
+	if !a.skipsPermissions(req.Role) {
 		return bin, args, nil
 	}
-	if _, err := os.Stat(sandboxExec); err != nil {
+	if !hasSandbox() {
 		return "", nil, fmt.Errorf("%s can only work on a Mac, where Lana can limit what it writes. Choose another executor", a.name)
 	}
 	work := req.WorktreePath
@@ -149,32 +147,93 @@ func (a *BuiltinCLIAdapter) sandboxCommand(ctx context.Context, req ExecutionReq
 	if err != nil {
 		return "", nil, err
 	}
-	data := filepath.Join(home, ".commandcode")
-	if err := os.MkdirAll(data, 0o700); err != nil {
-		return "", nil, err
+	writable := []string{work, os.TempDir()}
+	if req.EvidenceDir != "" {
+		writable = append(writable, req.EvidenceDir)
 	}
 	// Compilers keep their module cache in the per-user cache folder.
-	cache := os.TempDir()
 	if out, err := exec.CommandContext(ctx, "/usr/bin/getconf", "DARWIN_USER_CACHE_DIR").Output(); err == nil && len(bytes.TrimSpace(out)) > 0 {
-		cache = string(bytes.TrimSpace(out))
+		writable = append(writable, string(bytes.TrimSpace(out)))
 	}
-	evidence := req.EvidenceDir
-	if evidence == "" {
-		evidence = work
+	var data, files, locked []string
+	switch a.id {
+	case "command-code":
+		data = []string{filepath.Join(home, ".commandcode")}
+	case "antigravity":
+		if req.AccountRef != "" {
+			home = req.AccountRef
+		}
+		data = []string{filepath.Join(home, ".gemini")}
+		locked = []string{"GEMINI.md", "config"}
+	case "claude-code":
+		// Every account shares the history in the default folder.
+		data = []string{filepath.Join(home, ".claude")}
+		if req.AccountRef != "" {
+			data = append(data, req.AccountRef)
+		} else {
+			files = []string{filepath.Join(home, ".claude.json")}
+		}
+		locked = []string{"settings.json", "settings.local.json", "CLAUDE.md", "hooks", "plugins", "skills", "agents", "commands"}
 	}
-	wrapped := []string{"-p", sandboxProfile}
-	for _, d := range [][2]string{{"WORK", work}, {"EVIDENCE", evidence}, {"TMP", os.TempDir()}, {"CACHE", cache}, {"DATA", data}} {
+	for _, dir := range data {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", nil, err
+		}
+	}
+	var params []string
+	rule := func(filter, path string) string {
+		name := fmt.Sprintf("P%d", len(params)/2)
+		params = append(params, "-D", name+"="+path)
+		return fmt.Sprintf(" (%s (param %q))", filter, name)
+	}
+	allow, deny := ` (subpath "/dev")`, ""
+	for _, dir := range append(writable, data...) {
 		// The sandbox compares real paths, and /var and /tmp are links.
-		dir, err := filepath.EvalSymlinks(d[1])
+		path, err := filepath.EvalSymlinks(dir)
 		if err != nil {
 			return "", nil, fmt.Errorf("prepare the %s sandbox: %w", a.name, err)
 		}
-		if d[0] == "WORK" {
-			wrapped = append(wrapped, "-D", "GIT="+filepath.Join(dir, ".git"))
+		allow += rule("subpath", path)
+		if dir == work {
+			deny += rule("subpath", filepath.Join(path, ".git"))
 		}
-		wrapped = append(wrapped, "-D", d[0]+"="+dir)
+		if slices.Contains(data, dir) {
+			for _, name := range locked {
+				deny += rule("subpath", filepath.Join(path, name))
+			}
+		}
 	}
-	return sandboxExec, append(append(wrapped, bin), args...), nil
+	for _, file := range files {
+		// The tool replaces this file through a neighbour with a longer name.
+		dir, err := filepath.EvalSymlinks(filepath.Dir(file))
+		if err != nil {
+			return "", nil, fmt.Errorf("prepare the %s sandbox: %w", a.name, err)
+		}
+		allow += rule("prefix", filepath.Join(dir, filepath.Base(file)))
+	}
+	profile := "(version 1)(allow default)(deny file-write*)(allow file-write*" + allow + ")(deny file-write*" + deny + ")"
+	return sandboxExec, append(append(append([]string{"-p", profile}, params...), bin), args...), nil
+}
+
+func hasSandbox() bool {
+	_, err := os.Stat(sandboxExec)
+	return err == nil
+}
+
+// skipsPermissions reports whether the tool works without asking. In print mode
+// nobody can answer: Command Code then refuses every write, Claude Code and
+// Antigravity refuse most shell commands. Codex brings its own sandbox.
+func (a *BuiltinCLIAdapter) skipsPermissions(role string) bool {
+	if role != RoleWorker {
+		return false
+	}
+	switch a.id {
+	case "command-code":
+		return true
+	case "claude-code", "antigravity":
+		return hasSandbox()
+	}
+	return false
 }
 
 func (a *BuiltinCLIAdapter) installHint() string {

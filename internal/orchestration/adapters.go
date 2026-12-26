@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"sort"
@@ -537,6 +538,10 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 	}
 	if req.EvidenceDir != "" {
 		cmd.Env = append(cmd.Env, "LANA_EVIDENCE_DIR="+req.EvidenceDir)
+	}
+	if a.id == "claude-code" {
+		// Its shell files go to /tmp by default, which the sandbox refuses.
+		cmd.Env = append(cmd.Env, "CLAUDE_CODE_TMPDIR="+os.TempDir())
 	}
 	// Stop the tool with everything it started, not only its first process.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
