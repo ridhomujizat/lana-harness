@@ -6,8 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func fakePrintClient(t *testing.T, dir, bin, script string) {
@@ -183,5 +186,47 @@ func TestExitDiagnosticKeepsTaskErrors(t *testing.T) {
 	}
 	if got := a.exitDiagnostic(errors.New("exit status 1"), work+"Not logged in. Run login.", ""); !strings.Contains(got, "needs authentication") {
 		t.Fatalf("sign-in error was missed: %s", got)
+	}
+}
+
+func TestHeadlessCloseStopsToolAndItsChildren(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fakePrintClient(t, dir, "cmd", `sleep 60 &
+echo $$ $! >pids.tmp
+mv pids.tmp pids
+wait`)
+	reg := NewAdapterRegistry()
+	RegisterDefaultAdapters(reg, nil)
+	ad, _ := reg.Get("command-code")
+	handle, err := ad.Start(t.Context(), ExecutionRequest{Role: RoleWorker, AttemptID: "close", Goal: "x", Workspace: dir, WorktreePath: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pids []string
+	for deadline := time.Now().Add(5 * time.Second); len(pids) != 2; time.Sleep(10 * time.Millisecond) {
+		data, _ := os.ReadFile(filepath.Join(dir, "pids"))
+		pids = strings.Fields(string(data))
+		if time.Now().After(deadline) {
+			t.Fatal("the tool never started")
+		}
+	}
+	ad.(*BuiltinCLIAdapter).Close()
+	status, err := ad.Wait(t.Context(), handle)
+	if err != nil || status.State == "running" || status.State == "completed" {
+		t.Fatalf("after Close = %+v, %v", status, err)
+	}
+	for _, p := range pids {
+		pid, err := strconv.Atoi(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for syscall.Kill(pid, 0) == nil {
+			if time.Now().After(deadline) {
+				t.Fatalf("process %d still runs", pid)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 }

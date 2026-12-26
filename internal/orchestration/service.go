@@ -323,6 +323,11 @@ func (s *Service) Close() {
 		cancel()
 	}
 	s.wg.Wait()
+	for _, a := range s.adapters.List() {
+		if c, ok := a.(interface{ Close() }); ok {
+			c.Close()
+		}
+	}
 	s.evidence.close()
 }
 

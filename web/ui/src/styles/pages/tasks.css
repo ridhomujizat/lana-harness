@@ -1096,7 +1096,8 @@
 /* ------------------------------------------------------------------ */
 
 .wb-tabs > .tk-toggle { margin-left: 6px; }
-.wbg-badge.tk-badge-needs { background: var(--amber-soft); color: var(--text); }
+.tk-toggle .wbg-badge { background: color-mix(in srgb, var(--blue) 26%, transparent); color: var(--text); }
+.tk-toggle .wbg-badge.tk-badge-needs { background: var(--amber-soft); color: var(--text); }
 .tk-panel-title { margin: 0 0 0 6px; font-size: 13.5px; font-weight: 600; }
 
 .tk-panel-back {

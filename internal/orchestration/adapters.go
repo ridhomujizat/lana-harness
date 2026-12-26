@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -534,6 +535,10 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 	if req.EvidenceDir != "" {
 		cmd.Env = append(cmd.Env, "LANA_EVIDENCE_DIR="+req.EvidenceDir)
 	}
+	// Stop the tool with everything it started, not only its first process.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -737,6 +742,28 @@ func (a *BuiltinCLIAdapter) GiveBack(_ context.Context, handle ExecutionHandle) 
 	}
 	st.ownerIn = false
 	return nil
+}
+
+// Close stops the runs that live inside this daemon, so no coding tool keeps
+// working after it. Workbench panes stay: only their observation ends.
+func (a *BuiltinCLIAdapter) Close() {
+	a.mu.Lock()
+	runs := make([]*cliRunState, 0, len(a.runs))
+	for _, st := range a.runs {
+		runs = append(runs, st)
+	}
+	a.mu.Unlock()
+	for _, st := range runs {
+		st.cancel()
+	}
+	timeout := time.After(3 * time.Second)
+	for _, st := range runs {
+		select {
+		case <-st.done:
+		case <-timeout:
+			return
+		}
+	}
 }
 
 func (a *BuiltinCLIAdapter) Stop(ctx context.Context, handle ExecutionHandle) error {
