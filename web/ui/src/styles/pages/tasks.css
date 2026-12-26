@@ -2,7 +2,9 @@
    tokens, so light and dark need no hardcoded theme palettes. */
 
 .tone-gray { color: var(--text-3); }
-.tone-accent { color: var(--text-brand-secondary); }
+/* Live work is blue: the brand purple is hard to read as text, and green,
+   amber and red already mean passed, needs you and failed. */
+.tone-accent, .tone-accent > .tk-glyph { color: var(--blue); }
 .tone-violet { color: var(--violet); }
 .tone-amber { color: var(--amber); }
 .tone-red { color: var(--red); }
@@ -118,8 +120,7 @@
 .tk-notice > span { flex: 1 1 220px; min-width: 0; }
 
 .tk-badge { display: inline-flex; flex: none; align-items: center; gap: 4px; }
-/* The accent is a dark fill in the dark theme, too dark for text. */
-.badge.tk-badge.accent { color: var(--text-brand-secondary); }
+.badge.tk-badge.accent { color: var(--blue); background: color-mix(in srgb, var(--blue) 16%, transparent); }
 
 .tk-status {
   display: inline-flex;
@@ -247,7 +248,7 @@
 
 .tk-edge.is-taken .tk-edge-line,
 .tk-edge.is-taken .tk-edge-tip {
-  stroke: var(--fg-brand-primary);
+  stroke: var(--blue);
 }
 
 .tk-edge.is-skipped:not(.is-taken) .tk-edge-line {
@@ -426,10 +427,10 @@
   stroke-width: 2;
 }
 
-.tk-run-track { stroke: color-mix(in srgb, var(--fg-brand-primary) 38%, transparent); }
+.tk-run-track { stroke: color-mix(in srgb, var(--blue) 38%, transparent); }
 
 .tk-run-line {
-  stroke: var(--fg-brand-primary);
+  stroke: var(--blue);
   stroke-dasharray: 16 84;
   stroke-linecap: round;
   animation: tkRun 2.6s linear infinite;
