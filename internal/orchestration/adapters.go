@@ -522,6 +522,9 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 	if err != nil {
 		return ExecutionStatus{}, err
 	}
+	if binPath, args, err = a.sandboxCommand(ctx, req, binPath, args); err != nil {
+		return ExecutionStatus{}, err
+	}
 	cmd := exec.CommandContext(ctx, binPath, args...)
 	if req.WorktreePath != "" {
 		cmd.Dir = req.WorktreePath

@@ -1,8 +1,11 @@
 package orchestration
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -86,7 +89,12 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 	case "antigravity":
 		args = []string{"--mode", mode("accept-edits", "plan")}
 	case "command-code":
-		args = []string{"--permission-mode", mode("accept-edits", "plan")}
+		// In print mode Command Code refuses every write and shell command
+		// without --yolo. runHeadlessCLI puts such a worker in a sandbox.
+		args = []string{"--permission-mode", "plan"}
+		if req.Role == RoleWorker {
+			args = []string{"--yolo", "--trust"}
+		}
 	case "omp":
 		args = []string{"-p", "--approval-mode", mode("write", "always-ask")}
 		if req.Role != RoleWorker {
@@ -108,6 +116,65 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 		args = append(args, "-p")
 	}
 	return append(args, formatScopedPrompt(req)), nil
+}
+
+const sandboxExec = "/usr/bin/sandbox-exec"
+
+// sandboxProfile lets a worker write only to its own folders. The git data of
+// the worktree stays read-only: Lana runs git there, outside the sandbox.
+const sandboxProfile = `(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write* (subpath (param "WORK")) (subpath (param "EVIDENCE")) (subpath (param "TMP"))
+  (subpath (param "CACHE")) (subpath (param "DATA")) (subpath "/dev"))
+(deny file-write* (subpath (param "GIT")))
+`
+
+// sandboxCommand wraps a worker that runs without permission checks of its own.
+func (a *BuiltinCLIAdapter) sandboxCommand(ctx context.Context, req ExecutionRequest, bin string, args []string) (string, []string, error) {
+	if a.id != "command-code" || req.Role != RoleWorker {
+		return bin, args, nil
+	}
+	if _, err := os.Stat(sandboxExec); err != nil {
+		return "", nil, fmt.Errorf("%s can only work on a Mac, where Lana can limit what it writes. Choose another executor", a.name)
+	}
+	work := req.WorktreePath
+	if work == "" {
+		work = req.Workspace
+	}
+	if work == "" {
+		return "", nil, fmt.Errorf("%s needs a project folder to work in", a.name)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", nil, err
+	}
+	data := filepath.Join(home, ".commandcode")
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		return "", nil, err
+	}
+	// Compilers keep their module cache in the per-user cache folder.
+	cache := os.TempDir()
+	if out, err := exec.CommandContext(ctx, "/usr/bin/getconf", "DARWIN_USER_CACHE_DIR").Output(); err == nil && len(bytes.TrimSpace(out)) > 0 {
+		cache = string(bytes.TrimSpace(out))
+	}
+	evidence := req.EvidenceDir
+	if evidence == "" {
+		evidence = work
+	}
+	wrapped := []string{"-p", sandboxProfile}
+	for _, d := range [][2]string{{"WORK", work}, {"EVIDENCE", evidence}, {"TMP", os.TempDir()}, {"CACHE", cache}, {"DATA", data}} {
+		// The sandbox compares real paths, and /var and /tmp are links.
+		dir, err := filepath.EvalSymlinks(d[1])
+		if err != nil {
+			return "", nil, fmt.Errorf("prepare the %s sandbox: %w", a.name, err)
+		}
+		if d[0] == "WORK" {
+			wrapped = append(wrapped, "-D", "GIT="+filepath.Join(dir, ".git"))
+		}
+		wrapped = append(wrapped, "-D", d[0]+"="+dir)
+	}
+	return sandboxExec, append(append(wrapped, bin), args...), nil
 }
 
 func (a *BuiltinCLIAdapter) installHint() string {

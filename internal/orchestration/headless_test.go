@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,12 +31,15 @@ func TestHeadlessRoleArguments(t *testing.T) {
 		{"claude-code", "claude", "-p --output-format text --permission-mode acceptEdits --model chosen", "-p --output-format text --permission-mode plan --model chosen"},
 		{"codex", "codex", "exec --sandbox workspace-write --model chosen", "exec --sandbox read-only --model chosen"},
 		{"antigravity", "agy", "--mode accept-edits --model chosen -p", "--mode plan --model chosen -p"},
-		{"command-code", "cmd", "--permission-mode accept-edits --model chosen -p", "--permission-mode plan --model chosen -p"},
+		{"command-code", "cmd", "--yolo --trust --model chosen -p", "--permission-mode plan --model chosen -p"},
 		{"omp", "omp", "-p --approval-mode write --model chosen", "-p --approval-mode always-ask --no-tools --tools read,grep --model chosen"},
 		{"dsh", "dsh", "--profile headless", "--profile headless"},
 	} {
 		for role, flags := range map[string]string{RoleWorker: tc.work, RoleReviewer: tc.review} {
 			t.Run(tc.id+"/"+role, func(t *testing.T) {
+				if tc.id == "command-code" && role == RoleWorker && runtime.GOOS != "darwin" {
+					t.Skip("this worker needs the macOS sandbox")
+				}
 				dir := t.TempDir()
 				t.Setenv("PATH", dir)
 				fakePrintClient(t, dir, tc.bin, `printf '%s\0' "$@" >args
@@ -188,13 +192,13 @@ func TestExitDiagnosticKeepsTaskErrors(t *testing.T) {
 func TestHeadlessCloseStopsToolAndItsChildren(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	fakePrintClient(t, dir, "cmd", `sleep 60 &
+	fakePrintClient(t, dir, "codex", `sleep 60 &
 echo $$ $! >pids.tmp
 mv pids.tmp pids
 wait`)
 	reg := NewAdapterRegistry()
 	RegisterDefaultAdapters(reg, nil)
-	ad, _ := reg.Get("command-code")
+	ad, _ := reg.Get("codex")
 	handle, err := ad.Start(t.Context(), ExecutionRequest{Role: RoleWorker, AttemptID: "close", Goal: "x", Workspace: dir, WorktreePath: dir})
 	if err != nil {
 		t.Fatal(err)
@@ -223,6 +227,64 @@ wait`)
 				t.Fatalf("process %d still runs", pid)
 			}
 			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}
+
+// Command Code works without its own permission checks, so macOS must keep its
+// writes inside the step's folders.
+func TestCommandCodeWorkerWritesOnlyToItsFolders(t *testing.T) {
+	base := t.TempDir()
+	dir := func(name string) string {
+		d := filepath.Join(base, name)
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	bin, work, evidence, outside := dir("bin"), dir("work (1)"), dir("evidence"), dir("outside")
+	home, tmp := dir("home"), dir("tmp")
+	dir("work (1)/.git")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("HOME", home)
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("OUTSIDE", outside)
+	fakePrintClient(t, bin, "cmd", `for f in ./own.txt "$LANA_EVIDENCE_DIR/shot.txt" "$TMPDIR/t.txt" "$HOME/.commandcode/s.txt" \
+  "$OUTSIDE/x.txt" "$HOME/.zshrc" ./.git/config; do
+  echo x 2>/dev/null >"$f"
+done
+echo done`)
+	reg := NewAdapterRegistry()
+	RegisterDefaultAdapters(reg, nil)
+	ad, _ := reg.Get("command-code")
+	handle, err := ad.Start(t.Context(), ExecutionRequest{Role: RoleWorker, AttemptID: "sandbox", Goal: "x", Workspace: work, WorktreePath: work, EvidenceDir: evidence})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := ad.Wait(t.Context(), handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "darwin" {
+		if status.State != "failed" || !strings.Contains(status.Error, "only work on a Mac") {
+			t.Fatalf("without a sandbox = %+v", status)
+		}
+		return
+	}
+	if status.State != "completed" {
+		t.Fatalf("status = %+v", status)
+	}
+	for path, want := range map[string]bool{
+		filepath.Join(work, "own.txt"):               true,
+		filepath.Join(evidence, "shot.txt"):          true,
+		filepath.Join(tmp, "t.txt"):                  true,
+		filepath.Join(home, ".commandcode", "s.txt"): true,
+		filepath.Join(outside, "x.txt"):              false,
+		filepath.Join(home, ".zshrc"):                false,
+		filepath.Join(work, ".git", "config"):        false,
+	} {
+		if _, err := os.Stat(path); (err == nil) != want {
+			t.Errorf("%s written = %v, want %v", path, err == nil, want)
 		}
 	}
 }
