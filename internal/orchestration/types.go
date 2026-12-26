@@ -515,7 +515,7 @@ type Decision struct {
 	TaskID           string     `json:"task_id"`
 	NodeID           string     `json:"node_id,omitempty"`
 	AttemptID        string     `json:"attempt_id,omitempty"`
-	Kind             string     `json:"kind"` // plan_approval|gate_approval|publish_approval|budget_exhausted|reconcile_uncertain|tool_unavailable|escalation|scope_expansion|no_applicable_steps
+	Kind             string     `json:"kind"` // plan_approval|gate_approval|publish_approval|dependency_lost|budget_exhausted|reconcile_uncertain|tool_unavailable|escalation|scope_expansion|no_applicable_steps
 	Action           string     `json:"action"`
 	Reason           string     `json:"reason"`
 	AffectedOutput   string     `json:"affected_output,omitempty"`
