@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -546,10 +545,6 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 		// Its shell files go to /tmp by default, which the sandbox refuses.
 		cmd.Env = append(cmd.Env, "CLAUDE_CODE_TMPDIR="+os.TempDir())
 	}
-	// Stop the tool with everything it started, not only its first process.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 2 * time.Second
 	var stderr bytes.Buffer
 	stdout := &eventReader{log: req.Log}
 	cmd.Stdout = stdout
@@ -561,7 +556,7 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 		}
 	}
 	started := time.Now()
-	if err := cmd.Run(); err != nil {
+	if err := runWithTree(cmd, 2*time.Second); err != nil {
 		return ExecutionStatus{
 			State: "failed",
 			Error: a.exitDiagnostic(err, stdout.text(), stderr.String()),

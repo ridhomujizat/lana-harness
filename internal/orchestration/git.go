@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/ridhomujizat/lana-harness/internal/workbench/gitinfo"
@@ -872,15 +871,10 @@ func (m *WorkspaceManager) RunVerificationCommand(ctx context.Context, dir, comm
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	// A test runner starts more processes. End them all, and do not wait for
-	// one that still holds the output.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = time.Second
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	err := cmd.Run()
+	err := runWithTree(cmd, time.Second)
 	text := RedactSensitive(strings.TrimSpace(out.String()))
 	fullOutput := text
 	if len(text) > 4000 {
