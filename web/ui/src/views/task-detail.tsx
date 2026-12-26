@@ -578,14 +578,21 @@ function Overview({
 
   const onFiles = task.changed_files.length ? () => onTab("files") : undefined;
 
+  /* A question comes first, except one about the list, which follows the list. */
+  const reviewing = isReviewDecision(decision);
+  const question = decision ? (
+    <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={onFiles} />
+  ) : null;
+
   return (
     <>
       <TaskResult feed={feed} task={task} onFiles={onFiles} />
+      {reviewing ? null : question}
       {!!task.done_when?.length && <>
         <DoneList task={task} feed={feed} labelOf={labelOf} panel />
         <div className="dw-actions"><EditList task={task} feed={feed} panel /></div>
       </>}
-      {decision ? <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={onFiles} /> : null}
+      {reviewing ? question : null}
       {task.state === "failed" ? (
         <InlineError>{task.reason ? plainReason(task.reason) : "A step failed and could not recover. Retry it, change the plan, or cancel the task."}</InlineError>
       ) : null}

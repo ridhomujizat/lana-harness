@@ -145,6 +145,14 @@ describe("a result that needs the owner", () => {
     await waitFor(() => expect(feed.decide).toHaveBeenCalledWith(task, task.decisions[0], "reject", "Make it blue"));
   });
 
+  it("asks above the Done when list", () => {
+    const listed = { ...waiting({}), done_when: done({ done_when: [{ id: "a", text: "Tests pass", check: { kind: "command", command: "npm test" } }] }).done_when };
+    const { container } = render(<TaskDetail feed={feedOf()} task={listed} tab="overview" onTab={vi.fn()} />);
+    const text = container.textContent ?? "";
+    expect(text).toContain("Tests pass");
+    expect(text.indexOf("Use this result")).toBeLessThan(text.indexOf("Tests pass"));
+  });
+
   it("names the owner's unsaved changes", () => {
     const task = waiting({ kind: "git_integration", action: "save_owner_changes", reason: "The result changes files that you also changed: a.txt.", choices: ["save", "keep"] });
     render(<DecisionCard feed={feedOf()} task={task} decision={task.decisions[0]!} />);
