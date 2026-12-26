@@ -100,7 +100,9 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 			args = []string{"--dangerously-skip-permissions"}
 		}
 	case "command-code":
-		args = []string{"--permission-mode", "plan"}
+		// Both modes only read. "plan" ends the whole run at the first refused
+		// call, such as a look at the evidence folder, and gives no answer.
+		args = []string{"--permission-mode", "dont-ask"}
 		if a.skipsPermissions(req.Role) {
 			args = []string{"--yolo", "--trust"}
 		}

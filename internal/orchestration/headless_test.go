@@ -32,7 +32,7 @@ func TestHeadlessRoleArguments(t *testing.T) {
 		{"claude-code", "claude", "-p --output-format stream-json --verbose --dangerously-skip-permissions --model chosen", "-p --output-format stream-json --verbose --permission-mode plan --model chosen"},
 		{"codex", "codex", "exec --sandbox workspace-write --model chosen", "exec --sandbox read-only --model chosen"},
 		{"antigravity", "agy", "--dangerously-skip-permissions --model chosen --output-format stream-json -p", "--mode plan --model chosen --output-format stream-json -p"},
-		{"command-code", "cmd", "--yolo --trust --model chosen --output-format json -p", "--permission-mode plan --model chosen --output-format json -p"},
+		{"command-code", "cmd", "--yolo --trust --model chosen --output-format json -p", "--permission-mode dont-ask --model chosen --output-format json -p"},
 		{"omp", "omp", "-p --approval-mode write --model chosen", "-p --approval-mode always-ask --no-tools --tools read,grep --model chosen"},
 		{"dsh", "dsh", "--profile headless", "--profile headless"},
 	} {
