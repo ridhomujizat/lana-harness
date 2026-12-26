@@ -1,4 +1,5 @@
 import { DoneList, DonePanel, EditList, roundText, switchTaskView } from "./task-done-when";
+import { effortName } from "./effort";
 import { isReviewDecision } from "./task-review-decision";
 import { proofTab, TaskProof } from "./task-proof";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -928,6 +929,7 @@ function NodeDetail({
                 <dl>
                   <Fact label="Agent" value={a.agent ? labelOf(a.agent) : ""} />
                   <Fact label="Model" value={a.model} />
+                  <Fact label="Effort" value={effortName(a.effort ?? "")} />
                   <Fact label="Provider" value={a.provider} />
                   <Fact label="Account" value={a.account} />
                   <Fact label="Device" value={a.device} />

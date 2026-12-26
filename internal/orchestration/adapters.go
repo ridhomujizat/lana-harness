@@ -58,6 +58,7 @@ type ExecutionRequest struct {
 	AgentName          string            `json:"agent_name,omitempty"`
 	ProviderID         string            `json:"provider_id,omitempty"`
 	ModelID            string            `json:"model_id,omitempty"`
+	Effort             string            `json:"effort,omitempty"`
 	AccountRef         string            `json:"-"` // resolved local account reference; never logged or serialized
 	AccountLabel       string            `json:"account_label,omitempty"`
 	DeviceID           string            `json:"device_id,omitempty"`
@@ -1035,6 +1036,34 @@ func ValidateRolePolicy(policy *RolePolicy, catalog []ChoiceCatalogItem, localDe
 		return codedErr(ErrInvalidPolicy, "invalid_policy", fmt.Sprintf("fixed_choice_id %q is not in choices", policy.FixedChoiceID), nil)
 	}
 	return nil
+}
+
+// choiceModel finds a model of the agent by its id or address.
+func choiceModel(item ChoiceCatalogItem, providerID, modelID string) (ChoiceModelInfo, bool) {
+	for _, m := range item.Models {
+		if (m.ID == modelID || m.Address == modelID) && (providerID == "" || m.ProviderID == "" || m.ProviderID == providerID) {
+			return m, true
+		}
+	}
+	return ChoiceModelInfo{}, false
+}
+
+// validateChoiceEffort refuses a reasoning effort that the picked model does
+// not have. Without a model, some model of the agent must have it.
+func validateChoiceEffort(item ChoiceCatalogItem, providerID, modelID, effort string) error {
+	models := item.Models
+	if modelID != "" {
+		m, _ := choiceModel(item, providerID, modelID)
+		models = []ChoiceModelInfo{m}
+	}
+	if effort == "" || slices.ContainsFunc(models, func(m ChoiceModelInfo) bool { return slices.Contains(m.Efforts, effort) }) {
+		return nil
+	}
+	return codedErr(ErrIncompatibleChoice, "incompatible_effort", fmt.Sprintf("reasoning effort %q is not offered by %q", effort, item.Name), map[string]any{
+		"profile_id": item.ProfileID,
+		"model_id":   modelID,
+		"effort":     effort,
+	})
 }
 
 func validateChoiceModelAndAccount(ch StageChoice, item ChoiceCatalogItem, localDeviceID string) error {

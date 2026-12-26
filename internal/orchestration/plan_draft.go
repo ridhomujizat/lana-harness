@@ -86,11 +86,11 @@ func (s *Service) addPlanningStep(ctx context.Context, scope Scope, task *Task, 
 	task.Plan.Nodes = append([]PlanNode{node}, task.Plan.Nodes...)
 }
 
-// useCoordinatorModel gives the model that the owner picked for the coordinator
+// useCoordinatorModel gives the model and effort that the owner picked for the coordinator
 // to every step that runs on the coordinator's own agent. A step whose stage
 // names its agents keeps what the stage says.
 func (s *Service) useCoordinatorModel(ctx context.Context, scope Scope, task *Task, stages []Stage) {
-	if task.CoordinatorModelID == "" {
+	if task.CoordinatorModelID == "" && task.CoordinatorEffort == "" {
 		return
 	}
 	catalog, err := s.ListChoices(ctx, scope, "", "")
@@ -110,7 +110,7 @@ func (s *Service) useCoordinatorModel(ctx context.Context, scope Scope, task *Ta
 		if n.ProfileID != lead.ProfileID || n.Pinned || chosen && n.Kind != planNodeKind {
 			continue
 		}
-		n.ProviderID, n.ModelID = task.CoordinatorProviderID, task.CoordinatorModelID
+		n.ProviderID, n.ModelID, n.Effort = task.CoordinatorProviderID, task.CoordinatorModelID, task.CoordinatorEffort
 	}
 }
 

@@ -37,6 +37,7 @@ type CreateTaskRequest struct {
 	// A model for the coordinator of this task only, from its choice list.
 	CoordinatorProviderID string            `json:"coordinator_provider_id,omitempty"`
 	CoordinatorModelID    string            `json:"coordinator_model_id,omitempty"`
+	CoordinatorEffort     string            `json:"coordinator_effort,omitempty"`
 	Reviewer              string            `json:"reviewer,omitempty"`
 	Workspace             string            `json:"workspace,omitempty"`
 	Plan                  *Plan             `json:"plan,omitempty"`
@@ -310,6 +311,10 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 					mu.Unlock()
 					return Task{}, err
 				}
+				if err := validateChoiceEffort(matched, req.CoordinatorProviderID, req.CoordinatorModelID, req.CoordinatorEffort); err != nil {
+					mu.Unlock()
+					return Task{}, err
+				}
 			} else if strings.TrimSpace(req.Coordinator) != "" || (coordinator != "" && coordinator != "lana" && coordinator != "claude-code") {
 				mu.Unlock()
 				return Task{}, codedErr(ErrIncompatibleChoice, "unknown_agent", fmt.Sprintf("coordinator %q is not authorized or does not exist in this scope", coordinator), map[string]any{"coordinator": coordinator})
@@ -385,6 +390,7 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		Coordinator:           coordinator,
 		CoordinatorProviderID: req.CoordinatorProviderID,
 		CoordinatorModelID:    req.CoordinatorModelID,
+		CoordinatorEffort:     req.CoordinatorEffort,
 		Reviewer:              reviewer,
 		Autonomy:              autonomy,
 		PlanRevision:          1,
@@ -2474,6 +2480,10 @@ func (s *Service) applyPlanStepEdit(
 		old.DependsOn = converted.DependsOn
 		old.ExpectedOutputs = converted.ExpectedOutputs
 		old.Assignee = converted.Assignee
+		if old.ProfileID != converted.ProfileID {
+			// The model belonged to the agent that had the step before.
+			old.ProviderID, old.ModelID, old.Effort = converted.ProviderID, converted.ModelID, converted.Effort
+		}
 		old.ProfileID = converted.ProfileID
 		old.ChoiceID = converted.ChoiceID
 		old.Checks = converted.Checks

@@ -349,6 +349,14 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 			node.Assignee = resolved.ProfileID
 		}
 		node.ChoiceID = resolved.ChoiceID
+		if node.ProfileID != resolved.ProfileID || node.ModelID != "" && node.ModelID != resolved.ModelID {
+			node.Effort = ""
+		}
+		if item, ok := canonicalProfileMatch(catalog, resolved.ProfileID); ok && node.Effort == "" && resolved.Executor == "antigravity" {
+			// agy has no model without an effort.
+			m, _ := choiceModel(item, resolved.ProviderID, resolved.ModelID)
+			node.Effort = m.DefaultEffort
+		}
 		node.ProfileID = resolved.ProfileID
 		node.ProviderID = resolved.ProviderID
 		node.ModelID = resolved.ModelID
@@ -405,6 +413,7 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 			ChoiceID:             resolved.ChoiceID,
 			ProviderID:           resolved.ProviderID,
 			ModelID:              resolved.ModelID,
+			Effort:               node.Effort,
 			AccountLabel:         resolved.AccountLabel,
 			AccountRef:           resolved.AccountRef,
 			AssignmentReason:     resolved.Reason,
@@ -671,6 +680,7 @@ func (s *Service) runLocalNodeAttempt(
 		AgentName:          assignment.AgentName,
 		ProviderID:         assignment.ProviderID,
 		ModelID:            assignment.ModelID,
+		Effort:             att.Effort,
 		AccountRef:         assignment.AccountRef,
 		AccountLabel:       assignment.AccountLabel,
 		DeviceID:           s.LocalDeviceID(),
@@ -946,6 +956,7 @@ func (s *Service) runRemoteNodeAttempt(
 		ProfileID:          att.ProfileID,
 		ProviderID:         att.ProviderID,
 		ModelID:            att.ModelID,
+		Effort:             att.Effort,
 		WorkspacePath:      remoteWorkspace,
 		BaseRef:            att.BaseRef,
 		Title:              node.Title,
@@ -2807,7 +2818,7 @@ func canReuseSourceSession(ctx context.Context, task Task, node PlanNode, resolv
 	if node.Pinned && !node.AdoptedCallerSession {
 		return false
 	}
-	if !node.AdoptedCallerSession && (node.ModelID != "" || node.AccountRef != "") {
+	if !node.AdoptedCallerSession && (node.ModelID != "" || node.Effort != "" || node.AccountRef != "") {
 		return false
 	}
 	if cli, ok := adapter.(*BuiltinCLIAdapter); ok {

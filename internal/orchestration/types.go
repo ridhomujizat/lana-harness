@@ -366,6 +366,7 @@ type PlanNode struct {
 	ProfileID            string         `json:"profile_id,omitempty"`
 	ProviderID           string         `json:"provider_id,omitempty"`
 	ModelID              string         `json:"model_id,omitempty"`
+	Effort               string         `json:"effort,omitempty"`
 	AccountLabel         string         `json:"account_label,omitempty"`
 	AccountRef           string         `json:"-"` // never leak local ref in public task snapshots
 	DeviceID             string         `json:"device_id,omitempty"`
@@ -436,6 +437,7 @@ type Attempt struct {
 	ChoiceID             string            `json:"choice_id,omitempty"`
 	ProviderID           string            `json:"provider_id,omitempty"`
 	ModelID              string            `json:"model_id,omitempty"`
+	Effort               string            `json:"effort,omitempty"`
 	AccountLabel         string            `json:"account_label,omitempty"`
 	AccountRef           string            `json:"-"` // never serialize sensitive account binding
 	AssignmentReason     string            `json:"assignment_reason,omitempty"`
@@ -557,6 +559,7 @@ type Task struct {
 	// the agent's own model.
 	CoordinatorProviderID string         `json:"coordinator_provider_id,omitempty"`
 	CoordinatorModelID    string         `json:"coordinator_model_id,omitempty"`
+	CoordinatorEffort     string         `json:"coordinator_effort,omitempty"`
 	Reviewer              string         `json:"reviewer,omitempty"`
 	Autonomy              AutonomyMode   `json:"autonomy"`
 	PlanRevision          int            `json:"plan_revision"`
@@ -811,6 +814,10 @@ type ChoiceModelInfo struct {
 	Address    string `json:"address,omitempty"`
 	Name       string `json:"name"`
 	Available  bool   `json:"available"`
+
+	// Efforts are the reasoning effort levels of the model, if it has any.
+	Efforts       []string `json:"efforts,omitempty"`
+	DefaultEffort string   `json:"default_effort,omitempty"`
 }
 
 // ChoiceCatalogItem is returned by GET /orchestration/choices.

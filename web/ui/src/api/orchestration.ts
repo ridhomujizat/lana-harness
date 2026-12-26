@@ -86,6 +86,7 @@ export interface TaskAttempt {
   agent: string;
   provider: string;
   model: string;
+  effort?: string;
   account: string;
   device: string;
   /* Why the lead picked this assignment. */
@@ -323,6 +324,9 @@ export interface ChoiceModel {
   provider_id: string;
   model_id: string;
   label: string;
+  /* The reasoning effort levels of the model; none when it has no levels. */
+  efforts?: string[];
+  default_effort?: string;
 }
 
 export interface ChoiceAccount {
@@ -525,6 +529,7 @@ function normalizeAttempt(value: unknown): TaskAttempt {
     agent: r.executor === "lana" ? agentOf(profile) : r.executor === "owner" ? "You" : profile,
     provider: str(r.provider, r.provider_id),
     model: str(r.model, r.model_id),
+    effort: str(r.effort),
     account: str(r.account_label),
     device: str(r.device_name, r.device_id),
     reason: str(r.assignment_reason, r.reason),
@@ -961,7 +966,10 @@ function normalizeProfileChoice(value: unknown): ProfileChoice {
       if (typeof item === "string") return { provider_id: "", model_id: item, label: item };
       const m = rec(item);
       const id = str(m.model_id, m.id);
-      return { provider_id: str(m.provider_id), model_id: id, label: str(m.label, m.name, id) };
+      return {
+        provider_id: str(m.provider_id), model_id: id, label: str(m.label, m.name, id),
+        efforts: texts(m.efforts), default_effort: str(m.default_effort),
+      };
     }),
     accounts: list(r.accounts).map((item) => {
       const a = rec(item);
@@ -1127,9 +1135,10 @@ export interface NewTask {
   autonomy?: Autonomy;
   /* The agent that coordinates; omitted uses the default of the scope. */
   coordinator?: string;
-  /* A model for that agent in this task only. */
+  /* A model and reasoning effort for that agent in this task only. */
   coordinator_provider_id?: string;
   coordinator_model_id?: string;
+  coordinator_effort?: string;
   /* false keeps it in the first stage until the owner starts it. */
   start?: boolean;
 }

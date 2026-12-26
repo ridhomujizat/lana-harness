@@ -98,6 +98,26 @@ echo done`)
 	}
 }
 
+func TestHeadlessEffortArguments(t *testing.T) {
+	for id, want := range map[string]string{
+		"claude-code":  "--model chosen --effort high",
+		"codex":        `--model chosen -c model_reasoning_effort="high"`,
+		"antigravity":  "--model chosen-high",
+		"command-code": "--model chosen --effort high",
+		"omp":          "--model chosen --thinking high",
+	} {
+		ad := NewCLIAdapter(id, id, "fake", AdapterCapabilities{}, nil)
+		args, err := ad.headlessArgs(ExecutionRequest{Role: RoleReviewer, ModelID: "chosen", Effort: "high"})
+		if got := strings.Join(args, " "); err != nil || !strings.Contains(got, want+" ") {
+			t.Errorf("%s: args = %q, %v; want %q", id, got, err, want)
+		}
+	}
+	ad := NewCLIAdapter("dsh", "dsh", "fake", AdapterCapabilities{}, nil)
+	if _, err := ad.headlessArgs(ExecutionRequest{Role: RoleReviewer, Effort: "high"}); err == nil {
+		t.Error("dsh took an effort it cannot use")
+	}
+}
+
 func TestHeadlessRefusesPinsBeforeStart(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)

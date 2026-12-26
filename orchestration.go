@@ -177,6 +177,11 @@ func (rt *Runtime) runNativeOrchestrationAttempt(ctx context.Context, req orches
 			return orchestration.ExecutionStatus{}, fmt.Errorf("apply model override %q for %s: %w", modelAddr, agentName, err)
 		}
 	}
+	if req.Effort != "" {
+		if err := rt.registry.SetReasoningEffort(ctx, info.ID, req.Effort); err != nil {
+			return orchestration.ExecutionStatus{}, fmt.Errorf("apply reasoning effort %q for %s: %w", req.Effort, agentName, err)
+		}
+	}
 
 	var prompt strings.Builder
 	fmt.Fprintf(&prompt, "Task: %s\nNode: %s (%s)\nGoal: %s\n", req.TaskID, req.Title, req.Role, req.Goal)
@@ -548,6 +553,9 @@ func convertRouterModels(provider string, in []router.ModelInfo) []orchestration
 			Address:    m.Address,
 			Name:       m.Name,
 			Available:  true,
+
+			Efforts:       m.Efforts,
+			DefaultEffort: m.DefaultEffort,
 		})
 	}
 	return out

@@ -166,11 +166,11 @@ func TestCoordinatorModelForOneTask(t *testing.T) {
 	reg.Register(newFakeAdapter("lead", fullCaps(false), nil))
 	reg.Register(newFakeAdapter("worker", fullCaps(false), nil))
 	s := NewService(ServiceOptions{Adapters: reg, DisableAutoExec: true, Catalog: &testCatalog{models: map[string][]ChoiceModelInfo{
-		"lead": {{ID: "opus", ProviderID: "lead"}, {ID: "sonnet", ProviderID: "lead"}},
+		"lead": {{ID: "opus", ProviderID: "lead", Efforts: []string{"low", "high"}}, {ID: "sonnet", ProviderID: "lead"}},
 	}}})
 	t.Cleanup(s.Close)
 	scope := taskActionScope(t, s)
-	req := CreateTaskRequest{Title: "Page", Brief: "Make a page", Coordinator: "lead", CoordinatorProviderID: "lead", CoordinatorModelID: "opus", Reviewer: "worker", DraftPlan: true}
+	req := CreateTaskRequest{Title: "Page", Brief: "Make a page", Coordinator: "lead", CoordinatorProviderID: "lead", CoordinatorModelID: "opus", CoordinatorEffort: "high", Reviewer: "worker", DraftPlan: true}
 	task, err := s.CreateTask(t.Context(), scope, "owner", req)
 	if err != nil {
 		t.Fatal(err)
@@ -178,6 +178,8 @@ func TestCoordinatorModelForOneTask(t *testing.T) {
 	for id, want := range map[string]string{planNodeID: "opus", StageInProgress: "opus", "review": ""} {
 		if n := findPlanNode(task.Plan.Nodes, id); n.ModelID != want {
 			t.Errorf("step %q runs on model %q, want %q", id, n.ModelID, want)
+		} else if (n.Effort == "high") != (want != "") {
+			t.Errorf("step %q runs with effort %q", id, n.Effort)
 		}
 	}
 
@@ -195,7 +197,11 @@ func TestCoordinatorModelForOneTask(t *testing.T) {
 		}
 	}
 
-	req.CoordinatorModelID = "gpt"
+	req.CoordinatorEffort = "max"
+	if _, err := s.CreateTask(t.Context(), scope, "owner", req); err == nil || !strings.Contains(err.Error(), "not offered") {
+		t.Fatalf("an effort the model does not have: err = %v", err)
+	}
+	req.CoordinatorModelID, req.CoordinatorEffort = "gpt", ""
 	if _, err := s.CreateTask(t.Context(), scope, "owner", req); err == nil || !strings.Contains(err.Error(), "not compatible") {
 		t.Fatalf("a model of another agent: err = %v", err)
 	}

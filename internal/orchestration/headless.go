@@ -112,15 +112,30 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 			args = append(args, "--no-tools", "--tools", "read,grep")
 		}
 	case "dsh":
-		if req.ModelID != "" {
+		if req.ModelID != "" || req.Effort != "" {
 			return nil, fmt.Errorf("dsh cannot use a pinned model. Remove the model pin")
 		}
 		args = []string{"--profile", "headless"}
 	default:
 		return nil, fmt.Errorf("executor %s does not support direct headless dispatch", a.id)
 	}
-	if req.ModelID != "" {
-		args = append(args, "--model", req.ModelID)
+	model, effort := req.ModelID, req.Effort
+	if a.id == "antigravity" && model != "" && effort != "" {
+		// agy lists one model per effort, such as gemini-4-neon-high.
+		model, effort = model+"-"+effort, ""
+	}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	if effort != "" {
+		switch a.id {
+		case "codex":
+			args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))
+		case "omp":
+			args = append(args, "--thinking", effort)
+		default:
+			args = append(args, "--effort", effort)
+		}
 	}
 	switch a.id {
 	case "command-code":

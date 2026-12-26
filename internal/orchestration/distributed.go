@@ -43,6 +43,7 @@ type RemoteDispatchRequest struct {
 	ProfileID          string            `json:"profile_id"`
 	ProviderID         string            `json:"provider_id,omitempty"`
 	ModelID            string            `json:"model_id,omitempty"`
+	Effort             string            `json:"effort,omitempty"`
 	WorkspacePath      string            `json:"workspace_path"`
 	BaseRef            string            `json:"base_ref,omitempty"`
 	RequiredInputs     map[string]string `json:"required_inputs,omitempty"`
@@ -286,6 +287,7 @@ func (r *RemoteExecutor) HandleDispatch(ctx context.Context, req RemoteDispatchR
 			ProfileID:          req.ProfileID,
 			ProviderID:         req.ProviderID,
 			ModelID:            req.ModelID,
+			Effort:             req.Effort,
 			DeviceID:           r.svc.LocalDeviceID(),
 			Title:              req.Title,
 			Goal:               req.Goal,
