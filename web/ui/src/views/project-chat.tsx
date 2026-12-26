@@ -211,6 +211,15 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
 
   const sessionFooter = useProjectSessionTasks(project);
 
+  /* A link without a chat opens the agent's newest one, the row the rail
+     marks. */
+  const newestChat = chats
+    .filter((chat) => chat.agent === agent)
+    .reduce<ProjectChat | undefined>(
+      (best, chat) => (!best || chat.updated_at > best.updated_at ? chat : best),
+      undefined
+    )?.session_id;
+
   /* The room row gives the timeline its color, title and presence; a room that
      has not loaded yet still renders a usable shell. */
   const fallbackRoom = useMemo<RoomRow>(
@@ -296,8 +305,12 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
       const presence = byName[chat.agent]?.presence;
       const newest = latest.get(chat.agent) === chat;
       const live = presence?.session_id ? presence.session_id === chat.session_id : newest;
-      const effectiveStatus =
-        isGroup && live && presence?.state === "working" && chat.status !== "waiting_input"
+      /* A turn that waits for an approval still has the status "running". */
+      const waitsForOwner =
+        presence?.state === "waiting" && presence.session_id === chat.session_id;
+      const effectiveStatus = waitsForOwner
+        ? "waiting_input"
+        : isGroup && live && presence?.state === "working" && chat.status !== "waiting_input"
           ? "running"
           : chat.status;
       const bucket: RailBucket =
@@ -465,7 +478,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
           key={project.id + ":" + agent}
           room={room}
           project={project.id}
-          focusSession={sessionId}
+          focusSession={sessionId || newestChat}
           readOnlyReason={readOnlyReason}
           sessionFooter={sessionFooter}
         />

@@ -507,6 +507,29 @@ describe("Mentions from the panel (REQ-PJ-034)", () => {
   });
 });
 
+describe("One project chat at a time (REQ-PJ-026)", () => {
+  it("shows only the picked chat, not the project's other chats", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [
+        segment({ session_id: "s1", created_at: 1000, updated_at: 2000, project: "postmen" }),
+        segment({ session_id: "s2", created_at: 3000, updated_at: 4000, project: "postmen" }),
+      ],
+      has_more: false,
+    });
+    vi.mocked(listEvents).mockImplementation(async (sessionId) =>
+      sessionId === "s1"
+        ? { events: [userText(1, "t1", "Start the task")], last_seq: 1 }
+        : { events: [userText(1, "t2", "Another chat")], last_seq: 1 }
+    );
+
+    render(<RoomView room={room()} project="postmen" focusSession="s1" />);
+
+    expect(await screen.findByText("Start the task")).toBeTruthy();
+    expect(screen.queryByText("Another chat")).toBeNull();
+    expect(vi.mocked(listEvents).mock.calls.some(([id]) => id === "s2")).toBe(false);
+  });
+});
+
 describe("Session footer slot (Spec 99)", () => {
   it("places a session footer at the end of its own session inside the timeline, before any later session", async () => {
     vi.mocked(roomSegments).mockResolvedValue({

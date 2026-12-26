@@ -32,7 +32,7 @@ vi.mock("./project-tasks", () => ({
   ),
 }));
 const presenceMock = vi.hoisted(() => ({
-  byName: {} as Record<string, { presence?: { state?: string } }>,
+  byName: {} as Record<string, { presence?: { state?: string; session_id?: string } }>,
 }));
 vi.mock("./presence", () => ({
   useRooms: () => ({
@@ -311,6 +311,22 @@ describe("Project chat tasks (spec 99)", () => {
 });
 
 describe("Project chat rail groups (Spec 94 wave 2)", () => {
+  it("puts the chat that waits for an approval in Needs you", async () => {
+    vi.mocked(listProjectChats).mockResolvedValue([
+      chat({ session_id: "s1", title: "Runs a command", status: "running", updated_at: 20 }),
+      chat({ session_id: "s2", title: "Other chat", status: "idle", updated_at: 10 }),
+    ]);
+    presenceMock.byName = {
+      "ui-designer": { presence: { state: "waiting", session_id: "s1" } },
+    };
+    render(<ProjectChatView project={project()} agent="ui-designer" sessionId="s2" />);
+
+    const waiting = await screen.findByRole("link", { name: /Runs a command/ });
+    expect(waiting.textContent).toContain("Needs you");
+    expect(screen.getByRole("link", { name: /Other chat/ }).textContent).not.toContain("Needs you");
+    presenceMock.byName = {};
+  });
+
   it("lists a group chat with its avatar stack and links to the group room", async () => {
     vi.mocked(listProjectGroups).mockResolvedValue([
       {

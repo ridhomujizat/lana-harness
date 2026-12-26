@@ -57,6 +57,33 @@ func TestProjectPromptSectionInPrompt(t *testing.T) {
 	}
 }
 
+// A project's recent work goes into the turn context, not the prompt head, and
+// comes again only after it changed.
+func TestProjectRecentInTurnContext(t *testing.T) {
+	home := projectHome(t)
+	h := newHarness(t, mock.Script{Responses: []mock.Response{textResponse("ok"), textResponse("ok"), textResponse("ok")}},
+		map[string]core.AgentConfig{"assistant": {Provider: "mock", Model: "m"}})
+	projectWorkspaceSession(t, h, home)
+	recent := "- task TD-2: running"
+	h.reg.SetProjectHooks(func(context.Context, core.SessionInfo) ProjectPrompt {
+		return ProjectPrompt{Section: "# Project: alpha", Recent: recent}
+	}, nil)
+
+	for _, step := range []struct {
+		recent string
+		want   bool
+	}{{"- task TD-2: running", true}, {"- task TD-2: running", false}, {"- task TD-2: done", true}} {
+		recent = step.recent
+		h.run(t, "hi")
+		if got := strings.Contains(userText(h.lastUserMessage(t)), step.recent); got != step.want {
+			t.Fatalf("context has %q = %v, want %v", step.recent, got, step.want)
+		}
+	}
+	if strings.Contains(h.systemPrompts(t)[0], "TD-2") {
+		t.Fatal("recent work is in the prompt head")
+	}
+}
+
 // REQ-PJ-005: the "lana" instructions source drops context-file discovery from
 // the prompt and from the per-tool-call tracker.
 func TestProjectDisableContextFiles(t *testing.T) {

@@ -326,6 +326,13 @@ function byUpdatedAt(left: Segment, right: Segment): number {
   return left.updated_at - right.updated_at;
 }
 
+/* The sessions of a page whose messages are shown: the picked project chat
+   only, or every one when no chat is picked. */
+function shownSessionIds(list: Segment[], focus?: string): string[] {
+  const ids = list.map((segment) => segment.session_id);
+  return focus ? ids.filter((id) => id === focus) : ids;
+}
+
 /* Merge a freshly loaded page into the loaded segments by session id, keeping
    the ascending updated_at order. */
 function mergeSegments(current: Segment[], incoming: Segment[]): Segment[] {
@@ -684,7 +691,9 @@ export interface RoomViewProps {
   /* Spec 94 REQ-PJ-026: load only this project's topics, send every message
      with it, and lock the composer chip to it. */
   project?: string;
-  /* Spec 94 REQ-PJ-026: bring this topic into view once it loads. */
+  /* Spec 94 REQ-PJ-026: the project chat to show. Only its messages are
+     listed: each chat has its own memory, so a merged list would read as one
+     conversation that the agent does not remember. */
   focusSession?: string;
   readOnlyReason?: string;
   /* Spec 95 REQ-MDV-041 / MD·8: keep an open remote chat readable when its
@@ -1051,7 +1060,7 @@ export function RoomView({
             : list
         );
         setHasMore(Boolean(page.has_more));
-        return loadEvents(list.map((segment) => segment.session_id));
+        return loadEvents(shownSessionIds(list, project ? focusSession : ""));
       })
       .then(() => {
         if (alive) {
@@ -1379,13 +1388,13 @@ export function RoomView({
         ) {
           finishLive();
         }
-        return loadEvents(list.map((segment) => segment.session_id));
+        return loadEvents(shownSessionIds(list, project ? focusSession : ""));
       })
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, [lastSession, room.name, room.device, offline, loadEvents, finishLive, projectQuery]);
+  }, [lastSession, room.name, room.device, offline, loadEvents, finishLive, projectQuery, project, focusSession]);
 
   /* The live tail streams the newest segment exactly like the session view. It
      opens only once that segment's events have loaded and resumes from the
@@ -1636,10 +1645,11 @@ export function RoomView({
     const liveIds = new Set<string>();
     /* Spec 85 REQ-ARC-005: a segment last updated at or before the clear is
        gone from the timeline. */
-    const shownSegments =
-      clearedAt > 0
-        ? segments.filter((segment) => Number(segment.updated_at) > clearedAt)
-        : segments;
+    const shownSegments = segments.filter(
+      (segment) =>
+        (clearedAt <= 0 || Number(segment.updated_at) > clearedAt) &&
+        (!project || !focusSession || segment.session_id === focusSession)
+    );
     for (let index = 0; index < shownSegments.length; index += 1) {
       const segment = shownSegments[index];
       if (!segment) {
@@ -1757,7 +1767,7 @@ export function RoomView({
       }
     }
     return finalNodes;
-  }, [segments, events, activeSessionId, turnRunning, liveTurnId, liveStartedAt, clearedAt, hasSessionFooter]);
+  }, [segments, events, activeSessionId, turnRunning, liveTurnId, liveStartedAt, clearedAt, hasSessionFooter, project, focusSession]);
 
   useStickToBottom(scrollRef, stickRef);
 
@@ -1856,7 +1866,7 @@ export function RoomView({
       }
       setSegments((current) => mergeSegments(current, older));
       setHasMore(Boolean(page.has_more));
-      await loadEvents(older.map((segment) => segment.session_id));
+      await loadEvents(shownSessionIds(older, project ? focusSession : ""));
     } catch (failure: unknown) {
       /* Stop auto-paging on error; the user can retry manually or scroll again. */
       setOlderError(errorMessage(failure));
@@ -1872,6 +1882,8 @@ export function RoomView({
     room.name,
     room.device,
     projectQuery,
+    project,
+    focusSession,
     loadEvents,
   ]);
 
@@ -1998,7 +2010,7 @@ export function RoomView({
     }
     stickRef.current =
       node.scrollHeight - node.scrollTop - node.clientHeight < STICK_THRESHOLD;
-    if (node.scrollTop <= 0 && hasMore && !loadingOlder) {
+    if (node.scrollTop <= 0 && hasMore && !loadingOlder && !focusedSegment) {
       void loadOlder();
     }
   }
@@ -3592,7 +3604,7 @@ export function RoomView({
       ) : null}
 
       <div className="room-timeline-scroll" ref={scrollRef} onScroll={onScroll}>
-        {!loading && nodes.length === 0 && visibleQueued.length === 0 ? (
+        {!loading && !focusResolving && nodes.length === 0 && visibleQueued.length === 0 ? (
           clearedAt > 0 ? (
             <RoomCleared room={room} team={team} teamFaces={teamFaces} />
           ) : (

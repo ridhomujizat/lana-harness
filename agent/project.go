@@ -12,6 +12,10 @@ type ProjectPrompt struct {
 	// Section is the rendered project section: the project and its folder,
 	// its lead and members, and where its attachments live.
 	Section string
+	// Recent lists the project's other chats and its tasks. It goes into the
+	// turn <context> block when it changed since the session's last turn, so a
+	// new chat knows the work done in the others.
+	Recent string
 	// DisableContextFiles is set for the instructions source "lana": the
 	// project chat gets no context-file discovery (REQ-PJ-005).
 	DisableContextFiles bool

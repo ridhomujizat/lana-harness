@@ -42,6 +42,8 @@ type Runner struct {
 	knowledgeShown map[string]bool
 	// lastShared suppresses repeated project summaries on consecutive turns.
 	lastShared string
+	// lastProjectRecent does the same for the project's recent work.
+	lastProjectRecent string
 	// externalRT is the runtime of the running external turn, nil otherwise
 	// (ADR 0018). Cancel interrupts it.
 	externalRT core.AgentRuntime
@@ -703,6 +705,14 @@ func (rn *Runner) buildPrompt(res resolvedAgent, skills []agenthome.Skill, unava
 		for _, file := range files {
 			projectFiles = append(projectFiles, file.Path)
 		}
+	}
+	if !res.child {
+		rn.mu.Lock()
+		if project.Recent != rn.lastProjectRecent {
+			in.ProjectRecent = project.Recent
+			rn.lastProjectRecent = project.Recent
+		}
+		rn.mu.Unlock()
 	}
 	// REQ-PJ-006: the project section follows the project-context section.
 	in.Project = joinNonEmpty(in.Project, project.Section)
