@@ -52,6 +52,8 @@ export const TASK_ACTIONS = [
   "cancel",
   "reopen",
   "request_evidence",
+  "use_result",
+  "undo_result",
 ] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 
@@ -217,6 +219,11 @@ export interface Task extends ReviewFields {
   candidate_worktree: string;
   candidate_branch: string;
   candidate_ref: string;
+  /* The project folder, and where the result of a finished task is. */
+  workspace: string;
+  result_place: "" | "project" | "branch";
+  /* The parts of a result in a folder that holds many repositories. */
+  result_repos: { repo: string; branch: string; files: string[] }[];
   changed_files: string[];
   changed_added?: number;
   changed_deleted?: number;
@@ -570,7 +577,10 @@ const DECISION_TITLE: Record<string, string> = {
   resolve_review_verdict: "The review gave no clear result",
   resolve_review_rejection: "The review asked for changes",
   resolve_restart_interruption: "Lana restarted during this step",
-  resolve_git_integration: "The changes could not be saved to Git",
+  resolve_git_integration: "The result could not be added",
+  use_result: "Result is ready",
+  save_owner_changes: "You have unsaved changes",
+  resolve_result_conflict: "You and the agents changed the same lines",
   resolve_candidate_conflict: "Two steps changed the same lines",
   resume_after_sign_in: "Sign in to continue",
 };
@@ -589,7 +599,12 @@ const CHOICE_LABEL: Record<string, string> = {
   take_over: "Take over",
   give_back: "Give back",
   waive: "Continue without it",
+  save: "Save mine and add the result",
+  keep: "Not now",
+  repair: "Let an agent combine them",
 };
+
+const RESULT_CHOICE: Record<string, string> = { approve: "Use this result", reject: "Ask for changes" };
 
 function normalizeDecision(value: unknown): TaskDecision {
   const r = rec(value);
@@ -613,7 +628,7 @@ function normalizeDecision(value: unknown): TaskDecision {
          same agent again, so the button would not do what it says. */
       .filter((item) => item !== "reassign")
       .map((item) => {
-        if (typeof item === "string") return { id: item, label: CHOICE_LABEL[item] ?? item, detail: "" };
+        if (typeof item === "string") return { id: item, label: (r.kind === "result_approval" ? RESULT_CHOICE[item] : undefined) ?? CHOICE_LABEL[item] ?? item, detail: "" };
         const c = rec(item);
         return { id: str(c.id, c.value), label: str(c.label, c.title, c.id), detail: str(c.detail, c.description) };
       }),
@@ -710,6 +725,9 @@ export function normalizeTask(value: unknown): Task {
     candidate_worktree: str(r.candidate_worktree),
     candidate_branch: str(r.candidate_branch),
     candidate_ref: str(r.candidate_ref),
+    workspace: str(r.workspace),
+    result_place: r.result_place === "project" || r.result_place === "branch" ? r.result_place : "",
+    result_repos: list(r.result_repos).map(rec).map((p) => ({ repo: str(p.repo), branch: str(p.branch), files: texts(p.files) })),
     changed_files: texts(r.changed_files),
     ...(typeof r.changed_added === "number" && Number.isFinite(r.changed_added) ? { changed_added: r.changed_added } : {}),
     ...(typeof r.changed_deleted === "number" && Number.isFinite(r.changed_deleted) ? { changed_deleted: r.changed_deleted } : {}),

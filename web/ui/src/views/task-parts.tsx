@@ -1,4 +1,5 @@
 import { isReviewDecision, ReviewDecision } from "./task-review-decision";
+import { OpenResult } from "./task-result";
 import { TaskProof } from "./task-proof";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
@@ -363,12 +364,15 @@ export function DecisionCard({
   task,
   decision,
   labelOf,
+  onFiles,
   plain = false,
 }: {
   feed: TaskFeed;
   task: Task;
   decision: TaskDecision;
   labelOf?: (name: string) => string;
+  /* Shows the files of the task. */
+  onFiles?: () => void;
   /* Plain under the graph (W7): no tinted box around the question. */
   plain?: boolean;
 }) {
@@ -389,8 +393,16 @@ export function DecisionCard({
   const reason = planApproval ? planSentence(task, label) : decision.reason ? plainReason(decision.reason) : "";
   const uncommitted = planApproval ? decision.uncommitted_files : 0;
 
+  const result = decision.kind === "result_approval" || decision.kind === "git_integration";
+  /* "Ask for changes" is useless without the changes, so it asks for them. */
+  const [asking, setAsking] = useState(false);
+
   const answer = async (response: string, comment?: string) => {
     if (sending) return;
+    if (decision.kind === "result_approval" && response === "reject" && !comment) {
+      setAsking(true);
+      return;
+    }
     setSending(response);
     setError("");
     try {
@@ -420,6 +432,10 @@ export function DecisionCard({
         <Field label="Your answer">
           <Textarea rows={3} value={text} onChange={(event) => setText(event.target.value)} />
         </Field>
+      ) : asking ? (
+        <Field label="What should change?">
+          <Textarea rows={3} autoFocus value={text} onChange={(event) => setText(event.target.value)} />
+        </Field>
       ) : noteOpen ? (
         <Field label="Add a note (optional)">
           <Textarea rows={2} autoFocus value={text} onChange={(event) => setText(event.target.value)} />
@@ -435,7 +451,7 @@ export function DecisionCard({
             icon={index === 0 && !asksText ? "check" : undefined}
             className="tk-choice"
             loading={sending === choice.id}
-            disabled={Boolean(sending)}
+            disabled={Boolean(sending) || (asking && choice.id === "reject" && !text.trim())}
             onClick={() => void answer(choice.id, text.trim())}
           >
             <span>
@@ -444,6 +460,7 @@ export function DecisionCard({
             </span>
           </Button>
         ))}
+        {result ? <OpenResult feed={feed} task={task} onFiles={onFiles} /> : null}
         {asksText ? (
           <Button
             size="sm"
@@ -454,7 +471,7 @@ export function DecisionCard({
           >
             Send answer
           </Button>
-        ) : !noteOpen ? (
+        ) : !noteOpen && !result ? (
           <button type="button" className="tk-note-toggle" onClick={() => setNoteOpen(true)}>
             <Ic name="plus" size={12} />
             Add a note

@@ -50,8 +50,16 @@ const GIT: { key: string; label: string; hint?: string }[] = [
   { key: "auto_commit", label: "Commit verified changes" },
   { key: "auto_push", label: "Push the branch" },
   { key: "create_pr", label: "Open a pull request" },
-  { key: "direct_integrate", label: "Merge into the target branch directly" },
   { key: "cleanup_worktrees", label: "Remove finished worktrees", hint: "Only clean worktrees a task made and that are merged." },
+];
+
+/* What happens to a finished result (GitPolicy.deliver). "always" is the older
+   direct_integrate switch, which also counts for a repository with a remote. */
+const DELIVER: { value: string; label: string; hint: string }[] = [
+  { value: "", label: "Automatic", hint: "Adds it to your files. Asks first when the repository has a remote, or when tasks ask first." },
+  { value: "always", label: "Always add it", hint: "Also in a repository with a remote. Nothing is pushed." },
+  { value: "ask", label: "Ask me first", hint: "Every result waits for you." },
+  { value: "keep", label: "Keep it apart", hint: "The result stays outside your files until you use it." },
 ];
 
 const SOURCE: Record<string, string> = {
@@ -256,8 +264,28 @@ export function TaskSettings({ scope, onBack }: { scope: TaskScope; onBack: () =
 
         <section className="tk-section" aria-label="Git">
           <h3>Git</h3>
-          <p className="tk-muted">Each effect is allowed on its own. With all of them off, verified changes stay where they are.</p>
+          <p className="tk-muted">Lana commits a result on this laptop only. A switch below allows more.</p>
           {source("git")}
+          <div className="tk-options" role="radiogroup" aria-label="When a task is done">
+            <b className="tk-options-title">When a task is done</b>
+            {DELIVER.map((option) => (
+              <label key={option.value} className="tk-option">
+                <Radio
+                  name="tk-deliver"
+                  checked={(draft.git.direct_integrate === true ? "always" : String(draft.git.deliver ?? "")) === option.value}
+                  onChange={() =>
+                    change({
+                      git: { ...draft.git, direct_integrate: option.value === "always", deliver: option.value === "always" ? "" : option.value },
+                    })
+                  }
+                />
+                <span>
+                  <b>{option.label}</b>
+                  <span>{option.hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
           {GIT.map(({ key, label, hint }) => (
             <label key={key} className="tk-switch">
               <span>

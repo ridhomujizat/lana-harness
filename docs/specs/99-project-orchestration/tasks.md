@@ -29,13 +29,15 @@ Covers REQ-OR-01, REQ-OR-07, REQ-OR-14, REQ-OR-16, REQ-OR-17, REQ-OR-35.
 
 ## 3. Plans, worktrees and independent checks
 
-Covers REQ-OR-02, REQ-OR-04, REQ-OR-05, REQ-OR-11, REQ-OR-12, REQ-OR-13, REQ-OR-14, REQ-OR-15, REQ-OR-36, REQ-OR-37, REQ-OR-38, REQ-OR-40, REQ-OR-41, REQ-OR-42, REQ-OR-43, REQ-OR-44.
+Covers REQ-OR-02, REQ-OR-04, REQ-OR-05, REQ-OR-11, REQ-OR-12, REQ-OR-13, REQ-OR-14, REQ-OR-15, REQ-OR-36, REQ-OR-37, REQ-OR-38, REQ-OR-40, REQ-OR-41, REQ-OR-42, REQ-OR-43, REQ-OR-44, REQ-OR-45, REQ-OR-46.
 
 - [ ] Build plan validation, typed dependencies, applicability, artifact tracking, evidence gates and bounded repairs. Integrate existing worktree handling and optional Git outcomes.
 - [ ] **AC-OR-06** Run independent A and B. Start C as soon as its sole input from A passes while B is busy. Reject a dependency cycle and block on an empty required answer. Expand children without double-counting work.
 - [ ] **AC-OR-07** On one board run a new screen, parser bug and layout bug. Only the parser bug skips Design under the sample rule. Confirm 0/2, no design invocation, recorded reason and mandatory Review. Require a valid prior artifact when an input edge needs one. A user-approved skip cannot implicitly waive required verification. Test the same rules on a non-coding board.
 - [ ] **AC-OR-08** Worker claims success with failing tests or an out-of-scope edit. Inspect real changes and rerun checks independently. Return the diagnostic once, then exercise takeover, reassignment and escalation with a finite cap. Verify stale approvals cannot pass an edited candidate.
 - [ ] **AC-OR-09** Overlapping Git writes use isolated worktrees. Test the combined candidate and preserve local edits. Exercise no Git actions, direct commit with no MR, PR/MR with explicit permissions, failed integration and cleanup refusal on a dirty tree.
+- [ ] **AC-OR-35** A finished task in Auto mode adds its result to the project folder as one local commit and leaves unrelated unsaved files alone. Exercise a remote, Ask first, an unsaved file in the way, a conflict that an agent repairs, one that it cannot repair, a failed check on the combined files, a detached branch, Undo of the last and of an older commit, and Use this result after both.
+- [ ] **AC-OR-36** In a folder with three repositories, a step sees only those in its scope and no file with passwords. The result reaches every changed repository or none. Unsaved work in one repository holds back all of them.
 - [ ] **AC-OR-10** A UGC video passes duration validation but fails brand review. Repair only affected work. Replacing an approved asset invalidates its approval. No publish until the configured owner decision and no duplicate publication after retry.
 - [ ] Add evidence requests, the attempt evidence folder, collection with limits and checksums, the missing-evidence gate, invalidation and the content endpoint.
 - [ ] **AC-OR-29** Ask for a screenshot and the test output of one step. The worker delivers only text: the step returns once with the exact missing item, then succeeds with a PNG. Repeat until the limit and verify Need You with retry, continue without it and cancel. A waiver is recorded with its actor. Change the candidate afterwards: the evidence is outdated and Done is blocked until a new capture. Without a request nothing extra is demanded.

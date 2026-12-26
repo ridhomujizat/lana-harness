@@ -71,6 +71,7 @@ export function SessionTaskCard({ sessionId }: { sessionId: string }) {
       proofOpen={tasks.openTaskId === task.id && tasks.proofOpen}
       onViewGraph={tasks.openGraph}
       onViewProof={(id) => tasks.openGraph(id, "proof")}
+      onViewFiles={(id) => tasks.openGraph(id, "files")}
       onHideGraph={tasks.closeGraph}
     />
   );

@@ -21,6 +21,7 @@ import {
 } from "./task-model";
 import { AgentMark, AgentMarks, DecisionCard, InlineError, useTaskAgentLabel } from "./task-parts";
 import { TaskScopeProvider } from "./task-profiles";
+import { TaskResult } from "./task-result";
 import { ViewChanges } from "./task-terminal";
 import "../styles/pages/tasks.css";
 
@@ -35,6 +36,7 @@ export interface InlineTaskCardProps {
   proofOpen?: boolean;
   onViewProof?: (id: string) => void;
   onViewGraph: (id: string) => void;
+  onViewFiles?: (id: string) => void;
   onHideGraph?: () => void;
 }
 
@@ -79,6 +81,7 @@ function InlineTaskCardContent({
   proofOpen = false,
   onViewProof,
   onViewGraph,
+  onViewFiles,
   onHideGraph,
   onHide,
 }: InlineTaskCardProps & { onHide: () => void }) {
@@ -110,7 +113,9 @@ function InlineTaskCardContent({
 
   const hide = <IconButton icon="x" size="sm" label="Hide this card" onClick={onHide} />;
 
-  /* Finished: one line. The results are one click away. */
+  const onFiles = onViewFiles && task.changed_files.length ? () => onViewFiles(task.id) : undefined;
+
+  /* Finished: one line, and where the result is. */
   if (over && !graphOpen && !proofOpen) {
     return (
       <section className="tk-inline is-line" aria-label={"Lana task: " + task.title}>
@@ -121,6 +126,7 @@ function InlineTaskCardContent({
           View details
         </Button>
         {hide}
+        <TaskResult feed={feed} task={task} onFiles={onFiles} compact />
       </section>
     );
   }
@@ -187,7 +193,7 @@ function InlineTaskCardContent({
         </p>
       ) : null}
       {!graphOpen && decision && !approval ? (
-        <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} plain />
+        <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={onFiles} plain />
       ) : null}
       {error ? <InlineError>{error}</InlineError> : null}
 

@@ -970,6 +970,8 @@ export const ACTION_LABEL: Record<TaskAction, string> = {
   cancel: "Cancel task",
   reopen: "Reopen task",
   request_evidence: "Ask for more proof",
+  use_result: "Use this result",
+  undo_result: "Undo",
 };
 
 const EVENT_TEXT: Record<string, string> = {
@@ -1002,6 +1004,10 @@ const EVENT_TEXT: Record<string, string> = {
   "artifact.recorded": "Added a result",
   "decision.requested": "Asked for a decision",
   "decision.resolved": "Resolved a decision",
+  "git.integrated": "Added the result",
+  "git.integration_blocked": "Could not add the result",
+  "result.combining": "Asked an agent to combine the result with newer changes",
+  "result.undone": "Took the result out again",
 };
 
 /* An event without a message still reads as words, with its reason. */

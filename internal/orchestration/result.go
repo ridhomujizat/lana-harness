@@ -128,7 +128,7 @@ func (s *Service) deliverResult(ctx context.Context, t *Task, policy GitPolicy, 
 	if answer == "" && !policy.DirectIntegrate {
 		remote := s.workspace.hasRemote(ctx, dir)
 		if policy.Deliver == deliverAsk || t.Autonomy == AutonomyAskFirst && !t.ownerApproved() || remote {
-			reason := "It goes into the project folder on this laptop."
+			reason := "It goes into the folder on this laptop."
 			if branch != "" {
 				reason = fmt.Sprintf("It goes into the branch %s on this laptop.", branch)
 			}
@@ -140,10 +140,10 @@ func (s *Service) deliverResult(ctx context.Context, t *Task, policy GitPolicy, 
 	}
 	target := strings.TrimPrefix(policy.TargetBranch, "refs/heads/")
 	if branch == "" {
-		return holdOn("The project folder has no branch checked out, so the result would be lost. Check out a branch and try again.")
+		return holdOn("The folder has no branch checked out, so the result would be lost. Check out a branch and try again.")
 	}
 	if target != "" && target != branch {
-		return holdOn(fmt.Sprintf("The project folder is on the branch %s. Check out %s and try again.", branch, target))
+		return holdOn(fmt.Sprintf("The folder is on the branch %s. Check out %s and try again.", branch, target))
 	}
 	if answer == "save" {
 		files, err := s.workspace.ownerEdits(ctx, dir, head, candidate)
@@ -367,7 +367,7 @@ func (m *WorkspaceManager) combine(ctx context.Context, worktree, candidate, hea
 	}
 	if err != nil {
 		return "", &resultBlock{kind: gitIntegration, action: "resolve_result_conflict", conflict: commit, files: conflicts, choices: []string{"repair", "keep"},
-			reason: "The project folder has newer changes in the same places: " + fileList(conflicts) + "."}
+			reason: "The folder has newer changes in the same places: " + fileList(conflicts) + "."}
 	}
 	if _, err := m.gitCmd(ctx, worktree, "-c", "core.hooksPath=/dev/null", "merge", "--ff-only", commit); err != nil {
 		return "", err
@@ -375,7 +375,7 @@ func (m *WorkspaceManager) combine(ctx context.Context, worktree, candidate, hea
 	for _, command := range commands {
 		if res := m.RunVerificationCommand(ctx, worktree, command, 2*time.Minute); !res.Passed {
 			_, _ = m.gitCmd(ctx, worktree, "reset", "--keep", candidate)
-			return "", codedErr(ErrGatePending, "integration_verification_failed", "Together with the newer project files, this check fails: "+command+"\n"+res.Output, nil)
+			return "", codedErr(ErrGatePending, "integration_verification_failed", "Together with newer files in the folder, this check fails: "+command+"\n"+res.Output, nil)
 		}
 	}
 	return commit, nil
@@ -404,7 +404,7 @@ func (m *WorkspaceManager) newest(ctx context.Context, dir, added string) bool {
 func (m *WorkspaceManager) canRemove(ctx context.Context, dir, added string) error {
 	head := m.CommitSHA(ctx, dir)
 	if !m.isAncestor(ctx, dir, added, head) {
-		return codedErr(ErrControlConflict, "result_not_in_branch", "The branch in the project folder does not have this result.", nil)
+		return codedErr(ErrControlConflict, "result_not_in_branch", "The branch in the folder does not have this result.", nil)
 	}
 	edited, err := m.ownerEdits(ctx, dir, added+"^1", added)
 	if err != nil {
@@ -418,7 +418,7 @@ func (m *WorkspaceManager) canRemove(ctx context.Context, dir, added string) err
 	}
 	// A dry run of the revert.
 	if _, err := m.gitCmd(ctx, dir, "merge-tree", "--write-tree", "--merge-base="+added, head, added+"^1"); err != nil {
-		return codedErr(ErrControlConflict, "result_in_use", "Newer changes in the project use this result, so it cannot be taken out alone.", nil)
+		return codedErr(ErrControlConflict, "result_in_use", "Newer changes use this result, so it cannot be taken out alone.", nil)
 	}
 	return nil
 }

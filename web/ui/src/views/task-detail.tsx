@@ -2,6 +2,7 @@ import { DoneList, DonePanel, EditList, roundText, switchTaskView } from "./task
 import { effortName } from "./effort";
 import { isReviewDecision } from "./task-review-decision";
 import { proofTab, TaskProof } from "./task-proof";
+import { TaskFiles, TaskResult } from "./task-result";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { ActionInput, Task, TaskAction, TaskAttempt, TaskEvent, TaskNode } from "../api/orchestration";
@@ -49,7 +50,7 @@ import "../styles/pages/tasks.css";
 /* Spec 99 REQ-OR-23, REQ-OR-24, REQ-OR-26: one task, the same in Projects and
    the Workbench: Overview, Graph, Activity and a message to the coordinator. */
 
-export type TaskTab = "overview" | "graph" | "activity" | "proof";
+export type TaskTab = "overview" | "graph" | "activity" | "proof" | "files";
 
 export interface TaskDetailProps {
   feed: TaskFeed;
@@ -216,7 +217,9 @@ function TaskDetailContent(props: TaskDetailProps) {
   /* Wide has no Activity tab: it sits beside the graph. */
   const proof = proofTab(task);
   const showProof = tab === "proof" && proof.length > 0;
-  const shown: TaskTab = tab === "proof" || (wide && tab === "activity") ? "graph" : tab;
+  const hasFiles = task.changed_files.length > 0;
+  const showFiles = () => onTab("files");
+  const shown: TaskTab = tab === "files" && !hasFiles ? "overview" : tab === "proof" || (wide && tab === "activity") ? "graph" : tab;
 
   const openStep = (id: string) => {
     setNode(id);
@@ -304,31 +307,28 @@ function TaskDetailContent(props: TaskDetailProps) {
         className="tk-tabs"
         value={shown}
         onChange={(value) => onTab(value as TaskTab)}
-        items={
-          wide
-            ? [
-                { value: "overview", label: "Overview" },
-                { value: "graph", label: "Graph and activity" },
-              ]
-            : [
-                { value: "overview", label: "Overview" },
-                { value: "graph", label: "Graph" },
-                { value: "activity", label: "Activity" },
-              ]
-        }
+        items={[
+          { value: "overview", label: "Overview" },
+          ...(wide
+            ? [{ value: "graph", label: "Graph and activity" }]
+            : [{ value: "graph", label: "Graph" }, { value: "activity", label: "Activity" }]),
+          ...(hasFiles ? [{ value: "files", label: "Files", count: task.changed_files.length }] : []),
+        ]}
       />
 
       {shown === "overview" ? (
         <div className="tk-scroll">
           <Overview {...props} labelOf={labelOf} onSelectStep={openStep} />
         </div>
+      ) : shown === "files" ? (
+        <TaskFiles feed={feed} task={task} />
       ) : shown === "graph" ? (
         wide && !showProof ? (
           <div ref={splitRef} className="tk-graph-split">
             <div className="tk-graph-stage">{graph}</div>
             <div className="tk-scroll tk-graph-side">
               {!nodeView && decision ? (
-                <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} plain />
+                <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={hasFiles ? showFiles : undefined} plain />
               ) : null}
               {nodeView ?? (
                 <>
@@ -383,7 +383,7 @@ function TaskDetailContent(props: TaskDetailProps) {
                     {graph}
                     {decision ? (
                       <div className="tk-graph-below">
-                        <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} plain />
+                        <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={hasFiles ? showFiles : undefined} plain />
                       </div>
                     ) : summary.title || summary.detail ? (
                       <div className="tk-graph-foot">
@@ -400,7 +400,7 @@ function TaskDetailContent(props: TaskDetailProps) {
                 ) : (
                   <div className="tk-scroll">
                     {decision ? (
-                      <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} plain />
+                      <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={hasFiles ? showFiles : undefined} plain />
                     ) : null}
                     <StepList task={task} selected={node} onSelect={setNode} labelOf={labelOf} device={device} />
                   </div>
@@ -576,13 +576,16 @@ function Overview({
   );
   const working = task.attempts.find((a) => a.state === "running");
 
+  const onFiles = task.changed_files.length ? () => onTab("files") : undefined;
+
   return (
     <>
+      <TaskResult feed={feed} task={task} onFiles={onFiles} />
       {!!task.done_when?.length && <>
         <DoneList task={task} feed={feed} labelOf={labelOf} panel />
         <div className="dw-actions"><EditList task={task} feed={feed} panel /></div>
       </>}
-      {decision ? <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} /> : null}
+      {decision ? <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={onFiles} /> : null}
       {task.state === "failed" ? (
         <InlineError>{task.reason ? plainReason(task.reason) : "A step failed and could not recover. Retry it, change the plan, or cancel the task."}</InlineError>
       ) : null}

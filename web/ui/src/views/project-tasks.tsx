@@ -109,8 +109,8 @@ function useTaskView(phone: boolean): [View, (view: View) => void] {
   ];
 }
 
-export function taskHash(projectId: string, taskId?: string): string {
-  return "#/projects/" + encodeURIComponent(projectId) + "/tasks" + (taskId ? "?task=" + encodeURIComponent(taskId) : "");
+export function taskHash(projectId: string, taskId?: string, tab?: TaskTab): string {
+  return "#/projects/" + encodeURIComponent(projectId) + "/tasks" + (taskId ? "?task=" + encodeURIComponent(taskId) + (tab ? "&view=" + tab : "") : "");
 }
 
 function taskFromHash(): string {
@@ -162,7 +162,7 @@ export function ProjectTasks({ project }: { project: Project }) {
   const [showCanceled, setShowCanceled] = useState(false);
   const [showChildren, setShowChildren] = useState(false);
   const [opened, setOpened] = useState(taskFromHash);
-  const [tab, setTab] = useState<TaskTab>("overview");
+  const [tab, setTab] = useState<TaskTab>(() => (/[?&]view=files\b/.test(window.location.hash) ? "files" : "overview"));
   const [wide, setWide] = useState(false);
   const [dialog, setDialog] = useState<"new-task" | "new-board" | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1055,6 +1055,9 @@ export function ProjectSessionTask({
       task={task}
       onViewGraph={(id) => {
         window.location.hash = taskHash(project.id, id);
+      }}
+      onViewFiles={(id) => {
+        window.location.hash = taskHash(project.id, id, "files");
       }}
     />
   );

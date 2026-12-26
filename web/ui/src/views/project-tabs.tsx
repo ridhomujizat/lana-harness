@@ -197,8 +197,7 @@ export function ProjectFilesTab({ project }: { project: Project; onChange: (p: P
       <p className="pt-note pt-files-note">
         <Ic name="info" size={14} />
         <span>
-          Same Files component as Workbench. Attachments sent in this project's chats show at the
-          bottom of the tree.
+          Files that you send in this project's chats show at the bottom of the list.
         </span>
       </p>
     </div>

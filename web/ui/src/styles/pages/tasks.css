@@ -691,6 +691,45 @@
 }
 
 /* Overview sections (D1) */
+.tk-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.tk-result-text { display: flex; flex: 1 1 200px; flex-direction: column; min-width: 0; font-size: var(--fs-sm); line-height: 1.45; }
+.tk-result-text > b { font-weight: 650; }
+.tk-result-text > span { color: var(--text-3); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.tk-result-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tk-result.is-compact { flex: 1 0 100%; padding: 6px 6px 6px 0; border: 0; border-top: 1px solid var(--divider); border-radius: 0; background: none; }
+
+.tk-files { display: flex; flex-direction: column; margin: 0 -8px; padding: 0; list-style: none; }
+.tk-files button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--r-sm, 6px);
+  background: none;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.tk-files button:hover { background: var(--surface-2); }
+.tk-files button > :first-child { flex: none; }
+.tk-files-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-files-name small { margin-left: 8px; color: var(--text-3); font-size: var(--fs-xs); }
+.tk-file { min-height: 0; }
+.tk-options-title { font-size: var(--fs-sm); font-weight: 600; }
+
 .tk-section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .tk-sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .tk-sec-head > h3,
@@ -1092,7 +1131,7 @@
   font-size: var(--fs-xs);
 }
 
-.tk-inline.is-line { flex-direction: row; align-items: center; padding: 6px 8px 6px 14px; }
+.tk-inline.is-line { flex-flow: row wrap; align-items: center; padding: 6px 8px 6px 14px; }
 .tk-inline.is-line .tk-inline-id { flex: none; color: var(--text-3); font-size: var(--fs-xs); }
 .tk-inline.is-line .tk-inline-status { flex: 1; min-width: 0; overflow: hidden; color: var(--text); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
 
