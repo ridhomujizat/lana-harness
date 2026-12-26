@@ -140,6 +140,21 @@ func (t *daemonPeerOrchTransport) SendCommits(ctx context.Context, deviceID stri
 	return body.Close()
 }
 
+func (t *daemonPeerOrchTransport) SendProof(ctx context.Context, deviceID string, p orchestration.ProofFile, r io.Reader) error {
+	ctx, cancel := context.WithTimeout(ctx, commitTransferTimeout)
+	defer cancel()
+	peer, err := t.peerFor(ctx, deviceID)
+	if err != nil {
+		return err
+	}
+	step := "proof/" + url.PathEscape(p.Project) + "/" + url.PathEscape(p.Attempt) + "/" + url.PathEscape(p.ID)
+	body, err := t.client.OrchestrationStream(ctx, peer, http.MethodPut, step, r)
+	if err != nil {
+		return peerAnswer(err)
+	}
+	return body.Close()
+}
+
 func (t *daemonPeerOrchTransport) ReceiveCommits(ctx context.Context, deviceID, attemptID string) (io.ReadCloser, error) {
 	peer, err := t.peerFor(ctx, deviceID)
 	if err != nil {

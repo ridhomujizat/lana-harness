@@ -48,10 +48,15 @@ func (s *Service) prepareRemoteEvidence(ctx context.Context, r RemoteDispatchReq
 	s.mu.RLock()
 	p, _ := s.peers.(EvidenceTransport)
 	s.mu.RUnlock()
+	sent := ""
+	if r.OwnWorktree {
+		sent = filepath.Join(filepath.Dir(r.WorkspacePath), r.AttemptID+proofSuffix)
+		defer func() { _ = os.RemoveAll(sent) }()
+	}
 	for _, e := range r.ReviewEvidence {
 		path := e.URL
 		if e.Kind != "link" {
-			if p == nil || !safeComponent(e.ID) || e.Size <= 0 || e.Size > 200<<20 {
+			if p == nil && sent == "" || !safeComponent(e.ID) || e.Size <= 0 || e.Size > 200<<20 {
 				return errors.New("cannot transfer review evidence")
 			}
 			base := "/v1/projects/" + url.PathEscape(req.Scope.ProjectID)
@@ -59,7 +64,13 @@ func (s *Service) prepareRemoteEvidence(ctx context.Context, r RemoteDispatchReq
 				base = "/v1/workbench/spaces/" + url.PathEscape(req.Scope.SpaceID)
 			}
 			src := base + "/tasks/" + url.PathEscape(req.TaskID) + "/evidence/" + url.PathEscape(e.ID)
-			f, err := p.ReadEvidence(ctx, r.AuthorityDevice, src)
+			var f io.ReadCloser
+			var err error
+			if sent != "" {
+				f, err = os.OpenInRoot(sent, e.ID)
+			} else {
+				f, err = p.ReadEvidence(ctx, r.AuthorityDevice, src)
+			}
 			if err != nil {
 				return err
 			}

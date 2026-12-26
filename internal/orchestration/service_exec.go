@@ -157,6 +157,10 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 		// the stage routing policy was later edited to remove that choice; only
 		// unbound steps resolve against the updated stage policy.
 		role := executionRole(*node)
+		if node.Kind == "review" && node.DeviceID == "" {
+			// Lana adds reviews in several places, always without a laptop.
+			node.DeviceID = stageLaptop(stages, node.StageID, role, node.ProfileID)
+		}
 		if node.DeviceID == "local" {
 			node.DeviceID = s.LocalDeviceID()
 		}

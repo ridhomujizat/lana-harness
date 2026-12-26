@@ -20,6 +20,8 @@ type CommitTransport interface {
 	HaveCommits(ctx context.Context, deviceID, project string) ([]string, error)
 	SendCommits(ctx context.Context, deviceID string, b CommitBundle, r io.Reader) error
 	ReceiveCommits(ctx context.Context, deviceID, attemptID string) (io.ReadCloser, error)
+	// SendProof brings a file that the reviewer there must look at.
+	SendProof(ctx context.Context, deviceID string, p ProofFile, r io.Reader) error
 }
 
 func (s *Service) commitPeers() CommitTransport {
@@ -101,6 +103,20 @@ func (s *Service) laptopFor(laptops []Laptop, ref, executor, name, role string) 
 		}
 	}
 	return "", codedErr(ErrIncompatibleChoice, "laptop_offline", fmt.Sprintf("the linked laptop %q is not online", ref), nil)
+}
+
+// stageLaptop is the laptop that the owner chose for an agent of a stage.
+func stageLaptop(stages []Stage, stageID, role, profile string) string {
+	for _, stage := range stages {
+		rp := stage.RolePolicies[role]
+		if stage.ID != stageID || rp == nil || profile == "" {
+			continue
+		}
+		if i := slices.IndexFunc(rp.Choices, func(ch StageChoice) bool { return ch.ProfileID == profile }); i >= 0 {
+			return rp.Choices[i].DeviceID
+		}
+	}
+	return ""
 }
 
 // linkedLaptop runs one attempt on another laptop. The worktree of the attempt
@@ -215,6 +231,20 @@ func (l *linkedLaptop) Start(ctx context.Context, req ExecutionRequest) (Executi
 	}
 	s.addRemoteEvidence(ctx, &r, l.node)
 	r.Role, r.Checks = req.Role, nil // The checks run here, on the commit that comes back.
+	for _, e := range r.ReviewEvidence {
+		if e.Kind == "link" {
+			continue
+		}
+		f, err := s.evidence.open(l.att.TaskID, e)
+		if err != nil {
+			return handle, fmt.Errorf("read the proof %q: %w", e.Title, err)
+		}
+		err = peers.SendProof(ctx, l.att.DeviceID, ProofFile{Project: bundle.Project, Attempt: l.att.ID, ID: e.ID}, f)
+		_ = f.Close()
+		if err != nil {
+			return handle, fmt.Errorf("send the proof to the other laptop: %w", err)
+		}
+	}
 	if req.PriorDiagnostic != "" {
 		r.Instructions = strings.TrimSpace(r.Instructions + "\nPrior diagnostic to fix: " + req.PriorDiagnostic)
 	}

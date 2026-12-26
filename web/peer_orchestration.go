@@ -15,6 +15,7 @@ func (s *Server) registerPeerOrchestrationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/peer/orchestration/attempts/{attempt}/evidence", s.requirePeer(s.handlePeerEvidence))
 	mux.HandleFunc("GET /v1/peer/orchestration/commits/{project}", s.requirePeer(s.handlePeerHaveCommits))
 	mux.HandleFunc("PUT /v1/peer/orchestration/commits/{project}/{attempt}/{commit}", s.requirePeer(s.handlePeerImportCommits))
+	mux.HandleFunc("PUT /v1/peer/orchestration/proof/{project}/{attempt}/{evidence}", s.requirePeer(s.handlePeerImportProof))
 	mux.HandleFunc("GET /v1/peer/orchestration/attempts/{attempt}/commits", s.requirePeer(s.handlePeerExportCommits))
 	mux.HandleFunc("GET /v1/peer/orchestration/capabilities", s.requirePeer(s.handlePeerOrchCapabilities))
 	mux.HandleFunc("POST /v1/peer/orchestration/dispatch", s.requirePeer(s.handlePeerOrchDispatch))
@@ -48,6 +49,20 @@ func (s *Server) handlePeerImportCommits(w http.ResponseWriter, r *http.Request)
 	b := orchestration.CommitBundle{Project: r.PathValue("project"), Attempt: r.PathValue("attempt"), Commit: r.PathValue("commit")}
 	if err := svc.Remote().ImportCommits(r.Context(), peer.ID, b, s.devicesConfig().AllowInbound, r.Body); err != nil {
 		s.writeOrchError(w, "import peer commits", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handlePeerImportProof(w http.ResponseWriter, r *http.Request) {
+	svc := s.orchestrationOrError(w)
+	if svc == nil {
+		return
+	}
+	peer, _ := peerFromContext(r.Context())
+	p := orchestration.ProofFile{Project: r.PathValue("project"), Attempt: r.PathValue("attempt"), ID: r.PathValue("evidence")}
+	if err := svc.Remote().ImportProof(r.Context(), peer.ID, p, s.devicesConfig().AllowInbound, r.Body); err != nil {
+		s.writeOrchError(w, "import peer proof", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

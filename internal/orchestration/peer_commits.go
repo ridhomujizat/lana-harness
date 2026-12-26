@@ -239,6 +239,61 @@ func (r *RemoteExecutor) ImportCommits(ctx context.Context, peer string, b Commi
 	return nil
 }
 
+// ProofFile names one file for a reviewer on another laptop.
+type ProofFile struct {
+	Project string
+	Attempt string
+	ID      string
+}
+
+const (
+	proofSuffix   = "-proof"
+	maxProofBytes = 200 << 20
+	maxProofFiles = 200
+)
+
+// ImportProof stores a file for the review that a peer is about to start. The
+// linked laptop sends it, because this laptop may have no way to call back. The
+// review compares it with the checksum in its request.
+func (r *RemoteExecutor) ImportProof(ctx context.Context, peer string, p ProofFile, allowInbound bool, body io.Reader) error {
+	if !allowInbound {
+		return errInboundOff()
+	}
+	area, err := r.linkedArea(peer, p.Project)
+	if err != nil {
+		return err
+	}
+	if !safeComponent(p.Attempt) || !safeComponent(p.ID) {
+		return codedErr(ErrInvalidInput, "invalid_request", "invalid attempt or proof", nil)
+	}
+	if _, found, err := r.svc.store.GetRemoteReceipt(ctx, p.Attempt); err != nil || found {
+		return errors.Join(err, codedErr(ErrControlConflict, "attempt_started", "this step already started", nil))
+	}
+	dir := filepath.Join(area, p.Attempt+proofSuffix)
+	if err := privateDir(dir); err != nil {
+		return err
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) >= maxProofFiles {
+		return errors.Join(err, codedErr(ErrInvalidInput, "too_much_proof", "too many files for one review", nil))
+	}
+	path, err := saveBundle(body, maxProofBytes)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(path) }()
+	src, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	dst, err := os.OpenFile(filepath.Join(dir, p.ID), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(dst, src)
+	return errors.Join(err, dst.Close())
+}
+
 // tidyLinkedArea forgets old commits, and worktrees that nobody collects.
 func (r *RemoteExecutor) tidyLinkedArea(ctx context.Context, area, current string) {
 	repo := linkedRepo(area)
@@ -260,6 +315,9 @@ func (r *RemoteExecutor) tidyLinkedArea(ctx context.Context, area, current strin
 		r.mu.Lock()
 		live := r.activeRuns[id] != nil
 		r.mu.Unlock()
+		if info, statErr := e.Info(); !found && strings.HasSuffix(e.Name(), proofSuffix) && statErr == nil && r.svc.now().Sub(info.ModTime()) < keepUncollected {
+			continue // Its review has not started yet.
+		}
 		if err == nil && !live && (!found || r.svc.now().Sub(rec.UpdatedAt) > keepUncollected) {
 			r.removeWorktree(ctx, filepath.Join(area, e.Name()))
 		}

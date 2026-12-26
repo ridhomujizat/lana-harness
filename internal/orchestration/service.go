@@ -1420,6 +1420,7 @@ func (s *Service) buildPlanFromActivationSteps(ctx context.Context, req Activati
 			ProfileID:       revProfile,
 			ChoiceID:        revID,
 			Role:            RoleReviewer,
+			DeviceID:        stageLaptop(stages, reviewStage, RoleReviewer, revProfile),
 			SameAgentReview: workAssignees[revID] || (revProfile != "" && workAssignees[revProfile]),
 			Goal:            "Independently verify combined candidate changes for: " + title,
 			DependsOn:       leafWorkIDs,
@@ -1535,13 +1536,7 @@ func (s *Service) planNodeFromActivationStep(
 	}
 	if device == "" && st.Laptop == "" && resolvedProfile != "" {
 		// The owner can place an agent of a stage on a laptop.
-		for _, stage := range stages {
-			if rp := stage.RolePolicies[role]; stage.ID == stageID && rp != nil {
-				if i := slices.IndexFunc(rp.Choices, func(ch StageChoice) bool { return ch.ProfileID == resolvedProfile }); i >= 0 {
-					device = rp.Choices[i].DeviceID
-				}
-			}
-		}
+		device = stageLaptop(stages, stageID, role, resolvedProfile)
 	}
 	adoptedCaller = adoptedCaller && device == ""
 

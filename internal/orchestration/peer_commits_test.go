@@ -19,6 +19,7 @@ type commitBridge struct {
 	*inProcessPeerBridge
 	sent, got atomic.Int64
 	old       bool
+	proof     atomic.Int64
 	cutBody   atomic.Bool // the next result breaks off in the middle
 }
 
@@ -51,6 +52,15 @@ func (b *commitBridge) SendCommits(ctx context.Context, id string, c CommitBundl
 		return err
 	}
 	return p.Remote().ImportCommits(ctx, "here", c, true, countReader{r, &b.sent})
+}
+
+func (b *commitBridge) SendProof(ctx context.Context, id string, f ProofFile, r io.Reader) error {
+	p, err := b.peer(id)
+	if err != nil {
+		return err
+	}
+	b.proof.Add(1)
+	return p.Remote().ImportProof(ctx, "here", f, true, r)
 }
 
 func (b *commitBridge) ReceiveCommits(ctx context.Context, id, attempt string) (io.ReadCloser, error) {
@@ -202,6 +212,81 @@ func TestLinkedStepSingleRepo(t *testing.T) {
 		t.Fatalf("the second task sent %d bytes, the first %d", sent, first)
 	}
 	l.wantClean()
+}
+
+// The owner put the reviewer of the stage on the other laptop.
+func TestLinkedReview(t *testing.T) {
+	repo := initTempGitRepo(t)
+	l := newLinkedRun(t, repo, func(wt string, _ ExecutionRequest) { putFile(t, filepath.Join(wt, "src", "a.txt"), "made there\n") })
+	reviews := 0
+	l.there.adapters.Register(newFakeAdapter("reviewer", fullCaps(false), func(_ context.Context, req ExecutionRequest) (ExecutionStatus, error) {
+		reviews++
+		if got := readFile(t, filepath.Join(req.WorktreePath, "src", "a.txt")); got != "made there\n" {
+			t.Errorf("the reviewer sees %q", got)
+		}
+		proof, err := os.ReadDir(filepath.Join(filepath.Dir(req.EvidenceDir), "review"))
+		if err != nil || len(proof) == 0 {
+			t.Errorf("the reviewer has no proof: %v", err)
+		}
+		return ExecutionStatus{State: "completed", Summary: fakeStructuredReview(req, "met", "ok")}, nil
+	}))
+	boards, err := l.svc.ListBoards(t.Context(), l.scope.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stages := cloneJSON(boards[0].Stages)
+	for i := range stages {
+		if stages[i].ID == StageReview {
+			stages[i].RolePolicies = map[string]*RolePolicy{RoleReviewer: {Role: RoleReviewer, Mode: "fixed", FixedChoiceID: "reviewer", Choices: []StageChoice{{ID: "reviewer", ProfileID: "reviewer", DeviceID: "there"}}}}
+		}
+	}
+	edit := BoardEditRequest{ExpectedRevision: boards[0].Revision, Stages: stages}
+	preview, err := l.svc.PreviewBoardEdit(t.Context(), l.scope.ProjectID, boards[0].ID, "owner", edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit.CommandID, edit.PreviewID, edit.MigrationScope = "route", preview.ID, MigrationActive
+	if _, err := l.svc.ApplyBoardEdit(t.Context(), l.scope.ProjectID, boards[0].ID, "owner", edit); err != nil {
+		t.Fatal(err)
+	}
+	task := l.settle(l.create([]string{"src/"}))
+	l.wantDone(task, resultInProject)
+	if last := task.Attempts[len(task.Attempts)-1]; reviews != 1 || last.NodeID != "r" || last.DeviceID != "there" {
+		t.Fatalf("%d reviews there, last attempt %+v", reviews, last)
+	}
+	if l.links.proof.Load() == 0 {
+		t.Fatal("no proof was sent")
+	}
+	if left, _ := filepath.Glob(filepath.Join(l.there.Remote().linkedRoot(), "*", "*", "*"+proofSuffix)); len(left) != 0 {
+		t.Fatalf("proof left behind: %v", left)
+	}
+	l.wantClean()
+}
+
+func TestImportProofTrustsNothing(t *testing.T) {
+	l := newLinkedRun(t, initTempGitRepo(t), func(string, ExecutionRequest) {})
+	r := l.there.Remote()
+	good := ProofFile{Project: "p", Attempt: "att_1", ID: "ev_1"}
+	put := func(peer string, f ProofFile, allow bool) error {
+		return r.ImportProof(t.Context(), peer, f, allow, strings.NewReader("proof"))
+	}
+	if err := put("here", good, true); err != nil {
+		t.Fatal(err)
+	}
+	if put("here", good, false) == nil || put("..", good, true) == nil {
+		t.Fatal("accepted while switched off, or from a bad laptop name")
+	}
+	for _, f := range []ProofFile{{"..", "att_1", "ev_1"}, {"p", "../x", "ev_1"}, {"p", "att_1", "../../x"}} {
+		if put("here", f, true) == nil {
+			t.Errorf("accepted %+v", f)
+		}
+	}
+	if err := l.there.store.SaveRemoteReceipt(t.Context(), RemoteAttemptReceipt{AttemptID: "att_1", State: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	if put("here", good, true) == nil {
+		t.Error("changed the proof of a step that already started")
+	}
 }
 
 func TestLinkedStepManyRepos(t *testing.T) {
