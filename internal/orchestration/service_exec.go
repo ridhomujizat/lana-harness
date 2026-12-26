@@ -46,6 +46,9 @@ func (s *Service) PumpQueuedTasks(ctx context.Context) {
 // concurrently within resource/write limits, and launches local or remote
 // attempts (REQ-OR-11, REQ-OR-17, REQ-OR-18, AC-OR-04, AC-OR-06, AC-OR-19).
 func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID string) {
+	if s.isPaused() {
+		return
+	}
 	mu := s.scopeMutex(scope.Key())
 	mu.Lock()
 

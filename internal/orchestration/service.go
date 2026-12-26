@@ -78,6 +78,7 @@ type Service struct {
 	workflows WorkflowBridge
 	knowledge KnowledgeSink
 	remote    *RemoteExecutor
+	paused    func() bool
 
 	localDeviceID   string
 	now             func() time.Time
@@ -229,6 +230,22 @@ func (s *Service) SetPeerTransport(p PeerTransport, localDeviceID string) {
 		s.localDeviceID = localDeviceID
 	}
 	s.mu.Unlock()
+}
+
+// SetPaused gives a function that tells whether the daemon is about to stop.
+// While it does, no new step starts: the stop would only cut it off. The step
+// waits and starts after the restart.
+func (s *Service) SetPaused(paused func() bool) {
+	s.mu.Lock()
+	s.paused = paused
+	s.mu.Unlock()
+}
+
+func (s *Service) isPaused() bool {
+	s.mu.RLock()
+	paused := s.paused
+	s.mu.RUnlock()
+	return paused != nil && paused()
 }
 
 // SetCatalog installs or updates the live catalog provider.

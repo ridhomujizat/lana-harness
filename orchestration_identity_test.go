@@ -23,6 +23,11 @@ func TestOrchestrationStartupBeforePeerTransport(t *testing.T) {
 	}
 	st := rt.store.(orchestration.Store)
 	scope := orchestration.Scope{Kind: orchestration.ScopeWorkbench, SpaceID: "space"}
+	// Only a laptop with a folder for this space can still hold older work.
+	settings := orchestration.ScopeSettings{ScopeKey: scope.Key(), Revision: 1, DeviceMappings: []orchestration.DeviceWorkspaceMapping{{DeviceID: "d_deadbeef", WorkspacePath: "/there"}}}
+	if err := st.SaveSettings(ctx, settings, 0, nil, nil); err != nil {
+		t.Fatal(err)
+	}
 	ids := map[string]string{"own": first.SelfID(), "legacy": "local", "pending": first.SelfID(), "peer": "d_deadbeef"}
 	for key, id := range ids {
 		// The fifth restart in a row makes recovery synchronous and prevents any

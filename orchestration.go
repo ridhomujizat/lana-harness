@@ -70,6 +70,7 @@ func (rt *Runtime) initOrchestration() {
 		Knowledge:    &runtimeKnowledgeSink{rt: rt},
 		Logger:       slog.Default(),
 	})
+	rt.orchestration.SetPaused(rt.Draining)
 
 	// Register the managed orchestration agent tool alongside the existing
 	// synchronous task and task_continue tools (never replacing them), scoped

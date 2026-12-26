@@ -72,3 +72,21 @@ func TestBoardNeedsAStageForFinishedTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNoStepStartsWhileTheDaemonStops(t *testing.T) {
+	r := newResultRun(t, t.TempDir(), func(string, ExecutionRequest) {})
+	r.svc.SetPaused(func() bool { return true })
+	task, err := r.svc.CreateTask(t.Context(), r.scope, "owner", CreateTaskRequest{Title: "x", Workspace: r.dir, Autonomy: AutonomyAuto, Plan: &Plan{Nodes: []PlanNode{{ID: "w", Kind: "work", Role: RoleWorker, Assignee: "worker", ProfileID: "worker", StageID: StageInProgress}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.svc.PumpQueuedTasks(t.Context())
+	if got, _ := r.svc.GetTask(t.Context(), r.scope, task.ID); len(got.Attempts) != 0 {
+		t.Fatalf("started %+v", got.Attempts)
+	}
+	r.svc.SetPaused(func() bool { return false })
+	r.svc.PumpQueuedTasks(t.Context())
+	if got := r.settle(task); len(got.Attempts) == 0 {
+		t.Fatal("never started")
+	}
+}
