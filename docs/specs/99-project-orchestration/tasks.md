@@ -89,6 +89,9 @@ Covers REQ-OR-07, REQ-OR-16, REQ-OR-17, REQ-OR-18.
 - [ ] **AC-OR-19** Coordinate on device A, execute backend work on B and UI work on A. Verify both input versions, destination permission checks, per-device CPU/RAM limits and the shared project cap. An incompatible or offline device receives no dispatch. Respect manual placement.
 - [ ] **AC-OR-20** Disconnect B during writing. Do not start a second writer. Request cancellation while offline, reconnect, reconcile the original attempt and reject stale completions. Confirm no remote transcript or credentials in the local task log.
 
+- [x] Move commits between linked laptops, so that a step needs no mapped folder there.
+- [ ] **AC-OR-37** Place a step on a linked laptop that does not have the project. It starts from the exact commit, and its result passes checks, review, a later local step and delivery on the authority. Repeat with a folder of three repositories. Break the link during the work and during the transfer, and restart either laptop: no second writer starts. Refuse another laptop, a path outside Lana's area, too much history, a shallow clone, work while it is switched off, and an older Lana, each with a plain reason. The other laptop keeps no worktree after the result has arrived.
+
 ## Verification for future implementation
 
 Run targeted Go tests for changed packages inside the project Nix shell, then the broader suites relevant to the delivery phase. Use temporary projects, fake executors and simulated devices before testing live integrations.

@@ -22,29 +22,38 @@ type RemoteCapabilities struct {
 	ActiveSlots      int              `json:"active_slots"`
 	Resources        ResourceSnapshot `json:"resources"`
 	MappedWorkspaces []string         `json:"mapped_workspaces,omitempty"`
+	// CannotWork gives, by executor, why it can only review there.
+	CannotWork map[string]string `json:"cannot_work,omitempty"`
+	// TakesCommits reports that a step needs no mapped folder there. Older
+	// versions of Lana cannot do that.
+	TakesCommits bool `json:"takes_commits,omitempty"`
 }
 
 // RemoteDispatchRequest is sent from the authority device to a linked device
 // over authenticated Lana-Peer transport (REQ-OR-18, AC-OR-19, AC-OR-20).
 type RemoteDispatchRequest struct {
-	EvidenceRequests   []EvidenceRequest `json:"evidence_requests,omitempty"`
-	ReviewEvidence     []Evidence        `json:"review_evidence,omitempty"`
-	Role               string            `json:"role,omitempty"`
-	Checks             []StageGate       `json:"checks,omitempty"`
-	StructuredReview   bool              `json:"structured_review,omitempty"`
-	AttemptID          string            `json:"attempt_id"`
-	TaskID             string            `json:"task_id"`
-	Scope              Scope             `json:"scope"`
-	NodeID             string            `json:"node_id"`
-	AuthorityDevice    string            `json:"authority_device"`
-	DispatchKey        string            `json:"dispatch_key"`
-	Generation         int64             `json:"generation"`
-	Executor           string            `json:"executor"`
-	ProfileID          string            `json:"profile_id"`
-	ProviderID         string            `json:"provider_id,omitempty"`
-	ModelID            string            `json:"model_id,omitempty"`
-	Effort             string            `json:"effort,omitempty"`
-	WorkspacePath      string            `json:"workspace_path"`
+	EvidenceRequests []EvidenceRequest `json:"evidence_requests,omitempty"`
+	ReviewEvidence   []Evidence        `json:"review_evidence,omitempty"`
+	Role             string            `json:"role,omitempty"`
+	Checks           []StageGate       `json:"checks,omitempty"`
+	StructuredReview bool              `json:"structured_review,omitempty"`
+	AttemptID        string            `json:"attempt_id"`
+	TaskID           string            `json:"task_id"`
+	Scope            Scope             `json:"scope"`
+	NodeID           string            `json:"node_id"`
+	AuthorityDevice  string            `json:"authority_device"`
+	DispatchKey      string            `json:"dispatch_key"`
+	Generation       int64             `json:"generation"`
+	Executor         string            `json:"executor"`
+	ProfileID        string            `json:"profile_id"`
+	ProviderID       string            `json:"provider_id,omitempty"`
+	ModelID          string            `json:"model_id,omitempty"`
+	Effort           string            `json:"effort,omitempty"`
+	WorkspacePath    string            `json:"workspace_path"`
+	// OwnWorktree asks for a fresh worktree at BaseRef, a commit that was sent
+	// before, instead of a mapped folder. Repos limits it to these folders.
+	OwnWorktree        bool              `json:"own_worktree,omitempty"`
+	Repos              []string          `json:"repos,omitempty"`
 	BaseRef            string            `json:"base_ref,omitempty"`
 	RequiredInputs     map[string]string `json:"required_inputs,omitempty"`
 	Title              string            `json:"title"`
@@ -81,6 +90,7 @@ type RemoteExecutor struct {
 	svc        *Service
 	mu         sync.Mutex
 	activeRuns map[string]context.CancelFunc
+	commits    sync.Mutex // one change of a linked repository at a time
 }
 
 // NewRemoteExecutor creates a destination handler bound to svc.
@@ -109,9 +119,13 @@ func (r *RemoteExecutor) Close() {
 func (r *RemoteExecutor) Capabilities(ctx context.Context, deviceName string, allowInbound bool) RemoteCapabilities {
 	adapters := r.svc.adapters.List()
 	execs := make([]string, 0, len(adapters))
+	cannot := map[string]string{}
 	for _, a := range adapters {
 		if ok, _ := a.Available(ctx); ok {
 			execs = append(execs, a.ID())
+			if reason := cannotWork(a); reason != "" {
+				cannot[a.ID()] = reason
+			}
 		}
 	}
 	devActive, _ := r.svc.admission.ActiveCounts("")
@@ -122,6 +136,8 @@ func (r *RemoteExecutor) Capabilities(ctx context.Context, deviceName string, al
 		Online:        true,
 		AllowInbound:  allowInbound,
 		Executors:     execs,
+		CannotWork:    cannot,
+		TakesCommits:  true,
 		MaxConcurrent: devLim.MaxDeviceConcurrent,
 		ActiveSlots:   devActive,
 		Resources:     r.svc.admission.sampler.Sample(),
@@ -133,7 +149,7 @@ func (r *RemoteExecutor) Capabilities(ctx context.Context, deviceName string, al
 // launches the execution on this destination device.
 func (r *RemoteExecutor) HandleDispatch(ctx context.Context, req RemoteDispatchRequest, allowInbound bool, allowedWorkspaces []string) (RemoteAttemptReceipt, error) {
 	if !allowInbound {
-		return RemoteAttemptReceipt{}, codedErr(ErrForbidden, "inbound_off", "this device does not allow inbound orchestrated execution", nil)
+		return RemoteAttemptReceipt{}, errInboundOff()
 	}
 	if err := req.Scope.Validate(); err != nil {
 		return RemoteAttemptReceipt{}, err
@@ -141,44 +157,25 @@ func (r *RemoteExecutor) HandleDispatch(ctx context.Context, req RemoteDispatchR
 	if (req.TaskID != "" && !safeComponent(req.TaskID)) || ((len(req.EvidenceRequests) > 0 || len(req.ReviewEvidence) > 0) && !safeComponent(req.TaskID)) || !safeComponent(req.AttemptID) || strings.TrimSpace(req.DispatchKey) == "" || req.Generation <= 0 {
 		return RemoteAttemptReceipt{}, codedErr(ErrInvalidInput, "invalid_request", "attempt_id, dispatch_key and positive generation are required", nil)
 	}
-	if strings.TrimSpace(req.WorkspacePath) == "" {
-		return RemoteAttemptReceipt{}, codedErr(ErrForbidden, "workspace_unmapped", "explicitly mapped workspace_path is required for remote execution", nil)
-	}
-	cleanWS := filepath.Clean(req.WorkspacePath)
-	if !filepath.IsAbs(cleanWS) || strings.Contains(req.WorkspacePath, "..") {
-		return RemoteAttemptReceipt{}, codedErr(ErrForbidden, "workspace_unmapped", "remote workspace_path must be a clean absolute path without traversal", nil)
-	}
-	// The authority sends its mapping for this device. Scope IDs can differ
-	// between devices, so compare against destination-owned folders.
-	ws, err := filepath.EvalSymlinks(cleanWS)
-	mapped := false
-	if info, statErr := os.Stat(ws); err == nil && statErr == nil && info.IsDir() {
-		for _, folder := range allowedWorkspaces {
-			if !filepath.IsAbs(folder) {
-				continue
-			}
-			base, err := filepath.EvalSymlinks(folder)
-			if err != nil {
-				continue
-			}
-			if base == ws {
-				mapped = true
-				break
-			}
-			parent := filepath.Join(filepath.Dir(base), ".lana-worktrees", filepath.Base(base))
-			if filepath.Dir(ws) == parent {
-				out, err := r.svc.workspace.gitCmd(ctx, base, "worktree", "list", "--porcelain", "-z")
-				if err == nil && slices.Contains(strings.Split(string(out), "\x00"), "worktree "+ws) {
-					mapped = true
-					break
-				}
-			}
+	if req.OwnWorktree {
+		area, err := r.linkedArea(req.AuthorityDevice, linkedProject(req.Scope))
+		if err != nil {
+			return RemoteAttemptReceipt{}, err
 		}
+		if req.WorkspacePath != "" || !commitName.MatchString(req.BaseRef) || !validRepoNames(req.Repos) {
+			return RemoteAttemptReceipt{}, codedErr(ErrInvalidInput, "invalid_request", "a worktree needs a full commit and takes no path", nil)
+		}
+		if r.svc.workspace.CommitRef(ctx, linkedRepo(area), req.BaseRef) == "" {
+			return RemoteAttemptReceipt{}, codedErr(ErrInvalidInput, "commits_missing", "the commit of this step is not on this laptop", nil)
+		}
+		req.WorkspacePath = filepath.Join(area, fmt.Sprintf("%s-%d", req.AttemptID, req.Generation))
+	} else {
+		ws, err := r.mappedWorkspace(ctx, req.WorkspacePath, allowedWorkspaces)
+		if err != nil {
+			return RemoteAttemptReceipt{}, err
+		}
+		req.WorkspacePath = ws
 	}
-	if !mapped {
-		return RemoteAttemptReceipt{}, codedErr(ErrForbidden, "workspace_unmapped", "workspace is not mapped on this device", nil)
-	}
-	req.WorkspacePath = ws
 	if len(req.Permissions) != 0 {
 		return RemoteAttemptReceipt{}, codedErr(ErrForbidden, "permission_denied", "peer cannot grant execution permissions", nil)
 	}
@@ -187,7 +184,7 @@ func (r *RemoteExecutor) HandleDispatch(ctx context.Context, req RemoteDispatchR
 		req.BaseRef = r.svc.workspace.CommitSHA(ctx, req.WorkspacePath)
 	}
 	// Verify base ref matches workspace if a Git base ref was supplied.
-	if req.BaseRef != "" && r.svc.workspace != nil {
+	if !req.OwnWorktree && req.BaseRef != "" && r.svc.workspace != nil {
 		head := r.svc.workspace.HeadSHA(ctx, req.WorkspacePath)
 		mismatch := head != "" && !strings.HasPrefix(head, req.BaseRef) && !strings.HasPrefix(req.BaseRef, head)
 		if mismatch || req.StructuredReview && head != req.BaseRef {
@@ -299,6 +296,18 @@ func (r *RemoteExecutor) HandleDispatch(ctx context.Context, req RemoteDispatchR
 			BaseRef:            req.BaseRef,
 			ContextRefs:        req.RequiredInputs,
 		}
+		if req.OwnWorktree {
+			// Only a finished result stays, until the owner laptop has it.
+			defer func() {
+				if rec, _, err := r.svc.store.GetRemoteReceipt(context.Background(), req.AttemptID); err != nil || rec.State != "completed" {
+					r.removeWorktree(context.Background(), req.WorkspacePath)
+				}
+			}()
+			if err := r.addWorktree(runCtx, req.WorkspacePath, req.BaseRef, req.Repos); err != nil {
+				r.finishReceipt(req.AttemptID, req.Generation, "failed", "", "prepare the worktree: "+err.Error(), "", nil, UsageMetrics{})
+				return
+			}
+		}
 		if err := r.svc.prepareRemoteEvidence(runCtx, req, &execReq); err != nil {
 			r.finishReceipt(req.AttemptID, req.Generation, "failed", "", err.Error(), "", nil, UsageMetrics{})
 			return
@@ -320,13 +329,26 @@ func (r *RemoteExecutor) HandleDispatch(ctx context.Context, req RemoteDispatchR
 		st, err := adapter.Wait(runCtx, handle)
 		if err != nil || runCtx.Err() != nil {
 			_ = adapter.Stop(context.Background(), handle)
-			r.finishReceipt(req.AttemptID, req.Generation, "canceled", "", "canceled by authority", "", nil, st.Usage)
+			// A cancel saved its receipt before it stopped the run, so a receipt
+			// that still runs here means that Lana itself stops.
+			reason := linkedRestart
+			if err != nil && runCtx.Err() == nil {
+				reason = RedactSensitive(err.Error())
+			}
+			r.finishReceipt(req.AttemptID, req.Generation, "failed", "", reason, "", nil, st.Usage)
 			return
 		}
 		// Strip credentials & raw transcripts from remote result (AC-OR-20).
 		cleanOutputs := sanitizeOutputs(st.Outputs)
 		candRef := st.CandidateRef
-		if r.svc.workspace != nil {
+		if req.OwnWorktree {
+			candRef = req.BaseRef
+			if req.Role == RoleWorker && (st.State == "completed" || st.State == "") {
+				if candRef, err = r.snapshotAttempt(req, st.Evidence); err != nil {
+					st.State, st.Error = "failed", "save the result: "+err.Error()
+				}
+			}
+		} else if r.svc.workspace != nil {
 			candRef = r.svc.workspace.HeadSHA(context.Background(), req.WorkspacePath)
 		}
 		state := st.State
@@ -339,6 +361,48 @@ func (r *RemoteExecutor) HandleDispatch(ctx context.Context, req RemoteDispatchR
 	}()
 
 	return receipt, nil
+}
+
+// mappedWorkspace returns the real path of a folder that this laptop maps.
+func (r *RemoteExecutor) mappedWorkspace(ctx context.Context, workspacePath string, allowedWorkspaces []string) (string, error) {
+	if strings.TrimSpace(workspacePath) == "" {
+		return "", codedErr(ErrForbidden, "workspace_unmapped", "explicitly mapped workspace_path is required for remote execution", nil)
+	}
+	cleanWS := filepath.Clean(workspacePath)
+	if !filepath.IsAbs(cleanWS) || strings.Contains(workspacePath, "..") {
+		return "", codedErr(ErrForbidden, "workspace_unmapped", "remote workspace_path must be a clean absolute path without traversal", nil)
+	}
+	// The authority sends its mapping for this device. Scope IDs can differ
+	// between devices, so compare against destination-owned folders.
+	ws, err := filepath.EvalSymlinks(cleanWS)
+	mapped := false
+	if info, statErr := os.Stat(ws); err == nil && statErr == nil && info.IsDir() {
+		for _, folder := range allowedWorkspaces {
+			if !filepath.IsAbs(folder) {
+				continue
+			}
+			base, err := filepath.EvalSymlinks(folder)
+			if err != nil {
+				continue
+			}
+			if base == ws {
+				mapped = true
+				break
+			}
+			parent := filepath.Join(filepath.Dir(base), ".lana-worktrees", filepath.Base(base))
+			if filepath.Dir(ws) == parent {
+				out, err := r.svc.workspace.gitCmd(ctx, base, "worktree", "list", "--porcelain", "-z")
+				if err == nil && slices.Contains(strings.Split(string(out), "\x00"), "worktree "+ws) {
+					mapped = true
+					break
+				}
+			}
+		}
+	}
+	if !mapped {
+		return "", codedErr(ErrForbidden, "workspace_unmapped", "workspace is not mapped on this device", nil)
+	}
+	return ws, nil
 }
 
 func (r *RemoteExecutor) finishReceipt(attemptID string, generation int64, state, summary, errMsg, candidateRef string, outputs map[string]any, usage UsageMetrics, batch ...*evidenceBatch) {
@@ -373,6 +437,21 @@ func (r *RemoteExecutor) finishReceipt(attemptID string, generation int64, state
 	}
 }
 
+// snapshotAttempt commits what a worker left in its worktree, without the files
+// that it reported as proof.
+func (r *RemoteExecutor) snapshotAttempt(req RemoteDispatchRequest, proof []EvidenceInput) (string, error) {
+	es := &r.svc.evidence
+	inputs := append(slices.Clone(proof), es.reports(req.AttemptID)...)
+	if err := es.excludeInputs(req.TaskID, req.AttemptID, inputs, req.WorkspacePath); err != nil {
+		return "", err
+	}
+	defer func() { _ = os.Remove(filepath.Join(es.path("exclusions", req.TaskID), req.AttemptID)) }()
+	return r.svc.workspace.SnapshotTaskWorktree(es.gitContext(context.Background(), req.TaskID), req.WorkspacePath, req.TaskID, req.NodeID)
+}
+
+// linkedRestart is the result of an attempt whose program is gone.
+const linkedRestart = "Lana on the other laptop stopped while this step ran. Try the step again."
+
 // HandleStatus returns the durable destination receipt for attemptID.
 func (r *RemoteExecutor) HandleStatus(ctx context.Context, attemptID string) (RemoteAttemptReceipt, error) {
 	rec, ok, err := r.svc.store.GetRemoteReceipt(ctx, attemptID)
@@ -381,6 +460,25 @@ func (r *RemoteExecutor) HandleStatus(ctx context.Context, attemptID string) (Re
 	}
 	if !ok {
 		return RemoteAttemptReceipt{}, ErrNotFound
+	}
+	if rec.State != "running" {
+		return rec, nil
+	}
+	// Without a run in this process the receipt can never finish by itself.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.activeRuns[attemptID] != nil {
+		return rec, nil
+	}
+	if rec, ok, err = r.svc.store.GetRemoteReceipt(ctx, attemptID); err != nil || !ok || rec.State != "running" {
+		return rec, err
+	}
+	rec.State, rec.Error, rec.UpdatedAt = "failed", linkedRestart, r.svc.now().UTC()
+	if err := r.svc.store.SaveRemoteReceipt(ctx, rec); err != nil {
+		return RemoteAttemptReceipt{}, err
+	}
+	if r.ownsWorktree(rec) {
+		r.removeWorktree(ctx, rec.WorkspacePath)
 	}
 	return rec, nil
 }

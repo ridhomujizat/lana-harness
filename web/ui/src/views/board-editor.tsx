@@ -389,11 +389,21 @@ export function PolicyEditor({
   const toggleOpen = (id: string) =>
     setOpenIds((list) => (list.includes(id) ? list.filter((item) => item !== id) : [...list, id]));
 
+  /* Why the agent cannot take this role on a laptop; "" is this laptop. */
+  const laptopProblem = (p: ProfileChoice, id: string) => {
+    if (!id) return p.available ? (role === "worker" ? (p.cannot_work ?? "") : "") : p.reason || "Not available right now.";
+    const laptop = p.laptops?.find((l) => l.id === id);
+    if (!laptop) return "The laptop of this agent is not online.";
+    return role === "worker" ? laptop.work_reason : laptop.reason;
+  };
+  const addProblem = (p: ProfileChoice) =>
+    p.laptops?.some((l) => !laptopProblem(p, l.id)) ? "" : laptopProblem(p, "");
+
   const add = (p: ProfileChoice) => (
     <MenuItem
       key={p.profile_id}
-      disabled={!p.available}
-      right={p.available ? undefined : plainReason(p.reason || "Not available")}
+      disabled={Boolean(addProblem(p))}
+      right={addProblem(p) ? plainReason(addProblem(p)) : undefined}
       onClick={() => {
         setMenuOpen(false);
         const next = addChoice(policy, p.profile_id);
@@ -477,13 +487,15 @@ export function PolicyEditor({
               const problem =
                 profiles && !profile
                   ? "This agent is no longer available here."
-                  : profile && !profile.available
-                    ? plainReason(profile.reason || "Not available right now.")
+                  : profile && laptopProblem(profile, choice.device_id ?? "")
+                    ? plainReason(laptopProblem(profile, choice.device_id ?? ""))
                     : pinned && !pinned.available
                       ? plainReason(pinned.reason || "This account is not available. Sign in, or choose another one.")
                       : "";
               const expanded = openIds.includes(choice.id);
-              const sub = [profile?.kind === "agent" ? "Lana agent" : "", modelLabel].filter(Boolean).join(" / ");
+              const laptops = profile?.laptops ?? [];
+              const laptop = choice.device_id ? (laptops.find((l) => l.id === choice.device_id)?.name ?? "Another laptop") : "";
+              const sub = [profile?.kind === "agent" ? "Lana agent" : "", modelLabel, laptop].filter(Boolean).join(" / ");
               return (
                 <li key={choice.id} aria-label={name} className={cn("tk-choice-item", expanded && "is-open")}>
                   <div className="tk-choice-row">
@@ -553,6 +565,8 @@ export function PolicyEditor({
                             onChange={(value) => {
                               const picked = profile?.accounts.find((a) => a.device_id + "|" + a.ref === value);
                               edit(choice.id, {
+                                /* An account belongs to one laptop. */
+                                ...(picked ? { device_id: undefined } : {}),
                                 account: picked ? { mode: "pinned", device_id: picked.device_id, ref: picked.ref } : { mode: "auto" },
                               });
                             }}
@@ -566,6 +580,27 @@ export function PolicyEditor({
                             ]}
                           />
                         </Field>
+                        {profile?.kind === "tool" && (laptops.length || choice.device_id) ? (
+                          <Field label="Laptop">
+                            <Select
+                              aria-label={"Laptop for " + name}
+                              value={choice.device_id ?? ""}
+                              onChange={(value) =>
+                                edit(choice.id, value ? { device_id: value, account: { mode: "auto" } } : { device_id: undefined })
+                              }
+                              options={[
+                                { value: "", label: "This laptop" },
+                                ...laptops.map((l) => ({
+                                  value: l.id,
+                                  label: l.name + (laptopProblem(profile, l.id) ? " (not available)" : ""),
+                                })),
+                                ...(choice.device_id && !laptops.some((l) => l.id === choice.device_id)
+                                  ? [{ value: choice.device_id, label: "Another laptop (offline)" }]
+                                  : []),
+                              ]}
+                            />
+                          </Field>
+                        ) : null}
                       </div>
                       {policy.mode === "lead_chooses" ? (
                         <Field label="Use it for">

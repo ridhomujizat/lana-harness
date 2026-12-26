@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/ridhomujizat/lana-harness/internal/orchestration"
@@ -12,10 +13,60 @@ import (
 func (s *Server) registerPeerOrchestrationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/peer/orchestration/attempts/{attempt}/evidence/{evidence}", s.requirePeer(s.handlePeerEvidence))
 	mux.HandleFunc("DELETE /v1/peer/orchestration/attempts/{attempt}/evidence", s.requirePeer(s.handlePeerEvidence))
+	mux.HandleFunc("GET /v1/peer/orchestration/commits/{project}", s.requirePeer(s.handlePeerHaveCommits))
+	mux.HandleFunc("PUT /v1/peer/orchestration/commits/{project}/{attempt}/{commit}", s.requirePeer(s.handlePeerImportCommits))
+	mux.HandleFunc("GET /v1/peer/orchestration/attempts/{attempt}/commits", s.requirePeer(s.handlePeerExportCommits))
 	mux.HandleFunc("GET /v1/peer/orchestration/capabilities", s.requirePeer(s.handlePeerOrchCapabilities))
 	mux.HandleFunc("POST /v1/peer/orchestration/dispatch", s.requirePeer(s.handlePeerOrchDispatch))
 	mux.HandleFunc("GET /v1/peer/orchestration/attempts/{attempt}", s.requirePeer(s.handlePeerOrchAttemptStatus))
 	mux.HandleFunc("POST /v1/peer/orchestration/attempts/{attempt}/cancel", s.requirePeer(s.handlePeerOrchAttemptCancel))
+}
+
+// The three commit routes move Git bundles for a step that has no mapped folder
+// on this laptop (REQ-OR-18). The peer names a project and an attempt, never a
+// path, and reaches only the commits that it sent itself.
+func (s *Server) handlePeerHaveCommits(w http.ResponseWriter, r *http.Request) {
+	svc := s.orchestrationOrError(w)
+	if svc == nil {
+		return
+	}
+	peer, _ := peerFromContext(r.Context())
+	have, err := svc.Remote().HaveCommits(r.Context(), peer.ID, r.PathValue("project"), s.devicesConfig().AllowInbound)
+	if err != nil {
+		s.writeOrchError(w, "list peer commits", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string][]string{"commits": have})
+}
+
+func (s *Server) handlePeerImportCommits(w http.ResponseWriter, r *http.Request) {
+	svc := s.orchestrationOrError(w)
+	if svc == nil {
+		return
+	}
+	peer, _ := peerFromContext(r.Context())
+	b := orchestration.CommitBundle{Project: r.PathValue("project"), Attempt: r.PathValue("attempt"), Commit: r.PathValue("commit")}
+	if err := svc.Remote().ImportCommits(r.Context(), peer.ID, b, s.devicesConfig().AllowInbound, r.Body); err != nil {
+		s.writeOrchError(w, "import peer commits", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handlePeerExportCommits(w http.ResponseWriter, r *http.Request) {
+	svc := s.orchestrationOrError(w)
+	if svc == nil {
+		return
+	}
+	peer, _ := peerFromContext(r.Context())
+	path, err := svc.Remote().ExportCommits(r.Context(), peer.ID, r.PathValue("attempt"))
+	if err != nil {
+		s.writeOrchError(w, "export peer commits", err)
+		return
+	}
+	defer func() { _ = os.Remove(path) }()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	http.ServeFile(w, r, path)
 }
 
 func (s *Server) handlePeerOrchCapabilities(w http.ResponseWriter, r *http.Request) {

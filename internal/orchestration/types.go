@@ -842,6 +842,8 @@ type ChoiceCatalogItem struct {
 	AccountModes    []string            `json:"account_modes"`
 	Accounts        []ChoiceAccountInfo `json:"accounts"`
 	Devices         []string            `json:"devices"`
+	// CannotWork tells why this one may only review and lead on this laptop.
+	CannotWork string `json:"cannot_work,omitempty"`
 }
 
 // AssignmentPreviewResult is returned by POST /orchestration/assignment-preview.
@@ -880,6 +882,7 @@ type ActivationStep struct {
 	Kind            string      `json:"kind,omitempty"` // "work" (default) | "review"
 	Agent           string      `json:"agent,omitempty"`
 	Profile         string      `json:"profile,omitempty"`
+	Laptop          string      `json:"laptop,omitempty"` // id or name of a linked laptop
 	DependsOn       []string    `json:"depends_on,omitempty"`
 	ScopePaths      []string    `json:"scope_paths,omitempty"`
 	ExpectedOutputs []string    `json:"expected_outputs,omitempty"`

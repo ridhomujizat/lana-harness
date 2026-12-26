@@ -725,7 +725,8 @@ func (s *Server) handleOrchListChoices(w http.ResponseWriter, r *http.Request, s
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Choices []orchestration.ChoiceCatalogItem `json:"choices"`
-	}{Choices: choices})
+		Laptops []orchestration.Laptop            `json:"laptops"`
+	}{Choices: choices, Laptops: svc.Laptops(r.Context())})
 }
 
 func (s *Server) handleOrchAssignmentPreview(w http.ResponseWriter, r *http.Request, scope orchestration.Scope) {
@@ -1112,7 +1113,8 @@ func (s *Server) handleLocalWorkbenchOrchChoices(w http.ResponseWriter, r *http.
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Choices []orchestration.ChoiceCatalogItem `json:"choices"`
-	}{Choices: choices})
+		Laptops []orchestration.Laptop            `json:"laptops"`
+	}{Choices: choices, Laptops: svc.Laptops(r.Context())})
 }
 
 // handleLocalWorkbenchOrchReportStep accepts an authenticated step completion

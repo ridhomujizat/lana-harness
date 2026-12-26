@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -311,6 +312,71 @@ func TestPeerOrchestrationEndpoints(t *testing.T) {
 	var caps orchestration.RemoteCapabilities
 	if err := json.Unmarshal(authRec.Body.Bytes(), &caps); err != nil || !caps.Online || !caps.AllowInbound {
 		t.Fatalf("unexpected peer capabilities: %+v err=%v", caps, err)
+	}
+}
+
+// The commit routes work only for the linked laptop that calls, and only while
+// it may send work here.
+func TestPeerCommitRoutes(t *testing.T) {
+	s, _, _, _, _ := newProjectTestServer(t)
+	home := t.TempDir()
+	svc := orchestration.NewService(orchestration.ServiceOptions{LocalDeviceID: "peer-b", EvidenceHome: home, DisableAutoExec: true})
+	defer svc.Close()
+	s.SetOrchestration(svc)
+	s.SetDevicesConfig(core.DevicesConfig{AllowInbound: true})
+
+	repo, file := t.TempDir(), filepath.Join(t.TempDir(), "bundle")
+	git := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("commit", "-q", "--allow-empty", "-m", "one")
+	head := git("rev-parse", "HEAD")
+	git("update-ref", "refs/lana/send/att_1", head)
+	git("bundle", "create", "-q", file, "refs/lana/send/att_1")
+	bundle, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	call := func(peer, method, path string, body []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "http://"+s.Addr()+"/v1/peer/orchestration/"+path, bytes.NewReader(body))
+		if peer != "" {
+			req = req.WithContext(context.WithValue(req.Context(), peerContextKey, peerIdentity{ID: peer, Name: peer}))
+		}
+		rec := httptest.NewRecorder()
+		s.mux.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, c := range []struct {
+		peer, method, path string
+		status             int
+	}{
+		{"", http.MethodPut, "commits/project-p/att_1/" + head, http.StatusUnauthorized},
+		{"", http.MethodGet, "commits/project-p", http.StatusUnauthorized},
+		{"", http.MethodGet, "attempts/att_1/commits", http.StatusUnauthorized},
+		{"peer-a", http.MethodPut, "commits/..%2Fp/att_1/" + head, http.StatusBadRequest},
+		{"peer-a", http.MethodPut, "commits/project-p/att_1/" + head, http.StatusNoContent},
+		{"peer-a", http.MethodGet, "attempts/att_1/commits", http.StatusNotFound},
+	} {
+		if rec := call(c.peer, c.method, c.path, bundle); rec.Code != c.status {
+			t.Errorf("%s %s as %q = %d: %s", c.method, c.path, c.peer, rec.Code, rec.Body)
+		}
+	}
+	if rec := call("peer-a", http.MethodGet, "commits/project-p", nil); !strings.Contains(rec.Body.String(), head) {
+		t.Errorf("the sender does not see its commit: %s", rec.Body)
+	}
+	if rec := call("peer-c", http.MethodGet, "commits/project-p", nil); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), head) {
+		t.Errorf("another laptop sees the commit: %d %s", rec.Code, rec.Body)
+	}
+	s.SetDevicesConfig(core.DevicesConfig{})
+	if rec := call("peer-a", http.MethodPut, "commits/project-p/att_1/"+head, bundle); rec.Code != http.StatusForbidden {
+		t.Errorf("inbound is off: %d %s", rec.Code, rec.Body)
 	}
 }
 

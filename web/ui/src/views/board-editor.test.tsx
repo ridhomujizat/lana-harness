@@ -280,6 +280,35 @@ describe("TaskSettings", () => {
       ]);
     });
 
+    it("offers a linked laptop with the reason why an agent cannot work there", async () => {
+      const nix = { id: "d_nix", name: "nixos", reason: "", work_reason: "" };
+      vi.mocked(listChoices).mockResolvedValue([
+        profile({ roles: everyRole, laptops: [nix] }),
+        profile({
+          profile_id: "command-code", name: "Command Code", executor: "command-code",
+          laptops: [{ ...nix, work_reason: "Command Code can only change files on a Mac, where Lana can limit what it writes" }],
+        }),
+      ]);
+      render(<TaskSettings scope={SPACE} onBack={() => {}} />);
+      const step = await screen.findByRole("region", { name: "Step: In Progress" });
+      const add = async (name: string) => {
+        const button = within(step).getByRole("button", { name: "Add agent" }) as HTMLButtonElement;
+        await waitFor(() => expect(button.disabled).toBe(false));
+        fireEvent.click(button);
+        fireEvent.click(screen.getByRole("menuitem", { name }));
+      };
+      await add("Command Code");
+      await pickOption("Laptop for Command Code", "nixos (not available)");
+      expect(within(step).getByText(/can only change files on a Mac/)).toBeTruthy();
+      await pickOption("Laptop for Command Code", "This laptop");
+      expect(within(step).queryByText(/can only change files on a Mac/)).toBeNull();
+      await add("Claude Code");
+      await pickOption("Laptop for Claude Code", "nixos");
+      fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      await waitFor(() => expect(patchOrchestrationSettings).toHaveBeenCalledTimes(1));
+      expect(JSON.stringify(vi.mocked(patchOrchestrationSettings).mock.calls[0])).toContain('"device_id":"d_nix"');
+    });
+
     it("saves a model and an account for one step, and sends every step back", async () => {
       render(<TaskSettings scope={SPACE} onBack={() => {}} />);
       const step = await screen.findByRole("region", { name: "Step: In Progress" });

@@ -2477,7 +2477,14 @@ func (s *Service) applyPlanStepEdit(
 			}
 		}
 		keepAgent := idx >= 0 && strings.TrimSpace(st.Agent) == "" && strings.TrimSpace(st.Profile) == ""
-		converted, cerr := s.planNodeFromActivationStep(catalog, settings, stages, defaultCoord, reviewer, st, i, false, workAssignees)
+		var laptops []Laptop
+		if st.Laptop != "" {
+			laptops = s.Laptops(ctx)
+			if keepAgent {
+				st.Profile = existing.ProfileID
+			}
+		}
+		converted, cerr := s.planNodeFromActivationStep(laptops, catalog, settings, stages, defaultCoord, reviewer, st, i, false, workAssignees)
 		if cerr != nil {
 			return Plan{}, nil, cerr
 		}
@@ -2485,6 +2492,11 @@ func (s *Service) applyPlanStepEdit(
 			converted.Assignee = existing.Assignee
 			converted.ProfileID = existing.ProfileID
 			converted.ChoiceID = existing.ChoiceID
+		}
+		if idx >= 0 && st.Laptop == "" {
+			converted.DeviceID = newPlan.Nodes[idx].DeviceID
+		} else if idx >= 0 && converted.DeviceID == "" {
+			converted.DeviceID = s.LocalDeviceID()
 		}
 		for _, dep := range converted.DependsOn {
 			if removeSet[dep] {
@@ -2499,7 +2511,7 @@ func (s *Service) applyPlanStepEdit(
 			continue
 		}
 		old := &newPlan.Nodes[idx]
-		changed := planNodeChanged(*old, converted)
+		changed := planNodeChanged(*old, converted) || st.Laptop != "" && old.DeviceID != converted.DeviceID
 		if !changed {
 			continue
 		}
@@ -2533,6 +2545,7 @@ func (s *Service) applyPlanStepEdit(
 		}
 		old.ProfileID = converted.ProfileID
 		old.ChoiceID = converted.ChoiceID
+		old.DeviceID = converted.DeviceID
 		old.Checks = converted.Checks
 		for ai := range task.Attempts {
 			att := &task.Attempts[ai]

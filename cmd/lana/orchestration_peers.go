@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"slices"
+	"sync"
 	"time"
 
 	lana "github.com/ridhomujizat/lana-harness"
@@ -65,15 +69,100 @@ func (t *daemonPeerOrchTransport) Dispatch(ctx context.Context, deviceID string,
 		return orchestration.RemoteAttemptReceipt{}, err
 	}
 	var out orchestration.RemoteAttemptReceipt
-	if err := t.client.Orchestration(ctx, peer, http.MethodPost, "dispatch", 30*time.Second, req, &out); err != nil {
-		// The laptop answered no, so nothing runs there. A 409 can mean it already does.
-		var refusal *devices.APIError
-		if errors.As(err, &refusal) && refusal.Status < 500 && refusal.Status != http.StatusConflict {
-			return orchestration.RemoteAttemptReceipt{}, fmt.Errorf("%w: %w", orchestration.ErrForbidden, err)
-		}
-		return orchestration.RemoteAttemptReceipt{}, err
+	err = t.client.Orchestration(ctx, peer, http.MethodPost, "dispatch", 30*time.Second, req, &out)
+	return out, peerAnswer(err)
+}
+
+// peerAnswer keeps the reason of a laptop that answered no. Nothing runs there
+// then, except that a conflict can mean it already does.
+func peerAnswer(err error) error {
+	var refusal *devices.APIError
+	if !errors.As(err, &refusal) || refusal.Status >= 500 {
+		return err
 	}
-	return out, nil
+	base := orchestration.ErrForbidden
+	switch refusal.Status {
+	case http.StatusNotFound:
+		base = orchestration.ErrNotFound
+	case http.StatusConflict:
+		base = orchestration.ErrControlConflict
+	}
+	return &orchestration.CodedError{Err: base, Code: refusal.Code, Message: refusal.Error()}
+}
+
+// Laptops asks every online laptop that accepts work what it can run.
+func (t *daemonPeerOrchTransport) Laptops(ctx context.Context) []orchestration.RemoteCapabilities {
+	if t.monitor == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	online := t.monitor.Online()
+	found := make([]orchestration.RemoteCapabilities, len(online))
+	var wg sync.WaitGroup
+	for i, p := range online {
+		wg.Go(func() {
+			if caps, err := t.Capabilities(ctx, p.ID); err == nil {
+				caps.DeviceID, caps.DeviceName = p.ID, p.Name
+				found[i] = caps
+			}
+		})
+	}
+	wg.Wait()
+	return slices.DeleteFunc(found, func(c orchestration.RemoteCapabilities) bool { return c.DeviceID == "" })
+}
+
+func (t *daemonPeerOrchTransport) HaveCommits(ctx context.Context, deviceID, project string) ([]string, error) {
+	peer, err := t.peerFor(deviceID)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Commits []string `json:"commits"`
+	}
+	err = t.client.Orchestration(ctx, peer, http.MethodGet, "commits/"+url.PathEscape(project), 10*time.Second, nil, &out)
+	return out.Commits, peerAnswer(err)
+}
+
+func (t *daemonPeerOrchTransport) SendCommits(ctx context.Context, deviceID string, b orchestration.CommitBundle, r io.Reader) error {
+	ctx, cancel := context.WithTimeout(ctx, commitTransferTimeout)
+	defer cancel()
+	peer, err := t.peerFor(deviceID)
+	if err != nil {
+		return err
+	}
+	step := "commits/" + url.PathEscape(b.Project) + "/" + url.PathEscape(b.Attempt) + "/" + url.PathEscape(b.Commit)
+	body, err := t.client.OrchestrationStream(ctx, peer, http.MethodPut, step, r)
+	if err != nil {
+		return peerAnswer(err)
+	}
+	return body.Close()
+}
+
+func (t *daemonPeerOrchTransport) ReceiveCommits(ctx context.Context, deviceID, attemptID string) (io.ReadCloser, error) {
+	peer, err := t.peerFor(deviceID)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, commitTransferTimeout)
+	body, err := t.client.OrchestrationStream(ctx, peer, http.MethodGet, "attempts/"+url.PathEscape(attemptID)+"/commits", nil)
+	if err != nil {
+		cancel()
+		return nil, peerAnswer(err)
+	}
+	return &timedBody{ReadCloser: body, cancel: cancel}, nil
+}
+
+const commitTransferTimeout = 30 * time.Minute
+
+type timedBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *timedBody) Close() error {
+	defer b.cancel()
+	return b.ReadCloser.Close()
 }
 
 func (t *daemonPeerOrchTransport) AttemptStatus(ctx context.Context, deviceID, attemptID string) (orchestration.RemoteAttemptReceipt, error) {
@@ -83,7 +172,7 @@ func (t *daemonPeerOrchTransport) AttemptStatus(ctx context.Context, deviceID, a
 	}
 	var out orchestration.RemoteAttemptReceipt
 	if err := t.client.Orchestration(ctx, peer, http.MethodGet, "attempts/"+attemptID, 10*time.Second, nil, &out); err != nil {
-		return orchestration.RemoteAttemptReceipt{}, err
+		return orchestration.RemoteAttemptReceipt{}, peerAnswer(err)
 	}
 	return out, nil
 }
@@ -95,7 +184,7 @@ func (t *daemonPeerOrchTransport) Cancel(ctx context.Context, deviceID string, r
 	}
 	var out orchestration.RemoteAttemptReceipt
 	if err := t.client.Orchestration(ctx, peer, http.MethodPost, "attempts/"+req.AttemptID+"/cancel", 10*time.Second, req, &out); err != nil {
-		return orchestration.RemoteAttemptReceipt{}, err
+		return orchestration.RemoteAttemptReceipt{}, peerAnswer(err)
 	}
 	return out, nil
 }

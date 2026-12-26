@@ -242,7 +242,15 @@ func (a *BuiltinCLIAdapter) sandboxCommand(ctx context.Context, req ExecutionReq
 	return sandboxExec, append(append(append([]string{"-p", profile}, params...), bin), args...), nil
 }
 
-func hasSandbox() bool {
+// cannotWork tells why a tool may review but not change files on this laptop.
+func cannotWork(a Adapter) string {
+	if c, ok := a.(*BuiltinCLIAdapter); ok && c.skipsPermissions(RoleWorker) && !hasSandbox() {
+		return c.name + " can only change files on a Mac, where Lana can limit what it writes"
+	}
+	return ""
+}
+
+var hasSandbox = func() bool {
 	_, err := os.Stat(sandboxExec)
 	return err == nil
 }

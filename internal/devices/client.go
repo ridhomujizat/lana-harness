@@ -399,6 +399,33 @@ func (c *Client) Orchestration(ctx context.Context, peer Peer, method, step stri
 	return c.doPeerJSON(ctx, peer, method, "/v1/peer/orchestration/"+strings.TrimPrefix(step, "/"), in, out)
 }
 
+// OrchestrationStream sends or reads a file on a peer orchestration route. The
+// caller closes the body of the answer.
+func (c *Client) OrchestrationStream(ctx context.Context, peer Peer, method, step string, body io.Reader) (io.ReadCloser, error) {
+	ep, err := c.Paths.BestEndpoint(peer)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrLaptopOffline, err)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, ep.BaseURL+"/v1/peer/orchestration/"+strings.TrimPrefix(step, "/"), body)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/octet-stream")
+	}
+	req.Header.Set("Authorization", AuthScheme+" "+peer.SecretOut)
+	hc := http.Client{Transport: ep.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrLaptopOffline, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		defer func() { _ = resp.Body.Close() }()
+		return nil, parseAPIError(resp)
+	}
+	return resp.Body, nil
+}
+
 // Transport returns the endpoint (base URL + RoundTripper) for proxying to peer.
 func (c *Client) Transport(peer Peer) (Endpoint, error) {
 	return c.Paths.BestEndpoint(peer)

@@ -346,6 +346,16 @@ export interface ChoiceAccount {
   reason: string;
 }
 
+/* A linked laptop that is online, as one agent sees it. */
+export interface ChoiceLaptop {
+  id: string;
+  name: string;
+  /* Why this agent cannot run there at all. */
+  reason: string;
+  /* Why it cannot change files there. */
+  work_reason: string;
+}
+
 /* One authorized agent or tool profile the owner may put in a stage. */
 export interface ProfileChoice {
   profile_id: string;
@@ -358,6 +368,9 @@ export interface ProfileChoice {
   auto_account: boolean;
   available: boolean;
   reason: string;
+  /* Why this agent cannot change files on this laptop. */
+  cannot_work?: string;
+  laptops?: ChoiceLaptop[];
 }
 
 export interface AssignmentPreview {
@@ -1005,7 +1018,23 @@ function normalizeProfileChoice(value: unknown): ProfileChoice {
     auto_account: modes.length ? modes.includes("auto") : r.auto_account !== false,
     available: r.available !== false,
     reason: str(r.reason, r.unavailable_reason),
+    cannot_work: str(r.cannot_work),
   };
+}
+
+function laptopsFor(choice: ProfileChoice, laptops: unknown): ChoiceLaptop[] {
+  return list(laptops).map((item) => {
+    const l = rec(item);
+    const name = str(l.name, l.id);
+    const reason =
+      str(l.reason) ||
+      (choice.kind === "agent"
+        ? choice.name + " is an agent of this laptop. Choose a tool such as Claude Code for " + name + "."
+        : texts(l.tools).includes(choice.executor)
+          ? ""
+          : choice.name + " is not installed on " + name + ".");
+    return { id: str(l.id), name, reason, work_reason: reason || str(rec(l.cannot_work)[choice.executor]) };
+  });
 }
 
 function normalizeTrigger(value: unknown): TaskTrigger {
@@ -1367,7 +1396,8 @@ export async function listChoices(scope: TaskScope, role?: StageRole): Promise<P
   const data = rec(await request<unknown>("GET", scopeBase(scope) + "/orchestration/choices" + query));
   return list(data.choices)
     .map(normalizeProfileChoice)
-    .filter((c) => c.profile_id);
+    .filter((c) => c.profile_id)
+    .map((c) => ({ ...c, laptops: laptopsFor(c, data.laptops) }));
 }
 
 /* Read-only: no worker starts and no slot is reserved. */

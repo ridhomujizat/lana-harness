@@ -38,6 +38,7 @@ const taskMCPActivationStepBody = `"properties": {
 		"kind": {"type": "string", "enum": ["work", "review"], "description": "Step kind; omitted keeps the existing kind"},
 		"agent": {"type": "string", "description": "Agent or profile for the step; omitted on revise_plan keeps the existing assignment"},
 		"profile": {"type": "string", "description": "Agent profile for the step; omitted on revise_plan keeps the existing assignment"},
+		"laptop": {"type": "string", "description": "Name or id of a linked laptop that runs the step; use it only when the user asks for that laptop. Omitted on revise_plan keeps the current one, \"local\" moves the step back to this laptop"},
 		"depends_on": {"type": "array", "items": {"type": "string"}, "description": "Prerequisite step ids; omitted keeps existing dependencies, an explicit empty array clears them"},
 		"scope_paths": {"type": "array", "items": {"type": "string"}, "description": "Allowed paths; omitted keeps existing paths, an explicit empty array clears them"},
 		"expected_outputs": {"type": "array", "items": {"type": "string"}, "description": "Expected outputs; omitted keeps existing outputs, an explicit empty array clears them"},

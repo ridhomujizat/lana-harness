@@ -47,6 +47,9 @@ func (s *Service) collectLocalEvidence(ctx context.Context, scope Scope, task, a
 		return ctx
 	}
 	es := &s.evidence
+	if st.collected != nil {
+		return es.gitContext(ctx, task) // It came from another laptop.
+	}
 	dir := es.path("attempts", att)
 	if err := privateDir(dir); err != nil {
 		st.State = "failed"

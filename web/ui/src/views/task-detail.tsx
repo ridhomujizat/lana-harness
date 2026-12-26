@@ -6,6 +6,7 @@ import { TaskFiles, TaskResult } from "./task-result";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { ActionInput, Task, TaskAction, TaskAttempt, TaskEvent, TaskNode } from "../api/orchestration";
+import { useLiveDeviceName } from "../api/devices";
 import { Badge, Button, IconButton, cn, Menu, MenuItem, MenuSeparator, Progress, Seg, Tabs, Textarea } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { taskErrorText } from "./task-feed";
@@ -735,6 +736,11 @@ function Overview({
   );
 }
 
+/* Named only when it is not this laptop. */
+function LaptopFact({ id }: { id: string }) {
+  return <Fact label="Laptop" value={useLiveDeviceName(id) ?? ""} />;
+}
+
 function Fact({ label, value, mono, midCut }: { label: string; value: string; mono?: boolean; midCut?: boolean }) {
   if (!value) return null;
   return (
@@ -979,7 +985,7 @@ function NodeDetail({
                   <Fact label="Effort" value={effortName(a.effort ?? "")} />
                   <Fact label="Provider" value={a.provider} />
                   <Fact label="Account" value={a.account} />
-                  <Fact label="Device" value={a.device} />
+                  <LaptopFact id={a.device} />
                   <Fact label="Why this agent" value={a.reason} />
                   <Fact label="Usage" value={a.usage || "Unknown"} />
                   <Fact label="Started" value={timeAgo(a.started_at)} />

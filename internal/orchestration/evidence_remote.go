@@ -110,6 +110,9 @@ func (s *Service) remoteEvidence(ctx context.Context, r RemoteDispatchRequest, s
 		b.inbox = root
 	}
 	b.collect(inputs, "", r.WorkspacePath)
+	if r.OwnWorktree {
+		return b // The owner laptop gets the commit, and compares and checks that.
+	}
 	kind := "work"
 	if r.Role == RoleReviewer {
 		kind = "review"
@@ -137,6 +140,9 @@ func (s *Service) RemoteEvidence(ctx context.Context, peer, attempt, id string) 
 	}
 	if id == "" {
 		s.evidence.cleanup(attempt)
+		if s.remote.ownsWorktree(rec) {
+			s.remote.removeWorktree(ctx, rec.WorkspacePath)
+		}
 		return nil, Evidence{}, nil
 	}
 	es := newEvidenceStore(s.evidence.path("attempts", attempt))

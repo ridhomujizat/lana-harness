@@ -1327,6 +1327,13 @@ func resolveOneChoice(ch StageChoice, item ChoiceCatalogItem, localDeviceID, rea
 	if res.DeviceID == "" {
 		res.DeviceID = localDeviceID
 	}
+	if localDeviceID != "" && res.DeviceID != localDeviceID && (ch.Account == nil || ch.Account.Mode != AccountModePinned) {
+		// The tools and accounts of this laptop say nothing about the other one,
+		// which answers for itself when the step starts.
+		res.Available = true
+		res.AccountMode = AccountModeAuto
+		return res
+	}
 	if !item.Available {
 		res.Unavailable = item.Reason
 		if res.Unavailable == "" {

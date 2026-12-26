@@ -57,7 +57,7 @@ func (s *Service) addPlanningStep(ctx context.Context, scope Scope, task *Task, 
 	}
 	first := task.Plan.Nodes[work]
 	for _, c := range catalog {
-		if !c.Available || !c.Capabilities.SupportsRole(RoleWorker) {
+		if !c.Available || c.CannotWork != "" || !c.Capabilities.SupportsRole(RoleWorker) {
 			continue
 		}
 		saved := slices.ContainsFunc(settings.Profiles, func(p Profile) bool { return p.ID == c.ID })
@@ -72,7 +72,7 @@ func (s *Service) addPlanningStep(ctx context.Context, scope Scope, task *Task, 
 		ID: planNodeID, Kind: planNodeKind, Title: "Prepare the plan", StageID: first.StageID, State: NodePending,
 		Role: RoleCoordinator, Assignee: lead.ProfileID, ChoiceID: lead.ID, ProfileID: lead.ProfileID,
 		DependsOn: []string{}, Goal: task.Brief, RetryLimit: 1,
-		Instructions: planInstructions(workers, task, s.workspace.rootNames(ctx, task.Workspace)),
+		Instructions: planInstructions(workers, task, s.workspace.rootNames(ctx, task.Workspace), s.planLaptops(ctx, task.Workspace, catalog)),
 	}
 	if node.Assignee == "" {
 		node.Assignee = task.Coordinator
@@ -114,7 +114,28 @@ func (s *Service) useCoordinatorModel(ctx context.Context, scope Scope, task *Ta
 	}
 }
 
-func planInstructions(workers []string, task *Task, repos []string) string {
+// planLaptops lists the linked laptops that a step may use, with the workers
+// that can change files there.
+func (s *Service) planLaptops(ctx context.Context, workspace string, catalog []ChoiceCatalogItem) []string {
+	if !s.canSendWork(ctx, workspace) {
+		return nil
+	}
+	var lines []string
+	for _, l := range s.Laptops(ctx) {
+		var ids []string
+		for _, c := range catalog {
+			if c.Available && c.CannotWork == "" && c.Capabilities.SupportsRole(RoleWorker) && l.cannotRun(c.Executor, c.Name, RoleWorker) == "" {
+				ids = append(ids, c.ID)
+			}
+		}
+		if len(ids) > 0 {
+			lines = append(lines, fmt.Sprintf("- %s: %s (workers: %s)", l.ID, l.Name, strings.Join(ids, ", ")))
+		}
+	}
+	return lines
+}
+
+func planInstructions(workers []string, task *Task, repos, laptops []string) string {
 	var b strings.Builder
 	b.WriteString(`You are the lead. Only plan: read the project, change no file, start no agent and do none of the work yourself.
 Split the request above into the smallest useful set of steps. One step is right for a small job. Give parallel steps scope_paths that do not overlap. A worker sees only the goal of its own step, so each goal must stand alone: what to build, why, the files, and every name or format that another step relies on.
@@ -123,6 +144,9 @@ Follow the owner's wishes about how to split the work and who does what, also wh
 Workers (use the id before the colon as profile):
 `)
 	b.WriteString(strings.Join(workers, "\n"))
+	if len(laptops) > 0 {
+		b.WriteString("\n\nThese linked laptops can also run a step. Only when the request asks for one of them, add \"laptop\" with the id before the colon to that step, and give it one of the workers listed there. Lana moves the files both ways.\n" + strings.Join(laptops, "\n"))
+	}
 	if len(repos) > 0 {
 		b.WriteString("\n\nThe project folder holds several Git repositories, each in its own folder: " + strings.Join(repos, ", ") +
 			". Give every step scope_paths that start with the folder of each repository it changes, such as " + repos[0] + "/. A check command runs in a copy of the project folder that holds only the repositories named in scope_paths, so start it with cd into one of those. Write no check that a repository did not change: Lana keeps each step inside its scope_paths.")

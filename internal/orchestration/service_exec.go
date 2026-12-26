@@ -245,6 +245,20 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 			resolved.Unavailable = ""
 		}
 
+		// Determine local vs remote device placement (REQ-OR-18, AC-OR-19).
+		targetDevice := node.DeviceID
+		if targetDevice == "" {
+			targetDevice = resolved.DeviceID
+		}
+		if targetDevice == "" {
+			targetDevice = s.LocalDeviceID()
+		}
+		mapping, mapped := findDeviceMapping(settings.DeviceMappings, targetDevice)
+		if targetDevice != s.LocalDeviceID() && !mapped && !s.canSendWork(ctx, task.Workspace) {
+			resolved.Available = false
+			resolved.Unavailable = "This project has no Git commit yet, so Lana cannot send it to another laptop."
+		}
+
 		// Pinned unavailable tool or account NEVER silently falls back (REQ-OR-08, REQ-OR-29, AC-OR-01, AC-OR-22).
 		if !resolved.Available {
 			node.State = NodeNeedsInput
@@ -269,24 +283,8 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 			continue
 		}
 
-		// Determine local vs remote device placement (REQ-OR-18, AC-OR-19).
-		targetDevice := node.DeviceID
-		if targetDevice == "" {
-			targetDevice = resolved.DeviceID
-		}
-		if targetDevice == "" {
-			targetDevice = s.LocalDeviceID()
-		}
-
 		var remotePath string
-		if targetDevice != s.LocalDeviceID() {
-			mapping, mapped := findDeviceMapping(settings.DeviceMappings, targetDevice)
-			if !mapped {
-				node.State = NodeNeedsInput
-				node.Reason = fmt.Sprintf("no authorized workspace mapping for device %s", targetDevice)
-				changed = true
-				continue
-			}
+		if targetDevice != s.LocalDeviceID() && mapped {
 			if len(mapping.AllowedExecutors) > 0 && !slices.Contains(mapping.AllowedExecutors, resolved.Executor) {
 				node.State = NodeNeedsInput
 				node.Reason = fmt.Sprintf("executor %s is not authorized on device %s", resolved.Executor, targetDevice)
@@ -460,6 +458,9 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 			"assignment_reason": att.AssignmentReason,
 			"dispatch_key":      att.DispatchKey,
 		}, now))
+		if targetDevice != s.LocalDeviceID() && remotePath == "" {
+			adapter = &linkedLaptop{svc: s, scope: scope, node: *node, att: att}
+		}
 		toLaunch = append(toLaunch, launchSpec{
 			node:         *node,
 			attempt:      att,
@@ -489,7 +490,7 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 	// Publish a cancellable launch before cancellation can observe the running attempt.
 	for i := range toLaunch {
 		spec := &toLaunch[i]
-		if spec.remoteDevice == s.LocalDeviceID() {
+		if spec.remotePath == "" {
 			spec.runCtx, spec.cancel = context.WithCancel(s.rootContext())
 			s.liveMu.Lock()
 			s.liveAttempts[spec.attempt.ID] = &liveAttempt{adapter: spec.adapter, cancel: spec.cancel}
@@ -512,7 +513,10 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 				spec.node.Role = RoleReviewer
 			}
 			task.workerPrompt(&spec.node)
-			if spec.remoteDevice != s.LocalDeviceID() {
+			if l, ok := spec.adapter.(*linkedLaptop); ok {
+				l.node = spec.node
+				s.runLinkedNodeAttempt(spec.runCtx, spec.cancel, task, spec.assignment, l, spec.leaseKey, spec.priorDiag)
+			} else if spec.remoteDevice != s.LocalDeviceID() {
 				if !s.linkedAssignment(s.rootContext(), task, &spec.node, &spec.attempt) {
 					s.admission.Release(spec.leaseKey)
 					if !s.disableAutoExec {
@@ -585,6 +589,11 @@ func (s *Service) runLocalNodeAttempt(
 		if isolate {
 			stepRepos = taskSnapshot.stepRepos(node, repos)
 		}
+	}
+	_, linked := adapter.(*linkedLaptop)
+	if linked && !isolate {
+		// The result is written into this worktree, so it is never the folder of the owner.
+		isolate, stepRepos = true, taskSnapshot.stepRepos(node, repos)
 	}
 	var alloc WorktreeAllocation
 	var adoptedBaseline map[string]string
@@ -666,6 +675,11 @@ func (s *Service) runLocalNodeAttempt(
 		} else {
 			ctxRefs = s.collectReviewEvidence(runCtx, taskSnapshot, node, alloc)
 		}
+		if linked {
+			for _, folder := range []string{"combined_worktree", "combined_branch", "worktrees", "evidence_paths"} {
+				delete(ctxRefs, folder) // They are only on this laptop.
+			}
+		}
 		if evText := formatReviewEvidence(ctxRefs); evText != "" {
 			reviewInstructions = strings.TrimSpace(reviewInstructions + "\n\n" + evText)
 		}
@@ -675,7 +689,11 @@ func (s *Service) runLocalNodeAttempt(
 	}
 
 	if len(repos) > 0 && isolate {
-		reviewInstructions = strings.TrimSpace(reviewInstructions + "\n\n" + rootNote(taskSnapshot.Workspace, stepRepos, repos))
+		root := taskSnapshot.Workspace
+		if linked {
+			root = ""
+		}
+		reviewInstructions = strings.TrimSpace(reviewInstructions + "\n\n" + rootNote(root, stepRepos, repos))
 	}
 
 	reuseID := ""
@@ -714,8 +732,17 @@ func (s *Service) runLocalNodeAttempt(
 		ContextRefs:        ctxRefs,
 	}
 
-	if node.Kind == planNodeKind {
+	if linked && !alloc.TaskOwned {
+		releaseLease()
+		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{State: "failed", Error: "a step on another laptop needs its own Git worktree"}, "", "")
+		return
+	}
+	if node.Kind == planNodeKind && !linked {
 		// The lead only reads. Proof comes from the steps that it plans.
+	} else if linked {
+		// The other laptop collects the proof. A restart from here on finds the
+		// worktree again and asks that laptop for the result.
+		s.recordAttemptHandle(scope, taskSnapshot.ID, att.ID, node.ID, "", alloc.WorktreePath, alloc.Branch, alloc.TaskOwned, alloc.BaseRef, nil, false)
 	} else if err := s.prepareEvidence(&execReq, taskSnapshot); err != nil {
 		releaseLease()
 		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{State: "failed", Error: err.Error()}, alloc.WorktreePath, alloc.BaseRef)
@@ -735,6 +762,9 @@ func (s *Service) runLocalNodeAttempt(
 	handle, err := adapter.Start(runCtx, execReq)
 	if err != nil {
 		releaseLease()
+		if linked && runCtx.Err() != nil {
+			return // Lana stops. The next start continues the attempt.
+		}
 		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{
 			State: "failed",
 			Error: RedactSensitive(err.Error()),
@@ -1066,6 +1096,9 @@ func (s *Service) ReconcileRemoteAttempt(ctx context.Context, scope Scope, taskI
 			Generation:      att.LeaseGeneration,
 			Reason:          task.Reason,
 		})
+		if errors.Is(err, ErrNotFound) {
+			return task, err
+		}
 		if err != nil {
 			return task, codedErr(ErrDeviceOffline, "device_offline", err.Error(), nil)
 		}
@@ -1082,6 +1115,9 @@ func (s *Service) ReconcileRemoteAttempt(ctx context.Context, scope Scope, taskI
 		return s.settleRemoteCancel(ctx, scope, cur, attemptID, att.NodeID)
 	}
 
+	if att.TaskOwnedWorktree {
+		return task, nil // Its own waiter asks until the laptop is back.
+	}
 	receipt, err := peers.AttemptStatus(ctx, att.DeviceID, att.ID)
 	if err != nil {
 		return task, codedErr(ErrDeviceOffline, "device_offline", err.Error(), nil)
@@ -1963,11 +1999,17 @@ func (s *Service) ReconcileOnStartup(ctx context.Context) error {
 				continue
 			}
 			// Reconcile remote attempt via peer transport.
-			if att.DeviceID != "" && att.DeviceID != "local" && att.DeviceID != s.LocalDeviceID() {
-				att.Disconnected = true
-				att.ReconciliationStatus = "pending"
-				changed = true
-				continue
+			remote := att.DeviceID != "" && att.DeviceID != "local" && att.DeviceID != s.LocalDeviceID()
+			sent := remote && att.TaskOwnedWorktree
+			if remote && !sent {
+				// Without a mapped folder nothing was sent yet: start it again.
+				settings, _ := s.loadOrDefaultSettings(ctx, scope)
+				if _, mapped := findDeviceMapping(settings.DeviceMappings, att.DeviceID); mapped {
+					att.Disconnected = true
+					att.ReconciliationStatus = "pending"
+					changed = true
+					continue
+				}
 			}
 			att.Disconnected = false
 			att.ReconciliationStatus = "reconciled"
@@ -1995,6 +2037,9 @@ func (s *Service) ReconcileOnStartup(ctx context.Context) error {
 
 			// Query real executor adapter by dispatch key or recorded session handle!
 			adapter, ok := s.adapters.Get(att.Executor)
+			if remote {
+				adapter, ok = &linkedLaptop{svc: s, scope: scope, node: node, att: *att, sent: sent}, true
+			}
 			var st ExecutionStatus
 			var found bool
 			if result, saved := s.evidence.pending(att.ID); saved {

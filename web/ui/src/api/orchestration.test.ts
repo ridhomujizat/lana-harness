@@ -393,6 +393,27 @@ describe("boards and settings", () => {
     });
   });
 
+  it("tells for each agent what a linked laptop can do", async () => {
+    fetchMock.mockResolvedValueOnce(
+      reply({
+        choices: [
+          { profile_id: "flash", name: "Flash", executor: "command-code" },
+          { profile_id: "codex", name: "Codex", executor: "codex" },
+          { profile_id: "lana-rina", name: "Rina", kind: "native_agent", executor: "lana" },
+        ],
+        laptops: [
+          { id: "d_nix", name: "nixos", tools: ["command-code"], cannot_work: { "command-code": "Only on a Mac" } },
+          { id: "d_old", name: "old", reason: "Lana on old is too old to take a step. Update it there", tools: [], cannot_work: {} },
+        ],
+      })
+    );
+    const [flash, codex, rina] = await listChoices(PROJECT);
+    expect(flash!.laptops![0]).toEqual({ id: "d_nix", name: "nixos", reason: "", work_reason: "Only on a Mac" });
+    expect(codex!.laptops![0]!.reason).toBe("Codex is not installed on nixos.");
+    expect(rina!.laptops![0]!.work_reason).toContain("is an agent of this laptop");
+    expect(flash!.laptops![1]!.reason).toContain("too old");
+  });
+
   it("defaults to Auto and keeps the source of each group", () => {
     const settings = normalizeSettings({
       revision: 2,

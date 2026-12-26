@@ -99,6 +99,9 @@ type Service struct {
 	// Tracks in-flight local attempts for cancellation, steer, take_over, give_back.
 	liveMu       sync.Mutex
 	liveAttempts map[string]*liveAttempt
+
+	maxBundle int64         // most bytes of commits for one step on another laptop
+	linkPoll  time.Duration // time between two questions about such a step
 }
 
 type liveAttempt struct {
@@ -167,6 +170,8 @@ func NewService(opts ServiceOptions) *Service {
 		rootCtx:         rootCtx,
 		rootCancel:      rootCancel,
 		liveAttempts:    map[string]*liveAttempt{},
+		maxBundle:       maxBundleBytes,
+		linkPoll:        time.Second,
 	}
 	s.remote = NewRemoteExecutor(s)
 	return s
@@ -776,6 +781,10 @@ func (s *Service) ListChoices(ctx context.Context, scope Scope, role, deviceFilt
 			continue
 		}
 		avail, reason := adapter.Available(ctx)
+		noWork := cannotWork(adapter)
+		if role == RoleWorker && noWork != "" {
+			avail, reason = false, noWork
+		}
 		var models []ChoiceModelInfo
 		var accounts []ChoiceAccountInfo
 		if s.catalog != nil {
@@ -833,6 +842,7 @@ func (s *Service) ListChoices(ctx context.Context, scope Scope, role, deviceFilt
 			AccountModes: accountModes,
 			Accounts:     accounts,
 			Devices:      onlineDevices,
+			CannotWork:   noWork,
 		})
 	}
 	// 3. Saved & Markdown-imported scoped profiles (Item 5c).
@@ -943,6 +953,7 @@ func (s *Service) ListChoices(ctx context.Context, scope Scope, role, deviceFilt
 				AccountModes:    base.AccountModes,
 				Accounts:        accounts,
 				Devices:         devs,
+				CannotWork:      base.CannotWork,
 			})
 			seenIDs[prof.ID] = true
 		}
@@ -1324,13 +1335,17 @@ func (s *Service) buildPlanFromActivationSteps(ctx context.Context, req Activati
 		defaultCoord = "claude-code"
 	}
 
+	var laptops []Laptop
 	nodes := make([]PlanNode, 0, len(req.Steps)+1)
 	hasReview := false
 	workAssignees := map[string]bool{}
 	callerAdoptedAssigned := false
 
 	for i, st := range req.Steps {
-		node, serr := s.planNodeFromActivationStep(catalog, settings, stages, defaultCoord, req.Reviewer, st, i, req.ReuseInFlight && !callerAdoptedAssigned, workAssignees)
+		if laptops == nil && st.Laptop != "" {
+			laptops = s.Laptops(ctx)
+		}
+		node, serr := s.planNodeFromActivationStep(laptops, catalog, settings, stages, defaultCoord, req.Reviewer, st, i, req.ReuseInFlight && !callerAdoptedAssigned, workAssignees)
 		if serr != nil {
 			return Plan{}, serr
 		}
@@ -1427,6 +1442,7 @@ func (s *Service) buildPlanFromActivationSteps(ctx context.Context, req Activati
 // against the scope catalog and stages and converts it into a pending PlanNode.
 // Both lana_task_start and revise_plan use it so step parsing stays identical.
 func (s *Service) planNodeFromActivationStep(
+	laptops []Laptop,
 	catalog []ChoiceCatalogItem,
 	settings ScopeSettings,
 	stages []Stage,
@@ -1513,6 +1529,22 @@ func (s *Service) planNodeFromActivationStep(
 	// while other steps run in separate Lana agent sessions!
 	adoptedCaller := allowAdoptCaller && kind == "work" && resolvedExecutor != "lana"
 
+	device, err := s.laptopFor(laptops, st.Laptop, resolvedExecutor, resolvedID, role)
+	if err != nil {
+		return PlanNode{}, err
+	}
+	if device == "" && st.Laptop == "" && resolvedProfile != "" {
+		// The owner can place an agent of a stage on a laptop.
+		for _, stage := range stages {
+			if rp := stage.RolePolicies[role]; stage.ID == stageID && rp != nil {
+				if i := slices.IndexFunc(rp.Choices, func(ch StageChoice) bool { return ch.ProfileID == resolvedProfile }); i >= 0 {
+					device = rp.Choices[i].DeviceID
+				}
+			}
+		}
+	}
+	adoptedCaller = adoptedCaller && device == ""
+
 	goal := strings.TrimSpace(st.Goal)
 	if goal == "" {
 		goal = stepTitle
@@ -1531,6 +1563,7 @@ func (s *Service) planNodeFromActivationStep(
 		ProfileID:            resolvedProfile,
 		ChoiceID:             resolvedID,
 		Role:                 role,
+		DeviceID:             device,
 		Goal:                 goal,
 		ScopePaths:           slices.Clone(st.ScopePaths),
 		ExpectedOutputs:      slices.Clone(st.ExpectedOutputs),
