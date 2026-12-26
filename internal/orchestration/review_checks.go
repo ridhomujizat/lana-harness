@@ -37,11 +37,14 @@ func (s *Service) checkItems(ctx context.Context, t *Task, node PlanNode, att At
 		if d.Check.runtimeCommand() {
 			res := CheckExecutionResult{ExitCode: -1, Output: "Candidate workspace unavailable"}
 			if dir != "" {
-				res = s.workspace.RunVerificationCommand(ctx, dir, d.Check.Command, 2*time.Minute)
+				res = s.workspace.RunVerificationCommand(ctx, dir, d.Check.Command, checkTimeout)
 			}
 			rec.Observed = res.Output
 			rec.Details = map[string]any{"exit_code": res.ExitCode}
 			d.Reason = fmt.Sprintf("exit %d", res.ExitCode)
+			if res.TimedOut {
+				d.Reason = fmt.Sprintf("The check did not end in %d minutes, so Lana stopped it.", int(checkTimeout.Minutes()))
+			}
 			if res.Passed {
 				d.Status = "met"
 			} else {
@@ -69,6 +72,8 @@ func (s *Service) checkItems(ctx context.Context, t *Task, node PlanNode, att At
 	t.syncDoneWhen()
 	return ready
 }
+
+const checkTimeout = 2 * time.Minute
 
 // Extract the public evidence paths from the task wire format. The authority
 // alone decides whether an evidence request is satisfied.

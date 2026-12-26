@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ridhomujizat/lana-harness/internal/workbench/gitinfo"
@@ -93,6 +95,11 @@ func (m *WorkspaceManager) PrepareWorkspaceWithInputs(ctx context.Context, works
 	if root == "" {
 		if baseSHA = m.CommitSHA(ctx, info.Worktree); baseSHA == "" {
 			baseSHA = m.HeadSHA(ctx, info.Worktree)
+		}
+		if m.CommitSHA(ctx, info.Worktree) == "" {
+			// A new repository has no commit to branch from. Work in the folder
+			// itself, as without Git, and leave the first commit to the owner.
+			return WorktreeAllocation{WorkspacePath: absDir, WorktreePath: absDir}, nil
 		}
 	}
 	alloc := WorktreeAllocation{
@@ -846,6 +853,7 @@ type CheckExecutionResult struct {
 	evidenceOutput string
 	Passed         bool
 	ExitCode       int
+	TimedOut       bool
 	Output         string
 }
 
@@ -864,6 +872,11 @@ func (m *WorkspaceManager) RunVerificationCommand(ctx context.Context, dir, comm
 	if dir != "" {
 		cmd.Dir = dir
 	}
+	// A test runner starts more processes. End them all, and do not wait for
+	// one that still holds the output.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -878,7 +891,8 @@ func (m *WorkspaceManager) RunVerificationCommand(ctx context.Context, dir, comm
 		if ee, ok := err.(*exec.ExitError); ok {
 			code = ee.ExitCode()
 		}
-		return CheckExecutionResult{Passed: false, ExitCode: code, Output: text, evidenceOutput: fullOutput}
+		timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+		return CheckExecutionResult{ExitCode: code, TimedOut: timedOut, Output: text, evidenceOutput: fullOutput}
 	}
 	return CheckExecutionResult{Passed: true, ExitCode: 0, Output: text, evidenceOutput: fullOutput}
 }

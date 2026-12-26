@@ -100,6 +100,10 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 	for _, st := range scopeTasksList {
 		scopeTasksMap[st.ID] = st
 	}
+	if s.askLostDependency(ctx, scope, &task, scopeTasksMap, stages) {
+		mu.Unlock()
+		return
+	}
 
 	catalog, _ := s.ListChoices(ctx, scope, "", "")
 

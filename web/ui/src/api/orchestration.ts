@@ -588,6 +588,7 @@ const DECISION_TITLE: Record<string, string> = {
   reconcile_after_restart: "Check what the last attempt did",
   approve_gate: "Approve the result",
   resolve_failure: "A step failed again",
+  dependency_lost: "The task before this one is gone",
   propose_done_when: "Change the Done when list?",
   review_unclear: "The review could not be read",
   resolve_review_verdict: "The review gave no clear result",

@@ -1904,6 +1904,10 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 			task.Reason = ""
 			break
 		}
+		if dec.Kind == dependencyLost {
+			lost := lostDependencies(task, s.scopeTasks(ctx, scope))
+			task.DependsOnTasks = slices.DeleteFunc(task.DependsOnTasks, func(id string) bool { return slices.Contains(lost, id) })
+		}
 		// These decisions come after the last step, so only the ending runs again.
 		finishOnly := dec.Kind == "publish_approval" || dec.Kind == "gate_approval" || dec.Kind == gitIntegration || dec.Kind == resultApproval
 		if dec.NodeID != "" {
