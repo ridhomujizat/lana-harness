@@ -878,7 +878,16 @@ export function ChatPane(props: ChatPaneProps) {
   const [cached] = useState(() => (starting && !starting.resume ? undefined : readChatCache(cacheKey)));
   const [items, setItems] = useState<ChatItem[]>(cached?.items ?? []);
   const [meta, setMeta] = useState<ChatMeta | null>(cached?.meta ?? null);
-  const [live, setLive] = useState<ChatLive | null>(null);
+  const [screen, setScreen] = useState<ChatLive | null>(null);
+  /* What the screen said before a start belongs to the shell or to the old
+     agent. What it says during the start is only held back: the stream sends
+     changes, so a trust question that came early would never come again. */
+  const [wasStarting, setWasStarting] = useState(false);
+  if (!!starting !== wasStarting) {
+    setWasStarting(!!starting);
+    if (starting) setScreen(null);
+  }
+  const live = starting ? null : screen;
   const [state, setState] = useState<ChatConn>(cached?.state ?? NO_CONN);
   const [loaded, setLoaded] = useState(false);
   const [pending, setPending] = useState<Pending[]>([]);
@@ -916,14 +925,12 @@ export function ChatPane(props: ChatPaneProps) {
     const t = window.setTimeout(() => setSettling(false), SETTLE_MS);
     return () => window.clearTimeout(t);
   }, [starting, settling]);
-  /* What the screen said before belongs to the shell or to the old agent. */
-  if (starting && live) setLive(null);
 
   const apply = useCallback((u: ChatUpdate) => {
     setLoaded(true);
     if (u.reset && !u.available && u.reason !== "unsupported_agent" && Date.now() < keepUntil.current) {
       setState((s) => ({ ...s, available: false, reason: u.reason || "", agent: u.agent || s.agent }));
-      setLive(u.live ?? null);
+      setScreen(u.live ?? null);
       return;
     }
     setState((s) => ({
@@ -936,7 +943,7 @@ export function ChatPane(props: ChatPaneProps) {
     }));
     if (u.items || u.reset) setItems((cur) => mergeItems(cur, u));
     if (u.meta) setMeta(u.meta);
-    if (u.live !== undefined) setLive(u.live ?? null);
+    if (u.live !== undefined) setScreen(u.live ?? null);
   }, []);
 
   useEffect(() => {
