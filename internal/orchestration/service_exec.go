@@ -1723,7 +1723,12 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 			if maxHandoffs <= 0 {
 				maxHandoffs = 2
 			}
-			totalAttempts := countNodeAttempts(task.Attempts, node.ID)
+			totalAttempts := 0
+			for _, a := range task.Attempts {
+				if a.NodeID == node.ID && a.Error != restartInterruption {
+					totalAttempts++
+				}
+			}
 			maxTotal := 1 + retryLimit + maxHandoffs
 
 			if node.SideEffectRisk {
@@ -2024,17 +2029,14 @@ func (s *Service) ReconcileOnStartup(ctx context.Context) error {
 					// already retried!
 					att.State = "failed"
 					att.ReconciliationStatus = "reconciled"
-					att.Error = "interrupted by daemon restart"
+					att.Error = restartInterruption
 					att.EndedAt = &now
 					cleanupAttempts = append(cleanupAttempts, att.ID)
 					if nIdx >= 0 && cur.State != TaskCanceling && cur.State != TaskCanceled {
 						n := &cur.Plan.Nodes[nIdx]
-						limit := n.RetryLimit
-						if limit <= 0 {
-							limit = 1
-						}
-						if n.RetryCount < limit {
-							n.RetryCount++
+						// The worker did nothing wrong, so this uses no repair retry.
+						interrupted := restartInterruptions(cur.Attempts, n.ID)
+						if interrupted < maxRestartInterruptions {
 							n.State = NodePending
 							n.Reason = "restarting after daemon restart"
 							cur.State = TaskQueued
@@ -2042,11 +2044,11 @@ func (s *Service) ReconcileOnStartup(ctx context.Context) error {
 							events = append(events, taskEvent(scope, cur, "attempt.restarted_after_crash", "system", map[string]any{
 								"attempt_id": att.ID,
 								"node_id":    att.NodeID,
-								"retry":      n.RetryCount,
+								"restart":    interrupted,
 							}, now))
 						} else {
 							n.State = NodeNeedsInput
-							n.Reason = "executor process stopped during daemon restart after retry limit was reached"
+							n.Reason = "interrupted by too many daemon restarts"
 							dec := Decision{
 								ID:        newID("dec"),
 								TaskID:    cur.ID,
@@ -2054,7 +2056,7 @@ func (s *Service) ReconcileOnStartup(ctx context.Context) error {
 								AttemptID: att.ID,
 								Kind:      "reconcile_uncertain",
 								Action:    "resolve_restart_interruption",
-								Reason:    "Executor process was lost on daemon restart and bounded restart retries are exhausted",
+								Reason:    fmt.Sprintf("Restarts of Lana interrupted this step %d times in a row", interrupted),
 								Choices:   []string{"retry", "reassign", "cancel"},
 								Status:    "pending",
 								CreatedAt: now,
@@ -2119,6 +2121,29 @@ func (s *Service) ReconcileOnStartup(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+const (
+	restartInterruption = "interrupted by daemon restart"
+	// More interruptions in a row than this need the owner: the step itself may
+	// be what stops the daemon.
+	maxRestartInterruptions = 5
+)
+
+// restartInterruptions counts the latest attempts of a step, in a row, that a
+// daemon restart ended.
+func restartInterruptions(attempts []Attempt, nodeID string) int {
+	n := 0
+	for i := len(attempts) - 1; i >= 0; i-- {
+		if attempts[i].NodeID != nodeID {
+			continue
+		}
+		if attempts[i].Error != restartInterruption {
+			break
+		}
+		n++
+	}
+	return n
 }
 
 func (s *Service) attachReconciledWaiter(scope Scope, taskID string, node PlanNode, att Attempt, adapter Adapter, handle ExecutionHandle, alloc WorktreeAllocation) {

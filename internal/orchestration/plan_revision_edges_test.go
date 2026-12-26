@@ -453,3 +453,63 @@ func TestPlanEdgeStartupKeepsStrandedStepForRetry(t *testing.T) {
 		})
 	}
 }
+
+// A restart that kills a worker is not the worker's failure: the step runs
+// again and keeps its repair retry, until restarts repeat too often.
+func TestStartupRunsInterruptedStepAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		prior int
+		again bool
+	}{
+		{"first restart", 0, true},
+		{"fourth restart in a row", 3, true},
+		{"fifth restart in a row", 4, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			reg := NewAdapterRegistry()
+			reg.Register(newFakeAdapter("worker", fullCaps(false), func(context.Context, ExecutionRequest) (ExecutionStatus, error) {
+				calls.Add(1)
+				return ExecutionStatus{State: "completed", Summary: "done"}, nil
+			}))
+			s := newTaskActionService(t, reg, true)
+			scope := taskActionScope(t, s)
+			now := time.Now().UTC()
+			var attempts []Attempt
+			for i := range tc.prior + 1 {
+				att := Attempt{
+					ID: fmt.Sprintf("att-%d", i+1), NodeID: "w", TaskID: "task", PlanRevision: 1, Sequence: i + 1, State: "failed",
+					Error: restartInterruption, Executor: "worker", DeviceID: s.LocalDeviceID(), DispatchKey: fmt.Sprintf("dk-task-1-w-%d", i+1), StartedAt: now,
+				}
+				if i == tc.prior {
+					att.State, att.Error = "running", ""
+				}
+				attempts = append(attempts, att)
+			}
+			saveReviewB(t, s, Task{
+				ID: "task", Title: "task", Scope: scope, ProjectID: scope.ProjectID, State: TaskRunning, StageID: StageInProgress,
+				Revision: 1, PlanRevision: 1, Autonomy: AutonomyAuto, Coordinator: "worker", Workspace: initTempGitRepo(t),
+				Plan: Plan{Revision: 1, Nodes: []PlanNode{{
+					ID: "w", Kind: "work", Title: "Work", Goal: "Work", Assignee: "worker", StageID: StageInProgress, State: NodeRunning, RetryCount: 1, RetryLimit: 1,
+				}}},
+				Attempts: attempts, CreatedAt: now, UpdatedAt: now,
+			})
+			if err := s.ReconcileOnStartup(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			want := NodePassed
+			if !tc.again {
+				want = NodeNeedsInput
+			}
+			got := waitForTaskState(t, s, scope, "task", func(v Task) bool { return findPlanNode(v.Plan.Nodes, "w").State == want })
+			if n := findPlanNode(got.Plan.Nodes, "w").RetryCount; n != 1 {
+				t.Fatalf("retry count = %d, want it unchanged at 1", n)
+			}
+			if ran := calls.Load() == 1; ran != tc.again {
+				t.Fatalf("worker calls = %d, want again = %v", calls.Load(), tc.again)
+			}
+			s.wg.Wait()
+		})
+	}
+}
