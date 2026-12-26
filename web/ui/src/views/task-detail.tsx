@@ -5,7 +5,7 @@ import { proofTab, TaskProof } from "./task-proof";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { ActionInput, Task, TaskAction, TaskAttempt, TaskEvent, TaskNode } from "../api/orchestration";
-import { Badge, Button, IconButton, Menu, MenuItem, MenuSeparator, Progress, Seg, Tabs, Textarea } from "../ui/gr8r";
+import { Badge, Button, IconButton, cn, Menu, MenuItem, MenuSeparator, Progress, Seg, Tabs, Textarea } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { taskErrorText } from "./task-feed";
 import type { TaskFeed } from "./task-feed";
@@ -487,23 +487,58 @@ const CHECK_LOOK = {
 function Checks({ checks }: { checks: Task["checks"] }) {
   return (
     <ul className="tk-rows">
-      {checks.map((check) => {
-        const look = CHECK_LOOK[check.state];
-        const detail = cleanCheckDetail(check.detail);
-        return (
-          <li key={check.id || check.title}>
-            <StatusGlyph glyph={look.glyph} size={15} />
-            <span className="tk-row-text">
-              <b>{check.title === "evidence_missing" ? "Proof" : check.title}</b>
-              {detail ? <span>{detail}</span> : null}
-            </span>
-            <Badge tone={look.tone} className="tk-badge">
-              {look.label}
-            </Badge>
-          </li>
-        );
-      })}
+      {checks.map((check) => (
+        <CheckRow key={check.id || check.title} check={check} />
+      ))}
     </ul>
+  );
+}
+
+function Fold({ open, what, onToggle }: { open: boolean; what: string; onToggle: () => void }) {
+  return (
+    <button type="button" className="tk-fold" aria-expanded={open} onClick={onToggle}>
+      {(open ? "Hide " : "Show ") + what}
+      <Ic name={open ? "chevron-up" : "chevron-down"} size={12} />
+    </button>
+  );
+}
+
+/* A request of many lines shows its start until the owner opens it. */
+function LongText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 500 || text.split("\n").length > 8;
+  return (
+    <>
+      <p className={cn("tk-pre", long && !open && "tk-clamp")}>{text}</p>
+      {long ? <Fold open={open} what="full request" onToggle={() => setOpen(!open)} /> : null}
+    </>
+  );
+}
+
+/* The output of a command and a long explanation stay closed until asked for.
+   The output of a failed command starts open: it says what went wrong. */
+function CheckRow({ check }: { check: Task["checks"][number] }) {
+  const look = CHECK_LOOK[check.state];
+  const detail = cleanCheckDetail(check.detail);
+  const output = detail.includes("\n");
+  const long = output || detail.length > 160;
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const open = chosen ?? (output && check.state === "failed");
+  return (
+    <li className="tk-check">
+      <StatusGlyph glyph={look.glyph} size={15} />
+      <span className="tk-row-text">
+        <b>{check.title === "evidence_missing" ? "Proof" : check.title}</b>
+        {detail && !output ? <span className={cn(long && !open && "tk-clamp")}>{detail}</span> : null}
+        {long ? (
+          <Fold open={open} what={output ? "output" : "details"} onToggle={() => setChosen(!open)} />
+        ) : null}
+      </span>
+      <Badge tone={look.tone} className="tk-badge">
+        {look.label}
+      </Badge>
+      {output && open ? <pre className="tk-check-output" tabIndex={0} aria-label={"Output of " + check.title}>{detail}</pre> : null}
+    </li>
   );
 }
 
@@ -619,7 +654,7 @@ function Overview({
       ) : null}
       {task.brief ? (
         <Section title="Request">
-          <p className="tk-pre">{task.brief}</p>
+          <LongText key={task.id} text={task.brief} />
         </Section>
       ) : null}
       {parent || children.length ? (

@@ -747,6 +747,38 @@
 .tk-row-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; line-height: 1.4; }
 .tk-row-text > b { font-weight: 500; overflow-wrap: anywhere; }
 .tk-row-text > span { color: var(--text-3); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.tk-rows > .tk-check { flex-wrap: wrap; align-items: flex-start; }
+.tk-check > .tk-row-text { flex: 1 1 0; }
+.tk-clamp { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 6; }
+.tk-row-text > .tk-clamp { display: -webkit-box; -webkit-line-clamp: 2; }
+.tk-fold {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.tk-fold:hover { color: var(--text); }
+.tk-check-output {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  max-height: 280px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: var(--fs-xs) / 1.5 var(--mono, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 .tk-link-row {
   display: flex;

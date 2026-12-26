@@ -213,6 +213,33 @@ describe("TaskGraph in the detail", () => {
     expect(screen.getByText("1 file with uncommitted changes is not included.")).toBeTruthy();
   });
 
+  it("shows the start of a long request, and all of it on demand", () => {
+    const t = task({ brief: "line\n".repeat(20) });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const toggle = screen.getByRole("button", { name: "Show full request" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Hide full request" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("keeps the output of a check closed until asked for, and opens it when the check failed", () => {
+    const t = task({
+      checks: [
+        { id: "c1", title: "node --test", state: "passed", detail: "\u2714 first\n\u2714 second" },
+        { id: "c2", title: "npm run build", state: "failed", detail: "compiling\nerror: boom" },
+        { id: "c3", title: "Review", state: "passed", detail: "File checked." },
+      ],
+    });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    expect(screen.queryByText(/first/)).toBeNull();
+    expect(screen.getByText(/error: boom/)).toBeTruthy();
+    expect(screen.getByText("File checked.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show output" }));
+    expect(screen.getByText(/first/)).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Hide output" })[0]!);
+    expect(screen.queryByText(/first/)).toBeNull();
+  });
+
   it("shows one verified Changes row, clean review text, and branch/worktree under Advanced with data-tip-compact", () => {
     const onOpenSession = vi.fn();
     const longBranch = "lana/task_06hb19bms699h4jn313-in_progress-1798259963162127000";
