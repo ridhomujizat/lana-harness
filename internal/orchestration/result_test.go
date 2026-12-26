@@ -52,6 +52,8 @@ type resultRun struct {
 	work func(dir string, req ExecutionRequest)
 	// seen holds the prompts and files of every worker attempt.
 	prompts []string
+	// doneWhen adds items to the one that every task has.
+	doneWhen []DoneWhenItem
 }
 
 func newResultRun(t *testing.T, dir string, work func(dir string, req ExecutionRequest)) *resultRun {
@@ -73,7 +75,7 @@ func newResultRun(t *testing.T, dir string, work func(dir string, req ExecutionR
 func (r *resultRun) task(autonomy AutonomyMode, scopePaths []string, checks ...StageGate) Task {
 	r.t.Helper()
 	task, err := r.svc.CreateTask(r.t.Context(), r.scope, "owner", CreateTaskRequest{
-		Title: "Result", Brief: "Make it", Workspace: r.dir, Autonomy: autonomy, DoneWhen: []DoneWhenItem{goalItem("ok")},
+		Title: "Result", Brief: "Make it", Workspace: r.dir, Autonomy: autonomy, DoneWhen: append([]DoneWhenItem{goalItem("ok")}, r.doneWhen...),
 		Plan: &Plan{Nodes: []PlanNode{
 			{ID: "w", Title: "Work", Kind: "work", Role: RoleWorker, Assignee: "worker", StageID: StageInProgress, ScopePaths: scopePaths, Checks: checks},
 			{ID: "r", Title: "Review", Kind: "review", Role: RoleReviewer, Assignee: "reviewer", StageID: StageReview, DependsOn: []string{"w"}},
@@ -318,6 +320,27 @@ func TestResultCombinedThenUnsavedChanges(t *testing.T) {
 	r.wantDone(r.answer(task, "save", ""), resultInProject)
 	if attempts != 1 || readFile(t, filepath.Join(dir, "page.html")) != "<h1>hi</h1>\n" {
 		t.Fatalf("%d attempts", attempts)
+	}
+}
+
+// A second review of a changed result keeps its own fresh command checks.
+func TestReworkKeepsCommandChecks(t *testing.T) {
+	dir := initTempGitRepo(t)
+	r := newResultRun(t, dir, func(dir string, req ExecutionRequest) {
+		addsPage(dir, req)
+		if strings.Contains(formatScopedPrompt(req), "Make it blue") {
+			putFile(t, filepath.Join(dir, "page.html"), "<h1>blue</h1>\n")
+		}
+	})
+	runGit(t, dir, "remote", "add", "origin", t.TempDir())
+	r.doneWhen = []DoneWhenItem{{ID: "page", Text: "The page exists", Check: DoneWhenCheck{Kind: "command", Command: "test -f page.html"}}}
+	task := r.answer(r.task(AutonomyAuto, nil), "reject", "Make it blue")
+	if d := r.pending(task); d.Kind != resultApproval {
+		t.Fatalf("decision %+v", d)
+	}
+	r.wantDone(r.answer(task, "approve", ""), resultInProject)
+	if readFile(t, filepath.Join(dir, "page.html")) != "<h1>blue</h1>\n" {
+		t.Fatal("wrong files")
 	}
 }
 

@@ -347,7 +347,9 @@ func (t *Task) outdateEvidence(nodes map[string]bool, keep string) {
 func (t *Task) acceptEvidence(a *Attempt, status *ExecutionStatus, now time.Time) {
 	batch := status.collected
 	if status.State == "completed" || status.CandidateRef != "" {
-		if idx := findNodeIndex(t.Plan.Nodes, a.NodeID); idx >= 0 && t.Plan.Nodes[idx].CandidateRef != "" && t.Plan.Nodes[idx].CandidateRef != status.CandidateRef {
+		// A review makes no candidate. The changed step before it already made
+		// the old checks invalid; the ones here are about the new candidate.
+		if idx := findNodeIndex(t.Plan.Nodes, a.NodeID); idx >= 0 && t.Plan.Nodes[idx].Kind != "review" && t.Plan.Nodes[idx].CandidateRef != "" && t.Plan.Nodes[idx].CandidateRef != status.CandidateRef {
 			InvalidateEvidenceForNode(t, a.NodeID, now)
 		}
 		t.outdateEvidence(map[string]bool{a.NodeID: true}, status.CandidateRef)
