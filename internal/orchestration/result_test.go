@@ -320,3 +320,28 @@ func TestResultCombinedThenUnsavedChanges(t *testing.T) {
 		t.Fatalf("%d attempts", attempts)
 	}
 }
+
+func TestReworkTarget(t *testing.T) {
+	plan := Plan{Nodes: []PlanNode{
+		{ID: "api", Kind: "work", ScopePaths: []string{"api/"}},
+		{ID: "web", Kind: "work", ScopePaths: []string{"web/"}},
+		{ID: "docs", Kind: "work", ScopePaths: []string{"docs/"}},
+		{ID: "review", Kind: "review", DependsOn: []string{"api", "web", "docs"}},
+	}}
+	for _, c := range []struct {
+		want  string
+		files []string
+	}{
+		{"docs", nil},
+		{"web", []string{"web/app.js"}},
+		{"api", []string{"api/a.js", "api/b.js", "web/app.js"}},
+		{"docs", []string{"README.md"}},
+	} {
+		if n := reworkTarget(plan, c.files); n == nil || n.ID != c.want {
+			t.Errorf("%v: got %+v, want %s", c.files, n, c.want)
+		}
+	}
+	if reworkTarget(Plan{Nodes: []PlanNode{{ID: "review", Kind: "review"}}}, nil) != nil {
+		t.Error("a plan without work has no step to send back")
+	}
+}

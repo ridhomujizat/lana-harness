@@ -1994,7 +1994,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 	case "reject":
 		if dec.Kind == resultApproval {
 			note := strings.TrimSpace(req.Comment)
-			if !task.reworkResult(s.workspace.commitOf(ctx, s.workspace.store(ctx, task.Workspace), dec.CandidateRef), note, now) {
+			if !task.reworkResult(s.workspace.commitOf(ctx, s.workspace.store(ctx, task.Workspace), dec.CandidateRef), note, nil, now) {
 				mu.Unlock()
 				return Task{}, codedErr(ErrControlConflict, "cannot_rework", "This task has no step that can change the result. Reopen it with a new plan.", nil)
 			}

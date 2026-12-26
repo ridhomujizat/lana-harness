@@ -171,7 +171,7 @@ func (s *Service) deliverResult(ctx context.Context, t *Task, policy GitPolicy, 
 // first goes back to an agent; it reports true when that work was queued.
 func (s *Service) holdResult(t *Task, nodeID string, err error, stages []Stage, events *[]Event, now time.Time) bool {
 	b := blockedResult(err)
-	if b.conflict != "" && t.ResultRepairs < maxResultRepairs && t.reworkResult(b.conflict, conflictNote(b.files), now) {
+	if b.conflict != "" && t.ResultRepairs < maxResultRepairs && t.reworkResult(b.conflict, conflictNote(b.files), b.files, now) {
 		t.ResultRepairs++
 		*events = append(*events, taskEvent(t.Scope, *t, "result.combining", "system", map[string]any{"files": b.files}, now))
 		return true
@@ -198,15 +198,11 @@ func conflictNote(files []string) string {
 		". They hold Git conflict marks (<<<<<<<, =======, >>>>>>>). Keep both changes, remove every mark, and run the checks. Change nothing else."
 }
 
-// reworkResult sends the last work step back with the whole result, so its
-// agent can change any part of it.
-func (t *Task) reworkResult(from, note string, now time.Time) bool {
-	targets := reopenTargets(t.Plan)
-	if len(targets) == 0 {
-		return false
-	}
-	n := &t.Plan.Nodes[findNodeIndex(t.Plan.Nodes, targets[len(targets)-1])]
-	if n.Kind != "work" {
+// reworkResult sends one work step back with the whole result, so its agent can
+// change any part of it.
+func (t *Task) reworkResult(from, note string, files []string, now time.Time) bool {
+	n := reworkTarget(t.Plan, files)
+	if n == nil {
 		return false
 	}
 	t.reworkStep(n, note, now)
@@ -219,6 +215,27 @@ func (t *Task) reworkResult(from, note string, now time.Time) bool {
 	}
 	t.clearResult()
 	return true
+}
+
+// reworkTarget returns the last work step, or the one whose own paths hold most
+// of the given files.
+func reworkTarget(plan Plan, files []string) *PlanNode {
+	var best *PlanNode
+	most := 0
+	for _, id := range slices.Backward(reopenTargets(plan)) {
+		n := &plan.Nodes[findNodeIndex(plan.Nodes, id)]
+		if n.Kind != "work" {
+			continue
+		}
+		own := 0
+		if len(n.ScopePaths) > 0 {
+			own = len(files) - len(InspectScope(files, n.ScopePaths))
+		}
+		if best == nil || own > most {
+			best, most = n, own
+		}
+	}
+	return best
 }
 
 func (t *Task) clearResult() {
