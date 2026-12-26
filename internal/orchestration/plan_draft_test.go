@@ -206,3 +206,18 @@ func TestCoordinatorModelForOneTask(t *testing.T) {
 		t.Fatalf("a model of another agent: err = %v", err)
 	}
 }
+
+func TestPlanDraftIgnoresAnUnreadableProof(t *testing.T) {
+	for _, proof := range []string{`"build"`, `[]`, `null`, `{"a":1}`} {
+		d, err := parsePlanDraft("```lana-plan\n" + `{"steps":[{"id":"build","title":"Build","goal":"Build it","profile":"w","laptop":"d_1"}],"proof":` + proof + "}\n```")
+		if err != nil || len(d.Steps) != 1 || d.Steps[0].Laptop != "d_1" || len(d.Proof) != 0 {
+			t.Errorf("%s: %+v %v", proof, d, err)
+		}
+	}
+	if strings.Contains(planInstructions(nil, &Task{}, nil, nil), `"proof"`) {
+		t.Error("a task without proof asks for it")
+	}
+	if !strings.Contains(planInstructions(nil, &Task{EvidenceRequests: []EvidenceRequest{{ID: "p"}}}, nil, []string{"- d_1: Studio (workers: w)"}), `"proof":{"proof id"`) {
+		t.Error("a task with proof does not ask for it")
+	}
+}

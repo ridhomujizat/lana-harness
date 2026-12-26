@@ -23,7 +23,18 @@ type planDraft struct {
 	DoneWhen []DoneWhenItem   `json:"done_when"`
 	Steps    []ActivationStep `json:"steps"`
 	// Proof maps a requested proof to the step that records it.
-	Proof map[string]string `json:"proof"`
+	Proof proofSteps `json:"proof"`
+}
+
+// proofSteps ignores a value of another shape: a good plan must not fail over it.
+type proofSteps map[string]string
+
+func (p *proofSteps) UnmarshalJSON(b []byte) error {
+	var m map[string]string
+	if json.Unmarshal(b, &m) == nil {
+		*p = m
+	}
+	return nil
 }
 
 // addPlanningStep puts a step in front of the default plan in which the
@@ -167,8 +178,12 @@ Draft the Done when list: one to five outcomes, each with one check. Use kind "c
 			b.WriteString("\n- " + r.ID + ": " + r.Kind + ", " + r.Description)
 		}
 	}
+	proof := ""
+	if len(task.EvidenceRequests) > 0 {
+		proof = `,"proof":{"proof id":"short_id"}`
+	}
 	b.WriteString("\n\nEnd your message with exactly one block in this form:\n```lana-plan\n" +
-		`{"title":"short task title","summary":"one sentence on the split","done_when":[{"text":"All tests pass","check":{"kind":"command","command":"npm test"}},{"text":"The page is easy to use","check":{"kind":"review"}}],"steps":[{"id":"short_id","title":"Short title","goal":"Complete assignment","profile":"worker id","depends_on":[],"scope_paths":["src/a.js"]}],"proof":{"proof id":"short_id"}}` +
+		`{"title":"short task title","summary":"one sentence on the split","done_when":[{"text":"All tests pass","check":{"kind":"command","command":"npm test"}},{"text":"The page is easy to use","check":{"kind":"review"}}],"steps":[{"id":"short_id","title":"Short title","goal":"Complete assignment","profile":"worker id","depends_on":[],"scope_paths":["src/a.js"]}]` + proof + `}` +
 		"\n```")
 	return b.String()
 }
