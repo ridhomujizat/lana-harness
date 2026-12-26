@@ -260,6 +260,7 @@ func (s *Service) resolveDoneWhen(ctx context.Context, t *Task, d *Decision, act
 		}
 		n.State = NodePassed
 		n.CandidateRef = d.CandidateRef
+		n.RetryNote = ""
 		n.Reason = ""
 		recordedGate := map[string]bool{}
 		recordOwnerReview := func(gateID, name string) {

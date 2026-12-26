@@ -189,7 +189,15 @@ func (m *WorkspaceManager) SnapshotTaskWorktree(ctx context.Context, wtPath, tas
 	if sha, handled, err := m.commitWithoutEvidence(ctx, wtPath, fmt.Sprintf("Lana candidate: %s/%s", taskID, nodeID)); handled {
 		return sha, err
 	}
-	if _, err := m.gitCmd(ctx, wtPath, "add", "-A"); err != nil {
+	excludes, err := m.codingToolArtifactPathspec(ctx, wtPath)
+	if err != nil {
+		return "", fmt.Errorf("snapshot git status: %w", err)
+	}
+	addArgs := []string{"add", "-A"}
+	if len(excludes) > 0 {
+		addArgs = append(addArgs, excludes...)
+	}
+	if _, err := m.gitCmd(ctx, wtPath, addArgs...); err != nil {
 		return "", fmt.Errorf("snapshot git add: %w", err)
 	}
 	msg := fmt.Sprintf("Lana candidate: %s/%s", taskID, nodeID)
@@ -213,7 +221,17 @@ func (m *WorkspaceManager) CountUncommittedFiles(ctx context.Context, dir string
 	if err != nil {
 		return 0
 	}
-	return len(parseGitStatusZ(out))
+	excluded := map[string]bool{}
+	for _, rel := range codingToolArtifactStatusPaths(out) {
+		excluded[rel] = true
+	}
+	count := 0
+	for _, rel := range parseGitStatusZ(out) {
+		if !excluded[rel] {
+			count++
+		}
+	}
+	return count
 }
 
 // CaptureDirtyBaseline records a content hash of every currently modified or
@@ -279,8 +297,12 @@ func (m *WorkspaceManager) CaptureAdoptedSessionCandidate(ctx context.Context, m
 	}
 	var stepFiles []string
 	var deletedFiles []string
+	toolArtifacts := map[string]bool{}
+	for _, rel := range codingToolArtifactStatusPaths(out) {
+		toolArtifacts[rel] = true
+	}
 	for _, rel := range parseGitStatusZ(out) {
-		if evidenceExcluded(ctx, filepath.Join(info.Worktree, rel)) {
+		if toolArtifacts[rel] || evidenceExcluded(ctx, filepath.Join(info.Worktree, rel)) {
 			continue
 		}
 		curHash, herr := hashFileState(filepath.Join(info.Worktree, rel))
@@ -374,6 +396,106 @@ func (m *WorkspaceManager) CaptureAdoptedSessionCandidate(ctx context.Context, m
 		return WorktreeAllocation{}, "", nil, err
 	}
 	return alloc, sha, allChanged, nil
+}
+
+// codingToolArtifactDirs lists directories that coding CLI tools write into a
+// worktree on their own when a session ends. The list must stay short and hold
+// only directories a tool is known to write; files under them are never
+// deleted or modified, only ignored while untracked (`??`).
+var codingToolArtifactDirs = []string{".commandcode/taste/"}
+
+func isCodingToolArtifact(rel string) bool {
+	rel = filepath.ToSlash(filepath.Clean(rel))
+	for _, dir := range codingToolArtifactDirs {
+		if strings.HasPrefix(rel, filepath.ToSlash(dir)) {
+			return true
+		}
+	}
+	return false
+}
+
+// codingToolArtifactStatusPaths returns the relative paths of untracked (`??`)
+// coding-tool artifact files from a `git status --porcelain -z -uall` output.
+func codingToolArtifactStatusPaths(out []byte) []string {
+	var paths []string
+	for _, rel := range parseUntrackedGitStatusZ(out) {
+		if isCodingToolArtifact(rel) {
+			paths = append(paths, rel)
+		}
+	}
+	return paths
+}
+
+// stripCodingToolArtifactStatusZ removes untracked coding-tool artifact records
+// from `git status --porcelain -z -uall` output while keeping every other
+// record, including rename/copy source paths, intact.
+func stripCodingToolArtifactStatusZ(out []byte) []byte {
+	parts := bytes.Split(out, []byte{0})
+	kept := make([][]byte, 0, len(parts))
+	for i := 0; i < len(parts); i++ {
+		rec := parts[i]
+		if len(rec) < 4 {
+			continue
+		}
+		x, y := rec[0], rec[1]
+		hasSecond := false
+		var second []byte
+		if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
+			if i+1 < len(parts) {
+				i++
+				second = parts[i]
+				hasSecond = true
+			}
+		}
+		if x == '?' && y == '?' && isCodingToolArtifact(string(rec[3:])) {
+			continue
+		}
+		kept = append(kept, rec)
+		if hasSecond {
+			kept = append(kept, second)
+		}
+	}
+	var b bytes.Buffer
+	for _, rec := range kept {
+		b.Write(rec)
+		b.WriteByte(0)
+	}
+	return b.Bytes()
+}
+
+// codingToolArtifactPathspec returns a Git pathspec covering the worktree while
+// excluding untracked coding-tool artifact files, or nil when none exist.
+func (m *WorkspaceManager) codingToolArtifactPathspec(ctx context.Context, dir string) ([]string, error) {
+	out, err := m.gitCmd(ctx, dir, "status", "--porcelain", "-z", "-uall")
+	if err != nil {
+		return nil, err
+	}
+	paths := codingToolArtifactStatusPaths(out)
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	spec := []string{"--", "."}
+	for _, rel := range paths {
+		spec = append(spec, ":(exclude,literal)"+rel)
+	}
+	return spec, nil
+}
+
+func combinePathspecs(base, extra []string) []string {
+	if len(extra) == 0 {
+		return base
+	}
+	if len(base) == 0 {
+		return extra
+	}
+	merged := append([]string(nil), base...)
+	for _, p := range extra {
+		if p == "--" || p == "." {
+			continue
+		}
+		merged = append(merged, p)
+	}
+	return merged
 }
 
 // parseGitStatusZ parses `git status --porcelain -z` output without quoting or
@@ -470,6 +592,20 @@ func (m *WorkspaceManager) HeadSHA(ctx context.Context, dir string) string {
 	out, err := m.gitCmd(ctx, dir, "rev-parse", "HEAD")
 	if err == nil {
 		sha := strings.TrimSpace(string(out))
+		toolOut, toolErr := m.gitCmd(ctx, dir, "status", "--porcelain", "-z", "-uall")
+		if toolErr == nil && len(codingToolArtifactStatusPaths(toolOut)) > 0 {
+			filtered := stripCodingToolArtifactStatusZ(toolOut)
+			if len(bytes.TrimSpace(filtered)) == 0 {
+				return sha
+			}
+			h := sha256.New()
+			h.Write([]byte(sha))
+			h.Write(filtered)
+			// Also include actual diff bytes for content sensitivity.
+			patch, _ := m.gitCmd(ctx, dir, "diff", "HEAD")
+			h.Write(patch)
+			return sha[:min(12, len(sha))] + "-dirty-" + hex.EncodeToString(h.Sum(nil))[:12]
+		}
 		// Include dirty tree hash so candidate ref changes whenever files change!
 		diffOut, _ := m.gitCmd(ctx, dir, "status", "--porcelain")
 		if len(bytes.TrimSpace(diffOut)) == 0 {
@@ -490,6 +626,9 @@ func (m *WorkspaceManager) HeadSHA(ctx context.Context, dir string) string {
 			return nil
 		}
 		rel, _ := filepath.Rel(dir, p)
+		if isCodingToolArtifact(filepath.ToSlash(rel)) {
+			return nil
+		}
 		info, ierr := d.Info()
 		if ierr == nil {
 			_, _ = fmt.Fprintf(h, "%s:%d:%d\n", rel, info.Size(), info.ModTime().UnixNano())
@@ -526,7 +665,17 @@ func (m *WorkspaceManager) ChangedFiles(ctx context.Context, dir, baseRef string
 		}
 	}
 	if out, err := m.gitCmd(ctx, dir, "status", "--porcelain", "-z", "-uall"); err == nil {
-		add(parseGitStatusZ(out))
+		excluded := map[string]bool{}
+		for _, rel := range codingToolArtifactStatusPaths(out) {
+			excluded[rel] = true
+		}
+		var statusFiles []string
+		for _, rel := range parseGitStatusZ(out) {
+			if !excluded[rel] {
+				statusFiles = append(statusFiles, rel)
+			}
+		}
+		add(statusFiles)
 	}
 	return files, nil
 }
@@ -551,7 +700,7 @@ func (m *WorkspaceManager) DiffStat(ctx context.Context, dir, baseRef string) (a
 	if out, err := m.gitCmd(ctx, dir, "status", "--porcelain", "-z", "-uall"); err == nil {
 		ok = true
 		for _, f := range parseUntrackedGitStatusZ(out) {
-			if f == "" || evidenceExcluded(ctx, filepath.Join(dir, f)) {
+			if f == "" || isCodingToolArtifact(f) || evidenceExcluded(ctx, filepath.Join(dir, f)) {
 				continue
 			}
 			added += countFileLines(filepath.Join(dir, f))
@@ -698,13 +847,23 @@ func (m *WorkspaceManager) RunVerificationCommand(ctx context.Context, dir, comm
 	return CheckExecutionResult{Passed: true, ExitCode: 0, Output: text, evidenceOutput: fullOutput}
 }
 
-// IsClean reports whether a Git worktree has zero uncommitted/untracked files.
+// IsClean reports whether a Git worktree has zero uncommitted/untracked files,
+// ignoring untracked coding-tool artifact files.
 func (m *WorkspaceManager) IsClean(ctx context.Context, dir string) (bool, error) {
-	out, err := m.gitCmd(ctx, dir, "status", "--porcelain")
+	out, err := m.gitCmd(ctx, dir, "status", "--porcelain", "-z", "-uall")
 	if err != nil {
 		return false, err
 	}
-	return len(bytes.TrimSpace(out)) == 0, nil
+	excluded := map[string]bool{}
+	for _, rel := range codingToolArtifactStatusPaths(out) {
+		excluded[rel] = true
+	}
+	for _, rel := range parseGitStatusZ(out) {
+		if !excluded[rel] {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // CommitChanges creates a direct commit in dir when authorized by GitPolicy
@@ -713,7 +872,15 @@ func (m *WorkspaceManager) CommitChanges(ctx context.Context, dir, message strin
 	if sha, handled, err := m.commitWithoutEvidence(ctx, dir, message); handled {
 		return sha, err
 	}
-	if _, err := m.gitCmd(ctx, dir, "add", "-A"); err != nil {
+	excludes, err := m.codingToolArtifactPathspec(ctx, dir)
+	if err != nil {
+		return "", fmt.Errorf("git status: %w", err)
+	}
+	addArgs := []string{"add", "-A"}
+	if len(excludes) > 0 {
+		addArgs = append(addArgs, excludes...)
+	}
+	if _, err := m.gitCmd(ctx, dir, addArgs...); err != nil {
 		return "", fmt.Errorf("git add: %w", err)
 	}
 	clean, err := m.IsClean(ctx, dir)
@@ -779,8 +946,45 @@ func (m *WorkspaceManager) CleanupWorktree(ctx context.Context, mainRepoDir, wtP
 	if !clean {
 		return codedErr(ErrControlConflict, "dirty_worktree", "refusing to clean up dirty worktree; uncommitted changes preserved", nil)
 	}
+	if err := m.removeCodingToolArtifacts(ctx, wtPath); err != nil {
+		return err
+	}
 	if _, err := m.gitCmd(ctx, mainRepoDir, "worktree", "remove", wtPath); err != nil {
 		return fmt.Errorf("remove worktree: %w", err)
+	}
+	return nil
+}
+
+// removeCodingToolArtifacts deletes the untracked coding-tool artifact files in
+// a worktree that passed the clean check, then removes empty parent directories
+// upward until the worktree root or a non-empty directory.
+func (m *WorkspaceManager) removeCodingToolArtifacts(ctx context.Context, wtPath string) error {
+	out, err := m.gitCmd(ctx, wtPath, "status", "--porcelain", "-z", "-uall")
+	if err != nil {
+		return err
+	}
+	paths := codingToolArtifactStatusPaths(out)
+	if len(paths) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(wtPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	for _, rel := range paths {
+		rel = filepath.FromSlash(rel)
+		if !isCodingToolArtifact(rel) || !filepath.IsLocal(rel) {
+			continue
+		}
+		if err := root.Remove(rel); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		for dir := filepath.Dir(rel); dir != "." && filepath.IsLocal(dir); dir = filepath.Dir(dir) {
+			if err := root.Remove(dir); err != nil {
+				break
+			}
+		}
 	}
 	return nil
 }

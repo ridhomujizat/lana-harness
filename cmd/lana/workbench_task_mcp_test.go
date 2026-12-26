@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -225,4 +226,149 @@ func (r *stringReader) Read(p []byte) (int, error) {
 	n := copy(p, r.s[r.i:])
 	r.i += n
 	return n, nil
+}
+
+func TestWorkbenchTaskMCPActionForwardsStepsAndRemoveSteps(t *testing.T) {
+	ctx := context.Background()
+	var gotBody map[string]any
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/local/workbench/orchestration/tasks/task_1/actions" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"task_1","state":"running"}`))
+	})
+	oldSecret, oldClient := taskMCPSecret, taskMCPClient
+	t.Cleanup(func() { taskMCPSecret, taskMCPClient = oldSecret, oldClient })
+	taskMCPSecret = func(string) (daemonSecretFile, bool) {
+		return daemonSecretFile{Addr: "127.0.0.1:18300", Secret: "secret-action"}, true
+	}
+	taskMCPClient = &http.Client{Transport: handlerRoundTripper{handler: handler}}
+
+	srv := newWorkbenchTaskMCPServer(t.TempDir(), "pane-action", true)
+	ct, st := sdk.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	client := sdk.NewClient(&sdk.Implementation{Name: "claude-code", Version: "1"}, nil)
+	cs, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	defer func() { _ = cs.Close() }()
+
+	toolsRes, err := cs.ListTools(ctx, &sdk.ListToolsParams{})
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	var schemaJSON []byte
+	for _, tool := range toolsRes.Tools {
+		if tool.Name == "lana_task_action" {
+			schemaJSON, err = json.Marshal(tool.InputSchema)
+			if err != nil {
+				t.Fatalf("marshal schema: %v", err)
+			}
+		}
+	}
+	if !strings.Contains(string(schemaJSON), `"steps"`) || !strings.Contains(string(schemaJSON), `"remove_steps"`) {
+		t.Fatalf("lana_task_action schema missing steps/remove_steps: %s", schemaJSON)
+	}
+
+	callRes, err := cs.CallTool(ctx, &sdk.CallToolParams{
+		Name: "lana_task_action",
+		Arguments: map[string]any{
+			"task_id":           "task_1",
+			"action":            "revise_plan",
+			"expected_revision": 3,
+			"command_id":        "cmd-1",
+			"steps":             []any{map[string]any{"id": "w", "title": "Updated"}},
+			"remove_steps":      []any{"old"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if callRes.IsError {
+		t.Fatalf("CallTool returned error: %+v", callRes.Content)
+	}
+	action, _ := gotBody["action"].(map[string]any)
+	steps, _ := action["steps"].([]any)
+	if len(steps) != 1 {
+		t.Fatalf("steps not forwarded: %#v", action["steps"])
+	}
+	step0, _ := steps[0].(map[string]any)
+	if step0["id"] != "w" || step0["title"] != "Updated" {
+		t.Fatalf("step not forwarded: %#v", steps[0])
+	}
+	remove, _ := action["remove_steps"].([]any)
+	if len(remove) != 1 || remove[0] != "old" {
+		t.Fatalf("remove_steps not forwarded: %#v", action["remove_steps"])
+	}
+}
+
+func TestWorkbenchTaskMCPActionStepSchemaOmitsTitleRequirement(t *testing.T) {
+	ctx := context.Background()
+	srv := newWorkbenchTaskMCPServer(t.TempDir(), "pane-schema", true)
+	ct, st := sdk.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	client := sdk.NewClient(&sdk.Implementation{Name: "claude-code", Version: "1"}, nil)
+	cs, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	defer func() { _ = cs.Close() }()
+
+	toolsRes, err := cs.ListTools(ctx, &sdk.ListToolsParams{})
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	schemaFor := func(name string) map[string]any {
+		for _, tool := range toolsRes.Tools {
+			if tool.Name != name {
+				continue
+			}
+			raw, err := json.Marshal(tool.InputSchema)
+			if err != nil {
+				t.Fatalf("marshal %s schema: %v", name, err)
+			}
+			var schema map[string]any
+			if err := json.Unmarshal(raw, &schema); err != nil {
+				t.Fatalf("unmarshal %s schema: %v", name, err)
+			}
+			return schema
+		}
+		t.Fatalf("tool %s missing", name)
+		return nil
+	}
+	requiredTitle := func(schema map[string]any) bool {
+		props, _ := schema["properties"].(map[string]any)
+		steps, _ := props["steps"].(map[string]any)
+		items, _ := steps["items"].(map[string]any)
+		required, _ := items["required"].([]any)
+		for _, r := range required {
+			if r == "title" {
+				return true
+			}
+		}
+		return false
+	}
+	if !requiredTitle(schemaFor("lana_task_start")) {
+		t.Fatal("lana_task_start steps must require title")
+	}
+	actionSchema := schemaFor("lana_task_action")
+	if requiredTitle(actionSchema) {
+		t.Fatalf("lana_task_action steps must not require title: %+v", actionSchema)
+	}
+	props, _ := actionSchema["properties"].(map[string]any)
+	steps, _ := props["steps"].(map[string]any)
+	desc, _ := steps["description"].(string)
+	for _, phrase := range []string{"omitted", "empty array", "required checks always stay", "back to pending"} {
+		if !strings.Contains(strings.ToLower(desc), phrase) {
+			t.Fatalf("steps description missing %q: %q", phrase, desc)
+		}
+	}
 }

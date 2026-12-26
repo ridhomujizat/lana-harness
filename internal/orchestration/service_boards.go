@@ -622,6 +622,7 @@ func (s *Service) ApplyBoardEdit(ctx context.Context, projectID, boardID, actor 
 		}
 		t.PlanRevision++
 		t.Plan.Revision = t.PlanRevision
+		carryActiveAttemptsPlanRevision(&t)
 		t.Progress = ComputeProgress(t.Plan)
 		t.Revision++
 		t.UpdatedAt = now

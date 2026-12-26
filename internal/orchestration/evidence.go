@@ -157,6 +157,7 @@ func (t *Task) requestEvidence(rs []EvidenceRequest, stages []Stage, now time.Ti
 		}
 		t.PlanRevision++
 		t.Plan.Revision = t.PlanRevision
+		carryActiveAttemptsPlanRevision(t)
 		t.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
 		n := PlanNode{ID: id, Title: "Collect evidence", Kind: "evidence", PlanRevision: t.PlanRevision, Goal: "Capture the requested evidence for the previous result. Do not change the result.", StageID: t.StageID, Role: RoleWorker, Assignee: t.Coordinator, State: NodePending, DependsOn: []string{}}
 		for _, prev := range t.Plan.Nodes {
@@ -367,6 +368,7 @@ func (s *Service) waiveEvidence(ctx context.Context, t *Task, d Decision, stages
 		t.Evidence = append(t.Evidence, Evidence{ID: newID("evd"), RequestID: r.ID, NodeID: n.ID, AttemptID: a.ID, CandidateRef: n.CandidateRef, Kind: r.Kind, Title: r.Description, Origin: "owner", Producer: d.Actor, CreatedAt: now, Status: "waived"})
 	}
 	n.State = NodePassed
+	n.RetryNote = ""
 	n.Reason = ""
 	for _, g := range n.Checks {
 		if g.Kind == "automated_check" {

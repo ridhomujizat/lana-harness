@@ -373,6 +373,14 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 				priorDiag = note
 			}
 		}
+		if note := strings.TrimSpace(node.RetryNote); note != "" {
+			retryNote := "Retry note from the owner/leader: " + note
+			if priorDiag != "" {
+				priorDiag = retryNote + "\n" + priorDiag
+			} else {
+				priorDiag = retryNote
+			}
+		}
 
 		// Round 2 Item B: Reuse task.SourceSessionID for at most ONE compatible
 		// work step (same executor, no conflicting pin). Review steps NEVER
@@ -1242,6 +1250,9 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 			if task.Attempts[i].ID == attemptID {
 				task.Attempts[i].ReconciliationStatus = "reconciled"
 				task.Attempts[i].Summary = summary
+				if task.Attempts[i].State == "running" || task.Attempts[i].State == "queued" || task.Attempts[i].State == "canceling" {
+					task.Attempts[i].State = "canceled"
+				}
 				if task.Attempts[i].EndedAt == nil {
 					task.Attempts[i].EndedAt = &now
 				}
@@ -1269,25 +1280,71 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 		return
 	}
 	att := &task.Attempts[attIdx]
+	// Superseded attempt from an older plan revision (or whose step changed) cannot silently advance the graph!
+	if att.State == "superseded" || (att.PlanRevision < task.PlanRevision && (att.State == "running" || att.State == "queued" || att.State == "canceling" || att.State == "canceled")) {
+		att.State = "superseded"
+		att.ReconciliationStatus = "reconciled"
+		summary := RedactSensitive(status.Summary)
+		if isStructuredReview() && lastReviewBlock(status.Summary) != "" {
+			summary = "Review superseded by a newer plan."
+		}
+		att.Summary = summary
+		if att.EndedAt == nil {
+			att.EndedAt = &now
+		}
+		dispatchNext := false
+		if nIdx := findNodeIndex(task.Plan.Nodes, nodeID); nIdx >= 0 {
+			node := &task.Plan.Nodes[nIdx]
+			if (node.State == NodeRunning || node.State == NodeReviewing) && !nodeHasActiveAttempt(task.Attempts, node.ID) {
+				node.State = NodePending
+				node.Reason = "result superseded by newer plan"
+				if task.State == TaskReviewing {
+					task.State = TaskQueued
+				}
+				dispatchNext = true
+			}
+		}
+		events = append(events, taskEvent(scope, task, "attempt.superseded_result", "system", map[string]any{"attempt_id": attemptID}, now))
+		task.Revision++
+		task.UpdatedAt = now
+		task.Progress = ComputeProgress(task.Plan)
+		task.AllowedActions = s.computeAllowedActions(task)
+		if _, err := s.store.SaveTask(ctx, task, prevRev, events, nil); err != nil {
+			mu.Unlock()
+			s.logger.Error("Could not save superseded attempt result", "attempt", att.ID, "error", err)
+			return
+		}
+		s.evidence.cleanupAttempt(task.ID, att.ID)
+		mu.Unlock()
+		s.releaseRemoteEvidence(ctx, *att)
+		if dispatchNext && !s.disableAutoExec {
+			s.DispatchReadyNodes(ctx, scope, task.ID)
+		}
+		if !s.disableAutoExec {
+			s.PumpQueuedTasks(ctx)
+		}
+		return
+	}
 	// Enforce exactly-once completion: if this attempt already reached a
 	// terminal state, ignore duplicate completions (Round 2 Item E).
 	if att.State != "running" && att.State != "queued" && att.State != "canceling" {
 		mu.Unlock()
 		return
 	}
-	// Superseded attempt from an older plan revision cannot silently advance the graph!
-	if att.State == "superseded" || att.PlanRevision < task.PlanRevision {
-		att.ReconciliationStatus = "pending"
-		summary := RedactSensitive(status.Summary)
-		if isStructuredReview() && lastReviewBlock(status.Summary) != "" {
-			summary = "Review superseded by a newer plan."
+	// A late result of a stopped attempt must not change a skipped node.
+	if nIdx := findNodeIndex(task.Plan.Nodes, nodeID); nIdx >= 0 && task.Plan.Nodes[nIdx].State == NodeSkipped {
+		att.State = "canceled"
+		att.ReconciliationStatus = "reconciled"
+		att.Summary = RedactSensitive(status.Summary)
+		if att.EndedAt == nil {
+			att.EndedAt = &now
 		}
-		att.Summary = summary
-		att.EndedAt = &now
-		events = append(events, taskEvent(scope, task, "attempt.superseded_result", "system", map[string]any{"attempt_id": attemptID}, now))
+		events = append(events, taskEvent(scope, task, "attempt.late_result_ignored", "system", map[string]any{"attempt_id": attemptID, "state": status.State}, now))
 		task.Revision++
 		task.UpdatedAt = now
-		_, _ = s.store.SaveTask(ctx, task, prevRev, events, nil)
+		if _, err := s.store.SaveTask(ctx, task, prevRev, events, nil); err == nil {
+			s.evidence.cleanupAttempt(task.ID, attemptID)
+		}
 		mu.Unlock()
 		return
 	}
@@ -1548,6 +1605,7 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 			node := &task.Plan.Nodes[nIdx]
 			node.State = NodePassed
 			node.ResumeRef = ""
+			node.RetryNote = ""
 			if node.Kind == "review" && len(task.DoneWhen) > 0 {
 				node.Reason = att.Summary
 			} else {
@@ -1750,6 +1808,35 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 	}
 }
 
+// releaseStrandedAttempt closes an attempt whose result was dropped by a plan
+// change and makes its step runnable again. The worktree and branch stay, and
+// a commit made there becomes the start of the next attempt.
+func (s *Service) releaseStrandedAttempt(ctx context.Context, t *Task, idx int) {
+	att := &t.Attempts[idx]
+	att.State = "superseded"
+	att.ReconciliationStatus = "reconciled"
+	att.Disconnected = false
+	n := findNodeIndex(t.Plan.Nodes, att.NodeID)
+	if n < 0 {
+		return
+	}
+	node := &t.Plan.Nodes[n]
+	if (node.State != NodeRunning && node.State != NodeReviewing) || nodeHasActiveAttempt(t.Attempts, node.ID) {
+		return
+	}
+	node.State = NodePending
+	node.Reason = "result superseded by newer plan"
+	node.Disconnected = false
+	if t.State == TaskReviewing {
+		t.State = TaskQueued
+	}
+	if node.Kind == "work" && att.TaskOwnedWorktree && att.WorktreePath != "" {
+		if sha := s.workspace.CommitSHA(ctx, att.WorktreePath); sha != "" && sha != att.BaseRef {
+			node.CandidateRef, node.ResumeRef = sha, sha
+		}
+	}
+}
+
 // ReconcileOnStartup inspects all active tasks persisted before daemon restart
 // and reconciles in-flight attempts against real executors before resuming
 // (REQ-OR-16, AC-OR-03, AC-OR-28, Round 2 Item E, Round 3 Point 2).
@@ -1809,6 +1896,15 @@ func (s *Service) ReconcileOnStartup(ctx context.Context) error {
 		for i := range cur.Attempts {
 			att := &cur.Attempts[i]
 			if att.State != "running" && att.State != "canceling" {
+				continue
+			}
+			// Older versions left an attempt running after its result arrived
+			// behind a newer plan. Free the step and continue from its commit.
+			if att.State == "running" && att.EndedAt != nil && att.PlanRevision < cur.PlanRevision {
+				s.releaseStrandedAttempt(ctx, &cur, i)
+				events = append(events, taskEvent(scope, cur, "attempt.superseded_result", "system", map[string]any{"attempt_id": att.ID, "node_id": att.NodeID}, now))
+				changed = true
+				needsDispatch = needsDispatch || cur.State == TaskRunning || cur.State == TaskQueued
 				continue
 			}
 			// Reconcile remote attempt via peer transport.

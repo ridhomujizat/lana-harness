@@ -869,3 +869,33 @@ func acceptedReview(prompt string) string {
 	raw, _ := json.Marshal(map[string]any{"results": results, "findings": []any{}})
 	return "```lana-review\n" + string(raw) + "\n```"
 }
+
+func TestLocalWorkbenchActionRevisePlanRequiresStepsFromMCP(t *testing.T) {
+	s, _, _, _, home := newProjectTestServer(t)
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	s.SetOrchestration(svc)
+	s.SetLocalSecret("local-secret-revise")
+	s.SetWorkbench(&fakeWorkbenchForOrch{
+		sessions: map[string]workbench.Session{"pane-1": {ID: "pane-1", Dir: home}},
+		layout:   json.RawMessage(`{"version":1,"spaces":[{"id":"space_1","dir":` + jsonString(home) + `,"tabs":[{"id":"t1","root":{"type":"pane","session":"pane-1"}}]}]}`),
+	})
+	scope := orchestration.Scope{Kind: orchestration.ScopeWorkbench, SpaceID: "space_1"}
+	start := false
+	task, err := svc.CreateTask(t.Context(), scope, "owner", orchestration.CreateTaskRequest{
+		Title: "Revise me", Brief: "Revise me", SourceSessionID: "pane-1", Start: &start,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := doLocalOrchPost(s, "local-secret-revise", "/v1/local/workbench/orchestration/tasks/"+task.ID+"/actions",
+		`{"source_session_id":"pane-1","action":{"action":"revise_plan","expected_revision":1,"command_id":"cmd-1","chat_instruction":"append this"}}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_request") || !strings.Contains(rec.Body.String(), "steps") {
+		t.Fatalf("expected 400 invalid_request mentioning steps, got %d: %s", rec.Code, rec.Body.String())
+	}
+	okRec := doLocalOrchPost(s, "local-secret-revise", "/v1/local/workbench/orchestration/tasks/"+task.ID+"/actions",
+		`{"source_session_id":"pane-1","action":{"action":"revise_plan","expected_revision":1,"command_id":"cmd-2","steps":[{"id":"extra","title":"Extra step","agent":"claude-code"}]}}`)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("revise_plan with steps expected 200, got %d: %s", okRec.Code, okRec.Body.String())
+	}
+}

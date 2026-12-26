@@ -28,6 +28,37 @@ const (
 	taskMCPTimeout        = 15 * time.Second
 )
 
+// taskMCPActivationStepBody is the shared body of the step item schemas for
+// lana_task_start steps (title required) and lana_task_action revise_plan
+// steps (title optional; omitted fields keep their existing values).
+const taskMCPActivationStepBody = `"properties": {
+		"id": {"type": "string", "description": "Step id; an existing id revises that step, a new id adds a step"},
+		"title": {"type": "string", "description": "Step title; omitted on revise_plan keeps the existing title"},
+		"goal": {"type": "string", "description": "Step goal; omitted on revise_plan keeps the existing goal"},
+		"kind": {"type": "string", "enum": ["work", "review"], "description": "Step kind; omitted keeps the existing kind"},
+		"agent": {"type": "string", "description": "Agent or profile for the step; omitted on revise_plan keeps the existing assignment"},
+		"profile": {"type": "string", "description": "Agent profile for the step; omitted on revise_plan keeps the existing assignment"},
+		"depends_on": {"type": "array", "items": {"type": "string"}, "description": "Prerequisite step ids; omitted keeps existing dependencies, an explicit empty array clears them"},
+		"scope_paths": {"type": "array", "items": {"type": "string"}, "description": "Allowed paths; omitted keeps existing paths, an explicit empty array clears them"},
+		"expected_outputs": {"type": "array", "items": {"type": "string"}, "description": "Expected outputs; omitted keeps existing outputs, an explicit empty array clears them"},
+		"checks": {"type": "array", "description": "Checks; omitted keeps existing checks; a given list replaces optional checks and adds new ones, and required checks always stay", "items": {"type": "object", "properties": {"id": {"type": "string"}, "kind": {"type": "string"}, "name": {"type": "string"}, "required": {"type": "boolean"}, "command": {"type": "string"}, "reviewer_role": {"type": "string"}, "require_fresh_asset": {"type": "boolean"}, "criteria": {"type": "array", "items": {"type": "string"}}}, "additionalProperties": false}}
+	},
+	"additionalProperties": false`
+
+// taskMCPActivationStepSchema is the lana_task_start step item schema.
+const taskMCPActivationStepSchema = `{
+	"type": "object",
+	"required": ["title"],
+	` + taskMCPActivationStepBody + `
+}`
+
+// taskMCPReviseStepSchema is the lana_task_action revise_plan step item schema.
+// Existing step ids may omit title because omitted fields keep their values.
+const taskMCPReviseStepSchema = `{
+	"type": "object",
+	` + taskMCPActivationStepBody + `
+}`
+
 // Test seams for pane verification, daemon secret lookup and HTTP transport.
 var (
 	taskMCPInPane = workbench.InPane
@@ -103,22 +134,7 @@ func newWorkbenchTaskMCPServer(home, verifiedSessionID string, inPane bool) *sdk
 				"steps": {
 					"type": "array",
 					"description": "Optional multi-step plan. Omit for the default work + review plan.",
-					"items": {
-						"type": "object",
-						"required": ["title"],
-						"properties": {
-							"id": {"type": "string"},
-							"title": {"type": "string"},
-							"goal": {"type": "string"},
-							"kind": {"type": "string", "enum": ["work", "review"]},
-							"agent": {"type": "string"},
-							"profile": {"type": "string"},
-							"depends_on": {"type": "array", "items": {"type": "string"}},
-							"scope_paths": {"type": "array", "items": {"type": "string"}},
-							"expected_outputs": {"type": "array", "items": {"type": "string"}}
-						},
-						"additionalProperties": false
-					}
+					"items": ` + taskMCPActivationStepSchema + `
 				},
 				"separate_task": {"type": "boolean", "description": "Set true only when the owner explicitly requests a distinct separate task"},
 				"command_id": {"type": "string"}
@@ -204,7 +220,7 @@ func newWorkbenchTaskMCPServer(home, verifiedSessionID string, inPane bool) *sdk
 
 	actionDef := &sdk.Tool{
 		Name:        "lana_task_action",
-		Description: "Performs a follow-up action (cancel, retry, skip, revise_plan, steer, request_evidence) on a managed Lana task owned by this Workbench pane.",
+		Description: "Performs a follow-up action (cancel, retry, skip, revise_plan, steer, request_evidence) on a managed Lana task owned by this Workbench pane. Use steps and/or remove_steps for revise_plan: steps not listed stay untouched, omitted step fields (title, goal, scope_paths, depends_on, expected_outputs, checks, agent) stay as they are, an explicit empty array clears an optional list, required checks always stay, and a changed step goes back to pending. retry carries message to the worker as the note.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["task_id", "action", "expected_revision", "command_id"],
@@ -214,11 +230,17 @@ func newWorkbenchTaskMCPServer(home, verifiedSessionID string, inPane bool) *sdk
 				"action": {"type": "string"},
 				"expected_revision": {"type": "integer"},
 				"command_id": {"type": "string"},
-				"reason": {"type": "string"},
+				"reason": {"type": "string", "description": "Reason for the action; on retry it is the fallback note when message and chat_instruction are empty."},
 				"node_id": {"type": "string"},
 				"stage_id": {"type": "string"},
-				"message": {"type": "string"},
-				"chat_instruction": {"type": "string"},
+				"message": {"type": "string", "description": "Owner/leader note; on retry it is carried to the worker as the note (message, else chat_instruction, else reason)."},
+				"chat_instruction": {"type": "string", "description": "Free-text plan instruction for the chat path; on retry it is the fallback note when message is empty."},
+				"steps": {
+					"type": "array",
+					"description": "revise_plan: steps to replace by id or add with a new id; steps not listed stay untouched. Omitted fields (title, goal, scope_paths, depends_on, expected_outputs, checks, agent) stay as they are; an explicit empty array clears an optional list; required checks always stay; a changed step goes back to pending.",
+					"items": ` + taskMCPReviseStepSchema + `
+				},
+				"remove_steps": {"type": "array", "description": "revise_plan: step ids to remove; a running step must be stopped first, and a step holding a required check or a bound done when item cannot be removed.", "items": {"type": "string"}},
 				"evidence_requests": {"type":"array","items":{"type":"object","required":["kind","description"],"properties":{"id":{"type":"string"},"kind":{"type":"string","enum":["text","image","video","file","link"]},"description":{"type":"string"},"node_id":{"type":"string"},"required":{"type":"boolean"}}}}
 			},
 			"additionalProperties": false
@@ -360,6 +382,8 @@ func callDaemonTaskAction(ctx context.Context, home, verifiedSessionID string, r
 		StageID          string            `json:"stage_id"`
 		Message          string            `json:"message"`
 		ChatInstruction  string            `json:"chat_instruction"`
+		Steps            []json.RawMessage `json:"steps"`
+		RemoveSteps      []string          `json:"remove_steps"`
 		EvidenceRequests json.RawMessage   `json:"evidence_requests"`
 		DoneWhen         []json.RawMessage `json:"done_when"`
 	}
@@ -382,6 +406,8 @@ func callDaemonTaskAction(ctx context.Context, home, verifiedSessionID string, r
 			"stage_id":          in.StageID,
 			"message":           in.Message,
 			"chat_instruction":  in.ChatInstruction,
+			"steps":             in.Steps,
+			"remove_steps":      in.RemoveSteps,
 			"evidence_requests": in.EvidenceRequests,
 		},
 	}

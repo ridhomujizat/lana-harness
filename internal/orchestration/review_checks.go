@@ -133,7 +133,9 @@ func (s *Service) prepareReview(ctx context.Context, t *Task, n PlanNode, a Atte
 		mu.Unlock()
 		return ref, false
 	}
-	if cur.PlanRevision != a.PlanRevision {
+	// a is the launch snapshot. A plan change that leaves this step alone moves
+	// the stored attempt to the new revision, so compare that one.
+	if cur.Attempts[idx].ReviewStale || cur.Attempts[idx].PlanRevision != cur.PlanRevision {
 		mu.Unlock()
 		s.completeAttempt(t.Scope, t.ID, a.ID, n.ID, ExecutionStatus{State: "completed"}, dir, alloc.BaseRef)
 		return ref, false

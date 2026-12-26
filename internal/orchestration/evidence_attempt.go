@@ -168,6 +168,11 @@ func (m *WorkspaceManager) commitWithoutEvidence(ctx context.Context, dir, msg s
 	if len(spec) == 0 {
 		return "", false, nil
 	}
+	toolSpec, err := m.codingToolArtifactPathspec(ctx, dir)
+	if err != nil {
+		return "", true, err
+	}
+	spec = combinePathspecs(spec, toolSpec)
 	changes, err := m.gitCmd(ctx, dir, append([]string{"status", "--porcelain"}, spec...)...)
 	if err != nil || len(changes) == 0 {
 		return m.CommitSHA(ctx, dir), true, err

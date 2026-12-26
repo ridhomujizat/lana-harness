@@ -66,6 +66,8 @@ type TaskActionRequest struct {
 	DeviceID          string            `json:"device_id,omitempty"`
 	CallerPermissions []string          `json:"caller_permissions,omitempty"`
 	ChatInstruction   string            `json:"chat_instruction,omitempty"`
+	Steps             []ActivationStep  `json:"steps,omitempty"`
+	RemoveSteps       []string          `json:"remove_steps,omitempty"`
 	ForceDisposition  string            `json:"force_disposition,omitempty"`
 	CommitMessage     string            `json:"commit_message,omitempty"`
 	VerifyCommand     string            `json:"verify_command,omitempty"`
@@ -921,6 +923,25 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 	dispatchAfter := false
 	var cancelAttemptIDs []string
 	var remoteCancels []Attempt
+	stopAttempt := func(att *Attempt) {
+		att.State = "canceled"
+		att.Error = "stopped by owner"
+		att.EndedAt = &now
+		cancelAttemptIDs = append(cancelAttemptIDs, att.ID)
+		if att.DeviceID != "" && att.DeviceID != s.LocalDeviceID() {
+			remoteCancels = append(remoteCancels, *att)
+		}
+	}
+	supersedeAttempt := func(att *Attempt) {
+		att.State = "superseded"
+		att.ReconciliationStatus = "reconciled"
+		att.Error = "superseded by plan revision"
+		att.EndedAt = &now
+		cancelAttemptIDs = append(cancelAttemptIDs, att.ID)
+		if att.DeviceID != "" && att.DeviceID != s.LocalDeviceID() {
+			remoteCancels = append(remoteCancels, *att)
+		}
+	}
 
 	switch req.Action {
 	case "set_done_when", "propose_done_when":
@@ -1027,6 +1048,12 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		node.Actor = actor
 		node.PlanRevision = task.PlanRevision
 		node.At = now.Format(time.RFC3339)
+		for i := range task.Attempts {
+			att := &task.Attempts[i]
+			if att.NodeID == node.ID && (att.State == "running" || att.State == "queued" || att.State == "canceling") {
+				stopAttempt(att)
+			}
+		}
 		events = append(events, taskEvent(scope, task, "node.skipped", actor, map[string]any{
 			"node_id":       node.ID,
 			"reason":        req.Reason,
@@ -1041,7 +1068,16 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			return Task{}, codedErr(ErrControlConflict, "task_canceled", "cannot revise a canceled task", nil)
 		}
 		var newPlan Plan
-		if req.Plan != nil {
+		var changedStepIDs []string
+		stepEdit := req.Action == "revise_plan" && (len(req.Steps) > 0 || len(req.RemoveSteps) > 0)
+		if stepEdit {
+			plan, changed, serr := s.applyPlanStepEdit(ctx, scope, &task, req, stages, now, stopAttempt)
+			if serr != nil {
+				mu.Unlock()
+				return Task{}, serr
+			}
+			newPlan, changedStepIDs = plan, changed
+		} else if req.Plan != nil {
 			newPlan = cloneJSON(*req.Plan)
 			for i := range newPlan.Nodes {
 				// Worktree facts come from the daemon's own record, never from the caller.
@@ -1061,19 +1097,42 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			mu.Unlock()
 			return Task{}, err
 		}
+		if !stepEdit {
+			for _, old := range task.Plan.Nodes {
+				if idx := findNodeIndex(newPlan.Nodes, old.ID); idx >= 0 && planNodeChanged(old, newPlan.Nodes[idx]) {
+					changedStepIDs = append(changedStepIDs, old.ID)
+				}
+			}
+		}
 		task.PlanRevision++
 		newPlan.Revision = task.PlanRevision
-		// Mark in-flight attempts whose nodes were changed/removed as superseded without discarding results.
-		newNodeMap := map[string]PlanNode{}
-		for _, n := range newPlan.Nodes {
-			newNodeMap[n.ID] = n
+		changedSet := map[string]bool{}
+		for _, id := range changedStepIDs {
+			changedSet[id] = true
 		}
+		newNodeIDs := map[string]bool{}
+		for _, n := range newPlan.Nodes {
+			newNodeIDs[n.ID] = true
+		}
+		// Unchanged active attempts stay valid under the new revision. Changed
+		// steps are stopped, removed steps are superseded and stopped.
 		for i := range task.Attempts {
-			if task.Attempts[i].State == "running" || task.Attempts[i].State == "queued" {
-				if _, exists := newNodeMap[task.Attempts[i].NodeID]; !exists {
-					task.Attempts[i].State = "superseded"
-					task.Attempts[i].ReconciliationStatus = "pending"
+			att := &task.Attempts[i]
+			if att.State != "running" && att.State != "queued" {
+				continue
+			}
+			if !newNodeIDs[att.NodeID] {
+				supersedeAttempt(att)
+				continue
+			}
+			if changedSet[att.NodeID] {
+				if att.State == "running" || att.State == "queued" {
+					stopAttempt(att)
 				}
+				continue
+			}
+			if att.PlanRevision < task.PlanRevision {
+				att.PlanRevision = task.PlanRevision
 			}
 		}
 		if len(task.DoneWhen) > 0 {
@@ -1083,6 +1142,13 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			}
 		}
 		task.Plan = newPlan
+		for _, id := range changedStepIDs {
+			InvalidateEvidenceForNode(&task, id, now)
+			if idx := findNodeIndex(task.Plan.Nodes, id); idx >= 0 {
+				task.Plan.Nodes[idx].State = NodePending
+				task.Plan.Nodes[idx].Reason = "plan revised"
+			}
+		}
 		task.syncDoneWhen()
 		task.invalidateChangedEvidence()
 		events = append(events, taskEvent(scope, task, "plan.revised", actor, map[string]any{"plan_revision": task.PlanRevision, "reason": req.Reason}, now))
@@ -1162,20 +1228,21 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			return Task{}, codedErr(ErrNotFound, "attempt_not_found", "no active attempt found to stop", nil)
 		}
 		att := &task.Attempts[attIdx]
-		att.State = "canceled"
-		att.Error = "stopped by owner"
-		att.EndedAt = &now
-		cancelAttemptIDs = append(cancelAttemptIDs, att.ID)
-		if att.DeviceID != "" && att.DeviceID != s.LocalDeviceID() {
-			remoteCancels = append(remoteCancels, *att)
-		}
+		stopAttempt(att)
+		nodeSkipped := false
 		if nIdx := findNodeIndex(task.Plan.Nodes, att.NodeID); nIdx >= 0 {
-			task.Plan.Nodes[nIdx].State = NodePending
-			task.Plan.Nodes[nIdx].Reason = "attempt stopped by owner"
+			if task.Plan.Nodes[nIdx].State == NodeSkipped {
+				nodeSkipped = true
+			} else {
+				task.Plan.Nodes[nIdx].State = NodePending
+				task.Plan.Nodes[nIdx].Reason = "attempt stopped by owner"
+			}
 		}
-		task.State = TaskNeedsInput
-		task.ReturnStageID = task.StageID
-		task.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+		if !nodeSkipped {
+			task.State = TaskNeedsInput
+			task.ReturnStageID = task.StageID
+			task.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+		}
 		events = append(events, taskEvent(scope, task, "attempt.stopped", actor, map[string]any{"attempt_id": att.ID, "node_id": att.NodeID}, now))
 
 	case "retry":
@@ -1208,6 +1275,22 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		}
 		if req.DeviceID != "" {
 			node.DeviceID = req.DeviceID
+		}
+		note := strings.TrimSpace(req.Message)
+		if note == "" {
+			note = strings.TrimSpace(req.ChatInstruction)
+		}
+		if note == "" {
+			note = strings.TrimSpace(req.Reason)
+		}
+		if note != "" {
+			node.RetryNote = capRunes(RedactSensitive(note), 8000)
+		}
+		if node.Kind == "work" && node.CandidateRef != "" {
+			node.ResumeRef = node.CandidateRef
+		}
+		if node.State == NodePassed {
+			InvalidateEvidenceForNode(&task, node.ID, now)
 		}
 		node.State = NodePending
 		node.Reason = ""
@@ -1304,6 +1387,13 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 				allAffected[desc] = true
 			}
 		}
+		// A repeated step must not accept the result of its earlier attempt.
+		for i := range task.Attempts {
+			if att := &task.Attempts[i]; allAffected[att.NodeID] && (att.State == "running" || att.State == "queued") {
+				supersedeAttempt(att)
+			}
+		}
+		carryActiveAttemptsPlanRevision(&task)
 		for i := range task.Plan.Nodes {
 			n := &task.Plan.Nodes[i]
 			if !allAffected[n.ID] {
@@ -2150,4 +2240,346 @@ func applyChatGraphEdit(plan Plan, targetNodeID, instruction, reviewer string) P
 		Goal:      instruction,
 	})
 	return next
+}
+
+// applyPlanStepEdit applies incremental revise_plan steps and remove_steps to
+// the task's plan while preserving daemon-owned worktree/state/candidate facts.
+// Changed steps are returned so the caller can invalidate their evidence.
+func (s *Service) applyPlanStepEdit(
+	ctx context.Context,
+	scope Scope,
+	task *Task,
+	req TaskActionRequest,
+	stages []Stage,
+	now time.Time,
+	stopAttempt func(*Attempt),
+) (Plan, []string, error) {
+	catalog, err := s.ListChoices(ctx, scope, "", "")
+	if err != nil {
+		return Plan{}, nil, err
+	}
+	settings, _ := s.loadOrDefaultSettings(ctx, scope)
+	defaultCoord := strings.TrimSpace(task.Coordinator)
+	if defaultCoord == "" {
+		defaultCoord = strings.TrimSpace(settings.Coordinator)
+	}
+	if defaultCoord == "" {
+		defaultCoord = "claude-code"
+	}
+	reviewer := strings.TrimSpace(task.Reviewer)
+	if reviewer == "" {
+		reviewer = strings.TrimSpace(settings.Reviewer)
+	}
+	if reviewer == "" {
+		reviewer = defaultCoord
+	}
+
+	newPlan := cloneJSON(task.Plan)
+
+	removeSet := map[string]bool{}
+	for _, raw := range req.RemoveSteps {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if findNodeIndex(newPlan.Nodes, id) < 0 {
+			return Plan{}, nil, codedErr(ErrNotFound, "node_not_found", fmt.Sprintf("node %q not found", id), nil)
+		}
+		removeSet[id] = true
+	}
+	if len(removeSet) > 0 {
+		for _, n := range newPlan.Nodes {
+			if !removeSet[n.ID] {
+				continue
+			}
+			if n.State == NodeRunning || n.State == NodeReviewing || n.State == NodeCanceling || nodeHasActiveAttempt(task.Attempts, n.ID) {
+				return Plan{}, nil, codedErr(ErrControlConflict, "control_conflict", fmt.Sprintf("step %q is running; stop its attempt before removing it", n.ID), map[string]any{"node_id": n.ID})
+			}
+			for _, g := range n.Checks {
+				if !g.Required {
+					continue
+				}
+				label := strings.TrimSpace(g.Name)
+				if label == "" {
+					label = strings.TrimSpace(g.ID)
+				}
+				if label == "" {
+					label = "unnamed"
+				}
+				return Plan{}, nil, codedErr(ErrInvalidInput, "invalid_request",
+					fmt.Sprintf("cannot remove step %q: required check %q cannot be dropped", n.ID, label),
+					map[string]any{"node_id": n.ID, "gate_id": g.ID})
+			}
+			for _, dw := range task.DoneWhen {
+				if dw.NodeID != n.ID {
+					continue
+				}
+				text := strings.TrimSpace(dw.Text)
+				if text == "" {
+					text = dw.ID
+				}
+				return Plan{}, nil, codedErr(ErrInvalidInput, "invalid_request",
+					fmt.Sprintf("cannot remove step %q: done when item %q is bound to it", n.ID, text),
+					map[string]any{"node_id": n.ID, "done_when_id": dw.ID})
+			}
+		}
+		var dependents []string
+		for _, n := range newPlan.Nodes {
+			if removeSet[n.ID] {
+				continue
+			}
+			depends := false
+			for _, dep := range n.DependsOn {
+				if removeSet[dep] {
+					depends = true
+					break
+				}
+			}
+			if !depends {
+				for _, e := range newPlan.Edges {
+					if e.To == n.ID && removeSet[e.From] {
+						depends = true
+						break
+					}
+				}
+			}
+			if depends {
+				dependents = append(dependents, n.ID)
+			}
+		}
+		if len(dependents) > 0 {
+			slices.Sort(dependents)
+			removed := make([]string, 0, len(removeSet))
+			for id := range removeSet {
+				removed = append(removed, id)
+			}
+			slices.Sort(removed)
+			return Plan{}, nil, codedErr(ErrInvalidInput, "invalid_request",
+				fmt.Sprintf("cannot remove step(s) %s: required by dependent step(s) %s", strings.Join(removed, ", "), strings.Join(dependents, ", ")),
+				map[string]any{"dependents": dependents})
+		}
+		keptNodes := make([]PlanNode, 0, len(newPlan.Nodes)-len(removeSet))
+		for _, n := range newPlan.Nodes {
+			if !removeSet[n.ID] {
+				keptNodes = append(keptNodes, n)
+			}
+		}
+		newPlan.Nodes = keptNodes
+		keptEdges := make([]PlanEdge, 0, len(newPlan.Edges))
+		for _, e := range newPlan.Edges {
+			if !removeSet[e.From] && !removeSet[e.To] {
+				keptEdges = append(keptEdges, e)
+			}
+		}
+		newPlan.Edges = keptEdges
+	}
+
+	workAssignees := map[string]bool{}
+	for _, n := range newPlan.Nodes {
+		if n.Kind == "work" {
+			workAssignees[n.Assignee] = true
+			if n.ProfileID != "" {
+				workAssignees[n.ProfileID] = true
+			}
+		}
+	}
+	var changedIDs []string
+	changedSet := map[string]bool{}
+	for i, st := range req.Steps {
+		stepID := strings.TrimSpace(st.ID)
+		if stepID == "" {
+			stepID = fmt.Sprintf("step-%d", i+1)
+		}
+		idx := findNodeIndex(newPlan.Nodes, stepID)
+		var existing PlanNode
+		if idx >= 0 {
+			existing = newPlan.Nodes[idx]
+			if strings.TrimSpace(st.Kind) == "" {
+				st.Kind = existing.Kind
+			}
+			if strings.TrimSpace(st.Title) == "" {
+				st.Title = existing.Title
+			}
+			if strings.TrimSpace(st.Goal) == "" {
+				st.Goal = existing.Goal
+			}
+			if st.ScopePaths == nil {
+				st.ScopePaths = slices.Clone(existing.ScopePaths)
+			}
+			if st.DependsOn == nil {
+				st.DependsOn = slices.Clone(existing.DependsOn)
+			}
+			if st.ExpectedOutputs == nil {
+				st.ExpectedOutputs = slices.Clone(existing.ExpectedOutputs)
+			}
+			if st.Checks == nil {
+				st.Checks = slices.Clone(existing.Checks)
+			} else {
+				st.Checks = mergeRequiredChecks(existing.Checks, st.Checks)
+			}
+		}
+		keepAgent := idx >= 0 && strings.TrimSpace(st.Agent) == "" && strings.TrimSpace(st.Profile) == ""
+		converted, cerr := s.planNodeFromActivationStep(catalog, settings, stages, defaultCoord, reviewer, st, i, false, workAssignees)
+		if cerr != nil {
+			return Plan{}, nil, cerr
+		}
+		if keepAgent {
+			converted.Assignee = existing.Assignee
+			converted.ProfileID = existing.ProfileID
+			converted.ChoiceID = existing.ChoiceID
+		}
+		for _, dep := range converted.DependsOn {
+			if removeSet[dep] {
+				return Plan{}, nil, codedErr(ErrInvalidInput, "invalid_request",
+					fmt.Sprintf("cannot remove step %q: required by dependent step %s", dep, converted.ID),
+					map[string]any{"dependents": []string{converted.ID}})
+			}
+		}
+		if idx < 0 {
+			newPlan.Nodes = append(newPlan.Nodes, converted)
+			addPlanStepEdges(&newPlan, converted.ID, converted.DependsOn)
+			continue
+		}
+		old := &newPlan.Nodes[idx]
+		changed := planNodeChanged(*old, converted)
+		if !changed {
+			continue
+		}
+		newDeps := map[string]bool{}
+		for _, dep := range converted.DependsOn {
+			newDeps[dep] = true
+		}
+		keptEdges := newPlan.Edges[:0]
+		for _, e := range newPlan.Edges {
+			if e.To == old.ID && !newDeps[e.From] {
+				continue
+			}
+			keptEdges = append(keptEdges, e)
+		}
+		newPlan.Edges = keptEdges
+		addPlanStepEdges(&newPlan, old.ID, converted.DependsOn)
+		if old.Kind != converted.Kind {
+			old.Kind = converted.Kind
+			old.StageID = converted.StageID
+			old.Role = converted.Role
+		}
+		old.Title = converted.Title
+		old.Goal = converted.Goal
+		old.ScopePaths = converted.ScopePaths
+		old.DependsOn = converted.DependsOn
+		old.ExpectedOutputs = converted.ExpectedOutputs
+		old.Assignee = converted.Assignee
+		old.ProfileID = converted.ProfileID
+		old.ChoiceID = converted.ChoiceID
+		old.Checks = converted.Checks
+		for ai := range task.Attempts {
+			att := &task.Attempts[ai]
+			if att.NodeID == old.ID && (att.State == "running" || att.State == "queued" || att.State == "canceling") {
+				stopAttempt(att)
+			}
+		}
+		if !changedSet[old.ID] {
+			changedSet[old.ID] = true
+			changedIDs = append(changedIDs, old.ID)
+		}
+	}
+	return newPlan, changedIDs, nil
+}
+
+func requiredCheckKey(g StageGate) string {
+	if id := strings.TrimSpace(g.ID); id != "" {
+		return "id:" + id
+	}
+	return "name:" + strings.TrimSpace(g.Name) + "|" + g.Kind
+}
+
+func mergeRequiredChecks(existing, requested []StageGate) []StageGate {
+	requiredKeys := map[string]bool{}
+	out := make([]StageGate, 0, len(existing)+len(requested))
+	for _, g := range existing {
+		if !g.Required {
+			continue
+		}
+		requiredKeys[requiredCheckKey(g)] = true
+		out = append(out, g)
+	}
+	for _, g := range requested {
+		if requiredKeys[requiredCheckKey(g)] {
+			continue
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
+func addPlanStepEdges(plan *Plan, to string, deps []string) {
+	for _, dep := range deps {
+		exists := false
+		for _, e := range plan.Edges {
+			if e.From == dep && e.To == to {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			plan.Edges = append(plan.Edges, PlanEdge{From: dep, To: to, Kind: EdgeOrder})
+		}
+	}
+}
+
+func nodeHasActiveAttempt(attempts []Attempt, nodeID string) bool {
+	for i := range attempts {
+		a := attempts[i]
+		if a.NodeID == nodeID && (a.State == "running" || a.State == "queued" || a.State == "canceling") {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedStrings(in []string) []string {
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return out
+}
+
+func stageGatesEqual(a, b []StageGate) bool {
+	return slices.EqualFunc(a, b, func(x, y StageGate) bool {
+		return x.ID == y.ID &&
+			x.Kind == y.Kind &&
+			x.Name == y.Name &&
+			x.Required == y.Required &&
+			x.Command == y.Command &&
+			x.ReviewerRole == y.ReviewerRole &&
+			x.RequireFreshAsset == y.RequireFreshAsset &&
+			slices.Equal(x.Criteria, y.Criteria)
+	})
+}
+
+func planNodeChanged(oldNode, newNode PlanNode) bool {
+	return oldNode.Title != newNode.Title ||
+		oldNode.Goal != newNode.Goal ||
+		oldNode.Kind != newNode.Kind ||
+		!slices.Equal(oldNode.ScopePaths, newNode.ScopePaths) ||
+		!slices.Equal(sortedStrings(oldNode.DependsOn), sortedStrings(newNode.DependsOn)) ||
+		!slices.Equal(oldNode.ExpectedOutputs, newNode.ExpectedOutputs) ||
+		oldNode.Assignee != newNode.Assignee ||
+		!stageGatesEqual(oldNode.Checks, newNode.Checks)
+}
+
+func carryActiveAttemptsPlanRevision(t *Task) {
+	for i := range t.Attempts {
+		a := &t.Attempts[i]
+		if a.PlanRevision == t.PlanRevision-1 && (a.State == "running" || a.State == "queued") {
+			a.PlanRevision = t.PlanRevision
+		}
+	}
+}
+
+func capRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
 }

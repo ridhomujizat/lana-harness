@@ -395,6 +395,7 @@ type PlanNode struct {
 	SameAgentReview      bool           `json:"same_agent_review,omitempty"`
 	CandidateRef         string         `json:"candidate_ref,omitempty"`
 	ResumeRef            string         `json:"resume_ref,omitempty"` // earlier candidate a reopened step continues from
+	RetryNote            string         `json:"retry_note,omitempty"` // owner/leader note carried to the next retry attempt
 	Outputs              map[string]any `json:"outputs,omitempty"`
 	SideEffectRisk       bool           `json:"side_effect_risk,omitempty"` // publish/push needs reconcile before retry
 }
@@ -857,15 +858,16 @@ type AssignmentAlternative struct {
 // ActivationStep defines one optional caller-supplied step for lana_task_start
 // (Round 2 Item F).
 type ActivationStep struct {
-	ID              string   `json:"id,omitempty"`
-	Title           string   `json:"title"`
-	Goal            string   `json:"goal,omitempty"`
-	Kind            string   `json:"kind,omitempty"` // "work" (default) | "review"
-	Agent           string   `json:"agent,omitempty"`
-	Profile         string   `json:"profile,omitempty"`
-	DependsOn       []string `json:"depends_on,omitempty"`
-	ScopePaths      []string `json:"scope_paths,omitempty"`
-	ExpectedOutputs []string `json:"expected_outputs,omitempty"`
+	ID              string      `json:"id,omitempty"`
+	Title           string      `json:"title"`
+	Goal            string      `json:"goal,omitempty"`
+	Kind            string      `json:"kind,omitempty"` // "work" (default) | "review"
+	Agent           string      `json:"agent,omitempty"`
+	Profile         string      `json:"profile,omitempty"`
+	DependsOn       []string    `json:"depends_on,omitempty"`
+	ScopePaths      []string    `json:"scope_paths,omitempty"`
+	ExpectedOutputs []string    `json:"expected_outputs,omitempty"`
+	Checks          []StageGate `json:"checks,omitempty"`
 }
 
 // ActivationChoiceSummary is a compact safe choice summary included in

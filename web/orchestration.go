@@ -1062,6 +1062,10 @@ func (s *Server) handleLocalWorkbenchOrchTaskAction(w http.ResponseWriter, r *ht
 		writeAPIError(w, http.StatusForbidden, "forbidden", "pane may only act on tasks bound to its own session")
 		return
 	}
+	if body.Action.Action == "revise_plan" && len(body.Action.Steps) == 0 && len(body.Action.RemoveSteps) == 0 {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "revise_plan needs `steps` (and/or `remove_steps`); chat_instruction only appends a new step")
+		return
+	}
 	body.Action.CallerPermissions = nil
 	task, err := svc.PerformTaskAction(r.Context(), scope, r.PathValue("task"), "owner:workbench-pane:"+sessionID, body.Action)
 	if err != nil {

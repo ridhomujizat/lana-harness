@@ -1309,7 +1309,6 @@ func (s *Service) buildPlanFromActivationSteps(ctx context.Context, req Activati
 	}
 	settings, _ := s.loadOrDefaultSettings(ctx, req.Scope)
 	stages, _, _ := s.resolveStagesForScope(ctx, req.Scope, req.BoardID)
-	workStage := findStageByKind(stages, StageInProgress, StageInProgress)
 	reviewStage := findStageByKind(stages, StageReview, StageReview)
 
 	defaultCoord := strings.TrimSpace(req.Coordinator)
@@ -1326,112 +1325,17 @@ func (s *Service) buildPlanFromActivationSteps(ctx context.Context, req Activati
 	callerAdoptedAssigned := false
 
 	for i, st := range req.Steps {
-		stepID := strings.TrimSpace(st.ID)
-		if stepID == "" {
-			stepID = fmt.Sprintf("step-%d", i+1)
+		node, serr := s.planNodeFromActivationStep(catalog, settings, stages, defaultCoord, req.Reviewer, st, i, req.ReuseInFlight && !callerAdoptedAssigned, workAssignees)
+		if serr != nil {
+			return Plan{}, serr
 		}
-		stepTitle := strings.TrimSpace(st.Title)
-		if stepTitle == "" {
-			stepTitle = firstLine(st.Goal, 72)
-		}
-		if stepTitle == "" {
-			return Plan{}, codedErr(ErrInvalidGraph, "invalid_step", fmt.Sprintf("step %d requires a title or goal", i+1), nil)
-		}
-		kind := strings.ToLower(strings.TrimSpace(st.Kind))
-		if kind == "" {
-			kind = "work"
-		}
-		if kind != "work" && kind != "review" {
-			return Plan{}, codedErr(ErrInvalidGraph, "invalid_step", fmt.Sprintf("step %q has unsupported kind %q", stepID, kind), nil)
-		}
-
-		reqChoice := strings.TrimSpace(st.Profile)
-		if reqChoice == "" {
-			reqChoice = strings.TrimSpace(st.Agent)
-		}
-		var resolvedID, resolvedProfile, resolvedExecutor string
-		if reqChoice != "" {
-			if len(catalog) > 0 {
-				m, ok := canonicalProfileMatch(catalog, reqChoice)
-				if !ok {
-					return Plan{}, codedErr(ErrIncompatibleChoice, "unknown_agent", fmt.Sprintf("step %q requested unauthorized or unknown agent/profile %q", stepID, reqChoice), map[string]any{"step_id": stepID, "agent": reqChoice})
-				}
-				resolvedID = m.ID
-				resolvedProfile = m.ProfileID
-				resolvedExecutor = m.Executor
-			} else {
-				resolvedID = reqChoice
-				resolvedProfile = reqChoice
-				resolvedExecutor = reqChoice
-			}
-		} else if kind == "review" {
-			resolvedID = strings.TrimSpace(req.Reviewer)
-			if resolvedID == "" {
-				resolvedID = settings.Reviewer
-			}
-			if resolvedID == "" {
-				resolvedID = defaultCoord
-			}
-			if m, ok := canonicalProfileMatch(catalog, resolvedID); ok {
-				resolvedID = m.ID
-				resolvedProfile = m.ProfileID
-				resolvedExecutor = m.Executor
-			}
-		} else {
-			resolvedID = defaultCoord
-			if m, ok := canonicalProfileMatch(catalog, defaultCoord); ok {
-				resolvedID = m.ID
-				resolvedProfile = m.ProfileID
-				resolvedExecutor = m.Executor
-			}
-		}
-
-		role := RoleWorker
-		stageID := workStage
-		if kind == "review" {
-			role = RoleReviewer
-			stageID = reviewStage
-			hasReview = true
-		} else {
-			workAssignees[resolvedID] = true
-			if resolvedProfile != "" {
-				workAssignees[resolvedProfile] = true
-			}
-		}
-
-		// Mark at most ONE compatible work step (matching the calling Claude/pane
-		// executor) as AdoptedCallerSession so the owner's pane keeps that part
-		// while other steps run in separate Lana agent sessions!
-		adoptedCaller := false
-		if req.ReuseInFlight && kind == "work" && !callerAdoptedAssigned && resolvedExecutor != "lana" {
-			adoptedCaller = true
+		if node.AdoptedCallerSession {
 			callerAdoptedAssigned = true
 		}
-
-		goal := strings.TrimSpace(st.Goal)
-		if goal == "" {
-			goal = stepTitle
+		if node.Kind == "review" {
+			hasReview = true
 		}
-		deps := slices.Clone(st.DependsOn)
-		if deps == nil {
-			deps = []string{}
-		}
-		nodes = append(nodes, PlanNode{
-			ID:                   stepID,
-			Title:                stepTitle,
-			Kind:                 kind,
-			StageID:              stageID,
-			State:                NodePending,
-			Assignee:             resolvedID,
-			ProfileID:            resolvedProfile,
-			ChoiceID:             resolvedID,
-			Role:                 role,
-			Goal:                 goal,
-			ScopePaths:           slices.Clone(st.ScopePaths),
-			ExpectedOutputs:      slices.Clone(st.ExpectedOutputs),
-			DependsOn:            deps,
-			AdoptedCallerSession: adoptedCaller,
-		})
+		nodes = append(nodes, node)
 	}
 
 	// Automatically append an independent review step if none was supplied!
@@ -1512,6 +1416,123 @@ func (s *Service) buildPlanFromActivationSteps(ctx context.Context, req Activati
 		return Plan{}, err
 	}
 	return plan, nil
+}
+
+// planNodeFromActivationStep validates one caller-supplied ActivationStep
+// against the scope catalog and stages and converts it into a pending PlanNode.
+// Both lana_task_start and revise_plan use it so step parsing stays identical.
+func (s *Service) planNodeFromActivationStep(
+	catalog []ChoiceCatalogItem,
+	settings ScopeSettings,
+	stages []Stage,
+	defaultCoord, reviewer string,
+	st ActivationStep,
+	index int,
+	allowAdoptCaller bool,
+	workAssignees map[string]bool,
+) (PlanNode, error) {
+	stepID := strings.TrimSpace(st.ID)
+	if stepID == "" {
+		stepID = fmt.Sprintf("step-%d", index+1)
+	}
+	stepTitle := strings.TrimSpace(st.Title)
+	if stepTitle == "" {
+		stepTitle = firstLine(st.Goal, 72)
+	}
+	if stepTitle == "" {
+		return PlanNode{}, codedErr(ErrInvalidGraph, "invalid_step", fmt.Sprintf("step %d requires a title or goal", index+1), nil)
+	}
+	kind := strings.ToLower(strings.TrimSpace(st.Kind))
+	if kind == "" {
+		kind = "work"
+	}
+	if kind != "work" && kind != "review" {
+		return PlanNode{}, codedErr(ErrInvalidGraph, "invalid_step", fmt.Sprintf("step %q has unsupported kind %q", stepID, kind), nil)
+	}
+
+	reqChoice := strings.TrimSpace(st.Profile)
+	if reqChoice == "" {
+		reqChoice = strings.TrimSpace(st.Agent)
+	}
+	var resolvedID, resolvedProfile, resolvedExecutor string
+	if reqChoice != "" {
+		if len(catalog) > 0 {
+			m, ok := canonicalProfileMatch(catalog, reqChoice)
+			if !ok {
+				return PlanNode{}, codedErr(ErrIncompatibleChoice, "unknown_agent", fmt.Sprintf("step %q requested unauthorized or unknown agent/profile %q", stepID, reqChoice), map[string]any{"step_id": stepID, "agent": reqChoice})
+			}
+			resolvedID = m.ID
+			resolvedProfile = m.ProfileID
+			resolvedExecutor = m.Executor
+		} else {
+			resolvedID = reqChoice
+			resolvedProfile = reqChoice
+			resolvedExecutor = reqChoice
+		}
+	} else if kind == "review" {
+		resolvedID = strings.TrimSpace(reviewer)
+		if resolvedID == "" {
+			resolvedID = settings.Reviewer
+		}
+		if resolvedID == "" {
+			resolvedID = defaultCoord
+		}
+		if m, ok := canonicalProfileMatch(catalog, resolvedID); ok {
+			resolvedID = m.ID
+			resolvedProfile = m.ProfileID
+			resolvedExecutor = m.Executor
+		}
+	} else {
+		resolvedID = defaultCoord
+		if m, ok := canonicalProfileMatch(catalog, defaultCoord); ok {
+			resolvedID = m.ID
+			resolvedProfile = m.ProfileID
+			resolvedExecutor = m.Executor
+		}
+	}
+
+	role := RoleWorker
+	stageID := findStageByKind(stages, StageInProgress, StageInProgress)
+	if kind == "review" {
+		role = RoleReviewer
+		stageID = findStageByKind(stages, StageReview, StageReview)
+	} else if workAssignees != nil {
+		workAssignees[resolvedID] = true
+		if resolvedProfile != "" {
+			workAssignees[resolvedProfile] = true
+		}
+	}
+
+	// Mark at most ONE compatible work step (matching the calling Claude/pane
+	// executor) as AdoptedCallerSession so the owner's pane keeps that part
+	// while other steps run in separate Lana agent sessions!
+	adoptedCaller := allowAdoptCaller && kind == "work" && resolvedExecutor != "lana"
+
+	goal := strings.TrimSpace(st.Goal)
+	if goal == "" {
+		goal = stepTitle
+	}
+	deps := slices.Clone(st.DependsOn)
+	if deps == nil {
+		deps = []string{}
+	}
+	return PlanNode{
+		ID:                   stepID,
+		Title:                stepTitle,
+		Kind:                 kind,
+		StageID:              stageID,
+		State:                NodePending,
+		Assignee:             resolvedID,
+		ProfileID:            resolvedProfile,
+		ChoiceID:             resolvedID,
+		Role:                 role,
+		Goal:                 goal,
+		ScopePaths:           slices.Clone(st.ScopePaths),
+		ExpectedOutputs:      slices.Clone(st.ExpectedOutputs),
+		DependsOn:            deps,
+		AdoptedCallerSession: adoptedCaller,
+		Checks:               slices.Clone(st.Checks),
+	}, nil
 }
 
 func pendingDecisionID(task Task) string {
