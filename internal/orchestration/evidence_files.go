@@ -129,6 +129,9 @@ func (s *Service) prepareEvidence(req *ExecutionRequest, t Task) error {
 func evidenceInstructions(t Task, node, dir string, review bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "LANA_EVIDENCE_DIR=%s\nCapture the real result here. Keep secrets off screen and out of files. Never substitute mockups, generated images or older captures. Explain why if a kind is impossible. Save links as a URL in a .url file. Report paths and captions via lana_task_report_step or orchestration_task (operation report_evidence).", dir)
+	if !review {
+		b.WriteString(shotInstructions)
+	}
 	for _, r := range t.EvidenceRequests {
 		if review || r.NodeID == "" || r.NodeID == node {
 			fmt.Fprintf(&b, "\nRequested %s (%s, required=%t): %s", r.Kind, r.ID, r.Required, r.Description)
@@ -241,6 +244,7 @@ func (b *evidenceBatch) collect(inputs []EvidenceInput, work, workspace string) 
 			inputs = append(inputs, EvidenceInput{Path: path})
 		}
 	}
+	shots := 0
 	for _, in := range inputs {
 		title := in.Caption
 		if title == "" {
@@ -256,6 +260,15 @@ func (b *evidenceBatch) collect(inputs []EvidenceInput, work, workspace string) 
 		f, err := openEvidenceInput(in.Path, b.inbox, dir, work, workspace)
 		if err != nil {
 			b.reject(title, err)
+			continue
+		}
+		if strings.HasSuffix(in.Path, shotSuffix) {
+			if shots++; shots > maxShots {
+				b.reject(title, fmt.Errorf("more than %d pictures", maxShots))
+			} else {
+				b.shoot(filepath.Base(in.Path), f, work, workspace)
+			}
+			_ = f.Close()
 			continue
 		}
 		if in.Kind == "" {

@@ -22,6 +22,8 @@ type planDraft struct {
 	Summary  string           `json:"summary"`
 	DoneWhen []DoneWhenItem   `json:"done_when"`
 	Steps    []ActivationStep `json:"steps"`
+	// Proof maps a requested proof to the step that records it.
+	Proof map[string]string `json:"proof"`
 }
 
 // addPlanningStep puts a step in front of the default plan in which the
@@ -104,13 +106,13 @@ Workers (use the id before the colon as profile):
 Draft the Done when list: one to five outcomes, each with one check. Use kind "command" with a command that Lana can run in the project folder, without a network or a new install, or kind "review" when a person must read the result. Write it in the owner's language.`)
 	}
 	if len(task.EvidenceRequests) > 0 {
-		b.WriteString("\n\nThe owner also asked for proof. Lana asks the workers for it, so do not list it in done_when. Say in the goal of the best suited step that it must record:")
+		b.WriteString("\n\nThe owner also asked for proof. Lana collects it, so do not list it in done_when. In proof, name for each id the one step whose result it shows, and say so in the goal of that step:")
 		for _, r := range task.EvidenceRequests {
-			b.WriteString("\n- " + r.Kind + ": " + r.Description)
+			b.WriteString("\n- " + r.ID + ": " + r.Kind + ", " + r.Description)
 		}
 	}
 	b.WriteString("\n\nEnd your message with exactly one block in this form:\n```lana-plan\n" +
-		`{"title":"short task title","summary":"one sentence on the split","done_when":[{"text":"All tests pass","check":{"kind":"command","command":"npm test"}},{"text":"The page is easy to use","check":{"kind":"review"}}],"steps":[{"id":"short_id","title":"Short title","goal":"Complete assignment","profile":"worker id","depends_on":[],"scope_paths":["src/a.js"]}]}` +
+		`{"title":"short task title","summary":"one sentence on the split","done_when":[{"text":"All tests pass","check":{"kind":"command","command":"npm test"}},{"text":"The page is easy to use","check":{"kind":"review"}}],"steps":[{"id":"short_id","title":"Short title","goal":"Complete assignment","profile":"worker id","depends_on":[],"scope_paths":["src/a.js"]}],"proof":{"proof id":"short_id"}}` +
 		"\n```")
 	return b.String()
 }
@@ -179,6 +181,9 @@ func (s *Service) applyPlanDraft(ctx context.Context, scope Scope, task *Task, d
 	for i := range next.EvidenceRequests {
 		if r := &next.EvidenceRequests[i]; findNodeIndex(plan.Nodes, r.NodeID) < 0 {
 			r.NodeID = ""
+			if i := findNodeIndex(plan.Nodes, d.Proof[r.ID]); i >= 0 && plan.Nodes[i].Kind == "work" {
+				r.NodeID = plan.Nodes[i].ID
+			}
 		}
 	}
 	if len(d.DoneWhen) > 0 && !task.hasOwnerDoneWhen() {

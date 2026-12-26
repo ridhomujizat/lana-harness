@@ -13,7 +13,7 @@ import (
 const goodDraft = "I looked around.\n```lana-plan\n" + `{"title":"Split the bill","summary":"Maths and page in parallel",
 "done_when":[{"text":"Totals match","check":{"kind":"command","command":"test -f math.txt"}},{"text":"Easy to use","check":{"kind":"review"}}],
 "steps":[{"id":"math","title":"Maths","goal":"Write the maths","profile":"worker","scope_paths":["math.txt"]},
-{"id":"page","title":"Page","goal":"Write the page","profile":"worker","scope_paths":["page.txt"]}]}` + "\n```"
+{"id":"page","title":"Page","goal":"Write the page","profile":"worker","scope_paths":["page.txt"]}],"proof":{"shot":"page"}}` + "\n```"
 
 func draftTask(t *testing.T, answer string, req CreateTaskRequest) (*Service, Scope, Task, func() []ExecutionRequest) {
 	t.Helper()
@@ -60,7 +60,7 @@ func stepIDs(v Task) (ids []string) {
 }
 
 func TestLeadDraftsThePlan(t *testing.T) {
-	s, scope, task, asked := draftTask(t, goodDraft, CreateTaskRequest{})
+	s, scope, task, asked := draftTask(t, goodDraft, CreateTaskRequest{EvidenceRequests: []EvidenceRequest{{ID: "shot", Kind: "image", Description: "The page"}}})
 	if task.Plan.Nodes[0].Kind != planNodeKind {
 		t.Fatalf("first step = %+v", task.Plan.Nodes[0])
 	}
@@ -75,6 +75,9 @@ func TestLeadDraftsThePlan(t *testing.T) {
 	}
 	if got.Title != "Split the bill" || len(got.DoneWhen) != 2 || got.DoneWhen[0].Source != "agent" || got.DoneWhen[0].Text != "Totals match" {
 		t.Fatalf("title %q, done when %+v", got.Title, got.DoneWhen)
+	}
+	if got.EvidenceRequests[0].NodeID != "page" {
+		t.Fatalf("proof = %+v", got.EvidenceRequests)
 	}
 	r := asked()[0]
 	if r.Role == RoleWorker || !strings.Contains(r.Instructions, "- worker: ") {
@@ -119,4 +122,18 @@ func TestDraftKeepsTheOwnersListAndWaitsForApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForTaskState(t, s, scope, task.ID, func(v Task) bool { return findPlanNode(v.Plan.Nodes, "page").State == NodePassed })
+}
+
+func TestOnlyTheLastStepOwesSharedProof(t *testing.T) {
+	task := Task{
+		Plan:             Plan{Nodes: []PlanNode{{ID: "a", Kind: "work", State: NodeRunning}, {ID: "b", Kind: "work", State: NodeRunning}, {ID: "r", Kind: "review", State: NodePending}}},
+		EvidenceRequests: []EvidenceRequest{{ID: "shot", Kind: "image", Required: true}},
+	}
+	if m := task.missingEvidence("a", ""); len(m) != 0 {
+		t.Fatalf("step a owes %+v while b still works", m)
+	}
+	task.Plan.Nodes[1].State = NodePassed
+	if m := task.missingEvidence("a", ""); len(m) != 1 {
+		t.Fatal("the last step owes the shared proof")
+	}
 }

@@ -252,12 +252,23 @@ func (t Task) missingEvidence(node, ref string) []EvidenceRequest {
 		if !r.Required || node != "" && r.NodeID != "" && r.NodeID != node {
 			continue
 		}
+		if node != "" && r.NodeID == "" && t.laterWork(node) {
+			continue // Any step may record it, so only the last one must.
+		}
 		if !t.evidenceRequestSatisfied(r.ID, node, ref) {
 			missing = append(missing, r)
 		}
 	}
 	return missing
 }
+
+// laterWork reports whether another work step can still record proof.
+func (t Task) laterWork(node string) bool {
+	return slices.ContainsFunc(t.Plan.Nodes, func(n PlanNode) bool {
+		return n.ID != node && n.Kind == "work" && !n.State.IsTerminal()
+	})
+}
+
 func evidenceDiagnostic(rs []EvidenceRequest) string {
 	var items []string
 	for _, r := range rs {
