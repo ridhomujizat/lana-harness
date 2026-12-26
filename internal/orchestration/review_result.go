@@ -19,7 +19,9 @@ type reviewResult struct {
 
 // Only a top-level fence in the final assistant message is eligible.
 // Never fall back to an older answer when the last fence is incomplete.
-func lastReviewBlock(message string) string {
+func lastReviewBlock(message string) string { return lastFencedBlock(message, "lana-review") }
+
+func lastFencedBlock(message, name string) string {
 	var fence, block string
 	start := -1
 	lines := strings.Split(strings.ReplaceAll(message, "\r\n", "\n"), "\n")
@@ -37,7 +39,7 @@ func lastReviewBlock(message string) string {
 		}
 		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
 			fence = line[:len(line)-len(strings.TrimLeft(line, line[:1]))]
-			if line == "```lana-review" {
+			if line == "```"+name {
 				start = i + 1
 				block = ""
 			}

@@ -689,7 +689,9 @@ func (s *Service) runLocalNodeAttempt(
 		ContextRefs:        ctxRefs,
 	}
 
-	if err := s.prepareEvidence(&execReq, taskSnapshot); err != nil {
+	if node.Kind == planNodeKind {
+		// The lead only reads. Proof comes from the steps that it plans.
+	} else if err := s.prepareEvidence(&execReq, taskSnapshot); err != nil {
 		releaseLease()
 		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{State: "failed", Error: err.Error()}, alloc.WorktreePath, alloc.BaseRef)
 		return
@@ -1389,8 +1391,15 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 	stages, _, _ := s.resolveStagesForScope(ctx, scope, task.BoardID)
 	settings, _ := s.loadOrDefaultSettings(ctx, scope)
 	dispatchNext := false
+	outcome := status.State
+	if nIdx >= 0 && task.Plan.Nodes[nIdx].Kind == planNodeKind && (outcome == "completed" || outcome == "failed" && status.Error != restartInterruption) {
+		outcome = "planned"
+	}
 
-	switch status.State {
+	switch outcome {
+	case "planned":
+		dispatchNext = s.finishPlanning(ctx, scope, &task, attIdx, status, stages, &events, now)
+
 	case "uncertain":
 		if isStructuredReview() && lastReviewBlock(att.Summary) != "" {
 			att.Summary = ""

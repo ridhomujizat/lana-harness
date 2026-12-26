@@ -43,6 +43,8 @@ type CreateTaskRequest struct {
 	StageOverrides   map[string]string `json:"stage_overrides,omitempty"`
 	Start            *bool             `json:"start,omitempty"`
 	DoneWhen         []DoneWhenItem    `json:"done_when,omitempty"`
+	// DraftPlan lets the coordinator plan the task first. Set by the server.
+	DraftPlan bool `json:"-"`
 }
 
 // TaskActionRequest previews or applies a task action (api-contract.md).
@@ -407,6 +409,11 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		return Task{}, err
 	}
 
+	if req.DraftPlan && req.Plan == nil {
+		s.addPlanningStep(ctx, scope, &task, settings)
+	}
+	planning := findNodeIndex(task.Plan.Nodes, planNodeID) == 0 && task.Plan.Nodes[0].Kind == planNodeKind
+
 	// Validate cross-scope references and cycles across parent/child/task deps.
 	scopeTasks, _, err := s.store.ListTasks(ctx, scope.Key())
 	if err != nil {
@@ -504,42 +511,8 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 			CreatedAt: now,
 		}
 		task.Decisions = append(task.Decisions, dec)
-	} else if autonomy == AutonomyAskFirst {
-		task.State = TaskNeedsInput
-		task.ReturnStageID = task.StageID
-		task.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
-		planReason := "Ask first policy requires plan approval before dispatching workers"
-		if dirtyNotice != "" {
-			planReason += ". " + dirtyNotice
-		}
-		dec := Decision{
-			ID:               newID("dec"),
-			TaskID:           task.ID,
-			Kind:             "plan_approval",
-			DoneWhen:         task.DoneWhen,
-			Action:           "approve_plan",
-			Reason:           planReason,
-			UncommittedFiles: uncommittedFiles,
-			Choices:          []string{"approve", "revise_plan", "cancel"},
-			Status:           "pending",
-			CreatedAt:        now,
-		}
-		task.Decisions = append(task.Decisions, dec)
-		evData := map[string]any{"decision_id": dec.ID, "kind": dec.Kind}
-		if uncommittedFiles > 0 {
-			evData["uncommitted_files"] = uncommittedFiles
-		}
-		events = append(events, Event{
-			ID:        newID("ev"),
-			ScopeKey:  scope.Key(),
-			TaskID:    task.ID,
-			BoardID:   task.BoardID,
-			Type:      "decision.requested",
-			Actor:     "system",
-			Revision:  1,
-			Data:      evData,
-			CreatedAt: now,
-		})
+	} else if autonomy == AutonomyAskFirst && !planning {
+		task.askPlanApproval(scope, stages, &events, now, dirtyNotice, uncommittedFiles)
 	} else if wantStart {
 		task.State = TaskQueued
 		task.StageID = findStageByKind(stages, StageInProgress, StageInProgress)

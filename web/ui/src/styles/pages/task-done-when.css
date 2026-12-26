@@ -138,3 +138,5 @@
   .dw-decision .btn { min-height: 40px; }
   .dw-decision .btn:nth-last-child(n+3) { grid-column: 1 / -1; }
 }
+/* The request grows with its text, up to a part of the window. */
+.dw-dialog .tk-form > .textarea { field-sizing: content; min-height: 60px; max-height: 34vh; }

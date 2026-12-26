@@ -1,0 +1,257 @@
+package orchestration
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	planNodeKind  = "plan"
+	planNodeID    = "plan"
+	maxDraftSteps = 12
+)
+
+// planDraft is what the coordinator returns from the planning step.
+type planDraft struct {
+	Title    string           `json:"title"`
+	Summary  string           `json:"summary"`
+	DoneWhen []DoneWhenItem   `json:"done_when"`
+	Steps    []ActivationStep `json:"steps"`
+}
+
+// addPlanningStep puts a step in front of the default plan in which the
+// coordinator drafts the real one (REQ-OR-40). The default steps stay as the
+// fallback. A board with several work stages is a plan already.
+func (s *Service) addPlanningStep(ctx context.Context, scope Scope, task *Task, settings ScopeSettings) {
+	work := -1
+	for i, n := range task.Plan.Nodes {
+		if n.State == NodeSkipped || n.Kind != "work" {
+			continue
+		}
+		if work >= 0 {
+			return
+		}
+		work = i
+	}
+	if work < 0 {
+		return
+	}
+	catalog, err := s.ListChoices(ctx, scope, "", "")
+	if err != nil {
+		return
+	}
+	lead, ok := canonicalProfileMatch(catalog, task.Coordinator)
+	if !ok || !lead.Available || !lead.Capabilities.SupportsRole(RoleCoordinator) {
+		return
+	}
+	var workers []string
+	add := func(c ChoiceCatalogItem) {
+		workers = append(workers, fmt.Sprintf("- %s: %s (%s)", c.ID, c.Name, c.Executor))
+	}
+	first := task.Plan.Nodes[work]
+	for _, c := range catalog {
+		if !c.Available || !c.Capabilities.SupportsRole(RoleWorker) {
+			continue
+		}
+		saved := slices.ContainsFunc(settings.Profiles, func(p Profile) bool { return p.ID == c.ID })
+		if first.Pinned && c.ID == first.ChoiceID || !first.Pinned && (saved || len(settings.Profiles) == 0) {
+			add(c)
+		}
+	}
+	if len(workers) == 0 {
+		return
+	}
+	node := PlanNode{
+		ID: planNodeID, Kind: planNodeKind, Title: "Prepare the plan", StageID: first.StageID, State: NodePending,
+		Role: RoleCoordinator, Assignee: lead.ProfileID, ChoiceID: lead.ID, ProfileID: lead.ProfileID,
+		DependsOn: []string{}, Goal: task.Brief, RetryLimit: 1,
+		Instructions: planInstructions(workers, task),
+	}
+	if node.Assignee == "" {
+		node.Assignee = task.Coordinator
+	}
+	for i := range task.Plan.Nodes {
+		if n := &task.Plan.Nodes[i]; len(n.DependsOn) == 0 {
+			n.DependsOn = []string{planNodeID}
+			task.Plan.Edges = append(task.Plan.Edges, PlanEdge{From: planNodeID, To: n.ID, Kind: EdgeOrder})
+		}
+	}
+	task.Plan.Nodes = append([]PlanNode{node}, task.Plan.Nodes...)
+}
+
+func planInstructions(workers []string, task *Task) string {
+	var b strings.Builder
+	b.WriteString(`You are the lead. Only plan: read the project, change no file, start no agent and do none of the work yourself.
+Split the request above into the smallest useful set of steps. One step is right for a small job. Give parallel steps scope_paths that do not overlap. A worker sees only the goal of its own step, so each goal must stand alone: what to build, why, the files, and every name or format that another step relies on.
+Follow the owner's wishes about who does what. Lana adds the final review itself, so plan no review step.
+
+Workers (use the id before the colon as profile):
+`)
+	b.WriteString(strings.Join(workers, "\n"))
+	if task.hasOwnerDoneWhen() {
+		b.WriteString("\n\nThe owner already wrote the Done when list. Return an empty done_when. The list:")
+		for _, d := range task.DoneWhen {
+			b.WriteString("\n- " + d.Text)
+		}
+	} else {
+		b.WriteString(`
+
+Draft the Done when list: one to five outcomes, each with one check. Use kind "command" with a command that Lana can run in the project folder, without a network or a new install, or kind "review" when a person must read the result. Write it in the owner's language.`)
+	}
+	if len(task.EvidenceRequests) > 0 {
+		b.WriteString("\n\nThe owner also asked for proof. Lana asks the workers for it, so do not list it in done_when. Say in the goal of the best suited step that it must record:")
+		for _, r := range task.EvidenceRequests {
+			b.WriteString("\n- " + r.Kind + ": " + r.Description)
+		}
+	}
+	b.WriteString("\n\nEnd your message with exactly one block in this form:\n```lana-plan\n" +
+		`{"title":"short task title","summary":"one sentence on the split","done_when":[{"text":"All tests pass","check":{"kind":"command","command":"npm test"}},{"text":"The page is easy to use","check":{"kind":"review"}}],"steps":[{"id":"short_id","title":"Short title","goal":"Complete assignment","profile":"worker id","depends_on":[],"scope_paths":["src/a.js"]}]}` +
+		"\n```")
+	return b.String()
+}
+
+func (t *Task) hasOwnerDoneWhen() bool {
+	return slices.ContainsFunc(t.DoneWhen, func(d DoneWhenItem) bool { return d.Source != "agent" })
+}
+
+func parsePlanDraft(message string) (planDraft, error) {
+	var d planDraft
+	block := lastFencedBlock(message, "lana-plan")
+	if strings.TrimSpace(block) == "" {
+		return d, errors.New("the lead returned no plan")
+	}
+	if err := json.Unmarshal([]byte(block), &d); err != nil {
+		return d, fmt.Errorf("the plan could not be read: %w", err)
+	}
+	if len(d.Steps) == 0 || len(d.Steps) > maxDraftSteps {
+		return d, fmt.Errorf("the plan has %d steps, expected 1 to %d", len(d.Steps), maxDraftSteps)
+	}
+	for _, st := range d.Steps {
+		if st.Kind != "" && st.Kind != "work" {
+			return d, fmt.Errorf("step %q is not a work step", st.ID)
+		}
+		if strings.TrimSpace(st.ID) == "" || st.ID == planNodeID || strings.TrimSpace(st.Goal) == "" || strings.TrimSpace(st.Profile) == "" {
+			return d, fmt.Errorf("step %q needs its own id, a goal and a profile", st.ID)
+		}
+	}
+	for _, item := range d.DoneWhen {
+		if k := item.Check.Kind; k != "command" && k != "review" && k != "owner" {
+			return d, fmt.Errorf("unknown check %q", k)
+		}
+	}
+	return d, nil
+}
+
+// applyPlanDraft replaces the default steps of a task with the drafted ones.
+// The task is unchanged when the draft cannot be used.
+func (s *Service) applyPlanDraft(ctx context.Context, scope Scope, task *Task, d planDraft, now time.Time) error {
+	planning := task.Plan.Nodes[findNodeIndex(task.Plan.Nodes, planNodeID)]
+	allowed := strings.Split(planning.Instructions, "\n")
+	for _, st := range d.Steps {
+		if !slices.ContainsFunc(allowed, func(l string) bool { return strings.HasPrefix(l, "- "+st.Profile+": ") }) {
+			return fmt.Errorf("step %q names an unknown worker %q", st.ID, st.Profile)
+		}
+	}
+	plan, err := s.buildPlanFromActivationSteps(ctx, ActivationRequest{
+		Scope: scope, BoardID: task.BoardID, Coordinator: task.Coordinator, Reviewer: task.Reviewer, Steps: d.Steps,
+	}, task.Title, task.Brief)
+	if err != nil {
+		return err
+	}
+	for i := range plan.Nodes {
+		if n := &plan.Nodes[i]; len(n.DependsOn) == 0 {
+			n.DependsOn = []string{planNodeID}
+			plan.Edges = append(plan.Edges, PlanEdge{From: planNodeID, To: n.ID, Kind: EdgeOrder})
+		}
+	}
+	plan.Nodes = append([]PlanNode{planning}, plan.Nodes...)
+	plan.Goal, plan.Revision = task.Brief, task.PlanRevision+1
+	if err := ValidatePlan(&plan); err != nil {
+		return err
+	}
+	next := cloneJSON(*task)
+	next.Plan, next.PlanRevision = plan, plan.Revision
+	for i := range next.EvidenceRequests {
+		if r := &next.EvidenceRequests[i]; findNodeIndex(plan.Nodes, r.NodeID) < 0 {
+			r.NodeID = ""
+		}
+	}
+	if len(d.DoneWhen) > 0 && !task.hasOwnerDoneWhen() {
+		if err := next.replaceDoneWhen(d.DoneWhen, "agent", now); err != nil {
+			return err
+		}
+	} else if err := validateDoneWhen(next.DoneWhen, &plan); err != nil {
+		return err
+	}
+	// New task fills an empty title with the start of the request.
+	if title := strings.TrimSpace(d.Title); title != "" && strings.HasPrefix(task.Brief, strings.TrimSuffix(task.Title, "…")) {
+		next.Title = RedactSensitive(capRunes(title, 100))
+	}
+	next.syncDoneWhen()
+	*task = next
+	return nil
+}
+
+// finishPlanning ends the planning step. A plan that cannot be used does not
+// stop the task: it continues with the default steps.
+func (s *Service) finishPlanning(ctx context.Context, scope Scope, task *Task, attIdx int, status ExecutionStatus, stages []Stage, events *[]Event, now time.Time) (dispatch bool) {
+	draft, err := planDraft{}, error(nil)
+	if status.State == "completed" {
+		draft, err = parsePlanDraft(status.Summary)
+	} else {
+		err = errors.New(status.Error)
+	}
+	if err == nil {
+		err = s.applyPlanDraft(ctx, scope, task, draft, now)
+	}
+	att := &task.Attempts[attIdx]
+	att.PlanRevision = task.PlanRevision
+	att.ReconciliationStatus = "reconciled"
+	node := &task.Plan.Nodes[findNodeIndex(task.Plan.Nodes, planNodeID)]
+	node.State = NodePassed
+	node.CandidateRef, node.WorktreeBranch, node.ResumeRef = "", "", ""
+	att.CandidateRef = ""
+	if err != nil {
+		att.State = "failed"
+		att.Error = RedactSensitive(err.Error())
+		node.Reason = "Continues as one step: " + att.Error
+		*events = append(*events, taskEvent(scope, *task, "plan.draft_failed", "system", map[string]any{"attempt_id": att.ID, "error": att.Error}, now))
+	} else {
+		att.State = "completed"
+		att.Summary = RedactSensitive(draft.Summary)
+		node.Reason = ""
+		*events = append(*events, taskEvent(scope, *task, "plan.drafted", node.Assignee, map[string]any{"attempt_id": att.ID, "steps": len(draft.Steps), "plan_revision": task.PlanRevision}, now))
+	}
+	if task.Autonomy == AutonomyAskFirst {
+		task.askPlanApproval(scope, stages, events, now, "", 0)
+		return false
+	}
+	task.State = TaskQueued
+	return true
+}
+
+// askPlanApproval holds the task until the owner approves its plan.
+func (t *Task) askPlanApproval(scope Scope, stages []Stage, events *[]Event, now time.Time, notice string, uncommitted int) {
+	t.State = TaskNeedsInput
+	t.ReturnStageID = t.StageID
+	t.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+	reason := "Ask first policy requires plan approval before dispatching workers"
+	if notice != "" {
+		reason += ". " + notice
+	}
+	dec := Decision{
+		ID: newID("dec"), TaskID: t.ID, Kind: "plan_approval", DoneWhen: t.DoneWhen, Action: "approve_plan", Reason: reason,
+		UncommittedFiles: uncommitted, Choices: []string{"approve", "revise_plan", "cancel"}, Status: "pending", CreatedAt: now,
+	}
+	t.Decisions = append(t.Decisions, dec)
+	data := map[string]any{"decision_id": dec.ID, "kind": dec.Kind}
+	if uncommitted > 0 {
+		data["uncommitted_files"] = uncommitted
+	}
+	*events = append(*events, taskEvent(scope, *t, "decision.requested", "system", data, now))
+}

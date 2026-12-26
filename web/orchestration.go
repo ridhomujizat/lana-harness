@@ -513,6 +513,8 @@ func (s *Server) handleOrchCreateTask(w http.ResponseWriter, r *http.Request, sc
 		return
 	}
 	req.Workspace = workspace
+	// Without a conversation behind it, nobody has planned this task yet.
+	req.DraftPlan = req.SourceSessionID == ""
 	task, err := svc.CreateTask(r.Context(), scope, s.orchestrationActor(r), req)
 	if err != nil {
 		s.writeOrchError(w, "create task", err)
