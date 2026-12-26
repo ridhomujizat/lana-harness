@@ -296,11 +296,6 @@ func EvaluateNodeReadiness(task Task, nodeID string, scopeTasks map[string]Task)
 		return false, fmt.Sprintf("node is %s", node.State)
 	}
 
-	if node.Kind == "review" {
-		if missing := task.missingForReview(node); len(missing) > 0 {
-			return false, evidenceDiagnostic(missing)
-		}
-	}
 	// Check incoming edges: order edges accept passed or validly skipped;
 	// input edges require a valid artifact reference with compatible version!
 	for _, e := range task.Plan.Edges {
@@ -346,6 +341,12 @@ func EvaluateNodeReadiness(task Task, nodeID string, scopeTasks map[string]Task)
 		}
 		if pred.State != NodePassed && pred.State != NodeSkipped {
 			return false, fmt.Sprintf("waiting for %s (%s)", depID, pred.State)
+		}
+	}
+	// Proof is only missing once the steps that record it are done.
+	if node.Kind == "review" {
+		if missing := task.missingForReview(node); len(missing) > 0 {
+			return false, evidenceDiagnostic(missing)
 		}
 	}
 	return true, ""

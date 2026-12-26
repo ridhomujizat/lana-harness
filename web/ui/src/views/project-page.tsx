@@ -953,7 +953,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                 device={project.device}
               />
               <span>
-                {project.lead} leads · {agents.length}{" "}
+                {labelOf(project.device ? project.device + "~" + project.lead : project.lead)} leads · {agents.length}{" "}
                 {agents.length === 1 ? "agent" : "agents"}
               </span>
               <span className="pj-meta-sep" aria-hidden="true">
