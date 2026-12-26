@@ -211,7 +211,7 @@ func (rt *Runtime) projectRecent(ctx context.Context, info core.SessionInfo) str
 		for _, task := range tasks[:min(len(tasks), projectRecentLimit)] {
 			line := fmt.Sprintf("- task %s %q: %s", task.Key, oneLine(task.Title), task.State)
 			switch {
-			case task.IntegratedRef != "":
+			case task.IntegratedRef != "", task.CandidateWorktree != "" && task.CandidateWorktree == task.Workspace:
 				line += "; the result is in the project folder"
 			case task.CandidateWorktree != "":
 				line += "; the result is not in the project folder yet, it is in " + task.CandidateWorktree

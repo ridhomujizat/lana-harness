@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -25,6 +26,7 @@ const orchestrationToolDescription = "Creates, inspects, or updates durable Lana
 	"Do NOT call this tool for a question about the feature, a quotation, documentation, a negation (for example: \"jangan pakai task Lana\" or \"don't create a task\"), or ordinary chat. " +
 	"When passing done_when items, keep the owner's own wording verbatim in text. " +
 	"After 'create' the task's lead splits the work into steps, so put the owner's wishes about the split (parallel branches, who does what) in brief. " +
+	"Use action 'propose_done_when' to add items to the Done when list or, with the id of an item, to change that item; set replace_list only to propose a whole new list. " +
 	"When a task waits for the owner and the owner answers in chat, use operation 'decide' with the owner's exact words in owner_words; 'status' lists the pending decisions with their choices. Only the owner decides: never answer for them, and ask when their words are not a clear answer."
 
 var orchestrationToolSpec = json.RawMessage(`{
@@ -67,6 +69,7 @@ var orchestrationToolSpec = json.RawMessage(`{
       }
     },
     "action": {"type": "string"},
+    "replace_list": {"type": "boolean", "description": "For propose_done_when: done_when is the whole new list, and items that it leaves out go away."},
     "decision_id": {"type": "string", "description": "For decide. Omit when the task has one pending decision."},
     "response": {"type": "string", "description": "For decide: one of the choices of the decision."},
     "owner_words": {"type": "string", "description": "For decide: the owner's answer, copied word for word from the owner's message of this turn."},
@@ -184,6 +187,23 @@ func (t *orchestrationTool) decide(ctx context.Context, scope orchestration.Scop
 	return orchestration.Task{}, errors.New("the owner did not say that in this turn; copy the owner's own words, or ask the owner")
 }
 
+// addDoneWhen puts items into a list: one with a known id takes its place, any
+// other one goes to the end.
+func addDoneWhen(list, items []orchestration.DoneWhenItem) []orchestration.DoneWhenItem {
+	out := slices.Clone(list)
+	for _, item := range items {
+		i := slices.IndexFunc(out, func(d orchestration.DoneWhenItem) bool {
+			return d.ID != "" && d.ID == item.ID || d.Text == item.Text
+		})
+		if i >= 0 {
+			out[i] = item
+		} else {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
 // plainWords lowers a text to its words, each with a space around it.
 func plainWords(s string) string {
 	return " " + strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }), " ") + " "
@@ -240,6 +260,7 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 		DecisionID       string                          `json:"decision_id"`
 		Response         string                          `json:"response"`
 		OwnerWords       string                          `json:"owner_words"`
+		ReplaceList      bool                            `json:"replace_list"`
 		Comment          string                          `json:"comment"`
 		StageID          string                          `json:"stage_id"`
 		NodeID           string                          `json:"node_id"`
@@ -320,6 +341,14 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 	case "action":
 		if in.Action == "set_done_when" {
 			return errorOutput("Only the owner may change Done when. Use propose_done_when.")
+		}
+		if in.Action == "propose_done_when" && !in.ReplaceList {
+			task, gerr := t.svc.GetTask(ctx, scope, in.TaskID)
+			if gerr != nil {
+				err = gerr
+				break
+			}
+			in.DoneWhen = addDoneWhen(task.DoneWhen, in.DoneWhen)
 		}
 		if in.Action == "request_evidence" && !isRootOwnerTurn {
 			return errorOutput("permission denied: requesting evidence requires an owner turn")

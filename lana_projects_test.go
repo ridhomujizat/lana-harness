@@ -299,6 +299,7 @@ func TestProjectPromptRecentWork(t *testing.T) {
 	for i, task := range []orchestration.Task{
 		{ID: "t1", Key: "AL-1", Title: "Kept apart", State: orchestration.TaskDone, CandidateWorktree: "/work/al-1"},
 		{ID: "t2", Key: "AL-2", Title: "Merged", State: orchestration.TaskDone, CandidateWorktree: "/work/al-2", IntegratedRef: "abc"},
+		{ID: "t3", Key: "AL-3", Title: "No Git", State: orchestration.TaskDone, Workspace: "/work/al", CandidateWorktree: "/work/al"},
 	} {
 		task.Scope, task.Revision, task.UpdatedAt = scope, 1, time.Now().Add(time.Duration(i)*time.Second)
 		if _, err := store.SaveTask(ctx, task, 0, nil, nil); err != nil {
@@ -310,6 +311,7 @@ func TestProjectPromptRecentWork(t *testing.T) {
 	for _, want := range []string{
 		`task AL-1 "Kept apart": done; the result is not in the project folder yet, it is in /work/al-1`,
 		`task AL-2 "Merged": done; the result is in the project folder`,
+		`task AL-3 "No Git": done; the result is in the project folder`,
 		`chat "Daily dashboard" with assistant: session_search session_id ` + older.ID,
 	} {
 		if !strings.Contains(got, want) {

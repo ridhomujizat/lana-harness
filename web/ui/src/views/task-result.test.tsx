@@ -145,6 +145,17 @@ describe("a result that needs the owner", () => {
     await waitFor(() => expect(feed.decide).toHaveBeenCalledWith(task, task.decisions[0], "reject", "Make it blue"));
   });
 
+  it("asks what should change in the plan", async () => {
+    const feed = feedOf();
+    const task = waiting({ kind: "plan_approval", action: "approve_plan", choices: ["approve", "revise_plan", "cancel"] });
+    render(<DecisionCard feed={feed} task={task} decision={task.decisions[0]!} />);
+    fireEvent.click(screen.getByRole("button", { name: "Change the plan" }));
+    expect(feed.decide).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("What should change?"), { target: { value: "Add an icon" } });
+    fireEvent.click(screen.getByRole("button", { name: "Change the plan" }));
+    await waitFor(() => expect(feed.decide).toHaveBeenCalledWith(task, task.decisions[0], "revise_plan", "Add an icon"));
+  });
+
   it("asks above the Done when list", () => {
     const listed = { ...waiting({}), done_when: done({ done_when: [{ id: "a", text: "Tests pass", check: { kind: "command", command: "npm test" } }] }).done_when };
     const { container } = render(<TaskDetail feed={feedOf()} task={listed} tab="overview" onTab={vi.fn()} />);

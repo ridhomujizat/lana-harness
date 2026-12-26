@@ -67,7 +67,7 @@ func taskNotice(old, task Task) (Notice, bool) {
 	switch {
 	case questions > 0 && task.State == TaskNeedsInput:
 		out.Label, out.Asks = task.Key+" needs you", true
-		tell = "Tell the owner what is ready to look at and what they must decide. Explain the choices in plain words and say that they can answer here in chat. Do not decide for them."
+		tell = "Tell the owner what is ready to look at and what they must decide. Explain the choices in plain words, without the ids, and say that they can answer here in chat. Do not decide for them."
 	case task.State == TaskDone && old.State != TaskDone:
 		out.Label = task.Key + " is done"
 		tell = "Tell the owner what is ready and how to open it."

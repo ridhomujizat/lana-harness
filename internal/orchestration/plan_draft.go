@@ -322,12 +322,44 @@ func (s *Service) finishPlanning(ctx context.Context, scope Scope, task *Task, a
 		node.Reason = ""
 		*events = append(*events, taskEvent(scope, *task, "plan.drafted", node.Assignee, map[string]any{"attempt_id": att.ID, "steps": len(draft.Steps), "plan_revision": task.PlanRevision}, now))
 	}
-	if task.Autonomy == AutonomyAskFirst {
+	if task.Autonomy == AutonomyAskFirst || task.planSentBack() {
 		task.askPlanApproval(scope, stages, events, now, "", 0)
 		return false
 	}
 	task.State = TaskQueued
 	return true
+}
+
+// replan sends the plan back to the lead with what the owner wants changed. It
+// reports false when there is no lead's plan or no wish: the owner then changes
+// the steps by hand.
+func (t *Task) replan(wish string) bool {
+	i := findNodeIndex(t.Plan.Nodes, planNodeID)
+	if wish = strings.TrimSpace(wish); wish == "" || i < 0 || t.Plan.Nodes[i].Kind != planNodeKind {
+		return false
+	}
+	var b strings.Builder
+	b.WriteString("The owner read your plan and did not approve it yet. Change it as the owner asks and send the whole plan again. The owner wants: " + capRunes(RedactSensitive(wish), 2000) + "\nYour plan was:")
+	for _, n := range t.Plan.Nodes {
+		if n.Kind == "work" {
+			fmt.Fprintf(&b, "\n- %s (%s, after %s): %s", n.ID, n.Title, strings.Join(n.DependsOn, ", "), capRunes(n.Goal, 600))
+		}
+	}
+	n := &t.Plan.Nodes[i]
+	n.State, n.Reason, n.RetryCount, n.RetryNote = NodePending, "", 0, capRunes(b.String(), 12000)
+	t.State, t.Reason = TaskQueued, ""
+	return true
+}
+
+// planSentBack tells whether the owner sent the last plan back and has not
+// seen a new one.
+func (t *Task) planSentBack() bool {
+	for i := len(t.Decisions) - 1; i >= 0; i-- {
+		if d := t.Decisions[i]; d.Kind == "plan_approval" {
+			return d.Status == "resolved" && d.Resolution == "revise_plan"
+		}
+	}
+	return false
 }
 
 // askPlanApproval holds the task until the owner approves its plan.

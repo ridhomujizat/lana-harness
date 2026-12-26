@@ -405,12 +405,13 @@ export function DecisionCard({
   const uncommitted = planApproval ? decision.uncommitted_files : 0;
 
   const result = decision.kind === "result_approval" || decision.kind === "git_integration";
-  /* "Ask for changes" is useless without the changes, so it asks for them. */
+  /* Asking for changes is useless without the changes, so it asks for them. */
+  const changes = planApproval ? "revise_plan" : decision.kind === "result_approval" ? "reject" : "";
   const [asking, setAsking] = useState(false);
 
   const answer = async (response: string, comment?: string) => {
     if (sending) return;
-    if (decision.kind === "result_approval" && response === "reject" && !comment) {
+    if (response === changes && !comment) {
       setAsking(true);
       return;
     }
@@ -462,7 +463,7 @@ export function DecisionCard({
             icon={index === 0 && !asksText ? "check" : undefined}
             className="tk-choice"
             loading={sending === choice.id}
-            disabled={Boolean(sending) || (asking && choice.id === "reject" && !text.trim())}
+            disabled={Boolean(sending) || (asking && choice.id === changes && !text.trim())}
             onClick={() => void answer(choice.id, text.trim())}
           >
             <span>

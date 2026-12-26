@@ -140,6 +140,61 @@ func TestDraftKeepsTheOwnersListAndWaitsForApproval(t *testing.T) {
 	waitForTaskState(t, s, scope, task.ID, func(v Task) bool { return findPlanNode(v.Plan.Nodes, "page").State == NodePassed })
 }
 
+func TestOwnerSendsThePlanBack(t *testing.T) {
+	better := strings.ReplaceAll(goodDraft, `"id":"page"`, `"id":"icon"`)
+	better = strings.ReplaceAll(better, `"shot":"page"`, `"shot":"icon"`)
+	better = strings.ReplaceAll(better, "page.txt", "icon.txt")
+	s, scope, task, asked := draftTask(t, goodDraft+"|||"+better, CreateTaskRequest{Autonomy: AutonomyAskFirst})
+	waiting := func(n int) Task {
+		return waitForTaskState(t, s, scope, task.ID, func(v Task) bool {
+			return len(v.Decisions) == n && v.Decisions[n-1].Kind == "plan_approval" && v.Decisions[n-1].Status == "pending"
+		})
+	}
+	got := waiting(1)
+	if _, err := s.ResolveDecision(t.Context(), scope, task.ID, "owner", ResolveDecisionRequest{DecisionID: got.Decisions[0].ID, Response: "revise_plan", Comment: "Add an icon"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PerformTaskAction(t.Context(), scope, task.ID, "session:chat", TaskActionRequest{Action: "start"}); err == nil {
+		t.Fatal("an agent started the plan that the owner sent back")
+	}
+	got = waiting(2)
+	if ids := stepIDs(got); !slices.Equal(ids, []string{"plan", "math", "icon", "review"}) || len(got.Attempts) != 2 {
+		t.Fatalf("steps = %v, %d attempts", ids, len(got.Attempts))
+	}
+	if ask := formatScopedPrompt(asked()[1]); !strings.Contains(ask, "Add an icon") || !strings.Contains(ask, "- page (Page") {
+		t.Fatal(ask)
+	}
+	if _, err := s.ResolveDecision(t.Context(), scope, task.ID, "owner", ResolveDecisionRequest{DecisionID: got.Decisions[1].ID, Response: "approve"}); err != nil {
+		t.Fatal(err)
+	}
+	waitForTaskState(t, s, scope, task.ID, func(v Task) bool { return findPlanNode(v.Plan.Nodes, "icon").State == NodePassed })
+}
+
+func TestAgentCannotStartAPlanThatWasSentBack(t *testing.T) {
+	reg := NewAdapterRegistry()
+	reg.Register(newFakeAdapter("worker", fullCaps(false), nil))
+	s := newTaskActionService(t, reg, true)
+	t.Cleanup(s.wg.Wait)
+	scope := taskActionScope(t, s)
+	task, err := s.CreateTask(t.Context(), scope, "owner", CreateTaskRequest{Title: "By hand", Autonomy: AutonomyAskFirst, Workspace: t.TempDir(),
+		Plan: &Plan{Nodes: []PlanNode{{ID: "w", Title: "Work", Kind: "work", Role: RoleWorker, Assignee: "worker", StageID: StageInProgress}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task, err = s.ResolveDecision(t.Context(), scope, task.ID, "owner", ResolveDecisionRequest{DecisionID: task.Decisions[0].ID, Response: "revise_plan"}); err != nil || task.State != TaskTodo {
+		t.Fatal(task.State, err)
+	}
+	for _, action := range []TaskActionRequest{{Action: "start"}, {Action: "retry", NodeID: "w"}, {Action: "move", StageID: StageInProgress}} {
+		if _, err := s.PerformTaskAction(t.Context(), scope, task.ID, "session:chat", action); err == nil {
+			t.Fatalf("an agent could %s the plan", action.Action)
+		}
+	}
+	task, err = s.PerformTaskAction(t.Context(), scope, task.ID, "session:chat", TaskActionRequest{Action: "chat_revise", ChatInstruction: "Also write a test"})
+	if err != nil || !hasPendingDecision(task.Decisions, "plan_approval") || len(task.Attempts) != 0 {
+		t.Fatalf("the owner was not asked again: %+v, %v", task.Decisions, err)
+	}
+}
+
 // Neither parallel step can show the combined result, so a step after both does.
 func TestSharedProofOfParallelStepsGetsItsOwnStep(t *testing.T) {
 	reg := NewAdapterRegistry()

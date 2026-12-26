@@ -413,3 +413,17 @@ func TestOwnerAnswersADecisionInChat(t *testing.T) {
 		}
 	}
 }
+
+func TestProposedItemsJoinTheDoneWhenList(t *testing.T) {
+	item := func(id, text string) orchestration.DoneWhenItem {
+		return orchestration.DoneWhenItem{ID: id, Text: text, Check: orchestration.DoneWhenCheck{Kind: "review"}}
+	}
+	got := addDoneWhen([]orchestration.DoneWhenItem{item("a", "One"), item("b", "Two")}, []orchestration.DoneWhenItem{item("b", "Two, better"), item("", "Three"), item("", "One")})
+	var texts []string
+	for _, d := range got {
+		texts = append(texts, d.Text)
+	}
+	if strings.Join(texts, "|") != "One|Two, better|Three" {
+		t.Fatal(texts)
+	}
+}

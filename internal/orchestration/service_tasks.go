@@ -909,6 +909,12 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		mu.Unlock()
 		return Task{}, codedErr(ErrControlConflict, "control_conflict", "the owner is changing the files; wait until the owner gives the work back", nil)
 	}
+	// An agent may not start the plan that the owner just sent back.
+	sentBack := !ownerAction(actor) && task.planSentBack()
+	if sentBack && slices.Contains([]string{"retry", "skip", "start", "move"}, req.Action) {
+		mu.Unlock()
+		return Task{}, codedErr(ErrGatePending, "gate_pending", "the owner asked for another plan and has not approved one yet; send the change with chat_revise and Lana asks the owner again", nil)
+	}
 	if req.PreviewID != "" {
 		prev, err := s.store.GetPreview(ctx, scope.Key(), req.PreviewID)
 		if err != nil || prev.Actor != actor || prev.TargetID != taskID || s.now().UTC().After(prev.ExpiresAt) || prev.Revisions["task:"+task.ID] != task.Revision {
@@ -1159,6 +1165,9 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		task.syncDoneWhen()
 		task.invalidateChangedEvidence()
 		events = append(events, taskEvent(scope, task, "plan.revised", actor, map[string]any{"plan_revision": task.PlanRevision, "reason": req.Reason}, now))
+		if sentBack && task.State == TaskTodo {
+			task.askPlanApproval(scope, stages, &events, now, "", 0)
+		}
 		if task.State == TaskRunning || task.State == TaskQueued || task.State == TaskReviewing {
 			dispatchAfter = true
 		}
@@ -1990,6 +1999,18 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		}, now))
 
 	case "revise_plan":
+		if dec.Kind == "plan_approval" && task.replan(req.Comment) {
+			// The lead changes its plan and the owner gets it for approval again.
+			if task.ReturnStageID != "" && stageExists(stages, task.ReturnStageID) {
+				task.StageID = task.ReturnStageID
+			}
+			task.ReturnStageID = ""
+			events = append(events, taskEvent(scope, task, "plan.revision_requested", actor, map[string]any{
+				"decision_id": dec.ID,
+			}, now))
+			dispatchAfter = true
+			break
+		}
 		// Owner chose revise_plan (e.g. from no_applicable_steps) -> move task
 		// back to Todo so a revised plan can be submitted cleanly (Item 3).
 		task.State = TaskTodo
