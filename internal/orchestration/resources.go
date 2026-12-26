@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"unsafe"
 )
 
@@ -53,7 +52,7 @@ func readLoadAvg1() float64 {
 	}
 	// macOS/BSD sysctl vm.loadavg (struct loadavg { uint32 ldavg[3]; long fscale; }).
 	if runtime.GOOS == "darwin" {
-		if raw, err := syscall.Sysctl("vm.loadavg"); err == nil && len(raw) >= 16 {
+		if raw, err := sysctlRaw("vm.loadavg"); err == nil && len(raw) >= 16 {
 			b := []byte(raw)
 			ld0 := *(*uint32)(unsafe.Pointer(&b[0]))
 			var fscale uint64 = 2048
@@ -84,7 +83,7 @@ func readAvailableRAMMB() int64 {
 	}
 	// macOS hw.memsize fallback (conservative 40% available estimate if vm_stat unavailable).
 	if runtime.GOOS == "darwin" {
-		if raw, err := syscall.Sysctl("hw.memsize"); err == nil && len(raw) >= 8 {
+		if raw, err := sysctlRaw("hw.memsize"); err == nil && len(raw) >= 8 {
 			b := []byte(raw)
 			totalBytes := *(*uint64)(unsafe.Pointer(&b[0]))
 			if totalBytes > 0 {
