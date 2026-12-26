@@ -345,7 +345,7 @@ func TestOwnerAcceptanceAndTaskEnding(t *testing.T) {
 			t.Fatalf("expected git_integration decision, got state=%s decs=%+v", got.State, got.Decisions)
 		}
 
-		// Once the conflict is gone, "retry" repeats only the Git step: the owner
+		// Once the conflict is gone, "save" repeats only the Git step: the owner
 		// already accepted the result, so no agent runs again.
 		if err := os.WriteFile(filepath.Join(dir, "README.md"), mustGitShow(t, dir, "HEAD:README.md"), 0o644); err != nil {
 			t.Fatal(err)
@@ -353,7 +353,7 @@ func TestOwnerAcceptanceAndTaskEnding(t *testing.T) {
 		attempts := len(got.Attempts)
 		got, err = svc.ResolveDecision(ctx, scope, task.ID, "owner", ResolveDecisionRequest{
 			DecisionID: got.Decisions[len(got.Decisions)-1].ID,
-			Response:   "retry",
+			Response:   "save",
 		})
 		if err != nil {
 			t.Fatal(err)

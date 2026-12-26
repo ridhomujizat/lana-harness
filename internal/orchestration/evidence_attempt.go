@@ -180,7 +180,7 @@ func (m *WorkspaceManager) commitWithoutEvidence(ctx context.Context, dir, msg s
 	if err != nil || len(changes) == 0 {
 		return m.CommitSHA(ctx, dir), true, err
 	}
-	if _, err = m.gitCmd(ctx, dir, append([]string{"add", "-A"}, spec...)...); err != nil {
+	if _, err = m.gitCmd(ctx, dir, append([]string{"add", "--sparse", "-A"}, spec...)...); err != nil {
 		return "", true, err
 	}
 	_, err = m.gitCmd(ctx, dir, append([]string{"-c", "commit.gpgsign=false", "commit", "--only", "-m", msg}, spec...)...)

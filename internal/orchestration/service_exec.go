@@ -568,7 +568,7 @@ func (s *Service) runLocalNodeAttempt(
 		inputRefs = append([]string{node.CandidateRef}, inputRefs...)
 	}
 	if node.ResumeRef != "" && taskSnapshot.Workspace != "" && !strings.HasPrefix(node.ResumeRef, "nogit-") && !strings.Contains(node.ResumeRef, "-dirty-") {
-		sha, err := s.workspace.gitCmd(runCtx, taskSnapshot.Workspace, "rev-parse", "--verify", "--end-of-options", node.ResumeRef+"^{commit}")
+		sha, err := s.workspace.gitCmd(runCtx, s.workspace.store(runCtx, taskSnapshot.Workspace), "rev-parse", "--verify", "--end-of-options", node.ResumeRef+"^{commit}")
 		if err != nil {
 			releaseLease()
 			s.recordCandidateMergeConflict(scope, taskSnapshot.ID, att.ID, node.ID, "resume commit "+node.ResumeRef+" unavailable; restore the previous candidate before retrying", nil)
@@ -577,6 +577,15 @@ func (s *Service) runLocalNodeAttempt(
 		inputRefs = append([]string{strings.TrimSpace(string(sha))}, inputRefs...)
 	}
 	isolate := !att.ReusedSourceSession && settings.Git.IsolateWorktrees && taskSnapshot.Workspace != "" && (len(taskSnapshot.DoneWhen) > 0 || len(taskSnapshot.Plan.Nodes) > 1 || len(inputRefs) > 0)
+	repos := s.workspace.rootNames(runCtx, taskSnapshot.Workspace)
+	var stepRepos []string
+	if len(repos) > 0 {
+		// A step never works in the owner's own repositories. The lead only reads.
+		isolate = !att.ReusedSourceSession && settings.Git.IsolateWorktrees && node.Kind != planNodeKind
+		if isolate {
+			stepRepos = taskSnapshot.stepRepos(node, repos)
+		}
+	}
 	var alloc WorktreeAllocation
 	var adoptedBaseline map[string]string
 	hasAdoptedBaseline := false
@@ -614,7 +623,7 @@ func (s *Service) runLocalNodeAttempt(
 			}
 		} else {
 			var err error
-			alloc, err = s.workspace.PrepareWorkspaceWithInputs(runCtx, taskSnapshot.Workspace, taskSnapshot.ID, node.ID, isolate, inputRefs)
+			alloc, err = s.workspace.PrepareWorkspaceWithInputs(withRepos(runCtx, stepRepos), taskSnapshot.Workspace, taskSnapshot.ID, node.ID, isolate, inputRefs)
 			if err != nil {
 				releaseLease()
 				var ce *CodedError
@@ -663,6 +672,10 @@ func (s *Service) runLocalNodeAttempt(
 		if len(taskSnapshot.DoneWhen) == 0 && !strings.Contains(reviewInstructions, "VERDICT:") {
 			reviewInstructions = strings.TrimSpace(reviewInstructions + "\n\n" + ReviewVerdictPromptInstruction)
 		}
+	}
+
+	if len(repos) > 0 && isolate {
+		reviewInstructions = strings.TrimSpace(reviewInstructions + "\n\n" + rootNote(taskSnapshot.Workspace, stepRepos, repos))
 	}
 
 	reuseID := ""
@@ -3143,25 +3156,7 @@ func (s *Service) finishTask(ctx context.Context, t *Task, nodeID, candidateRef 
 		return false, err
 	}
 	if gitErr := s.finalizeVerifiedChangesAndGit(ctx, t, settings, events, now); gitErr != nil {
-		dec := Decision{
-			ID:           newID("dec"),
-			TaskID:       t.ID,
-			NodeID:       nodeID,
-			Kind:         "git_integration",
-			CandidateRef: t.CandidateRef,
-			Action:       "resolve_git_integration",
-			Reason:       gitErr.Error(),
-			Choices:      []string{"retry", "cancel"},
-			Status:       "pending",
-			CreatedAt:    now,
-		}
-		t.Decisions = append(t.Decisions, dec)
-		t.State = TaskNeedsInput
-		t.ReturnStageID = t.StageID
-		t.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
-		t.Reason = gitErr.Error()
-		*events = append(*events, taskEvent(t.Scope, *t, "git.integration_blocked", "system", map[string]any{"reason": gitErr.Error(), "decision_id": dec.ID}, now))
-		return false, nil
+		return s.holdResult(t, nodeID, gitErr, stages, events, now), nil
 	}
 	t.State = TaskDone
 	t.StageID = findStageByKind(stages, StageDone, StageDone)
@@ -3182,8 +3177,8 @@ func (s *Service) finishTask(ctx context.Context, t *Task, nodeID, candidateRef 
 
 // finalizeVerifiedChangesAndGit prepares the single verified combined candidate
 // for owner inspection (REQ-OR-15, Round 2 Item C) and applies any configured
-// final Git actions (AutoCommit, DirectIntegrate, CleanupWorktrees) before
-// finalizing TaskDone.
+// final Git actions (AutoCommit, CleanupWorktrees) and puts the result in the
+// project folder before finalizing TaskDone.
 func (s *Service) finalizeVerifiedChangesAndGit(ctx context.Context, task *Task, settings ScopeSettings, events *[]Event, now time.Time) error {
 	if s.workspace == nil || strings.TrimSpace(task.Workspace) == "" {
 		return nil
@@ -3240,7 +3235,7 @@ func (s *Service) finalizeVerifiedChangesAndGit(ctx context.Context, task *Task,
 	// A retry must reuse the exact combined candidate recorded before the failed integration.
 	if len(task.Decisions) > 0 {
 		d := task.Decisions[len(task.Decisions)-1]
-		if d.Kind == "git_integration" && d.Resolution == "retry" && d.Status == "resolved" && d.CandidateRef != "" {
+		if (d.Kind == gitIntegration || d.Kind == resultApproval) && d.Status == "resolved" && d.CandidateRef != "" && d.CandidateRef == task.CandidateRef {
 			candPath, candBranch, candRef = task.CandidateWorktree, task.CandidateBranch, d.CandidateRef
 		}
 	}
@@ -3279,9 +3274,11 @@ func (s *Service) finalizeVerifiedChangesAndGit(ctx context.Context, task *Task,
 			candRef = s.workspace.HeadSHA(ctx, candPath)
 		}
 		task.CandidateRef = candRef
-		if settings.Git.DirectIntegrate && candBranch != "" {
-			branchSHA, err := s.workspace.gitCmd(ctx, task.Workspace, "rev-parse", "--verify", "refs/heads/"+candBranch)
-			if err != nil || strings.TrimSpace(string(branchSHA)) != candRef || s.workspace.HeadSHA(ctx, candPath) != candRef {
+		if candBranch != "" {
+			store := s.workspace.store(ctx, task.Workspace)
+			branchSHA, err := s.workspace.gitCmd(ctx, store, "rev-parse", "--verify", "refs/heads/"+candBranch)
+			want := s.workspace.commitOf(ctx, store, candRef)
+			if want != "" && (err != nil || strings.TrimSpace(string(branchSHA)) != want || s.workspace.CommitSHA(ctx, candPath) != want) {
 				for _, n := range task.Plan.Nodes {
 					if n.WorktreePath == candPath || n.CandidateRef == candRef {
 						InvalidateEvidenceForNode(task, n.ID, now)
@@ -3329,10 +3326,7 @@ func (s *Service) finalizeVerifiedChangesAndGit(ctx context.Context, task *Task,
 		}
 	}
 
-	// 2. Apply configured final Git actions if explicitly enabled.
-	if !settings.Git.AutoCommit && !settings.Git.DirectIntegrate && !settings.Git.CleanupWorktrees {
-		return nil
-	}
+	// 2. Apply the configured final Git actions, then bring the result to the owner.
 	if settings.Git.AutoCommit {
 		if candPath != "" {
 			sha, err := s.workspace.CommitChanges(ctx, candPath, "Lana task: "+task.Title)
@@ -3350,43 +3344,12 @@ func (s *Service) finalizeVerifiedChangesAndGit(ctx context.Context, task *Task,
 			*events = append(*events, taskEvent(task.Scope, *task, "git.committed", "system", map[string]any{"dir": task.Workspace, "candidate_ref": sha}, now))
 		}
 	}
-	integrated := false
-	if settings.Git.DirectIntegrate && candBranch != "" {
-		if target := settings.Git.TargetBranch; target != "" {
-			current, err := s.workspace.gitCmd(ctx, task.Workspace, "symbolic-ref", "--quiet", "HEAD")
-			if err != nil || strings.TrimSpace(string(current)) != "refs/heads/"+strings.TrimPrefix(target, "refs/heads/") {
-				return fmt.Errorf("direct integration requires target branch %q to be checked out (current HEAD: %q)", target, strings.TrimSpace(string(current)))
-			}
-		}
-		var commands []string
-		for _, n := range task.Plan.Nodes {
-			if n.State != NodePassed {
-				continue
-			}
-			for _, g := range n.Checks {
-				if g.Kind == "automated_check" && strings.TrimSpace(g.Command) != "" {
-					commands = append(commands, g.Command)
-				}
-			}
-		}
-		for _, d := range task.DoneWhen {
-			if d.Check.runtimeCommand() {
-				commands = append(commands, d.Check.Command)
-			}
-		}
-		// Merge the immutable commit even if the retained branch moves after validation.
-		sha, err := s.workspace.IntegrateWorktree(ctx, task.Workspace, candRef, commands...)
-		if err != nil {
-			return err
-		}
-		task.CandidateRef = sha
-		*events = append(*events, taskEvent(task.Scope, *task, "git.integrated", "system", map[string]any{"branch": candBranch, "candidate_ref": sha}, now))
-		task.IntegratedRef = sha
-		integrated = true
+	if err := s.deliverResult(ctx, task, settings.Git, task.checkCommands(), events, now); err != nil {
+		return err
 	}
-	if settings.Git.CleanupWorktrees && integrated {
+	if settings.Git.CleanupWorktrees && task.IntegratedRef != "" {
 		for _, wt := range taskOwnedWorktrees {
-			if err := s.workspace.CleanupWorktree(ctx, task.Workspace, wt.path, true, true); err != nil {
+			if err := s.workspace.CleanupWorktree(ctx, s.workspace.store(ctx, task.Workspace), wt.path, true, true); err != nil {
 				return err
 			}
 			*events = append(*events, taskEvent(task.Scope, *task, "git.worktree_cleaned", "system", map[string]any{"worktree_path": wt.path}, now))

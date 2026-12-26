@@ -57,7 +57,7 @@ type TaskActionRequest struct {
 	DoneWhen          []DoneWhenItem    `json:"done_when,omitempty"`
 	CommandID         string            `json:"command_id,omitempty"`
 	ExpectedRevision  int               `json:"expected_revision"`
-	Action            string            `json:"action"` // start|move|revise_plan|skip|steer|take_over|give_back|stop_attempt|retry|cancel|reopen|record_check|record_artifact|git_commit|git_integrate|git_cleanup|chat_revise
+	Action            string            `json:"action"` // start|move|revise_plan|skip|steer|take_over|give_back|stop_attempt|retry|cancel|reopen|record_check|record_artifact|git_commit|git_integrate|git_cleanup|chat_revise|use_result|undo_result
 	StageID           string            `json:"stage_id,omitempty"`
 	NodeID            string            `json:"node_id,omitempty"`
 	AttemptID         string            `json:"attempt_id,omitempty"`
@@ -1427,6 +1427,8 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		task.Outcome = ""
 		task.Reason = ""
 		task.ReturnStageID = ""
+		task.clearResult()
+		task.ResultRepairs = 0
 		task.CandidateWorktree = ""
 		task.CandidateBranch = ""
 		task.CandidateRef = ""
@@ -1453,6 +1455,22 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			"plan_revision": task.PlanRevision,
 			"nodes":         targets,
 		}, now))
+
+	case "use_result", "undo_result":
+		if !ownerAction(actor) {
+			mu.Unlock()
+			return Task{}, codedErr(ErrForbidden, "forbidden", "only the owner may change what is in the project folder", nil)
+		}
+		var err error
+		if req.Action == "undo_result" {
+			err = s.undoResult(ctx, &task, actor, &events, now)
+		} else {
+			dispatchAfter, err = s.useResult(ctx, &task, actor, stages, &events, now)
+		}
+		if err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
 
 	case "record_artifact":
 		if req.Artifact == nil || strings.TrimSpace(req.Artifact.Name) == "" {
@@ -1624,12 +1642,12 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			// The worktree may have gained new commits since integration.
 			if task.IntegratedRef != "" {
 				head := s.workspace.CommitSHA(ctx, wtPath)
-				_, err := s.workspace.gitCmd(ctx, task.Workspace, "merge-base", "--is-ancestor", head, task.IntegratedRef)
+				_, err := s.workspace.gitCmd(ctx, s.workspace.store(ctx, task.Workspace), "merge-base", "--is-ancestor", head, task.IntegratedRef)
 				integrated = err == nil
 			}
 			break
 		}
-		if err := s.workspace.CleanupWorktree(ctx, task.Workspace, wtPath, taskOwned, integrated); err != nil {
+		if err := s.workspace.CleanupWorktree(ctx, s.workspace.store(ctx, task.Workspace), wtPath, taskOwned, integrated); err != nil {
 			mu.Unlock()
 			return Task{}, err
 		}
@@ -1770,7 +1788,8 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		mu.Unlock()
 		return Task{}, codedErr(ErrInvalidInput, "invalid_choice", fmt.Sprintf("response %q is not in allowed choices %v", req.Response, dec.Choices), nil)
 	}
-	ownerOnly := dec.Kind == "plan_approval" || dec.Kind == "gate_approval" || dec.Kind == "publish_approval" || dec.Kind == "reconcile_uncertain"
+	ownerOnly := dec.Kind == "plan_approval" || dec.Kind == "gate_approval" || dec.Kind == "publish_approval" || dec.Kind == "reconcile_uncertain" ||
+		dec.Kind == resultApproval || req.Response == "save" || req.Response == "keep"
 	// The owner's linked laptops may answer a plan approval, no other owner decision.
 	linkedPlan := dec.Kind == "plan_approval" && strings.HasPrefix(actor, "peer:")
 	if (ownerOnly || req.Response == "waive" || req.Response == "accept") && !ownerAction(actor) && !linkedPlan {
@@ -1836,7 +1855,20 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 			task.Outcome = "closed_no_applicable_steps"
 		}
 
-	case "approve", "continue", "retry", "reassign":
+	case "repair":
+		if dec.Kind != gitIntegration || dec.Action != "resolve_result_conflict" {
+			mu.Unlock()
+			return Task{}, codedErr(ErrInvalidInput, "invalid_choice", "this decision has no conflict to repair", nil)
+		}
+		task.ResultRepairs = 0
+		dispatch, err := s.finishTask(ctx, &task, dec.NodeID, dec.CandidateRef, stages, &events, now)
+		if err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		dispatchAfter = dispatch
+
+	case "approve", "continue", "retry", "reassign", "save", "keep":
 		if response == "approve" && dec.Kind == "reconcile_uncertain" {
 			idx := findNodeIndex(task.Plan.Nodes, dec.NodeID)
 			for i := range task.Attempts {
@@ -1862,7 +1894,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 			break
 		}
 		// These decisions come after the last step, so only the ending runs again.
-		finishOnly := dec.Kind == "publish_approval" || dec.Kind == "gate_approval" || dec.Kind == "git_integration"
+		finishOnly := dec.Kind == "publish_approval" || dec.Kind == "gate_approval" || dec.Kind == gitIntegration || dec.Kind == resultApproval
 		if dec.NodeID != "" {
 			if nIdx := findNodeIndex(task.Plan.Nodes, dec.NodeID); nIdx >= 0 {
 				if req.Response == "reassign" && req.ChoiceOverride != "" {
@@ -1960,6 +1992,15 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		}, now))
 
 	case "reject":
+		if dec.Kind == resultApproval {
+			note := strings.TrimSpace(req.Comment)
+			if !task.reworkResult(s.workspace.commitOf(ctx, s.workspace.store(ctx, task.Workspace), dec.CandidateRef), note, now) {
+				mu.Unlock()
+				return Task{}, codedErr(ErrControlConflict, "cannot_rework", "This task has no step that can change the result. Reopen it with a new plan.", nil)
+			}
+			dispatchAfter = true
+			break
+		}
 		if nIdx := findNodeIndex(task.Plan.Nodes, dec.NodeID); nIdx >= 0 && dec.Kind == "gate_approval" && task.Plan.Nodes[nIdx].Kind == "work" {
 			// "Request changes" sends the step back instead of ending the task.
 			if _, own := task.unapproved(task.Plan.Nodes[nIdx]); own {
@@ -2062,6 +2103,12 @@ func (s *Service) computeAllowedActions(t Task) []string {
 		actions = append(actions, "reopen")
 		if t.State == TaskFailed {
 			actions = append(actions, "retry", "cancel")
+		}
+		if t.canUseResult() {
+			actions = append(actions, "use_result")
+		}
+		if t.State == TaskDone && t.IntegratedRef != "" {
+			actions = append(actions, "undo_result")
 		}
 		return actions
 	}

@@ -42,11 +42,12 @@ func (s *Service) takeOverCandidate(ctx context.Context, t *Task, n *PlanNode, d
 		return codedErr(ErrControlConflict, "no_candidate", "This task has no files to take over.", nil)
 	}
 	alloc := WorktreeAllocation{WorktreePath: t.Workspace}
-	ref := s.workspace.HeadSHA(ctx, t.Workspace)
-	if s.workspace.CommitSHA(ctx, t.Workspace) != "" {
+	store := s.workspace.store(ctx, t.Workspace)
+	ref := s.workspace.HeadSHA(ctx, store)
+	if s.workspace.CommitSHA(ctx, store) != "" {
 		var refs []string
 		for _, r := range append([]string{d.CandidateRef}, collectInputCandidateRefs(*t, *n)...) {
-			if r == "" || s.workspace.CommitRef(ctx, t.Workspace, r) == "" {
+			if r == "" || s.workspace.CommitRef(ctx, store, r) == "" {
 				continue
 			}
 			refs = append(refs, r)

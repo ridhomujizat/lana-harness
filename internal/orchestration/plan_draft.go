@@ -72,7 +72,7 @@ func (s *Service) addPlanningStep(ctx context.Context, scope Scope, task *Task, 
 		ID: planNodeID, Kind: planNodeKind, Title: "Prepare the plan", StageID: first.StageID, State: NodePending,
 		Role: RoleCoordinator, Assignee: lead.ProfileID, ChoiceID: lead.ID, ProfileID: lead.ProfileID,
 		DependsOn: []string{}, Goal: task.Brief, RetryLimit: 1,
-		Instructions: planInstructions(workers, task),
+		Instructions: planInstructions(workers, task, s.workspace.rootNames(ctx, task.Workspace)),
 	}
 	if node.Assignee == "" {
 		node.Assignee = task.Coordinator
@@ -114,7 +114,7 @@ func (s *Service) useCoordinatorModel(ctx context.Context, scope Scope, task *Ta
 	}
 }
 
-func planInstructions(workers []string, task *Task) string {
+func planInstructions(workers []string, task *Task, repos []string) string {
 	var b strings.Builder
 	b.WriteString(`You are the lead. Only plan: read the project, change no file, start no agent and do none of the work yourself.
 Split the request above into the smallest useful set of steps. One step is right for a small job. Give parallel steps scope_paths that do not overlap. A worker sees only the goal of its own step, so each goal must stand alone: what to build, why, the files, and every name or format that another step relies on.
@@ -123,6 +123,10 @@ Follow the owner's wishes about how to split the work and who does what, also wh
 Workers (use the id before the colon as profile):
 `)
 	b.WriteString(strings.Join(workers, "\n"))
+	if len(repos) > 0 {
+		b.WriteString("\n\nThe project folder holds several Git repositories, each in its own folder: " + strings.Join(repos, ", ") +
+			". Give every step scope_paths that start with the folder of each repository it changes, such as " + repos[0] + "/. A check command runs in the project folder, so start it with cd into the repository.")
+	}
 	if task.hasOwnerDoneWhen() {
 		b.WriteString("\n\nThe owner already wrote the Done when list. Return an empty done_when. The list:")
 		for _, d := range task.DoneWhen {

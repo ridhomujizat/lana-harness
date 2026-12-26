@@ -573,7 +573,11 @@ type Task struct {
 	Cursor                int64          `json:"cursor"`
 	AuthorityDevice       string         `json:"authority_device"`
 	Workspace             string         `json:"workspace,omitempty"`
-	IntegratedRef         string         `json:"integrated_ref,omitempty"`
+	IntegratedRef         string         `json:"integrated_ref,omitempty"` // commit that added the result to the project folder
+	ResultPlace           string         `json:"result_place,omitempty"`   // project|branch: where the result of a Done task is
+	ResultRepos           []ResultRepo   `json:"result_repos,omitempty"`   // the parts of a result in a folder with many repositories
+	UndoneRef             string         `json:"undone_ref,omitempty"`     // commit that reverted the result
+	ResultRepairs         int            `json:"result_repairs,omitempty"` // times an agent combined the result with newer project files
 	CandidateWorktree     string         `json:"candidate_worktree,omitempty"`
 	CandidateBranch       string         `json:"candidate_branch,omitempty"`
 	CandidateRef          string         `json:"candidate_ref,omitempty"`
@@ -730,7 +734,8 @@ type GitPolicy struct {
 	AutoCommit        bool   `json:"auto_commit"`
 	AutoPush          bool   `json:"auto_push"`
 	CreatePR          bool   `json:"create_pr"`
-	DirectIntegrate   bool   `json:"direct_integrate"`
+	DirectIntegrate   bool   `json:"direct_integrate"`  // always add a finished result, also with a remote
+	Deliver           string `json:"deliver,omitempty"` // ""|ask|keep: what happens to a finished result
 	TargetBranch      string `json:"target_branch,omitempty"`
 	CleanupWorktrees  bool   `json:"cleanup_worktrees"`
 	RequireAuthority  bool   `json:"require_authority"`
@@ -999,8 +1004,9 @@ func DefaultResourceLimits(cpus int) ResourceLimits {
 	}
 }
 
-// DefaultGitPolicy returns safe defaults: keep verified changes for inspection,
-// isolate parallel edits, no automatic push/PR without explicit authority.
+// DefaultGitPolicy returns safe defaults: isolate parallel edits, add a verified
+// result to a project without a remote, ask first with one, and never push or
+// open a PR without explicit authority.
 func DefaultGitPolicy() GitPolicy {
 	return GitPolicy{
 		IsolateWorktrees:  true,

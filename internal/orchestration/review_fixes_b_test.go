@@ -234,7 +234,7 @@ func TestReviewBIntegration(t *testing.T) {
 				commit(v.Workspace, "target")
 				v.Plan.Nodes[0].Checks = []StageGate{{Kind: "automated_check", Command: "test ! -f target"}}
 			case "retry":
-				if err := os.WriteFile(filepath.Join(v.Workspace, "dirty"), nil, 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(v.Workspace, "A"), []byte("mine"), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -261,10 +261,10 @@ func TestReviewBIntegration(t *testing.T) {
 				}
 				saveReviewB(t, s, v)
 				commit(alloc.WorktreePath, "B")
-				if err := os.Remove(filepath.Join(v.Workspace, "dirty")); err != nil {
+				if err := os.Remove(filepath.Join(v.Workspace, "A")); err != nil {
 					t.Fatal(err)
 				}
-				v, err = s.ResolveDecision(ctx, v.Scope, v.ID, "owner", ResolveDecisionRequest{DecisionID: v.Decisions[0].ID, Response: "retry"})
+				v, err = s.ResolveDecision(ctx, v.Scope, v.ID, "owner", ResolveDecisionRequest{DecisionID: v.Decisions[0].ID, Response: "save"})
 				if err != nil {
 					t.Fatal(err)
 				}

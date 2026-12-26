@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ridhomujizat/lana-harness/internal/workbench/gitinfo"
@@ -22,6 +23,7 @@ import (
 // reusing internal/workbench/gitinfo (REQ-OR-12, REQ-OR-15, AC-OR-09).
 type WorkspaceManager struct {
 	runner *gitinfo.Runner
+	rootMu sync.Mutex // one snapshot of a folder with many repositories at a time
 }
 
 // NewWorkspaceManager builds a WorkspaceManager backed by gitinfo.Runner.
@@ -69,6 +71,15 @@ func (m *WorkspaceManager) PrepareWorkspaceWithInputs(ctx context.Context, works
 		return WorktreeAllocation{}, fmt.Errorf("workspace %q unavailable: %w", absDir, err)
 	}
 	info, err := m.runner.Resolve(ctx, absDir)
+	root := ""
+	var baseSHA string
+	if err != nil && (isolateParallel || len(inputRefs) > 0) && m.isRoot(ctx, absDir) {
+		root = absDir
+		if baseSHA, _, err = m.snapshotRoot(ctx, root); err != nil {
+			return WorktreeAllocation{}, fmt.Errorf("copy the repositories in %s: %w", root, err)
+		}
+		info = gitinfo.Info{Worktree: rootStore(root)}
+	}
 	if err != nil {
 		// Non-Git project is explicitly supported (REQ-OR-15).
 		return WorktreeAllocation{
@@ -78,9 +89,10 @@ func (m *WorkspaceManager) PrepareWorkspaceWithInputs(ctx context.Context, works
 			Isolated:      false,
 		}, nil
 	}
-	baseSHA := m.CommitSHA(ctx, info.Worktree)
-	if baseSHA == "" {
-		baseSHA = m.HeadSHA(ctx, info.Worktree)
+	if root == "" {
+		if baseSHA = m.CommitSHA(ctx, info.Worktree); baseSHA == "" {
+			baseSHA = m.HeadSHA(ctx, info.Worktree)
+		}
 	}
 	alloc := WorktreeAllocation{
 		WorkspacePath: info.Worktree,
@@ -88,6 +100,9 @@ func (m *WorkspaceManager) PrepareWorkspaceWithInputs(ctx context.Context, works
 		IsGit:         true,
 		BaseRef:       baseSHA,
 		StartRef:      baseSHA,
+	}
+	if root != "" {
+		alloc.WorkspacePath, alloc.WorktreePath = root, root
 	}
 
 	// Filter to valid Git commit refs among inputRefs.
@@ -113,6 +128,9 @@ func (m *WorkspaceManager) PrepareWorkspaceWithInputs(ctx context.Context, works
 	suffix := time.Now().UnixNano()
 	branch := fmt.Sprintf("lana/%s-%s-%d", safeTask, safeNode, suffix)
 	wtRoot := filepath.Join(filepath.Dir(info.Worktree), ".lana-worktrees", filepath.Base(info.Worktree))
+	if root != "" {
+		wtRoot = filepath.Dir(info.Worktree)
+	}
 	if err := os.MkdirAll(wtRoot, 0o755); err != nil {
 		return alloc, err
 	}
@@ -122,7 +140,15 @@ func (m *WorkspaceManager) PrepareWorkspaceWithInputs(ctx context.Context, works
 	if len(validRefs) > 0 {
 		startRef = validRefs[0]
 	}
-	if _, err := m.gitCmd(ctx, info.Worktree, "worktree", "add", "-b", branch, wtPath, startRef); err != nil {
+	if root != "" {
+		if startRef == "HEAD" {
+			startRef = baseSHA
+		}
+		err = m.addRootWorktree(ctx, info.Worktree, baseSHA, branch, wtPath, startRef, validRefs)
+	} else {
+		_, err = m.gitCmd(ctx, info.Worktree, "worktree", "add", "-b", branch, wtPath, startRef)
+	}
+	if err != nil {
 		return alloc, fmt.Errorf("create isolated worktree: %w", err)
 	}
 
@@ -202,7 +228,7 @@ func (m *WorkspaceManager) SnapshotTaskWorktree(ctx context.Context, wtPath, tas
 	if err != nil {
 		return "", fmt.Errorf("snapshot git status: %w", err)
 	}
-	addArgs := []string{"add", "-A"}
+	addArgs := []string{"add", "--sparse", "-A"}
 	if len(excludes) > 0 {
 		addArgs = append(addArgs, excludes...)
 	}
@@ -876,7 +902,7 @@ func (m *WorkspaceManager) CommitChanges(ctx context.Context, dir, message strin
 	if err != nil {
 		return "", fmt.Errorf("git status: %w", err)
 	}
-	addArgs := []string{"add", "-A"}
+	addArgs := []string{"add", "--sparse", "-A"}
 	if len(excludes) > 0 {
 		addArgs = append(addArgs, excludes...)
 	}
@@ -990,8 +1016,15 @@ func (m *WorkspaceManager) removeCodingToolArtifacts(ctx context.Context, wtPath
 }
 
 func (m *WorkspaceManager) gitCmd(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return m.gitRun(ctx, dir, nil, nil, args...)
+}
+
+func (m *WorkspaceManager) gitRun(ctx context.Context, dir string, stdin []byte, extraEnv []string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	env := os.Environ()
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	env := append(os.Environ(), extraEnv...)
 	hasEnv := func(key string) bool {
 		prefix := key + "="
 		for _, kv := range env {
@@ -1020,10 +1053,24 @@ func (m *WorkspaceManager) gitCmd(ctx context.Context, dir string, args ...strin
 		if msg == "" {
 			msg = err.Error()
 		}
-		return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+		code := -1
+		if cmd.ProcessState != nil {
+			code = cmd.ProcessState.ExitCode()
+		}
+		return nil, &gitError{text: fmt.Sprintf("git %s: %s", strings.Join(args, " "), msg), code: code, stdout: stdout.Bytes()}
 	}
 	return stdout.Bytes(), nil
 }
+
+// gitError is a failed git command. Some commands use the exit code and the
+// output as their answer.
+type gitError struct {
+	text   string
+	code   int
+	stdout []byte
+}
+
+func (e *gitError) Error() string { return e.text }
 
 func sanitizeBranchToken(s string) string {
 	var b strings.Builder
