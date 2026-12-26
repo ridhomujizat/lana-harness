@@ -338,7 +338,7 @@ func TestDoneWhenSelectiveCommandRecheck(t *testing.T) {
 	if err := task.editDoneWhen(TaskActionRequest{Action: "set_done_when", ExpectedRevision: 1, DoneWhen: items}, "owner", s.now()); err != nil {
 		t.Fatal(err)
 	}
-	if !s.checkItems(ctx, &task, PlanNode{}, Attempt{ID: "second"}, dir, ref) || len(task.Checks) != 3 || task.Checks[2].GateID != "b" || task.Checks[0].Observed != "[REDACTED]" || task.Checks[1].Status != "invalidated" {
+	if !s.checkItems(ctx, &task, PlanNode{}, Attempt{ID: "second"}, dir, ref) || len(task.Checks) != 3 || task.Checks[2].GateID != "b" || task.Checks[0].Observed != "token=[REDACTED]" || task.Checks[1].Status != "invalidated" {
 		t.Fatal(task.Checks)
 	}
 }

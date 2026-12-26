@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -1089,27 +1090,15 @@ func sanitizeBranchToken(s string) string {
 	return out
 }
 
-// RedactSensitive scrubs obvious credential/secret patterns from diagnostics
-// and logs (REQ-OR-14, REQ-OR-20, REQ-OR-34).
+// The value ends where a quote does, so that JSON around it stays readable.
+var (
+	secretValue = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|gh[opsur]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{20,}|xox[a-z]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})`)
+	secretField = regexp.MustCompile(`(?i)((?:api_?key|secret|token|password)=\\?["']?|authorization:\s*(?:basic|bearer|lana-peer)\s+)[^\s"'\\,;&]+`)
+)
+
+// RedactSensitive replaces credentials in diagnostics and logs (REQ-OR-14,
+// REQ-OR-20, REQ-OR-34). Only the credential goes: a plan or a review is one
+// long line, and must survive a word such as "task-list".
 func RedactSensitive(text string) string {
-	if text == "" {
-		return ""
-	}
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		lower := strings.ToLower(line)
-		if strings.Contains(lower, "api_key=") ||
-			strings.Contains(lower, "apikey=") ||
-			strings.Contains(lower, "secret=") ||
-			strings.Contains(lower, "token=") ||
-			strings.Contains(lower, "password=") ||
-			strings.Contains(lower, "authorization: bearer ") ||
-			strings.Contains(lower, "authorization: lana-peer ") ||
-			strings.Contains(line, "sk-") ||
-			strings.Contains(line, "ghp_") ||
-			strings.Contains(line, "xoxb-") {
-			lines[i] = "[REDACTED]"
-		}
-	}
-	return strings.Join(lines, "\n")
+	return secretValue.ReplaceAllString(secretField.ReplaceAllString(text, "${1}[REDACTED]"), "[REDACTED]")
 }
