@@ -164,6 +164,7 @@ describe("status text", () => {
     expect(cleanCheckDetail("VERDICT: REJECTED: missing test")).toBe("Missing test");
     expect(cleanCheckDetail("VERDICT: ACCEPTED")).toBe("");
     expect(cleanCheckDetail("61 passed")).toBe("61 passed");
+    expect(cleanCheckDetail("Missing evidence: image: Login page (evr_06HB); text: Test log (evr_07AB)")).toBe("Missing proof: Login page; Test log");
   });
 
   it("resolves verified candidate changes and falls back to the last step worktree", () => {

@@ -98,8 +98,12 @@ const REASONS: [RegExp, string][] = [
   [/^(.+?) binary "[^"]*" is not installed.*$/i, "$1 is not installed"],
 ];
 
+/* "Missing evidence: image: Login page (evr_1)" without the kind and the id. */
+const proofWords = (text: string) =>
+  text.replace(/^missing evidence:/i, "Missing proof:").replace(/(^Missing proof:|[;,]) (?:text|image|video|file|link): /g, "$1 ").replace(/ \(evr_\w+\)/g, "");
+
 export function plainReason(reason: string): string {
-  let text = reason.trim();
+  let text = proofWords(reason.trim());
   const known = REASONS.find(([rule]) => rule.test(text));
   if (known) text = text.replace(known[0], known[1]);
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -326,8 +330,7 @@ export function planSentence(task: Task, labelOf: LabelOf = asIs): string {
 /* Strip machine verdict markers such as "VERDICT: ACCEPTED." from review check
    details so the owner reads a normal sentence. */
 export function cleanCheckDetail(detail: string): string {
-  const stripped = summaryText(detail)
-    .trim()
+  const stripped = proofWords(summaryText(detail).trim())
     .replace(/^verdict\s*:\s*(?:accepted|rejected|approved|pass(?:ed)?|fail(?:ed)?)\b[\s.:;\-—]*/i, "")
     .trim();
   if (!stripped) return "";

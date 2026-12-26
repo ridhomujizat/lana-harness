@@ -46,4 +46,8 @@ it("stays away when the attempt has no recorded output", async () => {
   const { container } = render(<StepTerminal scope={scope} task={task} attempt={attempt} />);
   await tick(0);
   expect(container.innerHTML).toBe("");
+  cleanup();
+  render(<StepTerminal asked scope={scope} task={task} attempt={attempt} />);
+  await tick(0);
+  expect(screen.getByText("No terminal output was recorded for this attempt.")).toBeTruthy();
 });

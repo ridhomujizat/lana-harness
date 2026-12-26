@@ -12,7 +12,7 @@ const KEEP_LINES = 3000;
 
 /* What a background worker shows, live, inside its step. A worker in a
    Workbench terminal has its own pane and does not use this. */
-export function StepTerminal({ scope, task, attempt }: { scope: TaskScope; task: Task; attempt: TaskAttempt }) {
+export function StepTerminal({ scope, task, attempt, asked }: { scope: TaskScope; task: Task; attempt: TaskAttempt; asked?: boolean }) {
   const [text, setText] = useState("");
   const [state, setState] = useState<"loading" | "none" | "live" | "ended" | "error">("loading");
   const box = useRef<HTMLPreElement>(null);
@@ -50,6 +50,7 @@ export function StepTerminal({ scope, task, attempt }: { scope: TaskScope; task:
     if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [text]);
 
+  if (state === "none" && asked) return <p className="tk-note">No terminal output was recorded for this attempt.</p>;
   if (state === "loading" || state === "none") return null;
   return (
     <section className="tk-section tk-terminal" aria-label="Terminal">

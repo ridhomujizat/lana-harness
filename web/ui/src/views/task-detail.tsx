@@ -491,7 +491,7 @@ function Checks({ checks }: { checks: Task["checks"] }) {
           <li key={check.id || check.title}>
             <StatusGlyph glyph={look.glyph} size={15} />
             <span className="tk-row-text">
-              <b>{check.title}</b>
+              <b>{check.title === "evidence_missing" ? "Proof" : check.title}</b>
               {detail ? <span>{detail}</span> : null}
             </span>
             <Badge tone={look.tone} className="tk-badge">
@@ -934,7 +934,7 @@ function NodeDetail({
                     </Button>
                   ) : null}
                 </div>
-                {older === a.id && feed.scope ? <StepTerminal scope={feed.scope} task={task} attempt={a} /> : null}
+                {older === a.id && feed.scope ? <StepTerminal asked scope={feed.scope} task={task} attempt={a} /> : null}
               </li>
             ))}
           </ul>
