@@ -64,7 +64,11 @@ function Download({ url, title }: { url: string; title: string }) {
 
 function Thumbnail({ item, url, small = false }: { item: Evidence; url: string; small?: boolean }) {
   const [state, setState] = useState("loading");
-  if (isChanges(item)) return <Ic name="file-text" size={small ? 16 : 18} />;
+  if (isChanges(item)) {
+    const counts = small ? changesSummary(item.excerpt).split(", ")[1] : "";
+    return counts ? <span className="proof-thumb-changes"><Ic name="file-text" size={14} />{counts}</span>
+      : <Ic name="file-text" size={small ? 16 : 18} />;
+  }
   if (item.kind === "text") return <span className="proof-code">{summaryText(item.excerpt ?? "")}</span>;
   if (item.kind === "file") return <FileIcon name={item.title || "File"} size={20} />;
   if (item.kind === "link") return <Ic name="external-link" size={17} />;
