@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// candidateDiff is the title of the diff that Lana records for each step.
+const candidateDiff = "Candidate diff"
+
 func (es *evidenceStore) cleanup(id string) {
 	if p := es.path("attempts", id); p != "" {
 		_ = os.RemoveAll(p)
@@ -84,7 +87,7 @@ func (b *evidenceBatch) diff(m *WorkspaceManager, ctx context.Context, kind, wor
 		}
 		base = start
 	}
-	b.runtime("Candidate diff", m.UnifiedDiff(ctx, work, base, 1<<20))
+	b.runtime(candidateDiff, m.UnifiedDiff(ctx, work, base, 1<<20))
 }
 
 // Keep reported workspace paths out of all subsequent Git operations,

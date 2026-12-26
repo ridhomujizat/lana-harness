@@ -124,16 +124,39 @@ func TestDraftKeepsTheOwnersListAndWaitsForApproval(t *testing.T) {
 	waitForTaskState(t, s, scope, task.ID, func(v Task) bool { return findPlanNode(v.Plan.Nodes, "page").State == NodePassed })
 }
 
-func TestOnlyTheLastStepOwesSharedProof(t *testing.T) {
-	task := Task{
-		Plan:             Plan{Nodes: []PlanNode{{ID: "a", Kind: "work", State: NodeRunning}, {ID: "b", Kind: "work", State: NodeRunning}, {ID: "r", Kind: "review", State: NodePending}}},
-		EvidenceRequests: []EvidenceRequest{{ID: "shot", Kind: "image", Required: true}},
+// Neither parallel step can show the combined result, so a step after both does.
+func TestSharedProofOfParallelStepsGetsItsOwnStep(t *testing.T) {
+	reg := NewAdapterRegistry()
+	reg.Register(newFakeAdapter("maker", fullCaps(false), func(_ context.Context, r ExecutionRequest) (ExecutionStatus, error) {
+		switch {
+		case r.Role == RoleReviewer:
+			return ExecutionStatus{State: "completed", Summary: fakeStructuredReview(r, "met", "ok")}, nil
+		case r.NodeID == "a" || r.NodeID == "b":
+			return ExecutionStatus{State: "completed", Summary: "done"}, os.WriteFile(filepath.Join(r.WorktreePath, r.NodeID+".txt"), []byte("x"), 0o600)
+		}
+		for _, name := range []string{"a.txt", "b.txt"} {
+			if _, err := os.Stat(filepath.Join(r.WorktreePath, name)); err != nil {
+				return ExecutionStatus{}, err
+			}
+		}
+		return ExecutionStatus{State: "completed", Summary: "recorded"}, os.WriteFile(filepath.Join(r.EvidenceDir, "both.txt"), []byte("a and b"), 0o600)
+	}))
+	s := newTaskActionService(t, reg, true)
+	scope := taskActionScope(t, s)
+	work := func(id string) PlanNode {
+		return PlanNode{ID: id, Kind: "work", Title: id, Goal: id, StageID: StageInProgress, Assignee: "maker", Role: RoleWorker, State: NodePending}
 	}
-	if m := task.missingEvidence("a", ""); len(m) != 0 {
-		t.Fatalf("step a owes %+v while b still works", m)
+	task, err := s.CreateTask(t.Context(), scope, "owner", CreateTaskRequest{
+		Title: "T", Brief: "Do it", Coordinator: "maker", Reviewer: "maker", Autonomy: AutonomyAuto, Workspace: initTempGitRepo(t),
+		EvidenceRequests: []EvidenceRequest{{ID: "both", Kind: "text", Description: "Both files", Required: true}},
+		Plan:             &Plan{Nodes: []PlanNode{work("a"), work("b"), {ID: "review", Kind: "review", Title: "Review", StageID: StageReview, Assignee: "maker", Role: RoleReviewer, State: NodePending, DependsOn: []string{"a", "b"}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	task.Plan.Nodes[1].State = NodePassed
-	if m := task.missingEvidence("a", ""); len(m) != 1 {
-		t.Fatal("the last step owes the shared proof")
+	t.Cleanup(s.wg.Wait)
+	got := waitForTaskState(t, s, scope, task.ID, func(v Task) bool { return v.State == TaskDone || v.State == TaskNeedsInput || v.State == TaskFailed })
+	if got.State != TaskDone || len(got.Plan.Nodes) != 4 || got.Plan.Nodes[2].Kind != "evidence" || got.EvidenceRequests[0].NodeID != got.Plan.Nodes[2].ID {
+		t.Fatalf("state %s (%s), nodes %+v", got.State, got.Reason, got.Plan.Nodes)
 	}
 }

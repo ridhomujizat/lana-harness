@@ -1699,6 +1699,7 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 			"candidate_ref": status.CandidateRef,
 		}, now))
 
+		task.addProofStep(stages)
 		dispatchNext, _ = s.finishTask(ctx, &task, nodeID, status.CandidateRef, stages, &events, now)
 
 	default:

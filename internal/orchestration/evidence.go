@@ -252,8 +252,8 @@ func (t Task) missingEvidence(node, ref string) []EvidenceRequest {
 		if !r.Required || node != "" && r.NodeID != "" && r.NodeID != node {
 			continue
 		}
-		if node != "" && r.NodeID == "" && t.laterWork(node) {
-			continue // Any step may record it, so only the last one must.
+		if node != "" && r.NodeID == "" && !t.isWholeResult(node) {
+			continue // A part of the work cannot show the whole; see addProofStep.
 		}
 		if !t.evidenceRequestSatisfied(r.ID, node, ref) {
 			missing = append(missing, r)
@@ -262,11 +262,71 @@ func (t Task) missingEvidence(node, ref string) []EvidenceRequest {
 	return missing
 }
 
-// laterWork reports whether another work step can still record proof.
-func (t Task) laterWork(node string) bool {
-	return slices.ContainsFunc(t.Plan.Nodes, func(n PlanNode) bool {
-		return n.ID != node && n.Kind == "work" && !n.State.IsTerminal()
-	})
+// lastSteps returns the work steps that no other work step builds on.
+func (t Task) lastSteps() []string {
+	var ids []string
+	for _, n := range t.Plan.Nodes {
+		if n.Kind != "work" || n.State == NodeSkipped {
+			continue
+		}
+		if !slices.ContainsFunc(DescendantNodes(t.Plan, n.ID), func(id string) bool {
+			i := findNodeIndex(t.Plan.Nodes, id)
+			return i >= 0 && t.Plan.Nodes[i].Kind == "work" && t.Plan.Nodes[i].State != NodeSkipped
+		}) {
+			ids = append(ids, n.ID)
+		}
+	}
+	return ids
+}
+
+// isWholeResult reports whether the result of a step holds all of the work.
+func (t Task) isWholeResult(node string) bool {
+	i := findNodeIndex(t.Plan.Nodes, node)
+	if i < 0 || t.Plan.Nodes[i].Kind != "work" {
+		return true
+	}
+	last := t.lastSteps()
+	return len(last) == 1 && last[0] == node
+}
+
+// addProofStep adds a step that records proof of the combined result when the
+// work ended in parallel steps and none of them showed what the owner asked for.
+func (t *Task) addProofStep(stages []Stage) {
+	last := t.lastSteps()
+	if len(last) < 2 {
+		return
+	}
+	for _, id := range last {
+		if t.Plan.Nodes[findNodeIndex(t.Plan.Nodes, id)].State != NodePassed {
+			return
+		}
+	}
+	id := newID("evidence")
+	found := false
+	for _, m := range t.missingEvidence("", "") {
+		for i := range t.EvidenceRequests {
+			if r := &t.EvidenceRequests[i]; r.ID == m.ID && r.NodeID == "" {
+				r.NodeID, found = id, true
+			}
+		}
+	}
+	if !found {
+		return
+	}
+	n := PlanNode{ID: id, Title: "Collect proof", Kind: "evidence", Goal: "Record the requested proof of the combined result. Do not change the result.",
+		StageID: findStageByKind(stages, StageInProgress, StageInProgress), Role: RoleWorker, Assignee: t.Coordinator, State: NodePending, DependsOn: last}
+	at := len(t.Plan.Nodes)
+	for i := range t.Plan.Nodes {
+		if r := &t.Plan.Nodes[i]; r.Kind == "review" && !r.State.IsTerminal() {
+			at = min(at, i)
+			r.DependsOn = append(r.DependsOn, id)
+			t.Plan.Edges = append(t.Plan.Edges, PlanEdge{From: id, To: r.ID, Kind: EdgeOrder})
+		}
+	}
+	for _, from := range last {
+		t.Plan.Edges = append(t.Plan.Edges, PlanEdge{From: from, To: id, Kind: EdgeOrder})
+	}
+	t.Plan.Nodes = slices.Insert(t.Plan.Nodes, at, n)
 }
 
 func evidenceDiagnostic(rs []EvidenceRequest) string {
@@ -306,6 +366,9 @@ func (t *Task) acceptEvidence(a *Attempt, status *ExecutionStatus, now time.Time
 			}
 		}
 		for _, r := range t.EvidenceRequests {
+			if e.Origin == "runtime" && e.Title == candidateDiff {
+				break // Lana always records the diff; it answers no request.
+			}
 			if r.Kind == e.Kind && (r.NodeID == "" || r.NodeID == a.NodeID) && !t.EvidenceSatisfied(r.ID, e.CandidateRef) {
 				e.RequestID = r.ID
 				break
