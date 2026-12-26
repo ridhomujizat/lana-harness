@@ -195,7 +195,7 @@ it("renders text proof with one header line above the box, and puts single-item 
 });
 
 it("renders runtime Candidate diff as a compact Changes row with parsed stat and Changes viewer title", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("diff --git a/export.csv b/export.csv")));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("diff --git a/export.csv b/export.csv\n--- a/export.csv\n+++ b/export.csv\n@@ -1 +1 @@\n-old\n+new")));
   const diffTask = normalizeTask({
     ...base,
     plan: { nodes: [
@@ -231,7 +231,9 @@ it("renders runtime Candidate diff as a compact Changes row with parsed stat and
   fireEvent.click(rows[0]!);
   const dialog = within(screen.getByRole("dialog", { name: "Changes" }));
   expect(dialog.getByText("Changes")).toBeTruthy();
-  expect(await dialog.findByText(/diff --git/)).toBeTruthy();
+  /* The diff reads as in the Changes tab, not as raw text. */
+  expect(await dialog.findByText("export.csv")).toBeTruthy();
+  expect(dialog.queryByText(/diff --git/)).toBeNull();
 });
 
 it("orders items inside a step as image, video, text, file, link, Changes last", () => {

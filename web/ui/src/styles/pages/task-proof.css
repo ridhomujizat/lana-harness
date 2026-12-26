@@ -262,6 +262,14 @@
   border: 1px solid var(--border);
   z-index: 1;
 }
+/* Recorded changes: the file list beside the diff, edge to edge. */
+.iv.proof-gallery:has(.proof-changes) { width: min(1240px, 95vw); height: min(860px, 92dvh); }
+.proof-gallery .iv-stage:has(> .proof-changes) { align-items: stretch; padding: 0; background: var(--surface); border-top: 1px solid var(--border); }
+.proof-gallery .iv-stage:has(> .proof-changes) .iv-nav { display: none; }
+.proof-changes { display: grid; flex: 1; grid-template-columns: minmax(200px, 270px) minmax(0, 1fr); min-width: 0; min-height: 0; }
+.proof-changes.is-single { grid-template-columns: minmax(0, 1fr); }
+.proof-changes > .proof-files { max-height: none; padding: 8px; border-right: 1px solid var(--border); border-bottom: 0; }
+.proof-changes .wbg-change-text { flex-direction: column-reverse; align-items: stretch; }
 .proof-gallery .iv-strip { overflow-x: auto; justify-content: safe center; padding: 14px; flex: none; }
 .proof-gallery .iv-thumb { flex: none; width: 84px; height: 53px; padding: 0; }
 .proof-gallery .iv-thumb.is-on { outline: 1px solid var(--fg-brand-primary); outline-offset: 2px; }
@@ -290,4 +298,9 @@
   .proof-gallery .iv-thumb { width: 62px; height: 40px; }
   .proof-gallery .iv-strip { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
   .proof-gallery .iv-stage, .proof-gallery .iv-stage:has(> .zi) { padding-inline: 8px; }
+  .iv.proof-gallery:has(.proof-changes) { width: 100vw; height: 100dvh; }
+  .proof-gallery .iv-stage:has(> .proof-changes) { order: 2; padding: 0; }
+  .proof-changes { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .proof-changes.is-single { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  .proof-changes > .proof-files { max-height: 30dvh; border-right: 0; border-bottom: 1px solid var(--border); }
 }

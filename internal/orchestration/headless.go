@@ -70,10 +70,6 @@ func (a *BuiltinCLIAdapter) headlessEnv(base []string, dir string) ([]string, er
 	return nil, a.accountPinError()
 }
 
-// Command Code's accept-edits mode refuses every shell command in print mode.
-// Without this note the worker spends its time on ways around the refusal.
-const noShellNote = "\n\nThis run has no shell: every shell command is refused. Do not look for another way to run commands, and do not use a sub-agent for it. Write the files with the file tools, read your code again with care, then finish. Lana runs the build and the checks after you."
-
 func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error) {
 	mode := func(work, review string) string {
 		if req.Role == RoleWorker {
@@ -111,11 +107,7 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 	if a.id == "command-code" || a.id == "antigravity" {
 		args = append(args, "-p")
 	}
-	prompt := formatScopedPrompt(req)
-	if a.id == "command-code" && req.Role == RoleWorker {
-		prompt += noShellNote
-	}
-	return append(args, prompt), nil
+	return append(args, formatScopedPrompt(req)), nil
 }
 
 func (a *BuiltinCLIAdapter) installHint() string {

@@ -65,10 +65,14 @@ export function DiffView({
   footer,
   fileNav,
   onOpenFile,
+  data,
 }: {
-  worktree: string;
+  /* A diff that is already here, such as the recorded one of a task. Without
+     it the diff of path is loaded from worktree. */
+  data?: GitDiff;
+  worktree?: string;
   path: string;
-  scope: GitScope;
+  scope?: GitScope;
   change?: GitFileChange;
   footer?: string;
   /* The Changes tab steps through its files: [ and ] then move a file, and
@@ -77,13 +81,15 @@ export function DiffView({
   onOpenFile?: (path: string) => void;
 }) {
   const device = useWbDevice();
-  const [diff, setDiff] = useState<GitDiff | null>(null);
+  const [loaded, setDiff] = useState<GitDiff | null>(null);
+  const diff = data ?? loaded;
   const [error, setError] = useState("");
   const [mode, setMode] = useState<DiffMode>(() => readPref(MODE_KEY, ["unified", "split"] as const, "unified"));
   const bodyRef = useRef<HTMLDivElement>(null);
   const [hunk, setHunk] = useState(0);
 
   useEffect(() => {
+    if (data || !worktree || !scope) return;
     let cancelled = false;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a new file or scope starts from an empty viewer
     setDiff(null);
@@ -95,7 +101,7 @@ export function DiffView({
     return () => {
       cancelled = true;
     };
-  }, [worktree, path, scope, change?.add, change?.del, device]);
+  }, [data, worktree, path, scope, change?.add, change?.del, device]);
 
   const language = languageOf(path);
   const hunks = useMemo(() => diff?.hunks ?? [], [diff]);
@@ -225,7 +231,7 @@ export function DiffView({
             </tbody>
           </table>
         )}
-        {diff?.truncated ? <p className="wbg-note">The diff is cut at 5,000 lines.</p> : null}
+        {diff?.truncated ? <p className="wbg-note">{data ? "The recorded diff is cut here." : "The diff is cut at 5,000 lines."}</p> : null}
       </div>
       <footer className="wbg-viewer-foot">
         {fileNav ? (

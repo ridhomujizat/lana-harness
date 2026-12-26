@@ -7,6 +7,7 @@ import { Ic } from "../ui/icons";
 import { PdfPreview } from "./file-preview-body";
 import { ImageViewer } from "./message-files";
 import { clockOf, summaryText } from "./task-model";
+import { ProofChanges } from "./task-proof-changes";
 
 interface Context {
   task: Task;
@@ -120,6 +121,7 @@ function Content({ item, url }: { item: Evidence; url: string }) {
     path: "", dir: "", line: 0, col: 0 }} />;
   if (error) return <span role="alert">{error}</span>;
   if (item.kind !== "link" && text === undefined) return <span role="status">Loading…</span>;
+  if (isChanges(item)) return <ProofChanges text={text ?? ""} />;
   if (item.kind === "text") return <pre className="proof-full" tabIndex={0}>{summaryText(text ?? "")}</pre>;
   return url ? <a href={url} target="_blank" rel="noopener noreferrer" className="proof-open">
     <Ic name="external-link" size={16} />Open {title}

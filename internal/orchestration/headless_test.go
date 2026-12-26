@@ -64,11 +64,7 @@ echo done`)
 					t.Fatal(err)
 				}
 				got := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
-				prompt := formatScopedPrompt(req)
-				if tc.id == "command-code" && role == RoleWorker {
-					prompt += noShellNote
-				}
-				want := append(strings.Fields(flags), prompt)
+				want := append(strings.Fields(flags), formatScopedPrompt(req))
 				if !slices.Equal(got, want) {
 					t.Fatalf("args = %q, want %q", got, want)
 				}

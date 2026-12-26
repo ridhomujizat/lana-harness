@@ -836,7 +836,11 @@ func (s *Service) verifyAndCompleteAttempt(
 					status.ChangedFiles, _ = s.workspace.ChangedFiles(bgCtx, workDir, origBaseRef)
 				}
 				// Verify edits stayed within declared scope paths.
-				if outOfScope := InspectScope(status.ChangedFiles, node.ScopePaths); len(outOfScope) > 0 {
+				outOfScope := InspectScope(status.ChangedFiles, node.ScopePaths)
+				if len(outOfScope) > 0 {
+					outOfScope = s.withoutInheritedFiles(bgCtx, scope, taskID, node, alloc, workDir, outOfScope)
+				}
+				if len(outOfScope) > 0 {
 					status.State = "failed"
 					status.Error = fmt.Sprintf("out-of-scope edits detected: %s", strings.Join(outOfScope, ", "))
 				}
@@ -2830,6 +2834,30 @@ func paneAgentToExecutor(agentName, program string) string {
 		}
 	}
 	return ""
+}
+
+// withoutInheritedFiles drops the files that this step only received from the
+// steps before it. Changes are measured from the project's own commit, so they
+// also hold the work of every prerequisite.
+func (s *Service) withoutInheritedFiles(ctx context.Context, scope Scope, taskID string, node PlanNode, alloc WorktreeAllocation, workDir string, files []string) []string {
+	task, err := s.GetTask(ctx, scope, taskID)
+	if err != nil {
+		return files
+	}
+	refs := collectInputCandidateRefs(task, node)
+	// A continued step starts from its own earlier work, which stays in scope
+	// of the check. A fresh one starts from the combined prerequisites.
+	if len(refs) > 0 && node.ResumeRef == "" && alloc.StartRef != "" {
+		refs = append(refs, alloc.StartRef)
+	}
+	for _, ref := range refs {
+		differs, err := s.workspace.ChangedFiles(ctx, workDir, ref)
+		if err != nil || s.workspace.CommitRef(ctx, workDir, ref) == "" {
+			continue
+		}
+		files = slices.DeleteFunc(files, func(f string) bool { return !slices.Contains(differs, f) })
+	}
+	return files
 }
 
 // collectInputCandidateRefs collects distinct candidate commits/branches from

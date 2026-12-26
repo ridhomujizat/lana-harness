@@ -168,6 +168,15 @@ func (m *WorkspaceManager) CommitSHA(ctx context.Context, dir string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// CommitRef resolves ref to a commit in dir, or "" when it is unknown there.
+func (m *WorkspaceManager) CommitRef(ctx context.Context, dir, ref string) string {
+	out, err := m.gitCmd(ctx, dir, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
 // SnapshotTaskWorktree commits any uncommitted/untracked worker changes inside
 // a task-owned isolated worktree so downstream steps and independent review
 // see an exact Git commit candidate without touching the owner's main tree.

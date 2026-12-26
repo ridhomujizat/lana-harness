@@ -2,6 +2,7 @@ package lana
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -24,10 +25,14 @@ func TestOrchestrationStartupBeforePeerTransport(t *testing.T) {
 	scope := orchestration.Scope{Kind: orchestration.ScopeWorkbench, SpaceID: "space"}
 	ids := map[string]string{"own": first.SelfID(), "legacy": "local", "pending": first.SelfID(), "peer": "d_deadbeef"}
 	for key, id := range ids {
-		// Exhausted retries make recovery synchronous and prevent any model call.
+		// The fifth restart in a row makes recovery synchronous and prevents any
+		// model call.
 		task := orchestration.Task{ID: key, Revision: 1, Scope: scope, State: orchestration.TaskRunning,
 			Plan:     orchestration.Plan{Nodes: []orchestration.PlanNode{{ID: "work", State: orchestration.NodeRunning, RetryCount: 1, RetryLimit: 1, Disconnected: key == "pending"}}},
 			Attempts: []orchestration.Attempt{{ID: "a-" + key, NodeID: "work", Executor: "lana", DispatchKey: key, State: "running", DeviceID: id}},
+		}
+		for i := range 4 {
+			task.Attempts = append(task.Attempts, orchestration.Attempt{ID: fmt.Sprintf("a-%s-%d", key, i), NodeID: "work", Executor: "lana", State: "failed", DeviceID: id, Error: "interrupted by daemon restart"})
 		}
 		if key == "pending" {
 			task.Attempts[0].Disconnected = true

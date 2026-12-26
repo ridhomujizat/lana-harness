@@ -454,6 +454,14 @@ func TestPlanEdgeStartupKeepsStrandedStepForRetry(t *testing.T) {
 	}
 }
 
+// goneAfterRestart answers like a real headless tool: its process ended with
+// the daemon, so there is nothing to find.
+type goneAfterRestart struct{ Adapter }
+
+func (goneAfterRestart) Reconcile(context.Context, string, string) (ExecutionStatus, bool, error) {
+	return ExecutionStatus{}, false, nil
+}
+
 // A restart that kills a worker is not the worker's failure: the step runs
 // again and keeps its repair retry, until restarts repeat too often.
 func TestStartupRunsInterruptedStepAgain(t *testing.T) {
@@ -469,10 +477,10 @@ func TestStartupRunsInterruptedStepAgain(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
 			reg := NewAdapterRegistry()
-			reg.Register(newFakeAdapter("worker", fullCaps(false), func(context.Context, ExecutionRequest) (ExecutionStatus, error) {
+			reg.Register(goneAfterRestart{newFakeAdapter("worker", fullCaps(false), func(context.Context, ExecutionRequest) (ExecutionStatus, error) {
 				calls.Add(1)
 				return ExecutionStatus{State: "completed", Summary: "done"}, nil
-			}))
+			})})
 			s := newTaskActionService(t, reg, true)
 			scope := taskActionScope(t, s)
 			now := time.Now().UTC()
@@ -508,6 +516,62 @@ func TestStartupRunsInterruptedStepAgain(t *testing.T) {
 			}
 			if ran := calls.Load() == 1; ran != tc.again {
 				t.Fatalf("worker calls = %d, want again = %v", calls.Load(), tc.again)
+			}
+			s.wg.Wait()
+		})
+	}
+}
+
+// A step works on top of the steps before it. Their files are not its edits,
+// but its own edits to those files are.
+func TestScopeIgnoresFilesFromEarlierSteps(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit string
+		want NodeState
+	}{
+		{"own file only", "", NodePassed},
+		{"edits a file of an earlier step", "a.txt", NodeNeedsInput},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := NewAdapterRegistry()
+			reg.Register(newFakeAdapter("worker", fullCaps(false), func(_ context.Context, req ExecutionRequest) (ExecutionStatus, error) {
+				files := []string{req.NodeID + ".txt"}
+				if req.NodeID == "c" && tc.edit != "" {
+					files = append(files, tc.edit)
+				}
+				for _, f := range files {
+					if err := os.WriteFile(filepath.Join(req.WorktreePath, f), []byte("by "+req.NodeID), 0o600); err != nil {
+						return ExecutionStatus{}, err
+					}
+				}
+				return ExecutionStatus{State: "completed", Summary: "done"}, nil
+			}))
+			s := newTaskActionService(t, reg, true)
+			scope := taskActionScope(t, s)
+			node := func(id string, deps ...string) PlanNode {
+				return PlanNode{ID: id, Kind: "work", Title: id, Goal: id, Assignee: "worker", StageID: StageInProgress, ScopePaths: []string{id + ".txt"}, DependsOn: deps}
+			}
+			task, err := s.CreateTask(t.Context(), scope, "owner", CreateTaskRequest{
+				Title: "Scope", Workspace: initTempGitRepo(t), Autonomy: AutonomyAuto, Coordinator: "worker",
+				Plan: &Plan{Nodes: []PlanNode{node("a"), node("b"), node("c", "a", "b")}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := waitForTaskState(t, s, scope, task.ID, func(v Task) bool {
+				n := findPlanNode(v.Plan.Nodes, "c")
+				return n.State == NodePassed || n.State == NodeNeedsInput
+			})
+			if c := findPlanNode(got.Plan.Nodes, "c"); c.State != tc.want {
+				t.Fatalf("step c = %s (%s), want %s", c.State, c.Reason, tc.want)
+			}
+			if tc.edit != "" {
+				for _, a := range planEdgeAttempts(got, "c") {
+					if a.Error != "out-of-scope edits detected: "+tc.edit {
+						t.Fatalf("attempt error = %q, want only %s", a.Error, tc.edit)
+					}
+				}
 			}
 			s.wg.Wait()
 		})
