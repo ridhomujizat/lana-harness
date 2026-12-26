@@ -31,6 +31,14 @@ afterEach(() => {
 });
 
 describe("ApprovalCard plain words", () => {
+  it("says what happens to a Lana task", () => {
+    const argument = JSON.stringify({ operation: "create", title: "Board desain" });
+    render(<ApprovalCard approval={item({ tool: "orchestration_task", argument })} onAnswer={vi.fn()} />);
+    expect(screen.getByText("Lana wants to make a Lana task")).toBeTruthy();
+    expect(screen.getByText("Board desain")).toBeTruthy();
+    expect(screen.queryByText("Unknown effect")).toBeNull();
+  });
+
   it("shows the affected paths of a file move and keeps Allow once primary", async () => {
     const argument = JSON.stringify({
       from: "notes/draft.md",
