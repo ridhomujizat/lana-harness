@@ -154,7 +154,12 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 	if a.id == "command-code" || a.id == "antigravity" {
 		args = append(args, "-p")
 	}
-	return append(args, formatScopedPrompt(req)), nil
+	prompt := formatScopedPrompt(req)
+	if a.id == "antigravity" && req.Role == RoleWorker && !a.skipsPermissions(req.Role) {
+		// One refused look outside the folder ends the run without an answer.
+		prompt += "\n\nRead and write only inside the current folder, with relative paths. Nobody can approve a look at any other folder, and one refused call ends this run."
+	}
+	return append(args, prompt), nil
 }
 
 const sandboxExec = "/usr/bin/sandbox-exec"

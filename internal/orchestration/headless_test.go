@@ -355,7 +355,7 @@ echo "agy: no output produced: a tool was denied" >&2`)
 	if err != nil || status.State != "failed" || !strings.Contains(status.Error, "a tool was denied") {
 		t.Fatalf("result = %+v, %v", status, err)
 	}
-	if args, _ := os.ReadFile(filepath.Join(dir, "args")); !strings.HasPrefix(string(args), "--mode auto --sandbox --add-dir /proof ") {
+	if args, _ := os.ReadFile(filepath.Join(dir, "args")); !strings.HasPrefix(string(args), "--mode auto --sandbox --add-dir /proof ") || !strings.Contains(string(args), "only inside the current folder") {
 		t.Fatalf("args = %s", args)
 	}
 }
