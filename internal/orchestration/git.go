@@ -854,16 +854,7 @@ func (m *WorkspaceManager) IsClean(ctx context.Context, dir string) (bool, error
 	if err != nil {
 		return false, err
 	}
-	excluded := map[string]bool{}
-	for _, rel := range codingToolArtifactStatusPaths(out) {
-		excluded[rel] = true
-	}
-	for _, rel := range parseGitStatusZ(out) {
-		if !excluded[rel] {
-			return false, nil
-		}
-	}
-	return true, nil
+	return len(stripCodingToolArtifactStatusZ(out)) == 0, nil
 }
 
 // CommitChanges creates a direct commit in dir when authorized by GitPolicy

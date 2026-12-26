@@ -508,3 +508,30 @@ func TestGitToolArtifactsCleanupWorktree(t *testing.T) {
 		}
 	})
 }
+
+// A worker removes a tool file that an earlier commit holds, and its tool
+// writes the file again on exit. The removal still counts.
+func TestGitToolArtifactsRemovalOfTrackedFileIsKept(t *testing.T) {
+	dir := initToolArtifactRepo(t)
+	rel := ".commandcode/taste/taste.md"
+	writeToolArtifactFile(t, filepath.Join(dir, rel), "")
+	runToolArtifactGit(t, dir, "add", "-A")
+	runToolArtifactGit(t, dir, "commit", "-m", "holds a tool file")
+	runToolArtifactGit(t, dir, "rm", "-q", rel)
+	writeToolArtifactFile(t, filepath.Join(dir, rel), "")
+
+	m := NewWorkspaceManager(nil)
+	if clean, err := m.IsClean(t.Context(), dir); err != nil || clean {
+		t.Fatalf("IsClean = %v, %v, want a pending removal", clean, err)
+	}
+	sha, err := m.SnapshotTaskWorktree(t.Context(), dir, "t", "n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files := runToolArtifactGit(t, dir, "ls-tree", "-r", "--name-only", sha); strings.TrimSpace(files) != "README.md" {
+		t.Fatalf("candidate files = %q, want README.md only", files)
+	}
+	if clean, err := m.IsClean(t.Context(), dir); err != nil || !clean {
+		t.Fatalf("IsClean after the snapshot = %v, %v, want clean", clean, err)
+	}
+}
