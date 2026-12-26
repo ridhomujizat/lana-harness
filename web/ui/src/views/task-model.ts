@@ -202,7 +202,10 @@ function firstLine(text: string): string {
    The owner sees plain words only: what was delivered, what was left out and
    what was added. A broken or cut-off block is dropped and the rest stays. */
 export function summaryText(summary: string): string {
-  const open = /```[ \t]*lana-result[^\n]*(?:\n|$)/i.exec(summary);
+  const open =
+    /```[ \t]*lana-result[^\n]*(?:\n|$)/i.exec(summary) ??
+    /* Some models label the same block as json. */
+    /```[ \t]*json[ \t]*\n(?=\s*\{\s*"(?:delivered|left_out|added)"\s*:)/i.exec(summary);
   if (!open) return summary;
   const start = open.index + open[0].length;
   const closeAt = summary.indexOf("```", start);

@@ -215,6 +215,11 @@ describe("status text", () => {
 });
 
 describe("summaryText", () => {
+  it("reads the same block when a model labels it json, and leaves other json alone", () => {
+    expect(summaryText('```json\n{\n  "delivered": ["A"],\n  "left_out": [],\n  "added": []\n}\n```')).toBe("A");
+    expect(summaryText('```json\n{"port": 80}\n```')).toContain('"port"');
+  });
+
   it("turns a lana-result block into plain lines", () => {
     const raw = '```lana-result\n{"delivered":["A","B"],"left_out":["C",{"item":"D","reason":"blocked"}],"added":["E","F"]}\n```';
     expect(summaryText(raw)).toBe("A; B\nNot done: C\nNot done: D (blocked)\nAlso added: E; F");
