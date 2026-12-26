@@ -2016,8 +2016,8 @@ func TestMigrateV12ToV13AddsRoomState(t *testing.T) {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != schemaVersion || schemaVersion != 14 {
-		t.Fatalf("version=%d schemaVersion=%d, want 14", version, schemaVersion)
+	if version != schemaVersion || schemaVersion != 16 {
+		t.Fatalf("version=%d schemaVersion=%d, want 16", version, schemaVersion)
 	}
 	if n := countRows(t, s, "SELECT COUNT(*) FROM pragma_table_info('room_reads') WHERE name IN ('archived_at', 'cleared_at')"); n != 2 {
 		t.Fatalf("room state columns=%d, want 2", n)
@@ -2322,6 +2322,7 @@ func TestCountRoomUnread(t *testing.T) {
 	)
 	for _, info := range []core.NewSession{
 		{Agent: room.Agent, Channel: "workflow", Workspace: t.TempDir()},
+		{Agent: room.Agent, Channel: "orchestration", Workspace: t.TempDir()},
 		{Agent: room.Agent, Channel: "web", Workspace: t.TempDir(), ParentSessionID: room.ID},
 		{Agent: "other", Channel: "web", Workspace: t.TempDir()},
 	} {

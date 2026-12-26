@@ -180,7 +180,7 @@ function ImagePreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean
   );
 }
 
-function PdfPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean }) {
+export function PdfPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean }) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [error, setError] = useState("");
 

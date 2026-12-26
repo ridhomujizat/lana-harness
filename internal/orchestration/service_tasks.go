@@ -1,0 +1,2153 @@
+package orchestration
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// ListTasksFilter filters GET /tasks results within a single scope.
+type ListTasksFilter struct {
+	BoardID         string
+	State           string
+	ParentTaskID    string
+	IncludeCanceled bool
+	ShowChildren    bool
+}
+
+// CreateTaskRequest creates a managed task in a project or standalone Workbench space.
+type CreateTaskRequest struct {
+	EvidenceRequests []EvidenceRequest `json:"evidence_requests"`
+	ID               string            `json:"id,omitempty"`
+	CommandID        string            `json:"command_id,omitempty"`
+	Title            string            `json:"title"`
+	Brief            string            `json:"brief"`
+	TaskType         string            `json:"task_type,omitempty"`
+	BoardID          string            `json:"board_id,omitempty"`
+	SourceSessionID  string            `json:"source_session_id,omitempty"`
+	OwnerTurnID      string            `json:"owner_turn_id,omitempty"`
+	SeparateTask     bool              `json:"separate_task,omitempty"`
+	ParentTaskID     string            `json:"parent_task_id,omitempty"`
+	DependsOnTasks   []string          `json:"depends_on_tasks,omitempty"`
+	Autonomy         AutonomyMode      `json:"autonomy,omitempty"`
+	Coordinator      string            `json:"coordinator,omitempty"`
+	Reviewer         string            `json:"reviewer,omitempty"`
+	Workspace        string            `json:"workspace,omitempty"`
+	Plan             *Plan             `json:"plan,omitempty"`
+	Artifacts        []Artifact        `json:"artifacts,omitempty"`
+	WorkflowRunID    string            `json:"workflow_run_id,omitempty"`
+	CauseChain       []string          `json:"cause_chain,omitempty"`
+	StageOverrides   map[string]string `json:"stage_overrides,omitempty"`
+	Start            *bool             `json:"start,omitempty"`
+	DoneWhen         []DoneWhenItem    `json:"done_when,omitempty"`
+}
+
+// TaskActionRequest previews or applies a task action (api-contract.md).
+type TaskActionRequest struct {
+	EvidenceRequests  []EvidenceRequest `json:"evidence_requests,omitempty"`
+	DoneWhen          []DoneWhenItem    `json:"done_when,omitempty"`
+	CommandID         string            `json:"command_id,omitempty"`
+	ExpectedRevision  int               `json:"expected_revision"`
+	Action            string            `json:"action"` // start|move|revise_plan|skip|steer|take_over|give_back|stop_attempt|retry|cancel|reopen|record_check|record_artifact|git_commit|git_integrate|git_cleanup|chat_revise
+	StageID           string            `json:"stage_id,omitempty"`
+	NodeID            string            `json:"node_id,omitempty"`
+	AttemptID         string            `json:"attempt_id,omitempty"`
+	PreviewID         string            `json:"preview_id,omitempty"`
+	Message           string            `json:"message,omitempty"`
+	Reason            string            `json:"reason,omitempty"`
+	RuleID            string            `json:"rule_id,omitempty"`
+	Plan              *Plan             `json:"plan,omitempty"`
+	Check             *CheckRecord      `json:"check,omitempty"`
+	Artifact          *Artifact         `json:"artifact,omitempty"`
+	ChoiceOverride    string            `json:"choice_override,omitempty"`
+	DeviceID          string            `json:"device_id,omitempty"`
+	CallerPermissions []string          `json:"caller_permissions,omitempty"`
+	ChatInstruction   string            `json:"chat_instruction,omitempty"`
+	ForceDisposition  string            `json:"force_disposition,omitempty"`
+	CommitMessage     string            `json:"commit_message,omitempty"`
+	VerifyCommand     string            `json:"verify_command,omitempty"`
+	Meta              map[string]string `json:"meta,omitempty"`
+}
+
+// ResolveDecisionRequest resolves a pending decision once (api-contract.md).
+type ResolveDecisionRequest struct {
+	CommandID        string `json:"command_id,omitempty"`
+	ExpectedRevision int    `json:"expected_revision"`
+	DecisionID       string `json:"decision_id"`
+	CandidateRef     string `json:"candidate_ref,omitempty"`
+	Response         string `json:"response"` // approve|reject|retry|reassign|wait|sign_in|cancel|continue|close
+	ChoiceOverride   string `json:"choice_override,omitempty"`
+	Comment          string `json:"comment,omitempty"`
+}
+
+// ListTasks returns tasks strictly within scope and the current scope cursor.
+func (s *Service) ListTasks(ctx context.Context, scope Scope, filter ListTasksFilter) ([]Task, int64, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return nil, 0, err
+	}
+	if scope.Kind == ScopeWorkbench && strings.TrimSpace(filter.BoardID) != "" {
+		return nil, 0, codedErr(ErrBoardOnlyProject, "invalid_request", "board_id filter is only valid for project scopes", nil)
+	}
+	tasks, cursor, err := s.store.ListTasks(ctx, scope.Key())
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]Task, 0, len(tasks))
+	for _, t := range tasks {
+		if !filter.IncludeCanceled && t.State == TaskCanceled && filter.State != string(TaskCanceled) {
+			continue
+		}
+		if filter.BoardID != "" && t.BoardID != filter.BoardID {
+			continue
+		}
+		if filter.State != "" && string(t.State) != filter.State {
+			continue
+		}
+		if filter.ParentTaskID != "" && t.ParentTaskID != filter.ParentTaskID {
+			continue
+		}
+		// Collapse child tasks by default unless explicitly expanded or filtered by parent (REQ-OR-02).
+		if !filter.ShowChildren && filter.ParentTaskID == "" && t.ParentTaskID != "" {
+			continue
+		}
+		t.AllowedActions = s.computeAllowedActions(t)
+		t.Progress = ComputeProgress(t.Plan)
+		t.NormalizeSlices()
+		out = append(out, t)
+	}
+	return out, cursor, nil
+}
+
+// GetTask returns a single task snapshot strictly within scope.
+func (s *Service) GetTask(ctx context.Context, scope Scope, taskID string) (Task, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return Task{}, err
+	}
+	t, err := s.store.GetTask(ctx, scope.Key(), taskID)
+	if err != nil {
+		return Task{}, err
+	}
+	if !t.Scope.Equal(scope) {
+		return Task{}, ErrNotFound
+	}
+	t.AllowedActions = s.computeAllowedActions(t)
+	t.Progress = ComputeProgress(t.Plan)
+	t.NormalizeSlices()
+	return t, nil
+}
+
+// CreateTask creates a durable task with applicability evaluation, DAG cycle
+// checks, autonomy policy enforcement, atomic source_session_id deduplication
+// and immediate dispatch when permitted.
+func (s *Service) CreateTask(ctx context.Context, scope Scope, actor string, req CreateTaskRequest) (Task, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return Task{}, err
+	}
+	if sessionID := strings.TrimSpace(req.SourceSessionID); sessionID != "" {
+		smu := s.sessionMutex(scope.Key(), sessionID)
+		smu.Lock()
+		defer smu.Unlock()
+	}
+	return s.createTaskSessionLocked(ctx, scope, actor, req)
+}
+
+// createTaskSessionLocked implements CreateTask assuming the caller already
+// holds s.sessionMutex when req.SourceSessionID is non-empty.
+func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, actor string, req CreateTaskRequest) (Task, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return Task{}, err
+	}
+	if scope.Kind == ScopeWorkbench && strings.TrimSpace(req.BoardID) != "" {
+		return Task{}, codedErr(ErrBoardOnlyProject, "invalid_request", "standalone Workbench tasks must not specify board_id", nil)
+	}
+	if strings.TrimSpace(req.Title) == "" && strings.TrimSpace(req.Brief) == "" {
+		return Task{}, codedErr(ErrInvalidInput, "invalid_request", "title or brief is required", nil)
+	}
+	if actor == "" {
+		actor = "owner"
+	}
+
+	// Atomically converge onto an existing active task bound to the same
+	// source_session_id (unless SeparateTask is explicitly set) so concurrent
+	// POST /tasks and /tasks/activate calls cannot create duplicate tasks.
+	sourceSessionID := strings.TrimSpace(req.SourceSessionID)
+	if sourceSessionID != "" && !req.SeparateTask {
+		if assoc, ok, err := s.store.FindActiveSourceAssociation(ctx, scope.Key(), sourceSessionID); err == nil && ok {
+			if existing, gerr := s.store.GetTask(ctx, scope.Key(), assoc.TaskID); gerr == nil {
+				existing.AllowedActions = s.computeAllowedActions(existing)
+				existing.Progress = ComputeProgress(existing.Plan)
+				existing.NormalizeSlices()
+				if req.CommandID != "" {
+					respBytes, _ := json.Marshal(existing)
+					_ = s.store.SaveCommand(ctx, CommandRecord{
+						ScopeKey:    scope.Key(),
+						CommandID:   req.CommandID,
+						Actor:       actor,
+						PayloadHash: hashPayload(req),
+						StatusCode:  200,
+						Response:    respBytes,
+						CreatedAt:   s.now().UTC(),
+					})
+				}
+				return existing, nil
+			}
+		}
+	}
+
+	// Resolve board outside the scope mutex (EnsureDefaultBoard acquires it).
+	var board Board
+	var stages []Stage
+	var policyVersion int
+	var workspaceDir string
+	var scopeDisplayName string
+
+	if scope.Kind == ScopeProject {
+		var err error
+		if strings.TrimSpace(req.BoardID) != "" {
+			board, err = s.store.GetBoard(ctx, scope.ProjectID, req.BoardID)
+		} else {
+			board, err = s.EnsureDefaultBoard(ctx, scope.ProjectID)
+		}
+		if err != nil {
+			return Task{}, err
+		}
+		if board.Inactive {
+			return Task{}, codedErr(ErrControlConflict, "board_inactive", "imported board is inactive until unresolved tools and permissions are configured", nil)
+		}
+		stages = board.Stages
+		policyVersion = board.Version
+		if s.projects != nil {
+			if p, err := s.projects.GetProject(ctx, scope.ProjectID); err == nil {
+				workspaceDir = p.Folder
+				scopeDisplayName = p.Name
+			}
+		}
+	} else {
+		var err error
+		stages, policyVersion, err = s.resolveStagesForScope(ctx, scope, "")
+		if err != nil {
+			return Task{}, err
+		}
+	}
+	if req.Workspace != "" {
+		workspaceDir = req.Workspace
+	}
+
+	mu := s.scopeMutex(scope.Key())
+	mu.Lock()
+
+	payloadHash := hashPayload(req)
+	if req.CommandID != "" {
+		if rec, found, err := s.store.GetCommand(ctx, scope.Key(), req.CommandID); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		} else if found {
+			mu.Unlock()
+			if rec.Actor != actor {
+				return Task{}, codedErr(ErrForbidden, "forbidden", "command_id belongs to another actor", nil)
+			}
+			if rec.PayloadHash != payloadHash {
+				return Task{}, codedErr(ErrCommandConflict, "command_conflict", "command_id already used with different payload", nil)
+			}
+			var saved Task
+			if json.Unmarshal(rec.Response, &saved) == nil {
+				return saved, nil
+			}
+		}
+	}
+
+	settings, err := s.loadOrDefaultSettings(ctx, scope)
+	if err != nil {
+		mu.Unlock()
+		return Task{}, err
+	}
+	autonomy := req.Autonomy
+	if autonomy == "" {
+		autonomy = settings.Autonomy
+	}
+	if !ValidAutonomy(autonomy) {
+		mu.Unlock()
+		return Task{}, codedErr(ErrInvalidInput, "invalid_autonomy", fmt.Sprintf("invalid autonomy mode %q", autonomy), nil)
+	}
+
+	coordinator := strings.TrimSpace(req.Coordinator)
+	if coordinator == "" {
+		coordinator = settings.Coordinator
+	}
+	if coordinator == "" {
+		coordinator = "lana"
+	}
+	reviewer := strings.TrimSpace(req.Reviewer)
+	if reviewer == "" {
+		if strings.TrimSpace(req.Coordinator) != "" && (settings.Sources == nil || settings.Sources["reviewer"] == "" || settings.Sources["reviewer"] == "default") {
+			reviewer = coordinator
+		} else {
+			reviewer = settings.Reviewer
+		}
+	}
+	if reviewer == "" {
+		reviewer = coordinator
+	}
+
+	// Item 5a: Resolve bare agent name ("rina") and catalog ID ("lana-rina")
+	// to the exact same canonical choice ID in the scope's authorized catalog.
+	// Never silently fall back when an unknown agent is requested or configured!
+	if s.catalog != nil {
+		if catalog, cerr := s.ListChoices(ctx, scope, "", ""); cerr == nil && len(catalog) > 0 {
+			if matched, ok := canonicalProfileMatch(catalog, coordinator); ok {
+				coordinator = matched.ID
+			} else if strings.TrimSpace(req.Coordinator) != "" || (coordinator != "" && coordinator != "lana" && coordinator != "claude-code") {
+				mu.Unlock()
+				return Task{}, codedErr(ErrIncompatibleChoice, "unknown_agent", fmt.Sprintf("coordinator %q is not authorized or does not exist in this scope", coordinator), map[string]any{"coordinator": coordinator})
+			}
+			if matched, ok := canonicalProfileMatch(catalog, reviewer); ok {
+				reviewer = matched.ID
+			} else if strings.TrimSpace(req.Reviewer) != "" || (reviewer != "" && reviewer != "lana" && reviewer != "claude-code") {
+				mu.Unlock()
+				return Task{}, codedErr(ErrIncompatibleChoice, "unknown_agent", fmt.Sprintf("reviewer %q is not authorized or does not exist in this scope", reviewer), map[string]any{"reviewer": reviewer})
+			}
+		}
+	}
+
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = firstLine(req.Brief, 72)
+	}
+	brief := strings.TrimSpace(req.Brief)
+	if brief == "" {
+		brief = title
+	}
+	now := s.now().UTC()
+	taskID := req.ID
+	if taskID == "" {
+		taskID = newID("task")
+	}
+
+	// Build initial plan from supplied Plan or derive from stages & applicability rules.
+	var plan Plan
+	if req.Plan != nil {
+		plan = cloneJSON(*req.Plan)
+		for i := range plan.Nodes {
+			n := &plan.Nodes[i]
+			n.WorktreePath, n.WorktreeBranch, n.TaskOwnedWorktree = "", "", false
+		}
+		plan.Revision = 1
+		if plan.Goal == "" {
+			plan.Goal = brief
+		}
+	} else {
+		plan = s.buildDefaultPlan(ctx, scope, stages, title, brief, req.TaskType, coordinator, reviewer, req.StageOverrides, actor, now)
+	}
+	if err := ValidatePlan(&plan); err != nil {
+		mu.Unlock()
+		return Task{}, err
+	}
+
+	initialStage := StageTodo
+	if len(stages) > 0 {
+		initialStage = stages[0].ID
+	}
+
+	taskKey, kerr := s.store.AllocateTaskKey(ctx, scope.Key(), ScopeKeyPrefix(scope, scopeDisplayName))
+	if kerr != nil {
+		mu.Unlock()
+		return Task{}, kerr
+	}
+
+	task := Task{
+		ID:              taskID,
+		Key:             taskKey,
+		Title:           title,
+		Brief:           brief,
+		TaskType:        req.TaskType,
+		State:           TaskTodo,
+		StageID:         initialStage,
+		Revision:        1,
+		PolicyVersion:   policyVersion,
+		Scope:           scope,
+		SourceSessionID: req.SourceSessionID,
+		ParentTaskID:    req.ParentTaskID,
+		DependsOnTasks:  req.DependsOnTasks,
+		Coordinator:     coordinator,
+		Reviewer:        reviewer,
+		Autonomy:        autonomy,
+		PlanRevision:    1,
+		Plan:            plan,
+		Attempts:        []Attempt{},
+		Artifacts:       cloneJSON(req.Artifacts),
+		Checks:          []CheckRecord{},
+		Decisions:       []Decision{},
+		AuthorityDevice: s.LocalDeviceID(),
+		Workspace:       workspaceDir,
+		CauseChain:      req.CauseChain,
+		WorkflowRunID:   req.WorkflowRunID,
+		CreatedBy:       actor,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	if scope.Kind == ScopeProject {
+		task.ProjectID = scope.ProjectID
+		task.BoardID = board.ID
+		task.BoardVersion = board.Version
+	} else {
+		task.SpaceID = scope.SpaceID
+	}
+
+	if err := task.initEvidence(req.EvidenceRequests, stages, board, settings); err != nil {
+		mu.Unlock()
+		return Task{}, err
+	}
+	if err := task.initDoneWhen(req.DoneWhen, board, settings, stages); err != nil {
+		mu.Unlock()
+		return Task{}, err
+	}
+
+	// Validate cross-scope references and cycles across parent/child/task deps.
+	scopeTasks, _, err := s.store.ListTasks(ctx, scope.Key())
+	if err != nil {
+		mu.Unlock()
+		return Task{}, err
+	}
+	if err := ValidateTaskDependencies(task, scopeTasks); err != nil {
+		mu.Unlock()
+		return Task{}, err
+	}
+
+	// Normalize external artifacts linked at creation time.
+	for i := range task.Artifacts {
+		if task.Artifacts[i].ID == "" {
+			task.Artifacts[i].ID = newID("art")
+		}
+		task.Artifacts[i].TaskID = task.ID
+		task.Artifacts[i].ScopeKey = scope.Key()
+		if task.Artifacts[i].Version <= 0 {
+			task.Artifacts[i].Version = 1
+		}
+		task.Artifacts[i].Valid = true
+		if task.Artifacts[i].CreatedAt.IsZero() {
+			task.Artifacts[i].CreatedAt = now
+		}
+	}
+
+	task.Progress = ComputeProgress(task.Plan)
+	events := []Event{
+		{
+			ID:        newID("ev"),
+			ScopeKey:  scope.Key(),
+			TaskID:    task.ID,
+			BoardID:   task.BoardID,
+			Type:      "task.created",
+			Actor:     actor,
+			Revision:  1,
+			Data:      map[string]any{"title": task.Title, "autonomy": string(task.Autonomy), "stage_id": task.StageID},
+			CreatedAt: now,
+		},
+	}
+
+	// Emit explicit skip events for any stage skipped by applicability rules.
+	for _, n := range task.Plan.Nodes {
+		if n.State == NodeSkipped {
+			events = append(events, Event{
+				ID:       newID("ev"),
+				ScopeKey: scope.Key(),
+				TaskID:   task.ID,
+				BoardID:  task.BoardID,
+				Type:     "node.skipped",
+				Actor:    n.Actor,
+				Revision: 1,
+				Data: map[string]any{
+					"node_id":       n.ID,
+					"rule_id":       n.RuleID,
+					"reason":        n.Reason,
+					"plan_revision": n.PlanRevision,
+				},
+				CreatedAt: now,
+			})
+		}
+	}
+
+	// Round 3 Point 7: Check whether the owner's workspace has uncommitted edits
+	// at plan time without copying or touching them, and surface a plain notice.
+	uncommittedFiles := 0
+	dirtyNotice := ""
+	if workspaceDir != "" && s.workspace != nil {
+		uncommittedFiles = s.workspace.CountUncommittedFiles(ctx, workspaceDir)
+		if uncommittedFiles == 1 {
+			dirtyNotice = "Workspace has 1 uncommitted file; isolated workers start from HEAD and will not see it."
+		} else if uncommittedFiles > 1 {
+			dirtyNotice = fmt.Sprintf("Workspace has %d uncommitted files; isolated workers start from HEAD and will not see them.", uncommittedFiles)
+		}
+	}
+
+	// Apply Autonomy policy (REQ-OR-10, AC-OR-02):
+	// - Ask first: prepare plan and request approval before dispatch!
+	// - Auto / Full auto: start permitted work unless caller asked not to start.
+	shouldDispatch := false
+	wantStart := req.Start == nil || *req.Start
+	if task.Progress.NoApplicableSteps {
+		task.State = TaskNeedsInput
+		task.ReturnStageID = task.StageID
+		task.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+		dec := Decision{
+			ID:        newID("dec"),
+			TaskID:    task.ID,
+			Kind:      "no_applicable_steps",
+			Action:    "confirm_disposition",
+			Reason:    "No applicable steps in plan; choose how to proceed",
+			Choices:   []string{"close", "revise_plan", "cancel"},
+			Status:    "pending",
+			CreatedAt: now,
+		}
+		task.Decisions = append(task.Decisions, dec)
+	} else if autonomy == AutonomyAskFirst {
+		task.State = TaskNeedsInput
+		task.ReturnStageID = task.StageID
+		task.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+		planReason := "Ask first policy requires plan approval before dispatching workers"
+		if dirtyNotice != "" {
+			planReason += ". " + dirtyNotice
+		}
+		dec := Decision{
+			ID:               newID("dec"),
+			TaskID:           task.ID,
+			Kind:             "plan_approval",
+			DoneWhen:         task.DoneWhen,
+			Action:           "approve_plan",
+			Reason:           planReason,
+			UncommittedFiles: uncommittedFiles,
+			Choices:          []string{"approve", "revise_plan", "cancel"},
+			Status:           "pending",
+			CreatedAt:        now,
+		}
+		task.Decisions = append(task.Decisions, dec)
+		evData := map[string]any{"decision_id": dec.ID, "kind": dec.Kind}
+		if uncommittedFiles > 0 {
+			evData["uncommitted_files"] = uncommittedFiles
+		}
+		events = append(events, Event{
+			ID:        newID("ev"),
+			ScopeKey:  scope.Key(),
+			TaskID:    task.ID,
+			BoardID:   task.BoardID,
+			Type:      "decision.requested",
+			Actor:     "system",
+			Revision:  1,
+			Data:      evData,
+			CreatedAt: now,
+		})
+	} else if wantStart {
+		task.State = TaskQueued
+		task.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
+		shouldDispatch = true
+		if uncommittedFiles > 0 {
+			events = append(events, Event{
+				ID:       newID("ev"),
+				ScopeKey: scope.Key(),
+				TaskID:   task.ID,
+				BoardID:  task.BoardID,
+				Type:     "workspace.uncommitted_files_noticed",
+				Actor:    "system",
+				Revision: 1,
+				Data: map[string]any{
+					"uncommitted_files": uncommittedFiles,
+					"message":           dirtyNotice,
+				},
+				CreatedAt: now,
+			})
+		}
+	}
+
+	task.AllowedActions = s.computeAllowedActions(task)
+	task.NormalizeSlices()
+
+	var cmd *CommandRecord
+	if req.CommandID != "" {
+		respBytes, _ := json.Marshal(task)
+		cmd = &CommandRecord{
+			ScopeKey:    scope.Key(),
+			CommandID:   req.CommandID,
+			Actor:       actor,
+			PayloadHash: payloadHash,
+			StatusCode:  201,
+			Response:    respBytes,
+			CreatedAt:   now,
+		}
+	}
+	cursor, err := s.store.SaveTask(ctx, task, 0, events, cmd)
+	if err == nil && sourceSessionID != "" {
+		_ = s.store.SaveSourceAssociation(ctx, SourceAssociation{
+			ScopeKey:        scope.Key(),
+			SourceSessionID: sourceSessionID,
+			OwnerTurnID:     req.OwnerTurnID,
+			TaskID:          task.ID,
+			Workspace:       task.Workspace,
+			CreatedAt:       now,
+		})
+	}
+	mu.Unlock()
+	if err != nil {
+		return Task{}, err
+	}
+	task.Cursor = cursor
+
+	if shouldDispatch && !s.disableAutoExec {
+		s.DispatchReadyNodes(ctx, scope, task.ID)
+		if latest, err := s.GetTask(ctx, scope, task.ID); err == nil {
+			task = latest
+		}
+	}
+	return task, nil
+}
+
+func (s *Service) buildDefaultPlan(
+	ctx context.Context,
+	scope Scope,
+	stages []Stage,
+	title, brief, taskType, coordinator, reviewer string,
+	overrides map[string]string,
+	actor string,
+	now time.Time,
+) Plan {
+	catalog, _ := s.ListChoices(ctx, scope, "", "")
+	var nodes []PlanNode
+	var edges []PlanEdge
+	prevID := ""
+
+	// Count work stages so the default two-step plan names its work step after
+	// the task title and its review step "Review" (Round 3 Point 8).
+	workStageCount := 0
+	for _, st := range stages {
+		if st.Kind == StageTodo || st.Kind == StageNeedYou || st.Kind == StageDone {
+			continue
+		}
+		if st.Kind != StageReview && !strings.Contains(strings.ToLower(st.Name), "review") {
+			workStageCount++
+		}
+	}
+	var workAssignees []string
+
+	for _, st := range stages {
+		if st.Kind == StageTodo || st.Kind == StageNeedYou || st.Kind == StageDone {
+			continue
+		}
+		nodeID := st.ID
+		kind := "work"
+		role := RoleWorker
+		fallback := coordinator
+		if st.Kind == StageReview || strings.Contains(strings.ToLower(st.Name), "review") {
+			kind = "review"
+			role = RoleReviewer
+			fallback = reviewer
+		}
+
+		// Evaluate applicability rules (REQ-OR-04, AC-OR-07).
+		skip, ruleID, skipReason := EvaluateApplicability(st, taskType, brief)
+
+		var assignee, choiceID, profID, provID, modID, acctLabel, acctRef, devID, assignReason string
+		var pinned bool
+		if !skip {
+			var rp *RolePolicy
+			if st.RolePolicies != nil {
+				rp = st.RolePolicies[role]
+			}
+			override := overrides[st.ID]
+			resolved, _, err := ResolveStageAssignment(rp, catalog, s.LocalDeviceID(), brief, override, "", "", fallback)
+			if err == nil {
+				assignee = resolved.ProfileID
+				if resolved.AgentName != "" {
+					assignee = resolved.AgentName
+				}
+				if assignee == "" {
+					assignee = fallback
+				}
+				choiceID = resolved.ChoiceID
+				profID = resolved.ProfileID
+				provID = resolved.ProviderID
+				modID = resolved.ModelID
+				acctLabel = resolved.AccountLabel
+				acctRef = resolved.AccountRef
+				devID = resolved.DeviceID
+				assignReason = resolved.Reason
+				pinned = resolved.Pinned
+			} else {
+				assignee = fallback
+			}
+		} else {
+			assignee = ""
+		}
+
+		nodeTitle := st.Name
+		if kind == "work" && workStageCount == 1 && st.Kind == StageInProgress {
+			nodeTitle = title
+		} else if kind == "review" && st.Kind == StageReview {
+			nodeTitle = "Review"
+		}
+
+		sameAgentRev := false
+		if kind == "work" && !skip && assignee != "" {
+			workAssignees = append(workAssignees, assignee)
+		} else if kind == "review" && !skip && assignee != "" {
+			for _, wa := range workAssignees {
+				if sameAgentIdentity(wa, assignee) {
+					sameAgentRev = true
+					break
+				}
+			}
+		}
+
+		node := PlanNode{
+			ID:               nodeID,
+			Title:            nodeTitle,
+			Kind:             kind,
+			StageID:          st.ID,
+			State:            NodePending,
+			Assignee:         assignee,
+			Role:             role,
+			ChoiceID:         choiceID,
+			ProfileID:        profID,
+			ProviderID:       provID,
+			ModelID:          modID,
+			AccountLabel:     acctLabel,
+			AccountRef:       acctRef,
+			DeviceID:         devID,
+			AssignmentReason: assignReason,
+			Pinned:           pinned,
+			SameAgentReview:  sameAgentRev,
+			DependsOn:        []string{},
+			Goal:             brief,
+			Instructions:     st.Instructions,
+			Checks:           cloneJSON(st.Gates),
+			RetryLimit:       1,
+		}
+		if skip {
+			node.State = NodeSkipped
+			node.Reason = skipReason
+			node.RuleID = ruleID
+			node.Actor = actor
+			node.PlanRevision = 1
+			node.At = now.Format(time.RFC3339)
+		}
+		if prevID != "" {
+			node.DependsOn = []string{prevID}
+			edges = append(edges, PlanEdge{From: prevID, To: nodeID, Kind: EdgeOrder})
+		}
+		nodes = append(nodes, node)
+		prevID = nodeID
+	}
+
+	if len(nodes) == 0 {
+		nodes = append(nodes, PlanNode{
+			ID:         "execute",
+			Title:      title,
+			Kind:       "work",
+			StageID:    StageInProgress,
+			State:      NodePending,
+			Assignee:   coordinator,
+			Role:       RoleWorker,
+			DependsOn:  []string{},
+			Goal:       brief,
+			RetryLimit: 1,
+		})
+	}
+	return Plan{
+		Revision: 1,
+		Goal:     brief,
+		Nodes:    nodes,
+		Edges:    edges,
+	}
+}
+
+func sameAgentIdentity(a, b string) bool {
+	na := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(a)), "lana-")
+	nb := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(b)), "lana-")
+	return na != "" && na == nb
+}
+
+// PreviewTaskAction previews consequences before moving active/unverified work,
+// revising a graph or canceling a task (REQ-OR-05, REQ-OR-07, REQ-OR-24).
+func (s *Service) PreviewTaskAction(ctx context.Context, scope Scope, taskID, actor string, req TaskActionRequest) (Preview, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return Preview{}, err
+	}
+	if actor == "" {
+		actor = "owner"
+	}
+	task, err := s.store.GetTask(ctx, scope.Key(), taskID)
+	if err != nil {
+		return Preview{}, err
+	}
+	if req.ExpectedRevision > 0 && task.Revision != req.ExpectedRevision {
+		return Preview{}, codedErr(ErrStaleRevision, "stale_revision", fmt.Sprintf("task revision %d does not match expected %d", task.Revision, req.ExpectedRevision), map[string]any{"current_revision": task.Revision})
+	}
+
+	scopeTasks, _, err := s.store.ListTasks(ctx, scope.Key())
+	if err != nil {
+		return Preview{}, err
+	}
+	var affected []string
+	var warnings []string
+	details := map[string]any{"action": req.Action}
+
+	switch req.Action {
+	case "set_done_when", "propose_done_when":
+		if err := task.editDoneWhen(req, actor, s.now().UTC()); err != nil {
+			return Preview{}, err
+		}
+		details["done_when"] = req.DoneWhen
+		affected = append(affected, task.ID)
+	case "cancel":
+		affected = append(affected, task.ID)
+		for _, other := range scopeTasks {
+			if other.ParentTaskID == task.ID || slices.Contains(other.DependsOnTasks, task.ID) {
+				affected = append(affected, other.ID)
+				warnings = append(warnings, fmt.Sprintf("dependent/child task %s (%s) will be blocked if required outputs are missing", other.ID, other.Title))
+			}
+		}
+		for _, att := range task.Attempts {
+			if att.State == "running" {
+				warnings = append(warnings, fmt.Sprintf("active attempt %s on node %s will be signaled to stop", att.ID, att.NodeID))
+			}
+		}
+		details["preserves_worktrees"] = true
+	case "move":
+		stages, _, _ := s.resolveStagesForScope(ctx, scope, task.BoardID)
+		if req.StageID == StageDone || stageKindOf(stages, req.StageID) == StageDone {
+			if ok, reason, gateDetails := CheckRequiredGates(task, stages); !ok {
+				warnings = append(warnings, reason)
+				details["blocked_by"] = gateDetails
+			}
+		}
+		if task.State == TaskRunning {
+			warnings = append(warnings, "task currently has active running work")
+		}
+		affected = append(affected, task.ID)
+	case "revise_plan":
+		if req.Plan != nil {
+			planCopy := cloneJSON(*req.Plan)
+			if err := ValidatePlan(&planCopy); err != nil {
+				return Preview{}, err
+			}
+			for _, n := range task.Plan.Nodes {
+				if n.State == NodeRunning {
+					warnings = append(warnings, fmt.Sprintf("running node %s may be superseded if modified", n.ID))
+				}
+			}
+		}
+		affected = append(affected, task.ID)
+	default:
+		affected = append(affected, task.ID)
+	}
+
+	now := s.now().UTC()
+	prev := Preview{
+		ID:            newID("prev"),
+		ScopeKey:      scope.Key(),
+		Kind:          "task_action",
+		TargetID:      taskID,
+		Actor:         actor,
+		PayloadHash:   hashPayload(struct{ Action, StageID, NodeID string }{req.Action, req.StageID, req.NodeID}),
+		Revisions:     map[string]int{"task:" + task.ID: task.Revision},
+		AffectedTasks: affected,
+		Warnings:      warnings,
+		Summary:       fmt.Sprintf("Preview %s on task %s (%d warning(s))", req.Action, task.ID, len(warnings)),
+		Details:       details,
+		ExpiresAt:     now.Add(15 * time.Minute),
+		CreatedAt:     now,
+	}
+	if err := s.store.SavePreview(ctx, prev); err != nil {
+		return Preview{}, err
+	}
+	return prev, nil
+}
+
+// PerformTaskAction executes a validated task mutation with command_id
+// idempotency, expected_revision checking, gate enforcement and atomic event
+// publication (api-contract.md).
+func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, actor string, req TaskActionRequest) (Task, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return Task{}, err
+	}
+	if actor == "" {
+		actor = "owner"
+	}
+
+	mu := s.scopeMutex(scope.Key())
+	mu.Lock()
+
+	payloadHash := hashPayload(req)
+	if req.CommandID != "" {
+		if rec, found, err := s.store.GetCommand(ctx, scope.Key(), req.CommandID); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		} else if found {
+			mu.Unlock()
+			if rec.Actor != actor {
+				return Task{}, codedErr(ErrForbidden, "forbidden", "command_id belongs to another actor", nil)
+			}
+			if rec.PayloadHash != payloadHash {
+				return Task{}, codedErr(ErrCommandConflict, "command_conflict", "command_id already used with different payload", nil)
+			}
+			var saved Task
+			if json.Unmarshal(rec.Response, &saved) == nil {
+				return saved, nil
+			}
+		}
+	}
+
+	task, err := s.store.GetTask(ctx, scope.Key(), taskID)
+	if err != nil {
+		mu.Unlock()
+		return Task{}, err
+	}
+	if req.ExpectedRevision > 0 && task.Revision != req.ExpectedRevision {
+		mu.Unlock()
+		return Task{}, codedErr(ErrStaleRevision, "stale_revision", fmt.Sprintf("task revision %d does not match expected %d", task.Revision, req.ExpectedRevision), map[string]any{"current_revision": task.Revision})
+	}
+	if req.PreviewID != "" {
+		prev, err := s.store.GetPreview(ctx, scope.Key(), req.PreviewID)
+		if err != nil || prev.Actor != actor || prev.TargetID != taskID || s.now().UTC().After(prev.ExpiresAt) || prev.Revisions["task:"+task.ID] != task.Revision {
+			mu.Unlock()
+			return Task{}, codedErr(ErrStalePreview, "stale_preview", "preview is stale or invalid; generate a fresh preview", nil)
+		}
+	}
+
+	stages, _, _ := s.resolveStagesForScope(ctx, scope, task.BoardID)
+	now := s.now().UTC()
+	prevRev := task.Revision
+	var events []Event
+	dispatchAfter := false
+	var cancelAttemptIDs []string
+	var remoteCancels []Attempt
+
+	switch req.Action {
+	case "set_done_when", "propose_done_when":
+		if err := task.editDoneWhen(req, actor, now); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		dispatchAfter = task.State == TaskQueued
+		events = append(events, taskEvent(scope, task, "task."+req.Action, actor, map[string]any{"plan_revision": task.PlanRevision}, now))
+
+	case "request_evidence":
+		previousOutcome := task.Outcome
+		if err := task.requestEvidence(req.EvidenceRequests, stages, now); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		dispatchAfter = task.State == TaskQueued
+		events = append(events, taskEvent(scope, task, "evidence.requested", actor, map[string]any{"plan_revision": task.PlanRevision, "previous_outcome": previousOutcome}, now))
+	case "start":
+		if hasPendingDecision(task.Decisions, "plan_approval") {
+			mu.Unlock()
+			return Task{}, codedErr(ErrGatePending, "gate_pending", "plan approval required before starting", nil)
+		}
+		if task.State == TaskCanceled {
+			mu.Unlock()
+			return Task{}, codedErr(ErrControlConflict, "task_canceled", "cannot start a canceled task", nil)
+		}
+		task.State = TaskQueued
+		task.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
+		events = append(events, taskEvent(scope, task, "task.started", actor, map[string]any{"stage_id": task.StageID}, now))
+		dispatchAfter = true
+
+	case "move":
+		if strings.TrimSpace(req.StageID) == "" {
+			mu.Unlock()
+			return Task{}, codedErr(ErrInvalidInput, "invalid_request", "stage_id is required for move", nil)
+		}
+		if task.State == TaskCanceled {
+			mu.Unlock()
+			return Task{}, codedErr(ErrControlConflict, "task_canceled", "canceled is a terminal outcome separate from board columns", nil)
+		}
+		if !stageExists(stages, req.StageID) {
+			mu.Unlock()
+			return Task{}, codedErr(ErrInvalidInput, "unknown_stage", fmt.Sprintf("stage %q does not exist on this board/policy", req.StageID), nil)
+		}
+		targetKind := stageKindOf(stages, req.StageID)
+		if (targetKind == StageInProgress || targetKind == StageReview || targetKind == StageDone) && hasPendingDecision(task.Decisions, "plan_approval") {
+			mu.Unlock()
+			return Task{}, codedErr(ErrGatePending, "gate_pending", "plan approval required before moving into execution", nil)
+		}
+		// Moving to Done ALWAYS enforces all applicable required gates (REQ-OR-05, AC-OR-13).
+		if req.StageID == StageDone || targetKind == StageDone {
+			if ok, reason, details := CheckRequiredGates(task, stages); !ok {
+				mu.Unlock()
+				return Task{}, codedErr(ErrGatePending, "gate_pending", reason, details)
+			}
+			task.State = TaskDone
+			if task.Outcome == "" {
+				task.Outcome = "completed"
+			}
+		} else if targetKind == StageInProgress {
+			task.State = TaskQueued
+			dispatchAfter = true
+		} else if targetKind == StageReview {
+			task.State = TaskReviewing
+		} else if targetKind == StageNeedYou {
+			task.ReturnStageID = task.StageID
+			task.State = TaskNeedsInput
+		}
+		oldStage := task.StageID
+		task.StageID = req.StageID
+		events = append(events, taskEvent(scope, task, "task.moved", actor, map[string]any{"from": oldStage, "to": req.StageID}, now))
+
+	case "skip":
+		if strings.TrimSpace(req.NodeID) == "" {
+			mu.Unlock()
+			return Task{}, codedErr(ErrInvalidInput, "invalid_request", "node_id is required for skip", nil)
+		}
+		if strings.TrimSpace(req.Reason) == "" {
+			mu.Unlock()
+			return Task{}, codedErr(ErrInvalidInput, "invalid_request", "skip requires a reason", nil)
+		}
+		idx := findNodeIndex(task.Plan.Nodes, req.NodeID)
+		if idx < 0 {
+			mu.Unlock()
+			return Task{}, codedErr(ErrNotFound, "node_not_found", fmt.Sprintf("node %q not found", req.NodeID), nil)
+		}
+		node := &task.Plan.Nodes[idx]
+		// A user-approved skip cannot implicitly waive required verification gates (REQ-OR-05, AC-OR-07)!
+		for _, g := range node.Checks {
+			if g.Required && (g.Kind == "agent_review" || g.Kind == "human_approval" || g.Kind == "automated_check") {
+				if !gateSatisfied(task, node.ID, node.CandidateRef, g) {
+					mu.Unlock()
+					return Task{}, codedErr(ErrGatePending, "gate_pending", fmt.Sprintf("cannot skip %q: required verification %q cannot be waived", node.Title, g.Name), map[string]any{
+						"node_id": node.ID,
+						"gate_id": g.ID,
+					})
+				}
+			}
+		}
+		node.State = NodeSkipped
+		node.Reason = req.Reason
+		node.RuleID = req.RuleID
+		node.Actor = actor
+		node.PlanRevision = task.PlanRevision
+		node.At = now.Format(time.RFC3339)
+		events = append(events, taskEvent(scope, task, "node.skipped", actor, map[string]any{
+			"node_id":       node.ID,
+			"reason":        req.Reason,
+			"rule_id":       req.RuleID,
+			"plan_revision": task.PlanRevision,
+		}, now))
+		dispatchAfter = true
+
+	case "revise_plan", "chat_revise":
+		if task.State == TaskCanceled {
+			mu.Unlock()
+			return Task{}, codedErr(ErrControlConflict, "task_canceled", "cannot revise a canceled task", nil)
+		}
+		var newPlan Plan
+		if req.Plan != nil {
+			newPlan = cloneJSON(*req.Plan)
+			for i := range newPlan.Nodes {
+				// Worktree facts come from the daemon's own record, never from the caller.
+				n, old := &newPlan.Nodes[i], PlanNode{}
+				if idx := findNodeIndex(task.Plan.Nodes, n.ID); idx >= 0 {
+					old = task.Plan.Nodes[idx]
+				}
+				n.WorktreePath, n.WorktreeBranch, n.TaskOwnedWorktree = old.WorktreePath, old.WorktreeBranch, old.TaskOwnedWorktree
+			}
+		} else if strings.TrimSpace(req.ChatInstruction) != "" {
+			newPlan = applyChatGraphEdit(task.Plan, req.NodeID, req.ChatInstruction, task.Reviewer)
+		} else {
+			mu.Unlock()
+			return Task{}, codedErr(ErrInvalidInput, "invalid_request", "plan or chat_instruction is required", nil)
+		}
+		if err := ValidatePlan(&newPlan); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		task.PlanRevision++
+		newPlan.Revision = task.PlanRevision
+		// Mark in-flight attempts whose nodes were changed/removed as superseded without discarding results.
+		newNodeMap := map[string]PlanNode{}
+		for _, n := range newPlan.Nodes {
+			newNodeMap[n.ID] = n
+		}
+		for i := range task.Attempts {
+			if task.Attempts[i].State == "running" || task.Attempts[i].State == "queued" {
+				if _, exists := newNodeMap[task.Attempts[i].NodeID]; !exists {
+					task.Attempts[i].State = "superseded"
+					task.Attempts[i].ReconciliationStatus = "pending"
+				}
+			}
+		}
+		if len(task.DoneWhen) > 0 {
+			if err := validateDoneWhen(task.DoneWhen, &newPlan); err != nil {
+				mu.Unlock()
+				return Task{}, err
+			}
+		}
+		task.Plan = newPlan
+		task.syncDoneWhen()
+		task.invalidateChangedEvidence()
+		events = append(events, taskEvent(scope, task, "plan.revised", actor, map[string]any{"plan_revision": task.PlanRevision, "reason": req.Reason}, now))
+		if task.State == TaskRunning || task.State == TaskQueued || task.State == TaskReviewing {
+			dispatchAfter = true
+		}
+
+	case "steer":
+		attIdx := findTargetAttempt(task.Attempts, req.AttemptID, req.NodeID)
+		if attIdx < 0 {
+			mu.Unlock()
+			return Task{}, codedErr(ErrNotFound, "attempt_not_found", "no active attempt found to steer", nil)
+		}
+		att := &task.Attempts[attIdx]
+		if att.InputOwner == InputOwnerOwner {
+			mu.Unlock()
+			return Task{}, codedErr(ErrControlConflict, "control_conflict", "owner holds exclusive input control; give back before steering", map[string]any{"attempt_id": att.ID})
+		}
+		if err := s.steerLiveAttempt(ctx, att.ID, req.Message); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		events = append(events, taskEvent(scope, task, "attempt.steered", actor, map[string]any{"attempt_id": att.ID, "node_id": att.NodeID}, now))
+
+	case "take_over":
+		attIdx := findTargetAttempt(task.Attempts, req.AttemptID, req.NodeID)
+		if attIdx < 0 {
+			mu.Unlock()
+			return Task{}, codedErr(ErrNotFound, "attempt_not_found", "no active attempt found to take over", nil)
+		}
+		att := &task.Attempts[attIdx]
+		if err := s.takeOverLiveAttempt(ctx, att.ID); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		att.InputOwner = InputOwnerOwner
+		if nIdx := findNodeIndex(task.Plan.Nodes, att.NodeID); nIdx >= 0 {
+			task.Plan.Nodes[nIdx].InputOwner = InputOwnerOwner
+		}
+		events = append(events, taskEvent(scope, task, "attempt.taken_over", actor, map[string]any{"attempt_id": att.ID, "node_id": att.NodeID}, now))
+
+	case "give_back":
+		attIdx := findTargetAttempt(task.Attempts, req.AttemptID, req.NodeID)
+		if attIdx < 0 {
+			mu.Unlock()
+			return Task{}, codedErr(ErrNotFound, "attempt_not_found", "no active attempt found to give back", nil)
+		}
+		att := &task.Attempts[attIdx]
+		if err := s.giveBackLiveAttempt(ctx, att.ID); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		att.InputOwner = InputOwnerCoordinator
+		att.ReconciliationStatus = "reconciled"
+		// Reconcile manual edits made while owner had control (REQ-OR-26, AC-OR-12).
+		if att.WorktreePath != "" && s.workspace != nil {
+			newRef := s.workspace.HeadSHA(ctx, att.WorktreePath)
+			if newRef != "" && newRef != att.CandidateRef {
+				att.CandidateRef = newRef
+				if nIdx := findNodeIndex(task.Plan.Nodes, att.NodeID); nIdx >= 0 {
+					task.Plan.Nodes[nIdx].CandidateRef = newRef
+				}
+				InvalidateEvidenceForNode(&task, att.NodeID, now)
+			}
+		}
+		if nIdx := findNodeIndex(task.Plan.Nodes, att.NodeID); nIdx >= 0 {
+			task.Plan.Nodes[nIdx].InputOwner = InputOwnerCoordinator
+		}
+		events = append(events, taskEvent(scope, task, "attempt.given_back", actor, map[string]any{"attempt_id": att.ID, "node_id": att.NodeID, "candidate_ref": att.CandidateRef}, now))
+		dispatchAfter = true
+
+	case "stop_attempt":
+		// Stop attempt terminates ONLY the target attempt; it does NOT cancel the task (REQ-OR-26, AC-OR-12).
+		attIdx := findTargetAttempt(task.Attempts, req.AttemptID, req.NodeID)
+		if attIdx < 0 {
+			mu.Unlock()
+			return Task{}, codedErr(ErrNotFound, "attempt_not_found", "no active attempt found to stop", nil)
+		}
+		att := &task.Attempts[attIdx]
+		att.State = "canceled"
+		att.Error = "stopped by owner"
+		att.EndedAt = &now
+		cancelAttemptIDs = append(cancelAttemptIDs, att.ID)
+		if att.DeviceID != "" && att.DeviceID != s.LocalDeviceID() {
+			remoteCancels = append(remoteCancels, *att)
+		}
+		if nIdx := findNodeIndex(task.Plan.Nodes, att.NodeID); nIdx >= 0 {
+			task.Plan.Nodes[nIdx].State = NodePending
+			task.Plan.Nodes[nIdx].Reason = "attempt stopped by owner"
+		}
+		task.State = TaskNeedsInput
+		task.ReturnStageID = task.StageID
+		task.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+		events = append(events, taskEvent(scope, task, "attempt.stopped", actor, map[string]any{"attempt_id": att.ID, "node_id": att.NodeID}, now))
+
+	case "retry":
+		if task.State == TaskCanceled || task.State == TaskCanceling {
+			mu.Unlock()
+			return Task{}, codedErr(ErrControlConflict, "task_canceled", "never retry a canceled task", nil)
+		}
+		targetNode := req.NodeID
+		if targetNode == "" {
+			for _, n := range task.Plan.Nodes {
+				if n.State == NodeFailed || n.State == NodeNeedsInput {
+					targetNode = n.ID
+					break
+				}
+			}
+		}
+		idx := findNodeIndex(task.Plan.Nodes, targetNode)
+		if idx < 0 {
+			mu.Unlock()
+			return Task{}, codedErr(ErrNotFound, "node_not_found", "no retryable node found", nil)
+		}
+		node := &task.Plan.Nodes[idx]
+		if node.SideEffectRisk {
+			mu.Unlock()
+			return Task{}, codedErr(ErrControlConflict, "reconcile_required", "node carries external side-effect risk; reconcile before retrying", map[string]any{"node_id": node.ID})
+		}
+		if req.ChoiceOverride != "" {
+			node.ChoiceID = req.ChoiceOverride
+			node.Pinned = true
+		}
+		if req.DeviceID != "" {
+			node.DeviceID = req.DeviceID
+		}
+		node.State = NodePending
+		node.Reason = ""
+		task.State = TaskQueued
+		task.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
+		events = append(events, taskEvent(scope, task, "node.retried", actor, map[string]any{"node_id": node.ID}, now))
+		dispatchAfter = true
+
+	case "cancel":
+		// Idempotent if already canceled (REQ-OR-07, AC-OR-05).
+		if task.State == TaskCanceled {
+			mu.Unlock()
+			task.AllowedActions = s.computeAllowedActions(task)
+			task.NormalizeSlices()
+			return task, nil
+		}
+		// Fence all pending/queued work atomically, signal active local/remote attempts.
+		remoteNodes := map[string]bool{}
+		for i := range task.Attempts {
+			att := &task.Attempts[i]
+			if att.State == "running" || att.State == "queued" || att.State == "canceling" {
+				if att.DeviceID != "" && att.DeviceID != s.LocalDeviceID() {
+					att.State = "canceling"
+					remoteCancels = append(remoteCancels, *att)
+					remoteNodes[att.NodeID] = true
+				} else {
+					att.State = "canceled"
+					att.EndedAt = &now
+					cancelAttemptIDs = append(cancelAttemptIDs, att.ID)
+				}
+			}
+		}
+		for i := range task.Plan.Nodes {
+			n := &task.Plan.Nodes[i]
+			if !n.State.IsTerminal() {
+				if remoteNodes[n.ID] {
+					n.State = NodeCanceling
+				} else {
+					n.State = NodeCanceled
+				}
+				n.Reason = req.Reason
+				if n.Reason == "" {
+					n.Reason = "canceled by owner"
+				}
+			}
+		}
+		for i := range task.Decisions {
+			if task.Decisions[i].Status == "pending" {
+				task.Decisions[i].Status = "invalidated"
+			}
+		}
+		if len(remoteCancels) > 0 {
+			// Retain last column and show canceling until remote peer reconnects & reconciles (AC-OR-20).
+			task.State = TaskCanceling
+			task.Reason = req.Reason
+			if task.Reason == "" {
+				task.Reason = "canceling: waiting for remote cancellation confirmation"
+			}
+			events = append(events, taskEvent(scope, task, "task.canceling", actor, map[string]any{"reason": task.Reason}, now))
+		} else {
+			task.State = TaskCanceled
+			task.Outcome = "canceled"
+			task.Reason = req.Reason
+			if task.Reason == "" {
+				task.Reason = "canceled by owner"
+			}
+			events = append(events, taskEvent(scope, task, "task.canceled", actor, map[string]any{"reason": task.Reason}, now))
+		}
+
+	case "reopen":
+		if task.State != TaskDone && task.State != TaskFailed {
+			mu.Unlock()
+			return Task{}, codedErr(ErrControlConflict, "cannot_reopen", fmt.Sprintf("cannot reopen task in state %s", task.State), nil)
+		}
+		var targets []string
+		if req.NodeID != "" {
+			if findNodeIndex(task.Plan.Nodes, req.NodeID) < 0 {
+				mu.Unlock()
+				return Task{}, codedErr(ErrNotFound, "node_not_found", fmt.Sprintf("node %q not found", req.NodeID), nil)
+			}
+			targets = []string{req.NodeID}
+		} else {
+			targets = reopenTargets(task.Plan)
+		}
+		priorOutcome := task.Outcome
+		task.PlanRevision++
+		task.Plan.Revision = task.PlanRevision
+		allAffected := map[string]bool{}
+		targetSet := map[string]bool{}
+		for _, targetID := range targets {
+			targetSet[targetID] = true
+			allAffected[targetID] = true
+			for _, desc := range InvalidateEvidenceForNode(&task, targetID, now) {
+				allAffected[desc] = true
+			}
+		}
+		for i := range task.Plan.Nodes {
+			n := &task.Plan.Nodes[i]
+			if !allAffected[n.ID] {
+				continue
+			}
+			if n.State == NodeSkipped && !targetSet[n.ID] {
+				continue
+			}
+			n.State = NodePending
+			n.RetryCount = 0
+			if n.Kind == "work" && n.CandidateRef != "" {
+				n.ResumeRef = n.CandidateRef
+			}
+			n.CandidateRef = ""
+			n.WorktreePath = ""
+			n.WorktreeBranch = ""
+			n.TaskOwnedWorktree = false
+			n.Outputs = nil
+			if targetSet[n.ID] {
+				n.Reason = ""
+			}
+		}
+		task.reopenDoneWhen(allAffected, true)
+		ts := now.UTC()
+		for i := range task.Artifacts {
+			a := &task.Artifacts[i]
+			if a.Valid && (targetSet[a.ProducerNode] || a.Name == "verified_changes") {
+				a.Valid = false
+				a.InvalidatedAt = &ts
+			}
+		}
+		for i := range task.Decisions {
+			d := &task.Decisions[i]
+			if d.Status == "pending" || (d.Status == "resolved" && d.NodeID == "" && (d.Kind == "gate_approval" || d.Kind == "publish_approval")) {
+				d.Status = "invalidated"
+			}
+		}
+		task.Outcome = ""
+		task.Reason = ""
+		task.ReturnStageID = ""
+		task.CandidateWorktree = ""
+		task.CandidateBranch = ""
+		task.CandidateRef = ""
+		task.ChangedFiles = nil
+		task.ChangedAdded = 0
+		task.ChangedDeleted = 0
+		task.ReviewRound = 0
+		task.Findings = nil
+		task.PreviousCandidate = ""
+		task.RepairCount = 0
+		task.RepairPending = false
+		task.ReopenReason = RedactSensitive(strings.TrimSpace(req.Reason))
+		if task.Autonomy == AutonomyAskFirst || len(targets) == 0 {
+			task.State = TaskTodo
+			task.StageID = findStageByKind(stages, StageTodo, StageTodo)
+		} else {
+			task.State = TaskQueued
+			task.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
+			dispatchAfter = true
+		}
+		events = append(events, taskEvent(scope, task, "task.reopened", actor, map[string]any{
+			"prior_outcome": priorOutcome,
+			"reason":        task.ReopenReason,
+			"plan_revision": task.PlanRevision,
+			"nodes":         targets,
+		}, now))
+
+	case "record_artifact":
+		if req.Artifact == nil || strings.TrimSpace(req.Artifact.Name) == "" {
+			mu.Unlock()
+			return Task{}, codedErr(ErrInvalidInput, "invalid_request", "artifact with name is required", nil)
+		}
+		art := *req.Artifact
+		if art.ID == "" {
+			art.ID = newID("art")
+		}
+		art.TaskID = task.ID
+		art.ScopeKey = scope.Key()
+		art.Valid = true
+		art.CreatedAt = now
+		// Supersede older versions of the same artifact and invalidate approvals bound to old asset (REQ-OR-13, AC-OR-10).
+		maxVer := 0
+		for i := range task.Artifacts {
+			if task.Artifacts[i].Name == art.Name {
+				if task.Artifacts[i].Version > maxVer {
+					maxVer = task.Artifacts[i].Version
+				}
+				if task.Artifacts[i].Valid {
+					task.Artifacts[i].Valid = false
+					task.Artifacts[i].SupersededBy = art.ID
+					task.Artifacts[i].InvalidatedAt = &now
+				}
+			}
+		}
+		art.Version = maxVer + 1
+		task.Artifacts = append(task.Artifacts, art)
+		if art.ProducerNode != "" {
+			if idx := findNodeIndex(task.Plan.Nodes, art.ProducerNode); idx >= 0 && art.CandidateRef != "" {
+				task.Plan.Nodes[idx].CandidateRef = art.CandidateRef
+			}
+			InvalidateEvidenceForNode(&task, art.ProducerNode, now)
+		}
+		// Replacing an approved asset invalidates prior approvals for it (AC-OR-10).
+		if maxVer > 0 {
+			for i := range task.Decisions {
+				if task.Decisions[i].Status == "resolved" && (task.Decisions[i].Kind == "publish_approval" || task.Decisions[i].Kind == "gate_approval") {
+					task.Decisions[i].Status = "invalidated"
+				}
+			}
+		}
+		events = append(events, taskEvent(scope, task, "artifact.recorded", actor, map[string]any{"artifact_id": art.ID, "name": art.Name, "version": art.Version}, now))
+
+	case "record_check":
+		if req.Check == nil || strings.TrimSpace(req.Check.Name) == "" {
+			mu.Unlock()
+			return Task{}, codedErr(ErrInvalidInput, "invalid_request", "check with name is required", nil)
+		}
+		chk := *req.Check
+		chk.Diagnostic = RedactSensitive(chk.Diagnostic)
+		if chk.ID == "" {
+			chk.ID = newID("chk")
+		}
+		chk.TaskID = task.ID
+		chk.CreatedAt = now
+		if chk.Reviewer == "" {
+			chk.Reviewer = actor
+		}
+		// Enforce independent review: a worker's self-report cannot approve its own work (REQ-OR-12, AC-OR-08)!
+		if chk.Kind == "agent_review" && chk.Status == "passed" {
+			if idx := findNodeIndex(task.Plan.Nodes, chk.NodeID); idx >= 0 {
+				if task.Plan.Nodes[idx].Assignee != "" && task.Plan.Nodes[idx].Assignee == chk.Reviewer {
+					mu.Unlock()
+					return Task{}, codedErr(ErrForbidden, "self_approval_forbidden", "a worker cannot approve its own work; independent reviewer required", map[string]any{"node_id": chk.NodeID, "assignee": task.Plan.Nodes[idx].Assignee})
+				}
+			}
+		}
+		task.Checks = append(task.Checks, chk)
+		if chk.Status == "failed" && chk.NodeID != "" {
+			InvalidateEvidenceForNode(&task, chk.NodeID, now)
+			if idx := findNodeIndex(task.Plan.Nodes, chk.NodeID); idx >= 0 {
+				task.Plan.Nodes[idx].State = NodeFailed
+				task.Plan.Nodes[idx].Reason = chk.Diagnostic
+			}
+			task.State = TaskNeedsInput
+			task.ReturnStageID = task.StageID
+			task.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+		}
+		events = append(events, taskEvent(scope, task, "check.recorded", actor, map[string]any{"check_id": chk.ID, "status": chk.Status, "node_id": chk.NodeID}, now))
+
+	case "git_commit":
+		ctx = s.evidence.gitContext(ctx, task.ID)
+		settings, _ := s.loadOrDefaultSettings(ctx, scope)
+		isOwnerActor := actor == "owner" || strings.HasPrefix(actor, "owner:")
+		if !settings.Git.AutoCommit && !isOwnerActor && !slices.Contains(req.CallerPermissions, "git.commit") {
+			mu.Unlock()
+			return Task{}, codedErr(ErrPermissionDenied, "forbidden", "explicit authority required for git commit", nil)
+		}
+		dir := task.Workspace
+		if req.NodeID != "" {
+			for i := len(task.Attempts) - 1; i >= 0; i-- {
+				a := task.Attempts[i]
+				if a.NodeID == req.NodeID && a.TaskOwnedWorktree && a.WorktreePath != "" {
+					dir = a.WorktreePath
+					break
+				}
+			}
+		}
+		if strings.TrimSpace(dir) == "" {
+			mu.Unlock()
+			return Task{}, codedErr(ErrInvalidInput, "missing_workspace", "task has no bound workspace for git commit", nil)
+		}
+		msg := req.CommitMessage
+		if msg == "" {
+			msg = "Lana task: " + task.Title
+		}
+		sha, err := s.workspace.CommitChanges(ctx, dir, msg)
+		if err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		events = append(events, taskEvent(scope, task, "git.committed", actor, map[string]any{"candidate_ref": sha, "dir": dir}, now))
+
+	case "git_integrate":
+		settings, _ := s.loadOrDefaultSettings(ctx, scope)
+		isOwnerActor := actor == "owner" || strings.HasPrefix(actor, "owner:")
+		if settings.Git.RequireAuthority && !settings.Git.DirectIntegrate && !isOwnerActor && !slices.Contains(req.CallerPermissions, "git.integrate") {
+			mu.Unlock()
+			return Task{}, codedErr(ErrPermissionDenied, "forbidden", "explicit authority required for git integration", nil)
+		}
+		dir := task.Workspace
+		if strings.TrimSpace(dir) == "" {
+			mu.Unlock()
+			return Task{}, codedErr(ErrInvalidInput, "missing_workspace", "task has no bound workspace for git integration", nil)
+		}
+		branch := ""
+		if req.Meta != nil {
+			branch = strings.TrimSpace(req.Meta["branch"])
+		}
+		if branch == "" && req.NodeID != "" {
+			for i := len(task.Attempts) - 1; i >= 0; i-- {
+				a := task.Attempts[i]
+				if a.NodeID == req.NodeID && a.TaskOwnedWorktree {
+					branch = a.WorktreeBranch
+					break
+				}
+			}
+		}
+		sha, err := s.workspace.IntegrateWorktree(ctx, dir, branch, req.VerifyCommand)
+		if err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		task.IntegratedRef = sha
+		events = append(events, taskEvent(scope, task, "git.integrated", actor, map[string]any{"branch": branch, "candidate_ref": sha}, now))
+
+	case "git_cleanup":
+		settings, _ := s.loadOrDefaultSettings(ctx, scope)
+		isOwnerActor := actor == "owner" || strings.HasPrefix(actor, "owner:")
+		if settings.Git.RequireAuthority && !settings.Git.CleanupWorktrees && !isOwnerActor && !slices.Contains(req.CallerPermissions, "git.cleanup") {
+			mu.Unlock()
+			return Task{}, codedErr(ErrPermissionDenied, "forbidden", "explicit authority required for worktree cleanup", nil)
+		}
+		if strings.TrimSpace(task.Workspace) == "" {
+			mu.Unlock()
+			return Task{}, codedErr(ErrInvalidInput, "missing_workspace", "task has no bound workspace for worktree cleanup", nil)
+		}
+		wtPath := strings.TrimSpace(req.Meta["worktree_path"])
+		taskOwned, integrated := false, false
+		for _, a := range task.Attempts {
+			if !a.TaskOwnedWorktree || a.WorktreePath == "" || (wtPath != "" && a.WorktreePath != wtPath) || (req.NodeID != "" && a.NodeID != req.NodeID) {
+				continue
+			}
+			wtPath = a.WorktreePath
+			taskOwned = true
+			// The worktree may have gained new commits since integration.
+			if task.IntegratedRef != "" {
+				head := s.workspace.CommitSHA(ctx, wtPath)
+				_, err := s.workspace.gitCmd(ctx, task.Workspace, "merge-base", "--is-ancestor", head, task.IntegratedRef)
+				integrated = err == nil
+			}
+			break
+		}
+		if err := s.workspace.CleanupWorktree(ctx, task.Workspace, wtPath, taskOwned, integrated); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		events = append(events, taskEvent(scope, task, "git.worktree_cleaned", actor, map[string]any{"worktree_path": wtPath}, now))
+
+	default:
+		mu.Unlock()
+		return Task{}, codedErr(ErrInvalidInput, "unknown_action", fmt.Sprintf("unsupported task action %q", req.Action), nil)
+	}
+
+	task.Revision++
+	task.UpdatedAt = now
+	task.Progress = ComputeProgress(task.Plan)
+	task.AllowedActions = s.computeAllowedActions(task)
+	task.NormalizeSlices()
+
+	var cmd *CommandRecord
+	if req.CommandID != "" {
+		respBytes, _ := json.Marshal(task)
+		cmd = &CommandRecord{
+			ScopeKey:    scope.Key(),
+			CommandID:   req.CommandID,
+			Actor:       actor,
+			PayloadHash: payloadHash,
+			StatusCode:  200,
+			Response:    respBytes,
+			CreatedAt:   now,
+		}
+	}
+	cursor, err := s.store.SaveTask(ctx, task, prevRev, events, cmd)
+	mu.Unlock()
+	if err != nil {
+		return Task{}, err
+	}
+	task.Cursor = cursor
+
+	if req.PreviewID != "" {
+		_ = s.store.DeletePreview(ctx, scope.Key(), req.PreviewID)
+	}
+
+	if req.Action == "request_evidence" {
+		s.notifyEvidence(ctx, task, len(req.EvidenceRequests))
+	}
+	// Signal live local & remote attempts outside the scope lock.
+	for _, attID := range cancelAttemptIDs {
+		s.stopLiveAttempt(ctx, attID)
+		s.evidence.cleanupAttempt(task.ID, attID)
+	}
+	for _, ratt := range remoteCancels {
+		if latest, err := s.ReconcileRemoteAttempt(ctx, scope, task.ID, ratt.ID); err == nil {
+			task = latest
+		}
+	}
+
+	if task.State == TaskDone {
+		s.maybeCaptureProjectLearning(ctx, task)
+	}
+	if dispatchAfter && !s.disableAutoExec {
+		s.DispatchReadyNodes(ctx, scope, task.ID)
+		if latest, err := s.GetTask(ctx, scope, task.ID); err == nil {
+			task = latest
+		}
+	}
+	return task, nil
+}
+
+// ResolveDecision resolves a pending decision ONCE across both Projects and
+// Workbench views, enforcing candidate ref binding and concurrency safety
+// (REQ-OR-26, AC-OR-11).
+func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, actor string, req ResolveDecisionRequest) (Task, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return Task{}, err
+	}
+	if actor == "" {
+		actor = "owner"
+	}
+	if strings.TrimSpace(req.DecisionID) == "" || strings.TrimSpace(req.Response) == "" {
+		return Task{}, codedErr(ErrInvalidInput, "invalid_request", "decision_id and response are required", nil)
+	}
+
+	mu := s.scopeMutex(scope.Key())
+	mu.Lock()
+
+	payloadHash := hashPayload(req)
+	if req.CommandID != "" {
+		if rec, found, err := s.store.GetCommand(ctx, scope.Key(), req.CommandID); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		} else if found {
+			mu.Unlock()
+			if rec.Actor != actor {
+				return Task{}, codedErr(ErrForbidden, "forbidden", "command_id belongs to another actor", nil)
+			}
+			if rec.PayloadHash != payloadHash {
+				return Task{}, codedErr(ErrCommandConflict, "command_conflict", "command_id already used with different payload", nil)
+			}
+			var saved Task
+			if json.Unmarshal(rec.Response, &saved) == nil {
+				return saved, nil
+			}
+		}
+	}
+
+	task, err := s.store.GetTask(ctx, scope.Key(), taskID)
+	if err != nil {
+		mu.Unlock()
+		return Task{}, err
+	}
+	if req.ExpectedRevision > 0 && task.Revision != req.ExpectedRevision {
+		mu.Unlock()
+		return Task{}, codedErr(ErrStaleRevision, "stale_revision", fmt.Sprintf("task revision %d does not match expected %d", task.Revision, req.ExpectedRevision), map[string]any{"current_revision": task.Revision})
+	}
+
+	decIdx := -1
+	for i := range task.Decisions {
+		if task.Decisions[i].ID == req.DecisionID {
+			decIdx = i
+			break
+		}
+	}
+	if decIdx < 0 {
+		mu.Unlock()
+		return Task{}, codedErr(ErrNotFound, "decision_not_found", fmt.Sprintf("decision %q not found", req.DecisionID), nil)
+	}
+	dec := &task.Decisions[decIdx]
+	if dec.Status != "pending" {
+		mu.Unlock()
+		return Task{}, codedErr(ErrAlreadyResolved, "already_resolved", fmt.Sprintf("decision %q was already %s", dec.ID, dec.Status), map[string]any{"status": dec.Status, "resolution": dec.Resolution})
+	}
+	if dec.CandidateRef != "" && req.CandidateRef != "" && dec.CandidateRef != req.CandidateRef {
+		mu.Unlock()
+		return Task{}, codedErr(ErrStaleRevision, "stale_candidate", "candidate version changed since this decision was requested", map[string]any{
+			"expected_candidate": dec.CandidateRef,
+			"provided_candidate": req.CandidateRef,
+		})
+	}
+	if len(dec.Choices) > 0 && !slices.Contains(dec.Choices, req.Response) {
+		mu.Unlock()
+		return Task{}, codedErr(ErrInvalidInput, "invalid_choice", fmt.Sprintf("response %q is not in allowed choices %v", req.Response, dec.Choices), nil)
+	}
+	ownerOnly := dec.Kind == "plan_approval" || dec.Kind == "gate_approval" || dec.Kind == "publish_approval" || dec.Kind == "reconcile_uncertain"
+	// The owner's linked laptops may answer a plan approval, no other owner decision.
+	linkedPlan := dec.Kind == "plan_approval" && strings.HasPrefix(actor, "peer:")
+	if (ownerOnly || req.Response == "waive" || req.Response == "accept") && !ownerAction(actor) && !linkedPlan {
+		mu.Unlock()
+		return Task{}, codedErr(ErrForbidden, "forbidden", fmt.Sprintf("only the owner may %s a decision", req.Response), nil)
+	}
+
+	now := s.now().UTC()
+	dec.Status = "resolved"
+	dec.Resolution = req.Response
+	dec.Actor = actor
+	dec.Comment = req.Comment
+	dec.ResolvedAt = &now
+
+	stages, _, _ := s.resolveStagesForScope(ctx, scope, task.BoardID)
+	prevRev := task.Revision
+	dispatchAfter := false
+	events := []Event{
+		taskEvent(scope, task, "decision.resolved", actor, map[string]any{
+			"decision_id": dec.ID,
+			"kind":        dec.Kind,
+			"response":    req.Response,
+		}, now),
+	}
+
+	var confirmed *Attempt
+	response := req.Response
+	if handled, dispatch, err := s.resolveDoneWhen(ctx, &task, dec, actor, stages, &events, now); handled {
+		if err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		dispatchAfter = dispatch
+		response = ""
+	}
+	switch response {
+	case "waive":
+		dispatch, err := s.waiveEvidence(ctx, &task, *dec, stages, &events, now)
+		if err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		dispatchAfter = dispatch
+	case "cancel":
+		task.State = TaskCanceled
+		task.Outcome = "canceled"
+		task.Reason = "canceled via decision " + dec.ID
+		for i := range task.Plan.Nodes {
+			if !task.Plan.Nodes[i].State.IsTerminal() {
+				task.Plan.Nodes[i].State = NodeCanceled
+			}
+		}
+		events = append(events, taskEvent(scope, task, "task.canceled", actor, map[string]any{"reason": task.Reason}, now))
+
+	case "close":
+		if dec.Kind == "no_applicable_steps" {
+			task.State = TaskDone
+			task.StageID = findStageByKind(stages, StageDone, StageDone)
+			task.Outcome = "closed_no_applicable_steps"
+		}
+
+	case "approve", "continue", "retry", "reassign":
+		if response == "approve" && dec.Kind == "reconcile_uncertain" {
+			idx := findNodeIndex(task.Plan.Nodes, dec.NodeID)
+			for i := range task.Attempts {
+				a := &task.Attempts[i]
+				if a.ID == dec.AttemptID && a.NodeID == dec.NodeID && a.State == "uncertain" && a.PlanRevision == task.PlanRevision {
+					confirmed = a
+					break
+				}
+			}
+			if confirmed == nil || idx < 0 {
+				mu.Unlock()
+				return Task{}, codedErr(ErrControlConflict, "stale_attempt", "uncertain attempt is no longer current", nil)
+			}
+			// Resume the original attempt at verification, without starting its executor again.
+			confirmed.State = "running"
+			confirmed.ReconciliationStatus = "reconciled"
+			task.Plan.Nodes[idx].State = NodeRunning
+			task.Plan.Nodes[idx].Reason = ""
+			task.State = TaskRunning
+			task.StageID = task.ReturnStageID
+			task.ReturnStageID = ""
+			task.Reason = ""
+			break
+		}
+		// These decisions come after the last step, so only the ending runs again.
+		finishOnly := dec.Kind == "publish_approval" || dec.Kind == "gate_approval" || dec.Kind == "git_integration"
+		if dec.NodeID != "" {
+			if nIdx := findNodeIndex(task.Plan.Nodes, dec.NodeID); nIdx >= 0 {
+				if req.Response == "reassign" && req.ChoiceOverride != "" {
+					task.Plan.Nodes[nIdx].ChoiceID = req.ChoiceOverride
+					task.Plan.Nodes[nIdx].Pinned = true
+				}
+				if finishOnly {
+					// Every step is done; do not reset completed work.
+				} else {
+					task.Plan.Nodes[nIdx].State = NodePending
+					task.Plan.Nodes[nIdx].Reason = ""
+				}
+			}
+		}
+		if task.ReturnStageID != "" && stageExists(stages, task.ReturnStageID) {
+			task.StageID = task.ReturnStageID
+			task.ReturnStageID = ""
+		} else {
+			task.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
+		}
+		if finishOnly {
+			dispatch, err := s.finishTask(ctx, &task, dec.NodeID, dec.CandidateRef, stages, &events, now)
+			if err != nil {
+				mu.Unlock()
+				return Task{}, err
+			}
+			dispatchAfter = dispatch
+		} else {
+			task.State = TaskQueued
+			dispatchAfter = true
+		}
+
+	case "wait":
+		// Owner chose to wait for a pinned unavailable tool/account (Item 3).
+		// Keep task queued/waiting explicitly with a clear waiting reason so the
+		// periodic scheduler can retry once the tool/account returns.
+		if dec.NodeID != "" {
+			if nIdx := findNodeIndex(task.Plan.Nodes, dec.NodeID); nIdx >= 0 {
+				task.Plan.Nodes[nIdx].State = NodeQueued
+				task.Plan.Nodes[nIdx].Reason = "waiting for pinned tool or account to become available"
+			}
+		}
+		task.State = TaskQueued
+		task.Reason = "waiting for pinned tool or account to become available"
+		if task.ReturnStageID != "" && stageExists(stages, task.ReturnStageID) {
+			task.StageID = task.ReturnStageID
+			task.ReturnStageID = ""
+		}
+		events = append(events, taskEvent(scope, task, "decision.wait_recorded", actor, map[string]any{
+			"decision_id": dec.ID,
+			"node_id":     dec.NodeID,
+			"reason":      task.Reason,
+		}, now))
+
+	case "sign_in":
+		// Owner chose sign_in for a signed-out pinned account (Item 3).
+		// Emit an explicit sign-in event and create a follow-up resume decision
+		// so the task is actionable once sign-in completes.
+		if dec.NodeID != "" {
+			if nIdx := findNodeIndex(task.Plan.Nodes, dec.NodeID); nIdx >= 0 {
+				task.Plan.Nodes[nIdx].State = NodeNeedsInput
+				task.Plan.Nodes[nIdx].Reason = "awaiting sign-in for pinned account"
+			}
+		}
+		task.State = TaskNeedsInput
+		task.Reason = "awaiting sign-in for pinned account; retry once signed in"
+		followDec := Decision{
+			ID:        newID("dec"),
+			TaskID:    task.ID,
+			NodeID:    dec.NodeID,
+			Kind:      "tool_unavailable",
+			Action:    "resume_after_sign_in",
+			Reason:    "Confirm once account sign-in is complete to resume",
+			Choices:   []string{"retry", "reassign", "cancel"},
+			Status:    "pending",
+			CreatedAt: now,
+		}
+		task.Decisions = append(task.Decisions, followDec)
+		events = append(events, taskEvent(scope, task, "account.sign_in_requested", actor, map[string]any{
+			"decision_id":          dec.ID,
+			"followup_decision_id": followDec.ID,
+			"node_id":              dec.NodeID,
+		}, now))
+
+	case "revise_plan":
+		// Owner chose revise_plan (e.g. from no_applicable_steps) -> move task
+		// back to Todo so a revised plan can be submitted cleanly (Item 3).
+		task.State = TaskTodo
+		task.StageID = findStageByKind(stages, StageTodo, StageTodo)
+		task.ReturnStageID = ""
+		task.Reason = "awaiting revised plan from owner"
+		events = append(events, taskEvent(scope, task, "plan.revision_requested", actor, map[string]any{
+			"decision_id": dec.ID,
+		}, now))
+
+	case "reject":
+		if dec.NodeID != "" {
+			if nIdx := findNodeIndex(task.Plan.Nodes, dec.NodeID); nIdx >= 0 {
+				task.Plan.Nodes[nIdx].State = NodeFailed
+				task.Plan.Nodes[nIdx].Reason = "rejected by owner: " + req.Comment
+			}
+			InvalidateEvidenceForNode(&task, dec.NodeID, now)
+		}
+		task.State = TaskFailed
+		task.Reason = "rejected by owner"
+	}
+
+	task.Revision++
+	task.UpdatedAt = now
+	task.Progress = ComputeProgress(task.Plan)
+	task.AllowedActions = s.computeAllowedActions(task)
+	task.NormalizeSlices()
+
+	var cmd *CommandRecord
+	if req.CommandID != "" {
+		respBytes, _ := json.Marshal(task)
+		cmd = &CommandRecord{
+			ScopeKey:    scope.Key(),
+			CommandID:   req.CommandID,
+			Actor:       actor,
+			PayloadHash: payloadHash,
+			StatusCode:  200,
+			Response:    respBytes,
+			CreatedAt:   now,
+		}
+	}
+	cursor, err := s.store.SaveTask(ctx, task, prevRev, events, cmd)
+	mu.Unlock()
+	if err != nil {
+		return Task{}, err
+	}
+	task.Cursor = cursor
+
+	if confirmed != nil {
+		a := confirmed
+		node := task.Plan.Nodes[findNodeIndex(task.Plan.Nodes, a.NodeID)]
+		alloc := WorktreeAllocation{WorkspacePath: task.Workspace, WorktreePath: a.WorktreePath, Branch: a.WorktreeBranch, BaseRef: a.BaseRef, TaskOwned: a.TaskOwnedWorktree, Isolated: a.TaskOwnedWorktree, IsGit: a.TaskOwnedWorktree || s.workspace.CommitSHA(ctx, a.WorktreePath) != ""}
+		status := ExecutionStatus{State: "completed", Summary: "Effect confirmed by " + actor, CandidateRef: a.CandidateRef, ChangedFiles: a.ChangedFiles}
+		s.verifyAndCompleteAttempt(scope, taskID, a.ID, node, a.ReusedSourceSession, status, ExecutionHandle{ExternalSessionID: a.ExternalSessionID}, alloc, a.AdoptedBaseline, a.HasAdoptedBaseline)
+		return s.GetTask(ctx, scope, taskID)
+	}
+	if task.State == TaskDone {
+		s.maybeCaptureProjectLearning(ctx, task)
+	}
+	if dispatchAfter && !s.disableAutoExec {
+		s.DispatchReadyNodes(ctx, scope, task.ID)
+		if latest, err := s.GetTask(ctx, scope, task.ID); err == nil {
+			task = latest
+		}
+	}
+	return task, nil
+}
+
+// ListEvents returns deduplicated per-scope events strictly after cursor.
+func (s *Service) ListEvents(ctx context.Context, scope Scope, after int64, limit int) (events []Event, cursor int64, expired bool, err error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return nil, 0, false, err
+	}
+	events, cursor, expired, err = s.store.ListEvents(ctx, scope.Key(), after, limit)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	// Deduplicate by event ID preserving order.
+	seen := make(map[string]bool, len(events))
+	out := make([]Event, 0, len(events))
+	for _, ev := range events {
+		if seen[ev.ID] {
+			continue
+		}
+		seen[ev.ID] = true
+		out = append(out, ev)
+	}
+	return out, cursor, expired, nil
+}
+
+func (s *Service) computeAllowedActions(t Task) []string {
+	actions := make([]string, 0, 8)
+	if t.State == TaskCanceled {
+		return actions
+	}
+	actions = append(actions, "request_evidence")
+	if t.State == TaskDone || t.State == TaskFailed {
+		actions = append(actions, "reopen")
+		if t.State == TaskFailed {
+			actions = append(actions, "retry", "cancel")
+		}
+		return actions
+	}
+	if t.State == TaskTodo {
+		actions = append(actions, "start")
+	}
+	actions = append(actions, "set_done_when", "propose_done_when", "move", "revise_plan", "skip", "cancel")
+
+	hasLiveRunning := false
+	hasOwnerControl := false
+	supportsSteer := false
+	supportsTakeOver := false
+	supportsStop := false
+	s.liveMu.Lock()
+	for _, att := range t.Attempts {
+		if att.State != "running" {
+			continue
+		}
+		live := s.liveAttempts[att.ID]
+		isRemote := att.DeviceID != "" && att.DeviceID != s.LocalDeviceID()
+		if live == nil && !isRemote {
+			// Attempt is not currently live on this daemon (e.g. disconnected or
+			// awaiting reconciliation): do NOT advertise steer/take_over/give_back!
+			continue
+		}
+		hasLiveRunning = true
+		if att.InputOwner == InputOwnerOwner {
+			hasOwnerControl = true
+		}
+		if live != nil {
+			caps := live.adapter.Capabilities()
+			interactive := true
+			if cli, ok := live.adapter.(*BuiltinCLIAdapter); ok {
+				interactive = live.handle.Reused && cli.HasPaneControl()
+			}
+			if interactive {
+				supportsSteer = supportsSteer || caps.Steer
+				supportsTakeOver = supportsTakeOver || caps.ExclusiveInput
+			}
+			supportsStop = supportsStop || caps.Stop
+		} else if isRemote {
+			supportsStop = true
+		}
+	}
+	s.liveMu.Unlock()
+	if hasLiveRunning {
+		if supportsSteer && !hasOwnerControl {
+			actions = append(actions, "steer")
+		}
+		if supportsTakeOver {
+			if hasOwnerControl {
+				actions = append(actions, "give_back")
+			} else {
+				actions = append(actions, "take_over")
+			}
+		}
+		if supportsStop {
+			actions = append(actions, "stop_attempt")
+		}
+	}
+	for _, n := range t.Plan.Nodes {
+		if n.State == NodeFailed || n.State == NodeNeedsInput {
+			actions = append(actions, "retry")
+			break
+		}
+	}
+	return actions
+}
+
+func findNodeIndex(nodes []PlanNode, id string) int {
+	for i := range nodes {
+		if nodes[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func findTargetAttempt(attempts []Attempt, attemptID, nodeID string) int {
+	if attemptID != "" {
+		for i := len(attempts) - 1; i >= 0; i-- {
+			if attempts[i].ID == attemptID {
+				return i
+			}
+		}
+		return -1
+	}
+	for i := len(attempts) - 1; i >= 0; i-- {
+		if attempts[i].State == "running" && (nodeID == "" || attempts[i].NodeID == nodeID) {
+			return i
+		}
+	}
+	return -1
+}
+
+func findStageByKind(stages []Stage, kind, fallback string) string {
+	for _, st := range stages {
+		if st.Kind == kind || st.ID == kind {
+			return st.ID
+		}
+	}
+	if len(stages) > 0 && fallback == "" {
+		return stages[0].ID
+	}
+	return fallback
+}
+
+func stageExists(stages []Stage, id string) bool {
+	for _, st := range stages {
+		if st.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func stageKindOf(stages []Stage, id string) string {
+	for _, st := range stages {
+		if st.ID == id {
+			return st.Kind
+		}
+	}
+	return ""
+}
+
+func taskEvent(scope Scope, task Task, typ, actor string, data map[string]any, at time.Time) Event {
+	return Event{
+		ID:        newID("ev"),
+		ScopeKey:  scope.Key(),
+		TaskID:    task.ID,
+		BoardID:   task.BoardID,
+		Type:      typ,
+		Actor:     actor,
+		Revision:  task.Revision + 1,
+		Data:      data,
+		CreatedAt: at,
+	}
+}
+
+func applyChatGraphEdit(plan Plan, targetNodeID, instruction, reviewer string) Plan {
+	next := cloneJSON(plan)
+	lower := strings.ToLower(instruction)
+	if strings.Contains(lower, "parallel") && (strings.Contains(lower, "check") || strings.Contains(lower, "test")) {
+		newID := fmt.Sprintf("check_%d", len(next.Nodes)+1)
+		title := firstLine(instruction, 64)
+		var deps []string
+		if targetNodeID != "" {
+			if idx := findNodeIndex(next.Nodes, targetNodeID); idx >= 0 {
+				deps = slices.Clone(next.Nodes[idx].DependsOn)
+			}
+		}
+		if deps == nil {
+			deps = []string{}
+		}
+		next.Nodes = append(next.Nodes, PlanNode{
+			ID:        newID,
+			Title:     title,
+			Kind:      "check",
+			StageID:   StageReview,
+			State:     NodePending,
+			Assignee:  reviewer,
+			Role:      RoleReviewer,
+			DependsOn: deps,
+		})
+		for _, dep := range deps {
+			next.Edges = append(next.Edges, PlanEdge{From: dep, To: newID, Kind: EdgeOrder})
+		}
+		return next
+	}
+	newID := fmt.Sprintf("step_%d", len(next.Nodes)+1)
+	var deps []string
+	if targetNodeID != "" {
+		deps = []string{targetNodeID}
+		next.Edges = append(next.Edges, PlanEdge{From: targetNodeID, To: newID, Kind: EdgeOrder})
+	} else {
+		deps = []string{}
+	}
+	next.Nodes = append(next.Nodes, PlanNode{
+		ID:        newID,
+		Title:     firstLine(instruction, 64),
+		Kind:      "work",
+		StageID:   StageInProgress,
+		State:     NodePending,
+		Assignee:  reviewer,
+		Role:      RoleWorker,
+		DependsOn: deps,
+		Goal:      instruction,
+	})
+	return next
+}

@@ -1,0 +1,322 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/ridhomujizat/lana-harness/core"
+	"github.com/ridhomujizat/lana-harness/internal/orchestration"
+)
+
+func TestOrchestrationToolStrictScopingAndOwnerGuards(t *testing.T) {
+	ctx := context.Background()
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+
+	scopeA := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "proj-a"}
+	scopeB := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "proj-b"}
+	wsA := t.TempDir()
+	wsB := t.TempDir()
+
+	// Seed a task in scopeB so we can verify scopeA sessions can NEVER see it.
+	taskB, err := svc.CreateTask(ctx, scopeB, "owner", orchestration.CreateTaskRequest{
+		Title: "Secret B", Brief: "Belongs to B", Workspace: wsB,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resolver := func(_ context.Context, sessionID string) (orchestration.Scope, string, error) {
+		switch sessionID {
+		case "sess-a":
+			return scopeA, wsA, nil
+		default:
+			return orchestration.Scope{}, "", errors.New("session has no authorized scope")
+		}
+	}
+	tool := NewOrchestrationTool(svc, resolver)
+
+	// 1. Missing SessionID -> rejected.
+	out, err := tool.Call(ctx, core.ToolCtx{OwnerTurn: true}, json.RawMessage(`{"operation":"status"}`))
+	if err != nil || out.Status != core.ToolStatusError || !strings.Contains(out.Output, "missing trusted session") {
+		t.Fatalf("missing session expected error, got out=%+v err=%v", out, err)
+	}
+
+	// 2. Unauthorized session -> rejected.
+	out, err = tool.Call(ctx, core.ToolCtx{SessionID: "sess-unbound", OwnerTurn: true}, json.RawMessage(`{"operation":"status"}`))
+	if err != nil || out.Status != core.ToolStatusError || !strings.Contains(out.Output, "permission denied") {
+		t.Fatalf("unbound session expected permission denied, got out=%+v err=%v", out, err)
+	}
+
+	// 3. Model attempting to pass scope_kind / scope_id / workspace -> rejected by strict schema!
+	out, err = tool.Call(ctx, core.ToolCtx{SessionID: "sess-a", OwnerTurn: true}, json.RawMessage(`{"operation":"status","scope_kind":"project","scope_id":"proj-b"}`))
+	if err != nil || out.Status != core.ToolStatusError {
+		t.Fatalf("injected scope fields must be rejected, got out=%+v err=%v", out, err)
+	}
+
+	// 4. Model attempting to resolve owner decision -> rejected!
+	out, err = tool.Call(ctx, core.ToolCtx{SessionID: "sess-a", OwnerTurn: true}, json.RawMessage(`{"operation":"decision","task_id":"`+taskB.ID+`"}`))
+	if err != nil || out.Status != core.ToolStatusError {
+		t.Fatalf("decision operation must be rejected for agents, got out=%+v err=%v", out, err)
+	}
+
+	// 5. Cross-scope task inspection -> fails (cannot see scopeB's task from sess-a!).
+	out, err = tool.Call(ctx, core.ToolCtx{SessionID: "sess-a", OwnerTurn: true}, json.RawMessage(`{"operation":"status","task_id":"`+taskB.ID+`"}`))
+	if err != nil || out.Status != core.ToolStatusError {
+		t.Fatalf("cross-scope task lookup must fail, got out=%+v err=%v", out, err)
+	}
+
+	// 6. Non-owner or nested subagent turn cannot create tasks or mutate settings!
+	for _, tc := range []core.ToolCtx{
+		{SessionID: "sess-a", OwnerTurn: false, Depth: 0, AgentName: "lana"},
+		{SessionID: "sess-a", OwnerTurn: true, Depth: 1, AgentName: "subagent"},
+	} {
+		out, _ = tool.Call(ctx, tc, json.RawMessage(`{"operation":"create","title":"Unauthorized","brief":"nope"}`))
+		if out.Status != core.ToolStatusError || !strings.Contains(out.Output, "permission denied") {
+			t.Fatalf("non-root/non-owner create expected permission denied, got %+v", out)
+		}
+		out, _ = tool.Call(ctx, tc, json.RawMessage(`{"operation":"settings","chat_instruction":"Set 4 workers"}`))
+		if out.Status != core.ToolStatusError || !strings.Contains(out.Output, "permission denied") {
+			t.Fatalf("non-root/non-owner settings mutation expected permission denied, got %+v", out)
+		}
+	}
+
+	// 7. Root owner turn creates task bound strictly to scopeA + wsA and returns a short receipt!
+	out, err = tool.Call(ctx, core.ToolCtx{SessionID: "sess-a", TurnID: "turn-1", CallID: "call-1", OwnerTurn: true, Depth: 0, AgentName: "lana"}, json.RawMessage(`{"operation":"create","title":"Valid task","brief":"Allowed","command_id":"tool-create-1"}`))
+	if err != nil || out.Status != core.ToolStatusSuccess {
+		t.Fatalf("valid root owner create failed: out=%+v err=%v", out, err)
+	}
+	var receipt struct {
+		TaskID             string `json:"task_id"`
+		Key                string `json:"key"`
+		Title              string `json:"title"`
+		State              string `json:"state"`
+		WaitingForApproval bool   `json:"waiting_for_approval"`
+		Instruction        string `json:"instruction"`
+	}
+	if err := json.Unmarshal([]byte(out.Output), &receipt); err != nil {
+		t.Fatalf("unmarshal create receipt: %v (raw=%s)", err, out.Output)
+	}
+	if receipt.TaskID == "" || receipt.Key == "" || receipt.Title != "Valid task" || receipt.State == "" {
+		t.Fatalf("short create receipt incomplete: %+v", receipt)
+	}
+	if receipt.WaitingForApproval {
+		t.Fatalf("default auto task should not wait for approval: %+v", receipt)
+	}
+	if !strings.Contains(strings.ToLower(receipt.Instruction), "one sentence") || !strings.Contains(strings.ToLower(receipt.Instruction), "not do the work") {
+		t.Fatalf("unexpected instruction: %q", receipt.Instruction)
+	}
+	var rawMap map[string]any
+	if err := json.Unmarshal([]byte(out.Output), &rawMap); err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"plan", "attempts", "decisions", "done_when", "evidence_requests"} {
+		if _, exists := rawMap[forbidden]; exists {
+			t.Fatalf("create output must be short, not full task JSON (found %q): %s", forbidden, out.Output)
+		}
+	}
+	created, err := svc.GetTask(ctx, scopeA, receipt.TaskID)
+	if err != nil {
+		t.Fatalf("GetTask(%q): %v", receipt.TaskID, err)
+	}
+	if created.Scope != scopeA || created.Workspace != wsA || created.SourceSessionID != "sess-a" {
+		t.Fatalf("created task scope/workspace mismatch: %+v", created)
+	}
+}
+
+func TestOrchestrationToolSpecAndSchema(t *testing.T) {
+	tool := NewOrchestrationTool(nil, nil)
+	spec := tool.Spec()
+	if spec.Name != "orchestration_task" {
+		t.Fatalf("name = %q", spec.Name)
+	}
+	desc := strings.ToLower(spec.Description)
+	for _, want := range []string{"pakai task lana", "question", "quotation", "negation", "ordinary chat", "wording"} {
+		if !strings.Contains(desc, want) {
+			t.Fatalf("description missing %q:\n%s", want, spec.Description)
+		}
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(spec.InputSchema, &schema); err != nil {
+		t.Fatalf("invalid input schema JSON: %v", err)
+	}
+	rawSchema := string(spec.InputSchema)
+	for _, want := range []string{`"done_when"`, `"evidence_kind"`, `"command"`, `"evidence"`, `"review"`, `"owner"`, `"text"`} {
+		if !strings.Contains(rawSchema, want) {
+			t.Fatalf("input schema missing %s:\n%s", want, rawSchema)
+		}
+	}
+}
+
+func TestOrchestrationToolCreateWaitingForApproval(t *testing.T) {
+	ctx := context.Background()
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "proj-ask"}
+	ws := t.TempDir()
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) {
+		return scope, ws, nil
+	})
+
+	out, err := tool.Call(ctx, core.ToolCtx{SessionID: "sess-ask", TurnID: "turn-1", CallID: "call-1", OwnerTurn: true, AgentName: "lana"}, json.RawMessage(`{"operation":"create","title":"Needs approval","brief":"Wait for owner","autonomy":"ask_first"}`))
+	if err != nil || out.Status != core.ToolStatusSuccess {
+		t.Fatalf("create ask_first failed: out=%+v err=%v", out, err)
+	}
+	var receipt struct {
+		TaskID             string `json:"task_id"`
+		Key                string `json:"key"`
+		Title              string `json:"title"`
+		State              string `json:"state"`
+		WaitingForApproval bool   `json:"waiting_for_approval"`
+		Instruction        string `json:"instruction"`
+	}
+	if err := json.Unmarshal([]byte(out.Output), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if !receipt.WaitingForApproval || receipt.State != string(orchestration.TaskNeedsInput) {
+		t.Fatalf("ask_first receipt = %+v, want waiting_for_approval=true state=needs_input", receipt)
+	}
+	if !strings.Contains(strings.ToLower(receipt.Instruction), "one sentence") {
+		t.Fatalf("instruction = %q", receipt.Instruction)
+	}
+}
+
+func TestOrchestrationToolCreateAutoCommandIDIdempotency(t *testing.T) {
+	ctx := context.Background()
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "proj-idem"}
+	ws := t.TempDir()
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) {
+		return scope, ws, nil
+	})
+
+	input := json.RawMessage(`{"operation":"create","title":"Export CSV","brief":"Export filtered rows"}`)
+	tc1 := core.ToolCtx{SessionID: "sess-1", TurnID: "turn-1", CallID: "call-1", OwnerTurn: true, AgentName: "lana"}
+	out1, err := tool.Call(ctx, tc1, input)
+	if err != nil || out1.Status != core.ToolStatusSuccess {
+		t.Fatalf("first create failed: out=%+v err=%v", out1, err)
+	}
+	var r1, r2, r3 struct {
+		TaskID string `json:"task_id"`
+	}
+	if err := json.Unmarshal([]byte(out1.Output), &r1); err != nil {
+		t.Fatal(err)
+	}
+
+	// Repeat with same session + call ID (command_id omitted) -> same task.
+	out2, err := tool.Call(ctx, tc1, input)
+	if err != nil || out2.Status != core.ToolStatusSuccess {
+		t.Fatalf("second create (same call id) failed: out=%+v err=%v", out2, err)
+	}
+	if err := json.Unmarshal([]byte(out2.Output), &r2); err != nil {
+		t.Fatal(err)
+	}
+	if r2.TaskID != r1.TaskID {
+		t.Fatalf("same call replay created second task: %q vs %q", r1.TaskID, r2.TaskID)
+	}
+
+	// Repeat in the same turn with a different call ID -> still one task.
+	tc2 := core.ToolCtx{SessionID: "sess-1", TurnID: "turn-1", CallID: "call-2", OwnerTurn: true, AgentName: "lana"}
+	out3, err := tool.Call(ctx, tc2, input)
+	if err != nil || out3.Status != core.ToolStatusSuccess {
+		t.Fatalf("third create (same turn) failed: out=%+v err=%v", out3, err)
+	}
+	if err := json.Unmarshal([]byte(out3.Output), &r3); err != nil {
+		t.Fatal(err)
+	}
+	if r3.TaskID != r1.TaskID {
+		t.Fatalf("same turn repeat created second task: %q vs %q", r1.TaskID, r3.TaskID)
+	}
+
+	// Cancel the task so SourceAssociation is no longer active; replaying the
+	// exact same (SessionID, CallID) still returns the original task via the
+	// generated command_id!
+	task, err := svc.GetTask(ctx, scope, r1.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PerformTaskAction(ctx, scope, r1.TaskID, "owner", orchestration.TaskActionRequest{
+		Action:           "cancel",
+		ExpectedRevision: task.Revision,
+		CommandID:        "cancel-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out4, err := tool.Call(ctx, tc1, input)
+	if err != nil || out4.Status != core.ToolStatusSuccess {
+		t.Fatalf("replay after cancel failed: out=%+v err=%v", out4, err)
+	}
+	var r4 struct {
+		TaskID string `json:"task_id"`
+	}
+	if err := json.Unmarshal([]byte(out4.Output), &r4); err != nil {
+		t.Fatal(err)
+	}
+	if r4.TaskID != r1.TaskID {
+		t.Fatalf("command_id replay after cancel created second task: %q vs %q", r1.TaskID, r4.TaskID)
+	}
+
+	tasks, _, err := svc.ListTasks(ctx, scope, orchestration.ListTasksFilter{IncludeCanceled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 1 {
+		t.Fatalf("expected 1 task in scope, got %d", len(tasks))
+	}
+}
+
+func TestOrchestrationToolCreateDoneWhenWithEvidenceKind(t *testing.T) {
+	ctx := context.Background()
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "proj-dw"}
+	ws := t.TempDir()
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) {
+		return scope, ws, nil
+	})
+
+	input := json.RawMessage(`{
+		"operation": "create",
+		"title": "CSV export",
+		"brief": "Export CSV with commas",
+		"done_when": [
+			{"text": "Koma di judul tetap di satu kolom", "check": {"kind": "command", "command": "go test ./export -run TestCSV"}},
+			{"text": "Screenshot dialog export dengan filter aktif", "check": {"kind": "evidence", "evidence_kind": "image"}},
+			{"text": "Hanya baris terfilter yang diekspor", "check": {"kind": "review"}},
+			{"text": "Format tanggal sesuai keinginan owner", "check": {"kind": "owner"}}
+		]
+	}`)
+	out, err := tool.Call(ctx, core.ToolCtx{SessionID: "sess-dw", TurnID: "turn-1", CallID: "call-dw", OwnerTurn: true, AgentName: "lana"}, input)
+	if err != nil || out.Status != core.ToolStatusSuccess {
+		t.Fatalf("create with done_when failed: out=%+v err=%v", out, err)
+	}
+	var receipt struct {
+		TaskID string `json:"task_id"`
+	}
+	if err := json.Unmarshal([]byte(out.Output), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	task, err := svc.GetTask(ctx, scope, receipt.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(task.DoneWhen) != 4 {
+		t.Fatalf("done_when len = %d, want 4: %+v", len(task.DoneWhen), task.DoneWhen)
+	}
+	if task.DoneWhen[0].Text != "Koma di judul tetap di satu kolom" || task.DoneWhen[0].Check.Kind != "command" || task.DoneWhen[0].Check.Command != "go test ./export -run TestCSV" {
+		t.Fatalf("done_when[0] = %+v", task.DoneWhen[0])
+	}
+	if task.DoneWhen[1].Text != "Screenshot dialog export dengan filter aktif" || task.DoneWhen[1].Check.Kind != "evidence" || task.DoneWhen[1].Check.RequestID == "" {
+		t.Fatalf("done_when[1] = %+v", task.DoneWhen[1])
+	}
+	if len(task.EvidenceRequests) != 1 || task.EvidenceRequests[0].ID != task.DoneWhen[1].Check.RequestID || task.EvidenceRequests[0].Kind != "image" || task.EvidenceRequests[0].Description != "Screenshot dialog export dengan filter aktif" {
+		t.Fatalf("evidence_requests = %+v", task.EvidenceRequests)
+	}
+	if task.DoneWhen[2].Check.Kind != "review" || task.DoneWhen[3].Check.Kind != "owner" {
+		t.Fatalf("done_when[2..3] = %+v", task.DoneWhen[2:])
+	}
+}

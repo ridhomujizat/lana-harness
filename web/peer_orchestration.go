@@ -1,0 +1,112 @@
+package web
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/ridhomujizat/lana-harness/internal/orchestration"
+)
+
+// registerPeerOrchestrationRoutes mounts Phase 7 distributed orchestration
+// endpoints on the authenticated peer mux (both Tailscale Serve and LAN TLS).
+func (s *Server) registerPeerOrchestrationRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/peer/orchestration/attempts/{attempt}/evidence/{evidence}", s.requirePeer(s.handlePeerEvidence))
+	mux.HandleFunc("DELETE /v1/peer/orchestration/attempts/{attempt}/evidence", s.requirePeer(s.handlePeerEvidence))
+	mux.HandleFunc("GET /v1/peer/orchestration/capabilities", s.requirePeer(s.handlePeerOrchCapabilities))
+	mux.HandleFunc("POST /v1/peer/orchestration/dispatch", s.requirePeer(s.handlePeerOrchDispatch))
+	mux.HandleFunc("GET /v1/peer/orchestration/attempts/{attempt}", s.requirePeer(s.handlePeerOrchAttemptStatus))
+	mux.HandleFunc("POST /v1/peer/orchestration/attempts/{attempt}/cancel", s.requirePeer(s.handlePeerOrchAttemptCancel))
+}
+
+func (s *Server) handlePeerOrchCapabilities(w http.ResponseWriter, r *http.Request) {
+	svc := s.orchestrationOrError(w)
+	if svc == nil {
+		return
+	}
+	name := "local"
+	if rt := s.devicesRuntime(); rt != nil && rt.Store != nil {
+		name = rt.Store.Name()
+	}
+	caps := svc.Remote().Capabilities(r.Context(), name, s.devicesConfig().AllowInbound)
+	writeJSON(w, http.StatusOK, caps)
+}
+
+func (s *Server) handlePeerOrchDispatch(w http.ResponseWriter, r *http.Request) {
+	svc := s.orchestrationOrError(w)
+	if svc == nil {
+		return
+	}
+	var req orchestration.RemoteDispatchRequest
+	if !decodeFlexibleJSON(w, r, orchestrationBodyLimit, &req) {
+		return
+	}
+	peer, _ := peerFromContext(r.Context())
+	req.AuthorityDevice = peer.ID
+	var folders []string
+	if backend := s.projectBackendForOrch(); backend != nil && backend.ProjectStore() != nil {
+		if projects, err := backend.ProjectStore().List(); err == nil {
+			for _, project := range projects {
+				folders = append(folders, project.Folder)
+			}
+		}
+	}
+	if wb := s.workbenchBackend(); wb != nil {
+		if raw, err := wb.Layout(r.Context()); err == nil {
+			if layout, ok := parseWbLayout(raw); ok {
+				for _, space := range layout.Spaces {
+					folders = append(folders, expandWorkbenchDir(strings.TrimSpace(space.Dir)))
+				}
+			}
+		}
+	}
+	receipt, err := svc.Remote().HandleDispatch(r.Context(), req, s.devicesConfig().AllowInbound, folders)
+	if err != nil {
+		s.writeOrchError(w, "peer orchestration dispatch", err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, receipt)
+}
+
+func (s *Server) handlePeerOrchAttemptStatus(w http.ResponseWriter, r *http.Request) {
+	svc := s.orchestrationOrError(w)
+	if svc == nil {
+		return
+	}
+	rec, err := svc.Remote().HandleStatus(r.Context(), r.PathValue("attempt"))
+	if err != nil {
+		s.writeOrchError(w, "peer orchestration status", err)
+		return
+	}
+	peer, _ := peerFromContext(r.Context())
+	if peer.ID == "" || rec.AuthorityDevice != peer.ID {
+		s.writeOrchError(w, "peer orchestration status", orchestration.ErrNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) handlePeerOrchAttemptCancel(w http.ResponseWriter, r *http.Request) {
+	svc := s.orchestrationOrError(w)
+	if svc == nil {
+		return
+	}
+	var req orchestration.RemoteCancelRequest
+	if r.Body != nil && r.ContentLength != 0 {
+		if !decodeFlexibleJSON(w, r, 16<<10, &req) {
+			return
+		}
+	}
+	if req.AttemptID != "" && req.AttemptID != r.PathValue("attempt") {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "attempt ID does not match URL")
+		return
+	}
+	req.AttemptID = r.PathValue("attempt")
+	peer, _ := peerFromContext(r.Context())
+	req.AuthorityDevice = peer.ID
+	rec, err := svc.Remote().HandleCancel(r.Context(), req)
+	if err != nil {
+		s.writeOrchError(w, "peer orchestration cancel", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}

@@ -1,0 +1,1909 @@
+package orchestration
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ridhomujizat/lana-harness/internal/id"
+	"github.com/ridhomujizat/lana-harness/internal/workflow"
+)
+
+// ProjectInfo is the minimal project metadata needed when operating in a
+// project scope. Standalone Workbench scopes never call ProjectResolver.
+type ProjectInfo struct {
+	ID      string
+	Name    string
+	Folder  string
+	Lead    string
+	Members []string
+}
+
+// ProjectResolver looks up an existing project by ID (project scope only).
+type ProjectResolver interface {
+	GetProject(ctx context.Context, projectID string) (ProjectInfo, error)
+}
+
+// WorkflowBridge connects task orchestration and predefined Workflows
+// bidirectionally without merging their models (REQ-OR-19, AC-OR-18).
+type WorkflowBridge interface {
+	StartWorkflow(ctx context.Context, workflowID, trigger string, input json.RawMessage) (runID string, err error)
+}
+
+// KnowledgeSink persists policy-approved reusable learnings with provenance for
+// project tasks ONLY (REQ-OR-20, AC-OR-17).
+type KnowledgeSink interface {
+	RecordProjectLearning(ctx context.Context, projectID, taskID, title, summary string) error
+}
+
+// ServiceOptions configures Service.
+type ServiceOptions struct {
+	EvidenceHome    string
+	Store           Store
+	Adapters        *AdapterRegistry
+	Catalog         CatalogProvider
+	Admission       *ResourceAdmission
+	Workspace       *WorkspaceManager
+	Projects        ProjectResolver
+	Peers           PeerTransport
+	Workflows       WorkflowBridge
+	Knowledge       KnowledgeSink
+	LocalDeviceID   string
+	Now             func() time.Time
+	Logger          *slog.Logger
+	TickInterval    time.Duration
+	DisableAutoExec bool // when true, tests can drive DispatchReadyNodes deterministically
+}
+
+// Service is the single Go application service for Spec 99 orchestration.
+// UI routes, agent tools, Workbench MCP activation, automation triggers and
+// linked-device peers all invoke commands through this service.
+type Service struct {
+	evidence  evidenceStore
+	store     Store
+	adapters  *AdapterRegistry
+	catalog   CatalogProvider
+	admission *ResourceAdmission
+	workspace *WorkspaceManager
+	projects  ProjectResolver
+	peers     PeerTransport
+	workflows WorkflowBridge
+	knowledge KnowledgeSink
+	remote    *RemoteExecutor
+
+	localDeviceID   string
+	now             func() time.Time
+	logger          *slog.Logger
+	tickInterval    time.Duration
+	disableAutoExec bool
+
+	mu         sync.RWMutex
+	rootCtx    context.Context
+	rootCancel context.CancelFunc
+	started    bool
+	wg         sync.WaitGroup
+
+	// Serializes mutations per scope and per source session to prevent racing
+	// chat activation vs manual conversion (REQ-OR-33, AC-OR-25).
+	scopeLocks   sync.Map // scopeKey -> *sync.Mutex
+	sessionLocks sync.Map // scopeKey+"|"+sessionID -> *sync.Mutex
+
+	// Tracks in-flight local attempts for cancellation, steer, take_over, give_back.
+	liveMu       sync.Mutex
+	liveAttempts map[string]*liveAttempt
+}
+
+type liveAttempt struct {
+	attemptID          string
+	taskID             string
+	scopeKey           string
+	nodeID             string
+	adapter            Adapter
+	handle             ExecutionHandle
+	cancel             context.CancelFunc
+	done               chan struct{}
+	leaseKey           string
+	alloc              WorktreeAllocation
+	adoptedBaseline    map[string]string
+	hasAdoptedBaseline bool
+}
+
+// NewService constructs a durable orchestration Service.
+func NewService(opts ServiceOptions) *Service {
+	if opts.Store == nil {
+		opts.Store = NewMemStore()
+	}
+	if opts.Adapters == nil {
+		opts.Adapters = NewAdapterRegistry()
+		RegisterDefaultAdapters(opts.Adapters, nil)
+	}
+	if opts.Admission == nil {
+		opts.Admission = NewResourceAdmission(nil)
+	}
+	if opts.Workspace == nil {
+		opts.Workspace = NewWorkspaceManager(nil)
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	if opts.TickInterval <= 0 {
+		opts.TickInterval = 5 * time.Second
+	}
+	if opts.LocalDeviceID == "" {
+		if opts.Catalog != nil && opts.Catalog.LocalDeviceID() != "" {
+			opts.LocalDeviceID = opts.Catalog.LocalDeviceID()
+		} else {
+			opts.LocalDeviceID = "local"
+		}
+	}
+	rootCtx, rootCancel := context.WithCancel(context.Background())
+	s := &Service{
+		evidence:        newEvidenceStore(opts.EvidenceHome),
+		store:           opts.Store,
+		adapters:        opts.Adapters,
+		catalog:         opts.Catalog,
+		admission:       opts.Admission,
+		workspace:       opts.Workspace,
+		projects:        opts.Projects,
+		peers:           opts.Peers,
+		workflows:       opts.Workflows,
+		knowledge:       opts.Knowledge,
+		localDeviceID:   opts.LocalDeviceID,
+		now:             opts.Now,
+		logger:          opts.Logger,
+		tickInterval:    opts.TickInterval,
+		disableAutoExec: opts.DisableAutoExec,
+		rootCtx:         rootCtx,
+		rootCancel:      rootCancel,
+		liveAttempts:    map[string]*liveAttempt{},
+	}
+	s.remote = NewRemoteExecutor(s)
+	return s
+}
+
+// Remote returns the destination-side RemoteExecutor for Phase 7 peer routes.
+func (s *Service) Remote() *RemoteExecutor { return s.remote }
+
+// Adapters returns the service's role-independent adapter registry.
+func (s *Service) Adapters() *AdapterRegistry { return s.adapters }
+
+// SetWorkbenchPaneControl wires a real WorkbenchPaneControl into all registered
+// CLI executor adapters (claude-code, codex, antigravity, command-code, dsh)
+// while leaving the native Lana agent adapter untouched (Round 2 Item D).
+func (s *Service) SetWorkbenchPaneControl(pane WorkbenchPaneControl) {
+	if s.adapters == nil {
+		return
+	}
+	for _, a := range s.adapters.List() {
+		if a.ID() == "lana" {
+			continue
+		}
+		if cli, ok := a.(*BuiltinCLIAdapter); ok {
+			cli.SetPaneControl(pane)
+		}
+	}
+}
+
+// Admission returns the service's resource & concurrency admission controller.
+func (s *Service) Admission() *ResourceAdmission { return s.admission }
+
+// Workspace returns the service's Git/worktree manager.
+func (s *Service) Workspace() *WorkspaceManager { return s.workspace }
+
+// LocalDeviceID returns the stable device identifier for this daemon.
+func (s *Service) LocalDeviceID() string {
+	s.mu.RLock()
+	id := s.localDeviceID
+	s.mu.RUnlock()
+	if id == "" && s.catalog != nil {
+		id = s.catalog.LocalDeviceID()
+	}
+	if id == "" {
+		return "local"
+	}
+	return id
+}
+
+// SetPeerTransport installs or updates the linked-device transport (wired by
+// cmd/lana once devices runtime initializes).
+func (s *Service) SetPeerTransport(p PeerTransport, localDeviceID string) {
+	s.mu.Lock()
+	s.peers = p
+	if localDeviceID != "" {
+		s.localDeviceID = localDeviceID
+	}
+	s.mu.Unlock()
+}
+
+// SetCatalog installs or updates the live catalog provider.
+func (s *Service) SetCatalog(c CatalogProvider) {
+	s.mu.Lock()
+	s.catalog = c
+	s.mu.Unlock()
+}
+
+// SetWorkflowBridge installs the bidirectional Workflow bridge.
+func (s *Service) SetWorkflowBridge(b WorkflowBridge) {
+	s.mu.Lock()
+	s.workflows = b
+	s.mu.Unlock()
+}
+
+// SetKnowledgeSink installs the project-only knowledge learning sink.
+func (s *Service) SetKnowledgeSink(k KnowledgeSink) {
+	s.mu.Lock()
+	s.knowledge = k
+	s.mu.Unlock()
+}
+
+// SetProjectResolver installs the project resolver (used only for project scope).
+func (s *Service) SetProjectResolver(p ProjectResolver) {
+	s.mu.Lock()
+	s.projects = p
+	s.mu.Unlock()
+}
+
+func (s *Service) rootContext() context.Context {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.rootCtx
+}
+
+func (s *Service) scopeMutex(scopeKey string) *sync.Mutex {
+	v, _ := s.scopeLocks.LoadOrStore(scopeKey, &sync.Mutex{})
+	return v.(*sync.Mutex)
+}
+
+func (s *Service) sessionMutex(scopeKey, sessionID string) *sync.Mutex {
+	v, _ := s.sessionLocks.LoadOrStore(scopeKey+"|"+sessionID, &sync.Mutex{})
+	return v.(*sync.Mutex)
+}
+
+// Start begins the durable daemon orchestration lifecycle (REQ-OR-16):
+// 1. Reconciles any in-flight attempts or canceling tasks persisted before restart.
+// 2. Starts the background scheduler pump (fair queued admissions, recurring/one-shot triggers, remote reconciliation).
+func (s *Service) Start(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.mu.Lock()
+	if s.started {
+		s.mu.Unlock()
+		return
+	}
+	s.started = true
+	if s.rootCancel != nil {
+		s.rootCancel()
+	}
+	s.rootCtx, s.rootCancel = context.WithCancel(ctx)
+	runCtx := s.rootCtx
+	s.mu.Unlock()
+
+	if err := s.ReconcileOnStartup(runCtx); err != nil && runCtx.Err() == nil {
+		s.logger.Warn("orchestration: startup reconciliation", "error", err)
+	}
+
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		ticker := time.NewTicker(s.tickInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-runCtx.Done():
+				return
+			case <-ticker.C:
+				s.Tick(runCtx)
+			}
+		}
+	}()
+}
+
+// Close cancels background loops and waits for active goroutines to settle
+// before the daemon closes its SQLite store.
+func (s *Service) Close() {
+	if s.remote != nil {
+		s.remote.Close()
+	}
+	s.mu.Lock()
+	cancel := s.rootCancel
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	s.wg.Wait()
+	s.evidence.close()
+}
+
+// Tick advances queued fair admissions, remote attempt observations and due
+// scheduled triggers. Safe to call directly in tests.
+func (s *Service) Tick(ctx context.Context) {
+	if err := s.TickTriggers(ctx); err != nil && ctx.Err() == nil {
+		s.logger.Warn("orchestration: tick triggers", "error", err)
+	}
+	if !s.disableAutoExec {
+		s.PumpQueuedTasks(ctx)
+	}
+}
+
+// ProjectActiveBlockers lists unresolved active tasks blocking deletion/unlink
+// of projectID (api-contract.md §Executor and resource contract #5).
+func (s *Service) ProjectActiveBlockers(ctx context.Context, projectID string) ([]map[string]any, error) {
+	scope := Scope{Kind: ScopeProject, ProjectID: projectID}
+	tasks, _, err := s.store.ListTasks(ctx, scope.Key())
+	if err != nil {
+		return nil, err
+	}
+	var blockers []map[string]any
+	for _, t := range tasks {
+		if t.State.IsActive() {
+			blockers = append(blockers, map[string]any{
+				"task_id":  t.ID,
+				"title":    t.Title,
+				"state":    string(t.State),
+				"stage_id": t.StageID,
+			})
+		}
+	}
+	return blockers, nil
+}
+
+// GetSettings returns the effective scoped policy document with provenance
+// sources and device-wide limits (REQ-OR-09, REQ-OR-17).
+func (s *Service) GetSettings(ctx context.Context, scope Scope) (ScopeSettings, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return ScopeSettings{}, err
+	}
+	return s.loadOrDefaultSettings(ctx, scope)
+}
+
+func (s *Service) loadOrDefaultSettings(ctx context.Context, scope Scope) (ScopeSettings, error) {
+	st, ok, err := s.store.GetSettings(ctx, scope.Key())
+	if err != nil {
+		return ScopeSettings{}, err
+	}
+	if ok {
+		if st.Profiles == nil {
+			st.Profiles = []Profile{}
+		}
+		if st.Sources == nil {
+			st.Sources = map[string]string{}
+		}
+		if len(st.DefaultStages) == 0 && scope.Kind == ScopeWorkbench {
+			st.DefaultStages = DefaultBoardStages()
+		}
+		return st, nil
+	}
+
+	coord := "lana"
+	if scope.Kind == ScopeProject && s.projects != nil {
+		if p, err := s.projects.GetProject(ctx, scope.ProjectID); err == nil && p.Lead != "" {
+			coord = p.Lead
+		}
+	}
+	if scope.Kind == ScopeWorkbench {
+		coord = "claude-code"
+	}
+	devLim := s.admission.DeviceLimits()
+	def := ScopeSettings{
+		ScopeKey:          scope.Key(),
+		Revision:          1,
+		PolicyVersion:     1,
+		Autonomy:          AutonomyAuto, // REQ-OR-10: Auto is default
+		Coordinator:       coord,
+		Reviewer:          coord,
+		Profiles:          []Profile{},
+		Limits:            devLim,
+		Git:               DefaultGitPolicy(),
+		KnowledgeLearning: scope.Kind == ScopeProject, // project tasks only (REQ-OR-20)
+		Sources: map[string]string{
+			"autonomy":    "default",
+			"coordinator": "default",
+			"reviewer":    "default",
+			"limits":      "device_default",
+			"git":         "default",
+		},
+		UpdatedAt: s.now().UTC(),
+	}
+	if scope.Kind == ScopeWorkbench {
+		def.DefaultStages = DefaultBoardStages()
+	}
+	return def, nil
+}
+
+// PatchSettings updates scoped orchestration settings through UI, chat or
+// Markdown profile with optimistic concurrency, command idempotency and
+// permission preservation (REQ-OR-09, AC-OR-16).
+func (s *Service) PatchSettings(ctx context.Context, scope Scope, actor string, patch SettingsPatch) (ScopeSettings, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return ScopeSettings{}, err
+	}
+	mu := s.scopeMutex(scope.Key())
+	mu.Lock()
+	defer mu.Unlock()
+
+	payloadHash := hashPayload(patch)
+	if patch.CommandID != "" {
+		if rec, found, err := s.store.GetCommand(ctx, scope.Key(), patch.CommandID); err != nil {
+			return ScopeSettings{}, err
+		} else if found {
+			if rec.Actor != actor {
+				return ScopeSettings{}, codedErr(ErrForbidden, "forbidden", "command_id belongs to another actor", nil)
+			}
+			if rec.PayloadHash != payloadHash {
+				return ScopeSettings{}, codedErr(ErrCommandConflict, "command_conflict", "command_id already used with different payload", nil)
+			}
+			var saved ScopeSettings
+			if err := json.Unmarshal(rec.Response, &saved); err == nil {
+				return saved, nil
+			}
+		}
+	}
+
+	cur, err := s.loadOrDefaultSettings(ctx, scope)
+	if err != nil {
+		return ScopeSettings{}, err
+	}
+	if patch.ExpectedRevision > 0 && cur.Revision != patch.ExpectedRevision {
+		return ScopeSettings{}, codedErr(ErrStaleRevision, "stale_revision", fmt.Sprintf("settings revision %d does not match expected %d", cur.Revision, patch.ExpectedRevision), map[string]any{
+			"current_revision": cur.Revision,
+		})
+	}
+
+	// Apply natural-language chat instruction if provided.
+	if strings.TrimSpace(patch.ChatInstruction) != "" {
+		nlPatch, _ := ApplyNaturalLanguageSettings(patch.ChatInstruction, cur)
+		if patch.Autonomy == nil {
+			patch.Autonomy = nlPatch.Autonomy
+		}
+		if patch.Coordinator == nil {
+			patch.Coordinator = nlPatch.Coordinator
+		}
+		if patch.Reviewer == nil {
+			patch.Reviewer = nlPatch.Reviewer
+		}
+		if patch.Limits == nil {
+			patch.Limits = nlPatch.Limits
+		}
+		if patch.Git == nil {
+			patch.Git = nlPatch.Git
+		}
+		if patch.Source == "" {
+			patch.Source = "chat"
+		}
+	}
+
+	source := patch.Source
+	if source == "" {
+		source = "ui"
+	}
+	if cur.Sources == nil {
+		cur.Sources = map[string]string{}
+	}
+
+	// Prevent permission expansion by unprivileged callers (REQ-OR-09, AC-OR-02, AC-OR-16).
+	if len(patch.CallerPermissions) > 0 && patch.Git != nil {
+		if patch.Git.AutoPush && !slices.Contains(patch.CallerPermissions, "git.push") {
+			return ScopeSettings{}, codedErr(ErrPermissionDenied, "forbidden", "caller is not authorized to enable git auto_push", nil)
+		}
+		if patch.Git.CreatePR && !slices.Contains(patch.CallerPermissions, "git.pr") {
+			return ScopeSettings{}, codedErr(ErrPermissionDenied, "forbidden", "caller is not authorized to enable PR/MR creation", nil)
+		}
+	}
+
+	if patch.Autonomy != nil {
+		if !ValidAutonomy(*patch.Autonomy) {
+			return ScopeSettings{}, codedErr(ErrInvalidInput, "invalid_autonomy", fmt.Sprintf("approval mode must be ask_first, auto or full_auto, got %q", *patch.Autonomy), nil)
+		}
+		cur.Autonomy = *patch.Autonomy
+		cur.Sources["autonomy"] = source
+	}
+	if patch.Coordinator != nil {
+		v := strings.TrimSpace(*patch.Coordinator)
+		if v == "" {
+			return ScopeSettings{}, codedErr(ErrInvalidInput, "invalid_coordinator", "coordinator cannot be empty", nil)
+		}
+		cur.Coordinator = v
+		cur.Sources["coordinator"] = source
+	}
+	if patch.Reviewer != nil {
+		v := strings.TrimSpace(*patch.Reviewer)
+		if v == "" {
+			return ScopeSettings{}, codedErr(ErrInvalidInput, "invalid_reviewer", "reviewer cannot be empty", nil)
+		}
+		cur.Reviewer = v
+		cur.Sources["reviewer"] = source
+	}
+	if patch.Limits != nil {
+		lim := *patch.Limits
+		if lim.MaxScopeConcurrent < 0 || lim.MaxDeviceConcurrent < 0 || lim.DefaultRetryLimit < 0 || lim.MaxRuntimeSeconds < 0 || lim.MaxTokens < 0 || (lim.MaxCostUSD != nil && *lim.MaxCostUSD < 0) {
+			return ScopeSettings{}, codedErr(ErrInvalidInput, "invalid_limits", "limits and budgets must be non-negative", nil)
+		}
+		if lim.CPUHighWatermark < 0 || lim.CPUHighWatermark > 1.0 || lim.CPULowWatermark < 0 || lim.CPULowWatermark > 1.0 {
+			return ScopeSettings{}, codedErr(ErrInvalidInput, "invalid_limits", "CPU watermarks must be in (0, 1]", nil)
+		}
+		if lim.CPUHighWatermark > 0 && lim.CPULowWatermark > 0 && lim.CPULowWatermark >= lim.CPUHighWatermark {
+			return ScopeSettings{}, codedErr(ErrInvalidInput, "invalid_limits", "cpu_low_watermark must be strictly less than cpu_high_watermark", nil)
+		}
+		if lim.MinAvailRAMMB > 0 && lim.ResumeAvailRAMMB > 0 && lim.ResumeAvailRAMMB < lim.MinAvailRAMMB {
+			return ScopeSettings{}, codedErr(ErrInvalidInput, "invalid_limits", "resume_avail_ram_mb must be >= min_avail_ram_mb", nil)
+		}
+		// Device-wide concurrency limits require owner authority (api-contract.md).
+		isOwnerActor := actor == "owner" || strings.HasPrefix(actor, "owner:")
+		if lim.MaxDeviceConcurrent > 0 && lim.MaxDeviceConcurrent != cur.Limits.MaxDeviceConcurrent && !isOwnerActor {
+			return ScopeSettings{}, codedErr(ErrForbidden, "forbidden", "changing device-wide concurrency limits requires owner authority", nil)
+		}
+		if lim.MaxScopeConcurrent > 0 {
+			cur.Limits.MaxScopeConcurrent = lim.MaxScopeConcurrent
+		}
+		if lim.MaxDeviceConcurrent > 0 {
+			cur.Limits.MaxDeviceConcurrent = lim.MaxDeviceConcurrent
+			s.admission.SetDeviceLimits(lim)
+		}
+		if lim.CPUHighWatermark > 0 {
+			cur.Limits.CPUHighWatermark = lim.CPUHighWatermark
+		}
+		if lim.CPULowWatermark > 0 {
+			cur.Limits.CPULowWatermark = lim.CPULowWatermark
+		}
+		if lim.MinAvailRAMMB > 0 {
+			cur.Limits.MinAvailRAMMB = lim.MinAvailRAMMB
+		}
+		if lim.ResumeAvailRAMMB > 0 {
+			cur.Limits.ResumeAvailRAMMB = lim.ResumeAvailRAMMB
+		}
+		if lim.DefaultRetryLimit > 0 {
+			cur.Limits.DefaultRetryLimit = lim.DefaultRetryLimit
+		}
+		if lim.MaxHandoffs > 0 {
+			cur.Limits.MaxHandoffs = lim.MaxHandoffs
+		}
+		cur.Limits.MaxRuntimeSeconds = lim.MaxRuntimeSeconds
+		cur.Limits.MaxTokens = lim.MaxTokens
+		cur.Limits.MaxCostUSD = lim.MaxCostUSD
+		cur.Limits.HardBudget = lim.HardBudget
+		cur.Sources["limits"] = source
+		s.admission.SetScopeLimits(scope.Key(), cur.Limits)
+	}
+	if patch.Git != nil {
+		cur.Git = *patch.Git
+		cur.Sources["git"] = source
+	}
+	if patch.Profiles != nil {
+		for _, p := range *patch.Profiles {
+			if strings.TrimSpace(p.Executor) == "" {
+				return ScopeSettings{}, codedErr(ErrInvalidInput, "invalid_profile", "every profile must specify an executor", nil)
+			}
+		}
+		cur.Profiles = *patch.Profiles
+		cur.Sources["profiles"] = source
+	}
+	if strings.TrimSpace(patch.MarkdownProfile) != "" {
+		prof, err := ImportProfileMarkdown(patch.MarkdownProfile)
+		if err != nil {
+			return ScopeSettings{}, err
+		}
+		replaced := false
+		for i := range cur.Profiles {
+			if cur.Profiles[i].ID == prof.ID {
+				cur.Profiles[i] = prof
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			cur.Profiles = append(cur.Profiles, prof)
+		}
+		cur.Sources["profiles"] = "markdown"
+	}
+	if patch.DoneWhen != nil {
+		if err := validateDefaults(patch.DoneWhen, nil); err != nil {
+			return ScopeSettings{}, err
+		}
+		cur.DoneWhen = patch.DoneWhen
+		cur.PolicyVersion++
+		cur.Sources["done_when"] = source
+	}
+	if patch.EvidenceRequests != nil {
+		if err := validateEvidenceRequests(patch.EvidenceRequests); err != nil {
+			return ScopeSettings{}, err
+		}
+		cur.EvidenceRequests = patch.EvidenceRequests
+	}
+	if patch.DefaultStages != nil {
+		if err := validateDefaults(nil, *patch.DefaultStages); err != nil {
+			return ScopeSettings{}, err
+		}
+		catalog, _ := s.ListChoices(ctx, scope, "", "")
+		for i := range *patch.DefaultStages {
+			if err := validateEvidenceRequests((*patch.DefaultStages)[i].EvidenceRequests); err != nil {
+				return ScopeSettings{}, err
+			}
+			for _, rp := range (*patch.DefaultStages)[i].RolePolicies {
+				if err := ValidateRolePolicy(rp, catalog, s.LocalDeviceID()); err != nil {
+					return ScopeSettings{}, err
+				}
+			}
+		}
+		cur.DefaultStages = *patch.DefaultStages
+		cur.PolicyVersion++
+		cur.Sources["stages"] = source
+	}
+	if patch.DeviceMappings != nil {
+		cur.DeviceMappings = *patch.DeviceMappings
+		cur.Sources["device_mappings"] = source
+	}
+	if patch.KnowledgeLearning != nil {
+		// Standalone Workbench tasks never publish to Project Knowledge (REQ-OR-20, REQ-OR-35).
+		if scope.Kind == ScopeWorkbench && *patch.KnowledgeLearning {
+			return ScopeSettings{}, codedErr(ErrForbidden, "forbidden", "project knowledge learning is only available in project scope", nil)
+		}
+		cur.KnowledgeLearning = *patch.KnowledgeLearning
+		cur.Sources["knowledge_learning"] = source
+	}
+
+	prevRev := cur.Revision
+	// First write if settings didn't exist yet has expectedRevision 0 in store.
+	_, existed, _ := s.store.GetSettings(ctx, scope.Key())
+	storeExpected := prevRev
+	if !existed {
+		storeExpected = 0
+	}
+	cur.Revision = prevRev + 1
+	cur.PolicyVersion++
+	cur.UpdatedAt = s.now().UTC()
+
+	respBytes, _ := json.Marshal(cur)
+	var cmd *CommandRecord
+	if patch.CommandID != "" {
+		cmd = &CommandRecord{
+			ScopeKey:    scope.Key(),
+			CommandID:   patch.CommandID,
+			Actor:       actor,
+			PayloadHash: payloadHash,
+			StatusCode:  200,
+			Response:    respBytes,
+			CreatedAt:   cur.UpdatedAt,
+		}
+	}
+	ev := &Event{
+		ID:        newID("ev"),
+		ScopeKey:  scope.Key(),
+		Type:      "settings.updated",
+		Actor:     actor,
+		Revision:  cur.Revision,
+		Data:      map[string]any{"source": source, "autonomy": string(cur.Autonomy)},
+		CreatedAt: cur.UpdatedAt,
+	}
+	if err := s.store.SaveSettings(ctx, cur, storeExpected, ev, cmd); err != nil {
+		return ScopeSettings{}, err
+	}
+	return cur, nil
+}
+
+// ListChoices builds the live, scope-authorized choice catalog for UI pickers,
+// stage policies and lead selection (REQ-OR-27..29, api-contract.md).
+// Account credentials are NEVER exposed — only safe labels and availability.
+func (s *Service) ListChoices(ctx context.Context, scope Scope, role, deviceFilter string) ([]ChoiceCatalogItem, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return nil, err
+	}
+	localDev := s.LocalDeviceID()
+	onlineDevices := []string{localDev}
+	if s.catalog != nil {
+		for _, d := range s.catalog.OnlineDevices(ctx) {
+			if d != "" && !slices.Contains(onlineDevices, d) {
+				onlineDevices = append(onlineDevices, d)
+			}
+		}
+	}
+	if deviceFilter != "" && !slices.Contains(onlineDevices, deviceFilter) {
+		return []ChoiceCatalogItem{}, nil
+	}
+
+	var choices []ChoiceCatalogItem
+	// 1. Native Lana Harness agents authorized in this scope (REQ-OR-28).
+	if s.catalog != nil {
+		lanaAdapter, hasLana := s.adapters.Get("lana")
+		var lanaCaps AdapterCapabilities
+		lanaAvail := true
+		lanaReason := ""
+		if hasLana {
+			lanaCaps = lanaAdapter.Capabilities()
+			lanaAvail, lanaReason = lanaAdapter.Available(ctx)
+		} else {
+			lanaCaps = AdapterCapabilities{
+				Roles:                []string{RoleCoordinator, RoleWorker, RoleReviewer},
+				StructuredDelegation: true,
+				Start:                true,
+				Observe:              true,
+				Stop:                 true,
+			}
+		}
+		for _, ag := range s.catalog.NativeAgents(ctx, scope) {
+			if role != "" && !lanaCaps.SupportsRole(role) {
+				continue
+			}
+			models := s.catalog.ModelsForExecutor(ctx, "lana", ag.ProviderID)
+			if len(models) == 0 && ag.ModelID != "" {
+				models = []ChoiceModelInfo{{
+					ID:         ag.ModelID,
+					ProviderID: ag.ProviderID,
+					Name:       ag.ModelID,
+					Available:  true,
+				}}
+			}
+			choices = append(choices, ChoiceCatalogItem{
+				ID:              "lana-" + ag.Name,
+				ProfileID:       "lana-" + ag.Name,
+				Kind:            "native_agent",
+				Name:            ag.Name,
+				Executor:        "lana",
+				Available:       lanaAvail,
+				Reason:          lanaReason,
+				Roles:           lanaCaps.Roles,
+				Capabilities:    lanaCaps,
+				DefaultProvider: ag.ProviderID,
+				DefaultModel:    ag.ModelID,
+				Models:          models,
+				AccountModes:    []string{AccountModeAuto},
+				Accounts:        []ChoiceAccountInfo{},
+				Devices:         onlineDevices,
+			})
+		}
+	}
+
+	// 2. Registered tool/executor adapters (REQ-OR-08, REQ-OR-27, REQ-OR-29).
+	for _, adapter := range s.adapters.List() {
+		caps := adapter.Capabilities()
+		if role != "" && !caps.SupportsRole(role) {
+			continue
+		}
+		avail, reason := adapter.Available(ctx)
+		var models []ChoiceModelInfo
+		var accounts []ChoiceAccountInfo
+		if s.catalog != nil {
+			models = s.catalog.ModelsForExecutor(ctx, adapter.ID(), "")
+			for _, acct := range s.catalog.AccountsForExecutor(ctx, adapter.ID()) {
+				if deviceFilter != "" && acct.DeviceID != "" && acct.DeviceID != deviceFilter {
+					continue
+				}
+				acctAvail := !acct.Disabled && acct.SignedIn && !acct.Cooling && acct.Compatible
+				acctReason := acct.Reason
+				if !acctAvail && acctReason == "" {
+					switch {
+					case acct.Disabled:
+						acctReason = "account is disabled"
+					case !acct.SignedIn:
+						acctReason = "account is signed out"
+					case acct.Cooling:
+						acctReason = "account is cooling down"
+					case !acct.Compatible:
+						acctReason = "account is incompatible"
+					}
+				}
+				accounts = append(accounts, ChoiceAccountInfo{
+					Ref:       acct.Ref,
+					Label:     acct.Label,
+					DeviceID:  acct.DeviceID,
+					Available: acctAvail,
+					InPool:    acct.InPool,
+					Priority:  acct.Priority,
+					Reason:    acctReason,
+				})
+			}
+		}
+		if models == nil {
+			models = []ChoiceModelInfo{}
+		}
+		if accounts == nil {
+			accounts = []ChoiceAccountInfo{}
+		}
+		accountModes := []string{AccountModePinned}
+		if caps.SupportsAccountPool {
+			accountModes = []string{AccountModeAuto, AccountModePinned}
+		}
+		choices = append(choices, ChoiceCatalogItem{
+			ID:           adapter.ID(),
+			ProfileID:    adapter.ID(),
+			Kind:         "tool",
+			Name:         adapter.Name(),
+			Executor:     adapter.ID(),
+			Available:    avail,
+			Reason:       reason,
+			Roles:        caps.Roles,
+			Capabilities: caps,
+			Models:       models,
+			AccountModes: accountModes,
+			Accounts:     accounts,
+			Devices:      onlineDevices,
+		})
+	}
+	// 3. Saved & Markdown-imported scoped profiles (Item 5c).
+	if settings, serr := s.loadOrDefaultSettings(ctx, scope); serr == nil && len(settings.Profiles) > 0 {
+		seenIDs := make(map[string]bool, len(choices))
+		byExec := make(map[string]ChoiceCatalogItem, len(choices))
+		for _, ch := range choices {
+			seenIDs[ch.ProfileID] = true
+			seenIDs[ch.ID] = true
+			if ch.Kind == "tool" {
+				byExec[ch.Executor] = ch
+			}
+		}
+		for _, prof := range settings.Profiles {
+			if strings.TrimSpace(prof.ID) == "" || seenIDs[prof.ID] {
+				continue
+			}
+			base, hasBase := byExec[prof.Executor]
+			if !hasBase {
+				if ad, ok := s.adapters.Get(prof.Executor); ok {
+					avail, reason := ad.Available(ctx)
+					base = ChoiceCatalogItem{
+						Executor:     ad.ID(),
+						Available:    avail,
+						Reason:       reason,
+						Roles:        ad.Capabilities().Roles,
+						Capabilities: ad.Capabilities(),
+						Models:       []ChoiceModelInfo{},
+						AccountModes: []string{AccountModeAuto, AccountModePinned},
+						Accounts:     []ChoiceAccountInfo{},
+						Devices:      onlineDevices,
+					}
+				} else {
+					base = ChoiceCatalogItem{
+						Executor:  prof.Executor,
+						Available: false,
+						Reason:    fmt.Sprintf("executor %q is not registered", prof.Executor),
+						Roles:     []string{RoleWorker},
+						Models:    []ChoiceModelInfo{},
+						Accounts:  []ChoiceAccountInfo{},
+						Devices:   onlineDevices,
+					}
+				}
+			}
+			if role != "" && !base.Capabilities.SupportsRole(role) {
+				continue
+			}
+			kind := prof.Kind
+			if kind == "" {
+				if prof.Executor == "lana" || prof.AgentName != "" {
+					kind = "native_agent"
+				} else {
+					kind = "tool"
+				}
+			}
+			models := slices.Clone(base.Models)
+			if prof.ModelID != "" {
+				found := false
+				for _, m := range models {
+					if m.ID == prof.ModelID || m.Address == prof.ModelID {
+						found = true
+						break
+					}
+				}
+				if !found {
+					models = append(models, ChoiceModelInfo{
+						ID:         prof.ModelID,
+						ProviderID: prof.ProviderID,
+						Name:       prof.ModelID,
+						Available:  base.Available,
+					})
+				}
+			}
+			if models == nil {
+				models = []ChoiceModelInfo{}
+			}
+			accounts := slices.Clone(base.Accounts)
+			if accounts == nil {
+				accounts = []ChoiceAccountInfo{}
+			}
+			devs := prof.AllowedDevices
+			if len(devs) == 0 {
+				devs = onlineDevices
+			}
+			if deviceFilter != "" && !slices.Contains(devs, deviceFilter) {
+				continue
+			}
+			name := prof.Name
+			if kind == "native_agent" && prof.AgentName != "" {
+				name = prof.AgentName
+			}
+			if name == "" {
+				name = prof.ID
+			}
+			choices = append(choices, ChoiceCatalogItem{
+				ID:              prof.ID,
+				ProfileID:       prof.ID,
+				Kind:            kind,
+				Name:            name,
+				Executor:        prof.Executor,
+				Available:       base.Available,
+				Reason:          base.Reason,
+				Roles:           base.Roles,
+				Capabilities:    base.Capabilities,
+				DefaultProvider: prof.ProviderID,
+				DefaultModel:    prof.ModelID,
+				Models:          models,
+				AccountModes:    base.AccountModes,
+				Accounts:        accounts,
+				Devices:         devs,
+			})
+			seenIDs[prof.ID] = true
+		}
+	}
+
+	if choices == nil {
+		choices = []ChoiceCatalogItem{}
+	}
+	return choices, nil
+}
+
+// AssignmentPreviewRequest evaluates a sample brief or task against a saved or
+// draft stage policy without launching any worker (REQ-OR-30, AC-OR-23).
+type AssignmentPreviewRequest struct {
+	BoardID          string      `json:"board_id,omitempty"`
+	StageID          string      `json:"stage_id,omitempty"`
+	Role             string      `json:"role,omitempty"`
+	TaskID           string      `json:"task_id,omitempty"`
+	Brief            string      `json:"brief,omitempty"`
+	OverrideChoiceID string      `json:"override_choice_id,omitempty"`
+	DraftPolicy      *RolePolicy `json:"draft_policy,omitempty"`
+}
+
+// PreviewAssignment returns a recommendation, reason, availability and
+// alternatives without reserving compute slots or starting any executor.
+func (s *Service) PreviewAssignment(ctx context.Context, scope Scope, req AssignmentPreviewRequest) (AssignmentPreviewResult, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return AssignmentPreviewResult{}, err
+	}
+	role := req.Role
+	if role == "" {
+		role = RoleWorker
+	}
+	brief := req.Brief
+	if req.TaskID != "" {
+		task, err := s.store.GetTask(ctx, scope.Key(), req.TaskID)
+		if err != nil {
+			return AssignmentPreviewResult{}, err
+		}
+		if brief == "" {
+			brief = task.Brief
+		}
+		if req.BoardID == "" {
+			req.BoardID = task.BoardID
+		}
+		if req.StageID == "" {
+			req.StageID = task.StageID
+		}
+	}
+
+	catalog, err := s.ListChoices(ctx, scope, role, "")
+	if err != nil {
+		return AssignmentPreviewResult{}, err
+	}
+
+	var policy *RolePolicy
+	policyRev := 1
+	if req.DraftPolicy != nil {
+		if err := ValidateRolePolicy(req.DraftPolicy, catalog, s.LocalDeviceID()); err != nil {
+			return AssignmentPreviewResult{}, err
+		}
+		policy = req.DraftPolicy
+	} else {
+		stages, rev, err := s.resolveStagesForScope(ctx, scope, req.BoardID)
+		if err != nil {
+			return AssignmentPreviewResult{}, err
+		}
+		policyRev = rev
+		stageID := req.StageID
+		if stageID == "" {
+			stageID = StageInProgress
+		}
+		for _, st := range stages {
+			if st.ID == stageID && st.RolePolicies != nil {
+				policy = st.RolePolicies[role]
+				break
+			}
+		}
+	}
+
+	settings, _ := s.loadOrDefaultSettings(ctx, scope)
+	fallback := settings.Coordinator
+	if role == RoleReviewer && settings.Reviewer != "" {
+		fallback = settings.Reviewer
+	}
+	resolved, alts, err := ResolveStageAssignment(policy, catalog, s.LocalDeviceID(), brief, req.OverrideChoiceID, "", "", fallback)
+	if err != nil {
+		return AssignmentPreviewResult{}, err
+	}
+	reason := resolved.Reason
+	if !resolved.Available && resolved.Unavailable != "" {
+		reason = resolved.Unavailable
+	}
+	return AssignmentPreviewResult{
+		RecommendedChoiceID: resolved.ChoiceID,
+		ProfileID:           resolved.ProfileID,
+		Executor:            resolved.Executor,
+		ProviderID:          resolved.ProviderID,
+		ModelID:             resolved.ModelID,
+		AccountMode:         resolved.AccountMode,
+		AccountLabel:        resolved.AccountLabel,
+		DeviceID:            resolved.DeviceID,
+		Available:           resolved.Available,
+		Reason:              reason,
+		PolicyRevision:      policyRev,
+		Alternatives:        alts,
+	}, nil
+}
+
+// ActivationRequest is the authenticated request from Claude Code's
+// lana_task_start tool or manual Workbench "Make this a task" conversion
+// (REQ-OR-31..35, AC-OR-24..28).
+type ActivationRequest struct {
+	EvidenceRequests []EvidenceRequest `json:"evidence_requests,omitempty"`
+	Scope            Scope             `json:"scope"`
+	SourceSessionID  string            `json:"source_session_id"`
+	OwnerTurnID      string            `json:"owner_turn_id,omitempty"`
+	OwnerMessage     string            `json:"owner_message"`
+	Title            string            `json:"title,omitempty"`
+	Goal             string            `json:"goal"`
+	Constraints      []string          `json:"constraints,omitempty"`
+	ArtifactRefs     []string          `json:"artifact_refs,omitempty"`
+	Workspace        string            `json:"workspace,omitempty"`
+	BoardID          string            `json:"board_id,omitempty"` // explicit project origin only
+	Autonomy         AutonomyMode      `json:"autonomy,omitempty"`
+	Coordinator      string            `json:"coordinator,omitempty"`
+	Reviewer         string            `json:"reviewer,omitempty"`
+	ManualConvert    bool              `json:"manual_convert,omitempty"`
+	SeparateTask     bool              `json:"separate_task,omitempty"`
+	Actor            string            `json:"actor,omitempty"`
+	CommandID        string            `json:"command_id,omitempty"`
+	Plan             *Plan             `json:"plan,omitempty"`
+	Steps            []ActivationStep  `json:"steps,omitempty"`
+	ReuseInFlight    bool              `json:"reuse_in_flight,omitempty"`
+	ContextRefs      map[string]string `json:"context_refs,omitempty"`
+	DoneWhen         []DoneWhenItem    `json:"done_when,omitempty"`
+}
+
+// ActivateFromSession creates, reuses or updates a managed task bound to an
+// authenticated Workbench/Claude Code session. Racing manual conversion,
+// POST /tasks with source_session_id, repeated requests and lost responses
+// converge atomically on ONE task (REQ-OR-33, AC-OR-24, AC-OR-25, AC-OR-26, AC-OR-28).
+func (s *Service) ActivateFromSession(ctx context.Context, req ActivationRequest) (ActivationReceipt, error) {
+	if err := s.verifyScope(ctx, req.Scope); err != nil {
+		return ActivationReceipt{}, err
+	}
+	if req.Scope.Kind == ScopeWorkbench && strings.TrimSpace(req.BoardID) != "" {
+		return ActivationReceipt{}, codedErr(ErrBoardOnlyProject, "invalid_request", "standalone Workbench tasks cannot bind a project board", nil)
+	}
+	if req.Autonomy != "" && !ValidAutonomy(req.Autonomy) {
+		return ActivationReceipt{}, codedErr(ErrInvalidInput, "invalid_autonomy", fmt.Sprintf("invalid autonomy mode %q", req.Autonomy), nil)
+	}
+	sessionID := strings.TrimSpace(req.SourceSessionID)
+	if sessionID == "" {
+		return ActivationReceipt{}, codedErr(ErrInvalidInput, "invalid_request", "source_session_id is required", nil)
+	}
+	actor := req.Actor
+	if actor == "" {
+		actor = "owner"
+	}
+
+	// Serialize chat activation, POST /tasks with source_session_id and manual
+	// conversion for the same session!
+	smu := s.sessionMutex(req.Scope.Key(), sessionID)
+	smu.Lock()
+	defer smu.Unlock()
+
+	// Check existing association for this exact owner turn (idempotent replay / lost ack).
+	if req.OwnerTurnID != "" && !req.SeparateTask {
+		if assoc, ok, err := s.store.GetSourceAssociation(ctx, req.Scope.Key(), sessionID, req.OwnerTurnID); err == nil && ok {
+			if task, err := s.store.GetTask(ctx, req.Scope.Key(), assoc.TaskID); err == nil {
+				return s.buildReceipt(ctx, task, true, pendingDecisionID(task)), nil
+			}
+		}
+	}
+
+	activeAssoc, hasActive, _ := s.store.FindActiveSourceAssociation(ctx, req.Scope.Key(), sessionID)
+
+	// Intent classification for non-manual Claude Code chat activations (REQ-OR-31, AC-OR-26).
+	if !req.ManualConvert {
+		intent := ClassifyActivationIntent(req.OwnerMessage, req.Goal, hasActive && !req.SeparateTask)
+		if intent.ClarificationNeeded != "" {
+			return ActivationReceipt{
+				Scope:               req.Scope,
+				State:               "clarification_needed",
+				ClarificationNeeded: intent.ClarificationNeeded,
+				NextAction:          "clarify_goal",
+			}, nil
+		}
+		if !intent.Activate {
+			return ActivationReceipt{}, codedErr(ErrForbidden, "activation_declined", intent.Reason, nil)
+		}
+		if intent.Action == "cancel" && hasActive && !req.SeparateTask {
+			task, err := s.store.GetTask(ctx, req.Scope.Key(), activeAssoc.TaskID)
+			if err == nil {
+				canceled, cerr := s.PerformTaskAction(ctx, req.Scope, task.ID, actor, TaskActionRequest{
+					CommandID:        deriveActivationCommandID(sessionID, req.OwnerTurnID, "cancel"),
+					ExpectedRevision: task.Revision,
+					Action:           "cancel",
+					Reason:           "Canceled by owner in conversation",
+				})
+				if cerr != nil {
+					return ActivationReceipt{}, cerr
+				}
+				return s.buildReceipt(ctx, canceled, true, ""), nil
+			}
+		}
+		if rs := activationEvidence(req); len(rs) > 0 && hasActive && !req.SeparateTask {
+			task, err := s.PerformTaskAction(ctx, req.Scope, activeAssoc.TaskID, actor, TaskActionRequest{CommandID: deriveActivationCommandID(sessionID, req.OwnerTurnID, "request_evidence"), Action: "request_evidence", EvidenceRequests: rs})
+			if err != nil {
+				return ActivationReceipt{}, err
+			}
+			return s.buildReceipt(ctx, task, true, pendingDecisionID(task)), nil
+		}
+		if intent.Action == "followup" && hasActive && !req.SeparateTask {
+			task, err := s.store.GetTask(ctx, req.Scope.Key(), activeAssoc.TaskID)
+			if err == nil {
+				followupNodeID := fmt.Sprintf("followup-%d", len(task.Plan.Nodes)+1)
+				newPlan := cloneJSON(task.Plan)
+				newPlan.Nodes = append(newPlan.Nodes, PlanNode{
+					ID:        followupNodeID,
+					Title:     firstLine(req.Goal, 72),
+					Kind:      "work",
+					StageID:   StageInProgress,
+					State:     NodePending,
+					Assignee:  task.Coordinator,
+					Role:      RoleWorker,
+					Goal:      req.Goal,
+					DependsOn: []string{},
+				})
+				updated, uerr := s.PerformTaskAction(ctx, req.Scope, task.ID, actor, TaskActionRequest{
+					CommandID:        deriveActivationCommandID(sessionID, req.OwnerTurnID, "followup"),
+					ExpectedRevision: task.Revision,
+					Action:           "revise_plan",
+					Plan:             &newPlan,
+					Reason:           "Follow-up added from conversation",
+				})
+				if uerr != nil {
+					return ActivationReceipt{}, uerr
+				}
+				return s.buildReceipt(ctx, updated, true, pendingDecisionID(updated)), nil
+			}
+		}
+	}
+
+	// Converge repeated requests or manual conversion onto the active session task
+	// unless explicitly distinct work was requested (REQ-OR-33, AC-OR-25).
+	if hasActive && !req.SeparateTask {
+		if task, err := s.store.GetTask(ctx, req.Scope.Key(), activeAssoc.TaskID); err == nil {
+			if req.OwnerTurnID != "" {
+				_ = s.store.SaveSourceAssociation(ctx, SourceAssociation{
+					ScopeKey:        req.Scope.Key(),
+					SourceSessionID: sessionID,
+					OwnerTurnID:     req.OwnerTurnID,
+					TaskID:          task.ID,
+					Workspace:       req.Workspace,
+					CreatedAt:       s.now().UTC(),
+				})
+			}
+			return s.buildReceipt(ctx, task, true, pendingDecisionID(task)), nil
+		}
+	}
+
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = firstLine(req.Goal, 72)
+	}
+	if title == "" {
+		title = "Managed task"
+	}
+
+	// Transfer only scoped brief, constraints and permitted artifact refs —
+	// never unrelated chat, raw terminal output or credentials (REQ-OR-34, AC-OR-26).
+	var briefBuilder strings.Builder
+	briefBuilder.WriteString(RedactSensitive(strings.TrimSpace(req.Goal)))
+	if len(req.Constraints) > 0 {
+		briefBuilder.WriteString("\nConstraints: ")
+		briefBuilder.WriteString(RedactSensitive(strings.Join(req.Constraints, "; ")))
+	}
+	if len(req.ArtifactRefs) > 0 {
+		briefBuilder.WriteString("\nReferences: ")
+		briefBuilder.WriteString(RedactSensitive(strings.Join(req.ArtifactRefs, ", ")))
+	}
+
+	// Round 2 Item F: if optional caller steps were supplied via lana_task_start,
+	// build and validate a multi-step Plan against the scope's authorized choices
+	// and graph rules (falling back to the simple two-step plan when omitted).
+	planToUse := req.Plan
+	if planToUse == nil && len(req.Steps) > 0 {
+		built, berr := s.buildPlanFromActivationSteps(ctx, req, title, briefBuilder.String())
+		if berr != nil {
+			return ActivationReceipt{}, berr
+		}
+		planToUse = &built
+	} else if planToUse == nil && req.ReuseInFlight {
+		// Simple two-step plan from Claude Code pane: mark the single work step
+		// as AdoptedCallerSession when its executor matches the caller pane so
+		// it can work in-session and report via lana_task_report_step.
+		settings, _ := s.loadOrDefaultSettings(ctx, req.Scope)
+		stages, _, _ := s.resolveStagesForScope(ctx, req.Scope, req.BoardID)
+		coord := strings.TrimSpace(req.Coordinator)
+		if coord == "" {
+			coord = settings.Coordinator
+		}
+		if coord == "" {
+			coord = "claude-code"
+		}
+		rev := strings.TrimSpace(req.Reviewer)
+		if rev == "" {
+			rev = settings.Reviewer
+		}
+		if rev == "" {
+			rev = coord
+		}
+		if catalog, cerr := s.ListChoices(ctx, req.Scope, "", ""); cerr == nil && len(catalog) > 0 {
+			if m, ok := canonicalProfileMatch(catalog, coord); ok {
+				coord = m.ID
+			}
+			if m, ok := canonicalProfileMatch(catalog, rev); ok {
+				rev = m.ID
+			}
+		}
+		defPlan := s.buildDefaultPlan(ctx, req.Scope, stages, title, briefBuilder.String(), "", coord, rev, nil, actor, s.now().UTC())
+		for i := range defPlan.Nodes {
+			if defPlan.Nodes[i].Kind == "work" {
+				defPlan.Nodes[i].AdoptedCallerSession = true
+				break
+			}
+		}
+		planToUse = &defPlan
+	}
+
+	cmdID := req.CommandID
+	if cmdID == "" {
+		cmdID = deriveActivationCommandID(sessionID, req.OwnerTurnID, title)
+	}
+
+	created, err := s.createTaskSessionLocked(ctx, req.Scope, actor, CreateTaskRequest{
+		EvidenceRequests: activationEvidence(req),
+		Title:            title,
+		Brief:            briefBuilder.String(),
+		BoardID:          req.BoardID,
+		SourceSessionID:  sessionID,
+		OwnerTurnID:      req.OwnerTurnID,
+		SeparateTask:     req.SeparateTask,
+		Autonomy:         req.Autonomy,
+		Coordinator:      req.Coordinator,
+		Reviewer:         req.Reviewer,
+		Workspace:        req.Workspace,
+		Plan:             planToUse,
+		CommandID:        cmdID,
+		DoneWhen:         req.DoneWhen,
+	})
+	if err != nil {
+		return ActivationReceipt{}, err
+	}
+
+	return s.buildReceipt(ctx, created, true, pendingDecisionID(created)), nil
+}
+
+// buildPlanFromActivationSteps constructs a validated multi-step DAG from
+// lana_task_start's optional steps parameter (Round 2 Item F), validating every
+// requested agent/profile against the scope's authorized catalog and appending
+// an independent review node if none was specified.
+func (s *Service) buildPlanFromActivationSteps(ctx context.Context, req ActivationRequest, title, brief string) (Plan, error) {
+	catalog, err := s.ListChoices(ctx, req.Scope, "", "")
+	if err != nil {
+		return Plan{}, err
+	}
+	settings, _ := s.loadOrDefaultSettings(ctx, req.Scope)
+	stages, _, _ := s.resolveStagesForScope(ctx, req.Scope, req.BoardID)
+	workStage := findStageByKind(stages, StageInProgress, StageInProgress)
+	reviewStage := findStageByKind(stages, StageReview, StageReview)
+
+	defaultCoord := strings.TrimSpace(req.Coordinator)
+	if defaultCoord == "" {
+		defaultCoord = settings.Coordinator
+	}
+	if defaultCoord == "" {
+		defaultCoord = "claude-code"
+	}
+
+	nodes := make([]PlanNode, 0, len(req.Steps)+1)
+	hasReview := false
+	workAssignees := map[string]bool{}
+	callerAdoptedAssigned := false
+
+	for i, st := range req.Steps {
+		stepID := strings.TrimSpace(st.ID)
+		if stepID == "" {
+			stepID = fmt.Sprintf("step-%d", i+1)
+		}
+		stepTitle := strings.TrimSpace(st.Title)
+		if stepTitle == "" {
+			stepTitle = firstLine(st.Goal, 72)
+		}
+		if stepTitle == "" {
+			return Plan{}, codedErr(ErrInvalidGraph, "invalid_step", fmt.Sprintf("step %d requires a title or goal", i+1), nil)
+		}
+		kind := strings.ToLower(strings.TrimSpace(st.Kind))
+		if kind == "" {
+			kind = "work"
+		}
+		if kind != "work" && kind != "review" {
+			return Plan{}, codedErr(ErrInvalidGraph, "invalid_step", fmt.Sprintf("step %q has unsupported kind %q", stepID, kind), nil)
+		}
+
+		reqChoice := strings.TrimSpace(st.Profile)
+		if reqChoice == "" {
+			reqChoice = strings.TrimSpace(st.Agent)
+		}
+		var resolvedID, resolvedProfile, resolvedExecutor string
+		if reqChoice != "" {
+			if len(catalog) > 0 {
+				m, ok := canonicalProfileMatch(catalog, reqChoice)
+				if !ok {
+					return Plan{}, codedErr(ErrIncompatibleChoice, "unknown_agent", fmt.Sprintf("step %q requested unauthorized or unknown agent/profile %q", stepID, reqChoice), map[string]any{"step_id": stepID, "agent": reqChoice})
+				}
+				resolvedID = m.ID
+				resolvedProfile = m.ProfileID
+				resolvedExecutor = m.Executor
+			} else {
+				resolvedID = reqChoice
+				resolvedProfile = reqChoice
+				resolvedExecutor = reqChoice
+			}
+		} else if kind == "review" {
+			resolvedID = strings.TrimSpace(req.Reviewer)
+			if resolvedID == "" {
+				resolvedID = settings.Reviewer
+			}
+			if resolvedID == "" {
+				resolvedID = defaultCoord
+			}
+			if m, ok := canonicalProfileMatch(catalog, resolvedID); ok {
+				resolvedID = m.ID
+				resolvedProfile = m.ProfileID
+				resolvedExecutor = m.Executor
+			}
+		} else {
+			resolvedID = defaultCoord
+			if m, ok := canonicalProfileMatch(catalog, defaultCoord); ok {
+				resolvedID = m.ID
+				resolvedProfile = m.ProfileID
+				resolvedExecutor = m.Executor
+			}
+		}
+
+		role := RoleWorker
+		stageID := workStage
+		if kind == "review" {
+			role = RoleReviewer
+			stageID = reviewStage
+			hasReview = true
+		} else {
+			workAssignees[resolvedID] = true
+			if resolvedProfile != "" {
+				workAssignees[resolvedProfile] = true
+			}
+		}
+
+		// Mark at most ONE compatible work step (matching the calling Claude/pane
+		// executor) as AdoptedCallerSession so the owner's pane keeps that part
+		// while other steps run in separate Lana agent sessions!
+		adoptedCaller := false
+		if req.ReuseInFlight && kind == "work" && !callerAdoptedAssigned && resolvedExecutor != "lana" {
+			adoptedCaller = true
+			callerAdoptedAssigned = true
+		}
+
+		goal := strings.TrimSpace(st.Goal)
+		if goal == "" {
+			goal = stepTitle
+		}
+		deps := slices.Clone(st.DependsOn)
+		if deps == nil {
+			deps = []string{}
+		}
+		nodes = append(nodes, PlanNode{
+			ID:                   stepID,
+			Title:                stepTitle,
+			Kind:                 kind,
+			StageID:              stageID,
+			State:                NodePending,
+			Assignee:             resolvedID,
+			ProfileID:            resolvedProfile,
+			ChoiceID:             resolvedID,
+			Role:                 role,
+			Goal:                 goal,
+			ScopePaths:           slices.Clone(st.ScopePaths),
+			ExpectedOutputs:      slices.Clone(st.ExpectedOutputs),
+			DependsOn:            deps,
+			AdoptedCallerSession: adoptedCaller,
+		})
+	}
+
+	// Automatically append an independent review step if none was supplied!
+	if !hasReview {
+		var leafWorkIDs []string
+		hasDepOn := map[string]bool{}
+		for _, n := range nodes {
+			for _, d := range n.DependsOn {
+				hasDepOn[d] = true
+			}
+		}
+		for _, n := range nodes {
+			if n.Kind == "work" && !hasDepOn[n.ID] {
+				leafWorkIDs = append(leafWorkIDs, n.ID)
+			}
+		}
+		if len(leafWorkIDs) == 0 {
+			for _, n := range nodes {
+				if n.Kind == "work" {
+					leafWorkIDs = append(leafWorkIDs, n.ID)
+				}
+			}
+		}
+
+		revID := ""
+		revProfile := ""
+		if strings.TrimSpace(req.Reviewer) != "" {
+			if m, ok := canonicalProfileMatch(catalog, req.Reviewer); ok {
+				revID, revProfile = m.ID, m.ProfileID
+			} else if len(catalog) == 0 {
+				revID = req.Reviewer
+			}
+		}
+		if revID == "" {
+			for _, ch := range catalog {
+				if !ch.Available || !ch.Capabilities.SupportsRole(RoleReviewer) {
+					continue
+				}
+				if !workAssignees[ch.ID] && !workAssignees[ch.ProfileID] {
+					revID, revProfile = ch.ID, ch.ProfileID
+					break
+				}
+			}
+		}
+		if revID == "" && settings.Reviewer != "" {
+			if m, ok := canonicalProfileMatch(catalog, settings.Reviewer); ok {
+				revID, revProfile = m.ID, m.ProfileID
+			} else {
+				revID = settings.Reviewer
+			}
+		}
+		if revID == "" {
+			revID = defaultCoord
+		}
+		nodes = append(nodes, PlanNode{
+			ID:              "review",
+			Title:           "Review",
+			Kind:            "review",
+			StageID:         reviewStage,
+			State:           NodePending,
+			Assignee:        revID,
+			ProfileID:       revProfile,
+			ChoiceID:        revID,
+			Role:            RoleReviewer,
+			SameAgentReview: workAssignees[revID] || (revProfile != "" && workAssignees[revProfile]),
+			Goal:            "Independently verify combined candidate changes for: " + title,
+			DependsOn:       leafWorkIDs,
+		})
+	}
+
+	plan := Plan{
+		Revision: 1,
+		Goal:     brief,
+		Nodes:    nodes,
+		Edges:    []PlanEdge{},
+	}
+	if err := ValidatePlan(&plan); err != nil {
+		return Plan{}, err
+	}
+	return plan, nil
+}
+
+func pendingDecisionID(task Task) string {
+	for _, d := range task.Decisions {
+		if d.Status == "pending" {
+			return d.ID
+		}
+	}
+	return ""
+}
+
+func (s *Service) buildReceipt(ctx context.Context, task Task, reused bool, pendingDecision string) ActivationReceipt {
+	var projID any = nil
+	var boardID any = nil
+	if task.Scope.Kind == ScopeProject {
+		projID = task.ProjectID
+		if task.BoardID != "" {
+			boardID = task.BoardID
+		}
+	}
+	var nextAction any = nil
+	if pendingDecision != "" {
+		nextAction = map[string]any{
+			"kind":        "approve_plan",
+			"decision_id": pendingDecision,
+		}
+	}
+	var avail []ActivationChoiceSummary
+	if catalog, err := s.ListChoices(ctx, task.Scope, "", ""); err == nil && len(catalog) > 0 {
+		avail = make([]ActivationChoiceSummary, 0, len(catalog))
+		for _, ch := range catalog {
+			avail = append(avail, ActivationChoiceSummary{
+				ID:        ch.ID,
+				Name:      ch.Name,
+				Executor:  ch.Executor,
+				Roles:     slices.Clone(ch.Roles),
+				Available: ch.Available,
+			})
+		}
+	}
+	tCopy := task
+	s.addPaneEvidenceInstructions(&tCopy)
+	return ActivationReceipt{
+		TaskID:              task.ID,
+		TaskKey:             task.Key,
+		Scope:               task.Scope,
+		ProjectID:           projID,
+		BoardID:             boardID,
+		State:               string(task.State),
+		PlanRevision:        task.PlanRevision,
+		SourceSessionReused: reused,
+		NextAction:          nextAction,
+		DecisionID:          pendingDecision,
+		AvailableChoices:    avail,
+		Task:                &tCopy,
+	}
+}
+
+// CreateTrigger registers a manual, one-shot, recurring or event-based task trigger (REQ-OR-19).
+func (s *Service) CreateTrigger(ctx context.Context, scope Scope, trig Trigger) (Trigger, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return Trigger{}, err
+	}
+	if strings.TrimSpace(trig.Name) == "" {
+		return Trigger{}, codedErr(ErrInvalidInput, "invalid_trigger", "trigger name is required", nil)
+	}
+	if trig.Kind == "" {
+		trig.Kind = "manual"
+	}
+	switch trig.Kind {
+	case "manual", "one_shot", "recurring", "event", "workflow":
+	default:
+		return Trigger{}, codedErr(ErrInvalidInput, "invalid_trigger", fmt.Sprintf("unsupported trigger kind %q", trig.Kind), nil)
+	}
+	if trig.Kind == "recurring" {
+		if _, err := workflow.ParseCron(trig.Cron); err != nil {
+			return Trigger{}, codedErr(ErrInvalidInput, "invalid_cron", err.Error(), nil)
+		}
+	}
+	if trig.Kind == "one_shot" && trig.RunAt == nil {
+		return Trigger{}, codedErr(ErrInvalidInput, "invalid_trigger", "one_shot trigger requires run_at", nil)
+	}
+	if scope.Kind == ScopeWorkbench && trig.BoardID != "" {
+		return Trigger{}, codedErr(ErrBoardOnlyProject, "invalid_request", "workbench trigger cannot bind a project board", nil)
+	}
+	now := s.now().UTC()
+	if trig.ID == "" {
+		trig.ID = newID("trg")
+	}
+	trig.ScopeKey = scope.Key()
+	trig.CreatedAt = now
+	trig.UpdatedAt = now
+	if err := s.store.SaveTrigger(ctx, trig); err != nil {
+		return Trigger{}, err
+	}
+	return trig, nil
+}
+
+// ListTriggers lists triggers configured for scope.
+func (s *Service) ListTriggers(ctx context.Context, scope Scope) ([]Trigger, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return nil, err
+	}
+	list, err := s.store.ListTriggers(ctx, scope.Key())
+	if err != nil {
+		return nil, err
+	}
+	if list == nil {
+		list = []Trigger{}
+	}
+	return list, nil
+}
+
+// DeleteTrigger removes a trigger from scope.
+func (s *Service) DeleteTrigger(ctx context.Context, scope Scope, triggerID string) error {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return err
+	}
+	return s.store.DeleteTrigger(ctx, scope.Key(), triggerID)
+}
+
+// FireTriggerRequest triggers a task with occurrence deduplication and cause-chain
+// recursion protection (REQ-OR-19, AC-OR-18).
+type FireTriggerRequest struct {
+	OccurrenceKey string   `json:"occurrence_key,omitempty"`
+	EventID       string   `json:"event_id,omitempty"`
+	Source        string   `json:"source,omitempty"`
+	WorkflowRunID string   `json:"workflow_run_id,omitempty"`
+	CauseChain    []string `json:"cause_chain,omitempty"`
+	Title         string   `json:"title,omitempty"`
+	Brief         string   `json:"brief,omitempty"`
+	Actor         string   `json:"actor,omitempty"`
+}
+
+// FireTrigger fires triggerID once per occurrence key and prevents recursive
+// workflow <-> task call chains (AC-OR-18).
+func (s *Service) FireTrigger(ctx context.Context, scope Scope, triggerID string, req FireTriggerRequest) (Task, bool, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return Task{}, false, err
+	}
+	trig, err := s.store.GetTrigger(ctx, scope.Key(), triggerID)
+	if err != nil {
+		return Task{}, false, err
+	}
+
+	// Guard against recursive call chains (api-contract.md, AC-OR-18).
+	selfAnchor := "trigger:" + trig.ID
+	if slices.Contains(req.CauseChain, selfAnchor) {
+		return Task{}, false, codedErr(ErrRecursiveTrigger, "recursive_trigger", fmt.Sprintf("recursive trigger chain detected for %s", trig.ID), map[string]any{"cause_chain": req.CauseChain})
+	}
+	if trig.WorkflowID != "" && slices.Contains(req.CauseChain, "workflow:"+trig.WorkflowID) {
+		return Task{}, false, codedErr(ErrRecursiveTrigger, "recursive_trigger", fmt.Sprintf("recursive call chain between task trigger %s and workflow %s", trig.ID, trig.WorkflowID), map[string]any{"cause_chain": req.CauseChain})
+	}
+
+	occKey := req.OccurrenceKey
+	if occKey == "" {
+		switch {
+		case req.Source != "" && req.EventID != "":
+			occKey = fmt.Sprintf("event:%s:%s:%s", trig.ID, req.Source, req.EventID)
+		case req.WorkflowRunID != "":
+			occKey = fmt.Sprintf("workflow:%s:%s", trig.ID, req.WorkflowRunID)
+		default:
+			occKey = fmt.Sprintf("manual:%s:%d", trig.ID, s.now().UTC().UnixNano())
+		}
+	}
+
+	// Reserve occurrence key atomically before creating task; replays return existing task!
+	tentativeID := newID("task")
+	inserted, existingTaskID, err := s.store.RecordTriggerOccurrence(ctx, occKey, tentativeID, s.now().UTC())
+	if err != nil {
+		return Task{}, false, err
+	}
+	if !inserted {
+		existing, gerr := s.store.GetTask(ctx, scope.Key(), existingTaskID)
+		if gerr != nil {
+			return Task{}, false, gerr
+		}
+		return existing, false, nil
+	}
+
+	title := req.Title
+	if title == "" {
+		title = trig.TitleTemplate
+	}
+	if title == "" {
+		title = trig.Name
+	}
+	brief := req.Brief
+	if brief == "" {
+		brief = trig.BriefTemplate
+	}
+	actor := req.Actor
+	if actor == "" {
+		actor = "trigger:" + trig.ID
+	}
+	chain := append(slices.Clone(req.CauseChain), selfAnchor)
+	if req.WorkflowRunID != "" {
+		chain = append(chain, "workflow_run:"+req.WorkflowRunID)
+	}
+	task, err := s.CreateTask(ctx, scope, actor, CreateTaskRequest{
+		ID:            tentativeID,
+		Title:         title,
+		Brief:         brief,
+		BoardID:       trig.BoardID,
+		Autonomy:      trig.Autonomy,
+		WorkflowRunID: req.WorkflowRunID,
+		CauseChain:    chain,
+		CommandID:     "occ:" + occKey,
+	})
+	if err != nil {
+		return Task{}, false, err
+	}
+	now := s.now().UTC()
+	trig.LastFiredAt = &now
+	if trig.Kind == "one_shot" {
+		trig.Enabled = false
+	}
+	trig.UpdatedAt = now
+	_ = s.store.SaveTrigger(ctx, trig)
+	return task, true, nil
+}
+
+// InvokeWorkflowFromTask calls a published Workflow from a task with cause-chain
+// propagation and recursive cycle protection (REQ-OR-19, AC-OR-18).
+func (s *Service) InvokeWorkflowFromTask(ctx context.Context, scope Scope, taskID, workflowID string, input json.RawMessage) (string, error) {
+	if err := s.verifyScope(ctx, scope); err != nil {
+		return "", err
+	}
+	task, err := s.store.GetTask(ctx, scope.Key(), taskID)
+	if err != nil {
+		return "", err
+	}
+	wfAnchor := "workflow:" + workflowID
+	if slices.Contains(task.CauseChain, wfAnchor) {
+		return "", codedErr(ErrRecursiveTrigger, "recursive_trigger", fmt.Sprintf("recursive task->workflow call rejected for %s", workflowID), map[string]any{"cause_chain": task.CauseChain})
+	}
+	s.mu.RLock()
+	bridge := s.workflows
+	s.mu.RUnlock()
+	if bridge == nil {
+		return "", codedErr(ErrNotFound, "workflows_unavailable", "workflow bridge is not configured", nil)
+	}
+	payload := map[string]any{
+		"task_id":     task.ID,
+		"scope":       task.Scope,
+		"cause_chain": append(slices.Clone(task.CauseChain), "task:"+task.ID, wfAnchor),
+	}
+	if len(input) > 0 {
+		var raw any
+		if json.Unmarshal(input, &raw) == nil {
+			payload["input"] = raw
+		}
+	}
+	b, _ := json.Marshal(payload)
+	return bridge.StartWorkflow(ctx, workflowID, "task:"+task.ID, b)
+}
+
+// TickTriggers evaluates all enabled one_shot and recurring triggers at s.now().
+func (s *Service) TickTriggers(ctx context.Context) error {
+	triggers, err := s.store.ListAllTriggers(ctx)
+	if err != nil {
+		return err
+	}
+	now := s.now().UTC()
+	for _, trig := range triggers {
+		if !trig.Enabled {
+			continue
+		}
+		scope, ok := parseScopeKey(trig.ScopeKey)
+		if !ok {
+			continue
+		}
+		switch trig.Kind {
+		case "one_shot":
+			if trig.RunAt != nil && !now.Before(*trig.RunAt) {
+				occ := fmt.Sprintf("oneshot:%s:%d", trig.ID, trig.RunAt.UTC().Unix())
+				_, _, _ = s.FireTrigger(ctx, scope, trig.ID, FireTriggerRequest{OccurrenceKey: occ, Actor: "scheduler"})
+			}
+		case "recurring":
+			cron, err := workflow.ParseCron(trig.Cron)
+			if err != nil {
+				continue
+			}
+			slot := now.Truncate(time.Minute)
+			if cron.Matches(slot) {
+				if trig.LastFiredAt != nil && !trig.LastFiredAt.Before(slot) {
+					continue
+				}
+				occ := fmt.Sprintf("cron:%s:%d", trig.ID, slot.Unix())
+				_, _, _ = s.FireTrigger(ctx, scope, trig.ID, FireTriggerRequest{OccurrenceKey: occ, Actor: "scheduler"})
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) verifyScope(ctx context.Context, scope Scope) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	// Standalone Workbench scope NEVER touches ProjectResolver (REQ-OR-35).
+	if scope.Kind == ScopeWorkbench {
+		return nil
+	}
+	if s.projects != nil {
+		if _, err := s.projects.GetProject(ctx, scope.ProjectID); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return codedErr(ErrNotFound, "project_not_found", "project not found", nil)
+			}
+			return codedErr(ErrNotFound, "project_not_found", err.Error(), nil)
+		}
+	}
+	return nil
+}
+
+func (s *Service) resolveStagesForScope(ctx context.Context, scope Scope, boardID string) ([]Stage, int, error) {
+	if scope.Kind == ScopeWorkbench {
+		st, err := s.loadOrDefaultSettings(ctx, scope)
+		if err != nil {
+			return nil, 0, err
+		}
+		stages := st.DefaultStages
+		if len(stages) == 0 {
+			stages = DefaultBoardStages()
+		}
+		return stages, st.PolicyVersion, nil
+	}
+	var board Board
+	var err error
+	if boardID != "" {
+		board, err = s.store.GetBoard(ctx, scope.ProjectID, boardID)
+		if err != nil {
+			return nil, 0, err
+		}
+		return board.Stages, board.Version, nil
+	}
+	// Never call EnsureDefaultBoard here because callers may already hold
+	// scopeMutex(scope.Key()); read persisted boards lock-free and fall back
+	// to DefaultBoardStages() when none exists yet.
+	boards, err := s.store.ListBoards(ctx, scope.ProjectID)
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, b := range boards {
+		if b.IsDefault {
+			return b.Stages, b.Version, nil
+		}
+	}
+	if len(boards) > 0 {
+		return boards[0].Stages, boards[0].Version, nil
+	}
+	return DefaultBoardStages(), 1, nil
+}
+
+func parseScopeKey(key string) (Scope, bool) {
+	if strings.HasPrefix(key, "project:") {
+		id := strings.TrimPrefix(key, "project:")
+		if id != "" {
+			return Scope{Kind: ScopeProject, ProjectID: id}, true
+		}
+	}
+	if strings.HasPrefix(key, "workbench:") {
+		id := strings.TrimPrefix(key, "workbench:")
+		if id != "" {
+			return Scope{Kind: ScopeWorkbench, SpaceID: id}, true
+		}
+	}
+	return Scope{}, false
+}
+
+func newID(prefix string) string {
+	return prefix + "_" + id.New()
+}
+
+func hashPayload(v any) string {
+	b, _ := json.Marshal(v)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func deriveActivationCommandID(sessionID, turnID, salt string) string {
+	h := sha256.Sum256([]byte(sessionID + "|" + turnID + "|" + salt))
+	return "act_" + hex.EncodeToString(h[:12])
+}
+
+func firstLine(s string, maxLen int) string {
+	s = strings.TrimSpace(s)
+	if idx := strings.IndexByte(s, '\n'); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	if len(s) > maxLen && maxLen > 3 {
+		return s[:maxLen-3] + "..."
+	}
+	return s
+}

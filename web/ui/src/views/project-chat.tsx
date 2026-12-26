@@ -11,6 +11,7 @@ import { agentLabel } from "./agent-label";
 import { AgentAvatar, AgentAvatarStack } from "./agent-avatar";
 import { ChatWithMenu } from "./chat-with-menu";
 import { gr8rColor, useRooms } from "./presence";
+import { useProjectSessionTasks } from "./project-tasks";
 import "../styles/pages/project-panel.css";
 import "../styles/pages/project-chat.css";
 
@@ -177,7 +178,9 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
   const { byName } = useRooms();
   const [chats, setChats] = useState<ProjectChat[]>([]);
   const [projectGroups, setProjectGroups] = useState<ProjectGroup[]>([]);
+  const live = byName[agent];
 
+  /* Load again when the room moves, so a chat started here is listed. */
   useEffect(() => {
     let alive = true;
     void listProjectChats(project.id)
@@ -190,7 +193,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
     return () => {
       alive = false;
     };
-  }, [project.id]);
+  }, [project.id, live?.last_active_at, live?.presence?.state]);
 
   useEffect(() => {
     let alive = true;
@@ -205,6 +208,8 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
       alive = false;
     };
   }, [project.id]);
+
+  const sessionFooter = useProjectSessionTasks(project);
 
   /* The room row gives the timeline its color, title and presence; a room that
      has not loaded yet still renders a usable shell. */
@@ -415,6 +420,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
           {(
             [
               ["chats", "Chats"],
+              ["tasks", "Tasks"],
               ["files", "Files"],
               ["instructions", "Instructions"],
               ["agents", "Agents"],
@@ -461,6 +467,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
           project={project.id}
           focusSession={sessionId}
           readOnlyReason={readOnlyReason}
+          sessionFooter={sessionFooter}
         />
       </section>
     </div>

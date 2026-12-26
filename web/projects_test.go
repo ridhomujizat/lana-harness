@@ -1203,3 +1203,58 @@ func assertProjectError(t *testing.T, resp *httptestResponse, status int, code s
 		t.Fatalf("code = %q, want %q; body = %s", env.Error.Code, code, resp.body)
 	}
 }
+
+func TestProjectChatsExcludeHiddenChannels(t *testing.T) {
+	s, backend, cookie, csrf, _ := newProjectTestServer(t)
+	p := createProjectForTest(t, s, cookie, csrf, map[string]any{"mode": "create", "name": "Hidden Channels"})
+
+	webSess := backend.addProjectSession(core.SessionInfo{
+		ID: "chat-web", Agent: "alpha", Channel: "web", Workspace: p.Folder, Status: SessionStatusIdle, UpdatedAt: 1000,
+	}, p.ID)
+	backend.addProjectSession(core.SessionInfo{
+		ID: "chat-orch", Agent: "alpha", Channel: "orchestration", Workspace: p.Folder, Status: SessionStatusRunning, UpdatedAt: 2000,
+	}, p.ID)
+	backend.addProjectSession(core.SessionInfo{
+		ID: "chat-wf", Agent: "alpha", Channel: "workflow", Workspace: p.Folder, Status: SessionStatusWaitingInput, UpdatedAt: 3000,
+	}, p.ID)
+	// Also add an unlinked orchestration session in the project folder to verify candidates exclude it.
+	backend.addProjectSession(core.SessionInfo{
+		ID: "cand-web", Agent: "alpha", Channel: "web", Workspace: p.Folder, UpdatedAt: 1500,
+	}, "")
+	backend.addProjectSession(core.SessionInfo{
+		ID: "cand-orch", Agent: "alpha", Channel: "orchestration", Workspace: p.Folder, UpdatedAt: 2500,
+	}, "")
+
+	// Project stats count only visible chat sessions.
+	resp := serveProject(t, s, http.MethodGet, "/v1/projects/"+p.ID, "", cookie, "")
+	if resp.code != http.StatusOK {
+		t.Fatalf("GET project status = %d, body = %s", resp.code, resp.body)
+	}
+	var proj projectJSON
+	resp.json(t, &proj)
+	if proj.Stats.Chats != 1 || proj.Stats.Working != 0 || proj.Stats.NeedsYou != 0 || proj.Stats.LastActive != 1000 {
+		t.Fatalf("project stats leaked hidden channels: %+v", proj.Stats)
+	}
+
+	// Project Chats tab list excludes orchestration and workflow sessions.
+	resp = serveProject(t, s, http.MethodGet, "/v1/projects/"+p.ID+"/chats", "", cookie, "")
+	if resp.code != http.StatusOK {
+		t.Fatalf("GET project chats status = %d, body = %s", resp.code, resp.body)
+	}
+	var chats listProjectChatsResponse
+	resp.json(t, &chats)
+	if len(chats.Chats) != 1 || chats.Chats[0].SessionID != webSess.ID {
+		t.Fatalf("project chats = %+v, want only %s", chats.Chats, webSess.ID)
+	}
+
+	// Folder candidates exclude hidden channels too.
+	resp = serveProject(t, s, http.MethodGet, "/v1/projects/candidates?folder="+url.QueryEscape(p.Folder), "", cookie, "")
+	if resp.code != http.StatusOK {
+		t.Fatalf("GET candidates status = %d, body = %s", resp.code, resp.body)
+	}
+	var cands listProjectChatsResponse
+	resp.json(t, &cands)
+	if len(cands.Chats) != 1 || cands.Chats[0].SessionID != "cand-web" {
+		t.Fatalf("candidates = %+v, want only cand-web", cands.Chats)
+	}
+}

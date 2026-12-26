@@ -1,0 +1,181 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+
+vi.mock("./presence", () => ({
+  useRooms: () => ({ rows: [], byName: {}, connected: true, loading: false }),
+}));
+vi.mock("../api/orchestration", async (orig) => ({
+  ...(await orig<typeof import("../api/orchestration")>()),
+  listTasks: vi.fn(),
+  listTaskEvents: vi.fn(),
+  listChoices: vi.fn(),
+  createTask: vi.fn(),
+  getOrchestrationSettings: vi.fn(),
+  listTriggers: vi.fn(),
+}));
+
+import { ApiError } from "../api/client";
+import {
+  createTask,
+  getOrchestrationSettings,
+  listChoices,
+  listTaskEvents,
+  listTasks,
+  listTriggers,
+  normalizeSettings,
+  normalizeTask,
+} from "../api/orchestration";
+import { SessionTaskCard, WbTasksContext, useWorkbenchTasks } from "./workbench-tasks";
+import type { UseWorkbenchTasksInput } from "./workbench-tasks";
+
+const TASK = normalizeTask({
+  id: "task_csv",
+  title: "Export CSV",
+  state: "running",
+  revision: 1,
+  source_session_id: "s1",
+  coordinator: "claude-code",
+  plan: { nodes: [{ id: "q", title: "Filtered query", state: "running", assignee: "claude-code", depends_on: [] }], edges: [] },
+  attempts: [{ id: "a1", node_id: "q", state: "running", session_id: "s1", branch: "csv" }],
+  progress: { completed: 0, total: 1 },
+});
+
+function Page(props: Partial<UseWorkbenchTasksInput> & { chat?: string }) {
+  const tasks = useWorkbenchTasks({
+    spaceId: "sp",
+    phone: false,
+    focused: { id: "s2", title: "Fix login", agent: true },
+    hasSession: () => true,
+    openSession: () => {},
+    openChanges: () => {},
+    onOpenChange: () => {},
+    ...props,
+  });
+  return (
+    <WbTasksContext.Provider value={tasks.context}>
+      {tasks.toggleButton}
+      <SessionTaskCard sessionId={props.chat ?? "s1"} />
+      {tasks.panel}
+      {tasks.dialog}
+    </WbTasksContext.Provider>
+  );
+}
+
+const panel = () => screen.getByRole("complementary", { name: "Tasks" });
+
+beforeEach(() => {
+  for (const fn of [listTasks, listTaskEvents, listChoices, createTask, getOrchestrationSettings, listTriggers]) {
+    vi.mocked(fn as () => unknown).mockReset();
+  }
+  vi.mocked(getOrchestrationSettings).mockResolvedValue(normalizeSettings({ revision: 1, coordinator: "claude-code" }));
+  vi.mocked(listTriggers).mockResolvedValue([]);
+  vi.mocked(listTasks).mockResolvedValue({ tasks: [TASK], cursor: 1 });
+  vi.mocked(listTaskEvents).mockResolvedValue({ events: [], cursor: 1 });
+  vi.mocked(listChoices).mockResolvedValue([]);
+});
+
+describe("Workbench tasks", () => {
+  it("asks for the tasks of the space, never for a project", async () => {
+    render(<Page />);
+    await screen.findByRole("region", { name: "Lana task: Export CSV" });
+    expect(vi.mocked(listTasks).mock.calls[0]?.[0]).toEqual({ kind: "workbench", spaceId: "sp", device: undefined });
+  });
+
+  it("shows the card only in the conversation that started the task", async () => {
+    render(<Page chat="s2" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Tasks, 1 working" })).toBeTruthy());
+    expect(screen.queryByRole("region", { name: /Lana task/ })).toBeNull();
+  });
+
+  it("opens the graph from the card, with no session tab row, project or board", async () => {
+    const onOpenChange = vi.fn();
+    render(<Page onOpenChange={onOpenChange} />);
+    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+    expect(within(panel()).getByRole("group", { name: "Graph of Export CSV" })).toBeTruthy();
+    expect(within(panel()).queryByRole("tab", { name: /Chat|Terminal|Changes/ })).toBeNull();
+    expect(panel().textContent).not.toMatch(/project|board/i);
+  });
+
+  it("shows the graph and the activity together when maximized", async () => {
+    render(<Page />);
+    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
+    fireEvent.click(within(panel()).getByRole("button", { name: "Maximize panel" }));
+    expect(within(panel()).getByRole("group", { name: /Graph of/ })).toBeTruthy();
+    expect(within(panel()).getByRole("region", { name: "Activity" })).toBeTruthy();
+    fireEvent.click(within(panel()).getByRole("button", { name: "Restore panel" }));
+    expect(within(panel()).queryByRole("region", { name: "Activity" })).toBeNull();
+  });
+
+  it("opens a worker's own session from its step", async () => {
+    const openSession = vi.fn();
+    render(<Page openSession={openSession} />);
+    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
+    const graph = within(panel()).getByRole("group", { name: /Graph of/ });
+    fireEvent.click(within(graph).getByRole("button", { name: /Filtered query/ }));
+    fireEvent.click(within(panel()).getByRole("button", { name: "Open session" }));
+    expect(openSession).toHaveBeenCalledWith("s1");
+  });
+
+  it("gives its place to the changes", async () => {
+    const openChanges = vi.fn();
+    render(<Page openChanges={openChanges} />);
+    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Open changes" })[0]!);
+    expect(openChanges).toHaveBeenCalledWith("s1");
+    expect(screen.queryByRole("complementary", { name: "Tasks" })).toBeNull();
+  });
+
+  it("turns the focused session into a task and stays in the conversation", async () => {
+    vi.mocked(createTask).mockResolvedValue({ ...TASK, id: "t2", source_session_id: "s2" });
+    render(<Page />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Tasks/ }));
+    fireEvent.click(await within(panel()).findByRole("button", { name: "Make this a task" }));
+    const dialog = screen.getByRole("dialog", { name: "Make this a task" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "What should be finished?" }), { target: { value: "Login works" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Make it a task" }));
+    await waitFor(() =>
+      expect(vi.mocked(createTask).mock.calls[0]?.[1]).toEqual({ title: "Fix login", brief: "Login works", source_session_id: "s2" })
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(within(panel()).queryByRole("group", { name: /Graph of/ })).toBeNull();
+  });
+
+  it("does not offer a second task for a session that has one", async () => {
+    render(<Page focused={{ id: "s1", title: "CSV", agent: true }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Tasks, 1 working" }));
+    expect(within(panel()).queryByRole("button", { name: "Make this a task" })).toBeNull();
+  });
+
+  it("explains a missing task service and keeps the rest quiet", async () => {
+    vi.mocked(listTasks).mockRejectedValue(new ApiError(404, "not_found", "No route"));
+    render(<Page device="studio" deviceName="Studio" />);
+    fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
+    expect(await screen.findByText("Tasks are not available on Studio")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
+  });
+
+  it("never carries an unsaved setting into another space", async () => {
+    const { rerender } = render(<Page />);
+    fireEvent.click(await screen.findByRole("button", { name: "Tasks, 1 working" }));
+    fireEvent.click(within(panel()).getByRole("button", { name: "Task settings" }));
+    fireEvent.click(await within(panel()).findByRole("radio", { name: /Ask first/ }));
+    expect(within(panel()).getByText("You have unsaved changes.")).toBeTruthy();
+
+    /* The settings of the new space are still on their way. */
+    vi.mocked(getOrchestrationSettings).mockReturnValue(new Promise(() => {}));
+    rerender(<Page spaceId="other" />);
+    expect(within(panel()).queryByRole("radio", { name: /Ask first/ })).toBeNull();
+    expect(within(panel()).queryByRole("button", { name: "Save settings" })).toBeNull();
+    expect(vi.mocked(getOrchestrationSettings).mock.lastCall?.[0]).toMatchObject({ spaceId: "other" });
+  });
+
+  it("goes back to the list in another space", async () => {
+    const { rerender } = render(<Page />);
+    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
+    vi.mocked(listTasks).mockResolvedValue({ tasks: [], cursor: 0 });
+    rerender(<Page spaceId="other" />);
+    expect(await within(panel()).findByText("No open tasks in this space")).toBeTruthy();
+    expect(within(panel()).queryByRole("group", { name: /Graph of/ })).toBeNull();
+  });
+});

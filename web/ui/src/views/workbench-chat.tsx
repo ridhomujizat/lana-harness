@@ -29,6 +29,7 @@ import { useWbDevice, wbKey } from "./workbench-device";
 import type { Starting } from "./workbench-chat-boot";
 import { readChatCache, writeChatCache, type ChatConn } from "./workbench-chat-cache";
 import { chatSupport } from "./workbench-chat-view";
+import { SessionTaskCard } from "./workbench-tasks";
 
 /* Spec 71: the Claude Code chat view of a Workbench pane. It reads the
    daemon's chat stream (the transcript plus a mirror of the screen) and is
@@ -1281,6 +1282,8 @@ export function ChatPane(props: ChatPaneProps) {
             </div>
           ) : null}
           {cardFor()}
+          {/* Spec 99: the managed task this conversation started. */}
+          <SessionTaskCard sessionId={sessionId} />
           {shownPending.map((p) => {
             const queuedOnly = shownPending.filter((x) => x.queued);
             const pos = queuedOnly.indexOf(p) + 1;

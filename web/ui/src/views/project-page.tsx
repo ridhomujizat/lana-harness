@@ -39,9 +39,10 @@ import {
   ProjectInstructionsTab,
   ProjectSettingsTab,
 } from "./project-tabs";
+import { ProjectTasks } from "./project-tasks";
 import "../styles/pages/project-page.css";
 
-const TAB_IDS = ["chats", "files", "instructions", "agents", "settings"] as const;
+const TAB_IDS = ["chats", "tasks", "files", "instructions", "agents", "settings"] as const;
 type TabId = (typeof TAB_IDS)[number];
 
 const SUMMARY_KEY = "lana.projects.summaryCollapsed";
@@ -869,7 +870,9 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
   );
 
   const tabBody =
-    activeTab === "files" ? (
+    activeTab === "tasks" ? (
+      <ProjectTasks key={project.id} project={project} />
+    ) : activeTab === "files" ? (
       <ProjectFilesTab project={project} onChange={setProject} />
     ) : activeTab === "instructions" ? (
       <ProjectInstructionsTab project={project} onChange={setProject} />
@@ -882,7 +885,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
     );
 
   return (
-    <main id="main" className="page project-page">
+    <main id="main" className={"page project-page" + (activeTab === "tasks" ? " is-tasks" : "")}>
       <header className="pj-phone-bar">
         <a
           className="pj-icon-btn pj-phone-back"
@@ -1074,6 +1077,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
           onChange={switchTab}
           items={[
             { value: "chats", label: "Chats", count: chatsCount },
+            { value: "tasks", label: "Tasks" },
             { value: "files", label: "Files" },
             { value: "instructions", label: "Instructions" },
             { value: "agents", label: "Agents", count: agents.length },
@@ -1084,7 +1088,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
 
       <div className="pj-page-body">{tabBody}</div>
 
-      {!composing ? (
+      {!composing && activeTab !== "tasks" ? (
         <div className="pj-phone-newbar">
           <Button
             variant="primary"

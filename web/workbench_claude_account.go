@@ -189,13 +189,44 @@ func (s *Server) workbenchClaudeEnv(ctx context.Context) []string {
 	return []string{"CLAUDE_CONFIG_DIR=" + dir, "CLAUDE_SECURESTORAGE_CONFIG_DIR=" + dir}
 }
 
-// mirrorClaudeMCP mirrors the built-in account's MCP servers ($HOME/.claude.json,
-// user scope) into the named Claude Code account before a Workbench pane
-// launches it (spec 81 REQ-SMC-004, REQ-SMC-005). The built-in account, an
-// unknown name, or any failure leaves the account as it was: it never fails or
-// blocks the create beyond the mirror's lock wait. Only a short reason is
-// logged, never a server entry.
+// ensureWorkbenchTaskMCP registers the `lana-workbench-tasks` stdio MCP server
+// in the owner's built-in Claude Code config (~/.claude.json) whenever this
+// daemon is allowed to manage Claude Code integrations. Named Claude accounts
+// then receive it automatically through claudemcp.Mirror.
+func (s *Server) ensureWorkbenchTaskMCP() {
+	claudeJSON := s.claudeDefaultJSON()
+	if claudeJSON == "" {
+		return
+	}
+	cfg, ok := s.agentHookConfig()
+	if !ok || !cfg.Allowed || strings.TrimSpace(cfg.Binary) == "" {
+		return
+	}
+	if err := claudemcp.EnsureWorkbenchTaskServer(claudeJSON, cfg.Binary); err != nil {
+		s.logger.Info("web: workbench task MCP registration skipped", "reason", err.Error())
+	}
+}
+
+func (s *Server) removeWorkbenchTaskMCP() {
+	claudeJSON := s.claudeDefaultJSON()
+	if claudeJSON == "" {
+		return
+	}
+	cfg, ok := s.agentHookConfig()
+	if !ok || !cfg.Allowed {
+		return
+	}
+	if err := claudemcp.RemoveWorkbenchTaskServer(claudeJSON); err != nil {
+		s.logger.Info("web: workbench task MCP removal skipped", "reason", err.Error())
+	}
+}
+
+// mirrorClaudeMCP registers `lana-workbench-tasks` in the built-in Claude Code
+// config (when allowed) and mirrors the built-in account's MCP servers
+// ($HOME/.claude.json, user scope) into the named Claude Code account before a
+// Workbench pane launches it (spec 81 REQ-SMC-004, REQ-SMC-005, spec 99).
 func (s *Server) mirrorClaudeMCP(ctx context.Context, name string) {
+	s.ensureWorkbenchTaskMCP()
 	if name == "" || name == core.ClaudeCodeProvider {
 		return
 	}
@@ -203,11 +234,18 @@ func (s *Server) mirrorClaudeMCP(ctx context.Context, name string) {
 	if !ok || dir == "" {
 		return
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
+	sourceHome := ""
+	if cj := s.claudeDefaultJSON(); cj != "" {
+		sourceHome = filepath.Dir(cj)
 	}
-	if _, err := claudemcp.Mirror(home, dir); err != nil {
+	if sourceHome == "" {
+		var err error
+		sourceHome, err = os.UserHomeDir()
+		if err != nil {
+			return
+		}
+	}
+	if _, err := claudemcp.Mirror(sourceHome, dir); err != nil {
 		s.logger.Info("web: claude MCP mirror skipped", "account", name, "reason", err.Error())
 	}
 }

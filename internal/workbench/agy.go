@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ridhomujizat/lana-harness/internal/agyenv"
 	"github.com/ridhomujizat/lana-harness/internal/claudeshare"
 )
 
@@ -31,7 +32,7 @@ const AgentAgy = "agy"
 // agyFileTokenEnv is the environment the popup sets for agy of an added
 // account (spec 77 revision 4): agy keeps its login in file token storage
 // under HOME instead of the Keychain.
-const agyFileTokenEnv = "SSH_CONNECTION='127.0.0.1 0 127.0.0.1 0'"
+const agyFileTokenEnv = agyenv.FileTokenStorageName + "='" + agyenv.FileTokenStorageValue + "'"
 
 // agentRecordMax bounds the bytes read from a pane's agent record.
 const agentRecordMax = 16 << 10

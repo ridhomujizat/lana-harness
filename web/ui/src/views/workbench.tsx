@@ -88,6 +88,7 @@ import { getAntigravity, getClaudeAgent, type AntigravityAccount, type ClaudeAcc
 import { useWorkbenchRestart } from "./workbench-core";
 import { chime, setSoundEnabled, soundEnabled, unlockAudio } from "./workbench-sound";
 import { ManageSpacesDialog } from "./workbench-spaces";
+import { WbTasksContext, useWorkbenchTasks } from "./workbench-tasks";
 import { ActionMenu, CloseSpaceDialog, RenameDialog, longPress, type DialogState, type MenuTarget } from "./workbench-actions";
 import { Menu, MenuItem, MenuSeparator } from "../ui/gr8r";
 import { LAYOUT_MOTION_MS, holdLayout, reducedMotion, withViewTransition } from "../app/layout-motion";
@@ -981,6 +982,8 @@ function PhoneMenuExtra({
   onNewTerminal,
   onAccounts,
   onUsage,
+  onTasks,
+  tasksNeedYou,
 }: {
   onDone: () => void;
   paneId?: string;
@@ -989,6 +992,9 @@ function PhoneMenuExtra({
   onAccounts?: () => void;
   /* The usage sheet (owner, 2026-12-15). */
   onUsage?: () => void;
+  /* The tasks sheet of this space (spec 99). */
+  onTasks?: () => void;
+  tasksNeedYou?: number;
 }) {
   const size = usePhoneFont();
   const view = usePaneView(paneId || "", true);
@@ -1016,6 +1022,7 @@ function PhoneMenuExtra({
         : null}
       {item("plus", "New terminal", onNewTerminal)}
       {onAccounts ? item("users", "Accounts", onAccounts) : null}
+      {onTasks ? item("waypoints", "Tasks", onTasks, tasksNeedYou ? <span className="wbg-badge tk-badge-needs">{tasksNeedYou}</span> : undefined) : null}
       {onUsage ? item("gauge", "Usage", onUsage) : null}
       <div className="msep" role="separator" />
       <div className="wbg-font-row">
@@ -2137,7 +2144,10 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       })
       .catch((err) => setError(errorMessage(err)));
   };
+  /* Spec 99: the Tasks panel sits in the same place, so one gives way. */
+  const closeTasksRef = useRef<() => void>(() => {});
   const onGitOpenChange = (open: boolean, instant?: boolean) => {
+    if (open) closeTasksRef.current();
     if (phone) return;
     const sidebarShown = panelOpen && panelMotion !== "out";
     if (open && sidebarShown) {
@@ -2339,6 +2349,42 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     </>
   );
 
+  const openSession = (id: string, on: WorkbenchStore = store) => {
+    show(on.device);
+    const where = locate(on.state.layout, id);
+    if (where) {
+      on.update((l) => focusPane(selectTab(selectSpace(l, where.space.id), where.space.id, where.tab.id), where.space.id, where.tab.id, id));
+    } else {
+      const sp = pickSpace(on.state.layout);
+      if (sp) on.update((l) => addTab(l, sp.id, id));
+    }
+    setPhoneView("space");
+  };
+
+  /* Spec 99: the managed tasks of this space, keyed by the space itself. */
+  const taskPane = phonePane ? sessions[phonePane] : undefined;
+  const tasks = useWorkbenchTasks({
+    spaceId: offline || !loaded ? undefined : space?.id,
+    device,
+    deviceName,
+    phone,
+    focused: taskPane ? { id: taskPane.id, title: sessionTitle(taskPane), agent: Boolean(shownAgent(taskPane)) } : null,
+    hasSession: (id) => Boolean(sessions[id]),
+    openSession: (id) => openSession(id),
+    openChanges: (id) => {
+      if (id && sessions[id]) openSession(id);
+      if (!git.open || git.tab !== "changes") git.toggle("changes");
+    },
+    onOpenChange: (open) => {
+      if (open && git.open) git.close();
+    },
+  });
+  const tasksShown = tasks.open && !git.open;
+  const closeTasks = tasks.close;
+  useEffect(() => {
+    closeTasksRef.current = closeTasks;
+  }, [closeTasks]);
+
   /* Rename and close (spaces and tabs). */
   const [menu, setMenu] = useState<MenuTarget | null>(null);
   const openSpace = (id: string, on: WorkbenchStore) => {
@@ -2494,6 +2540,8 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
                 onNewTerminal={() => openTerminalLauncher(menuStore)}
                 onAccounts={() => setAccountsSheet(true)}
                 onUsage={() => setUsageSheet(true)}
+                onTasks={tasks.toggle}
+                tasksNeedYou={tasks.needsYou}
               />
             ) : undefined
           }
@@ -2656,18 +2704,6 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [phone]);
-
-  const openSession = (id: string, on: WorkbenchStore = store) => {
-    show(on.device);
-    const where = locate(on.state.layout, id);
-    if (where) {
-      on.update((l) => focusPane(selectTab(selectSpace(l, where.space.id), where.space.id, where.tab.id), where.space.id, where.tab.id, id));
-    } else {
-      const sp = pickSpace(on.state.layout);
-      if (sp) on.update((l) => addTab(l, sp.id, id));
-    }
-    setPhoneView("space");
-  };
 
   /* Workbench UX r2: shell, claude or agy from the launcher, in its folder,
      as a new tab or a split of the focused pane. An account launch types the
@@ -3027,6 +3063,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     return (
       <PaneAccessContext.Provider value={paneAccess}>
       <WbGitContext.Provider value={git.context}>
+      <WbTasksContext.Provider value={tasks.context}>
         {banner}
         {coreRestart.notice}
         {device ? null : <AgentHookNotice />}
@@ -3059,6 +3096,9 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
         )}
         <RemoteControlBar control={remoteControl} />
         {git.panel}
+        {tasksShown ? tasks.panel : null}
+        {tasks.dialog}
+      </WbTasksContext.Provider>
       </WbGitContext.Provider>
       </PaneAccessContext.Provider>
     );
@@ -3075,7 +3115,11 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
   return (
     <PaneAccessContext.Provider value={paneAccess}>
     <WbGitContext.Provider value={git.context}>
-    <main id="main" className={"wb-page" + (git.open ? " wbg-open" : "") + (git.maximized ? " wbg-maxed" : "")}>
+    <WbTasksContext.Provider value={tasks.context}>
+    <main
+      id="main"
+      className={"wb-page" + (git.open || tasksShown ? " wbg-open" : "") + (git.maximized || (tasksShown && tasks.maximized) ? " wbg-maxed" : "")}
+    >
       {overlays}
       {accountsOverlay}
       {coreRestart.dialog}
@@ -3271,6 +3315,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
               {git.toggleButton}
             </>
           )}
+          {tasks.toggleButton}
           <WorkbenchUsageButton />
         </div>
         <div className="wb-workspace">
@@ -3344,7 +3389,10 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
         <RemoteControlBar control={remoteControl} />
       </section>
       {git.panel}
+      {tasksShown ? tasks.panel : null}
+      {tasks.dialog}
     </main>
+    </WbTasksContext.Provider>
     </WbGitContext.Provider>
     </PaneAccessContext.Provider>
   );

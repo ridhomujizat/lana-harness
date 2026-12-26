@@ -432,6 +432,11 @@ func (rn *Runner) offeredTools(ctx context.Context, resolved resolvedAgent) ([]s
 	_, sendFileRegistered := rn.reg.tools.Get(SendFileTool)
 	_, discussRegistered := rn.reg.tools.Get(DiscussTools[0])
 	_, builderRegistered := rn.reg.tools.Get(WorkflowBuilderTool)
+	_, orchestrationRegistered := rn.reg.tools.Get(OrchestrationTaskTool)
+	orchestrationEligible := SessionHasOrchestrationScope(resolved.info)
+	if !orchestrationEligible {
+		tools = filterDisabledTools(tools, []string{OrchestrationTaskTool})
+	}
 	for _, name := range AutoOfferedTools(AutoOfferState{
 		Root:                !resolved.child,
 		MCPManageRegistered: mcpManageRegistered,
@@ -441,6 +446,7 @@ func (rn *Runner) offeredTools(ctx context.Context, resolved resolvedAgent) ([]s
 		SendFileRegistered:  sendFileRegistered,
 		Discussion:          resolved.team != "" && !resolved.child && discussRegistered,
 		WorkflowBuilder:     resolved.channel == "workflow" && !resolved.child && builderRegistered,
+		OrchestrationTask:   orchestrationRegistered && orchestrationEligible,
 	}) {
 		if !containsString(tools, name) {
 			tools = append(tools, name)

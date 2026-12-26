@@ -59,7 +59,7 @@ func (s *daemonLaptopSource) Subscribe() (<-chan devices.Event, func()) {
 // setupDevices initializes the multi-device runtime (spec 95) and attaches it
 // to webServer and rt. It returns a stop function called on daemon shutdown.
 func setupDevices(ctx context.Context, home string, cfg core.DevicesConfig, rt *lana.Runtime, webServer *web.Server) func() {
-	store, err := devices.OpenStore(filepath.Join(home, "devices.json"))
+	store, err := devices.OpenPersistentStore(filepath.Join(home, "devices.json"))
 	if err != nil {
 		slog.Warn("devices: open store failed; multi-device disabled", "error", err)
 		return func() {}
@@ -147,6 +147,15 @@ func setupDevices(ctx context.Context, home string, cfg core.DevicesConfig, rt *
 	}
 	webServer.SetDevicesConfig(cfg)
 	webServer.SetDevices(devRT)
+	// Spec 99 Phase 7: connect authenticated Lana-Peer transport for distributed
+	// task execution and reconcile device identity.
+	if orch := rt.Orchestration(); orch != nil {
+		orch.SetPeerTransport(&daemonPeerOrchTransport{
+			store:   store,
+			monitor: mon,
+			client:  client,
+		}, store.SelfID())
+	}
 
 	mon.Start(ctx)
 	if lanSrv != nil {

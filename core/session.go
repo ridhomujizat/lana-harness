@@ -4,7 +4,30 @@ import (
 	"context"
 	"encoding/json"
 	"iter"
+	"slices"
 )
+
+// Session channels that belong to a dedicated feature (Workflows, Tasks)
+// rather than an agent's chat room or a project's Chats tab.
+const (
+	ChannelWorkflow      = "workflow"
+	ChannelOrchestration = "orchestration"
+)
+
+var chatHiddenChannels = []string{ChannelWorkflow, ChannelOrchestration}
+
+// ChatHiddenChannels returns the session channels excluded from chat rooms,
+// room unread counts, and project chat lists. Sessions on these channels stay
+// directly accessible by ID and included in usage statistics.
+func ChatHiddenChannels() []string {
+	return slices.Clone(chatHiddenChannels)
+}
+
+// IsChatHiddenChannel reports whether channel is excluded from chat rooms and
+// project chat lists.
+func IsChatHiddenChannel(channel string) bool {
+	return slices.Contains(chatHiddenChannels, channel)
+}
 
 // SessionInfo is a projection of a session.
 type SessionInfo struct {

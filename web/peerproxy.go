@@ -34,6 +34,10 @@ func isPeerAllowedRoute(method, rel string) bool {
 	segs := strings.Split(rel, "/")
 	switch segs[0] {
 	case "workbench":
+		// Task settings hold Git permissions: only the laptop's own owner changes them.
+		if len(segs) >= 4 && segs[1] == "spaces" && segs[3] == "orchestration" {
+			return method == http.MethodGet || method == http.MethodHead
+		}
 		if rel == "workbench/agent-hook" || strings.HasPrefix(rel, "workbench/agent-hook/") {
 			return false
 		}
@@ -141,6 +145,8 @@ func isPeerAllowedRoute(method, rel string) bool {
 		}
 		if len(segs) >= 3 {
 			switch segs[2] {
+			case "tasks":
+				return len(segs) == 6 && segs[4] == "evidence" && segs[3] != "" && segs[5] != ""
 			case "chats", "attachments", "instructions", "groups":
 				return true
 			}

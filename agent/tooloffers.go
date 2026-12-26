@@ -1,5 +1,11 @@
 package agent
 
+import (
+	"strings"
+
+	"github.com/ridhomujizat/lana-harness/core"
+)
+
 // AutoOfferState is the root-turn state that decides which built-in tools an
 // agent is offered without listing them in [agents.<name>].tools. The turn
 // tool list and the dashboard catalog both build it from the same rules.
@@ -23,6 +29,11 @@ type AutoOfferState struct {
 	// registry has the workflow_builder tool (spec 51 REQ-WFC-003). The tool
 	// itself refuses sessions that are not a guardian chat.
 	WorkflowBuilder bool
+	// OrchestrationTask is true when the registry has orchestration_task and
+	// the session is in an orchestration-capable scope (project, Workbench
+	// space, or orchestration worker/reviewer), or in the dashboard catalog
+	// when registered (spec 99).
+	OrchestrationTask bool
 }
 
 // DiscussTools are the room discussion tools a team lead is offered.
@@ -41,11 +52,41 @@ const SendFileTool = "send_file"
 // WorkflowBuilderTool is the workflow_builder tool name (spec 51).
 const WorkflowBuilderTool = "workflow_builder"
 
+// OrchestrationTaskTool is the managed orchestration tool name (spec 99).
+// Offered automatically in project, Workbench space, and orchestration
+// worker/reviewer sessions when registered, unless disabled_tools removes it.
+const OrchestrationTaskTool = "orchestration_task"
+
+// SessionHasOrchestrationScope reports whether info belongs to a session that
+// orchestration_task accepts: a project session, a Workbench space session, or
+// an orchestration worker/reviewer session. It matches
+// Runtime.resolveToolSessionScope.
+func SessionHasOrchestrationScope(info core.SessionInfo) bool {
+	if info.Project != "" {
+		return true
+	}
+	if info.Channel == "workbench" && strings.TrimSpace(info.Address) != "" {
+		return true
+	}
+	if info.Channel == "orchestration" {
+		parts := strings.SplitN(info.Address, "/", 2)
+		if len(parts) > 0 {
+			if pid, ok := strings.CutPrefix(parts[0], "project:"); ok && pid != "" {
+				return true
+			}
+			if sid, ok := strings.CutPrefix(parts[0], "workbench:"); ok && sid != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // AutoOfferedTools returns the auto-offered built-in tools in offer order.
 // Tools listed in [agents.<name>].tools are not part of this list; callers
 // combine both sources and then apply disabled_tools.
 func AutoOfferedTools(state AutoOfferState) []string {
-	names := make([]string, 0, 6)
+	names := make([]string, 0, 7)
 	if state.VisibleSkills {
 		names = append(names, "skill_load")
 	}
@@ -66,6 +107,9 @@ func AutoOfferedTools(state AutoOfferState) []string {
 	}
 	if state.WorkflowBuilder {
 		names = append(names, WorkflowBuilderTool)
+	}
+	if state.OrchestrationTask {
+		names = append(names, OrchestrationTaskTool)
 	}
 	return names
 }

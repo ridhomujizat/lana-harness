@@ -159,8 +159,8 @@ func TestMigrateV13ToV14AddsSessionProject(t *testing.T) {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != schemaVersion || schemaVersion != 14 {
-		t.Fatalf("version=%d schemaVersion=%d, want 14", version, schemaVersion)
+	if version != schemaVersion || schemaVersion != 16 {
+		t.Fatalf("version=%d schemaVersion=%d, want 16", version, schemaVersion)
 	}
 	if n := countRows(t, s, "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'project' AND \"notnull\" = 1"); n != 1 {
 		t.Fatalf("project column=%d, want 1", n)

@@ -389,6 +389,16 @@ func (c *Client) Memory(ctx context.Context, peer Peer, step string, timeout tim
 	return c.doPeerJSON(ctx, peer, http.MethodPost, memoryPath+step, in, out)
 }
 
+// Orchestration calls /v1/peer/orchestration/<step> on a linked peer (spec 99).
+func (c *Client) Orchestration(ctx context.Context, peer Peer, method, step string, timeout time.Duration, in, out any) error {
+	if timeout <= 0 {
+		timeout = ControlTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return c.doPeerJSON(ctx, peer, method, "/v1/peer/orchestration/"+strings.TrimPrefix(step, "/"), in, out)
+}
+
 // Transport returns the endpoint (base URL + RoundTripper) for proxying to peer.
 func (c *Client) Transport(peer Peer) (Endpoint, error) {
 	return c.Paths.BestEndpoint(peer)

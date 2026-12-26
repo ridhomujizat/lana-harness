@@ -5,12 +5,13 @@ const ProtocolVersion = 1
 
 // Feature names advertised by /v1/peer/status (spec 95 REQ-MDV-021, API-MDV-044).
 const (
-	FeatureWorkbench  = "workbench"
-	FeatureChats      = "chats"
-	FeatureTools      = "tools"
-	FeatureKnowledge  = "knowledge"
-	FeatureRouterCopy = "router_copy"
-	FeatureMemorySync = "memory_sync" // spec 97
+	FeatureWorkbench     = "workbench"
+	FeatureChats         = "chats"
+	FeatureTools         = "tools"
+	FeatureKnowledge     = "knowledge"
+	FeatureRouterCopy    = "router_copy"
+	FeatureMemorySync    = "memory_sync"   // spec 97
+	FeatureOrchestration = "orchestration" // spec 99
 )
 
 // LocalFeatures returns the ordered list of features supported by this build.
@@ -22,6 +23,7 @@ func LocalFeatures() []string {
 		FeatureKnowledge,
 		FeatureRouterCopy,
 		FeatureMemorySync,
+		FeatureOrchestration,
 	}
 }
 

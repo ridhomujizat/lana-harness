@@ -564,10 +564,12 @@ func (s *Server) handleWorkbenchSetLayout(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "the layout must be valid JSON")
 		return
 	}
+	previous, _ := backend.Layout(r.Context())
 	if err := backend.SetLayout(r.Context(), json.RawMessage(raw)); err != nil {
 		s.writeWorkbenchError(w, "workbench set layout", err)
 		return
 	}
+	s.cleanupRemovedSpaceEvidence(r.Context(), previous, raw)
 	w.WriteHeader(http.StatusNoContent)
 }
 

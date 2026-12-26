@@ -181,6 +181,13 @@ func (s *Server) setUpCodingAgent(a memoryagents.Agent, binary string, install b
 	if err := s.switchAgentHook(hookKind(a.Reader), install); err != nil {
 		return []string{err.Error()}
 	}
+	if a.Reader == "claude" {
+		if install {
+			s.ensureWorkbenchTaskMCP()
+		} else {
+			s.removeWorkbenchTaskMCP()
+		}
+	}
 	var problems []string
 	hookBinary, folders := s.workbenchHookFoldersOf(a.Reader)
 	for _, f := range folders {

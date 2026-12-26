@@ -918,3 +918,110 @@ func TestRoomSendAfterClearCreatesSession(t *testing.T) {
 		t.Fatalf("after clear = %+v, want a new session", created)
 	}
 }
+
+func TestRoomsExcludeOrchestration(t *testing.T) {
+	backend := newFakeWebBackend()
+	backend.agents = []Agent{{Name: "dana", Kind: "agent"}, {Name: "karin", Kind: "agent"}}
+
+	now := time.Now().UnixMilli()
+	appendAt := func(sessionID, kind string, at int64, payload any) {
+		t.Helper()
+		data, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		backend.appendEvent(sessionID, core.SessionEvent{Kind: kind, CreatedAt: at, Payload: data})
+	}
+	webSess := backend.addSession(core.SessionInfo{
+		ID: id.New(), Agent: "dana", Channel: "web", Address: "owner",
+		CreatedAt: now - 5000, UpdatedAt: now - 4000,
+	})
+	appendAt(webSess.ID, core.KindAssistantMessage, now-4000, core.AssistantMessage{
+		V: 1, StopReason: "end_turn", Content: []core.ContentBlock{{Kind: core.BlockText, Text: "normal chat reply"}},
+	})
+
+	orch := backend.addSession(core.SessionInfo{
+		ID: id.New(), Agent: "dana", Channel: "orchestration", Address: "project:p1/task-1/w",
+		Status: "running", CreatedAt: now - 1000, UpdatedAt: now,
+	})
+	appendAt(orch.ID, core.KindAssistantMessage, now-500, core.AssistantMessage{
+		V: 1, StopReason: "end_turn", Content: []core.ContentBlock{{Kind: core.BlockText, Text: "worker internal output"}},
+	})
+	appendAt(orch.ID, core.KindTurnEnd, now-400, core.TurnEnd{V: 1, TurnID: "t-orch", Reason: "end_turn"})
+
+	child := backend.addSession(core.SessionInfo{
+		ID: id.New(), Agent: "karin", Channel: "web", ParentSessionID: orch.ID,
+		Status: "running", CreatedAt: now - 500, UpdatedAt: now,
+	})
+
+	s, cookie, _ := newLoggedInSessionServer(t, backend)
+	// Mark dana read before the orchestration message.
+	backend.mu.Lock()
+	backend.roomReads["dana"] = now - 2000
+	backend.mu.Unlock()
+
+	// Room list excludes orchestration from preview, last_active_at, unread, and presence,
+	// while still counting orchestration turns in Turns7d (usage stats).
+	row := roomRowForTest(t, s, cookie, "dana")
+	if row.LastActiveAt != webSess.UpdatedAt {
+		t.Fatalf("last_active_at = %d, want web session %d", row.LastActiveAt, webSess.UpdatedAt)
+	}
+	if row.LastMessage == nil || row.LastMessage.SessionID != webSess.ID || row.LastMessage.Preview != "normal chat reply" {
+		t.Fatalf("last_message = %+v, want web session message", row.LastMessage)
+	}
+	if row.Unread != 0 {
+		t.Fatalf("unread = %d, want 0 (orchestration must not raise unread)", row.Unread)
+	}
+	if row.Presence.State == "working" || row.Presence.SessionID != "" {
+		t.Fatalf("orchestration activity leaked into presence: %+v", row.Presence)
+	}
+	if row.Turns7d != 1 {
+		t.Fatalf("turns_7d = %d, want 1 (usage stats must still include orchestration)", row.Turns7d)
+	}
+
+	// Child session delegated from an orchestration root must not mark karin working or waiting.
+	karinRow := roomRowForTest(t, s, cookie, "karin")
+	if karinRow.Presence.State == "working" || karinRow.Presence.SessionID != "" {
+		t.Fatalf("orchestration child leaked into karin presence: %+v", karinRow.Presence)
+	}
+	for _, sess := range []core.SessionInfo{orch, child} {
+		if rooms := s.openRequestRooms(context.Background(), openRequest{Agent: sess.Agent, SessionID: sess.ID}); len(rooms) != 0 {
+			t.Fatalf("orchestration request marked rooms waiting: %v", rooms)
+		}
+	}
+
+	// Room segments exclude orchestration.
+	page := segmentsForTest(t, s, cookie, "/v1/rooms/dana/segments")
+	if len(page.Segments) != 1 || page.Segments[0].SessionID != webSess.ID {
+		t.Fatalf("segments = %+v, want only web session %s", page.Segments, webSess.ID)
+	}
+
+	// Live room events (roomHub) exclude orchestration and do not emit an update for new orchestration messages.
+	rows, err := s.computeRooms(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newRoomHub(s)
+	hub.setInterval(time.Hour)
+	ch, unsub := hub.subscribe(rows)
+	defer unsub()
+	appendAt(orch.ID, core.KindAssistantMessage, now+100, core.AssistantMessage{
+		V: 1, StopReason: "end_turn", Content: []core.ContentBlock{{Kind: core.BlockText, Text: "another worker message"}},
+	})
+	hub.tick()
+	select {
+	case ev := <-ch:
+		t.Fatalf("expected no live room event for orchestration message, got %s %s", ev.name, string(ev.data))
+	default:
+	}
+
+	// Opening the orchestration session directly by its ID must keep working.
+	rr := serveAuth(s, sessionTestRequest(http.MethodGet, "/v1/sessions/"+orch.ID, "", cookie, ""))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /v1/sessions/%s status = %d, body = %q", orch.ID, rr.Code, rr.Body.String())
+	}
+	rr = serveAuth(s, sessionTestRequest(http.MethodGet, "/v1/sessions/"+orch.ID+"/events", "", cookie, ""))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /v1/sessions/%s/events status = %d, body = %q", orch.ID, rr.Code, rr.Body.String())
+	}
+}

@@ -45,6 +45,13 @@ func (s *Server) registerLocalRoutes() {
 	// create route. They check the method themselves, like the routes above.
 	s.mux.HandleFunc(workbenchLocalWorktreePath, s.handleLocalWorkbenchWorktree)
 	s.mux.HandleFunc(workbenchLocalWorktreesPath, s.handleLocalWorkbenchWorktreeCreate)
+	// Spec 99: pane-bound Claude Code MCP orchestration routes (local secret + loopback).
+	s.mux.HandleFunc(localOrchestrationPromptPath, s.handleLocalWorkbenchOrchPrompt)
+	s.mux.HandleFunc(localOrchestrationChoicesPath, s.handleLocalWorkbenchOrchChoices)
+	s.mux.HandleFunc(localOrchestrationActivatePath, s.handleLocalWorkbenchOrchActivate)
+	s.mux.HandleFunc(localOrchestrationTaskPath, s.handleLocalWorkbenchOrchTask)
+	s.mux.HandleFunc(localOrchestrationTaskActionPath, s.handleLocalWorkbenchOrchTaskAction)
+	s.mux.HandleFunc(localOrchestrationTaskReportStepPath, s.handleLocalWorkbenchOrchReportStep)
 }
 
 // handleLocalSignInLink answers POST /v1/local/sign-in-link (API-WLG-008). A

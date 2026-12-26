@@ -1,0 +1,158 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { DoneFields, doneInputs, validList, type Draft } from "./task-done-editor";
+import { getOrchestrationSettings, listChoices, type StagePolicy } from "../api/orchestration";
+import { ProofField } from "./task-proof";
+import type { EvidenceRequest } from "../api/orchestration";
+import type { Autonomy, ProfileChoice, Task } from "../api/orchestration";
+import { Button, Field, Input, Modal, Select, Textarea } from "../ui/gr8r";
+import { InlineError } from "./task-parts";
+import { taskErrorText } from "./task-feed";
+import type { TaskFeed } from "./task-feed";
+import "../styles/pages/tasks.css";
+
+/* Omitted settings use the defaults of the space or project. */
+
+export const AUTONOMY_OPTIONS: { value: Autonomy; label: string; hint: string }[] = [
+  { value: "ask_first", label: "Ask first", hint: "You approve the plan before anything runs." },
+  { value: "auto", label: "Auto", hint: "Work starts at once. Sensitive actions still ask you." },
+  { value: "full_auto", label: "Full auto", hint: "Runs within the permissions and budgets you already gave." },
+];
+
+/* The first line of the request, short enough for a card. */
+export function titleFrom(text: string): string {
+  const line = (text.trim().split("\n")[0] ?? "").trim();
+  return line.length > 80 ? line.slice(0, 79).trimEnd() + "…" : line;
+}
+
+export interface NewTaskDialogProps {
+  feed: TaskFeed;
+  boardId?: string;
+  policies?: StagePolicy[];
+  /* The conversation that becomes a task ("Make this a task"). */
+  session?: { id: string; title: string };
+  onClose: () => void;
+  onCreated: (task: Task) => void;
+}
+
+export function NewTaskDialog({ feed, boardId, policies, session, onClose, onCreated }: NewTaskDialogProps) {
+  const [rows, setRows] = useState<Draft[]>([]);
+  const [worker, setWorker] = useState("");
+  const [spacePolicies, setSpacePolicies] = useState<StagePolicy[]>([]);
+  const [proof, setProof] = useState<EvidenceRequest[]>([]);
+  const [brief, setBrief] = useState("");
+  const [title, setTitle] = useState(session?.title ?? "");
+  const [autonomy, setAutonomy] = useState("");
+  const [lead, setLead] = useState("");
+  const [choices, setChoices] = useState<ProfileChoice[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const scope = feed.scope;
+
+  useEffect(() => {
+    if (!scope) return undefined;
+    let alive = true;
+    if (scope.kind === "workbench") {
+      getOrchestrationSettings(scope).then(settings => alive && setSpacePolicies(settings.policies)).catch(() => {});
+    }
+    listChoices(scope, "lead")
+      .then((list) => alive && setChoices(list))
+      .catch(() => {
+        /* The picker is optional: without the list the default agent leads. */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [scope]);
+
+  const workers = (policies ?? spacePolicies).filter(p => p.role === "worker").flatMap(p =>
+    p.choices.map(c => ({ stage: p.stage_id, id: c.id, value: JSON.stringify([p.stage_id, c.id]), label: p.stage_id + " · " + (c.use_for || c.profile_id) }))
+  );
+  const selected = workers.find(option => option.value === worker);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const text = brief.trim();
+    if (!text || saving || !validList(rows)) return;
+    setSaving(true);
+    setError("");
+    try {
+      const task = await feed.create({
+        title: title.trim() || titleFrom(text),
+        brief: text,
+        ...(rows.length ? { done_when: doneInputs(rows) } : {}),
+        ...(selected ? { stage_overrides: { [selected.stage]: selected.id } } : {}),
+        ...(proof.length ? { evidence_requests: proof } : {}),
+        ...(boardId ? { board_id: boardId } : {}),
+        ...(session ? { source_session_id: session.id } : {}),
+        ...(autonomy ? { autonomy: autonomy as Autonomy } : {}),
+        ...(lead ? { coordinator: lead } : {}),
+      });
+      onCreated(task);
+    } catch (err) {
+      setError(taskErrorText(err));
+      setSaving(false);
+    }
+  };
+
+  const mode = AUTONOMY_OPTIONS.find((o) => o.value === autonomy);
+  return (
+    <Modal
+      title={session ? "Make this a task" : "New task"}
+      subtitle={session ? "The agent in this session keeps its work and continues it as the task." : undefined}
+      onClose={onClose}
+      className="tk-dialog dw-dialog"
+      footer={
+        <>
+          <Button onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form="tk-new" variant="primary" loading={saving} disabled={!brief.trim() || saving || !validList(rows)}>
+            {session ? "Make it a task" : autonomy === "ask_first" ? "Preview plan" : "Create task"}
+          </Button>
+        </>
+      }
+    >
+      <form id="tk-new" className="tk-form" onSubmit={(event) => void submit(event)}>
+        <Input className="dw-title" aria-label="Title (optional)" placeholder="Task title (optional)"
+          value={title} onChange={event => setTitle(event.target.value)} />
+        <Textarea data-autofocus rows={2} aria-label={session ? "What should be finished?" : "What do you want done?"}
+          value={brief} placeholder="Describe the result, and anything it must not change."
+          onChange={event => setBrief(event.target.value)} />
+        <DoneFields rows={rows} change={setRows} optional />
+        <div className="dw-settings">
+          <Field label="Lead">
+            <Select
+              aria-label="Lead"
+              value={lead}
+              onChange={setLead}
+              options={[
+                { value: "", label: "Default" },
+                ...choices
+                  .filter((c) => c.available)
+                  .map((c) => ({ value: c.profile_id, label: c.name, group: c.kind === "agent" ? "Lana agents" : "Tools" })),
+              ]}
+            />
+          </Field>
+          <Field label="Workers">
+            <Select aria-label="Workers" value={worker} onChange={setWorker}
+              options={[{ value: "", label: "Use stage settings" }, ...workers]} />
+          </Field>
+          <Field label="Approval" hint={mode?.hint}>
+            <Select
+              aria-label="Approval"
+              value={autonomy}
+              onChange={setAutonomy}
+              options={[
+                { value: "", label: "Default" },
+                ...AUTONOMY_OPTIONS.map(({ value, label }) => ({ value, label })),
+              ]}
+            />
+          </Field>
+          <ProofField value={proof} onChange={setProof} />
+        </div>
+        {error ? <InlineError>{error}</InlineError> : null}
+      </form>
+    </Modal>
+  );
+}

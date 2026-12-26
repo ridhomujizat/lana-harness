@@ -1,0 +1,311 @@
+package orchestration
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+)
+
+func (t *Task) askReviewOwner(n *PlanNode, a *Attempt, stages []Stage, now time.Time, kind, reason string, choices ...string) {
+	n.State = NodeNeedsInput
+	n.Reason = reason
+	t.State = TaskNeedsInput
+	t.Reason = reason
+	t.ReturnStageID = t.StageID
+	t.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+	t.CandidateRef = a.CandidateRef
+	t.CandidateWorktree = a.WorktreePath
+	d := Decision{ID: newID("dec"), TaskID: t.ID, NodeID: n.ID, AttemptID: a.ID, Kind: kind, Action: kind, Reason: reason, Choices: choices, Status: "pending", CandidateRef: a.CandidateRef, CreatedAt: now}
+	for _, item := range t.DoneWhen {
+		if kind == "done_when_owner" {
+			if item.Status == "needs_owner" {
+				d.OpenItemIDs = append(d.OpenItemIDs, item.ID)
+			}
+			continue
+		}
+		if item.Status != "met" && item.Status != "accepted" {
+			d.OpenItemIDs = append(d.OpenItemIDs, item.ID)
+		}
+	}
+	t.Decisions = append(t.Decisions, d)
+}
+
+func (t *Task) queueRepair(n *PlanNode, stages []Stage, now time.Time) bool {
+	target := ""
+	var issues []string
+	for i := len(t.Attempts) - 1; i >= 0; i-- {
+		if t.Attempts[i].NodeID == n.ID {
+			issues = failedReviewGates(t, n, t.Attempts[i].ID)
+			break
+		}
+	}
+	for _, d := range t.DoneWhen {
+		if d.Status == "not_met" {
+			issues = append(issues, d.Text+": "+d.Reason)
+			if target == "" {
+				target = d.NodeID
+			}
+		}
+	}
+	for _, f := range t.blockers() {
+		issues = append(issues, asPrompt(f))
+	}
+	idx := -1
+	for i, w := range t.Plan.Nodes {
+		if w.Kind != "work" || w.State == NodeSkipped {
+			continue
+		}
+		if w.ID == target {
+			idx = i
+			break
+		}
+		if idx < 0 || slices.Contains(n.DependsOn, w.ID) {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return false
+	}
+	w := &t.Plan.Nodes[idx]
+	InvalidateEvidenceForNode(t, w.ID, now)
+	w.RetryCount++
+	w.State = NodePending
+	w.Reason = "Repair unmet items and open findings"
+	n.State = NodePending
+	n.Reason = "Waiting for repair"
+	t.RepairPending = true
+	t.RepairCount++
+	t.Checks = append(t.Checks, CheckRecord{ID: newID("chk"), TaskID: t.ID, NodeID: w.ID, Kind: "agent_review", Name: "review_feedback", Reviewer: n.Assignee, Status: "failed", CandidateRef: w.CandidateRef, Diagnostic: strings.Join(issues, "\n"), CreatedAt: now})
+	t.State = TaskQueued
+	t.Reason = ""
+	t.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
+	return true
+}
+
+func rejectedEvidenceReason(t *Task) string {
+	var parts []string
+	for _, d := range t.DoneWhen {
+		if d.Status == "not_met" && strings.TrimSpace(d.Reason) != "" {
+			parts = append(parts, d.Reason)
+		}
+	}
+	for _, f := range t.blockers() {
+		if strings.TrimSpace(f.Title) != "" {
+			parts = append(parts, f.Title)
+		}
+		if strings.TrimSpace(f.Trigger) != "" {
+			parts = append(parts, f.Trigger)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// Called under the same attempt fence and transaction as normal completion.
+// A passing result continues through the existing gate and Git finalization.
+func (s *Service) finishReview(t *Task, nIdx int, a *Attempt, settings ScopeSettings, stages []Stage, now time.Time, events *[]Event) (passed, dispatch bool) {
+	n := &t.Plan.Nodes[nIdx]
+	rawSummary := a.Summary
+	a.State = "failed"
+	a.ReconciliationStatus = "reconciled"
+	if a.ReviewStale {
+		a.Summary = "Review superseded by newer changes."
+		a.State = "superseded"
+		n.State = NodePending
+		t.State = TaskQueued
+		return false, true
+	}
+	stop := func(reason string) (bool, bool) {
+		t.askReviewOwner(n, a, stages, now, "review_not_converging", reason, "retry", "accept", "take_over", "cancel")
+		return false, false
+	}
+	if t.RepairPending && s.sameCandidate(t.Workspace, t.PreviousCandidate, a.CandidateRef) {
+		a.Summary = "The repair left the candidate unchanged."
+		t.RepairPending = false
+		return stop("The repair left the candidate unchanged.")
+	}
+	failed := len(failedReviewGates(t, n, a.ID)) > 0
+	for i := range t.DoneWhen {
+		d := &t.DoneWhen[i]
+		if !d.Check.runtimeCommand() && d.Check.Kind != "evidence" {
+			continue
+		}
+		if d.Status == "needs_owner" || d.Status == "open" || d.CandidateRef != a.CandidateRef {
+			d.Status = "needs_owner"
+			a.Summary = RedactSensitive(reviewOutcomeSummary(t))
+			t.askReviewOwner(n, a, stages, now, "done_when_owner", d.Text+": "+d.Reason, "retry", "cancel")
+			return false, false
+		}
+		failed = failed || d.Status == "not_met"
+	}
+	returned := false
+	if !failed {
+		result, err := parseReview(rawSummary, t.DoneWhen)
+		if err != nil {
+			summary := RedactSensitive(unreadableReviewSummary(err))
+			a.Summary = summary
+			a.Error = summary
+			t.Checks = append(t.Checks, CheckRecord{ID: newID("chk"), TaskID: t.ID, NodeID: n.ID, AttemptID: a.ID, GateID: "independent_review", Kind: "agent_review", Name: n.Title, Reviewer: n.Assignee, Status: "failed", CandidateRef: a.CandidateRef, Observed: summary, Diagnostic: summary, CreatedAt: now})
+			if n.RetryCount == 0 {
+				n.RetryCount++
+				n.State = NodePending
+				n.Reason = summary
+				t.State = TaskQueued
+				return false, true
+			}
+			t.askReviewOwner(n, a, stages, now, "review_unclear", summary, "retry", "cancel")
+			return false, false
+		}
+		n.RetryCount = 0
+		t.ReviewRound++
+		for _, r := range result.Results {
+			for i := range t.DoneWhen {
+				d := &t.DoneWhen[i]
+				if d.ID == r.ID {
+					d.Status = r.Status
+					d.Reason = r.Reason
+					d.CandidateRef = a.CandidateRef
+				}
+			}
+		}
+		t.syncDoneWhen()
+		returned = s.mergeFindings(t, result.Findings, t.Workspace, a.CandidateRef)
+	}
+	a.Summary = RedactSensitive(reviewOutcomeSummary(t))
+	t.RepairPending = false
+	t.PreviousCandidate = a.CandidateRef
+	needsOwner := false
+	for _, d := range t.DoneWhen {
+		failed = failed || d.Status == "not_met"
+		needsOwner = needsOwner || d.Status == "needs_owner"
+	}
+	if failed || len(t.blockers()) > 0 {
+		if reason := rejectedEvidenceReason(t); reason != "" && t.rejectEvidence(nIdx, a, reason, settings, stages, now, events) {
+			if t.State != TaskNeedsInput {
+				t.RepairCount++
+			}
+			return false, t.State != TaskNeedsInput
+		}
+		if returned {
+			return stop("A fixed finding returned.")
+		}
+		if t.RepairCount >= t.ReviewLimit-1 || !t.queueRepair(n, stages, now) {
+			return stop("The repair limit was reached.")
+		}
+		return false, true
+	}
+	if needsOwner {
+		t.askReviewOwner(n, a, stages, now, "done_when_owner", "Confirm the remaining items.", "approve", "retry", "cancel")
+		return false, false
+	}
+	return true, false
+}
+
+func (s *Service) resolveDoneWhen(ctx context.Context, t *Task, d *Decision, actor string, stages []Stage, events *[]Event, now time.Time) (handled, dispatch bool, err error) {
+	switch d.Kind {
+	case "done_when_change", "review_not_converging", "done_when_owner":
+	case "review_unclear":
+		if len(t.DoneWhen) == 0 {
+			return false, false, nil
+		}
+	default:
+		return false, false, nil
+	}
+	if t.State.IsTerminal() {
+		return true, false, ErrControlConflict
+	}
+	if !ownerAction(actor) {
+		return true, false, ErrForbidden
+	}
+	if d.Kind == "done_when_change" {
+		if d.Resolution == "accept" {
+			err = t.replaceDoneWhen(d.DoneWhen, "agent", now)
+		}
+		return true, t.State == TaskQueued, err
+	}
+	if d.Resolution == "cancel" {
+		return false, false, nil
+	}
+	idx := findNodeIndex(t.Plan.Nodes, d.NodeID)
+	if idx < 0 {
+		return true, false, ErrNotFound
+	}
+	n := &t.Plan.Nodes[idx]
+	switch d.Resolution {
+	case "retry":
+		n.RetryCount = 0
+		if d.Kind == "review_not_converging" {
+			t.ReviewLimit = t.RepairCount + 2
+			if !t.queueRepair(n, stages, now) {
+				return true, false, ErrControlConflict
+			}
+			return true, true, nil
+		}
+		return false, false, nil
+	case "take_over":
+		n.InputOwner = InputOwnerOwner
+		t.Reason = "Owner took over the candidate"
+	case "accept", "approve":
+		for i := range t.DoneWhen {
+			item := &t.DoneWhen[i]
+			if slices.Contains(d.OpenItemIDs, item.ID) {
+				item.Status = "accepted"
+			}
+		}
+		t.syncDoneWhen()
+		for i := range t.Findings {
+			if t.Findings[i].blocks() {
+				t.Findings[i].Status = "dismissed"
+			}
+		}
+		n.State = NodePassed
+		n.CandidateRef = d.CandidateRef
+		n.Reason = ""
+		recordedGate := map[string]bool{}
+		recordOwnerReview := func(gateID, name string) {
+			if recordedGate[gateID] {
+				return
+			}
+			recordedGate[gateID] = true
+			if name == "" {
+				name = n.Title
+			}
+			t.Checks = append(t.Checks, CheckRecord{
+				ID:           newID("chk"),
+				TaskID:       t.ID,
+				NodeID:       n.ID,
+				AttemptID:    d.AttemptID,
+				GateID:       gateID,
+				Kind:         "agent_review",
+				Name:         name,
+				Reviewer:     actor,
+				Status:       "passed",
+				CandidateRef: d.CandidateRef,
+				Observed:     "Accepted by owner",
+				CreatedAt:    now,
+			})
+		}
+		for _, g := range n.Checks {
+			if g.Kind == "agent_review" {
+				recordOwnerReview(g.ID, g.Name)
+			}
+		}
+		for _, st := range stages {
+			if st.ID != n.StageID {
+				continue
+			}
+			for _, g := range st.Gates {
+				if g.Kind == "agent_review" {
+					recordOwnerReview(g.ID, g.Name)
+				}
+			}
+		}
+		if len(recordedGate) == 0 {
+			recordOwnerReview("independent_review", n.Title)
+		}
+		t.Outcome = "accepted"
+		dispatch, err = s.finishTask(ctx, t, n.ID, d.CandidateRef, stages, events, now)
+		return true, dispatch, err
+	}
+	return true, false, nil
+}

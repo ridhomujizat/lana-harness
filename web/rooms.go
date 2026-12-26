@@ -40,9 +40,6 @@ const (
 	roomSubscriberBuffer = 16
 	roomSendBody         = 1 << 20
 	roomWeekMS           = int64(7 * 24 * 60 * 60 * 1000)
-	// channelWorkflow is the session channel of a workflow run; its sessions
-	// belong to the Workflows page, not to an agent's chat room (REQ-ROOM-002).
-	channelWorkflow = "workflow"
 )
 
 // Project room send errors (spec 94). The runtime wraps these when it refuses
@@ -228,7 +225,7 @@ func (s *Server) handleRoomSegments(w http.ResponseWriter, r *http.Request) {
 	filter := core.SessionFilter{
 		Agent:           name,
 		TopLevelOnly:    true,
-		ExcludeChannels: []string{channelWorkflow},
+		ExcludeChannels: core.ChatHiddenChannels(),
 		Before:          before,
 		UpdatedAfter:    state.ClearedAt,
 		Limit:           limit + 1,
@@ -649,7 +646,7 @@ func (s *Server) roomRow(ctx context.Context, agent Agent, meta map[string]agent
 // roomNewestSession returns the newest top-level session of an agent and its
 // events (API-ROOM-001). The second result is nil when the room has no session.
 func (s *Server) roomNewestSession(ctx context.Context, backend Backend, name string) (*core.SessionInfo, []core.SessionEvent, error) {
-	sessions, err := backend.ListAgentSessions(ctx, core.SessionFilter{Agent: name, TopLevelOnly: true, ExcludeChannels: []string{channelWorkflow}, Limit: 1})
+	sessions, err := backend.ListAgentSessions(ctx, core.SessionFilter{Agent: name, TopLevelOnly: true, ExcludeChannels: core.ChatHiddenChannels(), Limit: 1})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -679,7 +676,7 @@ func (s *Server) roomNewestWebProject(ctx context.Context, backend Backend, name
 		Agent:           name,
 		Channel:         "web",
 		TopLevelOnly:    true,
-		ExcludeChannels: []string{channelWorkflow},
+		ExcludeChannels: core.ChatHiddenChannels(),
 		Limit:           1,
 	})
 	if err != nil {
@@ -840,7 +837,7 @@ func (s *Server) openRequestRooms(ctx context.Context, request openRequest) []st
 		root = request.SessionID
 	}
 	if info, err := lookupSessionInfo(ctx, s.backend, root); err == nil {
-		if info.Channel == channelWorkflow {
+		if core.IsChatHiddenChannel(info.Channel) {
 			return nil
 		}
 		if root != request.SessionID && s.isTeamRoom(info.Agent) {
@@ -919,7 +916,7 @@ func (s *Server) roomPresence(ctx context.Context, name string, newest *core.Ses
 // sessions, with its label (REQ-ROOM-006).
 func (s *Server) roomWorking(ctx context.Context, name string) (label string, since int64, sessionID string, ok bool) {
 	sessions, err := s.backend.ListAgentSessions(ctx, core.SessionFilter{
-		Agent: name, ExcludeChannels: []string{channelWorkflow}, Limit: roomWorkingScan,
+		Agent: name, ExcludeChannels: core.ChatHiddenChannels(), Limit: roomWorkingScan,
 	})
 	if err != nil {
 		s.logger.Debug("web: rooms working scan", "room", name, "error", err)
@@ -936,7 +933,7 @@ func (s *Server) roomWorking(ctx context.Context, name string) (label string, si
 			if elsewhere == nil {
 				// Nested delegates may use a different channel from their root.
 				root := sessionRoot(ctx, s.backend, info.ParentSessionID)
-				if owner, err := lookupSessionInfo(ctx, s.backend, root); err == nil && (owner.Channel == channelWorkflow || s.isTeamRoom(owner.Agent)) {
+				if owner, err := lookupSessionInfo(ctx, s.backend, root); err == nil && (core.IsChatHiddenChannel(owner.Channel) || s.isTeamRoom(owner.Agent)) {
 					continue
 				}
 				elsewhere = &sessions[i]

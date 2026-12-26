@@ -666,6 +666,7 @@ export function AgentFiles({
 
 /* ImageViewer is the full-screen image view of REQ-AGF-005. */
 export function ImageViewer({
+  gallery,
   sessionId,
   images,
   index,
@@ -675,6 +676,12 @@ export function ImageViewer({
 }: {
   sessionId: string;
   images: SentFile[];
+  gallery?: {
+    meta: string;
+    actions: React.ReactNode;
+    body?: React.ReactNode;
+    thumbnail: (index: number) => React.ReactNode;
+  };
   index: number;
   sender: string;
   onMove: (index: number) => void;
@@ -682,7 +689,8 @@ export function ImageViewer({
 }) {
   const device = useSessionDevice();
   const image = images[index] as SentFile;
-  const src = device
+  const capture = Boolean(gallery);
+  const src = gallery ? image.path : device
     ? attachmentURL(sessionId, image.path, device)
     : attachmentURL(sessionId, image.path);
   const [dims, setDims] = useState<{ key: string; text: string }>({ key: "", text: "" });
@@ -700,16 +708,19 @@ export function ImageViewer({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        if (capture) event.stopPropagation();
         onClose();
+      } else if (event.target instanceof HTMLVideoElement) {
+        return;
       } else if (event.key === "ArrowLeft" && index > 0) {
         onMove(index - 1);
       } else if (event.key === "ArrowRight" && index < images.length - 1) {
         onMove(index + 1);
       }
     };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [index, images.length, onMove, onClose]);
+    document.addEventListener("keydown", onKey, capture);
+    return () => document.removeEventListener("keydown", onKey, capture);
+  }, [index, images.length, onMove, onClose, capture]);
 
   const meta = [
     fileTypeLabel(image.name, image.mediaType),
@@ -719,8 +730,10 @@ export function ImageViewer({
   ].filter(Boolean);
 
   return createPortal(
+    <>
+    {gallery && <div className="proof-scrim" onMouseDown={onClose} />}
     <div
-      className="iv"
+      className={gallery ? "iv proof-gallery" : "iv"}
       role="dialog"
       aria-modal="true"
       aria-label={image.name}
@@ -729,11 +742,13 @@ export function ImageViewer({
       }}
     >
       <div className="iv-bar">
+        {gallery && <span className="proof-index">{index + 1} of {images.length}</span>}
         <div className="iv-title">
           <span className="iv-name">{image.name}</span>
-          <span className="iv-meta">{meta.join(" · ")}</span>
+          <span className="iv-meta">{gallery?.meta ?? meta.join(" · ")}</span>
         </div>
         <div className="iv-actions">
+          {gallery ? gallery.actions : <>
           <a className="iv-btn iv-btn-text" href={src} target="_blank" rel="noopener noreferrer">
             Open original
           </a>
@@ -741,6 +756,7 @@ export function ImageViewer({
             <Ic name="download" size={15} />
             <span className="iv-btn-label">Download</span>
           </a>
+          </>}
           <button ref={closeRef} type="button" className="iv-btn iv-close" aria-label="Close" onClick={onClose}>
             <Ic name="x" size={18} />
           </button>
@@ -756,14 +772,14 @@ export function ImageViewer({
           <button
             type="button"
             className="iv-nav iv-prev"
-            aria-label="Previous image"
+            aria-label={gallery ? "Previous proof" : "Previous image"}
             disabled={index === 0}
             onClick={() => onMove(index - 1)}
           >
             <Ic name="chevron-left" size={22} />
           </button>
         ) : null}
-        <ZoomImage
+        {gallery?.body ?? <ZoomImage
           key={image.key}
           src={src}
           alt={image.caption || image.name}
@@ -771,12 +787,12 @@ export function ImageViewer({
           keys
           onBackdrop={onClose}
           onLoad={(img) => setDims({ key: image.key, text: img.naturalWidth + " × " + img.naturalHeight })}
-        />
+        />}
         {images.length > 1 ? (
           <button
             type="button"
             className="iv-nav iv-next"
-            aria-label="Next image"
+            aria-label={gallery ? "Next proof" : "Next image"}
             disabled={index >= images.length - 1}
             onClick={() => onMove(index + 1)}
           >
@@ -792,15 +808,15 @@ export function ImageViewer({
               type="button"
               key={thumb.key}
               className={"iv-thumb" + (at === index ? " is-on" : "")}
-              aria-label={"Image " + (at + 1) + " of " + images.length}
+              aria-label={(gallery ? "Proof " : "Image ") + (at + 1) + " of " + images.length}
               aria-current={at === index ? "true" : undefined}
               onClick={() => onMove(at)}
             >
-              <img
+              {gallery ? gallery.thumbnail(at) : <img
                 src={device ? attachmentURL(sessionId, thumb.path, device) : attachmentURL(sessionId, thumb.path)}
                 alt=""
                 loading="lazy"
-              />
+              />}
             </button>
           ))}
         </div>
@@ -808,7 +824,8 @@ export function ImageViewer({
       <p className="iv-hint">
         {(index + 1) + " of " + images.length + (images.length > 1 ? " · ← → to move" : "") + " · pinch or ⌘ scroll to zoom · Esc to close"}
       </p>
-    </div>,
+    </div>
+    </>,
     document.body
   );
 }

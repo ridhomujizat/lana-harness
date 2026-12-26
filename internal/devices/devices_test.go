@@ -229,8 +229,8 @@ func TestPairingFlowTriesExpiryRateLimit(t *testing.T) {
 
 func TestFeaturesMissing(t *testing.T) {
 	got := Missing(LocalFeatures(), []string{FeatureWorkbench, FeatureChats})
-	if len(got) != 4 {
-		t.Fatalf("Missing = %v, want 4 features", got)
+	if len(got) != 5 {
+		t.Fatalf("Missing = %v, want 5 features", got)
 	}
 }
 

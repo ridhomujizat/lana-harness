@@ -2208,12 +2208,16 @@ func (b *webBackend) AgentExists(name string) bool {
 	return false
 }
 
-// ProjectSessions returns the project's top-level sessions, newest first.
+// ProjectSessions returns the project's top-level chat sessions, newest first.
 func (b *webBackend) ProjectSessions(ctx context.Context, project string) ([]core.SessionInfo, error) {
 	if project == "" {
 		return []core.SessionInfo{}, nil
 	}
-	list, err := b.rt.ListAllSessions(ctx, core.SessionFilter{Project: project, TopLevelOnly: true})
+	list, err := b.rt.ListAllSessions(ctx, core.SessionFilter{
+		Project:         project,
+		TopLevelOnly:    true,
+		ExcludeChannels: core.ChatHiddenChannels(),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -2237,7 +2241,12 @@ func (b *webBackend) FolderSessions(ctx context.Context, folder string) ([]core.
 	if root == "" {
 		return []core.SessionInfo{}, nil
 	}
-	list, err := b.rt.ListAllSessions(ctx, core.SessionFilter{NoProject: true, TopLevelOnly: true, Limit: folderSessionScan})
+	list, err := b.rt.ListAllSessions(ctx, core.SessionFilter{
+		NoProject:       true,
+		TopLevelOnly:    true,
+		ExcludeChannels: core.ChatHiddenChannels(),
+		Limit:           folderSessionScan,
+	})
 	if err != nil {
 		return nil, err
 	}

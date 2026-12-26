@@ -28,6 +28,10 @@ const hookNeedle = "workbench hook session-start"
 // command contains this fragment (spec 69).
 const preEditNeedle = "workbench hook pre-edit"
 
+// userPromptNeedle identifies Lana's UserPromptSubmit hook in a settings.json
+// that records verified owner prompts for Spec 99 Workbench task activation.
+const userPromptNeedle = "workbench hook user-prompt"
+
 // preEditMatcher is the matcher of Lana's PreToolUse entry: the tools whose
 // argument names a path whose worktree the hook reports (spec 69).
 const preEditMatcher = "Edit|Write|MultiEdit|NotebookEdit"
@@ -55,6 +59,12 @@ func Command(lanaBinary string) string {
 // lana process runs, and it runs the installed binary by its absolute path.
 func PreEditCommand(lanaBinary string) string {
 	return `[ -n "$LANA_WORKBENCH_SESSION" ] && exec ` + quoteBinary(lanaBinary) + " workbench hook pre-edit; exit 0"
+}
+
+// UserPromptCommand returns the UserPromptSubmit hook command of spec 99 that
+// records verified owner prompts inside a Workbench pane.
+func UserPromptCommand(lanaBinary string) string {
+	return `[ -n "$LANA_WORKBENCH_SESSION" ] && exec ` + quoteBinary(lanaBinary) + " workbench hook user-prompt; exit 0"
 }
 
 // quoteBinary quotes a binary path for a shell command; a single quote in the
@@ -115,12 +125,13 @@ type hookTarget struct {
 	command string
 }
 
-// lanaTargets is Lana's two hook entries: the SessionStart hook of REQ-WA-013
-// and the PreToolUse hook of spec 69.
+// lanaTargets is Lana's Workbench hook entries: SessionStart (REQ-WA-013),
+// PreToolUse (spec 69), and UserPromptSubmit (spec 99 trusted prompt capture).
 func lanaTargets(lanaBinary string) []hookTarget {
 	return []hookTarget{
 		{event: "SessionStart", needle: hookNeedle, command: Command(lanaBinary)},
 		{event: "PreToolUse", matcher: preEditMatcher, needle: preEditNeedle, command: PreEditCommand(lanaBinary)},
+		{event: "UserPromptSubmit", needle: userPromptNeedle, command: UserPromptCommand(lanaBinary)},
 	}
 }
 
@@ -195,6 +206,7 @@ func lanaRemoveTargets() []hookTarget {
 	return []hookTarget{
 		{event: "SessionStart", needle: hookNeedle},
 		{event: "PreToolUse", needle: preEditNeedle},
+		{event: "UserPromptSubmit", needle: userPromptNeedle},
 	}
 }
 
