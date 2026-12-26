@@ -13,6 +13,8 @@ type Notice struct {
 	Key       string
 	Label     string // short text for the timeline
 	Text      string // what the agent reads
+	Title     string
+	Asks      bool // the owner must decide something
 	Failed    bool
 }
 
@@ -39,7 +41,7 @@ func (n noticeStore) SaveTask(ctx context.Context, task Task, expectedRevision i
 }
 
 func taskNotice(old, task Task) (Notice, bool) {
-	out := Notice{SessionID: task.SourceSessionID, TaskID: task.ID, Key: task.Key}
+	out := Notice{SessionID: task.SourceSessionID, TaskID: task.ID, Key: task.Key, Title: capRunes(task.Title, 200)}
 	var b strings.Builder
 	fmt.Fprintf(&b, "<task-notification>\nLana task: %s %q\ntask_id: %s\n", task.Key, capRunes(task.Title, 200), task.ID)
 	asked := map[string]bool{}
@@ -64,7 +66,7 @@ func taskNotice(old, task Task) (Notice, bool) {
 	tell := ""
 	switch {
 	case questions > 0 && task.State == TaskNeedsInput:
-		out.Label = task.Key + " needs you"
+		out.Label, out.Asks = task.Key+" needs you", true
 		tell = "Tell the owner what is ready to look at and what they must decide. Explain the choices in plain words and say that they can answer here in chat. Do not decide for them."
 	case task.State == TaskDone && old.State != TaskDone:
 		out.Label = task.Key + " is done"

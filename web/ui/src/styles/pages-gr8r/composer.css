@@ -871,6 +871,24 @@
   color: var(--red);
 }
 
+.job-notice.tone-wait .job-notice-ico {
+  background: color-mix(in srgb, var(--amber) 16%, transparent);
+  color: var(--amber);
+}
+
+/* A notice about a Lana task has nothing to open. */
+div.job-notice-row { cursor: default; }
+div.job-notice-row:hover { border-color: var(--border); }
+
+.job-notice-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .job-notice-label {
   flex: none;
   font-size: 13px;

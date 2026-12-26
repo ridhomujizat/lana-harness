@@ -87,7 +87,10 @@ func (rt *Runtime) sendTaskNotice(n orchestration.Notice) {
 	if rt.registry == nil || rt.Draining() {
 		return
 	}
-	job := core.JobNotice{ID: n.TaskID, Command: "Lana task " + n.Key, Status: "exited", Label: n.Label}
+	job := core.JobNotice{ID: n.TaskID, Command: n.Title, Status: "exited", Label: n.Label}
+	if n.Asks {
+		job.Status = "needs_owner"
+	}
 	if n.Failed {
 		job.ExitCode = 1
 	}

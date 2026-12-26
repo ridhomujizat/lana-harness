@@ -27,6 +27,20 @@ export function JobNoticeLine({ job }: { job: JobNoticePayload }) {
   const icon = jobNoticeIcon(job);
   const detailId = noticeId(job);
   const { label, code } = outcome(job);
+  /* A Lana task has no log here: its card is in the same chat. */
+  if (job.label) {
+    return (
+      <div className={"job-notice tone-" + icon.tone}>
+        <div className="job-notice-row">
+          <span className="job-notice-ico" aria-hidden="true">
+            <Ic name={icon.name} size={14} />
+          </span>
+          <span className="job-notice-label">{job.label}</span>
+          <span className="job-notice-title">{job.command}</span>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={"job-notice tone-" + icon.tone + (open ? " is-open" : "")}>
       <button

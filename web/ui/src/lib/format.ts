@@ -255,6 +255,9 @@ export function jobNoticeIcon(job: JobNoticePayload): {
   name: string;
   tone: string;
 } {
+  if (job.status === "needs_owner") {
+    return { name: "bell", tone: "wait" };
+  }
   if (job.status === "killed") {
     return { name: "square", tone: "muted" };
   }

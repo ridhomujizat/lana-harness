@@ -3656,8 +3656,9 @@ export function RoomView({
                     ? (queuedOnly.length > 1
                         ? "Queued " + pos + "/" + queuedOnly.length
                         : "Queued") +
-                      " · waiting for " +
-                      displayLabel(room)
+                      (activeApproval
+                        ? " · answer the permission card first"
+                        : " · waiting for " + displayLabel(room))
                     : "";
                   return (
                     <UserBubble
