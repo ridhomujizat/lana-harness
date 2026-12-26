@@ -61,6 +61,8 @@ type ServiceOptions struct {
 	Logger          *slog.Logger
 	TickInterval    time.Duration
 	DisableAutoExec bool // when true, tests can drive DispatchReadyNodes deterministically
+	// Notify hears when a task from a chat has a question for the owner or ended.
+	Notify func(Notice)
 }
 
 // Service is the single Go application service for Spec 99 orchestration.
@@ -124,6 +126,9 @@ type liveAttempt struct {
 func NewService(opts ServiceOptions) *Service {
 	if opts.Store == nil {
 		opts.Store = NewMemStore()
+	}
+	if opts.Notify != nil {
+		opts.Store = noticeStore{opts.Store, opts.Notify}
 	}
 	if opts.Adapters == nil {
 		opts.Adapters = NewAdapterRegistry()

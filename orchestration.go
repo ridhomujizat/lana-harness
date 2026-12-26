@@ -69,6 +69,7 @@ func (rt *Runtime) initOrchestration() {
 		Workflows:    &runtimeWorkflowBridge{rt: rt},
 		Knowledge:    &runtimeKnowledgeSink{rt: rt},
 		Logger:       slog.Default(),
+		Notify:       rt.sendTaskNotice,
 	})
 	rt.orchestration.SetPaused(rt.Draining)
 
@@ -77,6 +78,21 @@ func (rt *Runtime) initOrchestration() {
 	// strictly to the caller's verified runtime session.
 	if reg := rt.ToolRegistry(); reg != nil {
 		_ = reg.Register(tools.NewOrchestrationTool(rt.orchestration, rt.resolveToolSessionScope, rt.ownerWords))
+	}
+}
+
+// sendTaskNotice wakes the chat that a task came from, like the end of a
+// background job does. A chat that is not a Lana session gets nothing.
+func (rt *Runtime) sendTaskNotice(n orchestration.Notice) {
+	if rt.registry == nil || rt.Draining() {
+		return
+	}
+	job := core.JobNotice{ID: n.TaskID, Command: "Lana task " + n.Key, Status: "exited", Label: n.Label}
+	if n.Failed {
+		job.ExitCode = 1
+	}
+	if err := rt.registry.SendJobNotice(n.SessionID, job, n.Text); err != nil {
+		slog.Warn("task notice send failed", "session_id", n.SessionID, "task", n.Key, "error", err)
 	}
 }
 
