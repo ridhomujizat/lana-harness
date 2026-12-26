@@ -5,8 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/orchestration"
@@ -22,13 +25,13 @@ const orchestrationToolDescription = "Creates, inspects, or updates durable Lana
 	"Do NOT call this tool for a question about the feature, a quotation, documentation, a negation (for example: \"jangan pakai task Lana\" or \"don't create a task\"), or ordinary chat. " +
 	"When passing done_when items, keep the owner's own wording verbatim in text. " +
 	"After 'create' the task's lead splits the work into steps, so put the owner's wishes about the split (parallel branches, who does what) in brief. " +
-	"Owner decisions cannot be resolved by this tool."
+	"When a task waits for the owner and the owner answers in chat, use operation 'decide' with the owner's exact words in owner_words; 'status' lists the pending decisions with their choices. Only the owner decides: never answer for them, and ask when their words are not a clear answer."
 
 var orchestrationToolSpec = json.RawMessage(`{
   "type": "object",
   "required": ["operation"],
   "properties": {
-    "operation": {"type": "string", "enum": ["create", "status", "action", "settings", "report_evidence"], "description": "Managed orchestration operation to execute inside the current session's authorized scope"},
+    "operation": {"type": "string", "enum": ["create", "status", "action", "settings", "report_evidence", "decide"], "description": "Managed orchestration operation to execute inside the current session's authorized scope"},
     "evidence_requests": {"type":"array","items":{"type":"object","required":["kind","description"],"properties":{"id":{"type":"string"},"kind":{"type":"string","enum":["text","image","video","file","link"]},"description":{"type":"string"},"node_id":{"type":"string"},"required":{"type":"boolean"}}}},
     "evidence": {"type":"array","maxItems":20,"items":{"type":"object","properties":{"path":{"type":"string"},"caption":{"type":"string"},"url":{"type":"string"},"kind":{"type":"string"}}}},
     "task_id": {"type": "string"},
@@ -64,6 +67,10 @@ var orchestrationToolSpec = json.RawMessage(`{
       }
     },
     "action": {"type": "string"},
+    "decision_id": {"type": "string", "description": "For decide. Omit when the task has one pending decision."},
+    "response": {"type": "string", "description": "For decide: one of the choices of the decision."},
+    "owner_words": {"type": "string", "description": "For decide: the owner's answer, copied word for word from the owner's message of this turn."},
+    "comment": {"type": "string", "description": "For decide: what the owner wants changed, when the response is reject or retry."},
     "stage_id": {"type": "string"},
     "node_id": {"type": "string"},
     "reason": {"type": "string"},
@@ -83,17 +90,28 @@ type orchestrationCreateResult struct {
 	Instruction        string `json:"instruction"`
 }
 
+// OwnerWords is one thing that the owner wrote or chose in a turn.
+type OwnerWords struct {
+	Text string
+	At   time.Time
+}
+
+// OwnerWordsReader returns what the owner said in one turn of a session. It
+// reads the log, so a model cannot make up the owner's words.
+type OwnerWordsReader func(ctx context.Context, sessionID, turnID string) ([]OwnerWords, error)
+
 type orchestrationTool struct {
 	svc      *orchestration.Service
 	resolver SessionScopeResolver
+	said     OwnerWordsReader
 }
 
 // NewOrchestrationTool creates the managed task orchestration tool for Lana
 // agents. It strictly binds scope to the caller's verified runtime session via
 // resolver, never allows cross-scope access, and never allows an agent to
-// resolve owner-only decisions/gates.
-func NewOrchestrationTool(svc *orchestration.Service, resolver SessionScopeResolver) core.Tool {
-	return &orchestrationTool{svc: svc, resolver: resolver}
+// resolve owner-only decisions/gates on its own word: said proves the answer.
+func NewOrchestrationTool(svc *orchestration.Service, resolver SessionScopeResolver, said OwnerWordsReader) core.Tool {
+	return &orchestrationTool{svc: svc, resolver: resolver, said: said}
 }
 
 func (t *orchestrationTool) Spec() core.ToolSpec {
@@ -104,8 +122,73 @@ func (t *orchestrationTool) Spec() core.ToolSpec {
 	}
 }
 
-func (t *orchestrationTool) Risk(json.RawMessage) core.Risk { return core.RiskExec }
-func (t *orchestrationTool) ParallelSafe() bool             { return true }
+func (t *orchestrationTool) Risk(raw json.RawMessage) core.Risk {
+	var in struct {
+		Operation        string          `json:"operation"`
+		ChatInstruction  string          `json:"chat_instruction"`
+		EvidenceRequests json.RawMessage `json:"evidence_requests"`
+	}
+	if json.Unmarshal(raw, &in) == nil && (in.Operation == "status" || in.Operation == "settings" && strings.TrimSpace(in.ChatInstruction) == "" && in.EvidenceRequests == nil) {
+		return core.RiskRead
+	}
+	return core.RiskExec
+}
+
+// decide gives the owner's chat answer to a pending decision.
+func (t *orchestrationTool) decide(ctx context.Context, scope orchestration.Scope, tc core.ToolCtx, taskID, decisionID, response, words, comment, cmdID string) (orchestration.Task, error) {
+	task, err := t.svc.GetTask(ctx, scope, taskID)
+	if err != nil {
+		return orchestration.Task{}, err
+	}
+	var open []orchestration.Decision
+	for _, d := range task.Decisions {
+		if d.Status == "pending" && (decisionID == "" || d.ID == decisionID) {
+			open = append(open, d)
+		}
+	}
+	if len(open) == 0 {
+		return orchestration.Task{}, errors.New("this task has no such pending decision; use status")
+	}
+	if len(open) > 1 {
+		list, _ := json.Marshal(open)
+		return orchestration.Task{}, fmt.Errorf("this task has more than one pending decision; give decision_id: %s", list)
+	}
+	d := open[0]
+	if d.Kind == "publish_approval" {
+		return orchestration.Task{}, errors.New("the owner must approve publishing on the task card, not in chat")
+	}
+	if t.said == nil {
+		return orchestration.Task{}, errors.New("the owner must answer this on the task card")
+	}
+	said, err := t.said(ctx, tc.SessionID, tc.TurnID)
+	if err != nil {
+		return orchestration.Task{}, err
+	}
+	quote := plainWords(words)
+	if strings.TrimSpace(quote) == "" {
+		return orchestration.Task{}, errors.New("owner_words is required: copy the owner's answer word for word")
+	}
+	for _, w := range said {
+		if !strings.Contains(plainWords(w.Text), quote) {
+			continue
+		}
+		if w.At.Before(d.CreatedAt) {
+			return orchestration.Task{}, fmt.Errorf("the owner wrote that before this question came up. Tell the owner what is asked and wait for the answer: %s", d.Reason)
+		}
+		note := "In chat: \"" + strings.TrimSpace(words) + "\""
+		if comment = strings.TrimSpace(comment); comment != "" {
+			note = comment
+		}
+		return t.svc.ResolveDecision(ctx, scope, taskID, "owner", orchestration.ResolveDecisionRequest{CommandID: cmdID, DecisionID: d.ID, Response: strings.TrimSpace(response), Comment: note})
+	}
+	return orchestration.Task{}, errors.New("the owner did not say that in this turn; copy the owner's own words, or ask the owner")
+}
+
+// plainWords lowers a text to its words, each with a space around it.
+func plainWords(s string) string {
+	return " " + strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }), " ") + " "
+}
+func (t *orchestrationTool) ParallelSafe() bool { return true }
 
 func resolveCommandID(given string, tc core.ToolCtx, op string, raw json.RawMessage) string {
 	if id := strings.TrimSpace(given); id != "" {
@@ -154,6 +237,10 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 		BoardID          string                          `json:"board_id"`
 		Autonomy         orchestration.AutonomyMode      `json:"autonomy"`
 		Action           string                          `json:"action"`
+		DecisionID       string                          `json:"decision_id"`
+		Response         string                          `json:"response"`
+		OwnerWords       string                          `json:"owner_words"`
+		Comment          string                          `json:"comment"`
 		StageID          string                          `json:"stage_id"`
 		NodeID           string                          `json:"node_id"`
 		Reason           string                          `json:"reason"`
@@ -208,6 +295,9 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 		}
 		waiting := taskWaitingForApproval(created)
 		instruction := "Tell the owner in one sentence that the Lana task was created, and do not do the work yourself."
+		if created.Autonomy == orchestration.AutonomyAskFirst && !waiting {
+			instruction = "Tell the owner in one sentence that the Lana task was created and that no work has started: a plan is being written, and the owner approves it first, on the task card or here in chat. Do not do the work yourself."
+		}
 		if waiting {
 			instruction = "Tell the owner in one sentence that the Lana task was created and is waiting for approval, and do not do the work yourself."
 		}
@@ -252,6 +342,11 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 			ChatInstruction:   in.ChatInstruction,
 			CallerPermissions: []string{}, // never grant elevated git.push/git.pr automatically
 		})
+	case "decide":
+		if !isRootOwnerTurn {
+			return errorOutput("permission denied: only the owner answers a decision")
+		}
+		result, err = t.decide(ctx, scope, tc, in.TaskID, in.DecisionID, in.Response, in.OwnerWords, in.Comment, cmdID)
 	case "settings":
 		if strings.TrimSpace(in.ChatInstruction) != "" || in.EvidenceRequests != nil {
 			if !isRootOwnerTurn {

@@ -234,6 +234,10 @@ A task whose earlier task was canceled, failed or was removed asks the owner wit
 
 An automated check ends after two minutes. Lana then stops it with every process that it started, and asks the owner. A tool that ends or is canceled is stopped in the same way.
 
+The owner may answer a pending decision in chat. The agent then calls `orchestration_task` with `decide` and the owner's exact words. Lana checks these words against the log: they must be in the owner's message, or in the owner's answer to a question, of the same turn, and later than the decision. A worker, a scheduled turn or an agent on its own cannot answer. A publish approval always needs the task card.
+
+A chat message closes an open question of the same session, and then starts the next turn. Lana does not take it as a confirmation.
+
 Mutations carry a unique `command_id` and, for an existing aggregate, `expected_revision`. Return the prior result for an identical replay by the same authorized actor. Reject key reuse with new content. Apply and event publication share a transaction. Preview is read-only. Bind preview IDs to the actor, payload, impacted revisions and scope. Invalidate on drift. For board migration accept `future | active | selected` and explicit IDs for selected. Keep earlier snapshots readable.
 
 Example resolved node in a bug-fix plan, followed by a move request that must still pass verification.

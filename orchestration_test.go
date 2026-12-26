@@ -88,6 +88,23 @@ func TestRuntimeOrchestrationNativeRunnerAndToolScope(t *testing.T) {
 	if _, _, err := rt.resolveToolSessionScope(ctx, unboundSess.ID); err == nil {
 		t.Fatal("unbound CLI session should be rejected by resolveToolSessionScope")
 	}
+
+	// 4. Only the owner's own words of the turn count, not Lana's notes.
+	add := func(kind string, payload any) {
+		t.Helper()
+		if _, err := rt.store.Append(ctx, projSess.ID, []core.EventDraft{{Kind: kind, TurnID: "turn-1", Payload: payload}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text := func(s string) core.ContentBlock { return core.ContentBlock{Kind: core.BlockText, Text: s} }
+	add(core.KindUserMessage, core.UserMessage{V: 1, ContextBlocks: 1, Content: []core.ContentBlock{text("injected"), text("yes, start")}})
+	add(core.KindUserMessage, core.UserMessage{V: 1, Runtime: true, Content: []core.ContentBlock{text("a note of Lana")}})
+	add(core.KindQuestionAsked, core.QuestionAsked{V: 1, RequestID: "q", Block: &core.QuestionBlock{Kind: "confirm", Actions: []core.BlockAction{{ID: "a", Label: "Use style two"}}}})
+	add(core.KindQuestionAnswered, core.QuestionAnswered{V: 1, RequestID: "q", Outcome: core.QuestionStatusAnswered, ActionID: "a"})
+	said, err := rt.ownerWords(ctx, projSess.ID, "turn-1")
+	if err != nil || len(said) != 2 || said[0].Text != "yes, start" || said[1].Text != "Use style two" || said[0].At.IsZero() {
+		t.Fatalf("%v %+v", err, said)
+	}
 }
 
 // Round 3 Point 2 (runtime level): reconcileNativeOrchestrationAttempt inspects

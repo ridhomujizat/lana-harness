@@ -76,8 +76,67 @@ func (rt *Runtime) initOrchestration() {
 	// synchronous task and task_continue tools (never replacing them), scoped
 	// strictly to the caller's verified runtime session.
 	if reg := rt.ToolRegistry(); reg != nil {
-		_ = reg.Register(tools.NewOrchestrationTool(rt.orchestration, rt.resolveToolSessionScope))
+		_ = reg.Register(tools.NewOrchestrationTool(rt.orchestration, rt.resolveToolSessionScope, rt.ownerWords))
 	}
+}
+
+// ownerWords reads what the owner wrote or chose in one turn.
+func (rt *Runtime) ownerWords(ctx context.Context, sessionID, turnID string) ([]tools.OwnerWords, error) {
+	var events []core.SessionEvent
+	var err error
+	if reader, ok := rt.store.(core.TurnEventReader); ok {
+		events, err = reader.TurnEvents(ctx, sessionID, turnID)
+	} else {
+		events, err = rt.store.ChainEvents(ctx, sessionID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var said []tools.OwnerWords
+	labels := map[string]string{}
+	for _, e := range events {
+		if turnID == "" || e.TurnID != turnID || e.SessionID != sessionID {
+			continue
+		}
+		var texts []string
+		switch e.Kind {
+		case core.KindUserMessage:
+			var m core.UserMessage
+			if json.Unmarshal(e.Payload, &m) != nil || m.Runtime {
+				continue
+			}
+			for _, b := range m.DisplayContent() {
+				if b.Kind == core.BlockText {
+					texts = append(texts, b.Text)
+				}
+			}
+		case core.KindQuestionAsked:
+			var q core.QuestionAsked
+			if json.Unmarshal(e.Payload, &q) == nil && q.Block != nil {
+				for _, a := range q.Block.Actions {
+					labels[q.RequestID+"/"+a.ID] = a.Label
+				}
+				for _, a := range q.Block.QuickReplies {
+					labels[q.RequestID+"/"+a.ID] = a.Label
+				}
+			}
+		case core.KindQuestionAnswered:
+			var a core.QuestionAnswered
+			if json.Unmarshal(e.Payload, &a) != nil || a.Outcome != core.QuestionStatusAnswered {
+				continue
+			}
+			for _, one := range a.Answers {
+				texts = append(append(texts, one.Selected...), one.Other)
+			}
+			texts = append(texts, labels[a.RequestID+"/"+a.ActionID])
+		}
+		for _, text := range texts {
+			if strings.TrimSpace(text) != "" {
+				said = append(said, tools.OwnerWords{Text: text, At: time.UnixMilli(e.CreatedAt)})
+			}
+		}
+	}
+	return said, nil
 }
 
 func (rt *Runtime) resolveToolSessionScope(ctx context.Context, sessionID string) (orchestration.Scope, string, error) {

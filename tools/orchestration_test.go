@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/orchestration"
@@ -37,7 +38,7 @@ func TestOrchestrationToolStrictScopingAndOwnerGuards(t *testing.T) {
 			return orchestration.Scope{}, "", errors.New("session has no authorized scope")
 		}
 	}
-	tool := NewOrchestrationTool(svc, resolver)
+	tool := NewOrchestrationTool(svc, resolver, nil)
 
 	// 1. Missing SessionID -> rejected.
 	out, err := tool.Call(ctx, core.ToolCtx{OwnerTurn: true}, json.RawMessage(`{"operation":"status"}`))
@@ -128,7 +129,7 @@ func TestOrchestrationToolStrictScopingAndOwnerGuards(t *testing.T) {
 }
 
 func TestOrchestrationToolSpecAndSchema(t *testing.T) {
-	tool := NewOrchestrationTool(nil, nil)
+	tool := NewOrchestrationTool(nil, nil, nil)
 	spec := tool.Spec()
 	if spec.Name != "orchestration_task" {
 		t.Fatalf("name = %q", spec.Name)
@@ -159,7 +160,7 @@ func TestOrchestrationToolCreateWaitingForApproval(t *testing.T) {
 	ws := t.TempDir()
 	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) {
 		return scope, ws, nil
-	})
+	}, nil)
 
 	out, err := tool.Call(ctx, core.ToolCtx{SessionID: "sess-ask", TurnID: "turn-1", CallID: "call-1", OwnerTurn: true, AgentName: "lana"}, json.RawMessage(`{"operation":"create","title":"Needs approval","brief":"Wait for owner","autonomy":"ask_first"}`))
 	if err != nil || out.Status != core.ToolStatusSuccess {
@@ -192,7 +193,7 @@ func TestOrchestrationToolCreateAutoCommandIDIdempotency(t *testing.T) {
 	ws := t.TempDir()
 	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) {
 		return scope, ws, nil
-	})
+	}, nil)
 
 	input := json.RawMessage(`{"operation":"create","title":"Export CSV","brief":"Export filtered rows"}`)
 	tc1 := core.ToolCtx{SessionID: "sess-1", TurnID: "turn-1", CallID: "call-1", OwnerTurn: true, AgentName: "lana"}
@@ -277,7 +278,7 @@ func TestOrchestrationToolCreateDoneWhenWithEvidenceKind(t *testing.T) {
 	ws := t.TempDir()
 	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) {
 		return scope, ws, nil
-	})
+	}, nil)
 
 	input := json.RawMessage(`{
 		"operation": "create",
@@ -344,7 +345,7 @@ func TestOrchestrationToolCreateLetsTheLeadPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	ws := t.TempDir()
-	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil })
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil }, nil)
 	out, err := tool.Call(t.Context(), core.ToolCtx{SessionID: "s", TurnID: "t", CallID: "c", OwnerTurn: true, AgentName: "lana"},
 		json.RawMessage(`{"operation":"create","title":"Dashboard","brief":"Six widgets in parallel branches"}`))
 	if err != nil || out.Status != core.ToolStatusSuccess {
@@ -356,5 +357,59 @@ func TestOrchestrationToolCreateLetsTheLeadPlan(t *testing.T) {
 	}
 	if first := tasks[0].Plan.Nodes[0]; first.Kind != "plan" || !strings.Contains(first.Instructions, "how to split the work") {
 		t.Fatalf("first step = %+v, want the lead's planning step", first)
+	}
+}
+
+func TestOwnerAnswersADecisionInChat(t *testing.T) {
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat"}
+	ws := t.TempDir()
+	task, err := svc.CreateTask(t.Context(), scope, "owner", orchestration.CreateTaskRequest{Title: "Site", Workspace: ws, Autonomy: orchestration.AutonomyAskFirst, Plan: &orchestration.Plan{Nodes: []orchestration.PlanNode{{ID: "w", Kind: "work", Role: orchestration.RoleWorker}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := []OwnerWords{{Text: "Oke, setuju. Mulai aja!", At: time.Now().Add(-time.Hour)}}
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil }, func(context.Context, string, string) ([]OwnerWords, error) { return said, nil })
+	decide := func(owner bool, words string) core.ToolOutput {
+		raw, _ := json.Marshal(map[string]string{"operation": "decide", "task_id": task.ID, "response": "approve", "owner_words": words})
+		out, err := tool.Call(t.Context(), core.ToolCtx{SessionID: "s", TurnID: "t", CallID: "c" + words, OwnerTurn: owner, AgentName: "lana"}, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	refused := func(name, want string, out core.ToolOutput) {
+		if out.Status != core.ToolStatusError || !strings.Contains(out.Output, want) {
+			t.Errorf("%s: %+v", name, out)
+		}
+	}
+	refused("before the question", "before this question", decide(true, "setuju"))
+	said[0].At = time.Now().Add(time.Second)
+	refused("not an owner turn", "only the owner", decide(false, "setuju"))
+	refused("no words", "required", decide(true, " ... "))
+	refused("made up", "did not say", decide(true, "saya setuju"))
+	refused("part of a word", "did not say", decide(true, "tuju"))
+	if out := decide(true, "OKE setuju"); out.Status != core.ToolStatusSuccess {
+		t.Fatalf("%+v", out)
+	}
+	got, err := svc.GetTask(t.Context(), scope, task.ID)
+	if err != nil || got.Decisions[0].Status != "resolved" || got.Decisions[0].Actor != "owner" || !strings.Contains(got.Decisions[0].Comment, "OKE setuju") {
+		t.Fatalf("%v %+v", err, got.Decisions)
+	}
+	refused("again", "no such pending", decide(true, "setuju"))
+	for raw, want := range map[string]core.Risk{
+		`{"operation":"status"}`:                          core.RiskRead,
+		`{"operation":"settings"}`:                        core.RiskRead,
+		`{"operation":"settings","chat_instruction":"x"}`: core.RiskExec,
+		`{"operation":"decide"}`:                          core.RiskExec,
+		`{"operation":"create"}`:                          core.RiskExec,
+		`{`:                                               core.RiskExec,
+	} {
+		if got := tool.(interface {
+			Risk(json.RawMessage) core.Risk
+		}).Risk(json.RawMessage(raw)); got != want {
+			t.Errorf("%s: %s", raw, got)
+		}
 	}
 }

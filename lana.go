@@ -2933,7 +2933,7 @@ func validQuestionOutcome(outcome core.QuestionOutcome) bool {
 		return outcome.Reason == ""
 	case core.QuestionStatusUnavailable:
 		switch outcome.Reason {
-		case core.QuestionReasonNoResponder, core.QuestionReasonTimeout, core.QuestionReasonCancelled, core.QuestionReasonInterrupted:
+		case core.QuestionReasonNoResponder, core.QuestionReasonTimeout, core.QuestionReasonCancelled, core.QuestionReasonInterrupted, core.QuestionReasonChatReply:
 			return true
 		}
 	}
