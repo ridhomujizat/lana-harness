@@ -361,6 +361,12 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		mu.Unlock()
 		return Task{}, err
 	}
+	if req.Plan != nil {
+		if err := s.checkPlanSteps(ctx, scope, plan, nil, stages); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+	}
 
 	initialStage := StageTodo
 	if len(stages) > 0 {
@@ -1089,6 +1095,12 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		if err := ValidatePlan(&newPlan); err != nil {
 			mu.Unlock()
 			return Task{}, err
+		}
+		if req.Plan != nil {
+			if err := s.checkPlanSteps(ctx, scope, newPlan, &task.Plan, stages); err != nil {
+				mu.Unlock()
+				return Task{}, err
+			}
 		}
 		if !stepEdit {
 			for _, old := range task.Plan.Nodes {

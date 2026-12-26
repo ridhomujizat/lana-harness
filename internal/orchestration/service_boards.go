@@ -766,6 +766,9 @@ func (s *Service) validateBoardStages(stages []Stage, catalog []ChoiceCatalogIte
 	if len(stages) == 0 {
 		return codedErr(ErrInvalidInput, "invalid_board", "board must have at least one stage", nil)
 	}
+	if !slices.ContainsFunc(stages, func(st Stage) bool { return st.Kind == StageDone }) {
+		return codedErr(ErrInvalidInput, "invalid_board", "The board needs a stage for finished tasks.", nil)
+	}
 	seen := map[string]bool{}
 	for i, st := range stages {
 		if err := validateEvidenceRequests(st.EvidenceRequests); err != nil {

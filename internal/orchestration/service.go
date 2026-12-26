@@ -617,6 +617,9 @@ func (s *Service) PatchSettings(ctx context.Context, scope Scope, actor string, 
 		}
 		cur.Sources["profiles"] = "markdown"
 	}
+	if err := s.checkSettingsAgents(ctx, scope, patch, cur); err != nil {
+		return ScopeSettings{}, err
+	}
 	if patch.DoneWhen != nil {
 		if err := validateDefaults(patch.DoneWhen, nil); err != nil {
 			return ScopeSettings{}, err
