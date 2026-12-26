@@ -2129,7 +2129,9 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [launcherMode, setLauncherMode] = useState<LauncherMode>("terminal");
   const [launcherDevice, setLauncherDevice] = useState<string | undefined>(undefined);
-  const openTerminalLauncher = (on: WorkbenchStore = store) => {
+  const [launcherFixed, setLauncherFixed] = useState(false);
+  const openTerminalLauncher = (on: WorkbenchStore = store, fixed = false) => {
+    setLauncherFixed(fixed);
     setLauncherMode("terminal");
     setLauncherDevice(on.device);
     setLauncherOpen(true);
@@ -2823,14 +2825,14 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       hub.local.update((l) => selectSpace(l, match.id));
       // eslint-disable-next-line react-hooks/set-state-in-effect -- once per deep link: shows the space it names
       setPhoneView("space");
-      if (!match.tabs.length) openTerminalLauncher(hub.local);
+      if (!match.tabs.length) openTerminalLauncher(hub.local, true);
       clearQuery();
       return;
     }
     setTarget(null);
     hub.local.update((l) => addSpace(l, folderName(requestedDir) || "~", requestedDir));
     setPhoneView("space");
-    openTerminalLauncher(hub.local);
+    openTerminalLauncher(hub.local, true);
     clearQuery();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per deep-link folder after the layout loads.
   }, [snap.local.loaded, requestedDir]);
@@ -3033,6 +3035,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       foldersDevice={device}
       phone={phone}
       mode={launcherMode}
+      fixedFolder={launcherFixed || taskWorktree(launcherDir) !== ""}
       spaceFolders={spaceFolders}
       defaultDevice={launcherDevice}
       defaultDeviceName={deviceName}
