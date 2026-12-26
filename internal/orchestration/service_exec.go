@@ -1175,6 +1175,9 @@ func (s *Service) settleRemoteCancel(ctx context.Context, scope Scope, cur Task,
 		if !slices.ContainsFunc(cur.Attempts, func(a Attempt) bool { return a.State == "canceling" || a.State == "running" || a.State == "queued" }) {
 			cur.State = TaskCanceled
 			cur.Outcome = "canceled"
+			if cur.Reason == waitingForLaptopCancel {
+				cur.Reason = "canceled by owner"
+			}
 			eventType = "task.canceled"
 		}
 	}
@@ -1871,7 +1874,7 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 					NodeID:    node.ID,
 					Kind:      "escalation",
 					Action:    "resolve_failure",
-					Reason:    fmt.Sprintf("Step %q failed after %d bounded attempt(s): %s", node.Title, totalAttempts, diag),
+					Reason:    fmt.Sprintf("Step %q failed after %d tries: %s", node.Title, totalAttempts, diag),
 					Choices:   []string{"retry", "reassign", "cancel"},
 					Status:    "pending",
 					CreatedAt: now,

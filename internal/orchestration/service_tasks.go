@@ -92,6 +92,8 @@ type ResolveDecisionRequest struct {
 }
 
 // ListTasks returns tasks strictly within scope and the current scope cursor.
+const waitingForLaptopCancel = "Waiting for the other laptop to stop its step."
+
 func (s *Service) ListTasks(ctx context.Context, scope Scope, filter ListTasksFilter) ([]Task, int64, error) {
 	if err := s.verifyScope(ctx, scope); err != nil {
 		return nil, 0, err
@@ -1351,7 +1353,7 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			task.State = TaskCanceling
 			task.Reason = req.Reason
 			if task.Reason == "" {
-				task.Reason = "canceling: waiting for remote cancellation confirmation"
+				task.Reason = waitingForLaptopCancel
 			}
 			events = append(events, taskEvent(scope, task, "task.canceling", actor, map[string]any{"reason": task.Reason}, now))
 		} else {
@@ -1849,15 +1851,8 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		}
 		dispatchAfter = dispatch
 	case "cancel":
-		task.State = TaskCanceled
-		task.Outcome = "canceled"
-		task.Reason = "canceled via decision " + dec.ID
-		for i := range task.Plan.Nodes {
-			if !task.Plan.Nodes[i].State.IsTerminal() {
-				task.Plan.Nodes[i].State = NodeCanceled
-			}
-		}
-		events = append(events, taskEvent(scope, task, "task.canceled", actor, map[string]any{"reason": task.Reason}, now))
+		// The answer is saved first. The cancel itself follows below, as from
+		// the task menu, so that it also stops the steps that still run.
 
 	case "close":
 		if dec.Kind == "no_applicable_steps" {
@@ -2061,6 +2056,9 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 	}
 	task.Cursor = cursor
 
+	if response == "cancel" {
+		return s.PerformTaskAction(ctx, scope, taskID, actor, TaskActionRequest{Action: "cancel"})
+	}
 	if confirmed != nil {
 		a := confirmed
 		node := task.Plan.Nodes[findNodeIndex(task.Plan.Nodes, a.NodeID)]
