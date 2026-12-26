@@ -66,7 +66,7 @@ import {
   type WbSpace,
   type WbTab,
 } from "./workbench-model";
-import { useTaskFolders } from "./workbench-task-folder";
+import { taskWorktree, useTaskFolders } from "./workbench-task-folder";
 import { TaskStrip } from "./workbench-task-strip";
 import { TermPane } from "./workbench-term";
 import { TermKeyBar, paneKeyBarVisible, useCoarsePointer, useTermKeys } from "./workbench-keybar";
@@ -2104,11 +2104,14 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
 
   /* A new tab opens in the folder of the space's active terminal, or in the
      repo's main checkout when that terminal is in a worktree (owner,
-     2026-12-23); in an empty space it opens in the home folder. The launcher
-     passes its own folder and, for a split, the direction. */
+     2026-12-23). A task's own folder stays: its work is only there. An empty
+     space opens in its own folder. The launcher passes its own folder and,
+     for a split, the direction. */
   const newDirOf = (on: WorkbenchStore): string => {
     const sp = pickSpace(on.state.layout);
-    return sp ? parentDir(spaceCwd(sp, on.state.sessions), on.device) || (on.device ? sp.dir : "") : "";
+    if (!sp) return "";
+    const cwd = spaceCwd(sp, on.state.sessions) || sp.dir;
+    return taskWorktree(cwd) || parentDir(cwd, on.device);
   };
   const newTerminal = async (opts?: { dir?: string; split?: "row" | "col" }, on: WorkbenchStore = store) => {
     const sp = pickSpace(on.state.layout);
@@ -2793,8 +2796,8 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
   };
 
   /* REQ-PJ-037: #/workbench?dir=<abs> opens the space whose folder it is, or
-     makes one through the New space path (a shell tab), then drops the query
-     from the hash. Runs once per folder after the layout loads. */
+     makes an empty one, then drops the query from the hash. A space without
+     terminals asks which agent to start (owner, 2026-12-26). Runs once per folder after the layout loads. */
   const deepLinkDone = useRef<string | null>(null);
   useEffect(() => {
     if (!snap.local.loaded || !requestedDir || deepLinkDone.current === requestedDir) return;
@@ -2820,16 +2823,15 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       hub.local.update((l) => selectSpace(l, match.id));
       // eslint-disable-next-line react-hooks/set-state-in-effect -- once per deep link: shows the space it names
       setPhoneView("space");
+      if (!match.tabs.length) openTerminalLauncher(hub.local);
       clearQuery();
       return;
     }
     setTarget(null);
-    launchSpace({ program: "shell", dir: requestedDir }, hub.local)
-      .then(clearQuery)
-      .catch((err) => {
-        setError(errorMessage(err), hub.local);
-        clearQuery();
-      });
+    hub.local.update((l) => addSpace(l, folderName(requestedDir) || "~", requestedDir));
+    setPhoneView("space");
+    openTerminalLauncher(hub.local);
+    clearQuery();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per deep-link folder after the layout loads.
   }, [snap.local.loaded, requestedDir]);
 
