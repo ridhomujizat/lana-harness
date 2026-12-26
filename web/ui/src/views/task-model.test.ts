@@ -73,7 +73,8 @@ describe("graph layout", () => {
   });
 
   it("leads a long line past the row between, not through a step", () => {
-    const layout = layoutGraph(task({ plan: PLAN }).plan);
+    const nodes = [node("design", [], "skipped"), node("start"), node("query", ["start"]), node("format", ["start"]), node("review", ["query", "format", "design"])];
+    const layout = layoutGraph(task({ plan: { nodes, edges: [] } }).plan);
     const long = layout.edges.find((e) => e.from === "design" && e.to === "review")!;
     const middle = layout.nodes.filter((n) => n.row === 2);
     /* Each vertical part that crosses the middle row must miss its steps. */
@@ -81,6 +82,12 @@ describe("graph layout", () => {
     const right = Math.max(...middle.map((n) => n.x + NODE_W));
     expect(Math.max(...xs)).toBeGreaterThan(right - 8);
     expect(long.look).toBe("skipped");
+  });
+
+  it("draws no line where the way already leads through another step", () => {
+    const lines = layoutGraph(task({ plan: PLAN }).plan).edges.map((e) => e.id);
+    expect(lines).not.toContain("design>review");
+    expect(lines).toEqual(expect.arrayContaining(["design>query", "query>review", "format>review"]));
   });
 
   it("keeps sibling places when active or waiting states change", () => {

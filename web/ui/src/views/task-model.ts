@@ -816,7 +816,13 @@ export function layoutGraph(plan: Task["plan"], compact = false): GraphLayout {
   rows.forEach((row, i) => row.forEach((n) => rowOf.set(n.id, i)));
 
   const links: { from: string; to: string }[] = [];
-  for (const n of rows.flat()) for (const from of deps.get(n.id) ?? []) links.push({ from, to: n.id });
+  const before = new Map<string, Set<string>>();
+  for (const n of rows.flat()) {
+    const direct = deps.get(n.id) ?? [];
+    before.set(n.id, new Set(direct.flatMap((id) => [id, ...(before.get(id) ?? [])])));
+    /* No line where the way already leads through another step. */
+    for (const from of direct) if (!direct.some((via) => before.get(via)?.has(from))) links.push({ from, to: n.id });
+  }
 
   /* One lane per long line in each row it passes. */
   const lanes: string[][] = rows.map(() => []);
