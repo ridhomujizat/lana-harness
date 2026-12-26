@@ -95,6 +95,7 @@ const REASONS: [RegExp, string][] = [
   [/^awaiting revised plan.*$/i, "Waiting for your new plan"],
   [/^daemon restarted .*$/i, "Lana restarted while the agent worked. Check what it did first."],
   [/^(uncertain execution outcome|execution ended with uncertain).*$/i, "It is not known how the last attempt ended"],
+  [/^queued: (this computer is busy|waiting for device pressure|cpu load|available ram).*$/i, "This computer is busy. The step starts when the load drops"],
   [/^(.+?) binary "[^"]*" is not installed.*$/i, "$1 is not installed"],
 ];
 
@@ -984,6 +985,7 @@ const EVENT_TEXT: Record<string, string> = {
   "attempt.started": "Started a step",
   "attempt.completed": "Finished a step",
   "attempt.failed": "A step failed",
+  "evidence.collected": "Saved the proof of a step",
   "attempt.stopped": "Stopped a step",
   "attempt.steered": "Sent guidance",
   "attempt.taken_over": "Took over a session",
@@ -1019,6 +1021,30 @@ export interface EventLike {
 export function eventNode(event: EventLike, task: Task): TaskNode | undefined {
   const id = event.node_id || task.attempts.find((a) => a.id && a.id === event.attempt_id)?.node_id;
   return id ? task.plan.nodes.find((n) => n.id === id) : undefined;
+}
+
+/* Who an event is about: Lana records the runs of a step, but the agent of
+   that run did the work. */
+export function eventActor(event: EventLike & { actor: string }, task: Task): string {
+  const ran = /^attempt\.(started|completed|failed)$/.test(event.type);
+  const agent = ran ? task.attempts.find((a) => a.id && a.id === event.attempt_id)?.agent : "";
+  return agent || event.actor || "Lana";
+}
+
+/* The events worth a line. A step waits in the queue once, however often the
+   reason was recorded. */
+export function timelineEvents<T extends EventLike & { quiet?: boolean }>(events: T[]): T[] {
+  const waiting = new Set<string>();
+  return events.filter((event) => {
+    if (event.quiet) return false;
+    if (event.type !== "resource.queued") {
+      waiting.delete(event.node_id);
+      return true;
+    }
+    const again = waiting.has(event.node_id);
+    waiting.add(event.node_id);
+    return !again;
+  });
 }
 
 /* The same words with the step named, and the reason on its own line. */

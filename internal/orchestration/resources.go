@@ -205,6 +205,10 @@ func (r *ResourceAdmission) activeCountsLocked(scopeKey string) (deviceActive, s
 	return deviceActive, scopeActive
 }
 
+// busyReason names no load figures: they change on every check, and each new
+// reason saves the task again.
+const busyReason = "queued: this computer is busy, so the step starts when the load drops"
+
 // TryAdmit attempts to reserve a compute slot for req. Returns (true, "") on
 // admission, or (false, reason) with a user-facing queue reason.
 func (r *ResourceAdmission) TryAdmit(lease AdmissionLease) (bool, string) {
@@ -239,16 +243,16 @@ func (r *ResourceAdmission) TryAdmit(lease AdmissionLease) (bool, string) {
 		if snap.CPULoadRatio <= lowCPU && snap.AvailRAMMB >= resumeRAM {
 			r.pausedByPressure = false
 		} else {
-			return false, fmt.Sprintf("queued: waiting for device pressure to recover (cpu %.0f%%, ram %d MB)", snap.CPULoadRatio*100, snap.AvailRAMMB)
+			return false, busyReason
 		}
 	} else {
 		if snap.CPULoadRatio >= highCPU {
 			r.pausedByPressure = true
-			return false, fmt.Sprintf("queued: CPU load %.0f%% exceeds threshold %.0f%%", snap.CPULoadRatio*100, highCPU*100)
+			return false, busyReason
 		}
 		if snap.AvailRAMMB > 0 && snap.AvailRAMMB < minRAM {
 			r.pausedByPressure = true
-			return false, fmt.Sprintf("queued: available RAM %d MB below minimum %d MB", snap.AvailRAMMB, minRAM)
+			return false, busyReason
 		}
 	}
 

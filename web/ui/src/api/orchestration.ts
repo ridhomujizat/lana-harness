@@ -243,6 +243,8 @@ export interface TaskEvent {
   message: string;
   /* Why it happened, when the server recorded a reason. */
   detail?: string;
+  /* Bookkeeping that tells the owner nothing. */
+  quiet?: boolean;
   at: string;
 }
 
@@ -751,6 +753,7 @@ function normalizeEvent(value: unknown): TaskEvent {
     actor: actorOf(r.actor),
     message: str(r.message),
     detail: str(data.reason),
+    quiet: r.type === "attempt.session_bound" || (r.type === "evidence.collected" && data.count === 0 && !list(data.errors).length),
     at: str(r.created_at),
   };
 }

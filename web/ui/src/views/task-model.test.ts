@@ -10,7 +10,10 @@ import {
   cleanCheckDetail,
   currentLine,
   displayAgentName,
+  eventActor,
   eventText,
+  eventView,
+  timelineEvents,
   isPlanApproval,
   layoutGraph,
   moveItem,
@@ -432,5 +435,27 @@ describe("open questions", () => {
     expect(of(ask("old", "review"), ask("new", "review"), ask("other", "app"))).toBe("new");
     expect(of(ask("old", "review"), ask("done", "review", "resolved"))).toBe("old");
     expect(of()).toBeUndefined();
+  });
+});
+
+describe("activity of a step", () => {
+  const event = (type: string, node_id: string, more = {}) => ({ type, node_id, message: "", actor: "Lana", ...more });
+
+  it("shows one line for a wait in the queue, and a new one for a later wait", () => {
+    const events = [
+      event("resource.queued", "a"), event("resource.queued", "b"), event("resource.queued", "a"),
+      event("attempt.session_bound", "a", { quiet: true }), event("attempt.started", "a"), event("resource.queued", "b"), event("resource.queued", "a"),
+    ];
+    expect(timelineEvents(events).map((e) => e.type + " " + e.node_id)).toEqual([
+      "resource.queued a", "resource.queued b", "attempt.started a", "resource.queued a",
+    ]);
+  });
+
+  it("names the agent that ran the step, and Lana for the queue", () => {
+    const t = task({ attempts: [{ id: "att_1", node_id: "a", executor: "command-code", profile_id: "deepseek-flash" }] });
+    expect(eventActor(event("attempt.completed", "a", { attempt_id: "att_1" }), t)).toBe("deepseek-flash");
+    expect(eventActor(event("resource.queued", "a"), t)).toBe("Lana");
+    expect(eventView(event("resource.queued", "a", { detail: "queued: waiting for device pressure to recover (cpu 145%, ram 4096 MB)" }), t).detail)
+      .toBe("This computer is busy. The step starts when the load drops");
   });
 });

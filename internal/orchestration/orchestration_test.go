@@ -447,12 +447,14 @@ func TestPhase2DurabilityResourcesAndCancellation(t *testing.T) {
 	// High CPU pressure triggers pause; hysteresis keeps paused at 0.70 until <= 0.60!
 	adm.Release("a1")
 	sampler.Set(ResourceSnapshot{CPULoadRatio: 0.90, AvailRAMMB: 4096, CPUs: 2})
-	if ok, _ := adm.TryAdmit(AdmissionLease{Key: "a2", ScopeKey: "project:p1", TaskID: "t3", NodeID: "n1"}); ok {
+	_, busy := adm.TryAdmit(AdmissionLease{Key: "a2", ScopeKey: "project:p1", TaskID: "t3", NodeID: "n1"})
+	if busy == "" {
 		t.Fatal("expected CPU pressure to pause admission")
 	}
 	sampler.Set(ResourceSnapshot{CPULoadRatio: 0.70, AvailRAMMB: 4096, CPUs: 2})
-	if ok, _ := adm.TryAdmit(AdmissionLease{Key: "a2", ScopeKey: "project:p1", TaskID: "t3", NodeID: "n1"}); ok {
-		t.Fatal("expected hysteresis to remain paused between low and high watermark")
+	// The same words while it waits, or the task is saved again on every check.
+	if ok, r := adm.TryAdmit(AdmissionLease{Key: "a2", ScopeKey: "project:p1", TaskID: "t3", NodeID: "n1"}); ok || r != busy {
+		t.Fatalf("expected hysteresis to remain paused between low and high watermark: %v %q", ok, r)
 	}
 	sampler.Set(ResourceSnapshot{CPULoadRatio: 0.50, AvailRAMMB: 4096, CPUs: 2})
 	if ok, r := adm.TryAdmit(AdmissionLease{Key: "a2", ScopeKey: "project:p1", TaskID: "t3", NodeID: "n1"}); !ok {

@@ -316,10 +316,12 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 			IsCoordinator: role == RoleCoordinator,
 		})
 		if !admitted {
+			if node.State != NodeQueued {
+				events = append(events, taskEvent(scope, task, "resource.queued", "system", map[string]any{"node_id": node.ID, "reason": qReason}, now))
+			}
 			if node.State != NodeQueued || node.Reason != qReason {
 				node.State = NodeQueued
 				node.Reason = qReason
-				events = append(events, taskEvent(scope, task, "resource.queued", "system", map[string]any{"node_id": node.ID, "reason": qReason}, now))
 				changed = true
 			}
 			continue

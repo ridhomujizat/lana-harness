@@ -20,7 +20,9 @@ import {
   clockOf,
   currentLine,
   dayOf,
+  eventActor,
   eventView,
+  timelineEvents,
   isOpen,
   nodeActions,
   nodeLook,
@@ -968,10 +970,11 @@ function Activity({
   device?: string;
   showDays?: boolean;
 }) {
-  if (!events.length) {
+  const shown = timelineEvents(events);
+  if (!shown.length) {
     return <p className="tk-muted">No activity yet. Every step, decision and change of the plan shows here.</p>;
   }
-  const ordered = events.slice().reverse();
+  const ordered = shown.reverse();
   const groups: { day: string; items: TaskEvent[] }[] = [];
   for (const event of ordered) {
     const day = dayOf(event.at);
@@ -989,12 +992,13 @@ function Activity({
             {group.items.map((event) => {
               const view = eventView(event, task);
               const when = clockOf(event.at) || timeAgo(event.at);
-              const actorName = event.actor ? labelOf(event.actor) : "";
+              const actor = eventActor(event, task);
+              const actorName = labelOf(actor);
               const sub = view.detail || actorName;
               return (
                 <li key={event.id}>
                   <span className="tk-tl-rail">
-                    <AgentMark name={event.actor || "Lana"} device={device} size={28} />
+                    <AgentMark name={actor} device={device} size={28} />
                   </span>
                   <div className="tk-tl-body">
                     <div className="tk-tl-head">
