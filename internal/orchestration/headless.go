@@ -321,9 +321,30 @@ func (a *BuiltinCLIAdapter) exitDiagnostic(err error, stdout, stderr string) str
 			return a.loginHint()
 		}
 	}
-	detail := strings.TrimSpace(stderr)
+	detail := errorLines(stderr)
 	if detail == "" {
 		detail = err.Error()
 	}
 	return fmt.Sprintf("%s exited with error: %s", a.name, RedactSensitive(detail))
+}
+
+// errorLines returns what went wrong from the error output of a client. Codex
+// also prints its whole prompt there, so its own ERROR lines are enough; the
+// end of any other long output holds the reason.
+func errorLines(stderr string) string {
+	var found []string
+	for line := range strings.SplitSeq(stderr, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "ERROR") && !slices.Contains(found, line) {
+			found = append(found, line)
+		}
+	}
+	detail := strings.TrimSpace(stderr)
+	if len(found) > 0 {
+		detail = strings.Join(found, "\n")
+	}
+	if r := []rune(detail); len(r) > 1500 {
+		detail = "…" + string(r[len(r)-1500:])
+	}
+	return detail
 }

@@ -21,7 +21,8 @@ func draftTask(t *testing.T, answer string, req CreateTaskRequest) (*Service, Sc
 	lead := newFakeAdapter("lead", fullCaps(false), func(_ context.Context, r ExecutionRequest) (ExecutionStatus, error) {
 		if r.NodeID == planNodeID {
 			asked = append(asked, r)
-			return ExecutionStatus{State: "completed", Summary: answer}, nil
+			answers := strings.Split(answer, "|||") // One for each try.
+			return ExecutionStatus{State: "completed", Summary: answers[min(len(asked), len(answers))-1]}, nil
 		}
 		if r.Role == RoleWorker {
 			if err := os.WriteFile(filepath.Join(r.WorktreePath, "one.txt"), []byte("x"), 0o600); err != nil {
@@ -102,6 +103,21 @@ func TestUnusableDraftKeepsTheDefaultPlan(t *testing.T) {
 				t.Fatalf("plan step = %+v, done when %+v", plan, got.DoneWhen)
 			}
 		})
+	}
+}
+
+func TestLeadRepairsAnUnusableDraft(t *testing.T) {
+	bad := strings.Replace(goodDraft, "Write the maths", `Show "Paid" for zero`, 1)
+	s, scope, task, asked := draftTask(t, bad+"|||"+goodDraft, CreateTaskRequest{})
+	got := waitForTaskState(t, s, scope, task.ID, func(v Task) bool { return findPlanNode(v.Plan.Nodes, "page").State == NodePassed })
+	if ids := stepIDs(got); !slices.Equal(ids, []string{"plan", "math", "page", "review"}) {
+		t.Fatalf("steps = %v", ids)
+	}
+	if n := len(asked()); n != 2 || !strings.Contains(formatScopedPrompt(asked()[1]), "Your plan could not be used") {
+		t.Fatalf("asked %d times, last: %s", n, formatScopedPrompt(asked()[n-1]))
+	}
+	if plan := findPlanNode(got.Plan.Nodes, planNodeID); plan.Reason != "" || plan.RetryNote != "" {
+		t.Fatalf("plan step = %+v", plan)
 	}
 }
 

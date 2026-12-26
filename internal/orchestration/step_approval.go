@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -65,4 +66,17 @@ func (t *Task) reworkStep(n *PlanNode, note string, now time.Time) {
 	t.StageID = n.StageID
 	t.ReturnStageID = ""
 	t.Reason = ""
+}
+
+// reassign gives the step to another agent and forgets the tool, model and
+// account of the earlier one. The step stays on its laptop.
+func (n *PlanNode) reassign(choice string, stages []Stage) {
+	n.ChoiceID, n.Pinned = choice, true
+	n.ProfileID, n.ProviderID, n.ModelID, n.Effort = choice, "", "", ""
+	n.AccountRef, n.AccountLabel, n.AssignmentReason = "", "", ""
+	for _, st := range stages {
+		if rp := st.RolePolicies[executionRole(*n)]; st.ID == n.StageID && rp != nil && slices.ContainsFunc(rp.Choices, func(c StageChoice) bool { return c.ID == choice }) {
+			n.ProfileID = "" // The stage knows the profile and model of this choice.
+		}
+	}
 }

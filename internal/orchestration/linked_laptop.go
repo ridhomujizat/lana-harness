@@ -92,7 +92,8 @@ func (s *Service) laptopFor(laptops []Laptop, ref, executor, name, role string) 
 		return "", nil
 	}
 	for _, l := range laptops {
-		if l.ID == ref || strings.EqualFold(l.Name, ref) {
+		// A lead sometimes copies the whole "id: name" of its list.
+		if id, _, _ := strings.Cut(ref, ":"); l.ID == ref || l.ID == id || strings.EqualFold(l.Name, ref) {
 			if reason := l.cannotRun(executor, name, role); reason != "" {
 				return "", codedErr(ErrIncompatibleChoice, "laptop_cannot_run", reason, nil)
 			}

@@ -1263,8 +1263,7 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			return Task{}, codedErr(ErrControlConflict, "reconcile_required", "node carries external side-effect risk; reconcile before retrying", map[string]any{"node_id": node.ID})
 		}
 		if req.ChoiceOverride != "" {
-			node.ChoiceID = req.ChoiceOverride
-			node.Pinned = true
+			node.reassign(req.ChoiceOverride, stages)
 		}
 		if req.DeviceID != "" {
 			node.DeviceID = req.DeviceID
@@ -1898,8 +1897,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		if dec.NodeID != "" {
 			if nIdx := findNodeIndex(task.Plan.Nodes, dec.NodeID); nIdx >= 0 {
 				if req.Response == "reassign" && req.ChoiceOverride != "" {
-					task.Plan.Nodes[nIdx].ChoiceID = req.ChoiceOverride
-					task.Plan.Nodes[nIdx].Pinned = true
+					task.Plan.Nodes[nIdx].reassign(req.ChoiceOverride, stages)
 				}
 				if finishOnly {
 					// Every step is done; do not reset completed work.

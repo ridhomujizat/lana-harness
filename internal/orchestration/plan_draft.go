@@ -277,8 +277,8 @@ func (s *Service) applyPlanDraft(ctx context.Context, scope Scope, task *Task, d
 	return nil
 }
 
-// finishPlanning ends the planning step. A plan that cannot be used does not
-// stop the task: it continues with the default steps.
+// finishPlanning ends the planning step. The lead gets one more try for a plan
+// that cannot be used. After that the task continues with the default steps.
 func (s *Service) finishPlanning(ctx context.Context, scope Scope, task *Task, attIdx int, status ExecutionStatus, stages []Stage, events *[]Event, now time.Time) (dispatch bool) {
 	draft, err := planDraft{}, error(nil)
 	if status.State == "completed" {
@@ -296,9 +296,24 @@ func (s *Service) finishPlanning(ctx context.Context, scope Scope, task *Task, a
 	node.State = NodePassed
 	node.CandidateRef, node.WorktreeBranch, node.ResumeRef = "", "", ""
 	att.CandidateRef = ""
+	again := err != nil && status.State == "completed" && node.RetryCount == 0
+	if again {
+		node.RetryCount++
+		node.State = NodePending
+		node.RetryNote = "Your plan could not be used: " + capRunes(RedactSensitive(err.Error()), 500) + ". Send the whole plan again as valid JSON, and write every double quote inside a text as \\\"."
+	}
 	if err != nil {
 		att.State = "failed"
 		att.Error = RedactSensitive(err.Error())
+	}
+	if again {
+		node.Reason = "Asking for a new plan: " + att.Error
+		task.State = TaskQueued
+		*events = append(*events, taskEvent(scope, *task, "plan.draft_retried", "system", map[string]any{"attempt_id": att.ID, "error": att.Error}, now))
+		return true
+	}
+	node.RetryNote = ""
+	if err != nil {
 		node.Reason = "Continues as one step: " + att.Error
 		*events = append(*events, taskEvent(scope, *task, "plan.draft_failed", "system", map[string]any{"attempt_id": att.ID, "error": att.Error}, now))
 	} else {
