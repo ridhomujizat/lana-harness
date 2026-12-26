@@ -46,3 +46,18 @@ func TestNothingSurvivesACanceledOrFinishedTool(t *testing.T) {
 		})
 	}
 }
+
+func TestCancelWorksWithoutPs(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	left := filepath.Join(t.TempDir(), "left")
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `(/bin/sleep 2; echo x >"$0") & wait`, left)
+	t.Setenv("PATH", t.TempDir())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	if err := runWithTree(cmd, time.Second); err == nil {
+		t.Fatal("a canceled command ended well")
+	}
+	time.Sleep(2500 * time.Millisecond)
+	if _, err := os.Stat(left); err == nil {
+		t.Fatal("a child kept working")
+	}
+}

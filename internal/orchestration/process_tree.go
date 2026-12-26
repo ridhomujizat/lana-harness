@@ -106,7 +106,12 @@ func (p *processTree) kill() {
 func runWithTree(cmd *exec.Cmd, wait time.Duration) error {
 	tree, ready := &processTree{seen: map[int]string{}}, make(chan struct{})
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Cancel = func() error { <-ready; tree.kill(); return nil }
+	cmd.Cancel = func() error {
+		<-ready
+		tree.kill()
+		_ = syscall.Kill(-tree.root, syscall.SIGKILL) // A computer without ps shows no tree.
+		return nil
+	}
 	cmd.WaitDelay = wait
 	if err := cmd.Start(); err != nil {
 		return err
