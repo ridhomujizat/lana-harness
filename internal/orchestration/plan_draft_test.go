@@ -160,3 +160,43 @@ func TestSharedProofOfParallelStepsGetsItsOwnStep(t *testing.T) {
 		t.Fatalf("state %s (%s), nodes %+v", got.State, got.Reason, got.Plan.Nodes)
 	}
 }
+
+func TestCoordinatorModelForOneTask(t *testing.T) {
+	reg := NewAdapterRegistry()
+	reg.Register(newFakeAdapter("lead", fullCaps(false), nil))
+	reg.Register(newFakeAdapter("worker", fullCaps(false), nil))
+	s := NewService(ServiceOptions{Adapters: reg, DisableAutoExec: true, Catalog: &testCatalog{models: map[string][]ChoiceModelInfo{
+		"lead": {{ID: "opus", ProviderID: "lead"}, {ID: "sonnet", ProviderID: "lead"}},
+	}}})
+	t.Cleanup(s.Close)
+	scope := taskActionScope(t, s)
+	req := CreateTaskRequest{Title: "Page", Brief: "Make a page", Coordinator: "lead", CoordinatorProviderID: "lead", CoordinatorModelID: "opus", Reviewer: "worker", DraftPlan: true}
+	task, err := s.CreateTask(t.Context(), scope, "owner", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{planNodeID: "opus", StageInProgress: "opus", "review": ""} {
+		if n := findPlanNode(task.Plan.Nodes, id); n.ModelID != want {
+			t.Errorf("step %q runs on model %q, want %q", id, n.ModelID, want)
+		}
+	}
+
+	// The drafted plan keeps the model on the lead's own steps only.
+	draft, err := parsePlanDraft(strings.Replace(goodDraft, `"profile":"worker"`, `"profile":"lead"`, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.applyPlanDraft(t.Context(), scope, &task, draft, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"math": "opus", "page": ""} {
+		if n := findPlanNode(task.Plan.Nodes, id); n.ModelID != want {
+			t.Errorf("drafted step %q runs on model %q, want %q", id, n.ModelID, want)
+		}
+	}
+
+	req.CoordinatorModelID = "gpt"
+	if _, err := s.CreateTask(t.Context(), scope, "owner", req); err == nil || !strings.Contains(err.Error(), "not compatible") {
+		t.Fatalf("a model of another agent: err = %v", err)
+	}
+}

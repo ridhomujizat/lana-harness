@@ -86,6 +86,34 @@ func (s *Service) addPlanningStep(ctx context.Context, scope Scope, task *Task, 
 	task.Plan.Nodes = append([]PlanNode{node}, task.Plan.Nodes...)
 }
 
+// useCoordinatorModel gives the model that the owner picked for the coordinator
+// to every step that runs on the coordinator's own agent. A step whose stage
+// names its agents keeps what the stage says.
+func (s *Service) useCoordinatorModel(ctx context.Context, scope Scope, task *Task, stages []Stage) {
+	if task.CoordinatorModelID == "" {
+		return
+	}
+	catalog, err := s.ListChoices(ctx, scope, "", "")
+	if err != nil {
+		return
+	}
+	lead, ok := canonicalProfileMatch(catalog, task.Coordinator)
+	if !ok {
+		return
+	}
+	for i := range task.Plan.Nodes {
+		n := &task.Plan.Nodes[i]
+		chosen := slices.ContainsFunc(stages, func(st Stage) bool {
+			rp := st.RolePolicies[n.Role]
+			return st.ID == n.StageID && rp != nil && len(rp.Choices) > 0
+		})
+		if n.ProfileID != lead.ProfileID || n.Pinned || chosen && n.Kind != planNodeKind {
+			continue
+		}
+		n.ProviderID, n.ModelID = task.CoordinatorProviderID, task.CoordinatorModelID
+	}
+}
+
 func planInstructions(workers []string, task *Task) string {
 	var b strings.Builder
 	b.WriteString(`You are the lead. Only plan: read the project, change no file, start no agent and do none of the work yourself.
@@ -178,6 +206,10 @@ func (s *Service) applyPlanDraft(ctx context.Context, scope Scope, task *Task, d
 	}
 	next := cloneJSON(*task)
 	next.Plan, next.PlanRevision = plan, plan.Revision
+	if stages, _, err := s.resolveStagesForScope(ctx, scope, task.BoardID); err == nil {
+		s.useCoordinatorModel(ctx, scope, &next, stages)
+		plan = next.Plan
+	}
 	for i := range next.EvidenceRequests {
 		if r := &next.EvidenceRequests[i]; findNodeIndex(plan.Nodes, r.NodeID) < 0 {
 			r.NodeID = ""

@@ -34,15 +34,18 @@ type CreateTaskRequest struct {
 	DependsOnTasks   []string          `json:"depends_on_tasks,omitempty"`
 	Autonomy         AutonomyMode      `json:"autonomy,omitempty"`
 	Coordinator      string            `json:"coordinator,omitempty"`
-	Reviewer         string            `json:"reviewer,omitempty"`
-	Workspace        string            `json:"workspace,omitempty"`
-	Plan             *Plan             `json:"plan,omitempty"`
-	Artifacts        []Artifact        `json:"artifacts,omitempty"`
-	WorkflowRunID    string            `json:"workflow_run_id,omitempty"`
-	CauseChain       []string          `json:"cause_chain,omitempty"`
-	StageOverrides   map[string]string `json:"stage_overrides,omitempty"`
-	Start            *bool             `json:"start,omitempty"`
-	DoneWhen         []DoneWhenItem    `json:"done_when,omitempty"`
+	// A model for the coordinator of this task only, from its choice list.
+	CoordinatorProviderID string            `json:"coordinator_provider_id,omitempty"`
+	CoordinatorModelID    string            `json:"coordinator_model_id,omitempty"`
+	Reviewer              string            `json:"reviewer,omitempty"`
+	Workspace             string            `json:"workspace,omitempty"`
+	Plan                  *Plan             `json:"plan,omitempty"`
+	Artifacts             []Artifact        `json:"artifacts,omitempty"`
+	WorkflowRunID         string            `json:"workflow_run_id,omitempty"`
+	CauseChain            []string          `json:"cause_chain,omitempty"`
+	StageOverrides        map[string]string `json:"stage_overrides,omitempty"`
+	Start                 *bool             `json:"start,omitempty"`
+	DoneWhen              []DoneWhenItem    `json:"done_when,omitempty"`
 	// DraftPlan lets the coordinator plan the task first. Set by the server.
 	DraftPlan bool `json:"-"`
 }
@@ -303,6 +306,10 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		if catalog, cerr := s.ListChoices(ctx, scope, "", ""); cerr == nil && len(catalog) > 0 {
 			if matched, ok := canonicalProfileMatch(catalog, coordinator); ok {
 				coordinator = matched.ID
+				if err := validateChoiceModelAndAccount(StageChoice{ID: matched.ID, ProfileID: matched.ProfileID, ProviderID: req.CoordinatorProviderID, ModelID: req.CoordinatorModelID}, matched, s.LocalDeviceID()); err != nil {
+					mu.Unlock()
+					return Task{}, err
+				}
 			} else if strings.TrimSpace(req.Coordinator) != "" || (coordinator != "" && coordinator != "lana" && coordinator != "claude-code") {
 				mu.Unlock()
 				return Task{}, codedErr(ErrIncompatibleChoice, "unknown_agent", fmt.Sprintf("coordinator %q is not authorized or does not exist in this scope", coordinator), map[string]any{"coordinator": coordinator})
@@ -362,35 +369,37 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 	}
 
 	task := Task{
-		ID:              taskID,
-		Key:             taskKey,
-		Title:           title,
-		Brief:           brief,
-		TaskType:        req.TaskType,
-		State:           TaskTodo,
-		StageID:         initialStage,
-		Revision:        1,
-		PolicyVersion:   policyVersion,
-		Scope:           scope,
-		SourceSessionID: req.SourceSessionID,
-		ParentTaskID:    req.ParentTaskID,
-		DependsOnTasks:  req.DependsOnTasks,
-		Coordinator:     coordinator,
-		Reviewer:        reviewer,
-		Autonomy:        autonomy,
-		PlanRevision:    1,
-		Plan:            plan,
-		Attempts:        []Attempt{},
-		Artifacts:       cloneJSON(req.Artifacts),
-		Checks:          []CheckRecord{},
-		Decisions:       []Decision{},
-		AuthorityDevice: s.LocalDeviceID(),
-		Workspace:       workspaceDir,
-		CauseChain:      req.CauseChain,
-		WorkflowRunID:   req.WorkflowRunID,
-		CreatedBy:       actor,
-		CreatedAt:       now,
-		UpdatedAt:       now,
+		ID:                    taskID,
+		Key:                   taskKey,
+		Title:                 title,
+		Brief:                 brief,
+		TaskType:              req.TaskType,
+		State:                 TaskTodo,
+		StageID:               initialStage,
+		Revision:              1,
+		PolicyVersion:         policyVersion,
+		Scope:                 scope,
+		SourceSessionID:       req.SourceSessionID,
+		ParentTaskID:          req.ParentTaskID,
+		DependsOnTasks:        req.DependsOnTasks,
+		Coordinator:           coordinator,
+		CoordinatorProviderID: req.CoordinatorProviderID,
+		CoordinatorModelID:    req.CoordinatorModelID,
+		Reviewer:              reviewer,
+		Autonomy:              autonomy,
+		PlanRevision:          1,
+		Plan:                  plan,
+		Attempts:              []Attempt{},
+		Artifacts:             cloneJSON(req.Artifacts),
+		Checks:                []CheckRecord{},
+		Decisions:             []Decision{},
+		AuthorityDevice:       s.LocalDeviceID(),
+		Workspace:             workspaceDir,
+		CauseChain:            req.CauseChain,
+		WorkflowRunID:         req.WorkflowRunID,
+		CreatedBy:             actor,
+		CreatedAt:             now,
+		UpdatedAt:             now,
 	}
 	if scope.Kind == ScopeProject {
 		task.ProjectID = scope.ProjectID
@@ -412,6 +421,7 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 	if req.DraftPlan && req.Plan == nil {
 		s.addPlanningStep(ctx, scope, &task, settings)
 	}
+	s.useCoordinatorModel(ctx, scope, &task, stages)
 	planning := findNodeIndex(task.Plan.Nodes, planNodeID) == 0 && task.Plan.Nodes[0].Kind == planNodeKind
 
 	// Validate cross-scope references and cycles across parent/child/task deps.

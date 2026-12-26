@@ -14,7 +14,15 @@ vi.mock("./presence", () => ({
 }));
 vi.mock("../api/orchestration", async orig => ({
   ...(await orig<typeof import("../api/orchestration")>()),
-  listChoices: async () => [],
+  listChoices: async () => [
+    {
+      profile_id: "claude-code", name: "Claude Code", kind: "tool", executor: "claude-code", roles: ["lead"], accounts: [], auto_account: true, available: true, reason: "",
+      models: [
+        { provider_id: "claude-code", model_id: "opus", label: "Claude Code · Opus (latest)" },
+        { provider_id: "claude-code", model_id: "sonnet", label: "Claude Code · Sonnet (latest)" },
+      ],
+    },
+  ],
 }));
 
 const items = [
@@ -71,6 +79,21 @@ describe("Done when", () => {
         { text: "Exclude archives", check: { kind: "review" }, source: "owner" },
         { text: "Keep commas", check: { kind: "command" }, source: "owner" },
       ],
+    });
+  });
+
+  it("lets the owner pick the lead's model once a lead is chosen", async () => {
+    const feed = fake();
+    render(<NewTaskDialog feed={feed} onCreated={vi.fn()} onClose={vi.fn()} />);
+    enter("What do you want done?", "CSV export");
+    expect(screen.queryByRole("combobox", { name: "Model of the lead" })).toBeNull();
+    fireEvent.click(screen.getByRole("combobox", { name: "Lead" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Claude Code" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Model of the lead" }));
+    fireEvent.click(screen.getByRole("option", { name: "Opus (latest)" }));
+    fireEvent.click(button("Create task"));
+    expect(feed.create).toHaveBeenCalledWith({
+      title: "CSV export", brief: "CSV export", coordinator: "claude-code", coordinator_provider_id: "claude-code", coordinator_model_id: "opus",
     });
   });
 

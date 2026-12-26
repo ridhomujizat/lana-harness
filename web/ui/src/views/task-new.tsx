@@ -19,6 +19,8 @@ export const AUTONOMY_OPTIONS: { value: Autonomy; label: string; hint: string }[
   { value: "full_auto", label: "Full auto", hint: "Runs within the permissions and budgets you already gave." },
 ];
 
+const modelKey = (m: ProfileChoice["models"][number]) => m.provider_id + "|" + m.model_id;
+
 /* The first line of the request, short enough for a card. */
 export function titleFrom(text: string): string {
   const line = (text.trim().split("\n")[0] ?? "").trim();
@@ -44,6 +46,7 @@ export function NewTaskDialog({ feed, boardId, policies, session, onClose, onCre
   const [title, setTitle] = useState(session?.title ?? "");
   const [autonomy, setAutonomy] = useState("");
   const [lead, setLead] = useState("");
+  const [model, setModel] = useState("");
   const [choices, setChoices] = useState<ProfileChoice[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -70,6 +73,11 @@ export function NewTaskDialog({ feed, boardId, policies, session, onClose, onCre
   );
   const selected = workers.find(option => option.value === worker);
 
+  // "default" is the same as no choice, which the list already starts with.
+  const leadModels = session ? [] : (choices.find((c) => c.profile_id === lead)?.models ?? []).filter((m) => m.model_id !== "default");
+  const leadModel = leadModels.find((m) => modelKey(m) === model);
+  const providers = new Set(leadModels.map((m) => m.provider_id));
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const text = brief.trim();
@@ -87,6 +95,7 @@ export function NewTaskDialog({ feed, boardId, policies, session, onClose, onCre
         ...(session ? { source_session_id: session.id } : {}),
         ...(autonomy ? { autonomy: autonomy as Autonomy } : {}),
         ...(lead ? { coordinator: lead } : {}),
+        ...(leadModel ? { coordinator_provider_id: leadModel.provider_id, coordinator_model_id: leadModel.model_id } : {}),
       });
       onCreated(task);
     } catch (err) {
@@ -125,7 +134,10 @@ export function NewTaskDialog({ feed, boardId, policies, session, onClose, onCre
             <Select
               aria-label="Lead"
               value={lead}
-              onChange={setLead}
+              onChange={(value) => {
+                setLead(value);
+                setModel("");
+              }}
               options={[
                 { value: "", label: "Default" },
                 ...choices
@@ -134,6 +146,23 @@ export function NewTaskDialog({ feed, boardId, policies, session, onClose, onCre
               ]}
             />
           </Field>
+          {leadModels.length ? (
+            <Field label="Model">
+              <Select
+                aria-label="Model of the lead"
+                value={model}
+                onChange={setModel}
+                options={[
+                  { value: "", label: "Default" },
+                  ...leadModels.map((m) => ({
+                    value: modelKey(m),
+                    label: m.label.replace(/^.* · /, ""),
+                    group: providers.size > 1 ? m.provider_id : undefined,
+                  })),
+                ]}
+              />
+            </Field>
+          ) : null}
           <Field label="Workers">
             <Select aria-label="Workers" value={worker} onChange={setWorker}
               options={[{ value: "", label: "Use stage settings" }, ...workers]} />

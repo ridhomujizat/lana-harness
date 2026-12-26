@@ -1247,6 +1247,7 @@
   transition: border-color var(--dur), box-shadow var(--dur);
 }
 
+.tk-card > .tk-run rect { rx: 10px; }
 .tk-card[draggable="true"] { cursor: grab; }
 .tk-card:hover { border-color: var(--border-strong); }
 .tk-card.is-on { border-color: var(--fg-brand-primary); box-shadow: 0 0 0 2px var(--accent-soft); }

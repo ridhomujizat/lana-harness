@@ -37,6 +37,7 @@ Use additive store migrations. IDs are opaque and scoped to a project or Workben
 
 ### State rules
 
+- Creating a task takes an optional `coordinator_provider_id` and `coordinator_model_id` from the choice list of that coordinator. The model applies to this task only: to the planning step and to steps on the same agent whose stage names no agents. A model that the agent does not offer is refused.
 - Render the effective coordinator as the visual root above all entry nodes. Derive it from the task assignment. Keep its connectors out of execution dependencies, dispatch, cycle checks and progress. Place each work node below all of its predecessors, retaining a stable order for siblings across updates.
 - Task states are `todo | queued | running | reviewing | needs_input | canceling | canceled | failed | done`. Default stage mapping puts queued and running under In Progress, reviewing under Review, and needs_input under Need You. Show unresolved failure under Need You with recovery options. Canceling retains the last column until reconciled. Custom boards map stages independently and show waiting indicators even if the owner renamed or removed Need You.
 - Node states are `pending | queued | running | reviewing | needs_input | passed | skipped | failed | canceling | canceled`. Persist why a node is pending. Store manual input control and disconnected status separately. A paused controller does not imply that the underlying process stopped.

@@ -32,7 +32,7 @@ import { TaskDetail, moveTo } from "./task-detail";
 import type { TaskTab } from "./task-detail";
 import { taskErrorText, useTaskFeed } from "./task-feed";
 import type { TaskFeed } from "./task-feed";
-import { TaskBadge } from "./task-graph";
+import { RunBorder, TaskBadge } from "./task-graph";
 import {
   DEFAULT_STAGES,
   addsToStage,
@@ -874,6 +874,7 @@ function TaskCardItem({
       }}
       onDragEnd={() => onDrag?.("")}
     >
+      {taskLook(task.state).live && !decision ? <RunBorder /> : null}
       <button type="button" className="tk-card-hit" onClick={() => onOpen(task.id)}>
         <span className="tk-card-title">{task.title}</span>
         {decision ? (

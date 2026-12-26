@@ -1127,6 +1127,9 @@ export interface NewTask {
   autonomy?: Autonomy;
   /* The agent that coordinates; omitted uses the default of the scope. */
   coordinator?: string;
+  /* A model for that agent in this task only. */
+  coordinator_provider_id?: string;
+  coordinator_model_id?: string;
   /* false keeps it in the first stage until the owner starts it. */
   start?: boolean;
 }
