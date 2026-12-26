@@ -118,6 +118,8 @@
 .tk-notice > span { flex: 1 1 220px; min-width: 0; }
 
 .tk-badge { display: inline-flex; flex: none; align-items: center; gap: 4px; }
+/* The accent is a dark fill in the dark theme, too dark for text. */
+.badge.tk-badge.accent { color: var(--text-brand-secondary); }
 
 .tk-status {
   display: inline-flex;

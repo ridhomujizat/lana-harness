@@ -176,27 +176,43 @@ func (s *Service) reviewContext(ctx context.Context, t Task, n PlanNode, alloc W
 	return refs
 }
 
-// Work-only plans still need a final review of the combined candidate.
+// Work that no review covers, such as a step added after the review, still
+// needs a final review of the combined candidate.
 func (t *Task) scheduleFinalReview(stages []Stage) bool {
 	if len(t.DoneWhen) == 0 {
 		return false
 	}
-	var deps []string
+	covered := map[string]bool{}
+	reviewer, profile, choice := t.Reviewer, "", ""
 	for _, n := range t.Plan.Nodes {
-		if n.State == NodeSkipped {
-			continue
-		}
-		if n.Kind == "review" {
-			return false
-		}
-		if n.Kind == "work" {
-			deps = append(deps, n.ID)
+		if n.Kind == "review" && n.State != NodeSkipped {
+			if n.Assignee != "" {
+				reviewer, profile, choice = n.Assignee, n.ProfileID, n.ChoiceID
+			}
+			for id := range ancestorNodes(t.Plan, n.ID) {
+				covered[id] = true
+			}
+			for _, a := range t.Attempts {
+				if a.NodeID == n.ID && a.State == "completed" {
+					for id := range a.ReviewInputs {
+						covered[id] = true
+					}
+				}
+			}
 		}
 	}
-	if len(deps) == 0 {
+	var deps []string
+	open := false
+	for _, n := range t.Plan.Nodes {
+		if n.Kind == "work" && n.State != NodeSkipped {
+			deps = append(deps, n.ID)
+			open = open || !covered[n.ID]
+		}
+	}
+	if !open {
 		return false
 	}
-	n := PlanNode{ID: newID("review"), Kind: "review", Title: "Review", Goal: t.Brief, StageID: findStageByKind(stages, StageReview, StageReview), State: NodePending, Role: RoleReviewer, Assignee: t.Reviewer, DependsOn: deps}
+	n := PlanNode{ID: newID("review"), Kind: "review", Title: "Review", Goal: t.Brief, StageID: findStageByKind(stages, StageReview, StageReview), State: NodePending, Role: RoleReviewer, Assignee: reviewer, ProfileID: profile, ChoiceID: choice, DependsOn: deps}
 	t.Plan.Nodes = append(t.Plan.Nodes, n)
 	for _, id := range deps {
 		t.Plan.Edges = append(t.Plan.Edges, PlanEdge{From: id, To: n.ID, Kind: EdgeOrder})
