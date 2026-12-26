@@ -66,7 +66,7 @@ func TestSessionDetectsAgentFromForegroundJob(t *testing.T) {
 
 func TestScreenCapturesOSCProgress(t *testing.T) {
 	var progress string
-	sc := newScreen(80, 24, func(p string) { progress = p }, func(string) {})
+	sc := newScreen(80, 24, func(p string) { progress = p }, func(string) {}, func(int) {})
 	sc.write([]byte("\x1b]0;first title\x07"))
 	sc.write([]byte("\x1b]2;second title\x07"))
 	sc.write([]byte("\x1b]9;4;1;50\x07"))
