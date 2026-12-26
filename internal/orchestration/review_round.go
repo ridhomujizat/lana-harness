@@ -16,7 +16,7 @@ func (t *Task) dropReviewQuestions(nodeID string) {
 			continue
 		}
 		switch d.Kind {
-		case "review_unclear", "review_not_converging", "done_when_owner":
+		case "review_unclear", "review_not_converging", "done_when_owner", ownerTakeover:
 			d.Status = "invalidated"
 		}
 	}
@@ -219,7 +219,7 @@ func (s *Service) finishReview(t *Task, nIdx int, a *Attempt, settings ScopeSett
 
 func (s *Service) resolveDoneWhen(ctx context.Context, t *Task, d *Decision, actor string, stages []Stage, events *[]Event, now time.Time) (handled, dispatch bool, err error) {
 	switch d.Kind {
-	case "done_when_change", "review_not_converging", "done_when_owner":
+	case "done_when_change", "review_not_converging", "done_when_owner", ownerTakeover:
 	case "review_unclear":
 		if len(t.DoneWhen) == 0 {
 			return false, false, nil
@@ -259,8 +259,10 @@ func (s *Service) resolveDoneWhen(ctx context.Context, t *Task, d *Decision, act
 		}
 		return false, false, nil
 	case "take_over":
-		n.InputOwner = InputOwnerOwner
-		t.Reason = "Owner took over the candidate"
+		return true, false, s.takeOverCandidate(ctx, t, n, *d, stages, now)
+	case "give_back":
+		dispatch, err = s.giveBackCandidate(ctx, t, n, *d, stages, now)
+		return true, dispatch, err
 	case "accept", "approve":
 		for i := range t.DoneWhen {
 			item := &t.DoneWhen[i]

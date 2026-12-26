@@ -891,7 +891,7 @@ function NodeDetail({
           </Button>
         </form>
       ) : null}
-      {attempt && feed.scope && !openable(attempt) ? <StepTerminal key={attempt.id} scope={feed.scope} task={task} attempt={attempt} /> : null}
+      {attempt && feed.scope && attempt.agent !== "You" && !openable(attempt) ? <StepTerminal key={attempt.id} scope={feed.scope} task={task} attempt={attempt} /> : null}
       {node.goal && node.goal !== node.title ? (
         <Section title="Goal">
           <p className="tk-pre">{node.goal}</p>
@@ -928,7 +928,7 @@ function NodeDetail({
                 </dl>
                 <div className="tk-node-acts">
                   <ViewChanges feed={feed} task={task} attempt={a.id} ghost />
-                  {a !== attempt && !openable(a) ? (
+                  {a !== attempt && a.agent !== "You" && !openable(a) ? (
                     <Button size="sm" variant="ghost" icon="square-terminal" aria-expanded={older === a.id} onClick={() => setOlder(older === a.id ? "" : a.id)}>
                       {older === a.id ? "Hide terminal" : "Show terminal"}
                     </Button>

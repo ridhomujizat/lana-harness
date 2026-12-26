@@ -112,6 +112,7 @@
 .dw-panel > .dw-decision { margin-top: auto; }
 .dw-decision { padding-top: 16px; border-top: 1px solid var(--divider); }
 .dw-decision p { margin: 6px 0; color: var(--text-2); }
+.dw-decision .dw-folder { color: var(--text); font-size: var(--fs-xs); }
 .dw-decision .dw-actions { margin: 16px 0 10px; }
 .tk-inline > .dw-list { border-top: 1px solid var(--divider); padding-top: 12px; } .tk-inline .dw-item:last-child { border-bottom: 0; }
 /* The chat card names the result; the full review text is in the task panel. */

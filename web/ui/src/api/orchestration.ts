@@ -522,7 +522,7 @@ function normalizeAttempt(value: unknown): TaskAttempt {
     node_id: str(r.node_id),
     sequence: num(r.sequence, 1),
     state: attemptState(r.state),
-    agent: r.executor === "lana" ? agentOf(profile) : profile,
+    agent: r.executor === "lana" ? agentOf(profile) : r.executor === "owner" ? "You" : profile,
     provider: str(r.provider, r.provider_id),
     model: str(r.model, r.model_id),
     account: str(r.account_label),
@@ -546,6 +546,7 @@ function normalizeAttempt(value: unknown): TaskAttempt {
 const DECISION_TITLE: Record<string, string> = {
   approve_plan: "Approve the plan",
   review_not_converging: "Review needs your decision",
+  owner_takeover: "You took over this work",
   done_when_change: "Change the Done when list?",
   done_when_owner: "Confirm these results",
   confirm_disposition: "No step applies to this task",
@@ -579,6 +580,7 @@ const CHOICE_LABEL: Record<string, string> = {
   revise_plan: "Change the plan",
   accept: "Accept as it is",
   take_over: "Take over",
+  give_back: "Give back",
   waive: "Continue without it",
 };
 

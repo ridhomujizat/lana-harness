@@ -881,6 +881,10 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		mu.Unlock()
 		return Task{}, codedErr(ErrStaleRevision, "stale_revision", fmt.Sprintf("task revision %d does not match expected %d", task.Revision, req.ExpectedRevision), map[string]any{"current_revision": task.Revision})
 	}
+	if !ownerAction(actor) && slices.Contains([]string{"retry", "skip", "revise_plan", "start", "move"}, req.Action) && hasPendingDecision(task.Decisions, ownerTakeover) {
+		mu.Unlock()
+		return Task{}, codedErr(ErrControlConflict, "control_conflict", "the owner is changing the files; wait until the owner gives the work back", nil)
+	}
 	if req.PreviewID != "" {
 		prev, err := s.store.GetPreview(ctx, scope.Key(), req.PreviewID)
 		if err != nil || prev.Actor != actor || prev.TargetID != taskID || s.now().UTC().After(prev.ExpiresAt) || prev.Revisions["task:"+task.ID] != task.Revision {
@@ -1786,6 +1790,9 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		}
 		dispatchAfter = dispatch
 		response = ""
+		if last := len(task.Attempts) - 1; req.Response == "give_back" && task.State == TaskRunning && last >= 0 {
+			confirmed = &task.Attempts[last]
+		}
 	}
 	switch response {
 	case "waive":
@@ -1988,6 +1995,10 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		node := task.Plan.Nodes[findNodeIndex(task.Plan.Nodes, a.NodeID)]
 		alloc := WorktreeAllocation{WorkspacePath: task.Workspace, WorktreePath: a.WorktreePath, Branch: a.WorktreeBranch, BaseRef: a.BaseRef, TaskOwned: a.TaskOwnedWorktree, Isolated: a.TaskOwnedWorktree, IsGit: a.TaskOwnedWorktree || s.workspace.CommitSHA(ctx, a.WorktreePath) != ""}
 		status := ExecutionStatus{State: "completed", Summary: "Effect confirmed by " + actor, CandidateRef: a.CandidateRef, ChangedFiles: a.ChangedFiles}
+		if a.Executor == ownerExecutor {
+			status.Summary = "The owner changed the files."
+			node.ScopePaths = nil // The owner may change any file.
+		}
 		s.verifyAndCompleteAttempt(scope, taskID, a.ID, node, a.ReusedSourceSession, status, ExecutionHandle{ExternalSessionID: a.ExternalSessionID}, alloc, a.AdoptedBaseline, a.HasAdoptedBaseline)
 		return s.GetTask(ctx, scope, taskID)
 	}

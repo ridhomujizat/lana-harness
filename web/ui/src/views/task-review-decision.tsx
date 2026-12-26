@@ -3,6 +3,7 @@ import type { DoneItem } from "../api/done-when";
 import { checkLabel, proofKindLabel } from "../api/done-when";
 import type { Task, TaskDecision } from "../api/orchestration";
 import { Button } from "../ui/gr8r";
+import { MidCut } from "./task-parts";
 import { taskErrorText, type TaskFeed } from "./task-feed";
 import "../styles/pages/task-done-when.css";
 
@@ -18,9 +19,11 @@ const ownerChoices: [string, string][] = [
   ["retry", "Try again"],
   ["cancel", "Cancel task"],
 ];
+const heldChoices: [string, string][] = [["give_back", "Give back"], ["cancel", "Cancel task"]];
 
 export function isReviewDecision(decision?: TaskDecision | null) {
   return decision?.kind === "review_not_converging" ||
+    decision?.kind === "owner_takeover" ||
     decision?.kind === "done_when_change" ||
     decision?.kind === "done_when_owner";
 }
@@ -58,7 +61,10 @@ export function ReviewDecision({ task, decision, feed }: {
   const [error, setError] = useState("");
   const change = decision.kind === "done_when_change";
   const owner = decision.kind === "done_when_owner";
-  const options = (change ? changeChoices : owner ? ownerChoices : retryChoices).filter(([id]) =>
+  const held = decision.kind === "owner_takeover";
+  const main = owner ? "approve" : held ? "give_back" : "retry";
+  const folder = held ? task.candidate_worktree : "";
+  const options = (change ? changeChoices : owner ? ownerChoices : held ? heldChoices : retryChoices).filter(([id]) =>
     !decision.choices.length || decision.choices.some(choice => choice.id === id));
   const diff = change ? doneChange(task, decision) : null;
   const openItems = owner
@@ -78,7 +84,10 @@ export function ReviewDecision({ task, decision, feed }: {
   return (
     <section className="dw-decision" aria-label={decision.title}>
       <b>{decision.title}</b>
-      {decision.reason && <p>{decision.reason}</p>}
+      {held
+        ? <p>Change the files in this folder. When you give the work back, Lana saves your changes, then runs the checks and the review again.</p>
+        : decision.reason && <p>{decision.reason}</p>}
+      {folder && <p className="dw-folder"><MidCut value={folder} className="tk-mono" /></p>}
       {diff && diff.added.map(item =>
         <p key={"added-" + item.id}><b>Added</b> {item.text}</p>)}
       {diff && diff.removed.map(item =>
@@ -104,10 +113,13 @@ export function ReviewDecision({ task, decision, feed }: {
       <div className="dw-actions">
         {options.map(([id, label]) => (
           <Button key={id} size="sm" disabled={!!busy} loading={busy === id}
-            variant={id === (owner ? "approve" : "retry") ? "primary" : "secondary"} onClick={() => void answer(id)}>
+            variant={id === main ? "primary" : "secondary"} onClick={() => void answer(id)}>
             {label}
           </Button>
         ))}
+        {/* The folder is on the laptop that owns the task. */}
+        {folder && !feed.scope?.device &&
+          <Button size="sm" as="a" href={"#/workbench?dir=" + encodeURIComponent(folder)} icon="square-terminal">Open in Workbench</Button>}
       </div>
       {!change && !owner && options.some(([id]) => id === "accept") &&
         <small>Accepting marks the task Done and records the open results.</small>}

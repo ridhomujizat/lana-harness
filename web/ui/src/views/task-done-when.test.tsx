@@ -225,6 +225,25 @@ describe("Done when", () => {
     }
   );
 
+  it("keeps the folder and the way back while the owner has the work", async () => {
+    const feed = fake();
+    const dir = "/p/.lana-worktrees/app/task-owner-1";
+    const held = { state: "needs_input", candidate_worktree: dir, decisions: [{
+      id: "d", kind: "owner_takeover", action: "owner_takeover", reason: "You are changing the files.", candidate_ref: "c1", choices: ["give_back", "cancel"],
+    }] };
+    const task = snapshot(held);
+    const view = render(panel(task, feed));
+    expect(screen.getByText("You took over this work")).toBeTruthy();
+    expect(view.container.querySelector(".dw-folder")?.textContent).toBe(dir);
+    expect(screen.getByRole("link", { name: "Open in Workbench" }).getAttribute("href")).toBe("#/workbench?dir=" + encodeURIComponent(dir));
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    fireEvent.click(button("Give back"));
+    await waitFor(() => expect(feed.decide).toHaveBeenCalledWith(task, task.decisions[0], "give_back"));
+    view.unmount();
+    render(panel(task, { ...feed, scope: { kind: "project", id: "app", device: "nixos" } }));
+    expect(screen.queryByRole("link", { name: "Open in Workbench" })).toBeNull();
+  });
+
   it("shows added, removed and changed results from a proposed list and sends reject", () => {
     const feed = fake();
     const task = snapshot({
