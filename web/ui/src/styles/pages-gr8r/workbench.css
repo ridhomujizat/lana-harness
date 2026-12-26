@@ -512,8 +512,13 @@
   font-weight: 600;
 }
 
-.wb-task-strip > a {
+.wb-task-strip > button {
   margin-left: auto;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
   color: var(--wb-term-text);
   text-decoration: underline;
   text-underline-offset: 3px;

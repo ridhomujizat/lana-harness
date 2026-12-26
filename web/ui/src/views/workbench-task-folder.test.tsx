@@ -28,7 +28,6 @@ describe("a task's own folder in the Workbench", () => {
     expect(folderName(dir + "/src")).toBe("src");
     render(<TaskStrip dir={dir + "/src"} />);
     for (const text of ["You took over", "Rutin", "RUT-2", "Timer fokus"]) expect(screen.getByText(text)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open task" }).getAttribute("href")).toBe("#/projects/rutin/tasks?task=task_06HB");
     act(() => setTaskFolders([{ ...folder, taken_over: false }]));
     expect(screen.queryByText("You took over")).toBeNull();
   });

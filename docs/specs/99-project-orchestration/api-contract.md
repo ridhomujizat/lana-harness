@@ -199,7 +199,7 @@ Proposed bases are `/v1/projects/{id}` and `/v1/workbench/spaces/{space_id}`. Sh
 | GET /boards, POST /boards | List current board versions or create from blank, template or validated draft. |
 | GET /boards/{board}, GET /boards/{board}/versions/{version} | Read definition or pinned snapshot. |
 | POST /boards/{board}/preview, POST /boards/{board}/apply | Preview proposed edits and impact, then apply a matching preview with migration scope and stage mappings. |
-| GET /v1/workbench/task-folders?dir=… (no scope base) | Name the project, the task and `taken_over` for each given folder that is a task worktree. The Workbench then labels the space and pane with project and task key, and shows a line with the task title and a link to the task. |
+| GET /v1/workbench/task-folders?dir=… (no scope base) | Name the project, the task and `taken_over` for each given folder that is a task worktree. The Workbench then labels the space and pane with project and task key, and shows a line with the task title. Its `Task details` button opens the task beside the terminal, the same view as on the project page. |
 | GET /tasks, POST /tasks | Filter by board, state, parent and cursor, or create a request with title, brief, optional parent, roles, `evidence_requests` and start intent. Only project requests accept board filters or a board ID. |
 | GET /tasks/{task} | Return snapshot with effective permissions, stage, progress, plan, attempt summaries, allowed actions and current event cursor. |
 | POST /tasks/{task}/preview, POST /tasks/{task}/actions | Preview or perform start, move, revise_plan, skip, steer, take_over, give_back, stop_attempt, retry, cancel or reopen. Include target node or attempt when relevant. |

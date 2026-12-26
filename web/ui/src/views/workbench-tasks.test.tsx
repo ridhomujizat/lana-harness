@@ -7,6 +7,7 @@ vi.mock("./presence", () => ({
 vi.mock("../api/orchestration", async (orig) => ({
   ...(await orig<typeof import("../api/orchestration")>()),
   listTasks: vi.fn(),
+  listBoards: vi.fn(),
   listTaskEvents: vi.fn(),
   listChoices: vi.fn(),
   createTask: vi.fn(),
@@ -19,6 +20,7 @@ import { ApiError } from "../api/client";
 import {
   createTask,
   getOrchestrationSettings,
+  listBoards,
   listChoices,
   listTaskEvents,
   listTasks,
@@ -30,6 +32,8 @@ import {
 import { chatSay } from "../api/workbench-chat";
 import { SessionTaskCard, WbTasksContext, useWorkbenchTasks } from "./workbench-tasks";
 import type { UseWorkbenchTasksInput } from "./workbench-tasks";
+import { setTaskFolders } from "./workbench-task-folder";
+import { TaskStrip } from "./workbench-task-strip";
 
 vi.mock("../api/workbench-chat", async (original) => ({ ...(await original<object>()), chatSay: vi.fn() }));
 
@@ -49,6 +53,7 @@ function Page(props: Partial<UseWorkbenchTasksInput> & { chat?: string }) {
   const tasks = useWorkbenchTasks({
     spaceId: "sp",
     phone: false,
+    dir: "",
     focused: { id: "s2", title: "Fix login", agent: true },
     hasSession: () => true,
     hasAgent: () => true,
@@ -59,6 +64,7 @@ function Page(props: Partial<UseWorkbenchTasksInput> & { chat?: string }) {
   return (
     <WbTasksContext.Provider value={tasks.context}>
       {tasks.toggleButton}
+      {props.dir ? <TaskStrip dir={props.dir} /> : null}
       <SessionTaskCard sessionId={props.chat ?? "s1"} />
       {tasks.panel}
       {tasks.dialog}
@@ -77,6 +83,40 @@ beforeEach(() => {
   vi.mocked(listTasks).mockResolvedValue({ tasks: [TASK], cursor: 1 });
   vi.mocked(listTaskEvents).mockResolvedValue({ events: [], cursor: 1 });
   vi.mocked(listChoices).mockResolvedValue([]);
+  vi.mocked(listBoards).mockResolvedValue([]);
+});
+
+describe("a terminal in the folder of a project's task", () => {
+  const dir = "/p/.lana-worktrees/app/task_06hb-owner-17";
+  beforeEach(() => {
+    setTaskFolders([{ dir, project_id: "rutin", project: "Rutin", task_id: "task_timer", key: "RUT-2", title: "Timer fokus", taken_over: true }]);
+    const timer = { ...TASK, id: "task_timer", title: "Timer fokus" };
+    vi.mocked(listTasks).mockImplementation(async (scope) => ({ tasks: scope.kind === "project" ? [timer] : [TASK], cursor: 1 }));
+  });
+
+  it("shows the task beside the terminal as its project does, and hides it again", async () => {
+    render(<Page dir={dir} />);
+    expect(vi.mocked(listTasks).mock.calls.every(([scope]) => scope.kind === "workbench")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Task details" }));
+    expect(await within(panel()).findByRole("tab", { name: /Overview/, selected: true })).toBeTruthy();
+    expect(within(panel()).getByRole("heading", { name: "Timer fokus" })).toBeTruthy();
+    expect(vi.mocked(listTasks).mock.calls.at(-1)?.[0]).toEqual({ kind: "project", id: "rutin", device: undefined });
+    expect(within(panel()).getByRole("link", { name: "Open in Rutin" }).getAttribute("href")).toBe("#/projects/rutin/tasks?task=task_timer");
+    fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
+    expect(screen.queryByRole("complementary", { name: "Tasks" })).toBeNull();
+  });
+
+  it("goes back to the tasks of the space, and follows the focused terminal", async () => {
+    const r = render(<Page dir={dir} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Tasks/ }));
+    await within(panel()).findByRole("heading", { name: "Timer fokus" });
+    r.rerender(<Page dir="/p/app" />);
+    expect(await within(panel()).findByText("Export CSV")).toBeTruthy();
+    r.rerender(<Page dir={dir} />);
+    fireEvent.click(await within(panel()).findByRole("button", { name: "Tasks" }));
+    expect(await within(panel()).findByText("Export CSV")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Task details" })).toBeTruthy();
+  });
 });
 
 describe("Workbench tasks", () => {

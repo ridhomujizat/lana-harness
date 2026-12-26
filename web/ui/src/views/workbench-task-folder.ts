@@ -37,6 +37,11 @@ export function taskFolderLabel(path: string): string {
   return folder ? [folder.project, folder.key].filter(Boolean).join(" · ") : "";
 }
 
+/* The task on its project's page. */
+export function taskLink(folder: TaskFolder): string {
+  return "#/projects/" + encodeURIComponent(folder.project_id ?? "") + "/tasks?task=" + encodeURIComponent(folder.task_id);
+}
+
 export function setTaskFolders(folders: TaskFolder[]) {
   const next = { ...known, ...Object.fromEntries(folders.map((f) => [f.dir, f])) };
   if (JSON.stringify(next) === JSON.stringify(known)) return;

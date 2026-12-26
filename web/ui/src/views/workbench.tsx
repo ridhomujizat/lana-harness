@@ -687,7 +687,7 @@ function PaneView({
           </button>
         </span>
       </div>
-      <TaskStrip dir={dir} device={device} />
+      <TaskStrip dir={dir} onFocus={() => actions.onFocus(id)} />
       <div className={"wb-pane-body" + chatBodyClass(chat)}>
         {session && view === "chat" ? (
           <div className={chatHostClass(chat)} inert={chat.waiting} onMouseDown={() => actions.onFocus(id)}>
@@ -1362,7 +1362,7 @@ function PhoneWorkbench(props: PhoneProps) {
               <b>Fit to this screen</b>
             </button>
           ) : null}
-          <TaskStrip dir={sessionDirOf(session)} device={device} />
+          <TaskStrip dir={sessionDirOf(session)} />
           <div className={"wb-phone-term" + chatBodyClass(phoneChat)}>
             {session && current && phoneView === "chat" ? (
               <div className={chatHostClass(phoneChat)} inert={phoneChat.waiting}>
@@ -2383,6 +2383,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     deviceName,
     phone,
     focused: taskPane ? { id: taskPane.id, title: sessionTitle(taskPane), agent: Boolean(shownAgent(taskPane)) } : null,
+    dir: sessionDirOf(taskPane) || space?.dir || "",
     hasSession: (id) => Boolean(sessions[id]),
     hasAgent: (id) => Boolean(sessions[id]?.agent),
     openSession: (id) => openSession(id),

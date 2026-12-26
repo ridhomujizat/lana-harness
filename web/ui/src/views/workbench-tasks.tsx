@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
-import { scopeKey } from "../api/orchestration";
-import type { TaskAttempt, TaskScope } from "../api/orchestration";
+import { listBoards, scopeKey } from "../api/orchestration";
+import type { Board, Task, TaskAttempt, TaskScope } from "../api/orchestration";
 import { chatSay } from "../api/workbench-chat";
 import { Button, EmptyState, ErrorState, Skeleton } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
@@ -12,16 +12,20 @@ import type { TaskTab } from "./task-detail";
 import { useTaskFeed } from "./task-feed";
 import type { TaskFeed } from "./task-feed";
 import { TaskBadge } from "./task-graph";
-import { assigneesOf, currentLine, isOpen, taskById, taskLook, taskOfSession, taskProgressText, topTasks } from "./task-model";
+import { assigneesOf, currentLine, defaultBoard, isOpen, taskById, taskLook, taskOfSession, taskProgressText, topTasks } from "./task-model";
 import { NewTaskDialog } from "./task-new";
 import { AgentMarks, useTaskAgentLabel } from "./task-parts";
 import { TaskScopeProvider } from "./task-profiles";
 import { TaskSettings } from "./task-settings";
+import { taskLink, useTaskFolder } from "./workbench-task-folder";
+import type { TaskFolder } from "./workbench-task-folder";
 import "../styles/pages/tasks.css";
 
 /* Spec 99 in the Workbench: the tasks of the space on screen. They belong to
    the space and the session that started them, so nothing here names a
-   project or a board (REQ-OR-35). */
+   project or a board (REQ-OR-35). The one exception is a terminal in the
+   folder of a project's task: the panel then shows that task as the project
+   does (owner, 2026-12-26). */
 
 const WIDTH_KEY = "lana.workbench.tasksWidth";
 const MIN_WIDTH = 360;
@@ -46,6 +50,9 @@ export interface WbTasksValue {
   closeGraph: () => void;
   /* Opens the dialog that turns this conversation into a task. */
   adopt: (sessionId: string, title: string) => void;
+  /* The project task on show, and the button of its terminal. */
+  folderTaskId: string;
+  toggleFolder: (taskId: string) => void;
 }
 
 /* Null outside the Workbench page: the chat then shows no task card. */
@@ -83,6 +90,8 @@ export interface UseWorkbenchTasksInput {
   deviceName?: string;
   phone: boolean;
   focused: FocusedSession | null;
+  /* The folder of the focused terminal. */
+  dir: string;
   hasSession: (id: string) => boolean;
   /* A coding agent runs in it now, so it can take a message. */
   hasAgent: (id: string) => boolean;
@@ -116,6 +125,17 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
   const [maximized, setMaximized] = useState(false);
   const [shown, setShown] = useState("");
   const [tab, setTab] = useState<TaskTab>("graph");
+  /* The task of the focused terminal's folder shows first; "Tasks" goes from
+     it to the list of the space. */
+  const taskFolder = useTaskFolder(input.dir);
+  const folder = taskFolder?.project_id ? taskFolder : undefined;
+  const [list, setList] = useState(false);
+  const [child, setChild] = useState("");
+  const [folderTab, setFolderTab] = useState<TaskTab>("overview");
+  const detail = open && !list ? folder : undefined;
+  const projectId = detail?.project_id;
+  const projectScope = useMemo<TaskScope | null>(() => (projectId ? { kind: "project", id: projectId, device } : null), [projectId, device]);
+  const projectFeed = useTaskFeed(projectScope);
   const [creating, setCreating] = useState<{ session?: { id: string; title: string } } | null>(null);
 
   /* Another space has other tasks: go back to its list. */
@@ -125,6 +145,13 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
     setLastPlace(place);
     setShown("");
     setCreating(null);
+    setList(false);
+  }
+  const folderTask = folder?.task_id ?? "";
+  const [lastFolderTask, setLastFolderTask] = useState(folderTask);
+  if (lastFolderTask !== folderTask) {
+    setLastFolderTask(folderTask);
+    setChild("");
   }
 
   const latest = useRef(input);
@@ -147,20 +174,34 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
     (id: string, view: TaskTab = "graph") => {
       setShown(id);
       setTab(view);
+      setList(true);
       show(true);
     },
     [show]
   );
+  const folderTaskId = detail?.task_id ?? "";
+  const toggleFolder = useCallback(
+    (id: string) => {
+      if (id === folderTaskId) return close();
+      setList(false);
+      setChild("");
+      show(true);
+    },
+    [folderTaskId, close, show]
+  );
   const adopt = useCallback((id: string, title: string) => setCreating({ session: { id, title } }), []);
   const context = useMemo<WbTasksValue>(
-    () => ({ feed, openTaskId: open ? shown : "", proofOpen: tab === "proof", openGraph, closeGraph: close, adopt }),
-    [feed, open, shown, tab, openGraph, close, adopt]
+    () => ({ feed, openTaskId: open && !detail ? shown : "", proofOpen: tab === "proof", openGraph, closeGraph: close, adopt, folderTaskId, toggleFolder }),
+    [feed, open, detail, shown, tab, openGraph, close, adopt, folderTaskId, toggleFolder]
   );
 
   const openTasks = feed.tasks.filter(isOpen);
   const needsYou = openTasks.filter((t) => t.state === "needs_input" || t.state === "failed").length;
   const running = openTasks.filter((t) => taskLook(t.state).live).length;
-  const toggle = () => show(!open);
+  const toggle = () => {
+    if (!open) setList(false);
+    show(!open);
+  };
 
   const countText = needsYou
     ? needsYou + (needsYou === 1 ? " needs you" : " need you")
@@ -184,7 +225,32 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
   );
 
   const adoptable = focused && focused.agent && !taskOfSession(openTasks, focused.id) ? focused : null;
-  const panel = open ? (
+  const panel = detail ? (
+    <TasksPanel
+      feed={projectFeed}
+      folder={detail}
+      deviceName={input.deviceName}
+      phone={phone}
+      maximized={maximized}
+      onMaximize={() => setMaximized((m) => !m)}
+      onClose={close}
+      shown={child || detail.task_id}
+      onShow={(id) => {
+        if (id) setChild(id === detail.task_id ? "" : id);
+        else if (child) setChild("");
+        else setList(true);
+      }}
+      tab={folderTab}
+      onTab={setFolderTab}
+      onNew={() => setCreating({})}
+      canOpenSession={(attempt) => attempt.session_kind === "chat"}
+      canAsk={() => false}
+      onAsk={() => Promise.resolve()}
+      onOpenSession={(attempt) => {
+        window.location.hash = "#/sessions/" + encodeURIComponent(attempt.session_id);
+      }}
+    />
+  ) : open ? (
     <TasksPanel
       feed={feed}
       deviceName={input.deviceName}
@@ -226,6 +292,8 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
 
 interface TasksPanelProps {
   feed: TaskFeed;
+  /* Set: the panel shows this task of a project, not the space's tasks. */
+  folder?: TaskFolder;
   deviceName?: string;
   phone: boolean;
   maximized: boolean;
@@ -252,7 +320,7 @@ function TasksPanel(props: TasksPanelProps) {
 }
 
 function TasksPanelContent(props: TasksPanelProps) {
-  const { feed, phone, maximized, shown, onShow, onClose } = props;
+  const { feed, folder, phone, maximized, shown, onShow, onClose } = props;
   const labelOf = useTaskAgentLabel(feed.scope);
   const { attach, full, gripProps } = useSheetDrag(onClose);
   const [width, setWidth] = useState(readWidth);
@@ -262,7 +330,8 @@ function TasksPanelContent(props: TasksPanelProps) {
   const saveTop = useCallback((top: number) => {
     listTop.current = top;
   }, []);
-  const [settings, setSettings] = useState(false);
+  const [settingsOpen, setSettings] = useState(false);
+  const settings = settingsOpen && !folder;
   const task = shown ? taskById(feed.tasks, shown) : undefined;
   const usable = feed.status === "ready";
 
@@ -330,16 +399,21 @@ function TasksPanelContent(props: TasksPanelProps) {
           />
         )}
         <header className="wbg-head">
-          {task && !settings ? (
+          {folder || (task && !settings) ? (
             <button type="button" className="tk-panel-back" onClick={() => onShow("")}>
               <Ic name="chevron-left" size={15} />
-              Tasks
+              {folder && shown !== folder.task_id ? folder.key : "Tasks"}
             </button>
           ) : (
             <h2 className="tk-panel-title">Tasks</h2>
           )}
           <span className="wb-spacer" />
-          {usable ? (
+          {folder && !feed.scope?.device ? (
+            <a className="wbg-icon-btn" href={taskLink(folder)} aria-label={"Open in " + (folder.project || "the project")} data-tip={"Open in " + (folder.project || "the project")}>
+              <Ic name="external-link" size={15} />
+            </a>
+          ) : null}
+          {usable && !folder ? (
             <>
               <button type="button" className="wbg-icon-btn" aria-label="New task" data-tip="New task" onClick={props.onNew}>
                 <Ic name="plus" size={15} />
@@ -375,6 +449,10 @@ function TasksPanelContent(props: TasksPanelProps) {
           {settings && feed.scope ? (
             /* Another space has its own settings: no draft goes with it. */
             <TaskSettings key={scopeKey(feed.scope)} scope={feed.scope} onBack={() => setSettings(false)} />
+          ) : folder && task ? (
+            <ProjectTaskDetail {...props} task={task} labelOf={labelOf} />
+          ) : folder && usable ? (
+            <EmptyState size="sm" level={3} icon="waypoints" title="Task not found" text="It was removed from the project." />
           ) : task ? (
             <TaskDetail
               key={task.id}
@@ -397,6 +475,39 @@ function TasksPanelContent(props: TasksPanelProps) {
         </div>
       </aside>
     </>
+  );
+}
+
+/* A task as its project shows it, with the stages of its board. */
+function ProjectTaskDetail({ feed, task, labelOf, ...props }: TasksPanelProps & { task: Task; labelOf: (name: string) => string }) {
+  const { scope } = feed;
+  const [boards, setBoards] = useState<Board[]>([]);
+  useEffect(() => {
+    if (!scope) return undefined;
+    let alive = true;
+    /* Without the boards only the stage does not show. */
+    listBoards(scope)
+      .then((list) => alive && setBoards(list))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [scope]);
+  const board = boards.find((b) => b.id === task.board_id) ?? defaultBoard(boards);
+  return (
+    <TaskDetail
+      key={task.id}
+      feed={feed}
+      task={task}
+      tab={props.tab}
+      onTab={props.onTab}
+      wide={props.maximized}
+      stages={board?.stages}
+      labelOf={labelOf}
+      onOpenTask={props.onShow}
+      onOpenSession={props.onOpenSession}
+      canOpenSession={props.canOpenSession}
+    />
   );
 }
 
