@@ -699,9 +699,13 @@ func (s *Service) runLocalNodeAttempt(
 	if runCtx.Err() != nil {
 		return
 	}
-	if log := s.evidence.newWorkerLog(att.ID); log != nil && !att.ReusedSourceSession {
-		execReq.Log = log
-		defer log.Close()
+	closeLog := func() {}
+	if !att.ReusedSourceSession {
+		if log := s.evidence.newWorkerLog(att.ID); log != nil {
+			execReq.Log = log
+			closeLog = log.Close
+			defer log.Close()
+		}
 	}
 	handle, err := adapter.Start(runCtx, execReq)
 	if err != nil {
@@ -741,6 +745,7 @@ func (s *Service) runLocalNodeAttempt(
 	s.liveMu.Unlock()
 
 	status, waitErr := adapter.Wait(runCtx, handle)
+	closeLog() // Store the last line before the attempt shows as ended.
 	if waitErr != nil {
 		if runCtx.Err() != nil {
 			// Check if task was canceled vs daemon shutdown.
