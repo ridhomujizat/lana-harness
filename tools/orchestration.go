@@ -21,6 +21,7 @@ const orchestrationToolDescription = "Creates, inspects, or updates durable Lana
 	"Use operation 'create' when the owner asks for a Lana task (for example: \"pakai task Lana\", \"pakai Lana task\", \"use a Lana task for this\", or a natural variant or follow-up), use 'status', 'action', or 'settings' for follow-ups on an existing task, and use 'report_evidence' from an orchestration worker step. " +
 	"Do NOT call this tool for a question about the feature, a quotation, documentation, a negation (for example: \"jangan pakai task Lana\" or \"don't create a task\"), or ordinary chat. " +
 	"When passing done_when items, keep the owner's own wording verbatim in text. " +
+	"After 'create' the task's lead splits the work into steps, so put the owner's wishes about the split (parallel branches, who does what) in brief. " +
 	"Owner decisions cannot be resolved by this tool."
 
 var orchestrationToolSpec = json.RawMessage(`{
@@ -199,6 +200,7 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 			Workspace:        workspace,
 			Autonomy:         in.Autonomy,
 			DoneWhen:         in.DoneWhen,
+			DraftPlan:        true,
 		})
 		if cerr != nil {
 			err = cerr

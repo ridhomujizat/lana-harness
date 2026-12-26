@@ -320,3 +320,41 @@ func TestOrchestrationToolCreateDoneWhenWithEvidenceKind(t *testing.T) {
 		t.Fatalf("done_when[2..3] = %+v", task.DoneWhen[2:])
 	}
 }
+
+// planLead is an executor that can lead and work; the test never starts it.
+type planLead struct{ orchestration.Adapter }
+
+func (planLead) ID() string                               { return "lead" }
+func (planLead) Name() string                             { return "Lead" }
+func (planLead) Available(context.Context) (bool, string) { return true, "" }
+func (planLead) Capabilities() orchestration.AdapterCapabilities {
+	return orchestration.AdapterCapabilities{
+		Roles:                []string{orchestration.RoleCoordinator, orchestration.RoleWorker, orchestration.RoleReviewer},
+		StructuredDelegation: true, Start: true, Observe: true,
+	}
+}
+
+func TestOrchestrationToolCreateLetsTheLeadPlan(t *testing.T) {
+	reg := orchestration.NewAdapterRegistry()
+	reg.Register(planLead{})
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true, Adapters: reg})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "proj-plan"}
+	if _, err := svc.PatchSettings(t.Context(), scope, "owner", orchestration.SettingsPatch{CommandID: "lead", ExpectedRevision: 1, Coordinator: new("lead"), Reviewer: new("lead")}); err != nil {
+		t.Fatal(err)
+	}
+	ws := t.TempDir()
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil })
+	out, err := tool.Call(t.Context(), core.ToolCtx{SessionID: "s", TurnID: "t", CallID: "c", OwnerTurn: true, AgentName: "lana"},
+		json.RawMessage(`{"operation":"create","title":"Dashboard","brief":"Six widgets in parallel branches"}`))
+	if err != nil || out.Status != core.ToolStatusSuccess {
+		t.Fatalf("create failed: out=%+v err=%v", out, err)
+	}
+	tasks, _, err := svc.ListTasks(t.Context(), scope, orchestration.ListTasksFilter{})
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("tasks = %d, err %v", len(tasks), err)
+	}
+	if first := tasks[0].Plan.Nodes[0]; first.Kind != "plan" || !strings.Contains(first.Instructions, "how to split the work") {
+		t.Fatalf("first step = %+v, want the lead's planning step", first)
+	}
+}
