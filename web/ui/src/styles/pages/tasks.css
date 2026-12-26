@@ -1776,3 +1776,13 @@
   .tk-panel .wbg-icon-btn { width: 40px; height: 40px; }
   .tk-send { width: 44px; height: 44px; }
 }
+
+/* A very long title must not push the rest of a card or the panel away. */
+.tk-row-card-top > b,
+.tk-row-text > b,
+.tk-detail-title h2 {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}

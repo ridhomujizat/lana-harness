@@ -233,7 +233,7 @@ function TaskDetailContent(props: TaskDetailProps) {
         <div className="tk-detail-title">
           <div className="tk-detail-heading">
             {taskKey(task) ? <span className="tk-detail-id tk-mono">{taskKey(task)}</span> : null}
-            <h2>{task.title}</h2>
+            <h2 data-tip-compact={task.title}>{task.title}</h2>
           </div>
           {menu.length ? (
             <>
