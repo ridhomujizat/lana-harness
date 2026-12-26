@@ -45,7 +45,7 @@ func TestHeadlessRoleArguments(t *testing.T) {
 					case "claude-code":
 						flags = "-p --output-format stream-json --verbose --permission-mode acceptEdits --model chosen"
 					case "antigravity":
-						flags = "--mode accept-edits --model chosen --output-format stream-json -p"
+						flags = "--mode auto --sandbox --model chosen --output-format stream-json -p"
 					}
 				}
 				dir := t.TempDir()
@@ -333,5 +333,29 @@ func TestCodexWorkerMayWriteProof(t *testing.T) {
 		if i := slices.Index(args, "--add-dir"); (i >= 0 && args[i+1] == "/proof") != want {
 			t.Fatalf("%s args = %v", role, args)
 		}
+	}
+}
+
+func TestAntigravityWithoutTheMacSandbox(t *testing.T) {
+	was := hasSandbox
+	hasSandbox = func() bool { return false }
+	t.Cleanup(func() { hasSandbox = was })
+	reg := NewAdapterRegistry()
+	RegisterDefaultAdapters(reg, nil)
+	ad, _ := reg.Get("antigravity")
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	fakePrintClient(t, dir, "agy", `printf '%s ' "$@" >args
+echo "agy: no output produced: a tool was denied" >&2`)
+	handle, err := ad.Start(t.Context(), ExecutionRequest{Role: RoleWorker, AttemptID: "a", Goal: "work", Workspace: dir, WorktreePath: dir, EvidenceDir: "/proof"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := ad.Wait(t.Context(), handle)
+	if err != nil || status.State != "failed" || !strings.Contains(status.Error, "a tool was denied") {
+		t.Fatalf("result = %+v, %v", status, err)
+	}
+	if args, _ := os.ReadFile(filepath.Join(dir, "args")); !strings.HasPrefix(string(args), "--mode auto --sandbox --add-dir /proof ") {
+		t.Fatalf("args = %s", args)
 	}
 }

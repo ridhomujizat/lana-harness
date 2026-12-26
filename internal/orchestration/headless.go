@@ -95,9 +95,16 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 			args = append(args, "--add-dir", req.EvidenceDir)
 		}
 	case "antigravity":
-		args = []string{"--mode", mode("accept-edits", "plan")}
+		args = []string{"--mode", "plan"}
 		if a.skipsPermissions(req.Role) {
 			args = []string{"--dangerously-skip-permissions"}
+		} else if req.Role == RoleWorker {
+			// Its own sandbox holds the commands. In "accept-edits" the first
+			// refused command ends the whole run without an answer.
+			args = []string{"--mode", "auto", "--sandbox"}
+			if req.EvidenceDir != "" {
+				args = append(args, "--add-dir", req.EvidenceDir)
+			}
 		}
 	case "command-code":
 		// Both modes only read. "plan" ends the whole run at the first refused

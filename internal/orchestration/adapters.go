@@ -577,9 +577,13 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 		}, nil
 	}
 	if outText == "" && !req.StructuredReview {
+		reason := fmt.Sprintf("%s returned empty output", a.id)
+		if detail := errorLines(stderr.String()); detail != "" {
+			reason += ": " + RedactSensitive(detail)
+		}
 		return ExecutionStatus{
 			State: "failed",
-			Error: fmt.Sprintf("%s returned empty output", a.id),
+			Error: reason,
 			Usage: UsageMetrics{DurationMS: time.Since(started).Milliseconds(), Unknown: true},
 		}, nil
 	}
