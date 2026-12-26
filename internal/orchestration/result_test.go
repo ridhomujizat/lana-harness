@@ -270,6 +270,11 @@ func TestResultConflictGoesToAgent(t *testing.T) {
 		if d := r.pending(task); d.Action != "resolve_result_conflict" || readFile(t, filepath.Join(dir, "README.md")) != "owner again\n" {
 			t.Fatalf("decision %+v", d)
 		}
+		repaired = true
+		r.wantDone(r.answer(task, "repair", ""), resultInProject)
+		if readFile(t, filepath.Join(dir, "README.md")) != "owner and agent\n" {
+			t.Fatal("wrong files after the second repair")
+		}
 	}
 }
 

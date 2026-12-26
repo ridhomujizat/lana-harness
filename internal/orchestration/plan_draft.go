@@ -125,7 +125,7 @@ Workers (use the id before the colon as profile):
 	b.WriteString(strings.Join(workers, "\n"))
 	if len(repos) > 0 {
 		b.WriteString("\n\nThe project folder holds several Git repositories, each in its own folder: " + strings.Join(repos, ", ") +
-			". Give every step scope_paths that start with the folder of each repository it changes, such as " + repos[0] + "/. A check command runs in the project folder, so start it with cd into the repository.")
+			". Give every step scope_paths that start with the folder of each repository it changes, such as " + repos[0] + "/. A check command runs in a copy of the project folder that holds only the repositories named in scope_paths, so start it with cd into one of those. Write no check that a repository did not change: Lana keeps each step inside its scope_paths.")
 	}
 	if task.hasOwnerDoneWhen() {
 		b.WriteString("\n\nThe owner already wrote the Done when list. Return an empty done_when. The list:")
