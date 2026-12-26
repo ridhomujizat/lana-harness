@@ -3059,6 +3059,9 @@ func (s *Service) finishTask(ctx context.Context, t *Task, nodeID, candidateRef 
 		}
 	}
 	if !allDone {
+		if t.askStepApproval(stages, events, now) {
+			return false, nil
+		}
 		if t.State == TaskNeedsInput || t.State == TaskTodo {
 			t.State = TaskQueued
 			if t.ReturnStageID != "" && stageExists(stages, t.ReturnStageID) {

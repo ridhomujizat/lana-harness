@@ -1936,6 +1936,15 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		}, now))
 
 	case "reject":
+		if nIdx := findNodeIndex(task.Plan.Nodes, dec.NodeID); nIdx >= 0 && dec.Kind == "gate_approval" && task.Plan.Nodes[nIdx].Kind == "work" {
+			// "Request changes" sends the step back instead of ending the task.
+			if _, own := task.unapproved(task.Plan.Nodes[nIdx]); own {
+				task.reworkStep(&task.Plan.Nodes[nIdx], req.Comment, now)
+				events = append(events, taskEvent(scope, task, "node.retried", actor, map[string]any{"node_id": dec.NodeID}, now))
+				dispatchAfter = true
+				break
+			}
+		}
 		if dec.NodeID != "" {
 			if nIdx := findNodeIndex(task.Plan.Nodes, dec.NodeID); nIdx >= 0 {
 				task.Plan.Nodes[nIdx].State = NodeFailed

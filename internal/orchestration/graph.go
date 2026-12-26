@@ -306,6 +306,9 @@ func EvaluateNodeReadiness(task Task, nodeID string, scopeTasks map[string]Task)
 		if !exists {
 			return false, fmt.Sprintf("missing predecessor node %s", e.From)
 		}
+		if g, ok := task.unapproved(pred); ok {
+			return false, fmt.Sprintf("waiting for your approval of %s: %s", pred.Title, g.Name)
+		}
 		if e.Kind == EdgeInput {
 			if !hasValidArtifact(task, e.From, e.ArtifactName) {
 				if pred.State == NodeSkipped {
@@ -341,6 +344,9 @@ func EvaluateNodeReadiness(task Task, nodeID string, scopeTasks map[string]Task)
 		}
 		if pred.State != NodePassed && pred.State != NodeSkipped {
 			return false, fmt.Sprintf("waiting for %s (%s)", depID, pred.State)
+		}
+		if g, ok := task.unapproved(pred); ok {
+			return false, fmt.Sprintf("waiting for your approval of %s: %s", pred.Title, g.Name)
 		}
 	}
 	// Proof is only missing once the steps that record it are done.
@@ -662,6 +668,21 @@ func gateSatisfied(task Task, nodeID, candidateRef string, g StageGate) bool {
 }
 
 func stageGateSatisfied(task Task, stageID string, g StageGate) bool {
+	if g.Kind == "human_approval" {
+		// An approval given when the step ended still counts after later steps.
+		steps, approved := 0, 0
+		for _, n := range task.Plan.Nodes {
+			if n.StageID == stageID && n.State == NodePassed {
+				steps++
+				if gateSatisfied(task, n.ID, n.CandidateRef, g) {
+					approved++
+				}
+			}
+		}
+		if steps > 0 && steps == approved {
+			return true
+		}
+	}
 	// Find latest candidate ref among non-skipped nodes.
 	latestCandidate := ""
 	for _, n := range task.Plan.Nodes {

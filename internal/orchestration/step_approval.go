@@ -1,0 +1,68 @@
+package orchestration
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// unapproved returns the owner approval that a finished step still needs.
+func (t Task) unapproved(n PlanNode) (StageGate, bool) {
+	if n.State != NodePassed {
+		return StageGate{}, false
+	}
+	for _, g := range n.Checks {
+		if g.Kind == "human_approval" && g.Required && !gateSatisfied(t, n.ID, n.CandidateRef, g) {
+			return g, true
+		}
+	}
+	return StageGate{}, false
+}
+
+// askStepApproval holds the task when a finished step needs the owner before
+// the steps after it may start. It reports whether the task waits.
+func (t *Task) askStepApproval(stages []Stage, events *[]Event, now time.Time) bool {
+	for _, n := range t.Plan.Nodes {
+		g, ok := t.unapproved(n)
+		if !ok {
+			continue
+		}
+		reason := fmt.Sprintf("%s is finished. The next step starts after your approval: %s", n.Title, g.Name)
+		asked := false
+		for _, d := range t.Decisions {
+			asked = asked || d.Status == "pending" && d.Kind == "gate_approval" && d.NodeID == n.ID
+		}
+		if !asked {
+			dec := Decision{
+				ID: newID("dec"), TaskID: t.ID, NodeID: n.ID, Kind: "gate_approval", Action: "approve_gate", Reason: reason,
+				CandidateRef: n.CandidateRef, Choices: []string{"approve", "reject", "cancel"}, Status: "pending", CreatedAt: now,
+			}
+			t.Decisions = append(t.Decisions, dec)
+			*events = append(*events, taskEvent(t.Scope, *t, "decision.requested", "system", map[string]any{"decision_id": dec.ID, "kind": dec.Kind, "reason": reason}, now))
+		}
+		if t.State != TaskNeedsInput {
+			t.ReturnStageID = t.StageID
+		}
+		t.State = TaskNeedsInput
+		t.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+		t.Reason = reason
+		return true
+	}
+	return false
+}
+
+// reworkStep sends a finished step back with the owner's note.
+func (t *Task) reworkStep(n *PlanNode, note string, now time.Time) {
+	InvalidateEvidenceForNode(t, n.ID, now)
+	if note = strings.TrimSpace(note); note == "" {
+		note = "The owner asked for changes to this result."
+	}
+	n.RetryNote = capRunes(RedactSensitive(note), 8000)
+	n.ResumeRef = n.CandidateRef
+	n.State = NodePending
+	n.Reason = ""
+	t.State = TaskQueued
+	t.StageID = n.StageID
+	t.ReturnStageID = ""
+	t.Reason = ""
+}
