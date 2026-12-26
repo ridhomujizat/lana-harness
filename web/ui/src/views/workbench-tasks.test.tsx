@@ -25,8 +25,11 @@ import {
   normalizeSettings,
   normalizeTask,
 } from "../api/orchestration";
+import { chatSay } from "../api/workbench-chat";
 import { SessionTaskCard, WbTasksContext, useWorkbenchTasks } from "./workbench-tasks";
 import type { UseWorkbenchTasksInput } from "./workbench-tasks";
+
+vi.mock("../api/workbench-chat", async (original) => ({ ...(await original<object>()), chatSay: vi.fn() }));
 
 const TASK = normalizeTask({
   id: "task_csv",
@@ -46,6 +49,7 @@ function Page(props: Partial<UseWorkbenchTasksInput> & { chat?: string }) {
     phone: false,
     focused: { id: "s2", title: "Fix login", agent: true },
     hasSession: () => true,
+    hasAgent: () => true,
     openSession: () => {},
     openChanges: () => {},
     onOpenChange: () => {},
@@ -177,5 +181,31 @@ describe("Workbench tasks", () => {
     rerender(<Page spaceId="other" />);
     expect(await within(panel()).findByText("No open tasks in this space")).toBeTruthy();
     expect(within(panel()).queryByRole("group", { name: /Graph of/ })).toBeNull();
+  });
+
+  it("sends a plan change to the leader's own session", async () => {
+    vi.mocked(chatSay).mockReset().mockRejectedValueOnce(new Error("busy")).mockResolvedValue(undefined);
+    vi.mocked(listTasks).mockResolvedValue({ tasks: [{ ...TASK, key: "SC-1", allowed_actions: ["revise_plan"] }], cursor: 1 });
+    render(<Page device="studio" />);
+    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
+    const box = within(panel()).getByRole("textbox", { name: "Change to the plan" }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Skip the review" } });
+    const send = within(panel()).getByRole("button", { name: "Send message" });
+    fireEvent.click(send);
+    await waitFor(() => expect(chatSay).toHaveBeenCalledTimes(1));
+    /* A failed send keeps the text. */
+    await waitFor(() => expect((send as HTMLButtonElement).disabled).toBe(false));
+    expect(box.value).toBe("Skip the review");
+    fireEvent.click(send);
+    await waitFor(() => expect(box.value).toBe(""));
+    expect(chatSay).toHaveBeenLastCalledWith("s1", "Change the plan of Lana task SC-1: Skip the review", undefined, undefined, "studio");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("previews a plan change when no agent runs in the leader's session", async () => {
+    vi.mocked(listTasks).mockResolvedValue({ tasks: [{ ...TASK, allowed_actions: ["revise_plan"] }], cursor: 1 });
+    render(<Page hasAgent={() => false} />);
+    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
+    expect(within(panel()).getByRole("button", { name: "Preview the change" })).toBeTruthy();
   });
 });

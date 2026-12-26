@@ -62,6 +62,9 @@ export interface TaskDetailProps {
   onOpenSession?: (attempt: TaskAttempt) => void;
   canOpenSession?: (attempt: TaskAttempt) => boolean;
   onOpenChanges?: (attempt: TaskAttempt) => void;
+  /* Types a message into the leader's own session. Without it a plan change
+     goes through the task service, which can only add a step. */
+  onAskLeader?: (message: string) => Promise<void>;
 }
 
 interface Confirm
@@ -115,12 +118,12 @@ function TaskDetailContent(props: TaskDetailProps) {
   const stage = stages?.find((s) => s.id === task.stage_id);
   const device = feed.scope?.device;
 
-  const act = async (input: ActionInput): Promise<boolean> => {
+  const run = async (name: string, work: () => Promise<unknown>): Promise<boolean> => {
     if (busy) return false;
-    setBusy(input.action);
+    setBusy(name);
     setError("");
     try {
-      await feed.act(task, input);
+      await work();
       return true;
     } catch (err) {
       setError(taskErrorText(err));
@@ -129,6 +132,7 @@ function TaskDetailContent(props: TaskDetailProps) {
       setBusy("");
     }
   };
+  const act = (input: ActionInput) => run(input.action, () => feed.act(task, input));
 
   const failedStep = task.plan.nodes.some((n) => n.state === "failed");
   const menu: ReactNode[] = [];
@@ -411,7 +415,12 @@ function TaskDetailContent(props: TaskDetailProps) {
         busy={busy}
         leadName={task.coordinator ? labelOf(task.coordinator) : "the coordinator"}
         onSend={(message) => act({ action: "steer", message })}
-        onPlan={(message, done) => setConfirm({ ...planChange(message), onApplied: done })}
+        asksLeader={Boolean(props.onAskLeader)}
+        onPlan={(message, done) => {
+          const ask = props.onAskLeader;
+          if (!ask) setConfirm({ ...planChange(message), onApplied: done });
+          else void run("ask", () => ask("Change the plan of Lana task " + taskKey(task) + ": " + message)).then((ok) => ok && done());
+        }}
       />
 
       {confirm ? (
@@ -992,12 +1001,14 @@ function Composer({
   task,
   busy,
   leadName,
+  asksLeader,
   onSend,
   onPlan,
 }: {
   task: Task;
   busy: string;
   leadName: string;
+  asksLeader: boolean;
   onSend: (message: string) => Promise<boolean>;
   onPlan: (message: string, done: () => void) => void;
 }) {
@@ -1053,7 +1064,7 @@ function Composer({
         <IconButton
           icon="arrow-up"
           className="tk-send"
-          label={mode === "plan" ? "Preview the change" : "Send message"}
+          label={mode === "plan" && !asksLeader ? "Preview the change" : "Send message"}
           disabled={!text.trim() || Boolean(busy)}
           onClick={send}
         />

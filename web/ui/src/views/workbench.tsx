@@ -2370,6 +2370,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     phone,
     focused: taskPane ? { id: taskPane.id, title: sessionTitle(taskPane), agent: Boolean(shownAgent(taskPane)) } : null,
     hasSession: (id) => Boolean(sessions[id]),
+    hasAgent: (id) => Boolean(sessions[id]?.agent),
     openSession: (id) => openSession(id),
     openChanges: (id) => {
       if (id && sessions[id]) openSession(id);

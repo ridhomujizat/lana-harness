@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { scopeKey } from "../api/orchestration";
 import type { TaskAttempt, TaskScope } from "../api/orchestration";
+import { chatSay } from "../api/workbench-chat";
 import { Button, EmptyState, ErrorState, Skeleton } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { useSheetDrag } from "../ui/sheet-drag";
@@ -85,6 +86,8 @@ export interface UseWorkbenchTasksInput {
   phone: boolean;
   focused: FocusedSession | null;
   hasSession: (id: string) => boolean;
+  /* A coding agent runs in it now, so it can take a message. */
+  hasAgent: (id: string) => boolean;
   openSession: (id: string) => void;
   openChanges: (sessionId?: string) => void;
   /* The panel shares its place with Files and Changes: one shows at a time. */
@@ -204,6 +207,8 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
       onNew={() => setCreating({})}
       onAdopt={adoptable ? () => adopt(adoptable.id, adoptable.title) : undefined}
       canOpenSession={(attempt) => input.hasSession(attempt.session_id)}
+      canAsk={input.hasAgent}
+      onAsk={(id, message) => chatSay(id, message, undefined, undefined, device)}
       onOpenSession={(attempt) => {
         if (phone || maximized) close();
         input.openSession(attempt.session_id);
@@ -242,6 +247,8 @@ interface TasksPanelProps {
   onNew: () => void;
   onAdopt?: () => void;
   canOpenSession: (attempt: TaskAttempt) => boolean;
+  canAsk: (sessionId: string) => boolean;
+  onAsk: (sessionId: string, message: string) => Promise<void>;
   onOpenSession: (attempt: TaskAttempt) => void;
   onOpenChanges: (attempt: TaskAttempt) => void;
 }
@@ -391,6 +398,9 @@ function TasksPanelContent(props: TasksPanelProps) {
               onOpenSession={props.onOpenSession}
               canOpenSession={props.canOpenSession}
               onOpenChanges={props.onOpenChanges}
+              onAskLeader={
+                props.canAsk(task.source_session_id) ? (message) => props.onAsk(task.source_session_id, message) : undefined
+              }
             />
           ) : (
             <TaskSpaceList {...props} labelOf={labelOf} readTop={readTop} onTop={saveTop} />
