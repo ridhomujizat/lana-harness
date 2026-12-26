@@ -1,3 +1,4 @@
+import { taskFolderLabel, taskWorktree } from "./workbench-task-folder";
 import type { WorkbenchSession } from "../api/workbench";
 
 /* Spec 55 REQ-WB-031, REQ-WB-051: the Workbench layout. The core stores it as
@@ -466,6 +467,8 @@ const HOME_DIR = /^\/(?:Users|home)\/[^/]+\/?$/;
 /* "lana-harness" for /Users/me/code/lana-harness, "~" for the home folder. */
 export function folderName(path: string): string {
   const clean = path.replace(/\/+$/, "");
+  const task = clean && taskWorktree(clean) === clean ? taskFolderLabel(clean) : "";
+  if (task) return task;
   if (!clean || HOME_DIR.test(clean + "/")) return "~";
   return clean.split("/").pop() || "/";
 }
@@ -475,7 +478,7 @@ export function folderName(path: string): string {
 export function spaceLabel(space: WbSpace, sessions: Record<string, WorkbenchSession>): string {
   if (space.auto === false) return space.name;
   const cwd = spaceCwd(space, sessions);
-  return cwd ? folderName(cwd) : space.name || "~";
+  return taskFolderLabel(cwd || space.dir) || (cwd ? folderName(cwd) : space.name || "~");
 }
 
 /* Where a session sits in the layout, if anywhere. */

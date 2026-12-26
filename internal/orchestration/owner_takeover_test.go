@@ -40,6 +40,14 @@ func TestTakeOverKeepsTheTaskWithTheOwner(t *testing.T) {
 	if body, err := os.ReadFile(filepath.Join(task.CandidateWorktree, "csv")); err != nil || string(body) != "first\n2\n" {
 		t.Fatal(string(body), err)
 	}
+	for dir, want := range map[string]bool{task.CandidateWorktree: true, task.Attempts[0].WorktreePath: false} {
+		if got, held, err := s.WorktreeTask(ctx, dir); err != nil || got.ID != task.ID || held != want {
+			t.Fatal(dir, got.ID, held, err)
+		}
+	}
+	if _, _, err := s.WorktreeTask(ctx, task.Workspace); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
 	attempts := len(task.Attempts)
 	s.DispatchReadyNodes(ctx, task.Scope, task.ID)
 	for _, action := range []string{"retry", "skip", "move"} {

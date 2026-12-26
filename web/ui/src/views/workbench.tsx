@@ -66,6 +66,8 @@ import {
   type WbSpace,
   type WbTab,
 } from "./workbench-model";
+import { useTaskFolders } from "./workbench-task-folder";
+import { TaskStrip } from "./workbench-task-strip";
 import { TermPane } from "./workbench-term";
 import { TermKeyBar, paneKeyBarVisible, useCoarsePointer, useTermKeys } from "./workbench-keybar";
 import { ChatPane } from "./workbench-chat";
@@ -685,6 +687,7 @@ function PaneView({
           </button>
         </span>
       </div>
+      <TaskStrip dir={dir} device={device} />
       <div className={"wb-pane-body" + chatBodyClass(chat)}>
         {session && view === "chat" ? (
           <div className={chatHostClass(chat)} inert={chat.waiting} onMouseDown={() => actions.onFocus(id)}>
@@ -1359,6 +1362,7 @@ function PhoneWorkbench(props: PhoneProps) {
               <b>Fit to this screen</b>
             </button>
           ) : null}
+          <TaskStrip dir={sessionDirOf(session)} device={device} />
           <div className={"wb-phone-term" + chatBodyClass(phoneChat)}>
             {session && current && phoneView === "chat" ? (
               <div className={chatHostClass(phoneChat)} inert={phoneChat.waiting}>
@@ -1911,6 +1915,11 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
         return { deviceId: dev.id, deviceName: dev.name, layout: state.layout, sessions: withDone(state.sessions, doneIds, dev.id) };
       }),
     [onlineWbDevices, snap, doneIds]
+  );
+  useTaskFolders(
+    [{ device: undefined, layout: localLayout, sessions: localSessions }, ...remoteWbDevices.map((d) => ({ ...d, device: d.deviceId }))].flatMap((on) =>
+      [...on.layout.spaces.map((sp) => sp.dir || ""), ...Object.values(on.sessions).map(sessionDirOf)].map((path) => ({ path, device: on.device }))
+    )
   );
   const [windowActive, setWindowActive] = useState(readWindowActive);
   useEffect(() => {

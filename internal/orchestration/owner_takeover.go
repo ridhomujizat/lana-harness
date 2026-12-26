@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -121,4 +123,19 @@ func (s *Service) giveBackCandidate(ctx context.Context, t *Task, n *PlanNode, d
 	t.State = TaskRunning
 	t.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
 	return false, nil
+}
+
+// WorktreeTask returns the task that owns a worktree folder, and whether the
+// owner took over the work in it. A folder of no task gives ErrNotFound.
+func (s *Service) WorktreeTask(ctx context.Context, dir string) (t Task, takenOver bool, err error) {
+	dir = filepath.Clean(dir)
+	// PrepareWorkspaceWithInputs names the folder <task>-<step>-<time>.
+	prefix, _, ok := strings.Cut(filepath.Base(dir), "-")
+	if !ok || !strings.HasPrefix(prefix, "task_") || filepath.Base(filepath.Dir(filepath.Dir(dir))) != ".lana-worktrees" {
+		return Task{}, false, ErrNotFound
+	}
+	if t, err = s.store.FindTaskByIDPrefix(ctx, prefix); err != nil {
+		return Task{}, false, err
+	}
+	return t, t.CandidateWorktree == dir && hasPendingDecision(t.Decisions, ownerTakeover), nil
 }

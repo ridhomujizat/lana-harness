@@ -25,6 +25,8 @@ type Store interface {
 	ListTasks(ctx context.Context, scopeKey string) ([]Task, int64, error)
 	ListAllActiveTasks(ctx context.Context) ([]Task, error)
 	GetTask(ctx context.Context, scopeKey, taskID string) (Task, error)
+	// FindTaskByIDPrefix finds a task in any scope, without regard to letter case.
+	FindTaskByIDPrefix(ctx context.Context, prefix string) (Task, error)
 	SaveTask(ctx context.Context, task Task, expectedRevision int, events []Event, cmd *CommandRecord) (int64, error)
 	AllocateTaskKey(ctx context.Context, scopeKey, preferredPrefix string) (string, error)
 
@@ -300,6 +302,21 @@ func (m *MemStore) GetTask(_ context.Context, scopeKey, taskID string) (Task, er
 	ct := cloneJSON(t)
 	ct.NormalizeSlices()
 	return ct, nil
+}
+
+func (m *MemStore) FindTaskByIDPrefix(_ context.Context, prefix string) (Task, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, byID := range m.tasks {
+		for id, t := range byID {
+			if prefix != "" && strings.HasPrefix(strings.ToLower(id), strings.ToLower(prefix)) {
+				ct := cloneJSON(t)
+				ct.NormalizeSlices()
+				return ct, nil
+			}
+		}
+	}
+	return Task{}, ErrNotFound
 }
 
 func (m *MemStore) SaveTask(_ context.Context, task Task, expectedRevision int, events []Event, cmd *CommandRecord) (int64, error) {

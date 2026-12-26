@@ -253,6 +253,32 @@ func (s *Store) ListAllActiveTasks(ctx context.Context) ([]orchestration.Task, e
 	return out, rows.Err()
 }
 
+// FindTaskByIDPrefix finds a task in any scope, without regard to letter case.
+func (s *Store) FindTaskByIDPrefix(ctx context.Context, prefix string) (orchestration.Task, error) {
+	if err := s.assertOpen(); err != nil {
+		return orchestration.Task{}, err
+	}
+	if prefix == "" {
+		return orchestration.Task{}, orchestration.ErrNotFound
+	}
+	var raw string
+	err := s.db.QueryRowContext(ctx,
+		"SELECT data_json FROM orchestration_tasks WHERE substr(task_id, 1, ?) = ? COLLATE NOCASE LIMIT 1",
+		len(prefix), prefix).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return orchestration.Task{}, orchestration.ErrNotFound
+	}
+	if err != nil {
+		return orchestration.Task{}, err
+	}
+	var t orchestration.Task
+	if err := json.Unmarshal([]byte(raw), &t); err != nil {
+		return orchestration.Task{}, err
+	}
+	t.NormalizeSlices()
+	return t, nil
+}
+
 // GetTask loads one task scoped strictly to scopeKey.
 func (s *Store) GetTask(ctx context.Context, scopeKey, taskID string) (orchestration.Task, error) {
 	if err := s.assertOpen(); err != nil {

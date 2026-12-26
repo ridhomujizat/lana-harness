@@ -135,6 +135,7 @@ func (s *Server) registerWorkbenchRoutes() {
 	// The worktree reports of spec 69 (REQ-WA-030).
 	s.Handle("PUT /v1/workbench/sessions/{id}/worktree", http.HandlerFunc(s.handleWorkbenchSetWorktree))
 	s.Handle("DELETE /v1/workbench/sessions/{id}/worktree", http.HandlerFunc(s.handleWorkbenchClearWorktree))
+	s.Handle("GET /v1/workbench/task-folders", http.HandlerFunc(s.handleWorkbenchTaskFolders))
 	s.Handle("GET /v1/workbench/layout", http.HandlerFunc(s.handleWorkbenchLayout))
 	s.Handle("PUT /v1/workbench/layout", http.HandlerFunc(s.handleWorkbenchSetLayout))
 	s.Handle("GET /v1/workbench/events", http.HandlerFunc(s.handleWorkbenchEvents))
