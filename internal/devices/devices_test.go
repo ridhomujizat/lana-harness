@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -364,6 +365,69 @@ func TestManualConnectDisconnectAndNoFallback(t *testing.T) {
 	}
 	if st, _ := mon.Get(peer.ID); st.Status != "offline" || st.Connected {
 		t.Fatalf("expected offline+disconnected after 3 failures, got %+v", st)
+	}
+
+	// 6. A task step brings a broken link back, at most once per PollInterval,
+	// and one failed call of the step does not end the link.
+	back := httptest.NewUnstartedServer(lanSrv.Config.Handler)
+	_ = back.Listener.Close()
+	if back.Listener, err = net.Listen("tcp", lanSrv.Listener.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	back.TLS = &tls.Config{Certificates: []tls.Certificate{cert.Cert}}
+	back.StartTLS()
+	now := time.Now()
+	mon.now = func() time.Time { return now }
+	if !mon.Reconnect(context.Background(), peer.ID) || !mon.IsConnected(peer.ID) {
+		t.Fatal("the broken link did not come back")
+	}
+	back.Close()
+	if err := client.Orchestration(context.Background(), peer, http.MethodGet, "attempts/a", time.Second, nil, nil); err == nil || !mon.IsConnected(peer.ID) {
+		t.Fatalf("one failed call ended the link: %v", err)
+	}
+	client.OnFailed(peer.ID)
+	if hits := lanHits.Load(); mon.Reconnect(context.Background(), peer.ID) || lanHits.Load() != hits {
+		t.Fatal("tried again too soon")
+	}
+	now = now.Add(PollInterval)
+	if mon.Reconnect(context.Background(), peer.ID) || !mon.states[peer.ID].retried.Equal(now) {
+		t.Fatal("expected one failed try")
+	}
+
+	// 7. A link that the owner disconnected stays down.
+	mon.Disconnect(peer.ID)
+	now = now.Add(PollInterval)
+	if mon.Reconnect(context.Background(), peer.ID) || mon.states[peer.ID].retried.Equal(now) {
+		t.Fatal("reconnected against the choice of the owner")
+	}
+}
+
+func TestLANServerStaysOpenForWork(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := OpenStore(filepath.Join(dir, "devices.json"))
+	cert, err := LoadOrCreateLANCert(dir, s.SelfID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := NewLANServer(s, cert, 0, "0.6.0", http.NotFoundHandler())
+	defer l.Stop()
+	now := time.Now()
+	l.SetClock(func() time.Time { return now })
+	l.TouchInbound("d_a")
+	l.HoldInbound("d_b")
+	l.TouchInbound("d_b") // A status poll must not shorten it.
+	now = now.Add(LANInboundLease + time.Second)
+	if !l.PeerRoutesOpen() {
+		t.Fatal("closed while a step runs")
+	}
+	now = now.Add(LANWorkLease)
+	if l.PeerRoutesOpen() {
+		t.Fatal("still open long after the step")
+	}
+	l.HoldInbound("d_b")
+	l.DropInbound("d_b")
+	if l.PeerRoutesOpen() {
+		t.Fatal("open after the owner disconnected")
 	}
 }
 

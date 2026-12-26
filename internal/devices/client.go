@@ -381,6 +381,9 @@ func (c *Client) CopyProvider(ctx context.Context, peer Peer, name string, cfg a
 // whether or not the owner connected the laptop.
 const memoryPath = "/v1/peer/memory/"
 
+// workPath is the prefix of the task step routes (spec 99).
+const workPath = "/v1/peer/orchestration/"
+
 // Memory calls POST /v1/peer/memory/<step>. A failure does not disconnect the
 // laptop, since terminals and chats have their own checks.
 func (c *Client) Memory(ctx context.Context, peer Peer, step string, timeout time.Duration, in, out any) error {
@@ -434,7 +437,7 @@ func (c *Client) Transport(peer Peer) (Endpoint, error) {
 func (c *Client) doPeerJSON(ctx context.Context, peer Peer, method, path string, body, out any) error {
 	cands := c.Paths.Candidates(peer)
 	if len(cands) == 0 {
-		if c.OnFailed != nil && !strings.HasPrefix(path, memoryPath) {
+		if c.OnFailed != nil && !strings.HasPrefix(path, memoryPath) && !strings.HasPrefix(path, workPath) {
 			c.OnFailed(peer.ID)
 		}
 		return ErrLaptopOffline
@@ -466,8 +469,9 @@ func (c *Client) doPeerJSON(ctx context.Context, peer Peer, method, path string,
 		}
 	}
 	// Status polls are managed by Monitor.recordFailure (OfflineThreshold = 3);
-	// do not immediately disconnect on a single poll failure.
-	if c.OnFailed != nil && path != "/v1/peer/disconnect" && path != "/v1/peer/status" && !strings.HasPrefix(path, memoryPath) {
+	// do not immediately disconnect on a single poll failure. A task step asks
+	// again by itself, so one failed call does not end the link either.
+	if c.OnFailed != nil && path != "/v1/peer/disconnect" && path != "/v1/peer/status" && !strings.HasPrefix(path, memoryPath) && !strings.HasPrefix(path, workPath) {
 		c.OnFailed(peer.ID)
 	}
 	if lastErr != nil {

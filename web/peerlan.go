@@ -45,7 +45,11 @@ func (s *Server) PeerLANHandler() http.Handler {
 				if !lanPeerRoutesOpen(w, rt) {
 					return
 				}
-				rt.LAN.TouchInbound(peer.ID)
+				if strings.HasPrefix(path, "/v1/peer/orchestration/attempts/") {
+					rt.LAN.HoldInbound(peer.ID)
+				} else {
+					rt.LAN.TouchInbound(peer.ID)
+				}
 			}
 			ctx := context.WithValue(r.Context(), peerContextKey, peerIdentity{ID: peer.ID, Name: peer.Name, FromLAN: true})
 			s.mux.ServeHTTP(w, r.WithContext(ctx))

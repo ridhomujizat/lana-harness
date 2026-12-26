@@ -32,6 +32,9 @@ const (
 	// LANInboundLease keeps the LAN listener open while a paired remote peer is
 	// actively connected and polling (cleared immediately on /v1/peer/disconnect).
 	LANInboundLease = 45 * time.Second
+	// LANWorkLease keeps it open longer after a call about a task step, so a peer
+	// that lost its connection can still fetch the result.
+	LANWorkLease = time.Hour
 )
 
 // LANCert holds this laptop's self-signed TLS 1.3 certificate and its SHA-256
@@ -366,12 +369,19 @@ func (l *LANServer) DisablePairing() {
 
 // TouchInbound extends an authenticated paired peer's inbound LAN lease so the
 // listener stays open while that peer remains connected.
-func (l *LANServer) TouchInbound(peerID string) {
+func (l *LANServer) TouchInbound(peerID string) { l.extendInbound(peerID, LANInboundLease) }
+
+// HoldInbound does the same for LANWorkLease.
+func (l *LANServer) HoldInbound(peerID string) { l.extendInbound(peerID, LANWorkLease) }
+
+func (l *LANServer) extendInbound(peerID string, lease time.Duration) {
 	if peerID == "" {
 		return
 	}
 	l.mu.Lock()
-	l.inboundUntil[peerID] = l.now().UTC().Add(LANInboundLease)
+	if until := l.now().UTC().Add(lease); until.After(l.inboundUntil[peerID]) {
+		l.inboundUntil[peerID] = until
+	}
 	l.scheduleReconcileLocked()
 	l.mu.Unlock()
 }

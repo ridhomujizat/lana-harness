@@ -12,7 +12,7 @@ import (
 )
 
 func (t *daemonPeerOrchTransport) ReadEvidence(ctx context.Context, device, path string) (io.ReadCloser, error) {
-	peer, err := t.peerFor(device)
+	peer, err := t.peerFor(ctx, device)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +37,7 @@ func (t *daemonPeerOrchTransport) ReadEvidence(ctx context.Context, device, path
 	return resp.Body, nil
 }
 func (t *daemonPeerOrchTransport) ReleaseEvidence(ctx context.Context, device, attempt string) error {
-	peer, err := t.peerFor(device)
+	peer, err := t.peerFor(ctx, device)
 	if err != nil {
 		return err
 	}

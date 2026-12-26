@@ -34,7 +34,7 @@ type daemonPeerOrchTransport struct {
 	client  *devices.Client
 }
 
-func (t *daemonPeerOrchTransport) peerFor(deviceID string) (devices.Peer, error) {
+func (t *daemonPeerOrchTransport) peerFor(ctx context.Context, deviceID string) (devices.Peer, error) {
 	if t.store == nil || t.client == nil {
 		return devices.Peer{}, orchestration.ErrDeviceOffline
 	}
@@ -43,6 +43,7 @@ func (t *daemonPeerOrchTransport) peerFor(deviceID string) (devices.Peer, error)
 		return devices.Peer{}, fmt.Errorf("%w: device %q is not linked", orchestration.ErrDeviceOffline, deviceID)
 	}
 	if t.monitor != nil {
+		t.monitor.Reconnect(ctx, deviceID) // A broken link comes back by itself while a step needs it.
 		st, found := t.monitor.Get(deviceID)
 		if !found || !st.Connected || st.Status != "online" {
 			return devices.Peer{}, fmt.Errorf("%w: device %q is offline", orchestration.ErrDeviceOffline, peer.Name)
@@ -52,7 +53,7 @@ func (t *daemonPeerOrchTransport) peerFor(deviceID string) (devices.Peer, error)
 }
 
 func (t *daemonPeerOrchTransport) Capabilities(ctx context.Context, deviceID string) (orchestration.RemoteCapabilities, error) {
-	peer, err := t.peerFor(deviceID)
+	peer, err := t.peerFor(ctx, deviceID)
 	if err != nil {
 		return orchestration.RemoteCapabilities{}, err
 	}
@@ -64,7 +65,7 @@ func (t *daemonPeerOrchTransport) Capabilities(ctx context.Context, deviceID str
 }
 
 func (t *daemonPeerOrchTransport) Dispatch(ctx context.Context, deviceID string, req orchestration.RemoteDispatchRequest) (orchestration.RemoteAttemptReceipt, error) {
-	peer, err := t.peerFor(deviceID)
+	peer, err := t.peerFor(ctx, deviceID)
 	if err != nil {
 		return orchestration.RemoteAttemptReceipt{}, err
 	}
@@ -113,7 +114,7 @@ func (t *daemonPeerOrchTransport) Laptops(ctx context.Context) []orchestration.R
 }
 
 func (t *daemonPeerOrchTransport) HaveCommits(ctx context.Context, deviceID, project string) ([]string, error) {
-	peer, err := t.peerFor(deviceID)
+	peer, err := t.peerFor(ctx, deviceID)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +128,7 @@ func (t *daemonPeerOrchTransport) HaveCommits(ctx context.Context, deviceID, pro
 func (t *daemonPeerOrchTransport) SendCommits(ctx context.Context, deviceID string, b orchestration.CommitBundle, r io.Reader) error {
 	ctx, cancel := context.WithTimeout(ctx, commitTransferTimeout)
 	defer cancel()
-	peer, err := t.peerFor(deviceID)
+	peer, err := t.peerFor(ctx, deviceID)
 	if err != nil {
 		return err
 	}
@@ -140,7 +141,7 @@ func (t *daemonPeerOrchTransport) SendCommits(ctx context.Context, deviceID stri
 }
 
 func (t *daemonPeerOrchTransport) ReceiveCommits(ctx context.Context, deviceID, attemptID string) (io.ReadCloser, error) {
-	peer, err := t.peerFor(deviceID)
+	peer, err := t.peerFor(ctx, deviceID)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +167,7 @@ func (b *timedBody) Close() error {
 }
 
 func (t *daemonPeerOrchTransport) AttemptStatus(ctx context.Context, deviceID, attemptID string) (orchestration.RemoteAttemptReceipt, error) {
-	peer, err := t.peerFor(deviceID)
+	peer, err := t.peerFor(ctx, deviceID)
 	if err != nil {
 		return orchestration.RemoteAttemptReceipt{}, err
 	}
@@ -178,7 +179,7 @@ func (t *daemonPeerOrchTransport) AttemptStatus(ctx context.Context, deviceID, a
 }
 
 func (t *daemonPeerOrchTransport) Cancel(ctx context.Context, deviceID string, req orchestration.RemoteCancelRequest) (orchestration.RemoteAttemptReceipt, error) {
-	peer, err := t.peerFor(deviceID)
+	peer, err := t.peerFor(ctx, deviceID)
 	if err != nil {
 		return orchestration.RemoteAttemptReceipt{}, err
 	}
