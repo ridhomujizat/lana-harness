@@ -42,7 +42,7 @@ import {
   timeAgo,
   upNext,
 } from "./task-model";
-import { AgentMark, DecisionCard, ImpactDialog, InlineError, MidCut, StatusGlyph, useTaskAgentLabel } from "./task-parts";
+import { AgentMark, DecisionCard, ImpactDialog, InlineError, MidCut, StatusGlyph, useStepAgent, useTaskAgentLabel } from "./task-parts";
 import type { ImpactDialogProps } from "./task-parts";
 import { TaskScopeProvider } from "./task-profiles";
 import { StepTerminal, ViewChanges } from "./task-terminal";
@@ -561,6 +561,7 @@ function Overview({
 }: TaskDetailProps & { labelOf: (name: string) => string; onSelectStep: (id: string) => void }) {
   const decision = pendingDecision(task);
   const now = currentLine(task, labelOf);
+  const stepAgent = useStepAgent(labelOf);
   const steps = useMemo(() => stepOrder(task.plan), [task.plan]);
   const children = childrenOf(feed.tasks, task.id);
   const parent = task.parent_id ? taskById(feed.tasks, task.parent_id) : undefined;
@@ -619,9 +620,7 @@ function Overview({
                   ? node.reason
                     ? plainReason(summaryText(node.reason))
                     : "Not needed"
-                  : node.assignee
-                    ? labelOf(node.assignee)
-                    : "Not assigned";
+                  : stepAgent(node);
               return (
                 <li key={node.id}>
                   <button type="button" className="tk-ov-step" onClick={() => onSelectStep(node.id)}>
@@ -833,6 +832,7 @@ function NodeDetail({
   onOpenSession,
   canOpenSession,
 }: NodeDetailProps) {
+  const stepAgent = useStepAgent(labelOf);
   const [guiding, setGuiding] = useState(false);
   const [guidance, setGuidance] = useState("");
   // The attempt whose terminal is open.
@@ -882,7 +882,7 @@ function NodeDetail({
       </div>
       <p className="tk-who">
         {node.assignee ? <AgentMark name={node.assignee} device={feed.scope?.device} size={22} /> : null}
-        {node.assignee ? labelOf(node.assignee) : "Not assigned"}
+        {stepAgent(node)}
         {node.role ? <span className="tk-muted">{node.role}</span> : null}
       </p>
       {reason ? <p className="tk-note">{reason}</p> : null}

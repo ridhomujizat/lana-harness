@@ -15,7 +15,7 @@ import {
   summaryText,
   taskLook,
 } from "./task-model";
-import { AgentMark, StatusGlyph, useTaskAgentLabel } from "./task-parts";
+import { AgentMark, StatusGlyph, useStepAgent, useTaskAgentLabel } from "./task-parts";
 import "../styles/pages/tasks.css";
 
 /* Spec 99 REQ-OR-24, REQ-OR-25: the task graph, always top to bottom, and the
@@ -101,6 +101,7 @@ export function TaskGraph({
 }: TaskGraphProps) {
   const fallbackLabelOf = useTaskAgentLabel();
   const labelOf = labelOfProp ?? fallbackLabelOf;
+  const stepAgent = useStepAgent(labelOf);
   const viewRef = useRef<HTMLDivElement>(null);
   const hintId = useId();
   const [room, setRoom] = useState(0);
@@ -293,7 +294,7 @@ export function TaskGraph({
                   </span>
                   <span className="tk-node-line">{summary || "\u00A0"}</span>
                   <span className="tk-node-foot">
-                    <span className="tk-node-who">{node.assignee ? labelOf(node.assignee) : "Not assigned"}</span>
+                    <span className="tk-node-who" data-tip-compact={stepAgent(node)}>{stepAgent(node)}</span>
                     <NodeStatus state={node.state} />
                   </span>
                 </button>
@@ -317,6 +318,7 @@ export function TaskGraph({
 export function StepList({ task, selected = "", onSelect, labelOf: labelOfProp, device }: TaskGraphProps) {
   const fallbackLabelOf = useTaskAgentLabel();
   const labelOf = labelOfProp ?? fallbackLabelOf;
+  const stepAgent = useStepAgent(labelOf);
   const uid = useId();
   const steps = useMemo(() => stepOrder(task.plan), [task.plan]);
   const byId = useMemo(() => new Map(task.plan.nodes.map((n) => [n.id, n.title])), [task.plan]);
@@ -356,7 +358,7 @@ export function StepList({ task, selected = "", onSelect, labelOf: labelOfProp, 
             : node.reason
               ? plainReason(summaryText(node.reason))
               : node.activity || (after.length ? "After " + after.join(", ") : "");
-        const who = node.assignee ? labelOf(node.assignee) : node.state === "skipped" ? "" : "Not assigned";
+        const who = !node.assignee && node.state === "skipped" ? "" : stepAgent(node);
         return (
           <li key={node.id}>
             <button

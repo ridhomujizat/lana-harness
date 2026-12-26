@@ -64,6 +64,8 @@ export interface TaskNode {
   title: string;
   state: NodeState;
   assignee: string;
+  /* Id of the laptop that runs the step. */
+  device?: string;
   role: string;
   reason: string;
   goal: string;
@@ -495,6 +497,7 @@ function normalizeNode(value: unknown): TaskNode {
     title: str(r.title, r.goal, r.id),
     state: nodeState(r.state),
     assignee: str(r.assignee),
+    device: str(r.device_id),
     role: str(r.role),
     reason: str(r.reason),
     goal: str(r.goal),

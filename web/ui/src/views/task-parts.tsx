@@ -4,7 +4,8 @@ import { TaskProof } from "./task-proof";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { isStale, previewTaskAction, scopeKey } from "../api/orchestration";
-import type { ActionInput, Impact, Task, TaskDecision, TaskScope } from "../api/orchestration";
+import type { ActionInput, Impact, Task, TaskDecision, TaskNode, TaskScope } from "../api/orchestration";
+import { useOnlineDevices } from "../api/devices";
 import { Button, Field, Modal, Skeleton, Textarea, cn } from "../ui/gr8r";
 import { Ic, LanaMark } from "../ui/icons";
 import { AgentAvatar } from "./agent-avatar";
@@ -291,6 +292,16 @@ export function AgentMark({ name, device, size = 20 }: { name: string; device?: 
       <AgentAvatar name={clean} size="auto" device={device} />
     </span>
   );
+}
+
+/* Who does a step. A linked laptop is named, this laptop is not. */
+export function useStepAgent(labelOf: (name: string) => string): (node: TaskNode) => string {
+  const laptops = useOnlineDevices();
+  return (node) => {
+    if (!node.assignee) return "Not assigned";
+    const laptop = node.device ? laptops.find((d) => d.id === node.device)?.name : "";
+    return labelOf(node.assignee) + (laptop ? " on " + laptop : "");
+  };
 }
 
 /* names are agent IDs: the avatar comes from the ID, the words from labelOf. */

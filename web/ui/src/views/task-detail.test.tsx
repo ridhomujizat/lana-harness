@@ -11,6 +11,8 @@ vi.mock("../api/orchestration", async (orig) => ({
 }));
 
 import { ApiError } from "../api/client";
+import { __setDevicesForTest } from "../api/devices";
+import type { Device } from "../api/devices";
 import { normalizeTask, previewTaskAction } from "../api/orchestration";
 import type { Impact, Task } from "../api/orchestration";
 import { InlineTaskCard } from "./task-card";
@@ -500,5 +502,22 @@ describe("InlineTaskCard", () => {
     again.rerender(card(task({ state: "needs_input" })));
     expect(screen.getByRole("region")).toBeTruthy();
     window.localStorage.clear();
+  });
+});
+
+describe("the laptop of a step", () => {
+  it("names a linked laptop and not this one", () => {
+    __setDevicesForTest([{ id: "d_2", name: "nixos", status: "online", host: "", linked_at: "", connection: "lan" } satisfies Device]);
+    const nodes = [
+      { id: "api", title: "API", state: "passed", assignee: "claude-code", device_id: "d_2", depends_on: [] },
+      { id: "web", title: "Web", state: "passed", assignee: "claude-code", device_id: "d_1", depends_on: [] },
+    ];
+    const t = task({ plan: { nodes, edges: [] } });
+    const { container, unmount } = render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const rows = [...container.querySelectorAll(".tk-ov-step")].map((row) => row.textContent);
+    expect(rows[0]).toMatch(/ on nixos/);
+    expect(rows[1]).not.toMatch(/ on /);
+    unmount();
+    __setDevicesForTest([]);
   });
 });
