@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
+	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/providers/mock"
 	"github.com/ridhomujizat/lana-harness/web"
 )
@@ -47,5 +49,18 @@ func TestWebBackendJobs(t *testing.T) {
 
 	if _, err := backend.StopJob(context.Background(), "s1", "bash-missing"); !errors.Is(err, web.ErrJobNotFound) {
 		t.Fatalf("unknown stop err = %v, want ErrJobNotFound", err)
+	}
+}
+
+// REQ-JBN-024: a background task of Claude Code looks like a job of lana.
+func TestWebTask(t *testing.T) {
+	started := time.UnixMilli(1000)
+	row := webTask(core.RuntimeTask{ID: "b1", Command: "npm run dev", Status: "running", StartedAt: started, Tail: "ready"})
+	if row.ID != "b1" || row.Command != "npm run dev" || row.Status != "running" || row.StartedAt != 1000 || row.EndedAt != nil || row.Tail != "ready" {
+		t.Fatalf("running = %+v", row)
+	}
+	row = webTask(core.RuntimeTask{ID: "b1", Status: "exited", ExitCode: 2, StartedAt: started, EndedAt: time.UnixMilli(3000)})
+	if row.EndedAt == nil || *row.EndedAt != 3000 || row.ExitCode != 2 {
+		t.Fatalf("ended = %+v", row)
 	}
 }

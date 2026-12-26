@@ -212,6 +212,7 @@ type process struct {
 	idleTimeout time.Duration
 	// tasks counts the background tasks that run in the process.
 	tasks    int
+	book     *taskBook // the session's tasks, for the owner to see
 	stopping bool
 }
 
@@ -226,7 +227,7 @@ type activeTurn struct {
 
 // startProcess starts the binary and its stdout and stderr readers. onExit runs
 // after the process exited and its output was read.
-func startProcess(bin string, args, env []string, dir, sessionID, key, apiKey string, onExit func(*process)) (*process, error) {
+func startProcess(bin string, args, env []string, dir, sessionID, key, apiKey string, book *taskBook, onExit func(*process)) (*process, error) {
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
 	cmd.Env = env
@@ -248,7 +249,7 @@ func startProcess(bin string, args, env []string, dir, sessionID, key, apiKey st
 	}
 	p := &process{
 		sessionID: sessionID, key: key, cmd: cmd, stdin: stdin, apiKey: apiKey,
-		stderr: newTailBuffer(8), done: make(chan struct{}),
+		stderr: newTailBuffer(8), done: make(chan struct{}), book: book,
 		pending: map[string]chan controlResponseBody{}, lastUsed: time.Now(),
 	}
 	stderrDone := make(chan struct{})
@@ -260,6 +261,7 @@ func startProcess(bin string, args, env []string, dir, sessionID, key, apiKey st
 		p.readLoop(stdout)
 		<-stderrDone
 		p.exitErr = cmd.Wait()
+		p.book.stopAll()
 		close(p.done)
 		if onExit != nil {
 			onExit(p)
@@ -340,6 +342,7 @@ func (p *process) dispatch(line []byte) {
 		}
 		return
 	}
+	p.book.observe(head.Type, head.Subtype, line)
 	if head.Type == "system" && head.Subtype == "background_tasks_changed" {
 		p.setTasks(line)
 	}

@@ -1878,7 +1878,24 @@ func (b *webBackend) SessionJobs(ctx context.Context, sessionID string) ([]web.J
 	for _, job := range list {
 		out = append(out, b.webJob(sessionID, job))
 	}
+	for _, task := range b.rt.RuntimeTasks(sessionID) {
+		out = append(out, webTask(task))
+	}
 	return out, nil
+}
+
+// webTask maps a background task of an external runtime to the web port type
+// (REQ-JBN-024).
+func webTask(task core.RuntimeTask) web.Job {
+	row := web.Job{
+		ID: task.ID, Command: task.Command, Status: task.Status, ExitCode: task.ExitCode,
+		StartedAt: task.StartedAt.UnixMilli(), Tail: task.Tail,
+	}
+	if !task.EndedAt.IsZero() {
+		ended := task.EndedAt.UnixMilli()
+		row.EndedAt = &ended
+	}
+	return row
 }
 
 // StopJob implements web.JobBackend. An unknown job id or one of another
@@ -1890,11 +1907,28 @@ func (b *webBackend) StopJob(ctx context.Context, sessionID, jobID string) (web.
 	job, err := b.rt.Jobs().Kill(sessionID, jobID)
 	if err != nil {
 		if errors.Is(err, jobs.ErrUnknownJob) {
-			return web.Job{}, web.ErrJobNotFound
+			return b.stopRuntimeTask(ctx, sessionID, jobID)
 		}
 		return web.Job{}, err
 	}
 	return b.webJob(sessionID, job), nil
+}
+
+// stopRuntimeTask stops a task that is not in lana's own registry.
+func (b *webBackend) stopRuntimeTask(ctx context.Context, sessionID, id string) (web.Job, error) {
+	err := b.rt.StopRuntimeTask(ctx, sessionID, id)
+	if errors.Is(err, core.ErrRuntimeTaskNotFound) {
+		return web.Job{}, web.ErrJobNotFound
+	}
+	if err != nil {
+		return web.Job{}, err
+	}
+	for _, task := range b.rt.RuntimeTasks(sessionID) {
+		if task.ID == id {
+			return webTask(task), nil
+		}
+	}
+	return web.Job{}, web.ErrJobNotFound
 }
 
 // webJob maps a registry job to the web port type. EndedAt stays null while

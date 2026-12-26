@@ -137,12 +137,6 @@ type commandLifecycle struct {
 	State       string `json:"state"`
 }
 
-// backgroundTasks is a system/background_tasks_changed line: the tasks that
-// still run in the background of the process.
-type backgroundTasks struct {
-	Tasks []json.RawMessage `json:"tasks"`
-}
-
 // canUseTool is the request of a control_request with subtype can_use_tool.
 type canUseTool struct {
 	Subtype        string          `json:"subtype"`

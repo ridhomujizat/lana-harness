@@ -93,6 +93,7 @@ type Runtime struct {
 	procs     map[string]*process  // live processes by lana session ID
 	starting  map[string]bool      // sessions whose process is starting
 	claudeIDs map[string]claudeRef // Claude session by lana session ID
+	books     map[string]*taskBook // background tasks by lana session ID
 	closed    bool
 	// mcpFiles are the --mcp-config files of live processes (API-CCT-014).
 	mcpFiles map[string]bool
@@ -125,6 +126,7 @@ type Runtime struct {
 var (
 	_ core.AgentRuntime       = (*Runtime)(nil)
 	_ core.RuntimeModelLister = (*Runtime)(nil)
+	_ core.RuntimeTasks       = (*Runtime)(nil)
 )
 
 // EarlyError is the error RunTurn returns when a turn failed before its first
@@ -211,7 +213,7 @@ func New(deps core.RuntimeDeps, opts Options) *Runtime {
 	}
 	return &Runtime{
 		deps: deps, log: log, opts: opts, sem: newFIFOSem(opts.MaxConcurrent),
-		procs: map[string]*process{}, starting: map[string]bool{}, claudeIDs: map[string]claudeRef{},
+		procs: map[string]*process{}, starting: map[string]bool{}, claudeIDs: map[string]claudeRef{}, books: map[string]*taskBook{},
 		versions: map[string]versionInfo{}, mcpFiles: map[string]bool{}, accounts: map[string]*accountCounts{},
 		accountStatus: map[string]cachedAccountStatus{}, authRuns: map[string]context.CancelFunc{},
 		usageRuns: map[uint64]context.CancelFunc{},
@@ -484,7 +486,7 @@ func (r *Runtime) startSessionProcess(ctx context.Context, turn core.RuntimeTurn
 		release()
 		return nil, err
 	}
-	p, err := startProcess(l.bin, args, l.env, l.dir, sid, l.key, l.apiKey, r.onExit)
+	p, err := startProcess(l.bin, args, l.env, l.dir, sid, l.key, l.apiKey, r.book(sid), r.onExit)
 	if err != nil {
 		release()
 		return nil, err
@@ -874,6 +876,7 @@ func (r *Runtime) Close(sessionID string) {
 	p := r.procs[sessionID]
 	delete(r.procs, sessionID)
 	delete(r.claudeIDs, sessionID)
+	delete(r.books, sessionID)
 	r.mu.Unlock()
 	if p != nil {
 		r.interrupt(p)

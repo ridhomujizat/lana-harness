@@ -302,6 +302,11 @@ func main() {
 					"subtype": "success", "request_id": id, "response": map[string]any{
 						"commands": []any{}, "models": json.RawMessage(models),
 						"account": map[string]any{"email": "user@example.com", "subscriptionType": "max"}}}})
+			case "stop_task":
+				outJSON(map[string]any{"type": "system", "subtype": "task_notification", "task_id": req["task_id"], "status": "stopped"})
+				outJSON(map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{}})
+				outJSON(map[string]any{"type": "control_response", "response": map[string]any{
+					"subtype": "success", "request_id": id, "response": map[string]any{}}})
 			case "interrupt":
 				if ignoreInterrupt {
 					return

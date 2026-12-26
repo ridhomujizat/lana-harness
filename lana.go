@@ -350,6 +350,18 @@ type Runtime struct {
 // REQ-JOB-020). It is never nil after New.
 func (rt *Runtime) Jobs() *jobs.Registry { return rt.jobs }
 
+// RuntimeTasks returns the background tasks an external agent runtime, such as
+// Claude Code, runs for a session (REQ-JBN-024).
+func (rt *Runtime) RuntimeTasks(sessionID string) []core.RuntimeTask {
+	return rt.registry.RuntimeTasks(sessionID)
+}
+
+// StopRuntimeTask stops one of those tasks. An unknown one returns
+// core.ErrRuntimeTaskNotFound.
+func (rt *Runtime) StopRuntimeTask(ctx context.Context, sessionID, taskID string) error {
+	return rt.registry.StopRuntimeTask(ctx, sessionID, taskID)
+}
+
 func init() {
 	core.RegisterModule("memstore", func() core.Module { return &memstoreModule{} })
 	core.RegisterModule("provided_store", func() core.Module { return &providedStoreModule{} })

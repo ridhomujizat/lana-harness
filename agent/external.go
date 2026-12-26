@@ -194,6 +194,40 @@ func (r *Registry) Runtime(name string) (core.AgentRuntime, error) {
 	return rt, nil
 }
 
+// runtimeTasks returns the built runtimes that report background tasks.
+func (r *Registry) runtimeTasks() []core.RuntimeTasks {
+	r.runtimeMu.Lock()
+	defer r.runtimeMu.Unlock()
+	var out []core.RuntimeTasks
+	for _, rt := range r.runtimes {
+		if rt, ok := rt.(core.RuntimeTasks); ok {
+			out = append(out, rt)
+		}
+	}
+	return out
+}
+
+// RuntimeTasks returns the background tasks that external runtimes run for a
+// session.
+func (r *Registry) RuntimeTasks(sessionID string) []core.RuntimeTask {
+	var out []core.RuntimeTask
+	for _, rt := range r.runtimeTasks() {
+		out = append(out, rt.SessionTasks(sessionID)...)
+	}
+	return out
+}
+
+// StopRuntimeTask stops one of the tasks RuntimeTasks returned, or returns
+// core.ErrRuntimeTaskNotFound.
+func (r *Registry) StopRuntimeTask(ctx context.Context, sessionID, taskID string) error {
+	for _, rt := range r.runtimeTasks() {
+		if err := rt.StopTask(ctx, sessionID, taskID); !errors.Is(err, core.ErrRuntimeTaskNotFound) {
+			return err
+		}
+	}
+	return core.ErrRuntimeTaskNotFound
+}
+
 // shutdownRuntimes stops every external runtime process. Close calls it after
 // the turns stopped.
 func (r *Registry) shutdownRuntimes(ctx context.Context) {

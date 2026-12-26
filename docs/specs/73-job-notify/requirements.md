@@ -72,6 +72,9 @@
   without reload.
 - **REQ-JBN-023** A `bash` tool card whose input has `run_in_background: true` shows a
   "background" tag next to the tool name.
+- **REQ-JBN-024** Background tasks that Claude Code runs itself are listed with lana's own jobs, with
+  command, status, age, logs, and "Stop". They end with the Claude Code process (REQ-CCR-010) and are
+  then shown as stopped. They send no lana notice: Claude Code gets the news itself.
 
 ## Out of scope
 
