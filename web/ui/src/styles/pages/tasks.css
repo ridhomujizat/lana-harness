@@ -36,7 +36,6 @@
 .tk-step,
 .tk-ov-step,
 .tk-link-row,
-.tk-note-toggle,
 .tk-choice-hit,
 .tk-editor-stages li > button:first-child {
   height: auto;
@@ -63,7 +62,6 @@
 .tk-step:active:not(:disabled),
 .tk-ov-step:active:not(:disabled),
 .tk-link-row:active:not(:disabled),
-.tk-note-toggle:active:not(:disabled),
 .tk-choice-hit:active:not(:disabled),
 .tk-editor-stages li > button:first-child:active:not(:disabled) {
   transform: none;
@@ -1049,23 +1047,6 @@
 /* A choice can be a whole sentence: it wraps instead of spilling out. */
 .tk-choice.btn { min-width: 0; height: auto; min-height: var(--h-sm); padding-block: 4px; text-align: left; white-space: normal; }
 .tk-choice small { display: block; font-size: var(--fs-2xs); font-weight: 400; }
-
-.tk-note-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 6px;
-  border-radius: var(--r-sm);
-  color: var(--text-3);
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.tk-note-toggle:hover {
-  background: var(--surface-2);
-  color: var(--text);
-}
 
 /* Composer */
 .tk-composer {

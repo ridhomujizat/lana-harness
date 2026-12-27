@@ -185,7 +185,7 @@ describe("TaskGraph in the detail", () => {
     expect(screen.queryByRole("button", { name: "Accept as it is" })).toBeNull();
   });
 
-  it("shows steps with status chips in Overview and a plain plan approval sentence with optional note", () => {
+  it("shows steps with status chips in Overview and a plain plan approval sentence, without a note that no agent reads", () => {
     const t = task({
       state: "needs_input",
       decisions: [
@@ -200,9 +200,7 @@ describe("TaskGraph in the detail", () => {
     render(<Detail feed={feedOf([t])} task={t} start="overview" />);
     expect(screen.getByText("Claude Code and Rina will do the work, then Claude Code checks it.")).toBeTruthy();
     expect(screen.queryByText(/Ask first policy requires/)).toBeNull();
-    expect(screen.queryByRole("textbox", { name: "Add a note (optional)" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Add a note" }));
-    expect(screen.getByRole("textbox", { name: "Add a note (optional)" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add a note" })).toBeNull();
     expect(screen.getByRole("button", { name: /Filtered query.*Claude Code.*Working/ })).toBeTruthy();
   });
 

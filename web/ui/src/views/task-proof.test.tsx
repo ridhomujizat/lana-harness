@@ -398,7 +398,8 @@ it("says how a stopped step can go on, and asks for the change", () => {
   fireEvent.click(button("Change something"));
   expect(f.decide).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("What should change?"), { target: { value: "Collapse the sidebar" } });
-  fireEvent.click(button("Change something"));
+  expect(screen.queryByRole("button", { name: /Approve|Continue|Cancel/ })).toBeNull();
+  fireEvent.click(button("Send changes"));
   expect(f.decide).toHaveBeenCalledWith(t, t.decisions[0], "reject", "Collapse the sidebar");
 });
 
@@ -415,7 +416,8 @@ it("shows only the proof of the step that a question is about", () => {
   fireEvent.click(button("Request changes"));
   expect(f.decide).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("What should change?"), { target: { value: "Green, not blue" } });
-  fireEvent.click(button("Request changes"));
+  expect(screen.queryByRole("button", { name: /Approve|Continue|Cancel/ })).toBeNull();
+  fireEvent.click(button("Send changes"));
   expect(f.decide).toHaveBeenCalledWith(t, t.decisions[0], "reject", "Green, not blue");
 });
 

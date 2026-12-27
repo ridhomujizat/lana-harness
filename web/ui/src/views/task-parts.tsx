@@ -390,7 +390,6 @@ export function DecisionCard({
   const fallbackLabelOf = useTaskAgentLabel(feed.scope);
   const label = labelOf ?? fallbackLabelOf;
   const [text, setText] = useState("");
-  const [noteOpen, setNoteOpen] = useState(false);
   const [sending, setSending] = useState("");
   const [error, setError] = useState("");
   const asksText = decision.choices.length === 0 && /input|question|text/.test(decision.kind);
@@ -451,48 +450,52 @@ export function DecisionCard({
         <Field label="What should change?">
           <Textarea rows={3} autoFocus value={text} onChange={(event) => setText(event.target.value)} />
         </Field>
-      ) : noteOpen ? (
-        <Field label="Add a note (optional)">
-          <Textarea rows={2} autoFocus value={text} onChange={(event) => setText(event.target.value)} />
-        </Field>
       ) : null}
       <TaskProof mode="decision" feed={feed} task={task} node={proofStep} />
-      <div className="tk-choices">
-        {choices.map((choice, index) => (
-          <Button
-            key={choice.id}
-            size="sm"
-            variant={index === 0 ? "primary" : "secondary"}
-            icon={index === 0 && !asksText ? "check" : undefined}
-            className="tk-choice"
-            loading={sending === choice.id}
-            disabled={Boolean(sending) || (asking && choice.id === changes && !text.trim())}
-            onClick={() => void answer(choice.id, text.trim())}
-          >
-            <span>
-              {choice.label}
-              {choice.detail ? <small>{choice.detail}</small> : null}
-            </span>
+      {/* While the owner writes the change, only that answer can be sent. */}
+      {asking ? (
+        <div className="tk-choices">
+          <Button size="sm" variant="primary" loading={Boolean(sending)} disabled={!text.trim()} onClick={() => void answer(changes, text.trim())}>
+            Send changes
           </Button>
-        ))}
-        {result ? <OpenResult feed={feed} task={task} onFiles={onFiles} /> : null}
-        {asksText ? (
-          <Button
-            size="sm"
-            variant="primary"
-            loading={Boolean(sending)}
-            disabled={!text.trim()}
-            onClick={() => void answer(text.trim())}
-          >
-            Send answer
+          <Button size="sm" variant="ghost" disabled={Boolean(sending)} onClick={() => setAsking(false)}>
+            Back
           </Button>
-        ) : !noteOpen && !result ? (
-          <button type="button" className="tk-note-toggle" onClick={() => setNoteOpen(true)}>
-            <Ic name="plus" size={12} />
-            Add a note
-          </button>
-        ) : null}
-      </div>
+          {result ? <OpenResult feed={feed} task={task} onFiles={onFiles} /> : null}
+        </div>
+      ) : (
+        <div className="tk-choices">
+          {choices.map((choice, index) => (
+            <Button
+              key={choice.id}
+              size="sm"
+              variant={index === 0 ? "primary" : "secondary"}
+              icon={index === 0 && !asksText ? "check" : undefined}
+              className="tk-choice"
+              loading={sending === choice.id}
+              disabled={Boolean(sending)}
+              onClick={() => void answer(choice.id, "")}
+            >
+              <span>
+                {choice.label}
+                {choice.detail ? <small>{choice.detail}</small> : null}
+              </span>
+            </Button>
+          ))}
+          {result ? <OpenResult feed={feed} task={task} onFiles={onFiles} /> : null}
+          {asksText ? (
+            <Button
+              size="sm"
+              variant="primary"
+              loading={Boolean(sending)}
+              disabled={!text.trim()}
+              onClick={() => void answer(text.trim())}
+            >
+              Send answer
+            </Button>
+          ) : null}
+        </div>
+      )}
       {error ? <InlineError>{error}</InlineError> : null}
     </section>
   );

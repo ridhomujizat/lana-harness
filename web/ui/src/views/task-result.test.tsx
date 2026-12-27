@@ -141,7 +141,7 @@ describe("a result that needs the owner", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ask for changes" }));
     expect(feed.decide).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("What should change?"), { target: { value: "Make it blue" } });
-    fireEvent.click(screen.getByRole("button", { name: "Ask for changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send changes" }));
     await waitFor(() => expect(feed.decide).toHaveBeenCalledWith(task, task.decisions[0], "reject", "Make it blue"));
   });
 
@@ -180,7 +180,7 @@ describe("a result that needs the owner", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change the plan" }));
     expect(feed.decide).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("What should change?"), { target: { value: "Add an icon" } });
-    fireEvent.click(screen.getByRole("button", { name: "Change the plan" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send changes" }));
     await waitFor(() => expect(feed.decide).toHaveBeenCalledWith(task, task.decisions[0], "revise_plan", "Add an icon"));
   });
 
