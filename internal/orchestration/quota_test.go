@@ -10,7 +10,10 @@ import (
 
 func TestQuotaReached(t *testing.T) {
 	wib := time.FixedZone("WIB", 7*3600)
-	now := time.Date(2026, 12, 27, 12, 28, 40, 0, wib)
+	laptop := time.Local
+	time.Local = wib
+	defer func() { time.Local = laptop }()
+	now := time.Date(2026, 12, 27, 12, 28, 40, 0, wib).UTC() // as the service passes it
 	at := func(day, h, m int) time.Time { return time.Date(2026, 12, day, h, m, 0, 0, wib) }
 	for _, c := range []struct {
 		diag string

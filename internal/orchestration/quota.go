@@ -44,7 +44,7 @@ func quotaReached(diag string, now time.Time) (bool, time.Time) {
 	if m == nil {
 		return true, time.Time{}
 	}
-	zone := now.Location()
+	zone := time.Local // The tool writes the clock of this laptop; the task keeps UTC.
 	if m[7] != "" {
 		if z, err := time.LoadLocation(m[7]); err == nil {
 			zone = z
