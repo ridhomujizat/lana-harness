@@ -11,6 +11,7 @@ import type {
   TaskState,
 } from "../api/orchestration";
 import type { BadgeTone } from "../ui/gr8r";
+import { duration } from "./workflow-common";
 
 /* Spec 99: the pure rules of the task views, shared by Projects and the
    Workbench. No React and no requests here. */
@@ -954,6 +955,30 @@ export function dayOf(at: string, now = Date.now()): string {
 export function clockOf(at: string): string {
   const date = new Date(at);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+/* The date and the time, such as "Dec 27, 10:13 AM". */
+export function dateTimeOf(at: string): string {
+  const ms = Date.parse(at);
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  return new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+/* When a run of a step ended and how long it took, or when it started. */
+export function attemptTime(attempt: Pick<TaskAttempt, "state" | "started_at" | "ended_at">): string {
+  const ended = dateTimeOf(attempt.ended_at);
+  if (!ended) {
+    const started = dateTimeOf(attempt.started_at);
+    return started && "Started " + started;
+  }
+  const word = attempt.state === "passed" ? "Done" : attempt.state === "canceled" ? "Stopped" : attempt.state === "failed" ? "Failed" : "Ended";
+  const took = attemptTook(attempt);
+  return word + " " + ended + (took && " · took " + took);
+}
+
+export function attemptTook(attempt: Pick<TaskAttempt, "started_at" | "ended_at">): string {
+  const ms = Date.parse(attempt.ended_at) - Date.parse(attempt.started_at);
+  return dateTimeOf(attempt.started_at) && ms >= 0 ? duration(ms) : "";
 }
 
 export const ACTION_LABEL: Record<TaskAction, string> = {

@@ -25,6 +25,8 @@ import {
   eventActor,
   eventView,
   timelineEvents,
+  attemptTime,
+  dateTimeOf,
   isOpen,
   nodeActions,
   nodeLook,
@@ -837,6 +839,9 @@ function NodeDetail({
   const [guidance, setGuidance] = useState("");
   // The attempt whose terminal is open.
   const [shown, setShown] = useState("");
+  /* The newest attempt shows open, the earlier ones closed, until the owner
+     changes that. */
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
   const attempts = attemptsOf(task, node.id);
   const attempt = attempts[0];
   const actions = nodeActions(task, node);
@@ -977,30 +982,47 @@ function NodeDetail({
       {attempts.length ? (
         <Section title={attempts.length === 1 ? "Attempt" : "Attempts"}>
           <ul className="tk-attempts">
-            {attempts.map((a) => (
-              <li key={a.id}>
-                <div className="tk-attempt-head">
-                  <b>Attempt {a.sequence}</b>
-                  <NodeStatus state={a.state} />
-                </div>
-                <dl>
-                  <Fact label="Agent" value={a.agent ? labelOf(a.agent) : ""} />
-                  <Fact label="Model" value={a.model} />
-                  <Fact label="Effort" value={effortName(a.effort ?? "")} />
-                  <Fact label="Provider" value={a.provider} />
-                  <Fact label="Account" value={a.account} />
-                  <LaptopFact id={a.device} />
-                  <Fact label="Why this agent" value={a.reason} />
-                  <Fact label="Usage" value={a.usage || "Unknown"} />
-                  <Fact label="Started" value={timeAgo(a.started_at)} />
-                </dl>
-                <div className="tk-node-acts">
-                  <ViewChanges feed={feed} task={task} attempt={a.id} ghost />
-                  {a !== attempt ? terminalButton(a, true) : null}
-                </div>
-                {a !== attempt && shown === a.id && feed.scope ? <StepTerminal scope={feed.scope} task={task} attempt={a} /> : null}
-              </li>
-            ))}
+            {attempts.map((a) => {
+              const open = folded[a.id] ?? a === attempt;
+              return (
+                <li key={a.id}>
+                  <button
+                    type="button"
+                    className="tk-attempt-head"
+                    aria-expanded={open}
+                    onClick={() => setFolded((now) => ({ ...now, [a.id]: !open }))}
+                  >
+                    <Ic name={open ? "chevron-down" : "chevron-right"} size={14} />
+                    <span className="tk-attempt-name">
+                      <b>Attempt {a.sequence}</b>
+                      <small>{attemptTime(a)}</small>
+                    </span>
+                    <NodeStatus state={a.state} />
+                  </button>
+                  {open ? (
+                    <div className="tk-attempt-body">
+                      <dl>
+                        <Fact label="Agent" value={a.agent ? labelOf(a.agent) : ""} />
+                        <Fact label="Model" value={a.model} />
+                        <Fact label="Effort" value={effortName(a.effort ?? "")} />
+                        <Fact label="Provider" value={a.provider} />
+                        <Fact label="Account" value={a.account} />
+                        <LaptopFact id={a.device} />
+                        <Fact label="Why this agent" value={a.reason} />
+                        <Fact label="Usage" value={a.usage || "Unknown"} />
+                        <Fact label="Started" value={dateTimeOf(a.started_at)} />
+                        <Fact label="Ended" value={dateTimeOf(a.ended_at)} />
+                      </dl>
+                      <div className="tk-node-acts">
+                        <ViewChanges feed={feed} task={task} attempt={a.id} ghost />
+                        {a !== attempt ? terminalButton(a, true) : null}
+                      </div>
+                      {a !== attempt && shown === a.id && feed.scope ? <StepTerminal scope={feed.scope} task={task} attempt={a} /> : null}
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         </Section>
       ) : null}

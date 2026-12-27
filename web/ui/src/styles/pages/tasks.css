@@ -884,7 +884,25 @@
 .tk-guide { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .tk-lines { padding-left: 16px; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.5; list-style: disc; }
 .tk-attempts > li + li { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--divider); }
-.tk-attempt-head { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); }
+.tk-attempt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.tk-attempt-head > svg { flex: none; color: var(--text-3); }
+.tk-attempt-head:hover > svg { color: var(--text); }
+.tk-attempt-name { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; }
+.tk-attempt-name small { color: var(--text-3); font-size: var(--fs-xs); white-space: normal; }
+.tk-attempt-body { padding: 4px 0 2px 22px; }
 
 /* Activity timeline (D7, WG) */
 .tk-timeline-wrap {

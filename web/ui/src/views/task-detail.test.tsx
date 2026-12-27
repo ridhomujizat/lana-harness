@@ -14,6 +14,7 @@ import { ApiError } from "../api/client";
 import { __setDevicesForTest } from "../api/devices";
 import type { Device } from "../api/devices";
 import { normalizeTask, previewTaskAction } from "../api/orchestration";
+import { dateTimeOf } from "./task-model";
 import type { Impact, Task } from "../api/orchestration";
 import { InlineTaskCard } from "./task-card";
 import { TaskDetail } from "./task-detail";
@@ -407,6 +408,31 @@ describe("controls", () => {
     await waitFor(() =>
       expect(feed.act).toHaveBeenCalledWith(t, { action: "revise_plan", message: "Skip the review", preview_id: "p1" })
     );
+  });
+
+  it("folds the attempts, and says when each one ended", () => {
+    const row = (over: object) => ({ node_id: "query", agent: "claude-code", model: "opus", ...over });
+    const t = task({
+      attempts: [
+        row({ id: "a1", sequence: 1, state: "canceled", started_at: "2026-12-27T03:05:00Z", ended_at: "2026-12-27T03:06:30Z" }),
+        row({ id: "a2", sequence: 2, state: "completed", started_at: "2026-12-27T03:07:00Z", ended_at: "2026-12-27T03:13:00Z" }),
+        row({ id: "a3", sequence: 3, state: "running", started_at: "2026-12-27T03:24:00Z" }),
+      ],
+    });
+    render(<Detail feed={feedOf([t])} task={t} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Steps" }));
+    fireEvent.click(within(screen.getByRole("list", { name: /Steps of/ })).getByRole("button", { name: /Filtered query/ }));
+    const [newest, done, stopped] = screen.getAllByRole("button", { name: /^Attempt \d/ });
+    const at = (iso: string) => dateTimeOf(iso);
+    expect(newest!.textContent).toContain("Started " + at("2026-12-27T03:24:00Z"));
+    expect(done!.textContent).toContain("Done " + at("2026-12-27T03:13:00Z") + " · took 6 m 00 s");
+    expect(stopped!.textContent).toContain("Stopped " + at("2026-12-27T03:06:30Z") + " · took 1 m 30 s");
+    expect([newest, done, stopped].map((b) => b!.getAttribute("aria-expanded"))).toEqual(["true", "false", "false"]);
+    fireEvent.click(done!);
+    expect(done!.getAttribute("aria-expanded")).toBe("true");
+    expect(within(done!.closest("li")!).getByText("Ended")).toBeTruthy();
+    fireEvent.click(newest!);
+    expect(newest!.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("does not skip a step without a reason", async () => {
