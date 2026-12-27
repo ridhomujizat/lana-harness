@@ -394,6 +394,19 @@ func ClassifyActivationIntent(ownerMessage, goal string, hasActiveTask bool) Int
 	if raw == "" {
 		return IntentDecision{Activate: false, Action: "none", Reason: "empty owner message"}
 	}
+	// "/lana-task …" is the owner's own command in the Workbench: nothing to
+	// guess, whatever words follow it.
+	command, rest := cutTaskCommand(raw)
+	if command {
+		// Only the bare word cancels: "cancel button in the form" is work.
+		switch strings.ToLower(rest) {
+		case "batalkan", "batalkan task", "cancel", "cancel task", "cancel this task":
+			if hasActiveTask {
+				return IntentDecision{Activate: true, Action: "cancel", Reason: "explicit cancel request"}
+			}
+		}
+		return startIntent(goal)
+	}
 	lower := strings.ToLower(raw)
 
 	// Reject quoted examples, markdown/code blocks, tool outputs, documentation snippets.
@@ -444,6 +457,9 @@ func ClassifyActivationIntent(ownerMessage, goal string, hasActiveTask bool) Int
 		"pakai task lana", "gunakan task lana", "buat task lana", "jalankan dengan task lana",
 		"use lana task", "use a lana task", "start a lana task", "run as a lana task",
 		"make this a lana task", "track this with lana", "lana task for", "lana task untuk",
+		"mulai task lana", "jalankan task lana", "mulai lana task", "pakai lana task",
+		"gunakan lana task", "buat lana task", "jalankan lana task",
+		"start lana task", "create a lana task", "create lana task",
 	}
 	matched := false
 	for _, trig := range explicitTriggers {
@@ -451,6 +467,9 @@ func ClassifyActivationIntent(ownerMessage, goal string, hasActiveTask bool) Int
 			// Ensure trigger is not merely quoted inside a sentence like: The docs say "use lana task".
 			if isInsideQuotes(lower, trig) {
 				return IntentDecision{Activate: false, Action: "none", Reason: "trigger phrase appears inside quotes"}
+			}
+			if refusedBefore(lower, trig) {
+				return IntentDecision{Activate: false, Action: "none", Reason: "explicit negation"}
 			}
 			matched = true
 			break
@@ -465,7 +484,12 @@ func ClassifyActivationIntent(ownerMessage, goal string, hasActiveTask bool) Int
 		return IntentDecision{Activate: false, Action: "none", Reason: "no explicit request for managed Lana orchestration"}
 	}
 
-	// Check if goal/reference is ambiguous ("ini"/"this" with no resolved goal).
+	return startIntent(goal)
+}
+
+// startIntent starts a task, or asks what it is about when the goal is only
+// "ini"/"this".
+func startIntent(goal string) IntentDecision {
 	resolvedGoal := strings.TrimSpace(goal)
 	if resolvedGoal == "" || strings.EqualFold(resolvedGoal, "ini") || strings.EqualFold(resolvedGoal, "this") || strings.EqualFold(resolvedGoal, "it") {
 		return IntentDecision{
@@ -476,6 +500,37 @@ func ClassifyActivationIntent(ownerMessage, goal string, hasActiveTask bool) Int
 		}
 	}
 	return IntentDecision{Activate: true, Action: "start", Reason: "explicit owner request"}
+}
+
+// taskCommand is the slash command that starts a Lana task in the Workbench.
+const taskCommand = "/lana-task"
+
+// cutTaskCommand reports whether the message is the /lana-task command, and
+// returns the text after it.
+func cutTaskCommand(message string) (bool, string) {
+	if len(message) < len(taskCommand) || !strings.EqualFold(message[:len(taskCommand)], taskCommand) {
+		return false, ""
+	}
+	rest := message[len(taskCommand):]
+	if rest != "" && !strings.ContainsAny(rest[:1], " \t\r\n") {
+		return false, ""
+	}
+	return true, strings.TrimSpace(rest)
+}
+
+// refusedBefore reports whether the words right before the trigger turn it
+// into a refusal ("jangan mulai task lana") or a how-to question.
+func refusedBefore(s, trigger string) bool {
+	before := strings.TrimSpace(s[:strings.Index(s, trigger)])
+	for _, word := range []string{
+		"jangan", "jangan dulu", "tidak usah", "gak usah", "ga usah", "nggak usah", "tidak perlu", "belum",
+		"don't", "dont", "do not", "never", "cara", "how to", "how do i",
+	} {
+		if before == word || strings.HasSuffix(before, " "+word) {
+			return true
+		}
+	}
+	return false
 }
 
 func isInsideQuotes(s, substr string) bool {

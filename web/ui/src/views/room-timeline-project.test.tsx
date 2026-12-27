@@ -232,6 +232,42 @@ describe("Project chip (REQ-PJ-035)", () => {
     expect(payload).not.toHaveProperty("new_topic");
   });
 
+  it("offers /task in a project chat and leaves the draft ready for the work", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [segment({ session_id: "s_web", project: "postmen" })],
+      has_more: false,
+    });
+
+    render(<RoomView room={room()} />);
+    await screen.findByRole("button", { name: "Project · Postmen" });
+
+    const input = screen.getByLabelText("Message dana") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "/task" } });
+    expect(await screen.findByRole("option", { name: "Lana task /task" })).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("/task ");
+    expect(screen.queryByRole("listbox", { name: "Commands" })).toBeNull();
+
+    fireEvent.change(input, { target: { value: "/task fix the export" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => {
+      expect(vi.mocked(sendToRoom).mock.calls[0]?.[1]).toEqual({ text: "/task fix the export" });
+    });
+  });
+
+  it("does not offer /task outside a project", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [segment({ session_id: "s_web", project: "" })],
+      has_more: false,
+    });
+
+    render(<RoomView room={room()} />);
+    const input = (await screen.findByLabelText("Message dana")) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "/task" } });
+    expect(await screen.findByRole("option", { name: "Background tasks /tasks" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Lana task /task" })).toBeNull();
+  });
+
   it("arms the next topic for a project picked from the panel and sends its id with new_topic", async () => {
     vi.mocked(roomSegments).mockResolvedValue({
       segments: [segment({ session_id: "s_web", project: "" })],

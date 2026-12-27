@@ -930,61 +930,6 @@ export function RoomView({
     }
   }, [draft]);
 
-  /* The slash command menu (owner 2026-11-11). */
-  const slashCommands: SlashCommand[] = [
-    {
-      name: "new",
-      title: "New session",
-      description: "Start a fresh session",
-      icon: "square-pen",
-      group: "Session",
-      run: () => setNewTopic(true),
-    },
-    {
-      name: "compact",
-      title: "Compact",
-      description: "Summarize and continue",
-      icon: "minimize-2",
-      group: "Session",
-      run: () => void compactNow(),
-    },
-  ];
-  if (team) {
-    if (mentionNames.length) {
-      slashCommands.push({
-        name: "mention",
-        title: "Mention an agent",
-        description: "Choose a teammate",
-        icon: "at-sign",
-        run: openMentions,
-      });
-    }
-    slashCommands.push({
-      name: "discuss",
-      title: "Discuss",
-      description: "Discuss the next message",
-      icon: "messages-square",
-      group: "Work",
-      run: () => setDiscuss(true),
-    });
-  } else {
-    /* Composer redesign: /tasks opens the background task panel. */
-    slashCommands.push({
-      name: "tasks",
-      title: "Background tasks",
-      description: "View background tasks",
-      icon: "square-terminal",
-      group: "Work",
-      run: () => setTasksOpen(true),
-    });
-  }
-  const slash = useSlashMenu(draft, setDraft, slashCommands);
-  useLayoutEffect(() => {
-    if (slash.open) {
-      document.getElementById(slash.id + "-" + slash.index)?.scrollIntoView?.({ block: "nearest" });
-    }
-  }, [slash.id, slash.index, slash.open]);
-
   const loadEvents = useCallback(async (ids: string[]) => {
     if (ids.length === 0) {
       return;
@@ -1127,6 +1072,74 @@ export function RoomView({
   const currentSegmentProject = lastSegment ? lastSegment.project || "" : "";
   const fixedProject = hasProjectProp ? project || "" : currentSegmentProject;
   const displayProject = armedProject !== null ? armedProject : fixedProject;
+
+  /* The slash command menu (owner 2026-11-11). */
+  const slashCommands: SlashCommand[] = [
+    {
+      name: "new",
+      title: "New session",
+      description: "Start a fresh session",
+      icon: "square-pen",
+      group: "Session",
+      run: () => setNewTopic(true),
+    },
+    {
+      name: "compact",
+      title: "Compact",
+      description: "Summarize and continue",
+      icon: "minimize-2",
+      group: "Session",
+      run: () => void compactNow(),
+    },
+  ];
+  if (team) {
+    if (mentionNames.length) {
+      slashCommands.push({
+        name: "mention",
+        title: "Mention an agent",
+        description: "Choose a teammate",
+        icon: "at-sign",
+        run: openMentions,
+      });
+    }
+    slashCommands.push({
+      name: "discuss",
+      title: "Discuss",
+      description: "Discuss the next message",
+      icon: "messages-square",
+      group: "Work",
+      run: () => setDiscuss(true),
+    });
+  } else {
+    if (displayProject) {
+      /* The owner writes the work after it and sends it; the agent starts the
+         Lana task. */
+      slashCommands.push({
+        name: "task",
+        title: "Lana task",
+        description: "Start a Lana task on the board",
+        icon: "list-checks",
+        group: "Work",
+        run: (retained) => setDraft("/task " + retained),
+      });
+    }
+    /* Composer redesign: /tasks opens the background task panel. */
+    slashCommands.push({
+      name: "tasks",
+      title: "Background tasks",
+      description: "View background tasks",
+      icon: "square-terminal",
+      group: "Work",
+      run: () => setTasksOpen(true),
+    });
+  }
+  const slash = useSlashMenu(draft, setDraft, slashCommands);
+  useLayoutEffect(() => {
+    if (slash.open) {
+      document.getElementById(slash.id + "-" + slash.index)?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [slash.id, slash.index, slash.open]);
+
   const projectsById = useMemo(() => {
     const map: Record<string, Project> = {};
     for (const entry of projects) {

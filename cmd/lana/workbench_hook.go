@@ -159,7 +159,7 @@ func workbenchHookText(id, root string) string {
 		"{type,title,x_label,y_label,series:[{name,points:[{x,y,r,label}]}]}; heatmap\n" +
 		"takes {type,title,rows,cols,values:[[...]]}. Keep a chart under 400 points.\n" +
 		"When the owner explicitly asks to use Lana tasks for their work (for example,\n" +
-		"\"Pakai task Lana untuk ini\" or \"Use Lana task for this\"), call `lana_task_choices`\n" +
+		"\"Pakai task Lana untuk ini\", \"Use Lana task for this\" or /lana-task), call `lana_task_choices`\n" +
 		"to see available Lana agents and invoke `lana_task_start` with the resolved goal,\n" +
 		"constraints, references and optional multi-step breakdown. When you complete the\n" +
 		"step assigned to this session, report your summary and evidence via\n" +

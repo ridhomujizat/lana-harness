@@ -7,6 +7,18 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+### Added
+
+- `/lana-task` in Claude Code inside the Workbench starts a Lana task, with the work after it or from the conversation.
+  Lana installs it together with the Workbench hooks. In a project chat, `/task` does the same.
+
+### Fixed
+
+- Lana now also understands "mulai task lana", "pakai Lana task" and "start Lana task" in the Workbench, and no longer
+  takes "jangan mulai task lana" or a how-to question for a request.
+- A Lana task started in the Workbench can now name the model and effort of each step, such as Claude Code with Sonnet.
+  Such a step runs in a worker of its own, not in the pane.
+
 ## [0.7.0-beta.1] - 2026-12-27
 
 This version changes the database (schema 14 to 17). An older Lana cannot open the data folder afterwards. The update
