@@ -885,6 +885,9 @@ type ActivationStep struct {
 	Agent           string      `json:"agent,omitempty"`
 	Profile         string      `json:"profile,omitempty"`
 	Laptop          string      `json:"laptop,omitempty"` // id or name of a linked laptop
+	Model           string      `json:"model,omitempty"`
+	Effort          string      `json:"effort,omitempty"`
+	Approval        string      `json:"approval,omitempty"` // what the owner approves before the next steps start
 	DependsOn       []string    `json:"depends_on,omitempty"`
 	ScopePaths      []string    `json:"scope_paths,omitempty"`
 	ExpectedOutputs []string    `json:"expected_outputs,omitempty"`

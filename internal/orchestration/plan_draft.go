@@ -25,21 +25,23 @@ type planDraft struct {
 	Steps    []ActivationStep `json:"steps"`
 	// Proof maps a requested proof to the step that records it.
 	Proof proofSteps `json:"proof"`
-	// Review places the final review on a linked laptop. Lana adds it itself
-	// when it is empty.
+	// Review names the reviewer that the owner wants, its model and its laptop.
+	// Lana chooses the reviewer itself when it is empty.
 	Review *struct {
 		Profile string `json:"profile"`
 		Laptop  string `json:"laptop"`
+		Model   string `json:"model"`
+		Effort  string `json:"effort"`
 	} `json:"review"`
 }
 
 // withReview returns the steps, with the review that the lead placed after them.
 func (d planDraft) withReview(title string) []ActivationStep {
-	if d.Review == nil || strings.TrimSpace(d.Review.Profile) == "" || strings.TrimSpace(d.Review.Laptop) == "" {
+	if d.Review == nil || strings.TrimSpace(d.Review.Profile) == "" {
 		return d.Steps
 	}
 	review := ActivationStep{
-		ID: "review", Title: "Review", Kind: "review", Profile: d.Review.Profile, Laptop: d.Review.Laptop,
+		ID: "review", Title: "Review", Kind: "review", Profile: d.Review.Profile, Laptop: d.Review.Laptop, Model: d.Review.Model, Effort: d.Review.Effort,
 		Goal: "Independently verify combined candidate changes for: " + title,
 	}
 	for _, st := range d.Steps {
@@ -89,7 +91,7 @@ func (s *Service) addPlanningStep(ctx context.Context, scope Scope, task *Task, 
 	var workers []string
 	var offered []ChoiceCatalogItem
 	add := func(c ChoiceCatalogItem) {
-		workers = append(workers, fmt.Sprintf("- %s: %s (%s)", c.ID, c.Name, c.Executor))
+		workers = append(workers, fmt.Sprintf("- %s: %s (%s)%s", c.ID, c.Name, c.Executor, planModels(c)))
 	}
 	first := task.Plan.Nodes[work]
 	for _, c := range catalog {
@@ -146,7 +148,7 @@ func (s *Service) useCoordinatorModel(ctx context.Context, scope Scope, task *Ta
 			rp := st.RolePolicies[n.Role]
 			return st.ID == n.StageID && rp != nil && len(rp.Choices) > 0
 		})
-		if n.ProfileID != lead.ProfileID || n.Pinned || chosen && n.Kind != planNodeKind {
+		if n.ProfileID != lead.ProfileID || n.Pinned || n.ModelID != "" || n.Effort != "" || chosen && n.Kind != planNodeKind {
 			continue
 		}
 		n.ProviderID, n.ModelID, n.Effort = task.CoordinatorProviderID, task.CoordinatorModelID, task.CoordinatorEffort
@@ -177,6 +179,24 @@ func (s *Service) planLaptops(ctx context.Context, workspace string, catalog []C
 	return lines
 }
 
+// planModels lists the models of a worker, for an owner who names one. An agent
+// with a whole catalog takes any of them, so only its size is worth the space.
+func planModels(c ChoiceCatalogItem) string {
+	var ids []string
+	for _, m := range c.Models {
+		if m.Available {
+			ids = append(ids, m.ID)
+		}
+	}
+	switch {
+	case len(ids) == 0:
+		return ""
+	case len(ids) > 30:
+		return fmt.Sprintf(", %d models by exact id, such as %s", len(ids), ids[0])
+	}
+	return ", models: " + strings.Join(ids, ", ")
+}
+
 func planInstructions(workers []string, task *Task, repos, laptops []string) string {
 	var b strings.Builder
 	b.WriteString(`You are the lead. Only plan: read the project, change no file, start no agent and do none of the work yourself.
@@ -186,6 +206,11 @@ Follow the owner's wishes about how to split the work and who does what, also wh
 Workers (use the id before the colon as profile):
 `)
 	b.WriteString(strings.Join(workers, "\n"))
+	b.WriteString(`
+
+Only when the request names a model for a step, or asks for different or better models, add "model" with a model listed for that worker, and "effort" (low, medium, high) when the request asks for it. Leave both out otherwise.
+Only when the request names who reviews, or with which model, add "review":{"profile":"worker id","model":"model id"} next to steps. It should not be the agent that did the work.
+Only when the request says that the owner must approve or confirm a result before the work goes on, such as a design, make that result its own step and add "approval" with a short question for the owner, in the owner's language. Every step that builds on it must depend on it.`)
 	if len(laptops) > 0 {
 		b.WriteString("\n\nThese linked laptops can also run a step. Only when the request asks for one of them, add \"laptop\" with the id before the colon to that step, and give it one of the workers listed there. Lana moves the files both ways. The final review runs on this laptop. Only when the request wants the review on a linked laptop too, add \"review\":{\"profile\":\"reviewer id\",\"laptop\":\"laptop id\"} next to steps, with one of the reviewers listed there, and not the agent that did the work when there is another one.\n" + strings.Join(laptops, "\n"))
 	}

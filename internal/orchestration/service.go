@@ -1511,6 +1511,8 @@ func (s *Service) planNodeFromActivationStep(
 		reqChoice = strings.TrimSpace(st.Agent)
 	}
 	var resolvedID, resolvedProfile, resolvedExecutor string
+	model, effort := strings.TrimSpace(st.Model), strings.TrimSpace(st.Effort)
+	provider := ""
 	if reqChoice != "" {
 		if len(catalog) > 0 {
 			m, ok := canonicalProfileMatch(catalog, reqChoice)
@@ -1520,6 +1522,15 @@ func (s *Service) planNodeFromActivationStep(
 			resolvedID = m.ID
 			resolvedProfile = m.ProfileID
 			resolvedExecutor = m.Executor
+			if err := validateChoiceModelAndAccount(StageChoice{ID: m.ID, ProfileID: m.ProfileID, ModelID: model}, m, s.LocalDeviceID()); err != nil {
+				return PlanNode{}, err
+			}
+			if err := validateChoiceEffort(m, "", model, effort); err != nil {
+				return PlanNode{}, err
+			}
+			if info, ok := choiceModel(m, "", model); ok && model != "" {
+				model, provider = info.ID, info.ProviderID
+			}
 		} else {
 			resolvedID = reqChoice
 			resolvedProfile = reqChoice
@@ -1582,6 +1593,10 @@ func (s *Service) planNodeFromActivationStep(
 	if deps == nil {
 		deps = []string{}
 	}
+	checks := slices.Clone(st.Checks)
+	if ask := strings.TrimSpace(st.Approval); ask != "" && kind == "work" {
+		checks = append(checks, StageGate{ID: "owner_approval", Kind: "human_approval", Name: capRunes(ask, 300), Required: true})
+	}
 	return PlanNode{
 		ID:                   stepID,
 		Title:                stepTitle,
@@ -1598,7 +1613,10 @@ func (s *Service) planNodeFromActivationStep(
 		ExpectedOutputs:      slices.Clone(st.ExpectedOutputs),
 		DependsOn:            deps,
 		AdoptedCallerSession: adoptedCaller,
-		Checks:               slices.Clone(st.Checks),
+		Checks:               checks,
+		ProviderID:           provider,
+		ModelID:              model,
+		Effort:               effort,
 	}, nil
 }
 

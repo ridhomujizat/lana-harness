@@ -188,11 +188,11 @@ func (t *Task) scheduleFinalReview(stages []Stage) bool {
 		return false
 	}
 	covered := map[string]bool{}
-	reviewer, profile, choice, device := t.Reviewer, "", "", ""
+	last := PlanNode{Assignee: t.Reviewer}
 	for _, n := range t.Plan.Nodes {
 		if n.Kind == "review" && n.State != NodeSkipped {
 			if n.Assignee != "" {
-				reviewer, profile, choice, device = n.Assignee, n.ProfileID, n.ChoiceID, n.DeviceID
+				last = n
 			}
 			for id := range ancestorNodes(t.Plan, n.ID) {
 				covered[id] = true
@@ -217,7 +217,7 @@ func (t *Task) scheduleFinalReview(stages []Stage) bool {
 	if !open {
 		return false
 	}
-	n := PlanNode{ID: newID("review"), Kind: "review", Title: "Review", Goal: t.Brief, StageID: findStageByKind(stages, StageReview, StageReview), State: NodePending, Role: RoleReviewer, Assignee: reviewer, ProfileID: profile, ChoiceID: choice, DeviceID: device, DependsOn: deps}
+	n := PlanNode{ID: newID("review"), Kind: "review", Title: "Review", Goal: t.Brief, StageID: findStageByKind(stages, StageReview, StageReview), State: NodePending, Role: RoleReviewer, Assignee: last.Assignee, ProfileID: last.ProfileID, ChoiceID: last.ChoiceID, DeviceID: last.DeviceID, ProviderID: last.ProviderID, ModelID: last.ModelID, Effort: last.Effort, DependsOn: deps}
 	t.Plan.Nodes = append(t.Plan.Nodes, n)
 	for _, id := range deps {
 		t.Plan.Edges = append(t.Plan.Edges, PlanEdge{From: id, To: n.ID, Kind: EdgeOrder})

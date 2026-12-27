@@ -354,3 +354,57 @@ func TestPlanDraftPlacesTheReviewOnALinkedLaptop(t *testing.T) {
 		}
 	}
 }
+
+// The owner says in the request which model does what, and what to approve.
+func TestPlanDraftTakesModelsAndApprovals(t *testing.T) {
+	reg := NewAdapterRegistry()
+	reg.Register(newFakeAdapter("lead", fullCaps(false), nil))
+	for _, id := range []string{"claude-code", "codex"} {
+		reg.Register(NewCLIAdapter(id, id, "sh", fullCaps(false), nil))
+	}
+	s := NewService(ServiceOptions{LocalDeviceID: "here", Adapters: reg, EvidenceHome: t.TempDir(), DisableAutoExec: true})
+	t.Cleanup(s.Close)
+	scope := taskActionScope(t, s)
+	catalog, err := s.ListChoices(t.Context(), scope, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	drafted := func(model, review string) (Task, error) {
+		task, err := s.CreateTask(t.Context(), scope, "owner", CreateTaskRequest{Title: "App", Brief: "Make an app", Coordinator: "lead", DraftPlan: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := parsePlanDraft("```lana-plan\n" + `{"steps":[{"id":"design","title":"Design","goal":"Draw it","profile":"claude-code","model":"` + model + `","approval":"Setuju dengan desainnya?","scope_paths":["design"]},{"id":"build","title":"Build","goal":"Build it","profile":"codex","depends_on":["design"],"scope_paths":["app"]}]` + review + "}\n```")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task, s.applyPlanDraft(t.Context(), scope, &task, d, time.Now())
+	}
+	task, err := drafted("opus", `,"review":{"profile":"claude-code","model":"sonnet"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(id string) *PlanNode { return &task.Plan.Nodes[findNodeIndex(task.Plan.Nodes, id)] }
+	if n := at("design"); n.ModelID != "opus" || len(n.Checks) != 1 || n.Checks[0].Kind != "human_approval" {
+		t.Fatalf("design %+v", n)
+	}
+	if n := at("review"); n.ProfileID != "claude-code" || n.ModelID != "sonnet" || n.DeviceID != "" || !slices.Equal(n.DependsOn, []string{"build"}) {
+		t.Fatalf("review %+v", n)
+	}
+	if n := at("build"); n.ModelID != "" || len(n.Checks) != 0 {
+		t.Fatalf("build %+v", n)
+	}
+
+	// The finished design waits for the owner. A no sends it back.
+	at("design").State = NodePassed
+	var events []Event
+	if !task.askStepApproval(nil, &events, time.Now()) || task.State != TaskNeedsInput || !strings.Contains(task.Reason, "Setuju dengan desainnya?") {
+		t.Fatalf("no question: %s %q", task.State, task.Reason)
+	}
+
+	claude, _ := canonicalProfileMatch(catalog, "claude-code")
+	claude.Models = []ChoiceModelInfo{{ID: "opus", Available: true}, {ID: "old"}, {ID: "sonnet", Available: true}}
+	if got := planModels(claude); got != ", models: opus, sonnet" {
+		t.Fatalf("models %q", got)
+	}
+}
