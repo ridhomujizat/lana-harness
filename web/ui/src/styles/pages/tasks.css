@@ -1044,8 +1044,16 @@
   margin-top: 2px;
 }
 
-/* The agent gets its own row above the buttons. */
-.tk-quota-pick { flex: 1 0 100%; }
+/* An agent without quota: its own tinted box, so that it does not read as one
+   more line of the list above it. */
+.tk-decision.tk-quota { gap: 10px; padding: 14px; border-color: color-mix(in srgb, var(--amber) 35%, transparent); background: var(--amber-soft); }
+.tk-quota h3 { display: flex; align-items: center; gap: 8px; font-size: var(--fs-md); }
+.tk-quota h3 .tk-glyph { flex: none; color: var(--amber); }
+.tk-quota p { color: var(--text); }
+.tk-quota-when { display: flex; align-items: center; gap: 6px; }
+.tk-quota-when > svg { flex: none; color: var(--amber); }
+.tk-quota-pick { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.tk-quota-pick > .field { flex: 1 1 200px; min-width: 0; }
 
 /* A choice can be a whole sentence: it wraps instead of spilling out. */
 .tk-choice.btn { min-width: 0; height: auto; min-height: var(--h-sm); padding-block: 4px; text-align: left; white-space: normal; }

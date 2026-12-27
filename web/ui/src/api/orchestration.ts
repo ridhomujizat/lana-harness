@@ -127,6 +127,8 @@ export interface TaskDecision {
   node_id: string;
   candidate: string;
   uncommitted_files: number;
+  /* When Lana continues by itself, for an agent without quota. */
+  resume_at?: string;
   pending: boolean;
   choices: DecisionChoice[];
   response: string;
@@ -642,7 +644,7 @@ function normalizeDecision(value: unknown): TaskDecision {
   const state = str(r.status, r.state);
   return {
     id: str(r.id),
-    title: str(r.title, DECISION_TITLE[str(r.action, r.kind)], r.action === "evidence_missing" ? "Proof is missing" : r.action, "Decision needed"),
+    title: str(r.title, /^.+? has no quota left/.exec(r.kind === "quota" ? str(r.reason) : "")?.[0], DECISION_TITLE[str(r.action, r.kind)], r.action === "evidence_missing" ? "Proof is missing" : r.action, "Decision needed"),
     reason: str(r.reason),
     affects: str(r.affected_output, r.affects),
     kind: r.action === "review_not_converging" || r.action === "done_when_change" || r.action === "done_when_owner" || r.action === "evidence_missing"
@@ -652,6 +654,7 @@ function normalizeDecision(value: unknown): TaskDecision {
     node_id: str(r.node_id),
     candidate: str(r.candidate_ref, r.candidate),
     uncommitted_files: Math.max(0, Math.floor(num(r.uncommitted_files, num(rec(r.details).uncommitted_files)))),
+    resume_at: str(r.resume_at),
     pending: state ? state === "pending" || state === "open" : !response,
     choices: list(r.choices)
       /* "reassign" needs a chosen agent. Without one the server just runs the

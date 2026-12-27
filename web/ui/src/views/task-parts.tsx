@@ -1,6 +1,6 @@
 import { isReviewDecision, ReviewDecision } from "./task-review-decision";
 import { OpenResult } from "./task-result";
-import { QuotaAgents } from "./task-quota";
+import { QuotaDecision } from "./task-quota";
 import { TaskProof } from "./task-proof";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
@@ -409,9 +409,7 @@ export function DecisionCard({
   const changes = planApproval ? "revise_plan" : ["result_approval", "gate_approval", "step_stopped"].includes(decision.kind) ? "reject" : "";
   const [asking, setAsking] = useState(false);
 
-  const quota = decision.kind === "quota";
-
-  const answer = async (response: string, comment?: string, agent?: string) => {
+  const answer = async (response: string, comment?: string) => {
     if (sending) return;
     if (response === changes && !comment) {
       setAsking(true);
@@ -420,7 +418,7 @@ export function DecisionCard({
     setSending(response);
     setError("");
     try {
-      await (agent ? feed.decide(task, decision, response, comment, agent) : feed.decide(task, decision, response, comment));
+      await feed.decide(task, decision, response, comment);
     } catch (err) {
       setError(taskErrorText(err));
     } finally {
@@ -428,6 +426,7 @@ export function DecisionCard({
     }
   };
 
+  if (decision.kind === "quota") return <QuotaDecision task={task} feed={feed} decision={decision} />;
   if (isReviewDecision(decision)) return <ReviewDecision task={task} feed={feed} decision={decision} />;
 
   /* A question about one step shows the proof of that step, not what later
@@ -468,22 +467,12 @@ export function DecisionCard({
         </div>
       ) : (
         <div className="tk-choices">
-          {quota ? (
-            <QuotaAgents
-              scope={feed.scope}
-              task={task}
-              decision={decision}
-              busy={Boolean(sending)}
-              sending={sending === "reassign"}
-              onPick={(agent) => void answer("reassign", "", agent)}
-            />
-          ) : null}
           {choices.map((choice, index) => (
             <Button
               key={choice.id}
               size="sm"
-              variant={index === 0 && !quota ? "primary" : "secondary"}
-              icon={index === 0 && !asksText && !quota ? "check" : undefined}
+              variant={index === 0 ? "primary" : "secondary"}
+              icon={index === 0 && !asksText ? "check" : undefined}
               className="tk-choice"
               loading={sending === choice.id}
               disabled={Boolean(sending)}

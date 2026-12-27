@@ -196,12 +196,12 @@ describe("TaskGraph in the detail", () => {
     const t = task({
       state: "needs_input",
       plan: { ...base.plan, nodes: base.plan.nodes.map((n) => (n.id === "format" ? { ...n, assignee: "antigravity" } : n)) },
-      decisions: [{ id: "d1", node_id: "format", kind: "quota", action: "quota_reached", reason: "Antigravity has no quota left. Lana continues it at 13:16.", choices: ["retry", "reassign", "cancel"] }],
+      decisions: [{ id: "d1", node_id: "format", kind: "quota", action: "quota_reached", reason: "Antigravity has no quota left, so step \"CSV format\" stopped.", resume_at: new Date(new Date().setHours(13, 16, 0, 0)).toISOString(), choices: ["retry", "reassign", "cancel"] }],
     });
     const feed = feedOf([t]);
     render(<Detail feed={feed} task={t} />);
-    expect(screen.getAllByText("An agent has no quota left").length).toBeGreaterThan(0);
-    expect(screen.getByText(/Lana continues it at 13:16/)).toBeTruthy();
+    const card = screen.getByRole("region", { name: "Decision: Antigravity has no quota left" });
+    expect(card.textContent).toMatch(/Stopped at the step CSV format.*Continues by itself at 0?1:16|Stopped at the step CSV format.*Continues by itself at 13:16/);
     /* The agent that already works on the task comes first. */
     fireEvent.click(await screen.findByRole("button", { name: "Use Claude Code" }));
     await waitFor(() => expect(feed.decide).toHaveBeenCalledWith(t, expect.objectContaining({ id: "d1" }), "reassign", "", "claude-code"));
