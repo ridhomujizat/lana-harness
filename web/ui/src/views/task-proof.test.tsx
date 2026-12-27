@@ -387,6 +387,16 @@ it.each([["Try again", "retry"], ["Continue without it", "waive"], ["Cancel task
   }
 );
 
+it("shows only the proof of the step that a question is about", () => {
+  const t = normalizeTask({ ...base,
+    evidence_requests: [{ id: "later", kind: "image", description: "the running app", node_id: "later-step" }],
+    evidence: evidence.map((e) => ({ ...e, node_id: "design" })),
+    decisions: [{ id: "g", kind: "gate_approval", action: "approve_gate", node_id: "design", choices: ["approve", "reject"], status: "pending" }] });
+  render(<DecisionCard task={t} feed={feed(t)} decision={t.decisions[0]!} />);
+  expect(button("Open Filter dialog")).toBeTruthy();
+  expect(screen.queryByText(/the running app/)).toBeNull();
+});
+
 it("requests more proof after Done and keeps the description on a failed submission", async () => {
   const f = feed();
   vi.mocked(f.act).mockRejectedValueOnce(new Error("Offline")).mockResolvedValue(task);

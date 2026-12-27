@@ -428,6 +428,9 @@ export function DecisionCard({
 
   if (isReviewDecision(decision)) return <ReviewDecision task={task} feed={feed} decision={decision} />;
 
+  /* A question about one step shows the proof of that step, not what later
+     steps still have to bring. */
+  const proofStep = (task.evidence ?? []).some((item) => item.node_id === decision.node_id) ? decision.node_id : undefined;
   return (
     <section className={cn("tk-decision", plain && "is-plain")} aria-label={"Decision: " + decision.title}>
       <h3>{heading}</h3>
@@ -453,7 +456,7 @@ export function DecisionCard({
           <Textarea rows={2} autoFocus value={text} onChange={(event) => setText(event.target.value)} />
         </Field>
       ) : null}
-      <TaskProof mode="decision" feed={feed} task={task} />
+      <TaskProof mode="decision" feed={feed} task={task} node={proofStep} />
       <div className="tk-choices">
         {choices.map((choice, index) => (
           <Button
