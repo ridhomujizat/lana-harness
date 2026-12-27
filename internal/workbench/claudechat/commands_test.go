@@ -155,7 +155,7 @@ func TestCommandsCache(t *testing.T) {
 	resetCommands(t)
 	home := t.TempDir()
 	cwd := t.TempDir()
-	commandsTTL = 20 * time.Millisecond
+	commandsTTL = time.Hour
 
 	first := Commands(cwd, home)
 	if _, ok := findCommand(first, "added"); ok {
@@ -168,7 +168,7 @@ func TestCommandsCache(t *testing.T) {
 		t.Fatalf("cached list picked up a new command")
 	}
 
-	time.Sleep(30 * time.Millisecond)
+	commandsTTL = 0 // the window is over
 	if _, ok := findCommand(Commands(cwd, home), "added"); !ok {
 		t.Fatalf("expired cache did not pick up the new command")
 	}

@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -285,6 +287,8 @@ type resumeState struct {
 	// resumeID and model name the runtime session to resume; empty starts a
 	// new one.
 	resumeID, model string
+	// taskTool is the task tool fingerprint that session last received.
+	taskTool string
 	// switched reports that a stored runtime session of this runtime was
 	// dropped, so the runtime's live process must not be reused.
 	switched bool
@@ -317,7 +321,7 @@ func externalResume(events []core.SessionEvent, runtime, account string) resumeS
 			}
 			stored = true
 			if metaAccount == account {
-				st.resumeID, st.model = payload.ClaudeSessionID, payload.Model
+				st.resumeID, st.model, st.taskTool = payload.ClaudeSessionID, payload.Model, payload.TaskTool
 			} else {
 				st.resumeID, st.model = "", ""
 			}
@@ -331,6 +335,31 @@ func externalResume(events []core.SessionEvent, runtime, account string) resumeS
 	}
 	st.switched = stored && st.resumeID == ""
 	return st
+}
+
+// findSpec returns the spec named name.
+func findSpec(specs []core.ToolSpec, name string) (core.ToolSpec, bool) {
+	for _, spec := range specs {
+		if spec.Name == name {
+			return spec, true
+		}
+	}
+	return core.ToolSpec{}, false
+}
+
+// specFingerprint identifies one version of a tool's description and schema.
+func specFingerprint(spec core.ToolSpec) string {
+	sum := sha256.Sum256([]byte(spec.Description + "\x00" + string(spec.InputSchema)))
+	return hex.EncodeToString(sum[:8])
+}
+
+// taskToolUpdate gives a resumed Claude Code conversation the current task
+// tool. Claude Code replays the version a conversation loaded first, so after
+// an update of lana an old chat would say it cannot do what the tool now does.
+func taskToolUpdate(spec core.ToolSpec) string {
+	return "<tool-update>\nlana was updated since this conversation started. mcp__lana__" + spec.Name +
+		" now works as described here. This replaces the version you loaded before; call the tool with this input schema.\n\n" +
+		spec.Description + "\n\nInput schema:\n" + string(spec.InputSchema) + "\n</tool-update>"
 }
 
 // claudeToolNote tells Claude how lana's tools are named over MCP. tools are
@@ -415,6 +444,8 @@ type externalTurn struct {
 	// an account that failed before output leaves no session to resume or
 	// stick to (REQ-PAF-003).
 	pendingMeta *core.SystemMessage
+	// taskTool is the fingerprint of the task tool this turn offers.
+	taskTool string
 	// requested is the chain's requested value (API-CCT-008).
 	requested string
 	// content is set by the first text, thinking, or tool event.
@@ -542,7 +573,7 @@ func (x *externalTurn) handle(ev core.RuntimeEvent) {
 			x.pendingMeta = &core.SystemMessage{
 				V: core.PayloadVersion, Subtype: core.SystemSubtypeRuntime, Runtime: x.runtime,
 				ClaudeSessionID: ev.ClaudeSessionID, Model: ev.Model, Tools: ev.Tools, Version: ev.Version,
-				Account: x.metaAccount(),
+				Account: x.metaAccount(), TaskTool: x.taskTool,
 			}
 		}
 		if h := x.rn.reg.hooksExternal(); h.Tier != nil && ev.Tier != "" {
@@ -865,6 +896,8 @@ type externalPrep struct {
 	tools  []string
 	specs  []core.ToolSpec
 	system string
+	// owner is false when a note of lana started the turn (REQ-JBN-004).
+	owner bool
 }
 
 // externalPrepare stores the owner message with its <context> block and
@@ -943,7 +976,7 @@ func (rn *Runner) externalPrepare(ctx context.Context, x *externalTurn, initial 
 		prefix = append(prefix, core.ContentBlock{Kind: core.BlockText, Text: replyQuoteBlock(initial.replyTo)})
 	}
 	input.Content = append(prefix, input.Content...)
-	payload := core.UserMessage{V: core.PayloadVersion, Content: input.Content, ContextBlocks: len(prefix)}
+	payload := core.UserMessage{V: core.PayloadVersion, Content: input.Content, ContextBlocks: len(prefix), Runtime: initial.notice(), Job: initial.job}
 	if initial.replyTo != nil {
 		payload.ReplyTo = initial.replyTo
 	}
@@ -955,8 +988,8 @@ func (rn *Runner) externalPrepare(ctx context.Context, x *externalTurn, initial 
 		out.err = runtimeError(err)
 		return prep, out, false
 	}
-	out.owner = true
-	return externalPrep{input: input.Content, tools: tools, specs: specs, system: system}, out, true
+	out.owner = !initial.notice()
+	return externalPrep{input: input.Content, tools: tools, specs: specs, system: system, owner: out.owner}, out, true
 }
 
 // externalAccount returns the config of the account of target in runtime.
@@ -971,7 +1004,7 @@ func externalAccount(llm core.LLMRegistry, runtime, provider string) (core.Provi
 func (rn *Runner) externalAttempt(ctx context.Context, x *externalTurn, prep externalPrep, target core.LLMTarget) externalOutcome {
 	res := x.agent
 	runtime := x.runtime
-	out := externalOutcome{owner: true, specs: prep.specs, system: prep.system}
+	out := externalOutcome{owner: prep.owner, specs: prep.specs, system: prep.system}
 	account, ok := externalAccount(rn.reg.llm, runtime, target.Provider)
 	switch {
 	case !ok:
@@ -1018,6 +1051,15 @@ func (rn *Runner) externalAttempt(ctx context.Context, x *externalTurn, prep ext
 		}
 	}
 
+	taskTool, haveTaskTool := findSpec(prep.specs, OrchestrationTaskTool)
+	x.taskTool = ""
+	if haveTaskTool && runtime == llmcall.ClaudeCode {
+		x.taskTool = specFingerprint(taskTool)
+		if st.resumeID != "" && st.taskTool != x.taskTool {
+			input = append([]core.ContentBlock{{Kind: core.BlockText, Text: taskToolUpdate(taskTool)}}, input...)
+		}
+	}
+
 	// REQ-CCT-006: lana's tools over the loopback MCP host. A host that
 	// cannot serve leaves the runtime without lana's tools, with a note.
 	var openMCP func() (string, func(), error)
@@ -1026,7 +1068,7 @@ func (rn *Runner) externalAttempt(ctx context.Context, x *externalTurn, prep ext
 		// REQ-DKN-021, REQ-DKN-032: a tool sees an owner turn only for a root
 		// turn that stored an owner message, the same value captureEligible
 		// uses (REQ-MEM-010).
-		ownerTurn := !res.child
+		ownerTurn := !res.child && prep.owner
 		if err := host.Bind(rn.sessionID, prep.specs, rn.claudeToolCall(ctx, x.turnID, res, prep.tools, ownerTurn)); err != nil {
 			slog.Warn("lana tools are not available to the external runtime", "session_id", rn.sessionID, "runtime", runtime, "error", err)
 			x.append(core.KindSystemMessage, core.SystemMessage{V: core.PayloadVersion, Subtype: core.SystemSubtypeNote,

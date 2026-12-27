@@ -192,6 +192,12 @@ func (h *Host) sessionLocked(sessionID string) *session {
 	return s
 }
 
+// alwaysLoaded names the tools Claude Code must not defer behind its tool
+// search. A resumed conversation keeps the description a deferred tool had when
+// it was first loaded, so an old chat would never learn a new operation of the
+// task tool.
+var alwaysLoaded = map[string]bool{"orchestration_task": true}
+
 // Bind sets the session's tools and the call handler of its running turn. The
 // tool list replaces the previous one.
 func (h *Host) Bind(sessionID string, tools []core.ToolSpec, call core.RuntimeToolFunc) error {
@@ -234,7 +240,11 @@ func (h *Host) Bind(sessionID string, tools []core.ToolSpec, call core.RuntimeTo
 			continue
 		}
 		spec := want[name]
-		s.server.AddTool(&mcp.Tool{Name: name, Description: spec.Description, InputSchema: objectSchema(spec.InputSchema)}, h.handler(sessionID, name))
+		tool := &mcp.Tool{Name: name, Description: spec.Description, InputSchema: objectSchema(spec.InputSchema)}
+		if alwaysLoaded[name] {
+			tool.Meta = mcp.Meta{"anthropic/alwaysLoad": true}
+		}
+		s.server.AddTool(tool, h.handler(sessionID, name))
 		s.tools[name] = specFingerprint(spec)
 	}
 	return nil

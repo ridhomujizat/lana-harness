@@ -250,7 +250,7 @@ func TestLocateCacheExpiry(t *testing.T) {
 	writeSession(t, sessions, 103, uuidA, 1000)
 	stubProcesses(t, map[int]int{103: 100}, map[int]bool{103: true})
 
-	locateCacheTTL = 20 * time.Millisecond
+	locateCacheTTL = time.Hour
 
 	conv, ok := Locate(100, home)
 	if !ok || conv.SessionID != uuidA {
@@ -265,7 +265,7 @@ func TestLocateCacheExpiry(t *testing.T) {
 		t.Fatalf("cached Locate = %+v, want uuidA", conv)
 	}
 
-	time.Sleep(30 * time.Millisecond)
+	locateCacheTTL = 0 // the window is over
 	conv, ok = Locate(100, home)
 	if !ok || conv.SessionID != uuidB {
 		t.Fatalf("expired Locate = %+v, %v; want uuidB", conv, ok)
