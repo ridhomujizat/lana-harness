@@ -593,7 +593,7 @@ const DECISION_TITLE: Record<string, string> = {
   resolve_failure: "A step failed again",
   dependency_lost: "The task before this one is gone",
   propose_done_when: "Change the Done when list?",
-  review_unclear: "The review could not be read",
+  review_unclear: "The review gave no result",
   resolve_review_verdict: "The review gave no clear result",
   resolve_review_rejection: "The review asked for changes",
   resolve_restart_interruption: "Lana restarted during this step",

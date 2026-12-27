@@ -165,6 +165,25 @@ describe("TaskGraph in the detail", () => {
     expect(screen.getByRole("region", { name: "Step: Filtered query" })).toBeTruthy();
   });
 
+  it("answers the question of a step on the step itself", () => {
+    const t = task({
+      state: "needs_input",
+      decisions: [{ id: "d1", node_id: "review", kind: "review_unclear", action: "review_unclear", reason: "Lana could not read its result.", choices: ["retry", "accept", "cancel"] }],
+    });
+    const feed = feedOf([t]);
+    render(<Detail feed={feed} task={t} />);
+    const graph = screen.getByRole("group", { name: /Graph of/ });
+    fireEvent.click(graph.querySelector<HTMLElement>('[data-node="review"]')!);
+    const step = within(screen.getByRole("region", { name: /^Step:/ }));
+    expect(step.getByText("The review gave no result")).toBeTruthy();
+    expect(step.getByRole("button", { name: "Accept as it is" })).toBeTruthy();
+    fireEvent.click(step.getByRole("button", { name: "Try again" }));
+    expect(feed.decide).toHaveBeenCalledWith(t, expect.objectContaining({ id: "d1" }), "retry", "");
+    fireEvent.click(screen.getByRole("button", { name: "All steps" }));
+    fireEvent.click(screen.getByRole("group", { name: /Graph of/ }).querySelector<HTMLElement>('[data-node="design"]')!);
+    expect(screen.queryByRole("button", { name: "Accept as it is" })).toBeNull();
+  });
+
   it("shows steps with status chips in Overview and a plain plan approval sentence with optional note", () => {
     const t = task({
       state: "needs_input",

@@ -432,15 +432,15 @@ func TestStructuredReviewPlainSummaryAndDiffStat(t *testing.T) {
 	})
 
 	t.Run("unparseable_review", func(t *testing.T) {
-		_, task := runDoneWhen(t, 1, []DoneWhenItem{goalItem("csv")}, writeCandidate, func(ExecutionRequest, int) string {
+		svc, task := runDoneWhen(t, 1, []DoneWhenItem{goalItem("csv")}, writeCandidate, func(ExecutionRequest, int) string {
 			return "```lana-review\n{\"broken\":true}\n```"
 		})
 		if task.State != TaskNeedsInput || len(task.Decisions) == 0 {
 			t.Fatalf("expected review_unclear decision, got state=%s decisions=%+v", task.State, task.Decisions)
 		}
 		dec := task.Decisions[len(task.Decisions)-1]
-		if !strings.HasPrefix(dec.Reason, "The review could not be read.") {
-			t.Fatalf("expected decision reason prefix 'The review could not be read.', got %q", dec.Reason)
+		if dec.Reason != unreadableReviewQuestion || !slices.Equal(dec.Choices, []string{"retry", "accept", "cancel"}) {
+			t.Fatalf("question %+v", dec)
 		}
 		var revAtt *Attempt
 		for i := range task.Attempts {
@@ -464,6 +464,14 @@ func TestStructuredReviewPlainSummaryAndDiffStat(t *testing.T) {
 		raw, _ := json.Marshal(task)
 		if strings.Contains(string(raw), "lana-review") {
 			t.Fatalf("raw lana-review leaked into unparseable task snapshot: %s", raw)
+		}
+		task, err := svc.ResolveDecision(t.Context(), task.Scope, task.ID, "owner", ResolveDecisionRequest{CommandID: "accept", ExpectedRevision: task.Revision, DecisionID: dec.ID, Response: "accept"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		task = waitForTaskState(t, svc, task.Scope, task.ID, func(v Task) bool { return v.State == TaskDone })
+		if task.DoneWhen[0].Status != "accepted" {
+			t.Fatalf("accepted without a review: %+v", task.DoneWhen)
 		}
 	})
 }

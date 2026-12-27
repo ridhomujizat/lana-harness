@@ -852,6 +852,8 @@ function NodeDetail({
     ) : null;
   const owned = attempt?.input_owner === "owner";
   const reason = node.reason ? plainReason(summaryText(node.reason)) : "";
+  /* The step says that it needs the owner, so it also takes the answer. */
+  const question = task.decisions.find((d) => d.pending && d.node_id === node.id);
 
   const run = async (action: TaskAction) => {
     if (action === "skip") {
@@ -885,7 +887,9 @@ function NodeDetail({
         {stepAgent(node)}
         {node.role ? <span className="tk-muted">{node.role}</span> : null}
       </p>
-      {reason ? <p className="tk-note">{reason}</p> : null}
+      {question ? (
+        <DecisionCard key={question.id} feed={feed} task={task} decision={question} labelOf={labelOf} />
+      ) : reason ? <p className="tk-note">{reason}</p> : null}
       {node.activity ? (
         <p className="tk-running">
           <Ic name="square-terminal" size={14} />

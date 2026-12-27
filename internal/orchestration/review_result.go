@@ -161,6 +161,10 @@ func reviewOutcomeSummary(t *Task) string {
 	return base + " " + ensureSentence(detail)
 }
 
+// unreadableReviewQuestion is for the owner. The reason in detail stays on the
+// attempt, where the next reviewer reads it.
+const unreadableReviewQuestion = "The reviewer finished twice, but Lana could not read its result. This says nothing about the work itself. Try the review again, or accept the work without it."
+
 func unreadableReviewSummary(err error) string {
 	if err == nil {
 		return "The review could not be read."

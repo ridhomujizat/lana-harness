@@ -201,7 +201,7 @@ func (s *Service) finishReview(t *Task, nIdx int, a *Attempt, settings ScopeSett
 				t.State = TaskQueued
 				return false, true
 			}
-			t.askReviewOwner(n, a, stages, now, "review_unclear", summary, "retry", "cancel")
+			t.askReviewOwner(n, a, stages, now, "review_unclear", unreadableReviewQuestion, "retry", "accept", "cancel")
 			return false, false
 		}
 		n.RetryCount = 0
