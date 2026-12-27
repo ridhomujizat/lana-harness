@@ -223,12 +223,18 @@ func (t Task) assignment(n PlanNode) string {
 }
 
 func (t Task) workerPrompt(n *PlanNode) {
-	if len(t.DoneWhen) == 0 || n.Kind != "work" {
+	if n.Kind != "work" {
 		return
 	}
+	n.Instructions += t.handover(*n)
+	if len(t.DoneWhen) == 0 {
+		return
+	}
+	own := *n
+	own.Goal = "" // The prompt starts with it.
 	if t.RepairPending {
 		n.Goal = "Repair only the listed blockers and unmet items."
-		n.Instructions = n.Goal
+		n.Instructions = n.Goal + t.handover(*n)
 		n.AcceptanceCriteria = nil
 		for _, d := range t.DoneWhen {
 			if d.Status == "not_met" {
@@ -239,7 +245,7 @@ func (t Task) workerPrompt(n *PlanNode) {
 	if open := t.blockers(); !t.RepairPending && len(open) > 0 {
 		n.Instructions += "\nOpen review findings, repair those in this step's files: " + asPrompt(open)
 	}
-	n.Instructions += "\nAssignment: " + t.assignment(*n) + "\nReturn a short fenced lana-result JSON object with arrays delivered, left_out (each with a reason), and added (work beyond the request). Git supplies the changed files."
+	n.Instructions += "\nAssignment: " + t.assignment(own) + "\nReturn a short fenced lana-result JSON object with arrays delivered, left_out (each with a reason), and added (work beyond the request). The next agent starts from it, so name in delivered the files, functions and formats it needs to go on."
 }
 
 // promptChecks holds the last result of each check, with the end of its output.

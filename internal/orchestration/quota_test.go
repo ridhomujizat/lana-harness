@@ -18,7 +18,7 @@ func TestQuotaReached(t *testing.T) {
 		back time.Time
 	}{
 		{"Antigravity exited with error: error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 46m35s.\nAGY_ERROR: {}", true, now.Add(46*time.Minute + 35*time.Second)},
-		{"Codex exited with error: ERROR: You've hit your usage limit. Upgrade to Pro or try again at 3:15 PM.", true, at(27, 15, 15)},
+		{"Codex exited with error: ERROR: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 1:23 PM.", true, at(27, 13, 23)},
 		{"Codex exited with error: ERROR: You've hit your usage limit. Try again at Dec 30th, 2026 9:05 AM.", true, at(30, 9, 5)},
 		{"Codex exited with error: ERROR: You've hit your usage limit. Try again in 2 days 3 hours.", true, now.Add(51 * time.Hour)},
 		{"Claude Code exited with error: You've hit your limit · resets 3am (Asia/Jakarta)", true, at(28, 3, 0)},

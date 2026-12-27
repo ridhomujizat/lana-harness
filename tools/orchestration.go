@@ -85,7 +85,7 @@ var orchestrationToolSpec = json.RawMessage(`{
         "properties": {
           "id": {"type": "string"},
           "title": {"type": "string"},
-          "goal": {"type": "string", "description": "The complete assignment. The worker sees nothing else, so write the whole new goal, not only the change."},
+          "goal": {"type": "string", "description": "The complete assignment of this step. Write the whole new goal, not only the change. The worker also sees the brief and the reports of the steps it waits for, so do not repeat those."},
           "profile": {"type": "string", "description": "Worker, such as claude-code, codex or antigravity"},
           "model": {"type": "string"},
           "effort": {"type": "string"},

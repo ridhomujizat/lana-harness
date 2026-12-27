@@ -204,7 +204,7 @@ func planModels(c ChoiceCatalogItem) string {
 func planInstructions(workers []string, task *Task, repos, laptops []string) string {
 	var b strings.Builder
 	b.WriteString(`You are the lead. Only plan: read the project, change no file, start no agent and do none of the work yourself.
-Split the request above into the smallest useful set of steps. One step is right for a small job. Give parallel steps scope_paths that do not overlap. A worker sees only the goal of its own step, so each goal must stand alone: what to build, why, the files, and every name or format that another step relies on.
+Split the request above into the smallest useful set of steps. One step is right for a small job. Give parallel steps scope_paths that do not overlap. A worker sees the goal of its own step, the brief of the task and the reports of the steps it waits for, so do not repeat those. The goal says what to build, the files, and every name or format that a step beside it relies on.
 Follow the owner's wishes about how to split the work and who does what, also when they ask for more steps than you would choose. Lana adds the final review itself, so plan no review step.
 
 Workers (use the id before the colon as profile):
