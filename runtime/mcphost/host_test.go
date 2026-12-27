@@ -178,3 +178,36 @@ func TestObjectSchema(t *testing.T) {
 		t.Fatalf("error result = %+v", out)
 	}
 }
+
+// Claude Code keeps the first description of a deferred tool for the whole
+// conversation, so the task tool must be listed as always loaded.
+func TestHostMarksTaskToolAlwaysLoaded(t *testing.T) {
+	h := New(Options{})
+	defer func() { _ = h.Close() }()
+	specs := []core.ToolSpec{{Name: "orchestration_task", Description: "Tasks."}, {Name: "calendar", Description: "Dates."}}
+	if err := h.Bind("s1", specs, func(context.Context, string, string, json.RawMessage) core.ToolOutput { return core.ToolOutput{} }); err != nil {
+		t.Fatal(err)
+	}
+	cfg, release, err := h.Open("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	cs, err := connect(t, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range res.Tools {
+		if got := tool.Meta["anthropic/alwaysLoad"] == true; got != (tool.Name == "orchestration_task") {
+			t.Errorf("%s: always loaded = %v", tool.Name, got)
+		}
+	}
+	if len(res.Tools) != 2 {
+		t.Fatalf("got %d tools, want 2", len(res.Tools))
+	}
+}
