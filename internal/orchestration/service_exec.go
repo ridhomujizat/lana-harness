@@ -3142,6 +3142,31 @@ func (s *Service) maybeScheduleStageReviewNode(ctx context.Context, scope Scope,
 	return true
 }
 
+// blockingQuestion returns the open question about a step that stopped, when no
+// other step runs or can start.
+func (t *Task) blockingQuestion() *Decision {
+	own := *t
+	own.DependsOnTasks = nil // They were done before the first step.
+	var question *Decision
+	for _, n := range t.Plan.Nodes {
+		switch n.State {
+		case NodeRunning:
+			return nil
+		case NodePending, NodeQueued:
+			if ready, _ := EvaluateNodeReadiness(own, n.ID, nil); ready {
+				return nil
+			}
+		case NodeNeedsInput, NodeFailed:
+			for i := range t.Decisions {
+				if d := &t.Decisions[i]; question == nil && d.Status == "pending" && d.NodeID == n.ID {
+					question = d
+				}
+			}
+		}
+	}
+	return question
+}
+
 // finishTask advances remaining steps, enforces required gates, runs final Git
 // integration, and declares TaskDone with a task.completed event. Shared by
 // completeAttempt, ResolveDecision, resolveDoneWhen and waiveEvidence.
@@ -3155,6 +3180,16 @@ func (s *Service) finishTask(ctx context.Context, t *Task, nodeID, candidateRef 
 	}
 	if !allDone {
 		if t.askStepApproval(stages, events, now) {
+			return false, nil
+		}
+		if d := t.blockingQuestion(); d != nil {
+			// Only the owner's answer moves the task on.
+			if t.State != TaskNeedsInput {
+				t.ReturnStageID = t.StageID
+			}
+			t.State = TaskNeedsInput
+			t.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+			t.Reason = d.Reason
 			return false, nil
 		}
 		if t.State == TaskNeedsInput || t.State == TaskTodo {
