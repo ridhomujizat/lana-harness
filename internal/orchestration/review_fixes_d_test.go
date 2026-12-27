@@ -125,7 +125,7 @@ func TestReviewDStopRemote(t *testing.T) {
 	v.Attempts[0].DeviceID = "peer"
 	saveReviewB(t, s, v)
 	got, err := s.PerformTaskAction(t.Context(), v.Scope, v.ID, "owner", TaskActionRequest{Action: "stop_attempt", AttemptID: "a"})
-	if err != nil || p.cancels != 1 || got.State != TaskNeedsInput || got.Plan.Nodes[0].State != NodePending || got.Attempts[0].ReconciliationStatus != "reconciled" {
+	if err != nil || p.cancels != 1 || got.State != TaskNeedsInput || got.Plan.Nodes[0].State != NodeNeedsInput || got.Attempts[0].ReconciliationStatus != "reconciled" {
 		t.Fatalf("cancels %d task %s nodes %v err %v", p.cancels, got.State, got.Plan.Nodes, err)
 	}
 }

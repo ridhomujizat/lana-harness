@@ -1169,6 +1169,12 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		if sentBack && task.State == TaskTodo {
 			task.askPlanApproval(scope, stages, &events, now, "", 0)
 		}
+		if len(changedStepIDs) > 0 && task.State == TaskNeedsInput && pendingDecisionID(task) == "" {
+			// The owner stopped a step and now says what it should do instead.
+			task.State = TaskQueued
+			task.StageID = task.Plan.Nodes[findNodeIndex(task.Plan.Nodes, changedStepIDs[0])].StageID
+			task.ReturnStageID, task.Reason = "", ""
+		}
 		if task.State == TaskRunning || task.State == TaskQueued || task.State == TaskReviewing {
 			dispatchAfter = true
 		}
@@ -1251,7 +1257,8 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			if task.Plan.Nodes[nIdx].State == NodeSkipped {
 				nodeSkipped = true
 			} else {
-				task.Plan.Nodes[nIdx].State = NodePending
+				// It waits for the owner, who can retry it or change the plan.
+				task.Plan.Nodes[nIdx].State = NodeNeedsInput
 				task.Plan.Nodes[nIdx].Reason = "attempt stopped by owner"
 			}
 		}
