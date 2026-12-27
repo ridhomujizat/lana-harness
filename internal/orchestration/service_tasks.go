@@ -931,9 +931,13 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 	dispatchAfter := false
 	var cancelAttemptIDs []string
 	var remoteCancels []Attempt
+	stoppedBy := "owner"
+	if !ownerAction(actor) {
+		stoppedBy = "agent"
+	}
 	stopAttempt := func(att *Attempt) {
 		att.State = "canceled"
-		att.Error = "stopped by owner"
+		att.Error = "stopped by " + stoppedBy
 		att.EndedAt = &now
 		cancelAttemptIDs = append(cancelAttemptIDs, att.ID)
 		if att.DeviceID != "" && att.DeviceID != s.LocalDeviceID() {
@@ -1170,6 +1174,9 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		}
 		// A question about the earlier version of a step has its answer now.
 		task.dropStepQuestions(func(id string) bool { return changedSet[id] || !newNodeIDs[id] })
+		if ownerAction(actor) {
+			task.leaveRepairFor(changedStepIDs)
+		}
 		task.syncDoneWhen()
 		task.invalidateChangedEvidence()
 		events = append(events, taskEvent(scope, task, "plan.revised", actor, map[string]any{"plan_revision": task.PlanRevision, "reason": req.Reason}, now))
@@ -1266,14 +1273,14 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			} else {
 				// It waits for the owner, who can retry it or change the plan.
 				task.Plan.Nodes[nIdx].State = NodeNeedsInput
-				task.Plan.Nodes[nIdx].Reason = "attempt stopped by owner"
+				task.Plan.Nodes[nIdx].Reason = "attempt stopped by " + stoppedBy
 			}
 		}
 		if !nodeSkipped {
 			task.State = TaskNeedsInput
 			task.ReturnStageID = task.StageID
 			task.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
-			task.askStoppedStep(*att, now)
+			task.askStoppedStep(*att, ownerAction(actor), now)
 		}
 		events = append(events, taskEvent(scope, task, "attempt.stopped", actor, map[string]any{"attempt_id": att.ID, "node_id": att.NodeID}, now))
 

@@ -52,17 +52,21 @@ func (t *Task) askStepApproval(stages []Stage, events *[]Event, now time.Time) b
 	return false
 }
 
-// stepStopped asks how a step that the owner stopped goes on.
+// stepStopped asks how a stopped step goes on.
 const stepStopped = "step_stopped"
 
-func (t *Task) askStoppedStep(a Attempt, now time.Time) {
+func (t *Task) askStoppedStep(a Attempt, byOwner bool, now time.Time) {
+	who := "The agent"
+	if byOwner {
+		who = "You"
+	}
 	title := a.NodeID
 	if i := findNodeIndex(t.Plan.Nodes, a.NodeID); i >= 0 && t.Plan.Nodes[i].Title != "" {
 		title = t.Plan.Nodes[i].Title
 	}
 	t.Decisions = append(t.Decisions, Decision{
 		ID: newID("dec"), TaskID: t.ID, NodeID: a.NodeID, AttemptID: a.ID, Kind: stepStopped, Action: stepStopped,
-		Reason:  "You stopped this step: " + title + ". Nothing runs until you choose.",
+		Reason:  who + " stopped this step: " + title + ". Nothing runs until you choose.",
 		Choices: []string{"retry", "reject", "cancel"}, Status: "pending", CreatedAt: now,
 	})
 }

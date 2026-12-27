@@ -107,6 +107,27 @@ func (t *Task) queueRepair(n *PlanNode, stages []Stage, now time.Time) bool {
 	return true
 }
 
+// leaveRepairFor ends the repair when the owner writes new work for a step that
+// the review builds on. The step then gets that work, not only the open findings,
+// and one more repair may follow the next review.
+func (t *Task) leaveRepairFor(stepIDs []string) {
+	for _, n := range t.Plan.Nodes {
+		before := ancestorNodes(t.Plan, n.ID)
+		if n.Kind != "review" || !slices.ContainsFunc(stepIDs, func(id string) bool { return before[id] }) {
+			continue
+		}
+		for i := range t.Decisions {
+			if d := &t.Decisions[i]; d.Status == "pending" && d.Kind == "review_not_converging" && d.NodeID == n.ID {
+				d.Status = "invalidated"
+			}
+		}
+		if t.RepairPending || t.RepairCount > 0 && t.RepairCount >= t.ReviewLimit-1 {
+			t.RepairPending = false
+			t.ReviewLimit = max(t.ReviewLimit, t.RepairCount+2)
+		}
+	}
+}
+
 // repairScope adds the files of the steps that w builds on. The review covers
 // their work too, and w holds it.
 func repairScope(plan Plan, w PlanNode) []string {

@@ -236,6 +236,9 @@ func (t Task) workerPrompt(n *PlanNode) {
 			}
 		}
 	}
+	if open := t.blockers(); !t.RepairPending && len(open) > 0 {
+		n.Instructions += "\nOpen review findings, repair those in this step's files: " + asPrompt(open)
+	}
 	n.Instructions += "\nAssignment: " + t.assignment(*n) + "\nReturn a short fenced lana-result JSON object with arrays delivered, left_out (each with a reason), and added (work beyond the request). Git supplies the changed files."
 }
 

@@ -1043,3 +1043,76 @@ func TestChangedStepEndsItsApprovalQuestion(t *testing.T) {
 		t.Fatalf("the changed step does not run: %s %+v %+v", got.State, got.Decisions, got.Plan.Nodes[0])
 	}
 }
+
+// New work from the owner replaces the repair, so the step gets the new words.
+// An agent cannot get past the repair limit that way.
+func TestOwnersNewWorkReplacesTheRepair(t *testing.T) {
+	for name, tc := range map[string]struct {
+		actor           string
+		pending, leaves bool
+	}{
+		"limit reached":  {actor: "owner", leaves: true},
+		"repair waiting": {actor: "owner", pending: true, leaves: true},
+		"agent":          {actor: "lana"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTaskActionService(t, NewAdapterRegistry(), false)
+			scope := taskActionScope(t, s)
+			task := Task{
+				ID: "task", Title: "task", Scope: scope, ProjectID: scope.ProjectID, State: TaskNeedsInput,
+				StageID: StageNeedYou, ReturnStageID: StageReview, Revision: 1, PlanRevision: 1, Autonomy: AutonomyAuto, Coordinator: "lana", Reviewer: "reviewer",
+				DoneWhen: []DoneWhenItem{goalItem("app")}, RepairCount: 1, ReviewLimit: 2, RepairPending: tc.pending,
+				Findings: []Finding{{ID: "f", Kind: "bug", Status: "open", Title: "Window stops the accounts", File: "main.go", Trigger: "close", Severity: "medium"}},
+				Plan: Plan{Revision: 1, Nodes: []PlanNode{
+					{ID: "app", Kind: "work", Title: "App", Goal: "Build", Assignee: "worker", StageID: StageInProgress, State: NodePassed},
+					{ID: "try", Kind: "work", Title: "Try", Goal: "Try", Assignee: "worker", StageID: StageInProgress, State: NodePassed, DependsOn: []string{"app"}},
+					{ID: "review", Kind: "review", Title: "Review", Goal: "Review", Assignee: "reviewer", StageID: StageReview, State: NodeNeedsInput, DependsOn: []string{"try"}},
+				}},
+			}
+			if tc.pending {
+				task.State, task.StageID = TaskQueued, StageInProgress
+			} else {
+				task.Decisions = []Decision{{ID: "d", TaskID: "task", NodeID: "review", Kind: "review_not_converging", Choices: []string{"retry", "accept", "take_over", "cancel"}, Status: "pending"}}
+			}
+			saveReviewB(t, s, task)
+			got, err := s.PerformTaskAction(t.Context(), scope, task.ID, tc.actor, TaskActionRequest{Action: "revise_plan", ExpectedRevision: 1, Steps: []ActivationStep{{ID: "app", Goal: "Build the app again"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.leaves {
+				if got.State != TaskNeedsInput || got.Decisions[0].Status != "pending" || got.ReviewLimit != 2 {
+					t.Fatalf("an agent passed the repair limit: %s %+v limit %d", got.State, got.Decisions, got.ReviewLimit)
+				}
+				return
+			}
+			if got.State != TaskQueued || pendingDecisionID(got) != "" || got.RepairPending || got.ReviewLimit != 3 {
+				t.Fatalf("the repair goes on: %s %+v pending %v limit %d", got.State, got.Decisions, got.RepairPending, got.ReviewLimit)
+			}
+			n := findPlanNode(got.Plan.Nodes, "app")
+			got.workerPrompt(&n)
+			if n.Goal != "Build the app again" || !strings.Contains(n.Instructions, "Window stops the accounts") {
+				t.Fatalf("the worker misses its work: %q %q", n.Goal, n.Instructions)
+			}
+		})
+	}
+}
+
+func TestStoppedStepSaysWhoStoppedIt(t *testing.T) {
+	for actor, want := range map[string]string{"owner": "You stopped this step", "lana": "The agent stopped this step"} {
+		s := newTaskActionService(t, NewAdapterRegistry(), false)
+		scope := taskActionScope(t, s)
+		saveReviewB(t, s, Task{
+			ID: "task", Title: "task", Scope: scope, ProjectID: scope.ProjectID, State: TaskRunning,
+			StageID: StageInProgress, Revision: 1, PlanRevision: 1, Autonomy: AutonomyAuto, Coordinator: "lana",
+			Plan:     Plan{Revision: 1, Nodes: []PlanNode{{ID: "w", Kind: "work", Title: "Work", Goal: "Work", Assignee: "worker", StageID: StageInProgress, State: NodeRunning}}},
+			Attempts: []Attempt{{ID: "a", TaskID: "task", NodeID: "w", State: "running", PlanRevision: 1}},
+		})
+		got, err := s.PerformTaskAction(t.Context(), scope, "task", actor, TaskActionRequest{Action: "stop_attempt", AttemptID: "a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := got.Decisions[0]; !strings.HasPrefix(d.Reason, want) {
+			t.Fatalf("%s: %q", actor, d.Reason)
+		}
+	}
+}
