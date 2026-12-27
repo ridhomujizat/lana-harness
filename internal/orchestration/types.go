@@ -254,6 +254,7 @@ type StageChoice struct {
 	ProfileID  string          `json:"profile_id"`
 	ProviderID string          `json:"provider_id,omitempty"`
 	ModelID    string          `json:"model_id,omitempty"`
+	Effort     string          `json:"effort,omitempty"`
 	Account    *AccountBinding `json:"account,omitempty"`
 	DeviceID   string          `json:"device_id,omitempty"`
 	UseFor     string          `json:"use_for,omitempty"`

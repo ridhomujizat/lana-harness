@@ -1040,6 +1040,9 @@ func ValidateRolePolicy(policy *RolePolicy, catalog []ChoiceCatalogItem, localDe
 			if err := validateChoiceModelAndAccount(ch, item, localDeviceID); err != nil {
 				return err
 			}
+			if err := validateChoiceEffort(item, ch.ProviderID, ch.ModelID, ch.Effort); err != nil {
+				return err
+			}
 		}
 	}
 	if policy.Mode == StagePolicyFixed && !foundFixed {
@@ -1146,6 +1149,7 @@ type ResolvedAssignment struct {
 	AgentName    string // non-empty for native Lana Harness agents (REQ-OR-28)
 	ProviderID   string
 	ModelID      string
+	Effort       string
 	AccountMode  string
 	AccountRef   string // local binding; never returned in public events
 	AccountLabel string // safe label for UI/Activity
@@ -1320,6 +1324,7 @@ func resolveOneChoice(ch StageChoice, item ChoiceCatalogItem, localDeviceID, rea
 		Executor:   item.Executor,
 		ProviderID: ch.ProviderID,
 		ModelID:    ch.ModelID,
+		Effort:     ch.Effort,
 		DeviceID:   ch.DeviceID,
 		Reason:     reason,
 		Pinned:     pinned,

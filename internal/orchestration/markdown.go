@@ -181,6 +181,7 @@ func SanitizeBoardForExport(board Board, settings ScopeSettings) BoardTemplate {
 						ProfileID:  ch.ProfileID,
 						ProviderID: ch.ProviderID,
 						ModelID:    ch.ModelID,
+						Effort:     ch.Effort,
 						UseFor:     RedactSensitive(ch.UseFor),
 						// Strip local account bindings & device IDs (REQ-OR-20, REQ-OR-30, AC-OR-23)!
 						Account:  nil,

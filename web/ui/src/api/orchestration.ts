@@ -276,6 +276,8 @@ export interface AgentChoice {
   profile_id: string;
   provider_id?: string;
   model_id?: string;
+  /* The reasoning effort of that model; the model's own level when empty. */
+  effort?: string;
   account: AccountBinding;
   device_id?: string;
   use_for: string;
@@ -952,6 +954,7 @@ function normalizePolicy(value: unknown): StagePolicy {
         profile_id: str(c.profile_id),
         provider_id: str(c.provider_id) || undefined,
         model_id: str(c.model_id) || undefined,
+        effort: str(c.effort) || undefined,
         account:
           account.mode === "pinned"
             ? { mode: "pinned", device_id: str(account.device_id), ref: str(account.ref) }

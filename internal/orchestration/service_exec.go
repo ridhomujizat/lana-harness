@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -363,6 +364,7 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 		if node.ProfileID != resolved.ProfileID || node.ModelID != "" && node.ModelID != resolved.ModelID {
 			node.Effort = ""
 		}
+		node.Effort = cmp.Or(node.Effort, resolved.Effort)
 		if item, ok := canonicalProfileMatch(catalog, resolved.ProfileID); ok && node.Effort == "" && resolved.Executor == "antigravity" {
 			// agy has no model without an effort.
 			m, _ := choiceModel(item, resolved.ProviderID, resolved.ModelID)

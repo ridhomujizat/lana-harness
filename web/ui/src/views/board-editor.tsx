@@ -34,6 +34,8 @@ import {
   cn,
 } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
+import { choiceLevels, effortName, keptEffort } from "./effort";
+import { EffortControl } from "./effort-control";
 import { taskErrorText } from "./task-feed";
 import { moveItem, plainReason, stageId } from "./task-model";
 import { AgentMark, ImpactList, InlineError, withTitles } from "./task-parts";
@@ -495,7 +497,8 @@ export function PolicyEditor({
               const expanded = openIds.includes(choice.id);
               const laptops = profile?.laptops ?? [];
               const laptop = choice.device_id ? (laptops.find((l) => l.id === choice.device_id)?.name ?? "Another laptop") : "";
-              const sub = [profile?.kind === "agent" ? "Lana agent" : "", modelLabel, laptop].filter(Boolean).join(" / ");
+              const levels = choiceLevels(model ? { efforts: model.efforts ?? [], default_effort: model.default_effort } : null);
+              const sub = [profile?.kind === "agent" ? "Lana agent" : "", modelLabel, choice.effort ? effortName(choice.effort) : "", laptop].filter(Boolean).join(" / ");
               return (
                 <li key={choice.id} aria-label={name} className={cn("tk-choice-item", expanded && "is-open")}>
                   <div className="tk-choice-row">
@@ -546,6 +549,11 @@ export function PolicyEditor({
                               edit(choice.id, {
                                 provider_id: pickedModel?.provider_id || undefined,
                                 model_id: pickedModel?.model_id || undefined,
+                                effort:
+                                  keptEffort(
+                                    choice.effort ?? "",
+                                    choiceLevels(pickedModel ? { efforts: pickedModel.efforts ?? [], default_effort: pickedModel.default_effort } : null)
+                                  ) || undefined,
                               });
                             }}
                             options={[
@@ -558,6 +566,17 @@ export function PolicyEditor({
                             ]}
                           />
                         </Field>
+                        {levels ? (
+                          <Field label="Effort">
+                            <EffortControl
+                              compact
+                              label={"Effort for " + name}
+                              levels={levels}
+                              value={choice.effort ?? ""}
+                              onChange={(value) => edit(choice.id, { effort: value || undefined })}
+                            />
+                          </Field>
+                        ) : null}
                         <Field label="Account">
                           <Select
                             aria-label={"Account for " + name}

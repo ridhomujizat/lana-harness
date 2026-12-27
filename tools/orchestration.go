@@ -26,6 +26,7 @@ const orchestrationToolDescription = "Creates, inspects, or updates durable Lana
 	"Do NOT call this tool for a question about the feature, a quotation, documentation, a negation (for example: \"jangan pakai task Lana\" or \"don't create a task\"), or ordinary chat. " +
 	"When passing done_when items, keep the owner's own wording verbatim in text. " +
 	"After 'create' the task's lead splits the work into steps, so put the owner's wishes in brief: the split (parallel branches, who does what), the model or effort of a step, who reviews, and which result waits for the owner's approval before the work goes on. " +
+	"When the owner wants stages or columns on the board, or an agent, model or effort for a stage, use operation 'board' before 'create': the stages do the split, and every new task goes through them. " +
 	"To change the plan of a task, use action 'revise_plan' with steps and remove_steps. " +
 	"Use action 'propose_done_when' to add items to the Done when list or, with the id of an item, to change that item; set replace_list only to propose a whole new list. New items in the owner's exact words of this turn join the list at once; for any other change the owner is asked. " +
 	"When a task waits for the owner and the owner answers in chat, use operation 'decide' with the owner's exact words in owner_words; 'status' lists the pending decisions with their choices. Only the owner decides: never answer for them, and ask when their words are not a clear answer."
@@ -34,7 +35,7 @@ var orchestrationToolSpec = json.RawMessage(`{
   "type": "object",
   "required": ["operation"],
   "properties": {
-    "operation": {"type": "string", "enum": ["create", "status", "action", "settings", "report_evidence", "decide"], "description": "Managed orchestration operation to execute inside the current session's authorized scope"},
+    "operation": {"type": "string", "enum": ["create", "status", "action", "settings", "report_evidence", "decide", "board"], "description": "Managed orchestration operation to execute inside the current session's authorized scope"},
     "evidence_requests": {"type":"array","items":{"type":"object","required":["kind","description"],"properties":{"id":{"type":"string"},"kind":{"type":"string","enum":["text","image","video","file","link"]},"description":{"type":"string"},"node_id":{"type":"string"},"required":{"type":"boolean"}}}},
     "evidence": {"type":"array","maxItems":20,"items":{"type":"object","properties":{"path":{"type":"string"},"caption":{"type":"string"},"url":{"type":"string"},"kind":{"type":"string"}}}},
     "task_id": {"type": "string"},
@@ -94,6 +95,24 @@ var orchestrationToolSpec = json.RawMessage(`{
           "scope_paths": {"type": "array", "items": {"type": "string"}},
           "approval": {"type": "string", "description": "Only when the owner wants to approve this result before the next steps start: a short question for the owner"},
           "proof": {"type": "array", "items": {"type": "string"}, "description": "Ids of the evidence_requests that this step now records instead of another step"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "stages": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "For operation board: the stages in which work is done, in order, and Review when the owner names a reviewer. Lana adds Todo, Need You and Done, and a Review when there is none. Pass title as the name of the board. Without board_id this creates a board that new tasks use. With board_id it changes that board: list every stage it keeps, and leave out the fields that stay the same. Leave out stages to see the boards.",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string", "maxLength": 60},
+          "profile": {"type": "string", "description": "Agent that always does this stage, such as claude-code, codex or antigravity. Only when the owner names one."},
+          "model": {"type": "string", "description": "Such as opus, sonnet or haiku"},
+          "effort": {"type": "string"},
+          "instructions": {"type": "string", "description": "What this stage makes for every task, and the files that it leaves for the next stage. Say what it must not do, such as: design only, do not build the app."},
+          "approval": {"type": "string", "description": "Only when the owner wants to approve the result of this stage before the next one starts: a short question for the owner. Empty text removes it."}
         },
         "additionalProperties": false
       }
@@ -314,6 +333,7 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 		DoneWhen         []orchestration.DoneWhenItem    `json:"done_when"`
 		Steps            []orchestration.ActivationStep  `json:"steps"`
 		RemoveSteps      []string                        `json:"remove_steps"`
+		Stages           []orchestration.BoardStep       `json:"stages"`
 	}
 	if err := decodeInput(raw, &in); err != nil {
 		return inputErrorOutput(err)
@@ -375,6 +395,18 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 			WaitingForApproval: waiting,
 			Instruction:        instruction,
 		}
+	case "board":
+		if scope.Kind != orchestration.ScopeProject {
+			return errorOutput("only a project has boards. Open a chat in a project")
+		}
+		if len(in.Stages) == 0 {
+			result, err = t.svc.ListBoards(ctx, scope.ProjectID)
+			break
+		}
+		if !isRootOwnerTurn {
+			return errorOutput("permission denied: changing a board requires an owner turn")
+		}
+		result, err = t.svc.SetBoardStages(ctx, scope.ProjectID, actor, cmdID, in.BoardID, in.Title, in.Stages)
 	case "status":
 		if in.TaskID == "" {
 			tasks, cursor, lerr := t.svc.ListTasks(ctx, scope, orchestration.ListTasksFilter{})

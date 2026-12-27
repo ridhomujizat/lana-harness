@@ -646,7 +646,7 @@ func (s *Service) buildDefaultPlan(
 		// Evaluate applicability rules (REQ-OR-04, AC-OR-07).
 		skip, ruleID, skipReason := EvaluateApplicability(st, taskType, brief)
 
-		var assignee, choiceID, profID, provID, modID, acctLabel, acctRef, devID, assignReason string
+		var assignee, choiceID, profID, provID, modID, effort, acctLabel, acctRef, devID, assignReason string
 		var pinned bool
 		if !skip {
 			var rp *RolePolicy
@@ -667,6 +667,7 @@ func (s *Service) buildDefaultPlan(
 				profID = resolved.ProfileID
 				provID = resolved.ProviderID
 				modID = resolved.ModelID
+				effort = resolved.Effort
 				acctLabel = resolved.AccountLabel
 				acctRef = resolved.AccountRef
 				devID = resolved.DeviceID
@@ -710,6 +711,7 @@ func (s *Service) buildDefaultPlan(
 			ProfileID:        profID,
 			ProviderID:       provID,
 			ModelID:          modID,
+			Effort:           effort,
 			AccountLabel:     acctLabel,
 			AccountRef:       acctRef,
 			DeviceID:         devID,

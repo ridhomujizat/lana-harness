@@ -43,7 +43,7 @@ const profile = (over: Partial<ProfileChoice>): ProfileChoice => ({
   kind: "tool",
   executor: "claude-code",
   roles: ["worker"],
-  models: [{ provider_id: "", model_id: "claude-opus-5-6", label: "Opus 5.6" }],
+  models: [{ provider_id: "", model_id: "claude-opus-5-6", label: "Opus 5.6", efforts: ["medium", "high"] }],
   accounts: [{ device_id: "studio", ref: "acct_work", label: "Work", available: false, reason: "Signed out" }],
   auto_account: true,
   available: true,
@@ -128,6 +128,7 @@ describe("BoardEditor", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Rina" }));
 
     await pickOption("Model for Claude Code", "Opus 5.6");
+    await pickOption("Effort for Claude Code", "High");
     await pickOption("Account for Claude Code", "Work (not available)");
     expect(screen.getByText("Signed out")).toBeTruthy();
 
@@ -148,6 +149,7 @@ describe("BoardEditor", () => {
             profile_id: "claude-code",
             provider_id: undefined,
             model_id: "claude-opus-5-6",
+            effort: "high",
             account: { mode: "pinned", device_id: "studio", ref: "acct_work" },
             use_for: "",
           },
