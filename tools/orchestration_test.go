@@ -427,3 +427,64 @@ func TestProposedItemsJoinTheDoneWhenList(t *testing.T) {
 		t.Fatal(texts)
 	}
 }
+
+// The owner changes a plan in chat: a step gets another goal and model, a new
+// one goes in before the review and takes over a proof.
+func TestOwnerChangesThePlanInChat(t *testing.T) {
+	reg := orchestration.NewAdapterRegistry()
+	reg.Register(planLead{})
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true, Adapters: reg, EvidenceHome: t.TempDir()})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat-plan"}
+	ws := t.TempDir()
+	node := func(id, kind, role string, deps ...string) orchestration.PlanNode {
+		return orchestration.PlanNode{ID: id, Title: id, Kind: kind, Role: role, Goal: "old", Assignee: "lead", ProfileID: "lead", ChoiceID: "lead", ModelID: "first", DependsOn: deps}
+	}
+	task, err := svc.CreateTask(t.Context(), scope, "owner", orchestration.CreateTaskRequest{Title: "App", Workspace: ws,
+		EvidenceRequests: []orchestration.EvidenceRequest{{ID: "shot", Kind: "image", Description: "The app", NodeID: "app"}},
+		Plan:             &orchestration.Plan{Nodes: []orchestration.PlanNode{node("design", "work", orchestration.RoleWorker), node("app", "work", orchestration.RoleWorker, "design"), node("review", "review", orchestration.RoleReviewer, "app")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil }, nil)
+	call := func(owner bool, rest string) core.ToolOutput {
+		out, err := tool.Call(t.Context(), core.ToolCtx{SessionID: "s", TurnID: "t", CallID: "c" + rest, OwnerTurn: owner, AgentName: "lana"}, json.RawMessage(`{"operation":"action","action":"revise_plan","task_id":"`+task.ID+`"`+rest+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	steps := `,"steps":[{"id":"design","goal":"new","model":"second"},{"id":"try","title":"Try it","goal":"Open it","profile":"lead","depends_on":["app"],"proof":["shot"]},{"id":"review","depends_on":["try"]}]`
+	for name, out := range map[string]core.ToolOutput{
+		"not the owner": call(false, steps),
+		"only words":    call(true, `,"chat_instruction":"use another tool for the design"`),
+		"unknown proof": call(true, `,"steps":[{"id":"app","proof":["nothing"]}]`),
+	} {
+		if out.Status != core.ToolStatusError {
+			t.Errorf("%s: %+v", name, out)
+		}
+	}
+	if out := call(true, steps); out.Status != core.ToolStatusSuccess {
+		t.Fatalf("%+v", out)
+	}
+	got, err := svc.GetTask(t.Context(), scope, task.ID)
+	if err != nil || len(got.Plan.Nodes) != 4 {
+		t.Fatalf("%v %+v", err, got.Plan.Nodes)
+	}
+	by := map[string]orchestration.PlanNode{}
+	for _, n := range got.Plan.Nodes {
+		by[n.ID] = n
+	}
+	if d := by["design"]; d.Goal != "new" || d.ModelID != "second" || d.Title != "design" {
+		t.Errorf("design %+v", d)
+	}
+	if a := by["app"]; a.Goal != "old" || a.ModelID != "first" {
+		t.Errorf("app %+v", a)
+	}
+	if r := by["review"]; len(r.DependsOn) != 1 || r.DependsOn[0] != "try" || r.ModelID != "first" || r.Kind != "review" {
+		t.Errorf("review %+v", r)
+	}
+	if e := got.EvidenceRequests[0]; e.NodeID != "try" {
+		t.Errorf("proof %+v", e)
+	}
+}

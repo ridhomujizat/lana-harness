@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -2527,18 +2528,34 @@ func (s *Service) applyPlanStepEdit(
 		var laptops []Laptop
 		if st.Laptop != "" {
 			laptops = s.Laptops(ctx)
-			if keepAgent {
-				st.Profile = existing.ProfileID
+		}
+		if keepAgent && (st.Laptop != "" || st.Model != "" || st.Effort != "") {
+			st.Profile = existing.ProfileID
+		}
+		if idx >= 0 && !keepAgent && st.Model == "" && st.Effort == "" {
+			if m, ok := canonicalProfileMatch(catalog, cmp.Or(strings.TrimSpace(st.Profile), strings.TrimSpace(st.Agent))); ok && m.ProfileID == existing.ProfileID {
+				st.Model, st.Effort = existing.ModelID, existing.Effort
 			}
 		}
 		converted, cerr := s.planNodeFromActivationStep(laptops, catalog, settings, stages, defaultCoord, reviewer, st, i, false, workAssignees)
 		if cerr != nil {
 			return Plan{}, nil, cerr
 		}
+		for _, id := range st.Proof {
+			r := slices.IndexFunc(task.EvidenceRequests, func(r EvidenceRequest) bool { return r.ID == id })
+			if r < 0 || converted.Kind != "work" {
+				return Plan{}, nil, codedErr(ErrInvalidInput, "invalid_request", fmt.Sprintf("step %q cannot record proof %q", stepID, id), nil)
+			}
+			task.EvidenceRequests[r].NodeID = converted.ID
+		}
 		if keepAgent {
 			converted.Assignee = existing.Assignee
 			converted.ProfileID = existing.ProfileID
 			converted.ChoiceID = existing.ChoiceID
+			if st.Model == "" {
+				converted.ProviderID, converted.ModelID = existing.ProviderID, existing.ModelID
+				converted.Effort = cmp.Or(st.Effort, existing.Effort)
+			}
 		}
 		if idx >= 0 && st.Laptop == "" {
 			converted.DeviceID = newPlan.Nodes[idx].DeviceID
@@ -2558,7 +2575,8 @@ func (s *Service) applyPlanStepEdit(
 			continue
 		}
 		old := &newPlan.Nodes[idx]
-		changed := planNodeChanged(*old, converted) || st.Laptop != "" && old.DeviceID != converted.DeviceID
+		newModel := old.ModelID != converted.ModelID || old.Effort != converted.Effort
+		changed := planNodeChanged(*old, converted) || newModel || st.Laptop != "" && old.DeviceID != converted.DeviceID
 		if !changed {
 			continue
 		}
@@ -2586,7 +2604,7 @@ func (s *Service) applyPlanStepEdit(
 		old.DependsOn = converted.DependsOn
 		old.ExpectedOutputs = converted.ExpectedOutputs
 		old.Assignee = converted.Assignee
-		if old.ProfileID != converted.ProfileID {
+		if old.ProfileID != converted.ProfileID || newModel {
 			// The model belonged to the agent that had the step before.
 			old.ProviderID, old.ModelID, old.Effort = converted.ProviderID, converted.ModelID, converted.Effort
 		}

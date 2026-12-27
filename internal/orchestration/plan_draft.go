@@ -91,7 +91,11 @@ func (s *Service) addPlanningStep(ctx context.Context, scope Scope, task *Task, 
 	var workers []string
 	var offered []ChoiceCatalogItem
 	add := func(c ChoiceCatalogItem) {
-		workers = append(workers, fmt.Sprintf("- %s: %s (%s)%s", c.ID, c.Name, c.Executor, planModels(c)))
+		limits := ""
+		if c.Executor == "codex" {
+			limits = ", has no network and no screen, so it cannot download anything or take a picture of an app"
+		}
+		workers = append(workers, fmt.Sprintf("- %s: %s (%s)%s%s", c.ID, c.Name, c.Executor, limits, planModels(c)))
 	}
 	first := task.Plan.Nodes[work]
 	for _, c := range catalog {

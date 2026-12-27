@@ -26,6 +26,7 @@ const orchestrationToolDescription = "Creates, inspects, or updates durable Lana
 	"Do NOT call this tool for a question about the feature, a quotation, documentation, a negation (for example: \"jangan pakai task Lana\" or \"don't create a task\"), or ordinary chat. " +
 	"When passing done_when items, keep the owner's own wording verbatim in text. " +
 	"After 'create' the task's lead splits the work into steps, so put the owner's wishes in brief: the split (parallel branches, who does what), the model or effort of a step, who reviews, and which result waits for the owner's approval before the work goes on. " +
+	"To change the plan of a task, use action 'revise_plan' with steps and remove_steps. " +
 	"Use action 'propose_done_when' to add items to the Done when list or, with the id of an item, to change that item; set replace_list only to propose a whole new list. " +
 	"When a task waits for the owner and the owner answers in chat, use operation 'decide' with the owner's exact words in owner_words; 'status' lists the pending decisions with their choices. Only the owner decides: never answer for them, and ask when their words are not a clear answer."
 
@@ -74,6 +75,30 @@ var orchestrationToolSpec = json.RawMessage(`{
     "response": {"type": "string", "description": "For decide: one of the choices of the decision."},
     "owner_words": {"type": "string", "description": "For decide: the owner's answer, copied word for word from the owner's message of this turn."},
     "comment": {"type": "string", "description": "For decide: what the owner wants changed, when the response is reject or retry."},
+    "steps": {
+      "type": "array",
+      "maxItems": 12,
+      "description": "For action revise_plan: each step to change, by its id, or to add, with a new id. Steps not listed stay as they are, and so do omitted fields. A changed step starts again, also when it is running.",
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": {"type": "string"},
+          "title": {"type": "string"},
+          "goal": {"type": "string", "description": "The complete assignment. The worker sees nothing else, so write the whole new goal, not only the change."},
+          "profile": {"type": "string", "description": "Worker, such as claude-code, codex or antigravity"},
+          "model": {"type": "string"},
+          "effort": {"type": "string"},
+          "laptop": {"type": "string", "description": "Only when the owner asks for a linked laptop"},
+          "depends_on": {"type": "array", "items": {"type": "string"}, "description": "All steps that end before this one. To put a new step before the review, also list the review with its new depends_on."},
+          "scope_paths": {"type": "array", "items": {"type": "string"}},
+          "approval": {"type": "string", "description": "Only when the owner wants to approve this result before the next steps start: a short question for the owner"},
+          "proof": {"type": "array", "items": {"type": "string"}, "description": "Ids of the evidence_requests that this step now records instead of another step"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "remove_steps": {"type": "array", "items": {"type": "string"}, "description": "For action revise_plan: ids of steps to remove"},
     "stage_id": {"type": "string"},
     "node_id": {"type": "string"},
     "reason": {"type": "string"},
@@ -269,6 +294,8 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 		CommandID        string                          `json:"command_id"`
 		ExpectedRevision int                             `json:"expected_revision"`
 		DoneWhen         []orchestration.DoneWhenItem    `json:"done_when"`
+		Steps            []orchestration.ActivationStep  `json:"steps"`
+		RemoveSteps      []string                        `json:"remove_steps"`
 	}
 	if err := decodeInput(raw, &in); err != nil {
 		return inputErrorOutput(err)
@@ -350,6 +377,14 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 			}
 			in.DoneWhen = addDoneWhen(task.DoneWhen, in.DoneWhen)
 		}
+		if in.Action == "revise_plan" || in.Action == "chat_revise" {
+			if !isRootOwnerTurn {
+				return errorOutput("permission denied: changing the plan requires an owner turn")
+			}
+			if len(in.Steps)+len(in.RemoveSteps) == 0 {
+				return errorOutput("name the changes in steps and remove_steps. Use operation 'status' to see the steps with their ids and goals")
+			}
+		}
 		if in.Action == "request_evidence" && !isRootOwnerTurn {
 			return errorOutput("permission denied: requesting evidence requires an owner turn")
 		}
@@ -364,6 +399,8 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 			CommandID:         cmdID,
 			ExpectedRevision:  in.ExpectedRevision,
 			DoneWhen:          in.DoneWhen,
+			Steps:             in.Steps,
+			RemoveSteps:       in.RemoveSteps,
 			Action:            in.Action,
 			StageID:           in.StageID,
 			NodeID:            in.NodeID,
