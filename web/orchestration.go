@@ -25,6 +25,8 @@ const (
 	localOrchestrationTaskPath           = "/v1/local/workbench/orchestration/tasks/{task}"
 	localOrchestrationTaskActionPath     = "/v1/local/workbench/orchestration/tasks/{task}/actions"
 	localOrchestrationTaskReportStepPath = "/v1/local/workbench/orchestration/tasks/{task}/report-step"
+	localOrchestrationTaskAnswerPath     = "/v1/local/workbench/orchestration/tasks/{task}/answer"
+	localOrchestrationSettingsPath       = "/v1/local/workbench/orchestration/settings"
 )
 
 // panePromptRecord is a trusted owner prompt recorded by the pane-bound
@@ -931,6 +933,7 @@ func (s *Server) handleLocalWorkbenchOrchActivate(w http.ResponseWriter, r *http
 		Constraints      []string                        `json:"constraints"`
 		ArtifactRefs     []string                        `json:"artifact_refs"`
 		Autonomy         orchestration.AutonomyMode      `json:"autonomy"`
+		Questions        string                          `json:"questions"`
 		Coordinator      string                          `json:"coordinator"`
 		Reviewer         string                          `json:"reviewer"`
 		EvidenceRequests []orchestration.EvidenceRequest `json:"evidence_requests"`
@@ -958,13 +961,8 @@ func (s *Server) handleLocalWorkbenchOrchActivate(w http.ResponseWriter, r *http
 
 	// Independently verify originating owner prompt from the trusted pane hook
 	// record (reject spoofing where the model fabricates an owner trigger).
-	trustedPrompt, hasTrusted := s.workbenchPrompts.latest(sessionID)
-	if !hasTrusted || strings.TrimSpace(trustedPrompt.Prompt) == "" {
-		writeAPIError(w, http.StatusForbidden, "unverified_owner_prompt", "no verified owner prompt recorded for this pane")
-		return
-	}
-	if s.nowTime().UTC().Sub(trustedPrompt.RecordedAt) > 30*time.Minute {
-		writeAPIError(w, http.StatusForbidden, "stale_owner_prompt", "recorded owner prompt has expired; ask the owner again")
+	trustedPrompt, ok := s.trustedPanePrompt(w, sessionID)
+	if !ok {
 		return
 	}
 	turnID := trustedPrompt.TurnID
@@ -984,6 +982,7 @@ func (s *Server) handleLocalWorkbenchOrchActivate(w http.ResponseWriter, r *http
 		Constraints:      body.Constraints,
 		ArtifactRefs:     body.ArtifactRefs,
 		Autonomy:         body.Autonomy,
+		Questions:        body.Questions,
 		Coordinator:      body.Coordinator,
 		Reviewer:         body.Reviewer,
 		Steps:            body.Steps,
@@ -1071,6 +1070,11 @@ func (s *Server) handleLocalWorkbenchOrchTaskAction(w http.ResponseWriter, r *ht
 	if body.Action.Action == "revise_plan" && len(body.Action.Steps) == 0 && len(body.Action.RemoveSteps) == 0 {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "revise_plan needs `steps` (and/or `remove_steps`); chat_instruction only appends a new step")
 		return
+	}
+	if body.Action.Action == "set_questions" {
+		if _, ok := s.trustedPanePrompt(w, sessionID); !ok {
+			return
+		}
 	}
 	body.Action.CallerPermissions = nil
 	task, err := svc.PerformTaskAction(r.Context(), scope, r.PathValue("task"), "owner:workbench-pane:"+sessionID, body.Action)
@@ -1409,4 +1413,126 @@ func (s *Server) resolveAuthenticatedWorkbenchPane(ctx context.Context, sessionI
 	}
 	// Fallback: key standalone Workbench space deterministically to the verified session itself.
 	return "space_" + sessionID, workspace, true
+}
+
+// trustedPanePrompt returns the last message that the owner typed in the pane,
+// as its hook recorded it. The model cannot write this record.
+func (s *Server) trustedPanePrompt(w http.ResponseWriter, sessionID string) (panePromptRecord, bool) {
+	rec, ok := s.workbenchPrompts.latest(sessionID)
+	if !ok || strings.TrimSpace(rec.Prompt) == "" {
+		writeAPIError(w, http.StatusForbidden, "unverified_owner_prompt", "no verified owner prompt recorded for this pane")
+		return rec, false
+	}
+	if s.nowTime().UTC().Sub(rec.RecordedAt) > 30*time.Minute {
+		writeAPIError(w, http.StatusForbidden, "stale_owner_prompt", "recorded owner prompt has expired; ask the owner again")
+		return rec, false
+	}
+	return rec, true
+}
+
+// paneScope checks a local request and finds the space of its pane.
+func (s *Server) paneScope(w http.ResponseWriter, r *http.Request, method, sessionID string) (*orchestration.Service, orchestration.Scope, bool) {
+	if r.Method != method {
+		w.Header().Set("Allow", method)
+		writeAPIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "only "+method+" is allowed")
+		return nil, orchestration.Scope{}, false
+	}
+	svc := s.orchestrationOrError(w)
+	if svc == nil {
+		return nil, orchestration.Scope{}, false
+	}
+	spaceID, _, ok := s.resolveAuthenticatedWorkbenchPane(r.Context(), sessionID)
+	if !ok {
+		writeAPIError(w, http.StatusForbidden, "unverified_pane", "workbench pane session could not be verified")
+		return nil, orchestration.Scope{}, false
+	}
+	return svc, orchestration.Scope{Kind: orchestration.ScopeWorkbench, SpaceID: spaceID}, true
+}
+
+// handleLocalWorkbenchOrchAnswer takes the owner's answer to a decision, given
+// in the pane that started the task. The words must be in the owner's last message.
+func (s *Server) handleLocalWorkbenchOrchAnswer(w http.ResponseWriter, r *http.Request) {
+	if !s.localControlAllowed(w, r) {
+		return
+	}
+	var body struct {
+		SourceSessionID string                   `json:"source_session_id"`
+		Answer          orchestration.ChatAnswer `json:"answer"`
+	}
+	if r.Method == http.MethodPost && !decodeFlexibleJSON(w, r, orchestrationBodyLimit, &body) {
+		return
+	}
+	sessionID := strings.TrimSpace(body.SourceSessionID)
+	svc, scope, ok := s.paneScope(w, r, http.MethodPost, sessionID)
+	if !ok {
+		return
+	}
+	existing, err := svc.GetTask(r.Context(), scope, r.PathValue("task"))
+	if err != nil {
+		s.writeOrchError(w, "local workbench answer", err)
+		return
+	}
+	if existing.SourceSessionID != sessionID {
+		writeAPIError(w, http.StatusForbidden, "forbidden", "pane may only answer for tasks bound to its own session")
+		return
+	}
+	prompt, ok := s.trustedPanePrompt(w, sessionID)
+	if !ok {
+		return
+	}
+	task, err := svc.DecideInChat(r.Context(), scope, existing.ID, body.Answer, []orchestration.OwnerWords{{Text: prompt.Prompt, At: prompt.RecordedAt}})
+	if err != nil {
+		s.writeOrchError(w, "local workbench answer", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, task)
+}
+
+// handleLocalWorkbenchOrchSettings reads the task settings of the pane's space,
+// or changes the ones that the owner may set in a chat.
+func (s *Server) handleLocalWorkbenchOrchSettings(w http.ResponseWriter, r *http.Request) {
+	if !s.localControlAllowed(w, r) {
+		return
+	}
+	if r.Method == http.MethodGet {
+		svc, scope, ok := s.paneScope(w, r, http.MethodGet, strings.TrimSpace(r.URL.Query().Get("source_session_id")))
+		if !ok {
+			return
+		}
+		settings, err := svc.GetSettings(r.Context(), scope)
+		if err != nil {
+			s.writeOrchError(w, "local workbench settings", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, settings)
+		return
+	}
+	var body struct {
+		SourceSessionID  string                          `json:"source_session_id"`
+		Questions        *string                         `json:"questions"`
+		Autonomy         *orchestration.AutonomyMode     `json:"autonomy"`
+		ChatInstruction  string                          `json:"chat_instruction"`
+		EvidenceRequests []orchestration.EvidenceRequest `json:"evidence_requests"`
+		CommandID        string                          `json:"command_id"`
+	}
+	if r.Method == http.MethodPost && !decodeFlexibleJSON(w, r, orchestrationBodyLimit, &body) {
+		return
+	}
+	sessionID := strings.TrimSpace(body.SourceSessionID)
+	svc, scope, ok := s.paneScope(w, r, http.MethodPost, sessionID)
+	if !ok {
+		return
+	}
+	if _, ok := s.trustedPanePrompt(w, sessionID); !ok {
+		return
+	}
+	settings, err := svc.PatchSettings(r.Context(), scope, "owner:workbench-pane:"+sessionID, orchestration.SettingsPatch{
+		CommandID: body.CommandID, Questions: body.Questions, Autonomy: body.Autonomy, ChatInstruction: body.ChatInstruction,
+		EvidenceRequests: body.EvidenceRequests, Source: "chat", CallerPermissions: []string{"settings.chat"},
+	})
+	if err != nil {
+		s.writeOrchError(w, "local workbench settings", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
 }

@@ -17,6 +17,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ridhomujizat/lana-harness/internal/orchestration"
 	"github.com/ridhomujizat/lana-harness/internal/workbench"
 	"github.com/ridhomujizat/lana-harness/web"
 )
@@ -25,6 +26,7 @@ const (
 	taskMCPChoicesPath    = "/v1/local/workbench/orchestration/choices"
 	taskMCPActivatePath   = "/v1/local/workbench/orchestration/activate"
 	taskMCPTaskPathPrefix = "/v1/local/workbench/orchestration/tasks/"
+	taskMCPSettingsPath   = "/v1/local/workbench/orchestration/settings"
 	taskMCPTimeout        = 15 * time.Second
 )
 
@@ -131,6 +133,7 @@ func newWorkbenchTaskMCPServer(home, verifiedSessionID string, inPane bool) *sdk
 				"constraints": {"type": "array", "items": {"type": "string"}},
 				"artifact_refs": {"type": "array", "items": {"type": "string"}},
 				"autonomy": {"type": "string", "enum": ["ask_first", "auto", "full_auto"]},
+				"questions": {"type": "string", "enum": ["auto", "lead", "owner"], "description": "Who answers a worker that stops with a question. lead: the lead of the task, which passes on what only the owner can decide. owner: always the owner. auto: the lead in auto and full_auto, the owner in ask_first. For this task only; omitted uses the setting of the space."},
 				"coordinator": {"type": "string"},
 				"reviewer": {"type": "string"},
 				"done_when": {"type":"array","minItems":1,"maxItems":20,"description":"Owner outcomes with text, optional id and node_id, and check with kind command (command), evidence (request_id), review or owner. Use propose_done_when to suggest changes.","items":{"type":"object"}},
@@ -223,7 +226,7 @@ func newWorkbenchTaskMCPServer(home, verifiedSessionID string, inPane bool) *sdk
 
 	actionDef := &sdk.Tool{
 		Name:        "lana_task_action",
-		Description: "Performs a follow-up action (cancel, retry, skip, revise_plan, steer, request_evidence) on a managed Lana task owned by this Workbench pane. Use steps and/or remove_steps for revise_plan: steps not listed stay untouched, omitted step fields (title, goal, scope_paths, depends_on, expected_outputs, checks, agent) stay as they are, an explicit empty array clears an optional list, required checks always stay, and a changed step goes back to pending. retry carries message to the worker as the note.",
+		Description: "Performs a follow-up action (cancel, retry, skip, revise_plan, steer, request_evidence, set_questions) on a managed Lana task owned by this Workbench pane. To approve a plan or answer a question, use lana_task_answer instead. Use steps and/or remove_steps for revise_plan: steps not listed stay untouched, omitted step fields (title, goal, scope_paths, depends_on, expected_outputs, checks, agent) stay as they are, an explicit empty array clears an optional list, required checks always stay, and a changed step goes back to pending. retry carries message to the worker as the note.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["task_id", "action", "expected_revision", "command_id"],
@@ -231,6 +234,7 @@ func newWorkbenchTaskMCPServer(home, verifiedSessionID string, inPane bool) *sdk
 				"task_id": {"type": "string"},
 				"done_when": {"type":"array","minItems":1,"maxItems":20,"description":"Owner outcomes with text, optional id and node_id, and check with kind command (command), evidence (request_id), review or owner. Use propose_done_when to suggest changes.","items":{"type":"object"}},
 				"action": {"type": "string"},
+				"questions": {"type": "string", "enum": ["auto", "lead", "owner"], "description": "Who answers a worker that stops with a question. lead: the lead of the task, which passes on what only the owner can decide. owner: always the owner. auto: the lead in auto and full_auto, the owner in ask_first. For action set_questions, only when the owner asks for it; lead also takes over an open question."},
 				"expected_revision": {"type": "integer"},
 				"command_id": {"type": "string"},
 				"reason": {"type": "string", "description": "Reason for the action; on retry it is the fallback note when message and chat_instruction are empty."},
@@ -257,6 +261,48 @@ func newWorkbenchTaskMCPServer(home, verifiedSessionID string, inPane bool) *sdk
 		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}, IsError: err != nil}, nil
 	})
 
+	addTool := func(def *sdk.Tool, call func(ctx context.Context, home, verifiedSessionID string, rawArgs json.RawMessage) (string, error)) {
+		server.AddTool(def, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			text, err := call(ctx, home, verifiedSessionID, req.Params.Arguments)
+			if err != nil {
+				text = err.Error()
+			}
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}, IsError: err != nil}, nil
+		})
+	}
+	addTool(&sdk.Tool{
+		Name:        "lana_task_answer",
+		Description: "Gives the owner's answer to a pending decision or question of a Lana task of this pane. Only the owner decides: first tell the owner what is asked and wait for their message. Lana checks owner_words against the message that the owner typed in this pane after the question came up, so an answer from a question dialog does not count.",
+		InputSchema: json.RawMessage(`{
+			"type": "object",
+			"required": ["task_id", "response", "owner_words"],
+			"properties": {
+				"task_id": {"type": "string"},
+				"decision_id": {"type": "string", "description": "Omit when the task has one pending decision"},
+				"response": {"type": "string", "description": "One of the choices of the decision. For a worker_question also the owner's own answer, complete and clear enough to work with."},
+				"owner_words": {"type": "string", "description": "The owner's answer, copied word for word from their last message"},
+				"comment": {"type": "string", "description": "What the owner wants changed or adds"},
+				"command_id": {"type": "string"}
+			},
+			"additionalProperties": false
+		}`),
+	}, callDaemonTaskAnswer)
+	addTool(&sdk.Tool{
+		Name:        "lana_task_settings",
+		Description: "Reads the task settings of this Workbench space, or changes them when the owner asks for it. A call without arguments reads. The change counts for every task here that has no choice of its own; for one task use lana_task_action set_questions.",
+		InputSchema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"questions": {"type": "string", "enum": ["auto", "lead", "owner"], "description": "Who answers a worker that stops with a question. lead: the lead of the task, which passes on what only the owner can decide. owner: always the owner. auto: the lead in auto and full_auto, the owner in ask_first. For every task of this space without its own choice."},
+				"autonomy": {"type": "string", "enum": ["ask_first", "auto", "full_auto"], "description": "Approval mode of new tasks"},
+				"chat_instruction": {"type": "string", "description": "Other settings in plain English, such as: set 3 workers, change reviewer to codex"},
+				"evidence_requests": {"type":"array","items":{"type":"object","required":["kind","description"],"properties":{"id":{"type":"string"},"kind":{"type":"string","enum":["text","image","video","file","link"]},"description":{"type":"string"},"node_id":{"type":"string"},"required":{"type":"boolean"}}}},
+				"command_id": {"type": "string"}
+			},
+			"additionalProperties": false
+		}`),
+	}, callDaemonTaskSettings)
+
 	return server
 }
 
@@ -270,6 +316,7 @@ func callDaemonTaskStart(ctx context.Context, home, verifiedSessionID string, ra
 		Constraints      []string          `json:"constraints"`
 		ArtifactRefs     []string          `json:"artifact_refs"`
 		Autonomy         string            `json:"autonomy"`
+		Questions        string            `json:"questions"`
 		Coordinator      string            `json:"coordinator"`
 		Reviewer         string            `json:"reviewer"`
 		Steps            []json.RawMessage `json:"steps"`
@@ -295,6 +342,7 @@ func callDaemonTaskStart(ctx context.Context, home, verifiedSessionID string, ra
 		"constraints":       in.Constraints,
 		"artifact_refs":     in.ArtifactRefs,
 		"autonomy":          in.Autonomy,
+		"questions":         in.Questions,
 		"coordinator":       in.Coordinator,
 		"reviewer":          in.Reviewer,
 		"done_when":         in.DoneWhen,
@@ -302,7 +350,14 @@ func callDaemonTaskStart(ctx context.Context, home, verifiedSessionID string, ra
 		"separate_task":     in.SeparateTask,
 		"command_id":        in.CommandID,
 	}
-	return doDaemonLocalJSON(ctx, stored.Addr, stored.Secret, http.MethodPost, taskMCPActivatePath, payload)
+	text, err := doDaemonLocalJSON(ctx, stored.Addr, stored.Secret, http.MethodPost, taskMCPActivatePath, payload)
+	var receipt struct {
+		TaskID string `json:"task_id"`
+	}
+	if err == nil && json.Unmarshal([]byte(text), &receipt) == nil && receipt.TaskID != "" {
+		text += "\n\n" + taskWaitHint(receipt.TaskID)
+	}
+	return text, err
 }
 
 func callDaemonTaskChoices(ctx context.Context, home, verifiedSessionID string, rawArgs json.RawMessage) (string, error) {
@@ -383,6 +438,7 @@ func callDaemonTaskAction(ctx context.Context, home, verifiedSessionID string, r
 		Reason           string            `json:"reason"`
 		NodeID           string            `json:"node_id"`
 		StageID          string            `json:"stage_id"`
+		Questions        string            `json:"questions"`
 		Message          string            `json:"message"`
 		ChatInstruction  string            `json:"chat_instruction"`
 		Steps            []json.RawMessage `json:"steps"`
@@ -407,6 +463,7 @@ func callDaemonTaskAction(ctx context.Context, home, verifiedSessionID string, r
 			"reason":            in.Reason,
 			"node_id":           in.NodeID,
 			"stage_id":          in.StageID,
+			"questions":         in.Questions,
 			"message":           in.Message,
 			"chat_instruction":  in.ChatInstruction,
 			"steps":             in.Steps,
@@ -417,6 +474,118 @@ func callDaemonTaskAction(ctx context.Context, home, verifiedSessionID string, r
 	path := taskMCPTaskPathPrefix + url.PathEscape(in.TaskID) + "/actions"
 	return doDaemonLocalJSON(ctx, stored.Addr, stored.Secret, http.MethodPost, path, payload)
 }
+
+func callDaemonTaskAnswer(ctx context.Context, home, verifiedSessionID string, rawArgs json.RawMessage) (string, error) {
+	var in struct {
+		TaskID string `json:"task_id"`
+		orchestration.ChatAnswer
+	}
+	if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.TaskID) == "" {
+		return "", errors.New("task_id, response and owner_words are required")
+	}
+	stored, ok := taskMCPSecret(home)
+	if !ok {
+		return "", errors.New("the Lana daemon is unavailable; start `lana daemon` and retry")
+	}
+	text, err := doDaemonLocalJSON(ctx, stored.Addr, stored.Secret, http.MethodPost, taskMCPTaskPathPrefix+url.PathEscape(in.TaskID)+"/answer",
+		map[string]any{"source_session_id": verifiedSessionID, "answer": in.ChatAnswer})
+	if err == nil {
+		text += "\n\n" + taskWaitHint(in.TaskID)
+	}
+	return text, err
+}
+
+func callDaemonTaskSettings(ctx context.Context, home, verifiedSessionID string, rawArgs json.RawMessage) (string, error) {
+	change := map[string]any{}
+	if len(rawArgs) > 0 {
+		if err := json.Unmarshal(rawArgs, &change); err != nil {
+			return "", fmt.Errorf("invalid lana_task_settings arguments: %w", err)
+		}
+	}
+	stored, ok := taskMCPSecret(home)
+	if !ok {
+		return "", errors.New("the Lana daemon is unavailable; start `lana daemon` and retry")
+	}
+	if len(change) == 0 {
+		return doDaemonLocalJSON(ctx, stored.Addr, stored.Secret, http.MethodGet, taskMCPSettingsPath+"?source_session_id="+url.QueryEscape(verifiedSessionID), nil)
+	}
+	change["source_session_id"] = verifiedSessionID
+	return doDaemonLocalJSON(ctx, stored.Addr, stored.Secret, http.MethodPost, taskMCPSettingsPath, change)
+}
+
+// taskWaitHint tells the agent of a pane how it hears about the task again. A
+// pane gets no note by itself.
+func taskWaitHint(taskID string) string {
+	return "To hear when this task needs the owner or ends, run this command in the background now and read its output when it exits: lana workbench task-wait " + taskID
+}
+
+const (
+	taskWaitEvery = 3 * time.Second
+	// taskWaitLost is how long the daemon may be away, such as for an update.
+	taskWaitLost = 10 * time.Minute
+)
+
+// cmdWorkbenchTaskWait waits until a task of this pane needs the owner or ends,
+// and prints what the agent should tell the owner.
+func cmdWorkbenchTaskWait(home string, args []string) int {
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		fmt.Fprintln(os.Stderr, "error: use lana workbench task-wait <task id>")
+		return 2
+	}
+	sessionID, inPane := taskMCPInPane()
+	if !inPane {
+		fmt.Fprintln(os.Stderr, "error: task-wait works only in a Lana Workbench pane")
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	text, err := waitForTask(ctx, home, sessionID, args[0], taskWaitEvery, taskWaitLost)
+	if err != nil {
+		return fail(err, 1)
+	}
+	fmt.Println(text)
+	return 0
+}
+
+func waitForTask(ctx context.Context, home, sessionID, taskID string, every, lost time.Duration) (string, error) {
+	args, _ := json.Marshal(map[string]string{"task_id": taskID})
+	seen := time.Now()
+	for {
+		raw, err := callDaemonTaskStatus(ctx, home, sessionID, args)
+		var refused *daemonRefusal
+		switch {
+		case errors.As(err, &refused) && refused.status < http.StatusInternalServerError:
+			return "", err
+		case err != nil && time.Since(seen) > lost:
+			return "", err
+		case err == nil:
+			seen = time.Now()
+			var task orchestration.Task
+			if err := json.Unmarshal([]byte(raw), &task); err != nil {
+				return "", fmt.Errorf("read the task: %w", err)
+			}
+			if text, ok := orchestration.PaneNotice(task); ok {
+				return text, nil
+			}
+			if task.State == orchestration.TaskCanceled {
+				return "The task was canceled.", nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(every):
+		}
+	}
+}
+
+// daemonRefusal is an answer of the daemon that is not a success.
+type daemonRefusal struct {
+	status int
+	text   string
+}
+
+func (e *daemonRefusal) Error() string { return e.text }
 
 func doDaemonLocalJSON(ctx context.Context, addr, secret, method, path string, body any) (string, error) {
 	var rdr io.Reader
@@ -452,9 +621,9 @@ func doDaemonLocalJSON(ctx context.Context, addr, secret, method, path string, b
 			} `json:"error"`
 		}
 		if json.Unmarshal(raw, &env) == nil && env.Error.Message != "" {
-			return "", fmt.Errorf("daemon rejected request (%s): %s", env.Error.Code, env.Error.Message)
+			return "", &daemonRefusal{resp.StatusCode, fmt.Sprintf("daemon rejected request (%s): %s", env.Error.Code, env.Error.Message)}
 		}
-		return "", fmt.Errorf("daemon returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return "", &daemonRefusal{resp.StatusCode, fmt.Sprintf("daemon returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))}
 	}
 	return string(raw), nil
 }

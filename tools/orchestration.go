@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
-	"unicode"
 
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/orchestration"
@@ -29,7 +27,8 @@ const orchestrationToolDescription = "Creates, inspects, or updates durable Lana
 	"When the owner wants stages or columns on the board, or an agent, model or effort for a stage, use operation 'board' before 'create': the stages do the split, and every new task goes through them. " +
 	"To change the plan of a task, use action 'revise_plan' with steps and remove_steps. " +
 	"Use action 'propose_done_when' to add items to the Done when list or, with the id of an item, to change that item; set replace_list only to propose a whole new list. New items in the owner's exact words of this turn join the list at once; for any other change the owner is asked. " +
-	"When a task waits for the owner and the owner answers in chat, use operation 'decide' with the owner's exact words in owner_words; 'status' lists the pending decisions with their choices. Only the owner decides: never answer for them, and ask when their words are not a clear answer."
+	"When a task waits for the owner and the owner answers in chat, use operation 'decide' with the owner's exact words in owner_words; 'status' lists the pending decisions with their choices. Only the owner decides: never answer for them, and ask when their words are not a clear answer. " +
+	"A worker can stop with a question. When the owner says who should answer those, use 'questions': with operation 'settings' for every task here, or with action 'set_questions' for one task, which also gives an open question to the lead."
 
 var orchestrationToolSpec = json.RawMessage(`{
   "type": "object",
@@ -42,7 +41,8 @@ var orchestrationToolSpec = json.RawMessage(`{
     "title": {"type": "string"},
     "brief": {"type": "string"},
     "board_id": {"type": "string"},
-    "autonomy": {"type": "string", "enum": ["ask_first", "auto", "full_auto"]},
+    "autonomy": {"type": "string", "enum": ["ask_first", "auto", "full_auto"], "description": "For create: this task. For settings: every new task here."},
+    "questions": {"type": "string", "enum": ["auto", "lead", "owner"], "description": "Who answers a worker that stops with a question. lead: the task's lead, which passes on what only the owner can decide. owner: always the owner. auto: the lead in auto and full_auto, the owner in ask_first. For create and action set_questions: this task. For settings: every task here without its own choice."},
     "done_when": {
       "type": "array",
       "maxItems": 20,
@@ -73,7 +73,7 @@ var orchestrationToolSpec = json.RawMessage(`{
     "action": {"type": "string"},
     "replace_list": {"type": "boolean", "description": "For propose_done_when: done_when is the whole new list, and items that it leaves out go away."},
     "decision_id": {"type": "string", "description": "For decide. Omit when the task has one pending decision."},
-    "response": {"type": "string", "description": "For decide: one of the choices of the decision."},
+    "response": {"type": "string", "description": "For decide: one of the choices of the decision. For a question of a worker also the owner's own answer, complete and clear enough to work with."},
     "owner_words": {"type": "string", "description": "For decide: the owner's answer, copied word for word from the owner's message of this turn."},
     "comment": {"type": "string", "description": "For decide: what the owner wants changed, when the response is reject or retry."},
     "steps": {
@@ -138,10 +138,7 @@ type orchestrationCreateResult struct {
 }
 
 // OwnerWords is one thing that the owner wrote or chose in a turn.
-type OwnerWords struct {
-	Text string
-	At   time.Time
-}
+type OwnerWords = orchestration.OwnerWords
 
 // OwnerWordsReader returns what the owner said in one turn of a session. It
 // reads the log, so a model cannot make up the owner's words.
@@ -173,37 +170,18 @@ func (t *orchestrationTool) Risk(raw json.RawMessage) core.Risk {
 	var in struct {
 		Operation        string          `json:"operation"`
 		ChatInstruction  string          `json:"chat_instruction"`
+		Questions        string          `json:"questions"`
+		Autonomy         string          `json:"autonomy"`
 		EvidenceRequests json.RawMessage `json:"evidence_requests"`
 	}
-	if json.Unmarshal(raw, &in) == nil && (in.Operation == "status" || in.Operation == "settings" && strings.TrimSpace(in.ChatInstruction) == "" && in.EvidenceRequests == nil) {
+	if json.Unmarshal(raw, &in) == nil && (in.Operation == "status" || in.Operation == "settings" && strings.TrimSpace(in.ChatInstruction) == "" && in.EvidenceRequests == nil && in.Questions == "" && in.Autonomy == "") {
 		return core.RiskRead
 	}
 	return core.RiskExec
 }
 
 // decide gives the owner's chat answer to a pending decision.
-func (t *orchestrationTool) decide(ctx context.Context, scope orchestration.Scope, tc core.ToolCtx, taskID, decisionID, response, words, comment, cmdID string) (orchestration.Task, error) {
-	task, err := t.svc.GetTask(ctx, scope, taskID)
-	if err != nil {
-		return orchestration.Task{}, err
-	}
-	var open []orchestration.Decision
-	for _, d := range task.Decisions {
-		if d.Status == "pending" && (decisionID == "" || d.ID == decisionID) {
-			open = append(open, d)
-		}
-	}
-	if len(open) == 0 {
-		return orchestration.Task{}, errors.New("this task has no such pending decision; use status")
-	}
-	if len(open) > 1 {
-		list, _ := json.Marshal(open)
-		return orchestration.Task{}, fmt.Errorf("this task has more than one pending decision; give decision_id: %s", list)
-	}
-	d := open[0]
-	if d.Kind == "publish_approval" || d.Kind == "push_approval" {
-		return orchestration.Task{}, errors.New("the owner must approve publishing on the task card, not in chat")
-	}
+func (t *orchestrationTool) decide(ctx context.Context, scope orchestration.Scope, tc core.ToolCtx, taskID string, answer orchestration.ChatAnswer) (orchestration.Task, error) {
 	if t.said == nil {
 		return orchestration.Task{}, errors.New("the owner must answer this on the task card")
 	}
@@ -211,24 +189,7 @@ func (t *orchestrationTool) decide(ctx context.Context, scope orchestration.Scop
 	if err != nil {
 		return orchestration.Task{}, err
 	}
-	quote := plainWords(words)
-	if strings.TrimSpace(quote) == "" {
-		return orchestration.Task{}, errors.New("owner_words is required: copy the owner's answer word for word")
-	}
-	for _, w := range said {
-		if !strings.Contains(plainWords(w.Text), quote) {
-			continue
-		}
-		if w.At.Before(d.CreatedAt) {
-			return orchestration.Task{}, fmt.Errorf("the owner wrote that before this question came up. Tell the owner what is asked and wait for the answer: %s", d.Reason)
-		}
-		note := "In chat: \"" + strings.TrimSpace(words) + "\""
-		if comment = strings.TrimSpace(comment); comment != "" {
-			note = comment
-		}
-		return t.svc.ResolveDecision(ctx, scope, taskID, "owner", orchestration.ResolveDecisionRequest{CommandID: cmdID, DecisionID: d.ID, Response: strings.TrimSpace(response), Comment: note})
-	}
-	return orchestration.Task{}, errors.New("the owner did not say that in this turn; copy the owner's own words, or ask the owner")
+	return t.svc.DecideInChat(ctx, scope, taskID, answer, said)
 }
 
 // addDoneWhen puts items into a list: one with a known id takes its place, any
@@ -259,17 +220,13 @@ func (t *orchestrationTool) ownerAdds(ctx context.Context, tc core.ToolCtx, list
 		return false
 	}
 	return !slices.ContainsFunc(items, func(item orchestration.DoneWhenItem) bool {
-		text := plainWords(item.Text)
+		text := orchestration.PlainWords(item.Text)
 		return item.ID != "" || strings.TrimSpace(text) == "" ||
 			slices.ContainsFunc(list, func(d orchestration.DoneWhenItem) bool { return d.Text == item.Text }) ||
-			!slices.ContainsFunc(said, func(w OwnerWords) bool { return strings.Contains(plainWords(w.Text), text) })
+			!slices.ContainsFunc(said, func(w OwnerWords) bool { return strings.Contains(orchestration.PlainWords(w.Text), text) })
 	})
 }
 
-// plainWords lowers a text to its words, each with a space around it.
-func plainWords(s string) string {
-	return " " + strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }), " ") + " "
-}
 func (t *orchestrationTool) ParallelSafe() bool { return true }
 
 func resolveCommandID(given string, tc core.ToolCtx, op string, raw json.RawMessage) string {
@@ -318,6 +275,7 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 		Brief            string                          `json:"brief"`
 		BoardID          string                          `json:"board_id"`
 		Autonomy         orchestration.AutonomyMode      `json:"autonomy"`
+		Questions        string                          `json:"questions"`
 		Action           string                          `json:"action"`
 		DecisionID       string                          `json:"decision_id"`
 		Response         string                          `json:"response"`
@@ -372,6 +330,7 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 			OwnerTurnID:      tc.TurnID,
 			Workspace:        workspace,
 			Autonomy:         in.Autonomy,
+			Questions:        in.Questions,
 			DoneWhen:         in.DoneWhen,
 			DraftPlan:        true,
 		})
@@ -439,6 +398,9 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 				return errorOutput("name the changes in steps and remove_steps. Use operation 'status' to see the steps with their ids and goals")
 			}
 		}
+		if in.Action == "set_questions" && !isRootOwnerTurn {
+			return errorOutput("permission denied: choosing who answers the workers requires an owner turn")
+		}
 		if in.Action == "request_evidence" && !isRootOwnerTurn {
 			return errorOutput("permission denied: requesting evidence requires an owner turn")
 		}
@@ -460,26 +422,34 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 			NodeID:            in.NodeID,
 			Reason:            in.Reason,
 			ChatInstruction:   in.ChatInstruction,
+			Questions:         in.Questions,
 			CallerPermissions: []string{}, // never grant elevated git.push/git.pr automatically
 		})
 	case "decide":
 		if !isRootOwnerTurn {
 			return errorOutput("permission denied: only the owner answers a decision")
 		}
-		result, err = t.decide(ctx, scope, tc, in.TaskID, in.DecisionID, in.Response, in.OwnerWords, in.Comment, cmdID)
+		result, err = t.decide(ctx, scope, tc, in.TaskID, orchestration.ChatAnswer{DecisionID: in.DecisionID, Response: in.Response, OwnerWords: in.OwnerWords, Comment: in.Comment, CommandID: cmdID})
 	case "settings":
-		if strings.TrimSpace(in.ChatInstruction) != "" || in.EvidenceRequests != nil {
+		if strings.TrimSpace(in.ChatInstruction) != "" || in.EvidenceRequests != nil || in.Questions != "" || in.Autonomy != "" {
 			if !isRootOwnerTurn {
 				return errorOutput("permission denied: changing orchestration settings requires an owner turn")
 			}
-			result, err = t.svc.PatchSettings(ctx, scope, actor, orchestration.SettingsPatch{
+			patch := orchestration.SettingsPatch{
 				EvidenceRequests:  in.EvidenceRequests,
 				CommandID:         cmdID,
 				ExpectedRevision:  in.ExpectedRevision,
 				ChatInstruction:   in.ChatInstruction,
 				Source:            "chat",
 				CallerPermissions: []string{"settings.chat"},
-			})
+			}
+			if in.Questions != "" {
+				patch.Questions = &in.Questions
+			}
+			if in.Autonomy != "" {
+				patch.Autonomy = &in.Autonomy
+			}
+			result, err = t.svc.PatchSettings(ctx, scope, actor, patch)
 		} else {
 			result, err = t.svc.GetSettings(ctx, scope)
 		}

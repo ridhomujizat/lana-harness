@@ -358,7 +358,7 @@ type PlanEdge struct {
 type PlanNode struct {
 	ID                   string         `json:"id"`
 	Title                string         `json:"title"`
-	Kind                 string         `json:"kind,omitempty"` // "work" | "check" | "review" | "decision"
+	Kind                 string         `json:"kind,omitempty"` // "work" | "check" | "review" | "decision" | "plan" | "answer"
 	StageID              string         `json:"stage_id,omitempty"`
 	State                NodeState      `json:"state"`
 	Assignee             string         `json:"assignee"` // string per shared wire contract
@@ -516,7 +516,7 @@ type Decision struct {
 	TaskID           string     `json:"task_id"`
 	NodeID           string     `json:"node_id,omitempty"`
 	AttemptID        string     `json:"attempt_id,omitempty"`
-	Kind             string     `json:"kind"` // plan_approval|gate_approval|publish_approval|push_approval|dependency_lost|budget_exhausted|reconcile_uncertain|tool_unavailable|escalation|scope_expansion|no_applicable_steps
+	Kind             string     `json:"kind"` // plan_approval|gate_approval|publish_approval|push_approval|dependency_lost|budget_exhausted|reconcile_uncertain|tool_unavailable|escalation|scope_expansion|no_applicable_steps|worker_question
 	Action           string     `json:"action"`
 	Reason           string     `json:"reason"`
 	AffectedOutput   string     `json:"affected_output,omitempty"`
@@ -525,7 +525,7 @@ type Decision struct {
 	ArtifactVersion  int        `json:"artifact_version,omitempty"`
 	UncommittedFiles int        `json:"uncommitted_files,omitempty"`
 	Choices          []string   `json:"choices"`
-	Status           string     `json:"status"` // pending|resolved|invalidated
+	Status           string     `json:"status"` // pending|with_lead|resolved|invalidated
 	Resolution       string     `json:"resolution,omitempty"`
 	Actor            string     `json:"actor,omitempty"`
 	Comment          string     `json:"comment,omitempty"`
@@ -564,6 +564,7 @@ type Task struct {
 	CoordinatorEffort     string         `json:"coordinator_effort,omitempty"`
 	Reviewer              string         `json:"reviewer,omitempty"`
 	Autonomy              AutonomyMode   `json:"autonomy"`
+	Questions             string         `json:"questions,omitempty"` // auto|lead|owner, before the setting of the project or space
 	PlanRevision          int            `json:"plan_revision"`
 	Plan                  Plan           `json:"plan"`
 	Attempts              []Attempt      `json:"attempts"`
@@ -762,6 +763,7 @@ type ScopeSettings struct {
 	Revision          int                      `json:"revision"`
 	PolicyVersion     int                      `json:"policy_version"`
 	Autonomy          AutonomyMode             `json:"autonomy"`
+	Questions         string                   `json:"questions,omitempty"` // auto|lead|owner: who answers the workers
 	Coordinator       string                   `json:"coordinator"`
 	Reviewer          string                   `json:"reviewer"`
 	DefaultStages     []Stage                  `json:"stages,omitempty"`

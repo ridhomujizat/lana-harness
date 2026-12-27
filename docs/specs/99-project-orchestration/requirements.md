@@ -105,6 +105,17 @@ A review ends when it compares the result with a fixed list. Without that list e
   - The pull request holds the Done when list and the task key, not the request or the chat. It uses the owner's own `gh` sign-in. For another host than GitHub, show the link that the host gives.
   - Undo takes the result out of the project folder only. The pushed branch stays.
 
+## Questions of workers
+
+- **REQ-OR-48** A worker that needs a decision asks for it. It does not guess, and it does not only mention the question in its report.
+  1. A worker decides itself what it can decide and names it in its report. It asks only for what belongs to the owner: a permission, missing data or access, or a choice that changes the result and that neither the request nor the project settles. It can propose answers.
+  2. The step stops with its work kept. Checks and proof wait until the step is finished, and a question uses no retry. Steps that do not depend on it go on.
+  3. **Who answers** is `auto`, `lead` or `owner`. `auto` follows the approval mode: the lead answers in Auto and Full auto, the owner in Ask first. A task's own choice comes before the setting of the project or Workbench space.
+  4. The lead answers from the request, the plan and the project, without changing files. It gives the question to the owner when only the owner can decide it, such as a payment, access or a deletion. The owner also gets it when the lead fails, gives no clear answer, or has answered the same step three times.
+  5. A question for the owner puts the task in Need You and appears in the chat that started the task, also while other steps still run. The owner answers on the card or in that chat, with a proposed answer or in own words. An agent can pass on only what the owner typed after the question was asked.
+  6. The step goes on from its earlier work and reads the question, the answer and who gave it. Task detail shows each answered question at its step. The final note in chat names what the lead decided.
+  7. The owner can change who answers by chat, in a project and in the Workbench, for one task or for all tasks there, and in the task settings. The change also moves a question that is already open.
+
 ## Durable execution
 
 - **REQ-OR-16** Closing a panel, chat or UI leaves the daemon in charge. Persist plans, assignments, pending decisions, attempts, outputs and history. After daemon restart or device wake, reconcile with the real executor before continuing. If the result is unknown and replay could duplicate work, show the uncertainty and request a decision.

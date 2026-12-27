@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -40,18 +41,36 @@ func (n noticeStore) SaveTask(ctx context.Context, task Task, expectedRevision i
 	return cursor, saveErr
 }
 
+// PaneNotice is the note for an agent in a Workbench pane, about what the owner
+// must know of the task now. It reports false while the task just goes on.
+func PaneNotice(task Task) (string, bool) {
+	task.SourceSessionID = ""
+	n, ok := taskNotice(Task{}, task)
+	text, _, _ := strings.Cut(n.Text, " Send a file with send_file")
+	if ok && n.Asks {
+		text += " When the owner answers in a message, call lana_task_answer with their exact words, and then wait for the task again."
+	}
+	return text, ok
+}
+
 func taskNotice(old, task Task) (Notice, bool) {
 	out := Notice{SessionID: task.SourceSessionID, TaskID: task.ID, Key: task.Key, Title: capRunes(task.Title, 200)}
 	var b strings.Builder
 	fmt.Fprintf(&b, "<task-notification>\nLana task: %s %q\ntask_id: %s\n", task.Key, capRunes(task.Title, 200), task.ID)
 	asked := map[string]bool{}
 	for _, d := range old.Decisions {
-		asked[d.ID] = true
+		asked[d.ID] = d.Status == "pending"
 	}
-	questions := 0
+	questions, fromStep := 0, false
 	for _, d := range task.Decisions {
 		if d.Status == "pending" && !asked[d.ID] {
 			questions++
+			if d.Kind == workerQuestion {
+				fromStep = true
+				fmt.Fprintf(&b, "a step asks the owner: %s\ndecision_id: %s, proposed answers: %s\n", capRunes(d.Reason, 2400), d.ID, cmp.Or(strings.Join(d.Choices, " | "), "none"))
+				b.WriteString("the owner may also answer in their own words, and the response is then that answer\n")
+				continue
+			}
 			fmt.Fprintf(&b, "waits for the owner: %s\ndecision_id: %s, choices: %s\n", capRunes(d.Reason, 800), d.ID, strings.Join(d.Choices, " | "))
 			if d.Kind == quotaDecision {
 				fmt.Fprintf(&b, "when the owner names another agent or model: action revise_plan with step id %q and the new profile and model\n", d.NodeID)
@@ -68,12 +87,17 @@ func taskNotice(old, task Task) (Notice, bool) {
 	}
 	tell := ""
 	switch {
-	case questions > 0 && task.State == TaskNeedsInput:
+	case questions > 0 && (task.State == TaskNeedsInput || fromStep):
 		out.Label, out.Asks = task.Key+" needs you", true
 		tell = "Tell the owner what is ready to look at and what they must decide. Explain the choices in plain words, without the ids, and say that they can answer here in chat. Do not decide for them."
 	case task.State == TaskDone && old.State != TaskDone:
 		out.Label = task.Key + " is done"
 		tell = "Tell the owner what is ready and how to open it."
+		for _, d := range task.Decisions {
+			if d.Kind == workerQuestion && d.byLead() {
+				fmt.Fprintf(&b, "the lead answered a step: %s Answer: %s\n", capRunes(d.Reason, 300), capRunes(d.Resolution, 300))
+			}
+		}
 	case task.State == TaskFailed && old.State != TaskFailed:
 		out.Label, out.Failed = task.Key+" failed", true
 		tell = "Tell the owner what went wrong and what they can do."
@@ -90,7 +114,7 @@ func taskNotice(old, task Task) (Notice, bool) {
 		if len(files) == 0 {
 			files = a.ChangedFiles
 		}
-		if a.State == "completed" && a.Summary != "" && a.NodeID != "plan" {
+		if a.State == "completed" && a.Summary != "" && a.NodeID != planNodeID && !strings.HasPrefix(a.NodeID, answerNodeID("")) {
 			fmt.Fprintf(&b, "last step said: %s\n", capRunes(a.Summary, 1200))
 			break
 		}

@@ -42,6 +42,9 @@ $ARGUMENTS
 5. Tell the owner in one or two lines which task started and who works on it.
    When Lana refuses, show its reason as it is. Do not do the work yourself
    instead.
+6. Run the ` + "`lana workbench task-wait`" + ` command that Lana returns in the background.
+   When it ends, tell the owner what the task asks or what is ready. Give the
+   owner's typed answer to Lana with ` + "`lana_task_answer`" + ` and wait again.
 `
 
 // taskSkillPath is the SKILL.md of the skill in a Claude Code config folder.

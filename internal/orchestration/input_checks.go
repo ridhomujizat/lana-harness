@@ -24,7 +24,7 @@ func (s *Service) checkPlanSteps(ctx context.Context, scope Scope, plan Plan, ol
 		bad := func(format string, args ...any) error {
 			return codedErr(ErrInvalidGraph, "invalid_step", fmt.Sprintf("Step %q ", n.ID)+fmt.Sprintf(format, args...), map[string]any{"node_id": n.ID})
 		}
-		if !slices.Contains([]string{"", "work", "check", "review", "decision", planNodeKind}, n.Kind) {
+		if !slices.Contains([]string{"", "work", "check", "review", "decision", planNodeKind, answerNodeKind}, n.Kind) {
 			return bad("has the unknown kind %q.", n.Kind)
 		}
 		if !slices.Contains([]string{"", RoleWorker, RoleReviewer, RoleCoordinator}, n.Role) {

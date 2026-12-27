@@ -11,6 +11,10 @@ but their config keys, events, and tools may still change between betas.
 
 - `/lana-task` in Claude Code inside the Workbench starts a Lana task, with the work after it or from the conversation.
   Lana installs it together with the Workbench hooks. In a project chat, `/task` does the same.
+- A worker that needs a decision now stops and asks, and goes on from its work with the answer. In Auto the lead answers
+  and leaves to you what only you can decide. In Ask first you answer, on the task card or in the chat. Other steps go on.
+- Say in a project chat or in a Workbench pane who answers the workers, for one task or for all, or choose it in the task
+  settings. Claude Code in the Workbench now also passes on your answer, and tells you when its task needs you or ends.
 
 ### Fixed
 

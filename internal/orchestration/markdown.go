@@ -298,6 +298,7 @@ type SettingsPatch struct {
 	CommandID         string                    `json:"command_id"`
 	ExpectedRevision  int                       `json:"expected_revision"`
 	Autonomy          *AutonomyMode             `json:"autonomy,omitempty"`
+	Questions         *string                   `json:"questions,omitempty"`
 	Coordinator       *string                   `json:"coordinator,omitempty"`
 	Reviewer          *string                   `json:"reviewer,omitempty"`
 	Limits            *ResourceLimits           `json:"limits,omitempty"`

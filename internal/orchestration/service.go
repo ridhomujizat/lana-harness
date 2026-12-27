@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -550,6 +551,14 @@ func (s *Service) PatchSettings(ctx context.Context, scope Scope, actor string, 
 		}
 		cur.Autonomy = *patch.Autonomy
 		cur.Sources["autonomy"] = source
+	}
+	if patch.Questions != nil {
+		mode, err := questionsMode(*patch.Questions)
+		if err != nil {
+			return ScopeSettings{}, err
+		}
+		cur.Questions = cmp.Or(mode, QuestionsAuto)
+		cur.Sources["questions"] = source
 	}
 	if patch.Coordinator != nil {
 		v := strings.TrimSpace(*patch.Coordinator)
@@ -1114,6 +1123,7 @@ type ActivationRequest struct {
 	Workspace        string            `json:"workspace,omitempty"`
 	BoardID          string            `json:"board_id,omitempty"` // explicit project origin only
 	Autonomy         AutonomyMode      `json:"autonomy,omitempty"`
+	Questions        string            `json:"questions,omitempty"`
 	Coordinator      string            `json:"coordinator,omitempty"`
 	Reviewer         string            `json:"reviewer,omitempty"`
 	ManualConvert    bool              `json:"manual_convert,omitempty"`
@@ -1335,6 +1345,7 @@ func (s *Service) ActivateFromSession(ctx context.Context, req ActivationRequest
 		OwnerTurnID:      req.OwnerTurnID,
 		SeparateTask:     req.SeparateTask,
 		Autonomy:         req.Autonomy,
+		Questions:        req.Questions,
 		Coordinator:      req.Coordinator,
 		Reviewer:         req.Reviewer,
 		Workspace:        req.Workspace,

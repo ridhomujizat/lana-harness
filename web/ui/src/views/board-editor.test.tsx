@@ -448,7 +448,7 @@ describe("TaskSettings", () => {
     vi.mocked(patchOrchestrationSettings).mockRejectedValue(new ApiError(409, "stale_revision", "Changed"));
     render(<TaskSettings scope={SCOPE} onBack={() => {}} />);
     expect(await screen.findByText("Set in a chat.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: /Ask first/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Ask first/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(await screen.findByText(/nothing was saved/)).toBeTruthy();
     expect(patchOrchestrationSettings).toHaveBeenCalledWith(SCOPE, 5, { autonomy: "ask_first" });

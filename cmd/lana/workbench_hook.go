@@ -164,6 +164,10 @@ func workbenchHookText(id, root string) string {
 		"constraints, references and optional multi-step breakdown. When you complete the\n" +
 		"step assigned to this session, report your summary and evidence via\n" +
 		"`lana_task_report_step` so Lana runs verification checks and independent review.\n" +
+		"After a start, wait for the task with `lana workbench task-wait <task id>` in the\n" +
+		"background: it ends when the task needs the owner or is over. Give the owner's\n" +
+		"typed answer to Lana with `lana_task_answer`. `lana_task_settings` changes who\n" +
+		"answers the questions of workers, the lead or the owner.\n" +
 		"Do not invoke task tools on unrelated chat, quotations, documentation, negations or questions.\n"
 }
 
