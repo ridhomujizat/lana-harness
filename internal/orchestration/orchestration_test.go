@@ -1794,19 +1794,19 @@ func TestItem4SettingsPeerCleanupAndGitGuards(t *testing.T) {
 
 	scope := Scope{Kind: ScopeProject, ProjectID: "proj-item4"}
 
-	// Non-owner rejected from changing MaxDeviceConcurrent.
+	// Non-owner rejected from changing MaxDeviceConcurrent. The default is at most 6.
 	if _, err := svc.PatchSettings(ctx, scope, "agent:lana", SettingsPatch{
 		CommandID: "4-nonowner",
-		Limits:    &ResourceLimits{MaxDeviceConcurrent: 4},
+		Limits:    &ResourceLimits{MaxDeviceConcurrent: 7},
 	}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("non-owner MaxDeviceConcurrent expected ErrForbidden, got %v", err)
 	}
 	// Owner succeeds.
 	st, err := svc.PatchSettings(ctx, scope, "owner:ridho", SettingsPatch{
 		CommandID: "4-owner",
-		Limits:    &ResourceLimits{MaxDeviceConcurrent: 4},
+		Limits:    &ResourceLimits{MaxDeviceConcurrent: 7},
 	})
-	if err != nil || st.Limits.MaxDeviceConcurrent != 4 {
+	if err != nil || st.Limits.MaxDeviceConcurrent != 7 {
 		t.Fatalf("owner MaxDeviceConcurrent failed: st=%+v err=%v", st.Limits, err)
 	}
 	// Invalid watermarks / negative limits rejected.

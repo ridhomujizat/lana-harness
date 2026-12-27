@@ -76,7 +76,11 @@ echo done`)
 					t.Fatal(err)
 				}
 				got := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
-				want := append(strings.Fields(flags), formatScopedPrompt(req))
+				prompt := formatScopedPrompt(req)
+				if tc.id == "antigravity" && role == RoleWorker && runtime.GOOS != "darwin" {
+					prompt += insideOnly
+				}
+				want := append(strings.Fields(flags), prompt)
 				if !slices.Equal(got, want) {
 					t.Fatalf("args = %q, want %q", got, want)
 				}
