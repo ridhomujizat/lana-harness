@@ -416,6 +416,8 @@ export function AvatarDialog({
     ? "No avatar yet. Randomize or generate one to start."
     : current.source === "current"
       ? "The saved avatar."
+      : current.source === "upload"
+        ? "Your picture."
       : current.source === "default"
         ? "The default avatar, picked from the agent’s name."
         : current.source === "random"
@@ -431,7 +433,7 @@ export function AvatarDialog({
   return (
     <Modal
       title="Agent avatar"
-      subtitle={"A pixel character for " + name + "."}
+      subtitle={"A pixel character or your own picture for " + name + "."}
       className="avatar-dialog"
       size="lg"
       dismissible={busy !== "save" && busy !== "delete"}

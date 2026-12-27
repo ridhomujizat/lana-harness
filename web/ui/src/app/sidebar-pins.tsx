@@ -155,9 +155,9 @@ export function usePinGroups(route: Route, rooms: RoomRow[]): PinGroup[] {
     /* The next read puts the row back as the server has it. */
   };
 
-  const projectIcon = (p: Project) => <ProjectIcon icon={p.icon} color={p.color} size={20} />;
+  const projectIcon = (p: Project) => <ProjectIcon icon={p.icon} color={p.color} size={18} />;
   const spaceIcon = (sp: WbSpace) => (
-    <SpaceTile space={sp} label={spaceLabel(sp, sessions)} size={20} letterSize={10} device="" />
+    <SpaceTile space={sp} label={spaceLabel(sp, sessions)} size={18} letterSize={9} device="" />
   );
   const agentIcon = (row: RoomRow) => <AgentAvatar name={row.name} color={row.color} size="20" device="" />;
 
@@ -166,8 +166,10 @@ export function usePinGroups(route: Route, rooms: RoomRow[]): PinGroup[] {
     {
       section: "projects",
       title: "Projects",
+      /* By name: the server's newest-first order would shuffle the rows. */
       rows: projects
         .filter((p) => p.pinned)
+        .sort((a, b) => a.name.localeCompare(b.name))
         .map((p) => ({
           id: p.id,
           label: p.name,

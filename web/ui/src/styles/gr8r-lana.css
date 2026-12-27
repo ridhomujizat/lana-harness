@@ -324,6 +324,7 @@
   display: flex;
   flex: 1;
   align-items: center;
+  justify-content: flex-start;
   gap: 5px;
   min-width: 0;
   height: 100%;
@@ -365,11 +366,16 @@
 }
 
 .sitem .pico.side-pin-ico {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   border-radius: 0;
   background: none;
   color: inherit;
+}
+
+.side-pin-ico > .agent-avatar {
+  width: 18px;
+  height: 18px;
 }
 
 .sitem .pico.side-pin-ico .i {

@@ -606,7 +606,8 @@ export function ProjectsPage() {
         icon: next.icon,
         color: next.color,
       });
-      updateLocal(project.id, result && result.id ? result : optimistic);
+      /* The card keeps its place in "Recent" while the picker is open on it. */
+      updateLocal(project.id, result && result.id ? { ...result, updated_at: project.updated_at } : optimistic);
     } catch {
       updateLocal(project.id, project);
     }
