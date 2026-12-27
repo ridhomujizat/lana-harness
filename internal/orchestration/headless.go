@@ -109,7 +109,8 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 			args = []string{"-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"}
 		}
 	case "codex":
-		args = []string{"exec", "--sandbox", mode("workspace-write", "read-only")}
+		// A project may have no git. The sandbox still limits Codex to its folder.
+		args = []string{"exec", "--sandbox", mode("workspace-write", "read-only"), "--skip-git-repo-check"}
 		if req.Role == RoleWorker && req.EvidenceDir != "" {
 			// Its sandbox covers the project folder only, and proof goes elsewhere.
 			args = append(args, "--add-dir", req.EvidenceDir)
