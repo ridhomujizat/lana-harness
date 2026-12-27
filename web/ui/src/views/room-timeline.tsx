@@ -1350,6 +1350,9 @@ export function RoomView({
     setLiveChild("");
     setLiveTurnId("");
     setLiveStartedAt(0);
+    /* A turn that ended waits for no approval. The stored decision carries an
+       id of its own, so it does not close the card. */
+    setApprovals((current) => current.filter((item) => item.decided));
   }, []);
 
   /* REQ-ROOM-004: a turn started elsewhere shows up in the timeline. When the
