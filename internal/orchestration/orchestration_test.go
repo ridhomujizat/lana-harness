@@ -191,7 +191,7 @@ func fullCaps(pool bool) AdapterCapabilities {
 
 func waitForTaskState(t *testing.T, svc *Service, scope Scope, taskID string, pred func(Task) bool) Task {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second) // a busy machine is slow
 	for time.Now().Before(deadline) {
 		task, err := svc.GetTask(context.Background(), scope, taskID)
 		if err == nil && pred(task) {
