@@ -61,7 +61,7 @@ func (s *Store) ListBoards(ctx context.Context, projectID string) ([]orchestrati
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT data_json FROM orchestration_boards WHERE project_id = ? ORDER BY is_default DESC, created_at ASC, board_id ASC",
+		"SELECT data_json, is_default FROM orchestration_boards WHERE project_id = ? ORDER BY is_default DESC, created_at ASC, board_id ASC",
 		projectID)
 	if err != nil {
 		return nil, err
@@ -70,13 +70,15 @@ func (s *Store) ListBoards(ctx context.Context, projectID string) ([]orchestrati
 	out := make([]orchestration.Board, 0)
 	for rows.Next() {
 		var raw string
-		if err := rows.Scan(&raw); err != nil {
+		var isDefault bool
+		if err := rows.Scan(&raw, &isDefault); err != nil {
 			return nil, err
 		}
 		var b orchestration.Board
 		if err := json.Unmarshal([]byte(raw), &b); err != nil {
 			return nil, err
 		}
+		b.IsDefault = isDefault // the JSON keeps the value of its last save
 		out = append(out, b)
 	}
 	return out, rows.Err()
@@ -88,7 +90,8 @@ func (s *Store) GetBoard(ctx context.Context, projectID, boardID string) (orches
 		return orchestration.Board{}, err
 	}
 	var raw string
-	err := s.db.QueryRowContext(ctx, "SELECT data_json FROM orchestration_boards WHERE project_id = ? AND board_id = ?", projectID, boardID).Scan(&raw)
+	var isDefault bool
+	err := s.db.QueryRowContext(ctx, "SELECT data_json, is_default FROM orchestration_boards WHERE project_id = ? AND board_id = ?", projectID, boardID).Scan(&raw, &isDefault)
 	if errors.Is(err, sql.ErrNoRows) {
 		return orchestration.Board{}, orchestration.ErrNotFound
 	}
@@ -99,6 +102,7 @@ func (s *Store) GetBoard(ctx context.Context, projectID, boardID string) (orches
 	if err := json.Unmarshal([]byte(raw), &b); err != nil {
 		return orchestration.Board{}, err
 	}
+	b.IsDefault = isDefault
 	return b, nil
 }
 

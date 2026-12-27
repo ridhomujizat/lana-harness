@@ -167,3 +167,30 @@ func TestOrchestrationSQLiteDurability(t *testing.T) {
 		t.Fatalf("reopened ListEvents = len:%d latest:%d expired:%v err=%v", len(events), latest, expired, err)
 	}
 }
+
+// A new default board takes the flag from the old one, also when the old one is
+// read again and saved.
+func TestOrchestrationOneDefaultBoard(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTest(t)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	for i, id := range []string{"brd-1", "brd-2"} {
+		at := now.Add(time.Duration(i) * time.Second)
+		board := orchestration.Board{ID: id, ProjectID: "p", Name: id, IsDefault: true, Revision: 1, Version: 1, CreatedAt: at, UpdatedAt: at}
+		if err := s.SaveBoard(ctx, board, orchestration.BoardVersion{BoardID: id, ProjectID: "p", Version: 1, CreatedAt: at}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old, err := s.GetBoard(ctx, "p", "brd-1")
+	if err != nil || old.IsDefault {
+		t.Fatalf("old board default = %v, %v", old.IsDefault, err)
+	}
+	old.Version++
+	if err := s.SaveBoard(ctx, old, orchestration.BoardVersion{BoardID: old.ID, ProjectID: "p", Version: old.Version, CreatedAt: now}, nil); err != nil {
+		t.Fatal(err)
+	}
+	boards, err := s.ListBoards(ctx, "p")
+	if err != nil || len(boards) != 2 || boards[0].ID != "brd-2" || !boards[0].IsDefault || boards[1].IsDefault {
+		t.Fatalf("boards = %+v, %v", boards, err)
+	}
+}
