@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -425,6 +426,56 @@ func TestProposedItemsJoinTheDoneWhenList(t *testing.T) {
 	}
 	if strings.Join(texts, "|") != "One|Two, better|Three" {
 		t.Fatal(texts)
+	}
+}
+
+// What the owner asks for in chat joins the list without a question. Words of
+// the agent, a changed item and another turn stay a proposal.
+func TestOwnersWordsJoinTheDoneWhenListAtOnce(t *testing.T) {
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat"}
+	ws := t.TempDir()
+	review := orchestration.DoneWhenCheck{Kind: "review"}
+	task, err := svc.CreateTask(t.Context(), scope, "owner", orchestration.CreateTaskRequest{Title: "Site", Workspace: ws, DoneWhen: []orchestration.DoneWhenItem{{Text: "Shows the menu", Check: review}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := []OwnerWords{{Text: "logonya bisa WhatsApp? terus judulnya pakai nama asli.", At: time.Now()}}
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil }, func(context.Context, string, string) ([]OwnerWords, error) { return said, nil })
+	calls := 0
+	propose := func(owner bool, items ...orchestration.DoneWhenItem) (int, int) {
+		t.Helper()
+		calls++
+		raw, _ := json.Marshal(map[string]any{"operation": "action", "action": "propose_done_when", "task_id": task.ID, "done_when": items})
+		out, err := tool.Call(t.Context(), core.ToolCtx{SessionID: "s", TurnID: fmt.Sprint("t", calls), OwnerTurn: owner}, raw)
+		if err != nil || out.Status != core.ToolStatusSuccess {
+			t.Fatal(err, out.Output)
+		}
+		got, err := svc.GetTask(t.Context(), scope, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		open := 0
+		for _, d := range got.Decisions {
+			if d.Status == "pending" && d.Kind == "done_when_change" {
+				open++
+			}
+		}
+		return len(got.DoneWhen), open
+	}
+	asked := orchestration.DoneWhenItem{Text: "Logonya bisa WhatsApp", Check: review}
+	if n, open := propose(true, asked, orchestration.DoneWhenItem{Text: "judulnya pakai nama asli", Check: review}); n != 3 || open != 0 {
+		t.Fatalf("the owner's words: %d items, %d questions", n, open)
+	}
+	if n, open := propose(true, orchestration.DoneWhenItem{Text: "Has a dark mode", Check: review}); n != 3 || open != 1 {
+		t.Fatalf("the agent's words: %d items, %d questions", n, open)
+	}
+	if n, open := propose(true, orchestration.DoneWhenItem{ID: task.DoneWhen[0].ID, Text: "nama asli", Check: review}); n != 3 || open != 2 {
+		t.Fatalf("a changed item: %d items, %d questions", n, open)
+	}
+	if n, open := propose(false, orchestration.DoneWhenItem{Text: "nama asli", Check: review}); n != 3 || open != 3 {
+		t.Fatalf("not an owner turn: %d items, %d questions", n, open)
 	}
 }
 

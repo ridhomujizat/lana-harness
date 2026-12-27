@@ -87,3 +87,30 @@ export function reviewFields(raw: Record<string, unknown>): ReviewFields {
   }
   return result;
 }
+
+export function sameCheck(before: DoneItem["check"], after: DoneItem["check"]) {
+  return before.kind === after.kind &&
+    (before.command ?? "") === (after.command ?? "") &&
+    (before.request_id ?? "") === (after.request_id ?? "") &&
+    proofKindLabel(before.evidence_kind) === proofKindLabel(after.evidence_kind);
+}
+
+export function doneChange(current: DoneItem[] = [], proposed: DoneItem[] = []) {
+  const known = new Set(current.map(item => item.id));
+  const next = new Set(proposed.map(item => item.id));
+  const changed: { before: DoneItem; after: DoneItem }[] = [];
+  for (const item of proposed) {
+    const old = current.find(entry => entry.id === item.id);
+    if (old && (old.text !== item.text || !sameCheck(old.check, item.check))) changed.push({ before: old, after: item });
+  }
+  const added = proposed.filter(item => !item.id || !known.has(item.id));
+  const removed = current.filter(item => !next.has(item.id));
+  return { added, removed, changed, onlyAdds: added.length > 0 && !removed.length && !changed.length };
+}
+
+/* Says what the question is about, so the board does not look stuck. */
+export function doneChangeTitle(current?: DoneItem[], proposed?: DoneItem[]): string {
+  const { added, onlyAdds } = doneChange(current, proposed);
+  if (!onlyAdds) return "Change the Done when list?";
+  return added.length === 1 ? "Add 1 item to Done when?" : "Add " + added.length + " items to Done when?";
+}

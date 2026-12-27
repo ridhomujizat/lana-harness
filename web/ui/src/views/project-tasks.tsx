@@ -878,7 +878,9 @@ function TaskCardItem({
   const kind = stageKind(stage);
   const showState = !decision && addsToStage(task.state, kind) && taskLook(task.state).label !== stage.name;
   const frac = progressFraction(task);
-  const showProg = task.progress.total > 0 && task.state !== "done" && !decision;
+  /* The agents go on while the owner decides about the list. */
+  const waits = Boolean(decision) && decision?.kind !== "done_when_change";
+  const showProg = task.progress.total > 0 && task.state !== "done" && !waits;
 
   return (
     <li
@@ -891,7 +893,7 @@ function TaskCardItem({
       }}
       onDragEnd={() => onDrag?.("")}
     >
-      {taskLook(task.state).live && !decision ? <RunBorder /> : null}
+      {taskLook(task.state).live && !waits ? <RunBorder /> : null}
       <button type="button" className="tk-card-hit" onClick={() => onOpen(task.id)}>
         <span className="tk-card-title">{task.title}</span>
         {decision ? (

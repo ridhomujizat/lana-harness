@@ -27,7 +27,7 @@ const orchestrationToolDescription = "Creates, inspects, or updates durable Lana
 	"When passing done_when items, keep the owner's own wording verbatim in text. " +
 	"After 'create' the task's lead splits the work into steps, so put the owner's wishes in brief: the split (parallel branches, who does what), the model or effort of a step, who reviews, and which result waits for the owner's approval before the work goes on. " +
 	"To change the plan of a task, use action 'revise_plan' with steps and remove_steps. " +
-	"Use action 'propose_done_when' to add items to the Done when list or, with the id of an item, to change that item; set replace_list only to propose a whole new list. " +
+	"Use action 'propose_done_when' to add items to the Done when list or, with the id of an item, to change that item; set replace_list only to propose a whole new list. New items in the owner's exact words of this turn join the list at once; for any other change the owner is asked. " +
 	"When a task waits for the owner and the owner answers in chat, use operation 'decide' with the owner's exact words in owner_words; 'status' lists the pending decisions with their choices. Only the owner decides: never answer for them, and ask when their words are not a clear answer."
 
 var orchestrationToolSpec = json.RawMessage(`{
@@ -229,6 +229,24 @@ func addDoneWhen(list, items []orchestration.DoneWhenItem) []orchestration.DoneW
 	return out
 }
 
+// ownerAdds reports whether every item is new and in the words that the owner
+// wrote in this turn. A change of an item, or other words, stay a proposal.
+func (t *orchestrationTool) ownerAdds(ctx context.Context, tc core.ToolCtx, list, items []orchestration.DoneWhenItem) bool {
+	if t.said == nil || len(items) == 0 {
+		return false
+	}
+	said, err := t.said(ctx, tc.SessionID, tc.TurnID)
+	if err != nil {
+		return false
+	}
+	return !slices.ContainsFunc(items, func(item orchestration.DoneWhenItem) bool {
+		text := plainWords(item.Text)
+		return item.ID != "" || strings.TrimSpace(text) == "" ||
+			slices.ContainsFunc(list, func(d orchestration.DoneWhenItem) bool { return d.Text == item.Text }) ||
+			!slices.ContainsFunc(said, func(w OwnerWords) bool { return strings.Contains(plainWords(w.Text), text) })
+	})
+}
+
 // plainWords lowers a text to its words, each with a space around it.
 func plainWords(s string) string {
 	return " " + strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }), " ") + " "
@@ -374,6 +392,10 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 			if gerr != nil {
 				err = gerr
 				break
+			}
+			if isRootOwnerTurn && t.ownerAdds(ctx, tc, task.DoneWhen, in.DoneWhen) {
+				// The owner just asked for these, so there is nothing to ask back.
+				in.Action, in.ExpectedRevision, actor = "set_done_when", task.Revision, "owner"
 			}
 			in.DoneWhen = addDoneWhen(task.DoneWhen, in.DoneWhen)
 		}

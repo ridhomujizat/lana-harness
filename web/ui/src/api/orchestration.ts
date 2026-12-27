@@ -1,4 +1,4 @@
-import { doneItems, reviewFields, type DoneInput, type DoneItem, type ProofKind, type ReviewFields } from "./done-when";
+import { doneChangeTitle, doneItems, reviewFields, type DoneInput, type DoneItem, type ProofKind, type ReviewFields } from "./done-when";
 import { ApiError, queryString, request } from "./client";
 import { devicePath } from "./devices";
 
@@ -775,7 +775,8 @@ export function normalizeTask(value: unknown): Task {
         .filter((e) => e.from && e.to),
     },
     attempts: list(r.attempts).map(normalizeAttempt),
-    decisions: list(r.decisions).map(normalizeDecision),
+    decisions: list(r.decisions).map(normalizeDecision).map((d) =>
+      d.kind === "done_when_change" ? { ...d, title: doneChangeTitle(doneItems(r.done_when), d.done_when) } : d),
     checks: currentChecks(r.checks),
     evidence: proofList<Evidence>(r.evidence)?.filter((item) => item.id),
     evidence_requests: proofList(r.evidence_requests),

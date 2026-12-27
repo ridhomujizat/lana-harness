@@ -299,9 +299,32 @@ describe("Done when", () => {
     expect(within(section).getByText("Filtered rows")).toBeTruthy();
     expect(within(section).getByText("All rows")).toBeTruthy();
     expect(within(section).getByText("All rows stay in one column")).toBeTruthy();
-    expect(button("Accept change")).toBeTruthy();
-    fireEvent.click(button("Reject change"));
+    expect(button("Change the list")).toBeTruthy();
+    fireEvent.click(button("Keep the list"));
     expect(feed.decide).toHaveBeenCalledWith(task, task.decisions[0], "reject");
+  });
+
+  it("says how many items an agent wants to add, and that the work goes on", () => {
+    const old = { id: "dw_1", text: "All rows", source: "owner", check: { kind: "review" }, status: "open" };
+    const task = snapshot({
+      state: "running",
+      done_when: [old],
+      decisions: [{ id: "d", kind: "done_when_change", choices: ["accept", "reject"], done_when: [
+        old,
+        { text: "WhatsApp logo", source: "agent", check: { kind: "review" }, status: "open" },
+        { text: "Real account name", source: "agent", check: { kind: "review" }, status: "open" },
+      ] }],
+    });
+    const feed = fake();
+    render(card(task, feed));
+    const section = screen.getByRole("region", { name: "Add 2 items to Done when?" });
+    expect(within(section).getByText("WhatsApp logo")).toBeTruthy();
+    expect(within(section).getByText("Real account name")).toBeTruthy();
+    expect(within(section).queryByText("All rows")).toBeNull();
+    expect(within(section).getByText(/go on working while you decide/)).toBeTruthy();
+    expect(button("Do not add")).toBeTruthy();
+    fireEvent.click(button("Add to the list"));
+    expect(feed.decide).toHaveBeenCalledWith(task, task.decisions[0], "accept");
   });
 
   it("shows the check labels when only the check of a result changed", () => {
