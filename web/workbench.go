@@ -135,6 +135,7 @@ func (s *Server) registerWorkbenchRoutes() {
 	// The worktree reports of spec 69 (REQ-WA-030).
 	s.Handle("PUT /v1/workbench/sessions/{id}/worktree", http.HandlerFunc(s.handleWorkbenchSetWorktree))
 	s.Handle("DELETE /v1/workbench/sessions/{id}/worktree", http.HandlerFunc(s.handleWorkbenchClearWorktree))
+	s.Handle("GET /v1/workbench/task-folders", http.HandlerFunc(s.handleWorkbenchTaskFolders))
 	s.Handle("GET /v1/workbench/layout", http.HandlerFunc(s.handleWorkbenchLayout))
 	s.Handle("PUT /v1/workbench/layout", http.HandlerFunc(s.handleWorkbenchSetLayout))
 	s.Handle("GET /v1/workbench/events", http.HandlerFunc(s.handleWorkbenchEvents))
@@ -564,10 +565,12 @@ func (s *Server) handleWorkbenchSetLayout(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "the layout must be valid JSON")
 		return
 	}
+	previous, _ := backend.Layout(r.Context())
 	if err := backend.SetLayout(r.Context(), json.RawMessage(raw)); err != nil {
 		s.writeWorkbenchError(w, "workbench set layout", err)
 		return
 	}
+	s.cleanupRemovedSpaceEvidence(r.Context(), previous, raw)
 	w.WriteHeader(http.StatusNoContent)
 }
 

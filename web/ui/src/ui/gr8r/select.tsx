@@ -71,6 +71,12 @@ export interface SelectProps
   size?: "md" | "sm";
 }
 
+/* Keeps the page still, but moves a long list to the focused option. */
+function focusOption(item: HTMLButtonElement | undefined): void {
+  item?.focus({ preventScroll: true });
+  item?.scrollIntoView?.({ block: "nearest" });
+}
+
 export function Select({
   options,
   value,
@@ -114,7 +120,7 @@ export function Select({
     const preferred =
       items.find((item) => item.getAttribute("aria-selected") === "true") ||
       items[0];
-    preferred?.focus({ preventScroll: true });
+    focusOption(preferred);
 
     const untrack = trackAnchor(menu, () => placeAnchored(menu, anchor));
     return () => {
@@ -188,16 +194,16 @@ export function Select({
     const index = items.indexOf(document.activeElement as HTMLButtonElement);
     if (key === "ArrowDown") {
       event.preventDefault();
-      items[Math.min(items.length - 1, index + 1)]?.focus({ preventScroll: true });
+      focusOption(items[Math.min(items.length - 1, index + 1)]);
     } else if (key === "ArrowUp") {
       event.preventDefault();
-      items[index <= 0 ? 0 : index - 1]?.focus({ preventScroll: true });
+      focusOption(items[index <= 0 ? 0 : index - 1]);
     } else if (key === "Home") {
       event.preventDefault();
-      items[0]?.focus({ preventScroll: true });
+      focusOption(items[0]);
     } else if (key === "End") {
       event.preventDefault();
-      items[items.length - 1]?.focus({ preventScroll: true });
+      focusOption(items[items.length - 1]);
     } else if (key === "Enter" || key === " ") {
       event.preventDefault();
       const active = document.activeElement;
@@ -226,7 +232,7 @@ export function Select({
       const match = items.find((item) =>
         (item.textContent || "").trim().toLowerCase().startsWith(query.toLowerCase())
       );
-      match?.focus({ preventScroll: true });
+      focusOption(match);
     }
   }
 

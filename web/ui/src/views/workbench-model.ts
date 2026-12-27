@@ -1,3 +1,4 @@
+import { taskFolderLabel, taskWorktree } from "./workbench-task-folder";
 import type { WorkbenchSession } from "../api/workbench";
 
 /* Spec 55 REQ-WB-031, REQ-WB-051: the Workbench layout. The core stores it as
@@ -28,6 +29,11 @@ export interface WbSpace {
   /* herdr-style: the space is named after the folder of its active
      terminal. A space the owner renamed keeps its name (false). */
   auto?: boolean;
+  /* Spec 100: a built-in icon name or an uploaded picture ("img:<id>"); absent
+     shows the first letter of the name. */
+  icon?: string;
+  /* Shown in the sidebar. */
+  pinned?: boolean;
 }
 
 export type AgentGrouping = "space" | "status";
@@ -156,6 +162,8 @@ export function parseLayout(raw: unknown): WbLayout {
         tabs,
         activeTab: typeof space.activeTab === "string" ? space.activeTab : undefined,
         auto: space.auto === false ? false : true,
+        ...(typeof space.icon === "string" && space.icon ? { icon: space.icon } : {}),
+        ...(space.pinned === true ? { pinned: true } : {}),
       });
     }
   }
@@ -212,6 +220,16 @@ export function renameSpace(layout: WbLayout, spaceId: string, name: string): Wb
 /* Gives a space another colour (its tile in the panel, switcher and menus). */
 export function setSpaceColor(layout: WbLayout, spaceId: string, color: string): WbLayout {
   return mapSpace(layout, spaceId, (s) => ({ ...s, color }));
+}
+
+/* Spec 100: gives a space an icon or a picture; "" goes back to its letter. */
+export function setSpaceIcon(layout: WbLayout, spaceId: string, icon: string): WbLayout {
+  return mapSpace(layout, spaceId, (s) => ({ ...s, icon: icon || undefined }));
+}
+
+/* Spec 100: shows a space in the sidebar, or takes it out. */
+export function setSpacePinned(layout: WbLayout, spaceId: string, pinned: boolean): WbLayout {
+  return mapSpace(layout, spaceId, (s) => ({ ...s, pinned: pinned || undefined }));
 }
 
 /* Renames a tab; an empty title goes back to the program's own label. */
@@ -466,6 +484,8 @@ const HOME_DIR = /^\/(?:Users|home)\/[^/]+\/?$/;
 /* "lana-harness" for /Users/me/code/lana-harness, "~" for the home folder. */
 export function folderName(path: string): string {
   const clean = path.replace(/\/+$/, "");
+  const task = clean && taskWorktree(clean) === clean ? taskFolderLabel(clean) : "";
+  if (task) return task;
   if (!clean || HOME_DIR.test(clean + "/")) return "~";
   return clean.split("/").pop() || "/";
 }
@@ -475,7 +495,7 @@ export function folderName(path: string): string {
 export function spaceLabel(space: WbSpace, sessions: Record<string, WorkbenchSession>): string {
   if (space.auto === false) return space.name;
   const cwd = spaceCwd(space, sessions);
-  return cwd ? folderName(cwd) : space.name || "~";
+  return taskFolderLabel(cwd || space.dir) || (cwd ? folderName(cwd) : space.name || "~");
 }
 
 /* Where a session sits in the layout, if anywhere. */

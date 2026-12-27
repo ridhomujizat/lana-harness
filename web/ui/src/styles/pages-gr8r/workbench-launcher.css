@@ -81,6 +81,12 @@
   white-space: nowrap;
 }
 
+.wbl-in.is-fixed {
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .wbl-folder-chip {
   display: inline-flex;
   flex: none;

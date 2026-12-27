@@ -4,7 +4,30 @@ import (
 	"context"
 	"encoding/json"
 	"iter"
+	"slices"
 )
+
+// Session channels that belong to a dedicated feature (Workflows, Tasks)
+// rather than an agent's chat room or a project's Chats tab.
+const (
+	ChannelWorkflow      = "workflow"
+	ChannelOrchestration = "orchestration"
+)
+
+var chatHiddenChannels = []string{ChannelWorkflow, ChannelOrchestration}
+
+// ChatHiddenChannels returns the session channels excluded from chat rooms,
+// room unread counts, and project chat lists. Sessions on these channels stay
+// directly accessible by ID and included in usage statistics.
+func ChatHiddenChannels() []string {
+	return slices.Clone(chatHiddenChannels)
+}
+
+// IsChatHiddenChannel reports whether channel is excluded from chat rooms and
+// project chat lists.
+func IsChatHiddenChannel(channel string) bool {
+	return slices.Contains(chatHiddenChannels, channel)
+}
 
 // SessionInfo is a projection of a session.
 type SessionInfo struct {
@@ -156,6 +179,9 @@ type RoomState struct {
 	ReadAt     int64
 	ArchivedAt int64
 	ClearedAt  int64
+	// PinnedAt is when the room was pinned to the sidebar, 0 when it is not
+	// (spec 100).
+	PinnedAt int64
 }
 
 // RoomStateStore is an optional SessionStore extension that stores the archive
@@ -167,6 +193,9 @@ type RoomStateStore interface {
 	// SetRoomArchived stores at as the archive time of room, replacing any
 	// previous value (REQ-ARC-002).
 	SetRoomArchived(ctx context.Context, room string, at int64) error
+	// SetRoomPinned stores at as the pin time of room, 0 to unpin it
+	// (spec 100 REQ-PIN-003).
+	SetRoomPinned(ctx context.Context, room string, at int64) error
 	// SetRoomCleared stores at as the clear time of room and returns the
 	// previous value (REQ-ARC-003).
 	SetRoomCleared(ctx context.Context, room string, at int64) (previous int64, err error)

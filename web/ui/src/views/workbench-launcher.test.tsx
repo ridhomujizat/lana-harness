@@ -361,6 +361,15 @@ describe("NewTerminalLauncher", () => {
     expect(props.onLaunch).toHaveBeenCalledWith({ program: "shell", dir: "/repo/wt-login" });
   });
 
+  it("asks only for the agent when the folder is already decided", () => {
+    const props = setup({ defaultDir: "/repo/wt-login", fixedFolder: true });
+    expect(screen.getByText("Start in wt-login")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Folder" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Folder:/ })).toBeNull();
+    fireEvent.click(screen.getByText("Claude Code"));
+    expect(props.onLaunch).toHaveBeenCalledWith(expect.objectContaining({ program: "claude", dir: "/repo/wt-login" }));
+  });
+
   it("the folder chip moves the selection to the Folder group", () => {
     setup({ defaultDir: "/repo/wt-login" });
     fireEvent.click(screen.getByRole("button", { name: "Folder: wt-login" }));

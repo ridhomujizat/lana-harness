@@ -216,6 +216,27 @@ export function userMessageText(payload: Record<string, unknown>): string {
   return contentText(content.slice(index).filter((block) => !isAttachmentBlock(block)));
 }
 
+/* Claude Code chats before 2026-12-27 stored the note of a Lana task without
+   its job object. Read it from the text, so it is no owner bubble. */
+function storedTaskNotice(payload: Record<string, unknown>): JobNoticePayload | null {
+  const text = userMessageText(payload);
+  const head = /^<task-notification>\nLana task: (\S+) "(.*)"\ntask_id: (\S+)\n/.exec(text);
+  if (!head || !text.includes("</task-notification>\nThis note is from Lana, not from the owner.")) {
+    return null;
+  }
+  const state = /^state: (\S+)$/m.exec(text)?.[1];
+  const asks = state === "needs_input";
+  const failed = state === "failed";
+  return {
+    id: stringOf(head[3]),
+    command: stringOf(head[2]),
+    status: asks ? "needs_owner" : "exited",
+    exit_code: failed ? 1 : 0,
+    tail: "",
+    label: head[1] + (asks ? " needs you" : failed ? " failed" : " is done"),
+  };
+}
+
 /* REQ-JBN-004: reads the job field of a user/message payload. A payload with
    no job object returns null. */
 export function jobNoticeOf(
@@ -223,7 +244,7 @@ export function jobNoticeOf(
 ): JobNoticePayload | null {
   const raw = payload.job;
   if (!raw || typeof raw !== "object") {
-    return null;
+    return storedTaskNotice(payload);
   }
   const value = raw as Record<string, unknown>;
   return {
@@ -232,11 +253,15 @@ export function jobNoticeOf(
     status: stringOf(value.status),
     exit_code: Number(value.exit_code) || 0,
     tail: stringOf(value.tail),
+    label: stringOf(value.label),
   };
 }
 
 /* REQ-JBN-020: the text of a job notice line. */
 export function jobNoticeLabel(job: JobNoticePayload): string {
+  if (job.label) {
+    return job.label;
+  }
   if (job.status === "killed") {
     return "Background task stopped";
   }
@@ -251,6 +276,9 @@ export function jobNoticeIcon(job: JobNoticePayload): {
   name: string;
   tone: string;
 } {
+  if (job.status === "needs_owner") {
+    return { name: "bell", tone: "wait" };
+  }
   if (job.status === "killed") {
     return { name: "square", tone: "muted" };
   }

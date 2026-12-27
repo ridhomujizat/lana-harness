@@ -381,6 +381,8 @@ func runDaemonLocked(ctx context.Context, stderr io.Writer, signals <-chan os.Si
 		// REQ-WF-011, API-WF-001: the Workflows page reads the service and lists
 		// its approval decisions under Needs attention.
 		webServer.SetWorkflows(rt.Workflows())
+		// Spec 99: durable project and standalone Workbench task orchestration.
+		webServer.SetOrchestration(rt.Orchestration())
 		// Spec #35: the Calendar page reads and changes the calendar service.
 		webServer.SetCalendar(rt.Calendar())
 		// REQ-CAL-012, API-CAL-012 … API-CAL-014: the Google Calendar link.
@@ -396,6 +398,10 @@ func runDaemonLocked(ctx context.Context, stderr io.Writer, signals <-chan os.Si
 		// its sessions outlive the daemon (REQ-WB-002, REQ-WB-003).
 		wbBackend := newWorkbenchBackend(home)
 		webServer.SetWorkbench(wbBackend)
+		// Spec 99: wire real Workbench pane control into all CLI executor adapters
+		// (claude-code, codex, antigravity, command-code, dsh) while preserving
+		// the native Lana agent runner (Round 2 Item D).
+		wireDaemonOrchestrationWorkbench(rt, wbBackend)
 		// Spec 69 REQ-WA-013, REQ-WA-014: manage the Claude Code hooks (the
 		// SessionStart hook and the PreToolUse pre-edit hook) of every Claude
 		// Code config folder the daemon knows. The hooks are installed only by
@@ -533,6 +539,9 @@ func runDaemonLocked(ctx context.Context, stderr io.Writer, signals <-chan os.Si
 	// resume and event-trigger bridge. They start after the channels and stop
 	// with runCtx when the daemon does.
 	rt.StartWorkflows(runCtx)
+
+	// Spec 99: start durable orchestration reconciliation and background scheduler.
+	rt.StartOrchestration(runCtx)
 
 	// Spec #35, REQ-CAL-006, REQ-CAL-007: the daemon owns the calendar
 	// scheduler. It starts after the workflows, so moved slots can start runs.

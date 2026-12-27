@@ -99,7 +99,8 @@ type storeFile struct {
 
 // Store persists devices.json with mode 0600 and atomic temp+rename writes.
 type Store struct {
-	path string
+	path        string
+	generatedID bool
 
 	mu     sync.RWMutex
 	selfID string
@@ -120,6 +121,7 @@ func OpenStore(path string) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
+		s.generatedID = true
 		s.selfID = id
 		s.name = defaultDeviceName()
 		return s, nil
@@ -133,6 +135,7 @@ func OpenStore(path string) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
+		s.generatedID = true
 		f.SelfID = id
 	}
 	if f.Name == "" {

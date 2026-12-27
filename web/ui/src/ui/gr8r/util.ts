@@ -110,7 +110,8 @@ export function placeAnchored(el: HTMLElement, anchor: HTMLElement, offset = 4, 
     x = 8;
   }
 
-  el.style.maxHeight = maxHeight + "px";
+  /* Above, a taller cap than the placed height would grow over the anchor. */
+  el.style.maxHeight = (above ? height : maxHeight) + "px";
   el.style.left = x + "px";
   el.style.top = (above ? rect.top - offset - height : rect.bottom + offset) + "px";
 }

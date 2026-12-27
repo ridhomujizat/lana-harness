@@ -189,8 +189,17 @@ export function getProject(id: string, device?: string): Promise<Project> {
   return request<Project>("GET", devicePath(device, "/v1/projects/" + encodeURIComponent(id)));
 }
 
+/* Spec 100: sent after a project was created, changed or removed here, so the
+   sidebar pins follow at once. */
+export const PROJECTS_CHANGED_EVENT = "lana:projects-changed";
+
+function announce<T>(value: T): T {
+  window.dispatchEvent(new Event(PROJECTS_CHANGED_EVENT));
+  return value;
+}
+
 export function createProject(input: CreateProjectInput): Promise<Project> {
-  return request<Project>("POST", "/v1/projects", input);
+  return request<Project>("POST", "/v1/projects", input).then(announce);
 }
 
 export function updateProject(id: string, patch: ProjectPatch): Promise<Project> {
@@ -198,11 +207,12 @@ export function updateProject(id: string, patch: ProjectPatch): Promise<Project>
     "PATCH",
     "/v1/projects/" + encodeURIComponent(id),
     patch
-  );
+  ).then(announce);
 }
 
 export async function removeProject(id: string): Promise<void> {
   await request<null>("DELETE", "/v1/projects/" + encodeURIComponent(id));
+  announce(null);
 }
 
 export function listProjectChats(id: string, device?: string): Promise<ProjectChat[]> {

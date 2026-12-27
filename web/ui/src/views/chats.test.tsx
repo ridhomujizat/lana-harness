@@ -13,7 +13,7 @@ vi.mock("../api/rooms", async (importOriginal) => {
     openRoomsStream: vi.fn(),
     roomSegments: vi.fn(),
     sendToRoom: vi.fn(),
-    markRoomRead: vi.fn(),
+    markRoomRead: vi.fn(async () => ({ read_at: 0 })),
     archiveRoom: vi.fn(),
     clearRoom: vi.fn(),
   };

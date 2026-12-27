@@ -26,21 +26,34 @@ const headBytes = 8 * 1024
 
 // ParseLink turns a link the terminal reported into a local path and the line
 // and column its ":line" or ":line:col" suffix names (REQ-WP-001). A file://
-// URL is taken as a path (its escapes undone); a ~ is expanded with home and a
-// relative path is resolved against cwd. ok is false for an empty link and for
-// any URL with a scheme other than file://, so http(s) links are refused.
+// URL is taken as a path (its escapes undone); before unescaping, a line
+// fragment such as "#L246", "#L246-L265" or "#L246-265" is read off the URL and
+// its first line is used. A ~ is expanded with home and a relative path is
+// resolved against cwd. ok is false for an empty link and for any URL with a
+// scheme other than file://, so http(s) links are refused.
 func ParseLink(link, cwd, home string) (path string, line, col int, ok bool) {
 	link = strings.TrimSpace(link)
 	if link == "" {
 		return "", 0, 0, false
 	}
+	fragmentLine := 0
+	hasFragmentLine := false
 	switch {
 	case strings.HasPrefix(link, "file://"):
+		if i := strings.IndexByte(link, '#'); i >= 0 {
+			if n, ok := parseLineFragment(link[i+1:]); ok {
+				fragmentLine, hasFragmentLine = n, true
+				link = link[:i]
+			}
+		}
 		link = fileURLPath(link)
 	case strings.Contains(link, "://"):
 		return "", 0, 0, false
 	}
 	link, line, col = SplitLineCol(link)
+	if hasFragmentLine {
+		line, col = fragmentLine, 0
+	}
 	if link == "" {
 		return "", 0, 0, false
 	}
@@ -112,6 +125,44 @@ func RelativePath(link string) (string, bool) {
 		return "", false
 	}
 	return link, true
+}
+
+// parseLineFragment reads a file:// URL's "#L246", "#L246-L265" or
+// "#L246-265" line fragment and returns the first line number. ok is false for
+// any other fragment text.
+func parseLineFragment(fragment string) (int, bool) {
+	rest, ok := strings.CutPrefix(fragment, "L")
+	if !ok {
+		return 0, false
+	}
+	first, second, hasRange := strings.Cut(rest, "-")
+	line, ok := parseLineNumber(first)
+	if !ok {
+		return 0, false
+	}
+	if hasRange {
+		if _, ok := parseLineNumber(strings.TrimPrefix(second, "L")); !ok {
+			return 0, false
+		}
+	}
+	return line, true
+}
+
+// parseLineNumber reads a positive decimal line number.
+func parseLineNumber(s string) (int, bool) {
+	if s == "" {
+		return 0, false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 // fileURLPath is the path of a file:// URL: the scheme and any host are

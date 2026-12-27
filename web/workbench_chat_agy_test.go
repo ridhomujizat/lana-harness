@@ -42,6 +42,21 @@ func writeAgyTranscript(t *testing.T, home, id, fixture string) string {
 	return path
 }
 
+// writeAgyTranscriptNamed writes a transcript file with the given name in the
+// conversation's logs folder.
+func writeAgyTranscriptNamed(t *testing.T, home, id, name, body string) string {
+	t.Helper()
+	dir := filepath.Join(home, ".gemini", "antigravity-cli", "brain", id, ".system_generated", "logs")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // writeAgyHistory writes agy's history.jsonl under home with one entry.
 func writeAgyHistory(t *testing.T, home, workspace, id string, at int64) {
 	t.Helper()
@@ -133,6 +148,70 @@ func TestWorkbenchChatAgySnapshot(t *testing.T) {
 	}
 	if page.Reset || len(page.Items) == 0 || page.Agent != "agy" {
 		t.Fatalf("page = %+v", page)
+	}
+}
+
+// TestWorkbenchChatAgyPrefersFullTranscript checks that a conversation with
+// both transcript.jsonl and transcript_full.jsonl serves the uncut reply from
+// the full file.
+func TestWorkbenchChatAgyPrefersFullTranscript(t *testing.T) {
+	ownerHome := t.TempDir()
+	accountHome := t.TempDir()
+	stubChatHome(t, ownerHome)
+
+	long := strings.Repeat("uncut-", 1500) + "middle-marker" + strings.Repeat("-tail", 1500)
+	cut := strings.Repeat("uncut-", 100) + "\n<truncated 12000 bytes>\n" + strings.Repeat("-tail", 100)
+	replyLine := func(content string) string {
+		raw, err := json.Marshal(map[string]any{
+			"step_index": 1,
+			"source":     "MODEL",
+			"type":       "PLANNER_RESPONSE",
+			"status":     "DONE",
+			"created_at": "2026-12-10T00:00:01Z",
+			"model":      "gemini-4-neon-xhigh",
+			"content":    content,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw) + "\n"
+	}
+	userLine := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T00:00:00Z","content":"<USER_REQUEST>\nhi\n</USER_REQUEST>"}` + "\n"
+	writeAgyTranscriptNamed(t, accountHome, agyTestID, "transcript.jsonl", userLine+replyLine(cut))
+	writeAgyTranscriptNamed(t, accountHome, agyTestID, "transcript_full.jsonl", userLine+replyLine(long))
+
+	s, cookie, csrf := newWorkbenchServer(t)
+	stopHubsAfter(t, s)
+	fake := newFakeWorkbench()
+	fake.sessions = []workbench.Session{{
+		ID:                "abc",
+		Agent:             "agy",
+		Cwd:               "/work",
+		ConversationAgent: "agy",
+		ConversationID:    agyTestID,
+		AgentConfigDir:    accountHome,
+	}}
+	s.SetWorkbench(fake)
+
+	rr := workbenchRequest(s, http.MethodGet, "/v1/workbench/sessions/abc/chat", "", cookie, csrf)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %q", rr.Code, rr.Body.String())
+	}
+	var up ChatUpdate
+	if err := json.Unmarshal(rr.Body.Bytes(), &up); err != nil {
+		t.Fatal(err)
+	}
+	if !up.Available || up.Conversation == nil || up.Conversation.ID != agyTestID {
+		t.Fatalf("snapshot = %+v conversation = %+v", up, up.Conversation)
+	}
+	var reply string
+	for _, it := range up.Items {
+		if it.ID == "s1" {
+			reply = it.Text
+		}
+	}
+	if reply != long || strings.Contains(reply, "<truncated") || !strings.Contains(reply, "middle-marker") {
+		t.Fatalf("reply len = %d, want uncut %d with its middle", len(reply), len(long))
 	}
 }
 

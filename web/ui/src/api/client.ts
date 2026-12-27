@@ -164,7 +164,10 @@ export async function request<T>(
         ? envelope.details
         : envelope && Array.isArray(envelope.issues)
           ? envelope.issues
-          : [];
+          : /* Spec 99 sends one details object, for example {"node_id":"review"}. */
+            envelope && isRecord(envelope.details)
+            ? [envelope.details]
+            : [];
     const error = new ApiError(response.status, code, message, details);
     if (response.status === 401 && unauthorizedHandler) {
       unauthorizedHandler(error);

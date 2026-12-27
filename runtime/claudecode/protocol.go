@@ -118,6 +118,23 @@ type resultLine struct {
 	Usage          resultUsage           `json:"usage"`
 	SinceLast      map[string]modelUsage `json:"model_usage_since_last_result"`
 	ModelUsage     map[string]modelUsage `json:"modelUsage"`
+	// Origin names what started the turn when it was not a user message.
+	Origin *struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+}
+
+// fromNotification reports whether Claude Code started the turn itself, to
+// handle the news that a background task ended (REQ-CCR-010).
+func (r *resultLine) fromNotification() bool {
+	return r.Origin != nil && r.Origin.Kind == "task-notification"
+}
+
+// commandLifecycle tells what became of a user message that carried a uuid:
+// "queued", then "started" when a turn takes it up, then "completed".
+type commandLifecycle struct {
+	CommandUUID string `json:"command_uuid"`
+	State       string `json:"state"`
 }
 
 // canUseTool is the request of a control_request with subtype can_use_tool.
@@ -172,7 +189,7 @@ func permissionResponse(allow bool, message string, input json.RawMessage) map[s
 
 // userMessageLine renders the user input as a stream-json user line. Image
 // blocks become base64 image blocks; other block kinds are skipped.
-func userMessageLine(blocks []core.ContentBlock) []byte {
+func userMessageLine(id string, blocks []core.ContentBlock) []byte {
 	content := make([]map[string]any, 0, len(blocks))
 	for _, b := range blocks {
 		switch b.Kind {
@@ -196,7 +213,7 @@ func userMessageLine(blocks []core.ContentBlock) []byte {
 	if len(content) == 0 {
 		content = append(content, map[string]any{"type": "text", "text": ""})
 	}
-	return mustLine(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": content}})
+	return mustLine(map[string]any{"type": "user", "uuid": id, "message": map[string]any{"role": "user", "content": content}})
 }
 
 func mustLine(v any) []byte {
@@ -227,6 +244,21 @@ type mapper struct {
 	// "rejected" ("" when none), and rejectedAt its reset time.
 	rejected   string
 	rejectedAt time.Time
+	// messageID is the uuid of the turn's user message. queued and started
+	// follow its command_lifecycle lines.
+	messageID       string
+	queued, started bool
+	// skipped is the usage of the results that did not end this turn.
+	skipped     core.Usage
+	skippedCost float64
+}
+
+// skipResult drops a result that ended another turn of Claude Code and not
+// this one. Its usage counts for this turn, its errors do not.
+func (m *mapper) skipResult(res *resultLine) {
+	ev := m.usageEvent(res)
+	m.skipped, m.skippedCost = ev.Usage, ev.CostUSD
+	m.authFailed, m.apiError = false, ""
 }
 
 // rejectedEarly reports whether the plan window rejected the turn before its
@@ -305,6 +337,12 @@ func (m *mapper) handle(line []byte) lineResult {
 		m.handleUser(line)
 	case "rate_limit_event":
 		m.handleRateLimit(line)
+	case "command_lifecycle":
+		var cmd commandLifecycle
+		if json.Unmarshal(line, &cmd) == nil && m.messageID != "" && cmd.CommandUUID == m.messageID {
+			m.queued = true
+			m.started = m.started || cmd.State != "queued"
+		}
 	case "control_request":
 		var req canUseTool
 		if err := json.Unmarshal(env.Request, &req); err != nil {
@@ -526,11 +564,11 @@ func (m *mapper) usageEvent(res *resultLine) core.RuntimeEvent {
 	return core.RuntimeEvent{
 		Kind: core.RuntimeUsage,
 		Usage: core.Usage{
-			InputTokens:       u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens,
-			OutputTokens:      u.OutputTokens,
-			CachedInputTokens: u.CacheReadInputTokens,
+			InputTokens:       m.skipped.InputTokens + u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens,
+			OutputTokens:      m.skipped.OutputTokens + u.OutputTokens,
+			CachedInputTokens: m.skipped.CachedInputTokens + u.CacheReadInputTokens,
 		},
-		CostUSD: cost, Model: model, DurationMS: res.DurationMS,
+		CostUSD: m.skippedCost + cost, Model: model, DurationMS: res.DurationMS,
 	}
 }
 

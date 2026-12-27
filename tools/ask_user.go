@@ -35,6 +35,7 @@ type askUserOutput struct {
 	ActionID string                `json:"action_id,omitempty"`
 	Values   map[string]string     `json:"values,omitempty"`
 	Reason   string                `json:"reason,omitempty"`
+	Note     string                `json:"note,omitempty"`
 }
 
 type askUserTool struct{}
@@ -137,6 +138,9 @@ func questionOutput(outcome core.QuestionOutcome) (core.ToolOutput, error) {
 		out.ActionID = outcome.ActionID
 		out.Values = outcome.Values
 		out.Reason = ""
+	}
+	if out.Reason == core.QuestionReasonChatReply {
+		out.Note = "The owner wrote a chat message instead of using the card. You get it as the next message. End this turn now without an answer of your own."
 	}
 	data, err := json.Marshal(out)
 	if err != nil {

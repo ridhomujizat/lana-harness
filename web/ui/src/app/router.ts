@@ -63,6 +63,7 @@ export const DEFAULT_ROUTER_TAB = "providers";
 
 export const PROJECT_TABS = [
   "chats",
+  "tasks",
   "files",
   "instructions",
   "agents",

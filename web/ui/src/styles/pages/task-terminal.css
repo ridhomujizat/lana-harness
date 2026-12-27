@@ -1,0 +1,20 @@
+/* The live output of a background worker, inside its step. */
+.tk-terminal-head { display: flex; align-items: center; gap: 8px; }
+.tk-terminal pre {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 8px 0 0;
+  padding: 12px 14px;
+  max-height: min(46vh, 460px);
+  min-height: 96px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 10px;
+  background: #161616;
+  color: #d6d6d6;
+  font: 12px/1.55 var(--font-mono, ui-monospace, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tk-terminal .is-command { color: #fff; font-weight: 600; }
+.tk-terminal .is-output { color: #9a9a9a; }

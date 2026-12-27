@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"net"
@@ -54,6 +55,9 @@ type session struct {
 	// oscBuf is the OSC payload being accumulated across pty reads, so a title
 	// split mid-rune arrives whole (spec 55 A5).
 	oscBuf []byte
+	// replies tracks terminal queries by the foreground pgid that asked, so a
+	// client's answer reaches the pty only while that program owns it.
+	replies replyGate
 	// Working directory tracking (spec 55 A4): procCwd is the last directory
 	// read from the foreground process and procAt is when it last changed;
 	// oscDir and oscAt are the last OSC 7 report and its arrival. cwdRead is
@@ -175,7 +179,7 @@ func newSession(id string, o CreateOptions, notify func()) (*session, error) {
 	s.mu.Lock()
 	s.ring.mark(cols, rows)
 	s.mu.Unlock()
-	s.emu = newScreen(cols, rows, s.onProgress, s.onWorkingDirectory)
+	s.emu = newScreen(cols, rows, s.onProgress, s.onWorkingDirectory, s.onQuery)
 	s.run(p)
 	return s, nil
 }
@@ -322,6 +326,16 @@ func (s *session) onProgress(progress string) { s.oscProgress = progress }
 // it arrived. It is called from the emulator while the session lock is held
 // (spec 55 A4).
 func (s *session) onWorkingDirectory(dir string) { s.oscDir, s.oscAt = dir, time.Now() }
+
+// onQuery records that the foreground process group asked a terminal query of
+// kind. It is called from the emulator while the session lock is held.
+func (s *session) onQuery(kind int) {
+	pgid, ok := s.p.foregroundGroup()
+	if !ok {
+		pgid = 0
+	}
+	s.replies.asked(kind, pgid)
+}
 
 // sessionEnv is the session's environment: the core's, with the entries a
 // terminal sets and any extra entries the caller asked for.
@@ -641,12 +655,21 @@ func (s *session) attach(conn net.Conn, mode string, cols, rows int, initial []b
 	s.mu.Unlock()
 }
 
-// writeInput writes typed bytes to the pty unless the program has exited.
+// writeInput writes typed bytes to the pty unless the program has exited. DA1
+// and DSR-OK answers in the input pass only when they answer a query from the
+// foreground process group.
 func (s *session) writeInput(p *pty, b []byte) {
 	s.mu.Lock()
 	exited := s.exited
+	if !exited && bytes.IndexByte(b, 0x1b) >= 0 {
+		pgid, ok := p.foregroundGroup()
+		if !ok {
+			pgid = 0
+		}
+		b = s.replies.filter(b, pgid)
+	}
 	s.mu.Unlock()
-	if !exited {
+	if !exited && len(b) > 0 {
 		_, _ = p.write(b)
 	}
 }
@@ -744,9 +767,10 @@ func (s *session) restart() error {
 	if s.emu != nil {
 		s.emu.close()
 	}
-	s.emu = newScreen(cols, rows, s.onProgress, s.onWorkingDirectory)
+	s.emu = newScreen(cols, rows, s.onProgress, s.onWorkingDirectory, s.onQuery)
 	s.lastOutput = time.Time{}
 	s.oscTitle, s.oscProgress, s.oscBuf = "", "", nil
+	s.replies = replyGate{}
 	s.oscDir, s.oscAt = "", time.Time{}
 	s.cwd, s.procCwd, s.procAt, s.cwdRead = "", physicalDir(dir), time.Time{}, time.Time{}
 	s.agent, s.agentState = "", ""

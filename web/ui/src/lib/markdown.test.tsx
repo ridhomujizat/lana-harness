@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 import { render, screen } from "@testing-library/react";
 import { Markdown } from "./markdown";
 
@@ -28,6 +29,75 @@ describe("markdown", () => {
     expect(link.getAttribute("href")).toBe("https://example.com");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(screen.queryByRole("link", { name: "bad" })).toBeNull();
+    expect(screen.getByText(/bad/)).toBeTruthy();
+  });
+
+  it("routes a file:// link through the path linker url hook", () => {
+    const url = vi.fn((href: string) =>
+      href.toLowerCase().startsWith("file://") ? href : null
+    );
+    const renderPath = vi.fn(
+      (path: string, node: ReactNode, key: string) => (
+        <span key={key} data-path={path}>
+          {node}
+        </span>
+      )
+    );
+    render(
+      <Markdown
+        text={"[open](file:///tmp/a.go#L5)"}
+        pathLink={{ match: () => [], code: () => null, render: renderPath, url }}
+      />
+    );
+    expect(url).toHaveBeenCalledWith("file:///tmp/a.go#L5");
+    expect(renderPath).toHaveBeenCalledTimes(1);
+    expect(renderPath.mock.calls[0]?.[0]).toBe("file:///tmp/a.go#L5");
+    const linked = document.querySelector("[data-path='file:///tmp/a.go#L5']");
+    expect(linked?.textContent).toBe("open");
+    expect(document.querySelector("a[href^='file:']")).toBeNull();
+  });
+
+  it("keeps a file:// link as plain text without a url hook", () => {
+    const plain = render(<Markdown text={"[open](file:///tmp/a.go)"} />);
+    expect(plain.container.textContent).toBe("open");
+    expect(plain.container.querySelector("a")).toBeNull();
+    plain.unmount();
+
+    const renderPath = vi.fn(
+      (_path: string, node: ReactNode, key: string) => (
+        <span key={key}>{node}</span>
+      )
+    );
+    const hooked = render(
+      <Markdown
+        text={"[open](file:///tmp/a.go)"}
+        pathLink={{ match: () => [], code: () => null, render: renderPath }}
+      />
+    );
+    expect(renderPath).not.toHaveBeenCalled();
+    expect(hooked.container.textContent).toBe("open");
+    hooked.unmount();
+  });
+
+  it("keeps unsafe links as plain text even with a file url hook", () => {
+    const url = (href: string) =>
+      href.toLowerCase().startsWith("file://") ? href : null;
+    const renderPath = vi.fn(
+      (path: string, node: ReactNode, key: string) => (
+        <span key={key} data-path={path}>
+          {node}
+        </span>
+      )
+    );
+    render(
+      <Markdown
+        text={"[bad](javascript:foo) and [ok](file:///tmp/a.go)"}
+        pathLink={{ match: () => [], code: () => null, render: renderPath, url }}
+      />
+    );
+    expect(renderPath).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("a[href^='javascript:']")).toBeNull();
+    expect(document.querySelector("a[href^='file:']")).toBeNull();
     expect(screen.getByText(/bad/)).toBeTruthy();
   });
 

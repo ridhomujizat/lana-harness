@@ -216,6 +216,7 @@ func (s *Server) registerPeerRoutesOnMux(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/peer/knowledge/read", s.requirePeer(s.handlePeerKnowledgeRead))
 	mux.HandleFunc("POST "+peerMemoryPrefix+"check", s.requirePeer(s.handlePeerMemoryCheck))
 	mux.HandleFunc("POST "+peerMemoryPrefix+"exchange", s.requirePeer(s.handlePeerMemoryExchange))
+	s.registerPeerOrchestrationRoutes(mux)
 }
 
 func (s *Server) registerPeerRoutes() {

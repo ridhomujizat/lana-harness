@@ -339,6 +339,34 @@ function calendarAction(op: string): [string, string] | null {
   }
 }
 
+/* What the agent does with a Lana task, in plain words. */
+function lanaTaskAction(object: ToolArgs | null): [string, string] {
+  switch (fieldText(object, ["operation"])) {
+    case "create":
+      return ["make a Lana task", "make it"];
+    case "status":
+      return ["look at a Lana task", "look at it"];
+    case "settings":
+      return ["change the Lana task settings", "change them"];
+    case "report_evidence":
+      return ["add proof to a Lana task", "add it"];
+    case "decide":
+      return ["pass on your answer to a Lana task", "pass it on"];
+  }
+  switch (fieldText(object, ["action"])) {
+    case "start":
+      return ["start a Lana task", "start it"];
+    case "cancel":
+      return ["cancel a Lana task", "cancel it"];
+    case "retry":
+      return ["try a step of a Lana task again", "try it"];
+    case "stop_attempt":
+      return ["stop a step of a Lana task", "stop it"];
+    default:
+      return ["change a Lana task", "change it"];
+  }
+}
+
 function memoryTarget(object: ToolArgs | null, plain: string): string {
   const target = fieldText(object, ["target"]).toLowerCase();
   if (target === "user") {
@@ -576,6 +604,12 @@ export function describeEffect(tool: string, argument: string): ApprovalEffect {
     return clearEffect("find the right tool", "find it", {
       target: target || "Tools",
     });
+  }
+
+  if (name === "orchestration_task") {
+    const [actionText, doIt] = lanaTaskAction(object);
+    const target = fieldText(object, ["owner_words", "title", "chat_instruction", "reason", "task_id"]) || "A Lana task";
+    return clearEffect(actionText, doIt, { target });
   }
 
   if (name === "ask_user" || name === "askuser") {

@@ -312,6 +312,30 @@ func (q *Questions) answerLocked(id string, body questionAnswerRequest) (core.Qu
 	return outcome, q.observer, pending.sessionID, nil
 }
 
+// closeForChat ends the open questions of a session because the owner wrote a
+// chat message instead. Nothing counts as confirmed.
+func (q *Questions) closeForChat(sessionID string) {
+	q.mu.Lock()
+	var closed []string
+	for id, pending := range q.open {
+		if pending.sessionID != sessionID {
+			continue
+		}
+		delete(q.open, id)
+		q.markClosedLocked(id)
+		pending.timer.Stop()
+		pending.reply <- questionUnavailable(core.QuestionReasonChatReply)
+		closed = append(closed, id)
+	}
+	observer := q.observer
+	q.mu.Unlock()
+	if observer != nil {
+		for _, id := range closed {
+			observer.questionClosed(id, sessionID)
+		}
+	}
+}
+
 func (q *Questions) markClosedLocked(id string) {
 	q.closed[id] = q.clock.Now()
 }

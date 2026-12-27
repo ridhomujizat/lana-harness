@@ -3,6 +3,8 @@ import { Fragment, useMemo, useState } from "react";
 import type { WorkbenchSession } from "../api/workbench";
 import { Button, Checkbox, Modal } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
+import { IconPicker } from "./icon-picker";
+import { SpaceTile } from "./space-tile";
 import { wbKey } from "./workbench-device";
 import { SPACE_COLORS, activeSpace, spaceCwd, spaceLabel, spaceSessions, type WbLayout, type WbSpace } from "./workbench-model";
 
@@ -28,6 +30,9 @@ export interface ManageSpacesProps {
   onOpen: (spaceId: string, device?: string) => void;
   onRename: (spaceId: string, name: string, device?: string) => void;
   onColor: (spaceId: string, color: string, device?: string) => void;
+  onIcon: (spaceId: string, icon: string, device?: string) => void;
+  /* This laptop's spaces only: they are the ones the sidebar shows. */
+  onPin: (spaceId: string, pinned: boolean) => void;
   onCloseSpaces: (spaceIds: string[], device?: string) => void;
 }
 
@@ -39,15 +44,6 @@ function shortPath(path: string): string {
 
 function plural(n: number, word: string): string {
   return n + " " + word + (n === 1 ? "" : "s");
-}
-
-function Tile({ space, label }: { space: WbSpace; label: string }) {
-  const letter = label === "~" ? "~" : label.replace(/^[^\p{L}\p{N}]+/u, "")[0]?.toUpperCase() || "?";
-  return (
-    <span className="wb-tile wbs-tile" style={{ background: space.color }}>
-      {letter}
-    </span>
-  );
 }
 
 function NameField({ space, label, title, onRename }: { space: WbSpace; label: string; title: string; onRename: (name: string) => void }) {
@@ -169,11 +165,11 @@ export function ManageSpacesDialog(props: ManageSpacesProps) {
       <button
         type="button"
         className="wbs-tile-btn"
-        aria-label={"Colour of " + title}
+        aria-label={"Colour and icon of " + title}
         aria-expanded={colorFor === key}
         onClick={() => setColorFor((c) => (c === key ? null : key))}
       >
-        <Tile space={sp} label={label} />
+        <SpaceTile space={sp} label={label} size={26} className="wbs-tile" device={group.device ?? ""} />
       </button>
       <span className="wbs-main">
         <NameField key={sp.name + String(sp.auto)} space={sp} label={label} title={title} onRename={(name) => props.onRename(sp.id, name, group.device)} />
@@ -199,9 +195,30 @@ export function ManageSpacesDialog(props: ManageSpacesProps) {
             ))}
           </span>
         ) : null}
+        {colorFor === key ? (
+          <IconPicker
+            value={sp.icon || ""}
+            device={group.device}
+            label={"Icon of " + title}
+            clearLabel="Use the letter"
+            onPick={(icon) => props.onIcon(sp.id, icon, group.device)}
+          />
+        ) : null}
       </span>
       {current ? <span className="wbs-current">Current</span> : null}
       <span className="wbs-actions">
+        {group.device ? null : (
+          <button
+            type="button"
+            className={"wb-icon-btn" + (sp.pinned ? " is-on" : "")}
+            aria-label={(sp.pinned ? "Unpin " : "Pin ") + title}
+            aria-pressed={Boolean(sp.pinned)}
+            data-tip={sp.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+            onClick={() => props.onPin(sp.id, !sp.pinned)}
+          >
+            <Ic name={sp.pinned ? "pin-off" : "pin"} size={15} />
+          </button>
+        )}
         {current ? null : (
           <button
             type="button"

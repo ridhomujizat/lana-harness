@@ -241,3 +241,24 @@ func TestSendMessageReplyToNegative(t *testing.T) {
 	rr := serveAuth(s, sessionTestRequest(http.MethodPost, "/v1/sessions/"+info.ID+"/messages", `{"text":"x","reply_to":-1}`, cookie, csrf))
 	assertAuthError(t, rr, http.StatusBadRequest, "invalid_request")
 }
+
+// A turn that waits for an answer must not hold back the owner's chat message.
+func TestChatMessageClosesAnOpenQuestion(t *testing.T) {
+	backend, info := newTurnTestBackend()
+	s, cookie, csrf := newLoggedInSessionServer(t, backend)
+	_, mine := askQuestionForTest(t, s.Questions(), info.ID)
+	_, other := askQuestionForTest(t, s.Questions(), "another-session")
+	backend.setTurnActive(info.ID, true)
+	rr := serveAuth(s, sessionTestRequest(http.MethodPost, "/v1/sessions/"+info.ID+"/messages", `{"text":"yes, start"}`, cookie, csrf))
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("%d %s", rr.Code, rr.Body.String())
+	}
+	if got := waitQuestionOutcome(t, mine); got.Status != core.QuestionStatusUnavailable || got.Reason != core.QuestionReasonChatReply {
+		t.Fatalf("%+v", got)
+	}
+	select {
+	case got := <-other:
+		t.Fatalf("closed the question of another session: %+v", got)
+	default:
+	}
+}

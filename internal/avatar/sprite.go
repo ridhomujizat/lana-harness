@@ -42,6 +42,9 @@ const (
 	// KindDrawn is an avatar a model drew pixel by pixel; its sprite is kept
 	// as it is.
 	KindDrawn = "drawn"
+	// KindImage is a picture the owner uploaded (spec 100). Its sprite is the
+	// one shown before, for places that can only draw a sprite.
+	KindImage = "image"
 )
 
 // MaxDocumentSize bounds a saved avatar.json (REQ-PXA-009).
@@ -53,6 +56,8 @@ type Document struct {
 	Parts  *Parts `json:"parts,omitempty"`
 	Sprite Sprite `json:"sprite"`
 	Prompt string `json:"prompt,omitempty"`
+	// Image is the uploaded picture of a KindImage avatar, "img:<id>".
+	Image string `json:"image,omitempty"`
 }
 
 // spriteW and spriteH are the grid size in cells (Definitions).

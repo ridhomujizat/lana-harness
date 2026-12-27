@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 )
 
@@ -30,11 +31,11 @@ type screen struct {
 	emu *vt.SafeEmulator
 }
 
-// newScreen creates a screen of cols×rows. onProgress and onWorkingDir are
-// called from write, under the session lock. The window title is not read from
-// the emulator: the session parses the OSC 0/2 payload itself, so a multi-byte
-// title split across reads arrives whole (spec 55 A5).
-func newScreen(cols, rows int, onProgress, onWorkingDir func(string)) *screen {
+// newScreen creates a screen of cols×rows. onProgress, onWorkingDir and
+// onQuery are called from write, under the session lock. The window title is
+// not read from the emulator: the session parses the OSC 0/2 payload itself, so
+// a multi-byte title split across reads arrives whole (spec 55 A5).
+func newScreen(cols, rows int, onProgress, onWorkingDir func(string), onQuery func(int)) *screen {
 	emu := vt.NewSafeEmulator(cols, rows)
 	emu.SetScrollbackSize(screenScrollback)
 	emu.RegisterOscHandler(oscProgressCommand, func(data []byte) bool {
@@ -46,6 +47,21 @@ func newScreen(cols, rows int, onProgress, onWorkingDir func(string)) *screen {
 			onWorkingDir(dir)
 		}
 		return true
+	})
+	// Note the DA1 (ESC[c) and DSR status (ESC[5n) queries the program sends,
+	// so the core can answer them only while that program owns the terminal.
+	// Returning false lets the emulator's own handler still run.
+	emu.RegisterCsiHandler('c', func(params ansi.Params) bool {
+		if n, _, _ := params.Param(0, 0); n == 0 {
+			onQuery(replyDA1)
+		}
+		return false
+	})
+	emu.RegisterCsiHandler('n', func(params ansi.Params) bool {
+		if n, _, _ := params.Param(0, 0); n == 5 {
+			onQuery(replyDSR)
+		}
+		return false
 	})
 	// The emulator answers terminal queries (DA1, DSR, …) through an unbuffered
 	// pipe; nobody needs those answers here (the attached xterm.js clients

@@ -43,6 +43,8 @@ import {
   renameTab,
   renameSpace,
   setSpaceColor,
+  setSpaceIcon,
+  setSpacePinned,
   SPACE_COLORS,
   folderName,
   spaceCwd,
@@ -63,9 +65,10 @@ import {
   type WbShortcut,
   type Status,
   type WbLayout,
-  type WbSpace,
   type WbTab,
 } from "./workbench-model";
+import { taskWorktree, useTaskFolders } from "./workbench-task-folder";
+import { TaskStrip } from "./workbench-task-strip";
 import { TermPane } from "./workbench-term";
 import { TermKeyBar, paneKeyBarVisible, useCoarsePointer, useTermKeys } from "./workbench-keybar";
 import { ChatPane } from "./workbench-chat";
@@ -88,8 +91,11 @@ import { getAntigravity, getClaudeAgent, type AntigravityAccount, type ClaudeAcc
 import { useWorkbenchRestart } from "./workbench-core";
 import { chime, setSoundEnabled, soundEnabled, unlockAudio } from "./workbench-sound";
 import { ManageSpacesDialog } from "./workbench-spaces";
+import { SpaceTile } from "./space-tile";
+import { IconPicker } from "./icon-picker";
+import { WbTasksContext, useWorkbenchTasks } from "./workbench-tasks";
 import { ActionMenu, CloseSpaceDialog, RenameDialog, longPress, type DialogState, type MenuTarget } from "./workbench-actions";
-import { Menu, MenuItem, MenuSeparator } from "../ui/gr8r";
+import { Menu, MenuItem, MenuSeparator, Modal } from "../ui/gr8r";
 import { LAYOUT_MOTION_MS, holdLayout, reducedMotion, withViewTransition } from "../app/layout-motion";
 import { flushSync } from "react-dom";
 import { PaneAccessContext, RemoteControlBar, usePaneAccess, useRemoteControl, type PaneAccess } from "./workbench-remote";
@@ -126,10 +132,14 @@ function readPhone(): boolean {
    App; reading the hash too keeps direct links working before it is passed. */
 function deepLinkDir(prop?: string): string {
   if (prop) return prop;
+  return deepLinkQuery("dir");
+}
+
+function deepLinkQuery(key: string): string {
   const hash = window.location.hash || "";
   const index = hash.indexOf("?");
   if (index < 0) return "";
-  return new URLSearchParams(hash.slice(index + 1)).get("dir") || "";
+  return new URLSearchParams(hash.slice(index + 1)).get(key) || "";
 }
 
 /* ------------------------------------------------------------------ */
@@ -226,15 +236,6 @@ function TabWorktreeCard({ tabId, rect, tab, sessions }: { tabId: string; rect: 
         </div>
       ))}
     </div>
-  );
-}
-
-function SpaceTile({ space, label, size = 22 }: { space: WbSpace; label: string; size?: number }) {
-  const letter = label === "~" ? "~" : label.replace(/^[^\p{L}\p{N}]+/u, "")[0]?.toUpperCase() || "?";
-  return (
-    <span className="wb-tile" style={{ background: space.color, width: size, height: size }}>
-      {letter}
-    </span>
   );
 }
 
@@ -684,6 +685,7 @@ function PaneView({
           </button>
         </span>
       </div>
+      <TaskStrip dir={dir} onFocus={() => actions.onFocus(id)} />
       <div className={"wb-pane-body" + chatBodyClass(chat)}>
         {session && view === "chat" ? (
           <div className={chatHostClass(chat)} inert={chat.waiting} onMouseDown={() => actions.onFocus(id)}>
@@ -981,6 +983,8 @@ function PhoneMenuExtra({
   onNewTerminal,
   onAccounts,
   onUsage,
+  onTasks,
+  tasksNeedYou,
 }: {
   onDone: () => void;
   paneId?: string;
@@ -989,6 +993,9 @@ function PhoneMenuExtra({
   onAccounts?: () => void;
   /* The usage sheet (owner, 2026-12-15). */
   onUsage?: () => void;
+  /* The tasks sheet of this space (spec 99). */
+  onTasks?: () => void;
+  tasksNeedYou?: number;
 }) {
   const size = usePhoneFont();
   const view = usePaneView(paneId || "", true);
@@ -1016,6 +1023,7 @@ function PhoneMenuExtra({
         : null}
       {item("plus", "New terminal", onNewTerminal)}
       {onAccounts ? item("users", "Accounts", onAccounts) : null}
+      {onTasks ? item("waypoints", "Tasks", onTasks, tasksNeedYou ? <span className="wbg-badge tk-badge-needs">{tasksNeedYou}</span> : undefined) : null}
       {onUsage ? item("gauge", "Usage", onUsage) : null}
       <div className="msep" role="separator" />
       <div className="wbg-font-row">
@@ -1352,6 +1360,7 @@ function PhoneWorkbench(props: PhoneProps) {
               <b>Fit to this screen</b>
             </button>
           ) : null}
+          <TaskStrip dir={sessionDirOf(session)} />
           <div className={"wb-phone-term" + chatBodyClass(phoneChat)}>
             {session && current && phoneView === "chat" ? (
               <div className={chatHostClass(phoneChat)} inert={phoneChat.waiting}>
@@ -1905,6 +1914,11 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       }),
     [onlineWbDevices, snap, doneIds]
   );
+  useTaskFolders(
+    [{ device: undefined, layout: localLayout, sessions: localSessions }, ...remoteWbDevices.map((d) => ({ ...d, device: d.deviceId }))].flatMap((on) =>
+      [...on.layout.spaces.map((sp) => sp.dir || ""), ...Object.values(on.sessions).map(sessionDirOf)].map((path) => ({ path, device: on.device }))
+    )
+  );
   const [windowActive, setWindowActive] = useState(readWindowActive);
   useEffect(() => {
     const sync = () => setWindowActive(readWindowActive());
@@ -2088,11 +2102,14 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
 
   /* A new tab opens in the folder of the space's active terminal, or in the
      repo's main checkout when that terminal is in a worktree (owner,
-     2026-12-23); in an empty space it opens in the home folder. The launcher
-     passes its own folder and, for a split, the direction. */
+     2026-12-23). A task's own folder stays: its work is only there. An empty
+     space opens in its own folder. The launcher passes its own folder and,
+     for a split, the direction. */
   const newDirOf = (on: WorkbenchStore): string => {
     const sp = pickSpace(on.state.layout);
-    return sp ? parentDir(spaceCwd(sp, on.state.sessions), on.device) || (on.device ? sp.dir : "") : "";
+    if (!sp) return "";
+    const cwd = spaceCwd(sp, on.state.sessions) || sp.dir;
+    return taskWorktree(cwd) || parentDir(cwd, on.device);
   };
   const newTerminal = async (opts?: { dir?: string; split?: "row" | "col" }, on: WorkbenchStore = store) => {
     const sp = pickSpace(on.state.layout);
@@ -2110,7 +2127,9 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [launcherMode, setLauncherMode] = useState<LauncherMode>("terminal");
   const [launcherDevice, setLauncherDevice] = useState<string | undefined>(undefined);
-  const openTerminalLauncher = (on: WorkbenchStore = store) => {
+  const [launcherFixed, setLauncherFixed] = useState(false);
+  const openTerminalLauncher = (on: WorkbenchStore = store, fixed = false) => {
+    setLauncherFixed(fixed);
     setLauncherMode("terminal");
     setLauncherDevice(on.device);
     setLauncherOpen(true);
@@ -2137,7 +2156,10 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       })
       .catch((err) => setError(errorMessage(err)));
   };
+  /* Spec 99: the Tasks panel sits in the same place, so one gives way. */
+  const closeTasksRef = useRef<() => void>(() => {});
   const onGitOpenChange = (open: boolean, instant?: boolean) => {
+    if (open) closeTasksRef.current();
     if (phone) return;
     const sidebarShown = panelOpen && panelMotion !== "out";
     if (open && sidebarShown) {
@@ -2339,6 +2361,40 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     </>
   );
 
+  const openSession = (id: string, on: WorkbenchStore = store) => {
+    show(on.device);
+    const where = locate(on.state.layout, id);
+    if (where) {
+      on.update((l) => focusPane(selectTab(selectSpace(l, where.space.id), where.space.id, where.tab.id), where.space.id, where.tab.id, id));
+    } else {
+      const sp = pickSpace(on.state.layout);
+      if (sp) on.update((l) => addTab(l, sp.id, id));
+    }
+    setPhoneView("space");
+  };
+
+  /* Spec 99: the managed tasks of this space, keyed by the space itself. */
+  const taskPane = phonePane ? sessions[phonePane] : undefined;
+  const tasks = useWorkbenchTasks({
+    spaceId: offline || !loaded ? undefined : space?.id,
+    device,
+    deviceName,
+    phone,
+    focused: taskPane ? { id: taskPane.id, title: sessionTitle(taskPane), agent: Boolean(shownAgent(taskPane)) } : null,
+    dir: sessionDirOf(taskPane) || space?.dir || "",
+    hasSession: (id) => Boolean(sessions[id]),
+    hasAgent: (id) => Boolean(sessions[id]?.agent),
+    openSession: (id) => openSession(id),
+    onOpenChange: (open) => {
+      if (open && git.open) git.close();
+    },
+  });
+  const tasksShown = tasks.open && !git.open;
+  const closeTasks = tasks.close;
+  useEffect(() => {
+    closeTasksRef.current = closeTasks;
+  }, [closeTasks]);
+
   /* Rename and close (spaces and tabs). */
   const [menu, setMenu] = useState<MenuTarget | null>(null);
   const openSpace = (id: string, on: WorkbenchStore) => {
@@ -2347,6 +2403,8 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     setPhoneView("space");
   };
   const [manageSpaces, setManageSpaces] = useState(false);
+  /* Spec 100: the space whose icon is being picked. */
+  const [iconFor, setIconFor] = useState<{ spaceId: string; device?: string } | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
   const findSpace = (id: string, on: WorkbenchStore) => on.state.layout.spaces.find((s) => s.id === id);
   const openRenameSpace = (spaceId: string, on: WorkbenchStore = store) => {
@@ -2441,6 +2499,27 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
           >
             New terminal here
           </MenuItem>
+          {/* The sidebar shows this laptop's spaces (spec 100). */}
+          {on === hub.local ? (
+            <MenuItem
+              icon={sp.pinned ? "pin-off" : "pin"}
+              onClick={() => {
+                setMenu(null);
+                on.update((l) => setSpacePinned(l, sp.id, !sp.pinned));
+              }}
+            >
+              {sp.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+            </MenuItem>
+          ) : null}
+          <MenuItem
+            icon="image"
+            onClick={() => {
+              setMenu(null);
+              setIconFor({ spaceId: sp.id, device: on.device });
+            }}
+          >
+            Change icon…
+          </MenuItem>
           <div className="wb-menu-colors" role="group" aria-label="Space colour">
             {SPACE_COLORS.map((c) => (
               <button
@@ -2462,6 +2541,8 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
   };
   const menuStore = hub.store(menu?.device);
   const dialogStore = hub.store(dialog?.device);
+  const iconStore = hub.store(iconFor?.device);
+  const iconSpace = iconFor ? findSpace(iconFor.spaceId, iconStore) : undefined;
   const overlays = (
     <>
       {manageSpaces ? (
@@ -2475,8 +2556,23 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
           onOpen={(id, dev) => openSpace(id, hub.store(dev))}
           onRename={(id, name, dev) => hub.store(dev).update((l) => renameSpace(l, id, name))}
           onColor={(id, color, dev) => hub.store(dev).update((l) => setSpaceColor(l, id, color))}
+          onIcon={(id, icon, dev) => hub.store(dev).update((l) => setSpaceIcon(l, id, icon))}
+          onPin={(id, pinned) => hub.local.update((l) => setSpacePinned(l, id, pinned))}
           onCloseSpaces={(ids, dev) => ids.forEach((id) => closeSpaceNow(id, hub.store(dev)))}
         />
+      ) : null}
+      {iconSpace ? (
+        <Modal title={"Icon of " + spaceLabel(iconSpace, iconStore.state.sessions)} size="sm" onClose={() => setIconFor(null)}>
+          <IconPicker
+            value={iconSpace.icon || ""}
+            device={iconFor?.device}
+            clearLabel="Use the letter"
+            onPick={(icon) => {
+              iconStore.update((l) => setSpaceIcon(l, iconSpace.id, icon));
+              setIconFor(null);
+            }}
+          />
+        </Modal>
       ) : null}
       {menu ? (
         <ActionMenu
@@ -2494,6 +2590,8 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
                 onNewTerminal={() => openTerminalLauncher(menuStore)}
                 onAccounts={() => setAccountsSheet(true)}
                 onUsage={() => setUsageSheet(true)}
+                onTasks={tasks.toggle}
+                tasksNeedYou={tasks.needsYou}
               />
             ) : undefined
           }
@@ -2657,18 +2755,6 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     return () => window.removeEventListener("keydown", onKey, true);
   }, [phone]);
 
-  const openSession = (id: string, on: WorkbenchStore = store) => {
-    show(on.device);
-    const where = locate(on.state.layout, id);
-    if (where) {
-      on.update((l) => focusPane(selectTab(selectSpace(l, where.space.id), where.space.id, where.tab.id), where.space.id, where.tab.id, id));
-    } else {
-      const sp = pickSpace(on.state.layout);
-      if (sp) on.update((l) => addTab(l, sp.id, id));
-    }
-    setPhoneView("space");
-  };
-
   /* Workbench UX r2: shell, claude or agy from the launcher, in its folder,
      as a new tab or a split of the focused pane. An account launch types the
      account's line into a shell, like the Accounts popup's New tab. */
@@ -2751,8 +2837,8 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
   };
 
   /* REQ-PJ-037: #/workbench?dir=<abs> opens the space whose folder it is, or
-     makes one through the New space path (a shell tab), then drops the query
-     from the hash. Runs once per folder after the layout loads. */
+     makes an empty one, then drops the query from the hash. A space without
+     terminals asks which agent to start (owner, 2026-12-26). Runs once per folder after the layout loads. */
   const deepLinkDone = useRef<string | null>(null);
   useEffect(() => {
     if (!snap.local.loaded || !requestedDir || deepLinkDone.current === requestedDir) return;
@@ -2778,18 +2864,30 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       hub.local.update((l) => selectSpace(l, match.id));
       // eslint-disable-next-line react-hooks/set-state-in-effect -- once per deep link: shows the space it names
       setPhoneView("space");
+      if (!match.tabs.length) openTerminalLauncher(hub.local, true);
       clearQuery();
       return;
     }
     setTarget(null);
-    launchSpace({ program: "shell", dir: requestedDir }, hub.local)
-      .then(clearQuery)
-      .catch((err) => {
-        setError(errorMessage(err), hub.local);
-        clearQuery();
-      });
+    hub.local.update((l) => addSpace(l, folderName(requestedDir) || "~", requestedDir));
+    setPhoneView("space");
+    openTerminalLauncher(hub.local, true);
+    clearQuery();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per deep-link folder after the layout loads.
   }, [snap.local.loaded, requestedDir]);
+
+  /* Spec 100: #/workbench?space=<id> opens one space, from the sidebar pins. */
+  const requestedSpace = deepLinkQuery("space");
+  useEffect(() => {
+    if (!snap.local.loaded || !requestedSpace) return;
+    window.history.replaceState(null, "", window.location.pathname + window.location.search + "#/workbench");
+    if (!hub.local.state.layout.spaces.some((sp) => sp.id === requestedSpace)) return;
+    setTarget(null);
+    hub.local.update((l) => selectSpace(l, requestedSpace));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- once per link: shows the space it names
+    setPhoneView("space");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per link after the layout loads.
+  }, [snap.local.loaded, requestedSpace]);
 
   /* Sessions in no space. Workbench UX r2 replaces the "N unplaced terminals
      · open here" link with adopting them.
@@ -2989,6 +3087,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       foldersDevice={device}
       phone={phone}
       mode={launcherMode}
+      fixedFolder={launcherFixed || taskWorktree(launcherDir) !== ""}
       spaceFolders={spaceFolders}
       defaultDevice={launcherDevice}
       defaultDeviceName={deviceName}
@@ -3027,6 +3126,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     return (
       <PaneAccessContext.Provider value={paneAccess}>
       <WbGitContext.Provider value={git.context}>
+      <WbTasksContext.Provider value={tasks.context}>
         {banner}
         {coreRestart.notice}
         {device ? null : <AgentHookNotice />}
@@ -3059,6 +3159,9 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
         )}
         <RemoteControlBar control={remoteControl} />
         {git.panel}
+        {tasksShown ? tasks.panel : null}
+        {tasks.dialog}
+      </WbTasksContext.Provider>
       </WbGitContext.Provider>
       </PaneAccessContext.Provider>
     );
@@ -3075,7 +3178,11 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
   return (
     <PaneAccessContext.Provider value={paneAccess}>
     <WbGitContext.Provider value={git.context}>
-    <main id="main" className={"wb-page" + (git.open ? " wbg-open" : "") + (git.maximized ? " wbg-maxed" : "")}>
+    <WbTasksContext.Provider value={tasks.context}>
+    <main
+      id="main"
+      className={"wb-page" + (git.open || tasksShown ? " wbg-open" : "") + (git.maximized || (tasksShown && tasks.maximized) ? " wbg-maxed" : "")}
+    >
       {overlays}
       {accountsOverlay}
       {coreRestart.dialog}
@@ -3271,6 +3378,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
               {git.toggleButton}
             </>
           )}
+          {tasks.toggleButton}
           <WorkbenchUsageButton />
         </div>
         <div className="wb-workspace">
@@ -3344,7 +3452,10 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
         <RemoteControlBar control={remoteControl} />
       </section>
       {git.panel}
+      {tasksShown ? tasks.panel : null}
+      {tasks.dialog}
     </main>
+    </WbTasksContext.Provider>
     </WbGitContext.Provider>
     </PaneAccessContext.Provider>
   );

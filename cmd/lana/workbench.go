@@ -20,12 +20,15 @@ const workbenchStopTimeout = 10 * time.Second
 // Claude Code SessionStart hook.
 func cmdWorkbench(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "error: use lana workbench serve|stop|hook|use")
+		fmt.Fprintln(os.Stderr, "error: use lana workbench serve|stop|hook|use|task-mcp")
 		return 2
 	}
 	if args[0] == "hook" {
 		// The hook never talks to the daemon, so it does not need the home.
 		return cmdWorkbenchHook(args[1:])
+	}
+	if args[0] == "task-mcp" {
+		return cmdWorkbenchTaskMCP(args[1:])
 	}
 	home, err := homeDir()
 	if err != nil {

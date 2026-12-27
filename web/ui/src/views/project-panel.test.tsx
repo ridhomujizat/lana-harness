@@ -451,7 +451,8 @@ describe("Project panel (REQ-PJ-033)", () => {
     });
     expect(frame.tagName).toBe("IFRAME");
     expect(vi.mocked(readPlainFile)).toHaveBeenCalledWith(
-      "/Users/me/Projects/postmen/README.md"
+      "/Users/me/Projects/postmen/README.md",
+      undefined
     );
     expect(screen.getByRole("button", { name: "Preview" }).className).toContain("is-on");
     await waitFor(() =>

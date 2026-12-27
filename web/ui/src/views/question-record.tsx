@@ -116,6 +116,9 @@ function unavailableLabel(reason: unknown): string {
   if (text === "timeout") {
     return "No answer (expired)";
   }
+  if (text === "chat_reply") {
+    return "Answered in chat";
+  }
   if (text === "cancelled" || text === "interrupted") {
     return "Cancelled";
   }

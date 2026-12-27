@@ -388,6 +388,24 @@ describe("Remote chats Round 5 regressions", () => {
       expect(answerApproval).toHaveBeenCalledWith("apr_1", "rejected", undefined, undefined, DEVICE_ID);
     });
 
+    // The end of a turn closes a card that nobody answered.
+    act(() => {
+      lastStreamHandlers?.onApproval?.({
+        request_id: "apr_2",
+        tool: "shell_exec",
+        argument: "echo again",
+        risk: "high",
+        expires_at: Date.now() + 60_000,
+      });
+    });
+    expect(await screen.findByRole("button", { name: /^Deny$/i })).toBeTruthy();
+    act(() => {
+      lastStreamHandlers?.onTurn?.({} as never);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /^Deny$/i })).toBeNull();
+    });
+
     // Question skip uses room.device
     act(() => {
       lastStreamHandlers?.onQuestion?.({

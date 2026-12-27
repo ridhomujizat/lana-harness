@@ -18,13 +18,26 @@ func ValidID(id string) bool {
 	return idPattern.MatchString(id)
 }
 
-// TranscriptPath returns the transcript path of a conversation under home.
+const (
+	transcriptFile     = "transcript.jsonl"
+	fullTranscriptFile = "transcript_full.jsonl"
+)
+
+// TranscriptPath returns the transcript path of a conversation under home. It
+// prefers transcript_full.jsonl when that file exists, because the full
+// transcript is uncut while transcript.jsonl truncates long fields; otherwise
+// it returns the plain transcript.jsonl path.
 func TranscriptPath(home, conversationID string) string {
 	if home == "" || conversationID == "" {
 		return ""
 	}
-	return filepath.Join(home, ".gemini", "antigravity-cli", "brain", conversationID,
-		".system_generated", "logs", "transcript.jsonl")
+	dir := filepath.Join(home, ".gemini", "antigravity-cli", "brain", conversationID,
+		".system_generated", "logs")
+	full := filepath.Join(dir, fullTranscriptFile)
+	if info, err := os.Stat(full); err == nil && info.Mode().IsRegular() {
+		return full
+	}
+	return filepath.Join(dir, transcriptFile)
 }
 
 // historyTail is how much of the end of history.jsonl LocateFromHistory reads.

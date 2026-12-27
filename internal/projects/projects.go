@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -89,6 +90,22 @@ var knownIcons = map[string]bool{
 	"plane": true, "leaf": true, "gem": true, "star": true,
 }
 
+// IconPrefix marks an icon field that names an uploaded picture (spec 100):
+// "img:<id>", served by GET /v1/icons/{id}.
+const IconPrefix = "img:"
+
+var iconIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// ValidIconID reports whether id has the shape of an uploaded picture's id.
+func ValidIconID(id string) bool { return iconIDPattern.MatchString(id) }
+
+func validIcon(icon string) bool {
+	if id, ok := strings.CutPrefix(icon, IconPrefix); ok {
+		return ValidIconID(id)
+	}
+	return knownIcons[icon]
+}
+
 var knownColors = map[string]bool{
 	"gray": true, "blue": true, "green": true, "violet": true,
 	"red": true, "amber": true, "teal": true, "rose": true,
@@ -166,7 +183,7 @@ func Validate(p Project) error {
 	if utf8.RuneCountInString(name) > maxNameRunes {
 		return fmt.Errorf("%w: name is longer than %d characters", ErrInvalid, maxNameRunes)
 	}
-	if !knownIcons[p.Icon] {
+	if !validIcon(p.Icon) {
 		return fmt.Errorf("%w: unknown icon %q", ErrInvalid, p.Icon)
 	}
 	if !knownColors[p.Color] {

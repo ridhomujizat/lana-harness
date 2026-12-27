@@ -18,6 +18,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/agenthome"
 	"github.com/ridhomujizat/lana-harness/internal/avatar"
+	"github.com/ridhomujizat/lana-harness/internal/projects"
 	"github.com/ridhomujizat/lana-harness/internal/webfiles"
 )
 
@@ -287,6 +288,15 @@ func (s *Server) handlePutAvatar(w http.ResponseWriter, r *http.Request) {
 	if body.Color != nil {
 		color = core.ResolveAgentColor(name, *body.Color)
 	}
+	if body.Avatar.Kind == avatar.KindImage {
+		if len(body.Avatar.Sprite.Head) == 0 {
+			body.Avatar.Sprite = avatar.DefaultFor(name, color).Sprite
+		}
+		if _, _, err := s.readIcon(strings.TrimPrefix(body.Avatar.Image, projects.IconPrefix)); err != nil {
+			writeAPIError(w, http.StatusUnprocessableEntity, "invalid_avatar", "the uploaded picture was not found")
+			return
+		}
+	}
 	doc, err := avatar.Normalize(body.Avatar, color)
 	if err != nil {
 		writeAPIError(w, http.StatusUnprocessableEntity, "invalid_avatar", err.Error())
@@ -434,7 +444,13 @@ func (s *Server) handleAvatarImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	doc, _ := s.agentAvatar(name, color)
-	body := []byte(avatar.SVG(doc.Sprite, r.URL.Query().Get("view")))
+	body, contentType := []byte(avatar.SVG(doc.Sprite, r.URL.Query().Get("view"))), "image/svg+xml"
+	if doc.Kind == avatar.KindImage {
+		// Spec 100: an uploaded picture; the sprite stands in when it is gone.
+		if data, kind, err := s.readIcon(strings.TrimPrefix(doc.Image, projects.IconPrefix)); err == nil {
+			body, contentType = data, kind
+		}
+	}
 	sum := sha256.Sum256(body)
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
 	h := w.Header()
@@ -446,7 +462,7 @@ func (s *Server) handleAvatarImage(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	h.Set("Content-Type", "image/svg+xml")
+	h.Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }

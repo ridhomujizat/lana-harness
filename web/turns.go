@@ -131,6 +131,10 @@ func (s *Server) sendSessionMessage(w http.ResponseWriter, r *http.Request, back
 		s.writeBackendError(w, "send message", err)
 		return SendResult{}, false
 	}
+	if result.Turn == "queued" {
+		// The turn may wait for an answer while the message waits for the turn.
+		s.questions.closeForChat(id)
+	}
 	return result, true
 }
 

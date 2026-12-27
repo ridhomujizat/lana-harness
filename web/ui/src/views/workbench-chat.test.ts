@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mergeItems, type ChatItem } from "../api/workbench-chat";
-import { answerPairs, answerText, chatCodePath, chatPathMatches, dedupeTools, filterPending, planTextFor, plainUserText, replyTexts, splitImagePaths, toBlocks, userParts } from "./workbench-chat";
+import { PATH_LINKER, answerPairs, answerText, chatCodePath, chatPathMatches, dedupeTools, filterPending, pathLinkLabel, planTextFor, plainUserText, replyTexts, splitImagePaths, toBlocks, userParts } from "./workbench-chat";
 import { modelLabel } from "./workbench-chat-composer";
 import { tabKeys } from "./workbench-chat-cards";
 
@@ -156,6 +156,23 @@ describe("chat path links", () => {
     expect(chatCodePath("CHANGELOG.md")).toBe("CHANGELOG.md");
     expect(chatCodePath("0.6.0-beta.6")).toBeNull();
     expect(chatCodePath("git push origin")).toBeNull();
+  });
+});
+
+describe("PATH_LINKER", () => {
+  it("accepts file:// hrefs and rejects the rest", () => {
+    expect(PATH_LINKER.url?.("file:///tmp/a%20b.go#L5")).toBe("file:///tmp/a%20b.go#L5");
+    expect(PATH_LINKER.url?.("FILE:///tmp/a.go")).toBe("FILE:///tmp/a.go");
+    expect(PATH_LINKER.url?.("https://example.com/a")).toBeNull();
+    expect(PATH_LINKER.url?.("/tmp/a.go")).toBeNull();
+    expect(PATH_LINKER.url?.("javascript:void(0)")).toBeNull();
+  });
+
+  it("shows a readable path in the title for file:// links", () => {
+    expect(pathLinkLabel("file:///tmp/a%20b.go#L5")).toBe("/tmp/a b.go#L5");
+    expect(pathLinkLabel("FILE:///tmp/a%23b.go")).toBe("/tmp/a#b.go");
+    expect(pathLinkLabel("file:///tmp/a%ZZ.go")).toBe("/tmp/a%ZZ.go");
+    expect(pathLinkLabel("/tmp/a%20b.go")).toBe("/tmp/a%20b.go");
   });
 });
 

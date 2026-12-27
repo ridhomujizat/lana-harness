@@ -1,16 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/ridhomujizat/lana-harness/internal/workbench"
+	"github.com/ridhomujizat/lana-harness/web"
 )
 
 // hookInputMax caps the hook JSON read from stdin.
@@ -85,6 +88,8 @@ func cmdWorkbenchHook(args []string) int {
 			return workbenchSessionStart(os.Stdin, os.Stdout)
 		case "pre-edit":
 			return workbenchPreEdit(os.Stdin)
+		case "user-prompt":
+			return workbenchUserPrompt(os.Stdin)
 		}
 	case "agy":
 		switch args[0] {
@@ -152,7 +157,14 @@ func workbenchHookText(id, root string) string {
 		"{type,title,unit,items:[{label,value,color}]}; gauge takes\n" +
 		"{type,title,unit,value,min,max,target,label}; scatter takes\n" +
 		"{type,title,x_label,y_label,series:[{name,points:[{x,y,r,label}]}]}; heatmap\n" +
-		"takes {type,title,rows,cols,values:[[...]]}. Keep a chart under 400 points.\n"
+		"takes {type,title,rows,cols,values:[[...]]}. Keep a chart under 400 points.\n" +
+		"When the owner explicitly asks to use Lana tasks for their work (for example,\n" +
+		"\"Pakai task Lana untuk ini\" or \"Use Lana task for this\"), call `lana_task_choices`\n" +
+		"to see available Lana agents and invoke `lana_task_start` with the resolved goal,\n" +
+		"constraints, references and optional multi-step breakdown. When you complete the\n" +
+		"step assigned to this session, report your summary and evidence via\n" +
+		"`lana_task_report_step` so Lana runs verification checks and independent review.\n" +
+		"Do not invoke task tools on unrelated chat, quotations, documentation, negations or questions.\n"
 }
 
 // gitTopLevel returns the root of the git worktree that holds dir, or dir
@@ -172,4 +184,55 @@ func gitTopLevel(dir string) string {
 		return dir
 	}
 	return root
+}
+
+// workbenchUserPrompt is the Claude Code UserPromptSubmit hook of Spec 99:
+// inside a verified Workbench pane, it records the real owner prompt with the
+// local daemon using X-Lana-Local-Secret so lana_task_start can independently
+// verify owner intent and reject spoofed activations. Always exits 0.
+func workbenchUserPrompt(in io.Reader) int {
+	paneID, ok := hookInPane()
+	if !ok || paneID == "" {
+		return 0
+	}
+	var payload struct {
+		Prompt    string `json:"prompt"`
+		SessionID string `json:"session_id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(in, hookInputMax)).Decode(&payload); err != nil {
+		return 0
+	}
+	prompt := strings.TrimSpace(payload.Prompt)
+	if prompt == "" {
+		return 0
+	}
+	home, err := homeDir()
+	if err != nil {
+		return 0
+	}
+	stored, ok := taskMCPSecret(home)
+	if !ok {
+		return 0
+	}
+	body, err := json.Marshal(map[string]any{
+		"source_session_id":   paneID,
+		"provider_session_id": payload.SessionID,
+		"prompt":              prompt,
+	})
+	if err != nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+stored.Addr+"/v1/local/workbench/orchestration/prompt", bytes.NewReader(body))
+	if err != nil {
+		return 0
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(web.LocalSecretHeader, stored.Secret)
+	resp, err := taskMCPClient.Do(req)
+	if err == nil && resp != nil {
+		_ = resp.Body.Close()
+	}
+	return 0
 }

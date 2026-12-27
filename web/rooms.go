@@ -40,9 +40,6 @@ const (
 	roomSubscriberBuffer = 16
 	roomSendBody         = 1 << 20
 	roomWeekMS           = int64(7 * 24 * 60 * 60 * 1000)
-	// channelWorkflow is the session channel of a workflow run; its sessions
-	// belong to the Workflows page, not to an agent's chat room (REQ-ROOM-002).
-	channelWorkflow = "workflow"
 )
 
 // Project room send errors (spec 94). The runtime wraps these when it refuses
@@ -117,6 +114,9 @@ type roomJSON struct {
 	// (REQ-ARC-004).
 	ArchivedAt int64 `json:"archived_at"`
 	ClearedAt  int64 `json:"cleared_at"`
+	// PinnedAt is when the room was pinned to the sidebar, 0 when it is not
+	// (spec 100 REQ-PIN-003).
+	PinnedAt int64 `json:"pinned_at"`
 }
 
 type roomsResponse struct {
@@ -157,6 +157,11 @@ type roomArchiveResponse struct {
 	ArchivedAt int64 `json:"archived_at"`
 }
 
+// roomPinResponse is the answer of POST /v1/rooms/{name}/pin (spec 100).
+type roomPinResponse struct {
+	PinnedAt int64 `json:"pinned_at"`
+}
+
 // roomClearResponse is the answer of POST /v1/rooms/{name}/clear (REQ-ARC-003).
 type roomClearResponse struct {
 	ClearedAt int64 `json:"cleared_at"`
@@ -185,6 +190,7 @@ func (s *Server) registerRoomRoutes() {
 	s.Handle("POST /v1/rooms/{name}/attachments", http.HandlerFunc(s.handleRoomAttachments))
 	s.Handle("POST /v1/rooms/{name}/read", http.HandlerFunc(s.handleRoomRead))
 	s.Handle("POST /v1/rooms/{name}/archive", http.HandlerFunc(s.handleRoomArchive))
+	s.Handle("POST /v1/rooms/{name}/pin", http.HandlerFunc(s.handleRoomPin))
 	s.Handle("POST /v1/rooms/{name}/clear", http.HandlerFunc(s.handleRoomClear))
 }
 
@@ -228,7 +234,7 @@ func (s *Server) handleRoomSegments(w http.ResponseWriter, r *http.Request) {
 	filter := core.SessionFilter{
 		Agent:           name,
 		TopLevelOnly:    true,
-		ExcludeChannels: []string{channelWorkflow},
+		ExcludeChannels: core.ChatHiddenChannels(),
 		Before:          before,
 		UpdatedAfter:    state.ClearedAt,
 		Limit:           limit + 1,
@@ -443,6 +449,39 @@ func (s *Server) handleRoomArchive(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, roomArchiveResponse{ArchivedAt: at})
 }
 
+// handleRoomPin serves POST /v1/rooms/{name}/pin (spec 100 REQ-PIN-003).
+func (s *Server) handleRoomPin(w http.ResponseWriter, r *http.Request) {
+	backend := s.backendOrError(w)
+	if backend == nil {
+		return
+	}
+	name := r.PathValue("name")
+	if !roomExists(backend, name) {
+		writeAPIError(w, http.StatusNotFound, "room_not_found", "room not found")
+		return
+	}
+	var body struct {
+		Pinned any `json:"pinned"`
+	}
+	if !decodeJSONObject(w, r, roomSendBody, &body) {
+		return
+	}
+	pinned, ok := body.Pinned.(bool)
+	if !ok {
+		writeAPIError(w, http.StatusBadRequest, "invalid_body", "pinned must be a boolean")
+		return
+	}
+	at := int64(0)
+	if pinned {
+		at = time.Now().UnixMilli()
+	}
+	if err := backend.SetRoomPinned(r.Context(), name, at); err != nil {
+		s.writeBackendError(w, "room pin", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, roomPinResponse{PinnedAt: at})
+}
+
 // handleRoomClear serves POST /v1/rooms/{name}/clear (REQ-ARC-003). An empty
 // body clears the room now; {"restore": n} undoes a clear.
 func (s *Server) handleRoomClear(w http.ResponseWriter, r *http.Request) {
@@ -578,6 +617,7 @@ func (s *Server) roomRow(ctx context.Context, agent Agent, meta map[string]agent
 		Color:      core.ResolveAgentColor(agent.Name, ""),
 		ArchivedAt: state.ArchivedAt,
 		ClearedAt:  state.ClearedAt,
+		PinnedAt:   state.PinnedAt,
 	}
 	if agent.Kind == "team" {
 		// A team row shows the description as its title and the brand color
@@ -649,7 +689,7 @@ func (s *Server) roomRow(ctx context.Context, agent Agent, meta map[string]agent
 // roomNewestSession returns the newest top-level session of an agent and its
 // events (API-ROOM-001). The second result is nil when the room has no session.
 func (s *Server) roomNewestSession(ctx context.Context, backend Backend, name string) (*core.SessionInfo, []core.SessionEvent, error) {
-	sessions, err := backend.ListAgentSessions(ctx, core.SessionFilter{Agent: name, TopLevelOnly: true, ExcludeChannels: []string{channelWorkflow}, Limit: 1})
+	sessions, err := backend.ListAgentSessions(ctx, core.SessionFilter{Agent: name, TopLevelOnly: true, ExcludeChannels: core.ChatHiddenChannels(), Limit: 1})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -679,7 +719,7 @@ func (s *Server) roomNewestWebProject(ctx context.Context, backend Backend, name
 		Agent:           name,
 		Channel:         "web",
 		TopLevelOnly:    true,
-		ExcludeChannels: []string{channelWorkflow},
+		ExcludeChannels: core.ChatHiddenChannels(),
 		Limit:           1,
 	})
 	if err != nil {
@@ -840,7 +880,7 @@ func (s *Server) openRequestRooms(ctx context.Context, request openRequest) []st
 		root = request.SessionID
 	}
 	if info, err := lookupSessionInfo(ctx, s.backend, root); err == nil {
-		if info.Channel == channelWorkflow {
+		if core.IsChatHiddenChannel(info.Channel) {
 			return nil
 		}
 		if root != request.SessionID && s.isTeamRoom(info.Agent) {
@@ -919,7 +959,7 @@ func (s *Server) roomPresence(ctx context.Context, name string, newest *core.Ses
 // sessions, with its label (REQ-ROOM-006).
 func (s *Server) roomWorking(ctx context.Context, name string) (label string, since int64, sessionID string, ok bool) {
 	sessions, err := s.backend.ListAgentSessions(ctx, core.SessionFilter{
-		Agent: name, ExcludeChannels: []string{channelWorkflow}, Limit: roomWorkingScan,
+		Agent: name, ExcludeChannels: core.ChatHiddenChannels(), Limit: roomWorkingScan,
 	})
 	if err != nil {
 		s.logger.Debug("web: rooms working scan", "room", name, "error", err)
@@ -936,7 +976,7 @@ func (s *Server) roomWorking(ctx context.Context, name string) (label string, si
 			if elsewhere == nil {
 				// Nested delegates may use a different channel from their root.
 				root := sessionRoot(ctx, s.backend, info.ParentSessionID)
-				if owner, err := lookupSessionInfo(ctx, s.backend, root); err == nil && (owner.Channel == channelWorkflow || s.isTeamRoom(owner.Agent)) {
+				if owner, err := lookupSessionInfo(ctx, s.backend, root); err == nil && (core.IsChatHiddenChannel(owner.Channel) || s.isTeamRoom(owner.Agent)) {
 					continue
 				}
 				elsewhere = &sessions[i]

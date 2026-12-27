@@ -70,6 +70,10 @@ vi.mock("./project-tabs", () => ({
   ProjectSettingsTab: () => <div className="pj-stub-settings" />,
 }));
 
+vi.mock("./project-tasks", () => ({
+  ProjectTasks: ({ project: owner }: { project: { id: string } }) => <div className="pj-stub-tasks" data-project={owner.id} />,
+}));
+
 vi.mock("./presence", () => ({
   useRooms: () => ({ rows: [], byName: {}, connected: true, loading: false }),
 }));
@@ -531,6 +535,12 @@ describe("ProjectPage", () => {
 
     const { container } = render(<ProjectPage id="postmen" tab="chats" />);
     await screen.findByRole("heading", { level: 1, name: "Postmen" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Tasks" }));
+    expect(window.location.hash).toBe("#/projects/postmen/tasks");
+    expect(container.querySelector(".pj-stub-tasks")?.getAttribute("data-project")).toBe("postmen");
+    /* The board needs the width of the summary. */
+    expect(screen.queryByText("Summary")).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: "Files" }));
     expect(window.location.hash).toBe("#/projects/postmen/files");

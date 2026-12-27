@@ -22,6 +22,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/mermaid"
 	"github.com/ridhomujizat/lana-harness/internal/notify"
+	"github.com/ridhomujizat/lana-harness/internal/orchestration"
 	"github.com/ridhomujizat/lana-harness/internal/tailscale"
 	"github.com/ridhomujizat/lana-harness/internal/webfiles"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/figcraft"
@@ -101,6 +102,9 @@ type Server struct {
 	// It is guarded by workflowsMu so SetWorkflows may run after Start.
 	workflows   WorkflowBackend
 	workflowsMu sync.RWMutex
+	// orchestration is the Spec 99 durable task orchestration service.
+	orchestration   *orchestration.Service
+	orchestrationMu sync.RWMutex
 	// toolbox is the Tools port of the /v1/toolbox routes (spec #34). It is
 	// guarded by toolboxMu so SetToolbox may run after Start.
 	toolbox   ToolboxBackend
@@ -156,6 +160,7 @@ type Server struct {
 	// events a report change publishes (REQ-WA-033) out to the open
 	// /v1/workbench/events streams.
 	workbenchReports *workbenchReportStore
+	workbenchPrompts *workbenchPromptStore
 	workbenchBus     *workbenchEventBus
 	// workbenchRootWatch is the shared root watcher of spec 70 (REQ-WM-080).
 	// workbenchRootWatchOnce builds it with the git runner on first use, so a
@@ -288,6 +293,7 @@ func New(cfg Config) (*Server, error) {
 	s.previewTokens = newPreviewTokens(s.nowTime)
 	s.roomHub = newRoomHub(s)
 	s.workbenchReports = newWorkbenchReportStore(cfg.Home)
+	s.workbenchPrompts = newWorkbenchPromptStore(cfg.Home)
 	s.workbenchBus = newWorkbenchEventBus()
 	if cfg.Enabled {
 		sessions, err := loadBrowserSessions(cfg.Home, s.nowTime())
@@ -330,6 +336,7 @@ func New(cfg Config) (*Server, error) {
 	s.registerMemoryRoutes()
 	s.registerOverviewRoutes()
 	s.registerAvatarRoutes()
+	s.registerIconRoutes()
 	s.registerSkillRoutes()
 	s.registerDaemonRoutes()
 	s.registerUpdateRoutes()
@@ -340,6 +347,7 @@ func New(cfg Config) (*Server, error) {
 	s.registerLocalRoutes()
 	s.registerNotifyRoutes()
 	s.registerWorkflowRoutes()
+	s.registerOrchestrationRoutes()
 	s.registerToolboxRoutes()
 	s.registerCalendarRoutes()
 	s.registerGoogleRoutes()

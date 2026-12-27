@@ -43,6 +43,8 @@ export interface RoomRow {
   /* Spec 85 REQ-ARC-004: the archive/clear state of the room, 0 when unset. */
   archived_at?: number;
   cleared_at?: number;
+  /* Spec 100: when it was pinned to the sidebar, 0 or absent when it is not. */
+  pinned_at?: number;
   /* Spec 94: the project of the room's newest top-level web session. */
   project?: string;
   /* Spec 95: set only on rooms loaded from a linked online laptop. */
@@ -309,6 +311,11 @@ export function archiveRoom(
     "/v1/rooms/" + encodeURIComponent(name) + "/archive",
     { archived }
   );
+}
+
+/* Spec 100: pin (true) or unpin (false) a room in the sidebar. */
+export function pinRoom(name: string, pinned: boolean): Promise<{ pinned_at: number }> {
+  return request<{ pinned_at: number }>("POST", "/v1/rooms/" + encodeURIComponent(name) + "/pin", { pinned });
 }
 
 /* Spec 85 REQ-ARC-003: clear the room timeline ({}), or undo a clear with

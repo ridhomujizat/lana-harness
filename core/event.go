@@ -145,6 +145,9 @@ type SystemMessage struct {
 	// (REQ-CCT-010). Empty means the built-in account "claude-code"; a
 	// session of one account is never resumed on another.
 	Account string `json:"account,omitempty"`
+	// TaskTool is the fingerprint of the orchestration_task spec the runtime
+	// session last received; empty when the turn did not offer the tool.
+	TaskTool string `json:"task_tool,omitempty"`
 }
 
 // SystemSubtypeRuntime is the system/message subtype of an external runtime's
@@ -195,6 +198,8 @@ type JobNotice struct {
 	Tail     string `json:"tail"`
 	// StoppedBy is "owner" when the owner stopped the job from the web.
 	StoppedBy string `json:"stopped_by,omitempty"`
+	// Label replaces the timeline text, for a notice about a Lana task.
+	Label string `json:"label,omitempty"`
 }
 
 type AssistantMessage struct {

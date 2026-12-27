@@ -454,11 +454,23 @@ func (s *Server) writeProject(w http.ResponseWriter, ctx context.Context, port P
 	writeJSON(w, status, out)
 }
 
+func visibleProjectSessions(sessions []core.SessionInfo) []core.SessionInfo {
+	out := make([]core.SessionInfo, 0, len(sessions))
+	for _, info := range sessions {
+		if core.IsChatHiddenChannel(info.Channel) {
+			continue
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
 func (s *Server) projectResponse(ctx context.Context, port ProjectBackend, store *projects.Store, p projects.Project) (projectJSON, error) {
 	sessions, err := port.ProjectSessions(ctx, p.ID)
 	if err != nil {
 		return projectJSON{}, err
 	}
+	sessions = visibleProjectSessions(sessions)
 	stats := projectStatsJSON{Chats: len(sessions)}
 	for _, info := range sessions {
 		switch info.Status {
@@ -588,6 +600,13 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		s.writeProjectError(w, "delete project", err)
 		return
 	}
+	// Spec 99: reject project deletion while active orchestration tasks are unresolved.
+	if svc := s.orchestrationBackend(); svc != nil {
+		if blockers, err := svc.ProjectActiveBlockers(r.Context(), id); err == nil && len(blockers) > 0 {
+			writeAPIErrorDetails(w, http.StatusConflict, "active_tasks_exist", "project has active unresolved tasks", blockers)
+			return
+		}
+	}
 	sessions, err := port.ProjectSessions(r.Context(), id)
 	if err != nil {
 		s.writeProjectError(w, "delete project sessions", err)
@@ -614,6 +633,7 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		s.writeProjectError(w, "delete project", err)
 		return
 	}
+	s.cleanupProjectEvidence(r.Context(), id)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -632,6 +652,7 @@ func (s *Server) handleListProjectChats(w http.ResponseWriter, r *http.Request) 
 		s.writeProjectError(w, "list project chats", err)
 		return
 	}
+	sessions = visibleProjectSessions(sessions)
 	chats := make([]projectChatJSON, 0, len(sessions))
 	for _, info := range sessions {
 		chats = append(chats, projectChatFromSession(info, id))
@@ -668,6 +689,7 @@ func (s *Server) handleProjectCandidates(w http.ResponseWriter, r *http.Request)
 		s.writeProjectError(w, "project candidates", err)
 		return
 	}
+	sessions = visibleProjectSessions(sessions)
 	chats := make([]projectChatJSON, 0, len(sessions))
 	for _, info := range sessions {
 		chats = append(chats, projectChatFromSession(info, ""))
@@ -1091,6 +1113,7 @@ func (s *Server) handleListProjectGroups(w http.ResponseWriter, r *http.Request)
 		s.writeProjectError(w, "list project groups", err)
 		return
 	}
+	sessions = visibleProjectSessions(sessions)
 	groups := make([]projectGroupJSON, 0, len(p.Groups))
 	for _, name := range p.Groups {
 		table, ok := document.Teams[name]
@@ -1216,6 +1239,7 @@ func (s *Server) handleCreateProjectGroup(w http.ResponseWriter, r *http.Request
 		s.writeProjectError(w, "create project group", err)
 		return
 	}
+	sessions = visibleProjectSessions(sessions)
 	chats := 0
 	for _, info := range sessions {
 		if info.ParentSessionID == "" && info.Agent == name {

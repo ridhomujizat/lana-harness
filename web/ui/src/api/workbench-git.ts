@@ -333,8 +333,8 @@ export function readPlainFile(path: string, device?: string): Promise<GitFileCon
    follow raw_url for those. */
 const MAX_TEXT_BYTES = 262144;
 
-export async function readTextFile(path: string): Promise<string> {
-  const content = await readPlainFile(path);
+export async function readTextFile(path: string, device?: string): Promise<string> {
+  const content = await readPlainFile(path, device);
   if (content.size > MAX_TEXT_BYTES) throw new Error("too large");
   if (isTextFile(content)) return content.text;
   const raw = (content as WorkbenchPreview).raw_url;

@@ -195,6 +195,7 @@ func (s *Server) installAgentHook(cfg AgentHookConfig) {
 	if state != agentHookOn {
 		return
 	}
+	s.ensureWorkbenchTaskMCP()
 	for _, folder := range agentHookFoldersOn(cfg, off) {
 		if err := folder.install(cfg.Binary); err != nil {
 			s.logger.Warn("web: install Workbench agent hooks", "dir", folder.Dir, "kind", folder.kind(), "error", err)

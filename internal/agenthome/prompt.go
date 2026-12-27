@@ -71,6 +71,7 @@ type PromptInput struct {
 	// (REQ-KNW-050).
 	RelevantKnowledge []string
 	SharedMemory      string
+	ProjectRecent     string // the project's other chats and tasks
 	RelevantSkills    []string
 	// Jobs is the background-jobs context line, empty when the session has no
 	// jobs (REQ-JOB-017).
@@ -305,6 +306,9 @@ func ContextBlock(in PromptInput) string {
 	}
 	if in.SharedMemory != "" {
 		lines = append(lines, in.SharedMemory)
+	}
+	if in.ProjectRecent != "" {
+		lines = append(lines, in.ProjectRecent)
 	}
 	if line := unavailableMCPLine(in.UnavailableMCP); line != "" {
 		lines = append(lines, line)

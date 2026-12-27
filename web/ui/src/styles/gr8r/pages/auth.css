@@ -45,7 +45,11 @@
   margin: 0;
   text-align: center;
 }
+/* shell.css hides .sub, the submenu of the sidebar. */
 .auth-card .sub {
+  display: block;
+  padding: 0;
+  border: 0;
   text-align: center;
   color: var(--text-2);
   margin: -8px 0 4px;

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
@@ -10,6 +11,7 @@ vi.mock("./room-timeline", () => ({
     project?: string;
     focusSession?: string;
     readOnlyReason?: string;
+    sessionFooter?: (sessionId: string) => ReactNode;
   }) => (
     <div
       data-testid="room-view"
@@ -18,11 +20,19 @@ vi.mock("./room-timeline", () => ({
       data-room={props.room?.name}
       data-kind={props.room?.kind}
       data-reason={props.readOnlyReason}
-    />
+    >
+      {props.sessionFooter && props.focusSession ? props.sessionFooter(props.focusSession) : null}
+    </div>
+  ),
+}));
+/* Spec 99: the card itself has its own tests; here only its place counts. */
+vi.mock("./project-tasks", () => ({
+  useProjectSessionTasks: (project: { id: string }) => (sessionId: string) => (
+    <div data-testid="session-task" data-project={project.id} data-session={sessionId} />
   ),
 }));
 const presenceMock = vi.hoisted(() => ({
-  byName: {} as Record<string, { presence?: { state?: string } }>,
+  byName: {} as Record<string, { presence?: { state?: string; session_id?: string } }>,
 }));
 vi.mock("./presence", () => ({
   useRooms: () => ({
@@ -165,6 +175,10 @@ describe("Project chat view (REQ-PJ-026)", () => {
     expect(room.getAttribute("data-project")).toBe("postmen");
     expect(room.getAttribute("data-session")).toBe("s1");
     expect(room.getAttribute("data-room")).toBe("ui-designer");
+    const taskSlot = screen.getByTestId("session-task");
+    expect(room.contains(taskSlot)).toBe(true);
+    expect(taskSlot.getAttribute("data-project")).toBe("postmen");
+    expect(taskSlot.getAttribute("data-session")).toBe("s1");
 
     expect(await screen.findByText("Needs a look")).toBeTruthy();
     const groups = Array.from(container.querySelectorAll(".pcv-group"));
@@ -269,7 +283,50 @@ describe("Project chat view (REQ-PJ-026)", () => {
 });
 
 /* Spec 94 wave 2: the rail lists the project's group chats with avatar stacks. */
+describe("Project chat tasks (spec 99)", () => {
+  it("slots the session task card inside the room conversation, not above it", () => {
+    render(<ProjectChatView project={project()} agent="ui-designer" sessionId="s1" />);
+    const room = screen.getByTestId("room-view");
+    const card = screen.getByTestId("session-task");
+    expect(room.contains(card)).toBe(true);
+    expect(card.getAttribute("data-project")).toBe("postmen");
+    expect(card.getAttribute("data-session")).toBe("s1");
+    expect(screen.getByRole("link", { name: "Tasks" }).getAttribute("href")).toBe("#/projects/postmen/tasks");
+  });
+
+  it("reloads project chats when the room moves and selects the newest chat when the link names no session", async () => {
+    vi.mocked(listProjectChats).mockResolvedValueOnce([]);
+    presenceMock.byName = { "ui-designer": { presence: { state: "working" } } };
+    const view = render(<ProjectChatView project={project()} agent="ui-designer" />);
+    vi.mocked(listProjectChats).mockResolvedValueOnce([
+      { session_id: "s9", agent: "ui-designer", title: "Fresh chat", status: "idle", updated_at: 9 },
+      { session_id: "s8", agent: "ui-designer", title: "Older chat", status: "idle", updated_at: 8 },
+    ] as unknown as ProjectChat[]);
+    presenceMock.byName = { "ui-designer": { presence: { state: "idle" } } };
+    view.rerender(<ProjectChatView project={project()} agent="ui-designer" />);
+    const link = (await screen.findByText("Fresh chat")).closest("a");
+    expect(link?.getAttribute("href")).toBe("#/projects/postmen/chats/ui-designer?session=s9");
+    expect(link?.className).toContain("is-on");
+  });
+});
+
 describe("Project chat rail groups (Spec 94 wave 2)", () => {
+  it("puts the chat that waits for an approval in Needs you", async () => {
+    vi.mocked(listProjectChats).mockResolvedValue([
+      chat({ session_id: "s1", title: "Runs a command", status: "running", updated_at: 20 }),
+      chat({ session_id: "s2", title: "Other chat", status: "idle", updated_at: 10 }),
+    ]);
+    presenceMock.byName = {
+      "ui-designer": { presence: { state: "waiting", session_id: "s1" } },
+    };
+    render(<ProjectChatView project={project()} agent="ui-designer" sessionId="s2" />);
+
+    const waiting = await screen.findByRole("link", { name: /Runs a command/ });
+    expect(waiting.textContent).toContain("Needs you");
+    expect(screen.getByRole("link", { name: /Other chat/ }).textContent).not.toContain("Needs you");
+    presenceMock.byName = {};
+  });
+
   it("lists a group chat with its avatar stack and links to the group room", async () => {
     vi.mocked(listProjectGroups).mockResolvedValue([
       {

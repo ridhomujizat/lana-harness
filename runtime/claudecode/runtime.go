@@ -31,12 +31,18 @@ const Name = "claude-code"
 
 // Defaults of Options (ADR 0018, spec 38 Q-001, Q-002).
 const (
-	DefaultMaxConcurrent  = 2
-	DefaultIdleTimeout    = 10 * time.Minute
-	DefaultInterruptGrace = 5 * time.Second
-	DefaultKillGrace      = 2 * time.Second
-	DefaultStatusTTL      = 60 * time.Second
-	initTimeout           = 60 * time.Second
+	DefaultMaxConcurrent = 2
+	DefaultIdleTimeout   = 10 * time.Minute
+	// DefaultBackgroundTimeout matches the longest background command of
+	// Claude Code.
+	DefaultBackgroundTimeout = 2 * time.Hour
+	DefaultInterruptGrace    = 5 * time.Second
+	DefaultKillGrace         = 2 * time.Second
+	DefaultStatusTTL         = 60 * time.Second
+	initTimeout              = 60 * time.Second
+	// maxBackgroundProcs caps the idle processes kept beside MaxConcurrent
+	// because of their background tasks.
+	maxBackgroundProcs = 4
 )
 
 func init() {
@@ -52,6 +58,9 @@ type Options struct {
 	MaxConcurrent int
 	// IdleTimeout stops a process after a turn when no new turn arrives.
 	IdleTimeout time.Duration
+	// BackgroundTimeout replaces IdleTimeout while the process still runs
+	// background tasks: they end with it.
+	BackgroundTimeout time.Duration
 	// InterruptGrace is the wait after an interrupt request before SIGTERM.
 	InterruptGrace time.Duration
 	// KillGrace is the wait after SIGTERM before SIGKILL.
@@ -84,6 +93,7 @@ type Runtime struct {
 	procs     map[string]*process  // live processes by lana session ID
 	starting  map[string]bool      // sessions whose process is starting
 	claudeIDs map[string]claudeRef // Claude session by lana session ID
+	books     map[string]*taskBook // background tasks by lana session ID
 	closed    bool
 	// mcpFiles are the --mcp-config files of live processes (API-CCT-014).
 	mcpFiles map[string]bool
@@ -116,6 +126,7 @@ type Runtime struct {
 var (
 	_ core.AgentRuntime       = (*Runtime)(nil)
 	_ core.RuntimeModelLister = (*Runtime)(nil)
+	_ core.RuntimeTasks       = (*Runtime)(nil)
 )
 
 // EarlyError is the error RunTurn returns when a turn failed before its first
@@ -169,6 +180,9 @@ func New(deps core.RuntimeDeps, opts Options) *Runtime {
 	if opts.IdleTimeout <= 0 {
 		opts.IdleTimeout = DefaultIdleTimeout
 	}
+	if opts.BackgroundTimeout <= 0 {
+		opts.BackgroundTimeout = DefaultBackgroundTimeout
+	}
 	if opts.InterruptGrace <= 0 {
 		opts.InterruptGrace = DefaultInterruptGrace
 	}
@@ -199,7 +213,7 @@ func New(deps core.RuntimeDeps, opts Options) *Runtime {
 	}
 	return &Runtime{
 		deps: deps, log: log, opts: opts, sem: newFIFOSem(opts.MaxConcurrent),
-		procs: map[string]*process{}, starting: map[string]bool{}, claudeIDs: map[string]claudeRef{},
+		procs: map[string]*process{}, starting: map[string]bool{}, claudeIDs: map[string]claudeRef{}, books: map[string]*taskBook{},
 		versions: map[string]versionInfo{}, mcpFiles: map[string]bool{}, accounts: map[string]*accountCounts{},
 		accountStatus: map[string]cachedAccountStatus{}, authRuns: map[string]context.CancelFunc{},
 		usageRuns: map[uint64]context.CancelFunc{},
@@ -472,7 +486,7 @@ func (r *Runtime) startSessionProcess(ctx context.Context, turn core.RuntimeTurn
 		release()
 		return nil, err
 	}
-	p, err := startProcess(l.bin, args, l.env, l.dir, sid, l.key, l.apiKey, r.onExit)
+	p, err := startProcess(l.bin, args, l.env, l.dir, sid, l.key, l.apiKey, r.book(sid), r.onExit)
 	if err != nil {
 		release()
 		return nil, err
@@ -561,16 +575,28 @@ func (r *Runtime) endTurn(p *process) {
 		close(t.done)
 	}
 	if !p.stopping && !p.exited() {
-		p.idle = time.AfterFunc(r.opts.IdleTimeout, func() { r.expire(p) })
+		p.idleTimeout = r.opts.IdleTimeout
+		p.idle = time.AfterFunc(p.idleTimeout, func() { r.expire(p) })
 	}
 	p.mu.Unlock()
 }
 
-// expire stops an idle process.
+// keepForTasks reports whether an idle process stays because background tasks
+// run in it. p.mu is held.
+func (r *Runtime) keepForTasks(p *process) bool {
+	return p.turn == nil && p.tasks > 0 && time.Since(p.lastUsed) < r.opts.BackgroundTimeout
+}
+
+// expire stops an idle process, or looks again later while its background
+// tasks run.
 func (r *Runtime) expire(p *process) {
 	r.mu.Lock()
 	p.mu.Lock()
 	idle := p.turn == nil
+	if r.keepForTasks(p) && !p.stopping && p.idle != nil {
+		p.idle.Reset(min(p.idleTimeout, time.Until(p.lastUsed.Add(r.opts.BackgroundTimeout))))
+		idle = false
+	}
 	p.mu.Unlock()
 	if !idle || r.procs[p.sessionID] != p {
 		r.mu.Unlock()
@@ -583,25 +609,35 @@ func (r *Runtime) expire(p *process) {
 }
 
 // evictIdleLocked stops idle processes, oldest first, until a new process fits
-// under MaxConcurrent. r.mu is held.
+// under MaxConcurrent. Processes kept for their background tasks have a cap of
+// their own. r.mu is held.
 func (r *Runtime) evictIdleLocked() {
 	for {
-		live := 0
-		var oldest *process
-		var oldestUsed time.Time
+		live, kept := 0, 0
+		var oldest, oldestKept *process
+		var oldestUsed, oldestKeptUsed time.Time
 		for _, p := range r.procs {
 			if p.exited() {
 				continue
 			}
-			live++
 			p.mu.Lock()
-			idle, used := p.turn == nil, p.lastUsed
+			idle, used, keep := p.turn == nil, p.lastUsed, r.keepForTasks(p)
 			p.mu.Unlock()
+			if keep {
+				kept++
+				if oldestKept == nil || used.Before(oldestKeptUsed) {
+					oldestKept, oldestKeptUsed = p, used
+				}
+				continue
+			}
+			live++
 			if idle && (oldest == nil || used.Before(oldestUsed)) {
 				oldest, oldestUsed = p, used
 			}
 		}
-		if live+len(r.starting) < r.opts.MaxConcurrent || oldest == nil {
+		if kept > maxBackgroundProcs {
+			oldest = oldestKept
+		} else if live+len(r.starting) < r.opts.MaxConcurrent || oldest == nil {
 			return
 		}
 		delete(r.procs, oldest.sessionID)
@@ -648,7 +684,7 @@ func (r *Runtime) serveTurn(ctx context.Context, p *process, turn core.RuntimeTu
 		r.endTurn(p)
 	}()
 
-	m := &mapper{emit: emit, log: r.log, proc: &p.state}
+	m := &mapper{emit: emit, log: r.log, proc: &p.state, messageID: newUUID()}
 	isInterrupted := func() bool {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -687,6 +723,19 @@ func (r *Runtime) serveTurn(ctx context.Context, p *process, turn core.RuntimeTu
 		lr := m.handle(line)
 		switch {
 		case lr.result != nil:
+			// REQ-CCR-010: Claude Code runs turns of its own when a background
+			// task ended. A result ends this turn only when Claude took the
+			// user message up before it.
+			unread := !m.started && (m.queued || lr.result.fromNotification())
+			switch {
+			case unread && isInterrupted():
+				// The message still waits in Claude Code and would run after
+				// the cancel, so the process goes.
+				p.stop(0, r.opts.KillGrace)
+			case unread:
+				m.skipResult(lr.result)
+				return nil
+			}
 			return lr.result
 		case lr.canUseTool != nil:
 			r.answerPermission(askCtx, p, turn, lr.controlID, *lr.canUseTool, asks)
@@ -701,7 +750,7 @@ func (r *Runtime) serveTurn(ctx context.Context, p *process, turn core.RuntimeTu
 		return nil
 	}
 
-	if err := p.write(userMessageLine(turn.Input)); err != nil {
+	if err := p.write(userMessageLine(m.messageID, turn.Input)); err != nil {
 		p.stop(0, r.opts.KillGrace)
 		<-p.done
 		return core.RuntimeEvent{StopReason: core.RuntimeStopError, IsError: true, ErrorText: p.crashText()}, classRuntime
@@ -827,6 +876,7 @@ func (r *Runtime) Close(sessionID string) {
 	p := r.procs[sessionID]
 	delete(r.procs, sessionID)
 	delete(r.claudeIDs, sessionID)
+	delete(r.books, sessionID)
 	r.mu.Unlock()
 	if p != nil {
 		r.interrupt(p)

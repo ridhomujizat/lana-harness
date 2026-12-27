@@ -67,4 +67,12 @@ describe("job notice line", () => {
     fireEvent.click(screen.getByRole("button", { name: /Background task finished/ }));
     expect(screen.getByText("No output.")).toBeTruthy();
   });
+
+  it("names a Lana task and shows no exit code or log", () => {
+    render(<JobNoticeLine job={makeJob({ label: "WKS-1 needs you", command: "Board desain", status: "needs_owner" })} />);
+    expect(screen.getByText("WKS-1 needs you")).toBeTruthy();
+    expect(screen.getByText("Board desain")).toBeTruthy();
+    expect(screen.queryByText(/exit/)).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
 });

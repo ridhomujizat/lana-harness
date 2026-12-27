@@ -37,7 +37,7 @@ func TestSameTrackedIncludesCwd(t *testing.T) {
 
 func TestScreenCapturesOSC7(t *testing.T) {
 	var dir string
-	sc := newScreen(80, 24, func(string) {}, func(d string) { dir = d })
+	sc := newScreen(80, 24, func(string) {}, func(d string) { dir = d }, func(int) {})
 	sc.write([]byte("\x1b]7;file://host/tmp/a%20b\x07"))
 	if dir != "/tmp/a b" {
 		t.Fatalf("working directory = %q, want %q", dir, "/tmp/a b")
