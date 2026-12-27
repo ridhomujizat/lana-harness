@@ -392,9 +392,16 @@ it("shows only the proof of the step that a question is about", () => {
     evidence_requests: [{ id: "later", kind: "image", description: "the running app", node_id: "later-step" }],
     evidence: evidence.map((e) => ({ ...e, node_id: "design" })),
     decisions: [{ id: "g", kind: "gate_approval", action: "approve_gate", node_id: "design", choices: ["approve", "reject"], status: "pending" }] });
-  render(<DecisionCard task={t} feed={feed(t)} decision={t.decisions[0]!} />);
+  const f = feed(t);
+  render(<DecisionCard task={t} feed={f} decision={t.decisions[0]!} />);
   expect(button("Open Filter dialog")).toBeTruthy();
   expect(screen.queryByText(/the running app/)).toBeNull();
+  // Asking for changes asks which ones, before the step starts again.
+  fireEvent.click(button("Request changes"));
+  expect(f.decide).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("What should change?"), { target: { value: "Green, not blue" } });
+  fireEvent.click(button("Request changes"));
+  expect(f.decide).toHaveBeenCalledWith(t, t.decisions[0], "reject", "Green, not blue");
 });
 
 it("requests more proof after Done and keeps the description on a failed submission", async () => {
