@@ -130,6 +130,7 @@ type linkedLaptop struct {
 	att    Attempt
 	sent   bool
 	refuse error // why the other laptop may not know the attempt
+	log    io.Writer
 }
 
 // canSendWork reports whether a step can go to a laptop without a mapped folder.
@@ -202,11 +203,8 @@ func (l *linkedLaptop) Start(ctx context.Context, req ExecutionRequest) (Executi
 	if base == "" {
 		return handle, errors.New("this step has no commit to send to the other laptop")
 	}
-	say := func(text string) {
-		if req.Log != nil {
-			_, _ = io.WriteString(req.Log, text+"\n")
-		}
-	}
+	l.log = req.Log
+	say := l.say
 	bundle := CommitBundle{Project: linkedProject(l.scope), Attempt: l.att.ID, Commit: base}
 	have, err := peers.HaveCommits(ctx, l.att.DeviceID, bundle.Project)
 	if err != nil {
@@ -301,6 +299,13 @@ func (l *linkedLaptop) canceling(ctx context.Context) bool {
 	})
 }
 
+// say adds a line to the output of the step.
+func (l *linkedLaptop) say(text string) {
+	if l.log != nil {
+		_, _ = io.WriteString(l.log, text+"\n")
+	}
+}
+
 // Wait follows the attempt until it ends. An offline laptop keeps the attempt:
 // a second writer never starts, and the result comes when the laptop is back.
 func (l *linkedLaptop) Wait(ctx context.Context, handle ExecutionHandle) (ExecutionStatus, error) {
@@ -348,6 +353,8 @@ func (l *linkedLaptop) Wait(ctx context.Context, handle ExecutionHandle) (Execut
 		}
 		st, err := l.collect(ctx, peers, handle.WorktreePath, rec)
 		if err == nil {
+			// The other laptop keeps its own output, so show the answer here.
+			l.say("\n" + strings.TrimSpace(rec.Summary+"\n"+rec.Error))
 			return st, nil
 		}
 		// The laptop can leave in the middle of a transfer. Ask again.

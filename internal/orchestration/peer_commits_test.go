@@ -254,6 +254,10 @@ func TestLinkedReview(t *testing.T) {
 	if last := task.Attempts[len(task.Attempts)-1]; reviews != 1 || last.NodeID != "r" || last.DeviceID != "there" {
 		t.Fatalf("%d reviews there, last attempt %+v", reviews, last)
 	}
+	out, err := l.svc.ReadAttemptOutput(t.Context(), l.scope, task.ID, task.Attempts[len(task.Attempts)-1].ID, 0)
+	if err != nil || !strings.Contains(out.Text, "```lana-review") {
+		t.Fatalf("the output here lacks the answer: %q %v", out.Text, err)
+	}
 	if l.links.proof.Load() == 0 {
 		t.Fatal("no proof was sent")
 	}
