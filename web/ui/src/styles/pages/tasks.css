@@ -1044,6 +1044,9 @@
   margin-top: 2px;
 }
 
+/* The agent gets its own row above the buttons. */
+.tk-quota-pick { flex: 1 0 100%; }
+
 /* A choice can be a whole sentence: it wraps instead of spilling out. */
 .tk-choice.btn { min-width: 0; height: auto; min-height: var(--h-sm); padding-block: 4px; text-align: left; white-space: normal; }
 .tk-choice small { display: block; font-size: var(--fs-2xs); font-weight: 400; }

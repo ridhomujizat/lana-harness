@@ -35,7 +35,7 @@ export interface TaskFeed {
   refresh: () => void;
   create: (input: NewTask) => Promise<Task>;
   act: (task: Task, input: ActionInput & { preview_id?: string }) => Promise<Task>;
-  decide: (task: Task, decision: TaskDecision, response: string, comment?: string) => Promise<Task>;
+  decide: (task: Task, decision: TaskDecision, response: string, comment?: string, agent?: string) => Promise<Task>;
 }
 
 const POLL_DELAY = 2000;
@@ -326,7 +326,7 @@ export function useTaskFeed(scope: TaskScope | null): TaskFeed {
   const create = useCallback((input: NewTask) => run((s) => createTask(s, input)), [run]);
   const act = useCallback<TaskFeed["act"]>((task, input) => run((s) => runTaskAction(s, task, input)), [run]);
   const decide = useCallback<TaskFeed["decide"]>(
-    (task, decision, response, comment) => run((s) => decideTask(s, task, decision, response, comment)),
+    (task, decision, response, comment, agent) => run((s) => decideTask(s, task, decision, response, comment, agent)),
     [run]
   );
 

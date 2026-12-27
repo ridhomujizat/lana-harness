@@ -592,6 +592,7 @@ const DECISION_TITLE: Record<string, string> = {
   approve_gate: "Approve the result",
   step_stopped: "This step is stopped",
   resolve_failure: "A step failed again",
+  quota_reached: "An agent has no quota left",
   dependency_lost: "The task before this one is gone",
   propose_done_when: "Change the Done when list?",
   review_unclear: "The review gave no result",
@@ -631,6 +632,7 @@ const CHOICE_LABEL: Record<string, string> = {
 const KIND_CHOICE: Record<string, Record<string, string>> = {
   result_approval: { approve: "Use this result", reject: "Ask for changes" },
   push_approval: { approve: "Push" },
+  quota: { retry: "Try now" },
   step_stopped: { retry: "Continue", reject: "Change something" },
 };
 
@@ -1299,13 +1301,15 @@ export async function decideTask(
   task: Task,
   decision: TaskDecision,
   response: string,
-  comment?: string
+  comment?: string,
+  agent?: string
 ): Promise<Task> {
   const reply = await command<unknown>("POST", taskPath(scope, task.id) + "/decisions", {
     decision_id: decision.id,
     candidate_ref: decision.candidate || undefined,
     response,
     comment: comment || undefined,
+    choice_override: agent || undefined,
     expected_revision: task.revision,
   });
   return taskFrom(scope, reply, task.id);

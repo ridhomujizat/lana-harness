@@ -356,6 +356,14 @@ func signInPrompt(output string) bool {
 }
 
 func (a *BuiltinCLIAdapter) exitDiagnostic(err error, stdout, stderr string) string {
+	// Claude Code says on stdout that the plan ran out, as its last line.
+	said := strings.TrimSpace(stdout)
+	said = said[strings.LastIndexByte(said, '\n')+1:]
+	for _, text := range []string{errorLines(stderr), said} {
+		if len(text) < 1600 && quotaText.MatchString(text) {
+			return fmt.Sprintf("%s exited with error: %s", a.name, RedactSensitive(text))
+		}
+	}
 	// Some print clients send sign-in errors to stdout along with task output.
 	message := strings.ToLower(stderr + "\n" + stdout)
 	for _, line := range strings.Split(message, "\n") {

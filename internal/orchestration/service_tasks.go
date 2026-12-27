@@ -1858,6 +1858,11 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		return Task{}, codedErr(ErrForbidden, "forbidden", fmt.Sprintf("only the owner may %s a decision", req.Response), nil)
 	}
 
+	if dec.Kind == quotaDecision && req.Response == "reassign" && req.ChoiceOverride == "" {
+		mu.Unlock()
+		return Task{}, codedErr(ErrInvalidInput, "choice_required", "name the agent that takes the step over", nil)
+	}
+
 	now := s.now().UTC()
 	dec.Status = "resolved"
 	dec.Resolution = req.Response

@@ -1791,19 +1791,22 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 		att.State = "failed"
 		att.ReconciliationStatus = "reconciled"
 		diag := RedactSensitive(status.Error)
-		task.Checks = append(task.Checks, CheckRecord{
-			ID:           newID("chk"),
-			TaskID:       task.ID,
-			NodeID:       nodeID,
-			AttemptID:    att.ID,
-			Kind:         "automated_check",
-			Name:         "execution_verification",
-			Reviewer:     "runtime",
-			Status:       "failed",
-			CandidateRef: status.CandidateRef,
-			Diagnostic:   diag,
-			CreatedAt:    now,
-		})
+		noQuota, quotaBack := quotaReached(diag, now)
+		if !noQuota { // An empty plan says nothing about the work.
+			task.Checks = append(task.Checks, CheckRecord{
+				ID:           newID("chk"),
+				TaskID:       task.ID,
+				NodeID:       nodeID,
+				AttemptID:    att.ID,
+				Kind:         "automated_check",
+				Name:         "execution_verification",
+				Reviewer:     "runtime",
+				Status:       "failed",
+				CandidateRef: status.CandidateRef,
+				Diagnostic:   diag,
+				CreatedAt:    now,
+			})
+		}
 		events = append(events, taskEvent(scope, task, "attempt.failed", "system", map[string]any{
 			"attempt_id": attemptID,
 			"node_id":    nodeID,
@@ -1825,7 +1828,7 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 			}
 			totalAttempts := 0
 			for _, a := range task.Attempts {
-				if a.NodeID == node.ID && a.Error != restartInterruption {
+				if ended, _ := quotaReached(a.Error, now); a.NodeID == node.ID && a.Error != restartInterruption && !ended {
 					totalAttempts++
 				}
 			}
@@ -1850,6 +1853,16 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 				task.State = TaskNeedsInput
 				task.ReturnStageID = task.StageID
 				task.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+			} else if noQuota {
+				node.State = NodeNeedsInput
+				dec := askQuota(&task, node, att.ID, diag, quotaBack, now)
+				node.Reason = dec.Reason
+				task.Decisions = append(task.Decisions, dec)
+				task.State = TaskNeedsInput
+				task.ReturnStageID = task.StageID
+				task.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+				task.Reason = dec.Reason
+				events = append(events, taskEvent(scope, task, "decision.requested", "system", map[string]any{"decision_id": dec.ID, "node_id": node.ID}, now))
 			} else if node.RetryCount < retryLimit {
 				// Same-worker repair retry with exact redacted diagnostic (REQ-OR-14).
 				node.RetryCount++

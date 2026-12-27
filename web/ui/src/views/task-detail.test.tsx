@@ -8,14 +8,15 @@ vi.mock("./presence", () => ({
 vi.mock("../api/orchestration", async (orig) => ({
   ...(await orig<typeof import("../api/orchestration")>()),
   previewTaskAction: vi.fn(),
+  listChoices: vi.fn(async () => []),
 }));
 
 import { ApiError } from "../api/client";
 import { __setDevicesForTest } from "../api/devices";
 import type { Device } from "../api/devices";
-import { normalizeTask, previewTaskAction } from "../api/orchestration";
+import { listChoices, normalizeTask, previewTaskAction } from "../api/orchestration";
 import { dateTimeOf } from "./task-model";
-import type { Impact, Task } from "../api/orchestration";
+import type { Impact, ProfileChoice, Task } from "../api/orchestration";
 import { InlineTaskCard } from "./task-card";
 import { TaskDetail } from "./task-detail";
 import type { TaskDetailProps, TaskTab } from "./task-detail";
@@ -183,6 +184,28 @@ describe("TaskGraph in the detail", () => {
     fireEvent.click(screen.getByRole("button", { name: "All steps" }));
     fireEvent.click(screen.getByRole("group", { name: /Graph of/ }).querySelector<HTMLElement>('[data-node="design"]')!);
     expect(screen.queryByRole("button", { name: "Accept as it is" })).toBeNull();
+  });
+
+  it("gives a step without quota to another agent", async () => {
+    const agent = (profile_id: string, name: string, over = {}) =>
+      ({ profile_id, name, kind: "tool", executor: profile_id, roles: ["worker"], models: [], accounts: [], auto_account: true, available: true, reason: "", ...over }) as ProfileChoice;
+    vi.mocked(listChoices).mockResolvedValue([
+      agent("antigravity", "Antigravity"), agent("dsh", "DeepSeek Harness"), agent("claude-code", "Claude Code"), agent("codex", "Codex", { available: false }),
+    ]);
+    const base = task();
+    const t = task({
+      state: "needs_input",
+      plan: { ...base.plan, nodes: base.plan.nodes.map((n) => (n.id === "format" ? { ...n, assignee: "antigravity" } : n)) },
+      decisions: [{ id: "d1", node_id: "format", kind: "quota", action: "quota_reached", reason: "Antigravity has no quota left. Lana continues it at 13:16.", choices: ["retry", "reassign", "cancel"] }],
+    });
+    const feed = feedOf([t]);
+    render(<Detail feed={feed} task={t} />);
+    expect(screen.getAllByText("An agent has no quota left").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Lana continues it at 13:16/)).toBeTruthy();
+    /* The agent that already works on the task comes first. */
+    fireEvent.click(await screen.findByRole("button", { name: "Use Claude Code" }));
+    await waitFor(() => expect(feed.decide).toHaveBeenCalledWith(t, expect.objectContaining({ id: "d1" }), "reassign", "", "claude-code"));
+    expect(screen.getByRole("button", { name: "Try now" })).toBeTruthy();
   });
 
   it("shows steps with status chips in Overview and a plain plan approval sentence, without a note that no agent reads", () => {

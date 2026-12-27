@@ -529,6 +529,7 @@ type Decision struct {
 	Actor            string     `json:"actor,omitempty"`
 	Comment          string     `json:"comment,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
+	ResumeAt         *time.Time `json:"resume_at,omitempty"` // Lana continues by itself at this time
 	ResolvedAt       *time.Time `json:"resolved_at,omitempty"`
 }
 

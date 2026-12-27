@@ -53,6 +53,9 @@ func taskNotice(old, task Task) (Notice, bool) {
 		if d.Status == "pending" && !asked[d.ID] {
 			questions++
 			fmt.Fprintf(&b, "waits for the owner: %s\ndecision_id: %s, choices: %s\n", capRunes(d.Reason, 800), d.ID, strings.Join(d.Choices, " | "))
+			if d.Kind == quotaDecision {
+				fmt.Fprintf(&b, "when the owner names another agent or model: action revise_plan with step id %q and the new profile and model\n", d.NodeID)
+			}
 			if d.Kind == "plan_approval" {
 				b.WriteString("the plan:\n")
 				for _, step := range task.Plan.Nodes {

@@ -365,6 +365,7 @@ func (s *Service) Tick(ctx context.Context) {
 		s.logger.Warn("orchestration: tick triggers", "error", err)
 	}
 	if !s.disableAutoExec {
+		s.resumeAfterQuota(ctx)
 		s.PumpQueuedTasks(ctx)
 	}
 }
