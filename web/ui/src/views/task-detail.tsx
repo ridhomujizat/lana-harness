@@ -48,6 +48,7 @@ import { AgentMark, DecisionCard, ImpactDialog, InlineError, MidCut, StatusGlyph
 import type { ImpactDialogProps } from "./task-parts";
 import { TaskScopeProvider } from "./task-profiles";
 import { StepTerminal, ViewChanges } from "./task-terminal";
+import { QUESTION_OPTIONS } from "./task-new";
 import "../styles/pages/tasks.css";
 
 /* Spec 99 REQ-OR-23, REQ-OR-24, REQ-OR-26: one task, the same in Projects and
@@ -729,6 +730,7 @@ function Overview({
           <Fact label="Candidate" value={changes?.ref ?? ""} mono />
           <Fact label="Coordinator" value={task.coordinator ? labelOf(task.coordinator) : "Not assigned"} />
           <Fact label="Approval" value={AUTONOMY_LABEL[task.autonomy] ?? task.autonomy} />
+          <Fact label="Questions go to" value={QUESTION_OPTIONS.find((o) => o.value === task.questions)?.label ?? ""} />
           <Fact label="Plan version" value={task.plan.revision ? String(task.plan.revision) : ""} />
           <Fact label="Source session" value={task.source_session_id} mono />
         </dl>
@@ -859,6 +861,7 @@ function NodeDetail({
   const reason = node.reason ? plainReason(summaryText(node.reason)) : "";
   /* The step says that it needs the owner, so it also takes the answer. */
   const question = task.decisions.find((d) => d.pending && d.node_id === node.id);
+  const answered = task.decisions.filter((d) => d.kind === "worker_question" && d.node_id === node.id && d.response);
 
   const run = async (action: TaskAction) => {
     if (action === "skip") {
@@ -967,6 +970,20 @@ function NodeDetail({
       {node.goal && node.goal !== node.title ? (
         <Section title="Goal">
           <p className="tk-pre">{node.goal}</p>
+        </Section>
+      ) : null}
+      {answered.length ? (
+        <Section title="Questions">
+          <ul className="tk-answered">
+            {answered.map((d) => (
+              <li key={d.id}>
+                <p className="tk-question">{d.reason}</p>
+                <p className="tk-question">
+                  <b>{d.actor}</b>: {d.response}
+                </p>
+              </li>
+            ))}
+          </ul>
         </Section>
       ) : null}
       <TaskProof mode="step" feed={feed} task={task} node={node.id} />

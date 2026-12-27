@@ -60,6 +60,10 @@ export type TaskAction = (typeof TASK_ACTIONS)[number];
 
 export type Autonomy = "ask_first" | "auto" | "full_auto";
 
+/* Who answers a worker that stops with a question. auto: the lead, and the
+   owner when the approval mode is Ask first. */
+export type QuestionMode = "auto" | "lead" | "owner";
+
 export interface TaskNode {
   id: string;
   title: string;
@@ -221,6 +225,8 @@ export interface Task extends ReviewFields {
   parent_id: string;
   coordinator: string;
   autonomy: string;
+  /* Empty: the setting of the project or space counts. */
+  questions?: QuestionMode | "";
   candidate_worktree: string;
   candidate_branch: string;
   candidate_ref: string;
@@ -414,6 +420,7 @@ export interface OrchestrationSettings {
   evidence_requests?: EvidenceRequest[];
   revision: number;
   autonomy: Autonomy;
+  questions: QuestionMode;
   /* The profiles that lead and check a task when nothing else names one. */
   coordinator: string;
   reviewer: string;
@@ -536,6 +543,7 @@ function actorOf(value: unknown): string {
   if (kind === "system") return "Lana";
   if (kind === "scheduler" || kind === "trigger") return "Schedule";
   if (kind === "peer") return "Linked laptop";
+  if (kind === "lead") return "The lead";
   return actor;
 }
 
@@ -611,6 +619,7 @@ const DECISION_TITLE: Record<string, string> = {
   resolve_result_conflict: "You and the agents changed the same lines",
   resolve_candidate_conflict: "Two steps changed the same lines",
   resume_after_sign_in: "Sign in to continue",
+  worker_question: "A step has a question",
 };
 
 const CHOICE_LABEL: Record<string, string> = {
@@ -738,6 +747,8 @@ export function normalizeTask(value: unknown): Task {
   const r = rec(value);
   const plan = rec(r.plan);
   const nodes = list(plan.nodes)
+    /* A run in which the lead answers a question. The step that asked says so. */
+    .filter((n) => rec(n).kind !== "answer")
     .map(normalizeNode)
     .filter((n) => n.id);
   const progress = rec(r.progress);
@@ -757,6 +768,7 @@ export function normalizeTask(value: unknown): Task {
     parent_id: str(r.parent_task_id),
     coordinator: agentOf(str(r.coordinator)),
     autonomy: str(r.autonomy),
+    questions: r.questions === "lead" || r.questions === "owner" || r.questions === "auto" ? r.questions : "",
     candidate_worktree: str(r.candidate_worktree),
     candidate_branch: str(r.candidate_branch),
     candidate_ref: str(r.candidate_ref),
@@ -1101,6 +1113,7 @@ export function normalizeSettings(value: unknown): OrchestrationSettings {
     revision: num(r.revision),
     evidence_requests: proofList(r.evidence_requests),
     autonomy: autonomy === "ask_first" || autonomy === "full_auto" ? autonomy : "auto",
+    questions: r.questions === "lead" || r.questions === "owner" ? r.questions : "auto",
     coordinator: str(r.coordinator),
     reviewer: str(r.reviewer),
     stages: list(r.stages)
@@ -1215,6 +1228,7 @@ export interface NewTask {
   source_session_id?: string;
   parent_id?: string;
   autonomy?: Autonomy;
+  questions?: QuestionMode;
   /* The agent that coordinates; omitted uses the default of the scope. */
   coordinator?: string;
   /* A model and reasoning effort for that agent in this task only. */
@@ -1245,7 +1259,7 @@ export async function readAttemptOutput(scope: TaskScope, taskId: string, attemp
 
 export async function createTask(scope: TaskScope, input: NewTask): Promise<Task> {
   const { parent_id, ...rest } = input;
-  if (input.source_session_id && !input.autonomy && !input.coordinator && !input.done_when?.length && !input.stage_overrides && !input.evidence_requests?.length && !parent_id) {
+  if (input.source_session_id && !input.autonomy && !input.questions && !input.coordinator && !input.done_when?.length && !input.stage_overrides && !input.evidence_requests?.length && !parent_id) {
     return taskFrom(
       scope,
       await command<unknown>("POST", scopeBase(scope) + "/tasks/activate", {
@@ -1468,6 +1482,7 @@ export async function getOrchestrationSettings(scope: TaskScope): Promise<Orches
 export interface SettingsPatch {
   evidence_requests?: EvidenceRequest[];
   autonomy?: Autonomy;
+  questions?: QuestionMode;
   /* A profile ID. The server refuses an empty one. */
   coordinator?: string;
   reviewer?: string;

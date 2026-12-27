@@ -487,6 +487,9 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 		changed = true
 	}
 
+	stage, state := task.StageID, task.State
+	task.syncQuestions(stages, now)
+	changed = changed || task.StageID != stage || task.State != state
 	if changed {
 		task.Revision++
 		task.UpdatedAt = now
@@ -598,7 +601,7 @@ func (s *Service) runLocalNodeAttempt(
 	var stepRepos []string
 	if len(repos) > 0 {
 		// A step never works in the owner's own repositories. The lead only reads.
-		isolate = !att.ReusedSourceSession && settings.Git.IsolateWorktrees && node.Kind != planNodeKind
+		isolate = !att.ReusedSourceSession && settings.Git.IsolateWorktrees && !node.leadOnly()
 		if isolate {
 			stepRepos = taskSnapshot.stepRepos(node, repos)
 		}
@@ -750,8 +753,8 @@ func (s *Service) runLocalNodeAttempt(
 		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{State: "failed", Error: "a step on another laptop needs its own Git worktree"}, "", "")
 		return
 	}
-	if node.Kind == planNodeKind && !linked {
-		// The lead only reads. Proof comes from the steps that it plans.
+	if node.leadOnly() && !linked {
+		// The lead only reads. Proof comes from the work steps.
 	} else if linked {
 		// The other laptop collects the proof. A restart from here on finds the
 		// worktree again and asks that laptop for the result.
@@ -931,8 +934,11 @@ func (s *Service) verifyAndCompleteAttempt(
 		if status.collected != nil && workDir != "" {
 			status.collected.diff(s.workspace, bgCtx, node.Kind, workDir, origBaseRef, alloc.StartRef)
 		}
+		_, asks := parseQuestion(status.Summary)
+		asks = asks && node.Kind == "work" && !reusedSource
 		// Run automated verification checks independently (never trust worker self-report alone!).
-		if status.State == "completed" {
+		// The work of a step that asks is not finished, so its checks come later.
+		if status.State == "completed" && !asks {
 			for _, g := range node.Checks {
 				if g.Kind == "automated_check" && strings.TrimSpace(g.Command) != "" {
 					res := s.workspace.RunVerificationCommand(bgCtx, workDir, g.Command, 2*time.Minute)
@@ -1482,10 +1488,30 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 	if nIdx >= 0 && task.Plan.Nodes[nIdx].Kind == planNodeKind && (outcome == "completed" || outcome == "failed" && status.Error != restartInterruption) {
 		outcome = "planned"
 	}
+	var question stepQuestion
+	if nIdx >= 0 {
+		switch n := task.Plan.Nodes[nIdx]; {
+		case n.Kind == answerNodeKind && status.Error != restartInterruption:
+			outcome = "answered"
+		case n.Kind == "work" && outcome == "completed" && !att.ReusedSourceSession && att.Executor != ownerExecutor:
+			// An agent in the owner's own pane asks the owner there.
+			if q, ok := parseQuestion(status.Summary); ok {
+				question, outcome = q, "asked"
+			}
+		}
+	}
 
 	switch outcome {
 	case "planned":
 		dispatchNext = s.finishPlanning(ctx, scope, &task, attIdx, status, stages, &events, now)
+
+	case "asked":
+		s.askQuestion(ctx, &task, &task.Plan.Nodes[nIdx], att, question, settings, &events, now)
+		dispatchNext, _ = s.finishTask(ctx, &task, nodeID, status.CandidateRef, stages, &events, now)
+
+	case "answered":
+		task.finishAnswer(&task.Plan.Nodes[nIdx], att, status, &events, now)
+		dispatchNext, _ = s.finishTask(ctx, &task, nodeID, "", stages, &events, now)
 
 	case "uncertain":
 		if isStructuredReview() && lastReviewBlock(att.Summary) != "" {
@@ -1904,6 +1930,7 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 		}
 	}
 
+	task.syncQuestions(stages, now)
 	task.Revision++
 	task.UpdatedAt = now
 	task.Progress = ComputeProgress(task.Plan)
@@ -3199,11 +3226,12 @@ func (s *Service) finishTask(ctx context.Context, t *Task, nodeID, candidateRef 
 		}
 		if d := t.blockingQuestion(); d != nil {
 			// Only the owner's answer moves the task on.
-			if t.State != TaskNeedsInput {
+			needYou := findStageByKind(stages, StageNeedYou, StageNeedYou)
+			if t.State != TaskNeedsInput && t.StageID != needYou {
 				t.ReturnStageID = t.StageID
 			}
 			t.State = TaskNeedsInput
-			t.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+			t.StageID = needYou
 			t.Reason = d.Reason
 			return false, nil
 		}

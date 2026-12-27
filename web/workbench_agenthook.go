@@ -72,8 +72,23 @@ func (f AgentHookFolder) install(binary string) error {
 		_, err = agenthook.InstallCodex(f.path(), binary)
 	default:
 		_, err = agenthook.Install(f.path(), binary)
+		if f.ownsTaskSkill() {
+			_, skillErr := agenthook.InstallTaskSkill(f.Dir)
+			err = errors.Join(err, skillErr)
+		}
 	}
 	return err
+}
+
+// ownsTaskSkill reports whether the /lana-task skill (spec 99) is written into
+// this folder. An account folder without skills waits: a folder made here
+// would keep the owner's shared skills from being linked into the account.
+func (f AgentHookFolder) ownsTaskSkill() bool {
+	if f.Account == "" || f.Account == "claude-code" {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(f.Dir, "skills"))
+	return err == nil
 }
 
 // remove takes Lana's hooks out of the folder's file.
@@ -86,6 +101,8 @@ func (f AgentHookFolder) remove() error {
 		_, err = agenthook.RemoveCodex(f.path())
 	default:
 		_, err = agenthook.Remove(f.path())
+		_, skillErr := agenthook.RemoveTaskSkill(f.Dir)
+		err = errors.Join(err, skillErr)
 	}
 	return err
 }
@@ -98,7 +115,11 @@ func (f AgentHookFolder) installed(binary string) (bool, error) {
 	case AgentHookCodex:
 		return agenthook.InstalledCodex(f.path(), binary)
 	}
-	return agenthook.Installed(f.path(), binary)
+	ok, err := agenthook.Installed(f.path(), binary)
+	if !ok || err != nil || !f.ownsTaskSkill() {
+		return ok, err
+	}
+	return agenthook.TaskSkillInstalled(f.Dir)
 }
 
 // path is the hook file of the folder.

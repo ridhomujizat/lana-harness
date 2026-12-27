@@ -34,6 +34,7 @@ type CreateTaskRequest struct {
 	ParentTaskID     string            `json:"parent_task_id,omitempty"`
 	DependsOnTasks   []string          `json:"depends_on_tasks,omitempty"`
 	Autonomy         AutonomyMode      `json:"autonomy,omitempty"`
+	Questions        string            `json:"questions,omitempty"`
 	Coordinator      string            `json:"coordinator,omitempty"`
 	// A model for the coordinator of this task only, from its choice list.
 	CoordinatorProviderID string            `json:"coordinator_provider_id,omitempty"`
@@ -58,7 +59,7 @@ type TaskActionRequest struct {
 	DoneWhen          []DoneWhenItem    `json:"done_when,omitempty"`
 	CommandID         string            `json:"command_id,omitempty"`
 	ExpectedRevision  int               `json:"expected_revision"`
-	Action            string            `json:"action"` // start|move|revise_plan|skip|steer|take_over|give_back|stop_attempt|retry|cancel|reopen|record_check|record_artifact|git_commit|git_integrate|git_cleanup|chat_revise|use_result|undo_result|push_result
+	Action            string            `json:"action"` // start|move|revise_plan|skip|steer|take_over|give_back|stop_attempt|retry|cancel|reopen|record_check|record_artifact|git_commit|git_integrate|git_cleanup|chat_revise|use_result|undo_result|push_result|set_questions
 	StageID           string            `json:"stage_id,omitempty"`
 	NodeID            string            `json:"node_id,omitempty"`
 	AttemptID         string            `json:"attempt_id,omitempty"`
@@ -79,6 +80,7 @@ type TaskActionRequest struct {
 	CommitMessage     string            `json:"commit_message,omitempty"`
 	VerifyCommand     string            `json:"verify_command,omitempty"`
 	Meta              map[string]string `json:"meta,omitempty"`
+	Questions         string            `json:"questions,omitempty"` // for set_questions: auto|lead|owner
 }
 
 // ResolveDecisionRequest resolves a pending decision once (api-contract.md).
@@ -339,6 +341,11 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 	if brief == "" {
 		brief = title
 	}
+	questions, err := questionsMode(req.Questions)
+	if err != nil {
+		mu.Unlock()
+		return Task{}, err
+	}
 	now := s.now().UTC()
 	taskID := req.ID
 	if taskID == "" {
@@ -402,6 +409,7 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		CoordinatorEffort:     req.CoordinatorEffort,
 		Reviewer:              reviewer,
 		Autonomy:              autonomy,
+		Questions:             questions,
 		PlanRevision:          1,
 		Plan:                  plan,
 		Attempts:              []Attempt{},
@@ -1383,7 +1391,7 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			}
 		}
 		for i := range task.Decisions {
-			if task.Decisions[i].Status == "pending" {
+			if task.Decisions[i].open() {
 				task.Decisions[i].Status = "invalidated"
 			}
 		}
@@ -1472,7 +1480,7 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		}
 		for i := range task.Decisions {
 			d := &task.Decisions[i]
-			if d.Status == "pending" || (d.Status == "resolved" && d.NodeID == "" && (d.Kind == "gate_approval" || d.Kind == "publish_approval")) {
+			if d.open() || (d.Status == "resolved" && d.NodeID == "" && (d.Kind == "gate_approval" || d.Kind == "publish_approval")) {
 				d.Status = "invalidated"
 			}
 		}
@@ -1716,11 +1724,24 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		}
 		events = append(events, taskEvent(scope, task, "git.worktree_cleaned", actor, map[string]any{"worktree_path": wtPath}, now))
 
+	case "set_questions":
+		settings, serr := s.loadOrDefaultSettings(ctx, scope)
+		if serr == nil {
+			serr = s.setQuestions(ctx, &task, req.Questions, settings)
+		}
+		if serr != nil {
+			mu.Unlock()
+			return Task{}, serr
+		}
+		events = append(events, taskEvent(scope, task, "task.questions_changed", actor, map[string]any{"questions": task.Questions}, now))
+		dispatchAfter = true
+
 	default:
 		mu.Unlock()
 		return Task{}, codedErr(ErrInvalidInput, "unknown_action", fmt.Sprintf("unsupported task action %q", req.Action), nil)
 	}
 
+	task.syncQuestions(stages, now)
 	task.Revision++
 	task.UpdatedAt = now
 	task.Progress = ComputeProgress(task.Plan)
@@ -1836,7 +1857,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		return Task{}, codedErr(ErrNotFound, "decision_not_found", fmt.Sprintf("decision %q not found", req.DecisionID), nil)
 	}
 	dec := &task.Decisions[decIdx]
-	if dec.Status != "pending" {
+	if !dec.open() {
 		mu.Unlock()
 		return Task{}, codedErr(ErrAlreadyResolved, "already_resolved", fmt.Sprintf("decision %q was already %s", dec.ID, dec.Status), map[string]any{"status": dec.Status, "resolution": dec.Resolution})
 	}
@@ -1847,14 +1868,15 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 			"provided_candidate": req.CandidateRef,
 		})
 	}
-	if len(dec.Choices) > 0 && !slices.Contains(dec.Choices, req.Response) {
+	if len(dec.Choices) > 0 && dec.Kind != workerQuestion && !slices.Contains(dec.Choices, req.Response) {
 		mu.Unlock()
 		return Task{}, codedErr(ErrInvalidInput, "invalid_choice", fmt.Sprintf("response %q is not in allowed choices %v", req.Response, dec.Choices), nil)
 	}
 	ownerOnly := dec.Kind == "plan_approval" || dec.Kind == "gate_approval" || dec.Kind == "publish_approval" || dec.Kind == "reconcile_uncertain" ||
-		dec.Kind == resultApproval || dec.Kind == pushApproval || req.Response == "save" || req.Response == "keep"
-	// The owner's linked laptops may answer a plan approval, no other owner decision.
-	linkedPlan := dec.Kind == "plan_approval" && strings.HasPrefix(actor, "peer:")
+		dec.Kind == workerQuestion || dec.Kind == resultApproval || dec.Kind == pushApproval || req.Response == "save" || req.Response == "keep"
+	// The owner's linked laptops may answer a plan approval and a question of a
+	// worker, no other owner decision.
+	linkedPlan := (dec.Kind == "plan_approval" || dec.Kind == workerQuestion) && strings.HasPrefix(actor, "peer:")
 	if (ownerOnly || req.Response == "waive" || req.Response == "accept") && !ownerAction(actor) && !linkedPlan {
 		mu.Unlock()
 		return Task{}, codedErr(ErrForbidden, "forbidden", fmt.Sprintf("only the owner may %s a decision", req.Response), nil)
@@ -1896,6 +1918,12 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		if last := len(task.Attempts) - 1; req.Response == "give_back" && task.State == TaskRunning && last >= 0 {
 			confirmed = &task.Attempts[last]
 		}
+	}
+	if dec.Kind == workerQuestion {
+		// The answer is a text of its own, also when it reads like "cancel".
+		task.resolveQuestion(dec, actor, capRunes(RedactSensitive(strings.TrimSpace(req.Response)), 4000), &events, now)
+		dispatchAfter = true
+		response = ""
 	}
 	if dec.Kind == stepStopped && response == "retry" && strings.TrimSpace(req.Comment) != "" {
 		response = "reject" // It goes on with the owner's note.
@@ -2110,6 +2138,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		task.Reason = "rejected by owner"
 	}
 
+	task.syncQuestions(stages, now)
 	task.Revision++
 	task.UpdatedAt = now
 	task.Progress = ComputeProgress(task.Plan)

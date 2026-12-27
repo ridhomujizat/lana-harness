@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -537,5 +538,51 @@ func TestOwnerChangesThePlanInChat(t *testing.T) {
 	}
 	if e := got.EvidenceRequests[0]; e.NodeID != "try" {
 		t.Errorf("proof %+v", e)
+	}
+}
+
+// The owner says in a project chat who answers the workers.
+func TestQuestionSettingsInChat(t *testing.T) {
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat"}
+	ws := t.TempDir()
+	task, err := svc.CreateTask(t.Context(), scope, "owner", orchestration.CreateTaskRequest{Title: "Site", Workspace: ws})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil }, nil)
+	n := 0
+	call := func(owner bool, raw string) core.ToolOutput {
+		n++
+		out, err := tool.Call(t.Context(), core.ToolCtx{SessionID: "s", TurnID: "t", CallID: "c" + strconv.Itoa(n), OwnerTurn: owner, AgentName: "lana"}, json.RawMessage(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	act := `{"operation":"action","task_id":"` + task.ID + `","action":"set_questions","questions":`
+	set := `{"operation":"settings","chat_instruction":"biar lead yang jawab","questions":`
+	for name, c := range map[string]struct {
+		owner bool
+		raw   string
+		ok    bool
+	}{
+		"task, not the owner":     {false, act + `"lead"}`, false},
+		"task, unknown value":     {true, act + `"nobody"}`, false},
+		"task, no value":          {true, act + `""}`, false},
+		"task":                    {true, act + `"lead"}`, true},
+		"settings, not the owner": {false, set + `"lead"}`, false},
+		"settings, unknown value": {true, set + `"nobody"}`, false},
+		"settings":                {true, set + `"lead"}`, true},
+	} {
+		if out := call(c.owner, c.raw); (out.Status == core.ToolStatusSuccess) != c.ok {
+			t.Errorf("%s: %+v", name, out)
+		}
+	}
+	got, _ := svc.GetTask(t.Context(), scope, task.ID)
+	settings, _ := svc.GetSettings(t.Context(), scope)
+	if got.Questions != orchestration.QuestionsLead || settings.Questions != orchestration.QuestionsLead {
+		t.Fatalf("task %q settings %q", got.Questions, settings.Questions)
 	}
 }

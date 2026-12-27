@@ -7,6 +7,26 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.7.0-beta.2] - 2026-12-27
+
+Coming from 0.6.0-beta.48 or older? Read the note about the database in 0.7.0-beta.1 first.
+
+### Added
+
+- `/lana-task` in Claude Code inside the Workbench starts a Lana task, with the work after it or from the conversation.
+  Lana installs it together with the Workbench hooks. In a project chat, `/task` does the same.
+- A worker that needs a decision now stops and asks, and goes on from its work with the answer. In Auto the lead answers
+  and leaves to you what only you can decide. In Ask first you answer, on the task card or in the chat. Other steps go on.
+- Say in a project chat or in a Workbench pane who answers the workers, for one task or for all, or choose it in the task
+  settings. Claude Code in the Workbench now also passes on your answer, and tells you when its task needs you or ends.
+
+### Fixed
+
+- Lana now also understands "mulai task lana", "pakai Lana task" and "start Lana task" in the Workbench, and no longer
+  takes "jangan mulai task lana" or a how-to question for a request.
+- A Lana task started in the Workbench can now name the model and effort of each step, such as Claude Code with Sonnet.
+  Such a step runs in a worker of its own, not in the pane.
+
 ## [0.7.0-beta.1] - 2026-12-27
 
 This version changes the database (schema 14 to 17). An older Lana cannot open the data folder afterwards. The update

@@ -10,7 +10,7 @@ import { choiceLevels, keptEffort } from "./effort";
 import { EffortControl } from "./effort-control";
 import { ModelPicker } from "./model-picker";
 import type { EvidenceRequest } from "../api/orchestration";
-import type { Autonomy, ProfileChoice, Task } from "../api/orchestration";
+import type { Autonomy, ProfileChoice, QuestionMode, Task } from "../api/orchestration";
 import { Button, Field, Input, Modal, Select, Textarea } from "../ui/gr8r";
 import { InlineError } from "./task-parts";
 import { taskErrorText } from "./task-feed";
@@ -23,6 +23,13 @@ export const AUTONOMY_OPTIONS: { value: Autonomy; label: string; hint: string }[
   { value: "ask_first", label: "Ask first", hint: "You approve the plan before anything runs." },
   { value: "auto", label: "Auto", hint: "Work starts at once. Sensitive actions still ask you." },
   { value: "full_auto", label: "Full auto", hint: "Like Auto. It also pushes without asking when push is on in the task settings." },
+];
+
+/* A worker that needs a decision stops its step and asks. */
+export const QUESTION_OPTIONS: { value: QuestionMode; label: string; hint: string }[] = [
+  { value: "auto", label: "Same as approval", hint: "You with Ask first. The lead with Auto and Full auto." },
+  { value: "lead", label: "The lead", hint: "It passes on what only you can decide, such as access or a payment." },
+  { value: "owner", label: "Me", hint: "Every question waits for you. Other steps go on." },
 ];
 
 /* The address of a model, as in every other model picker. */
@@ -52,6 +59,7 @@ export function NewTaskDialog({ feed, boardId, policies, session, onClose, onCre
   const [brief, setBrief] = useState("");
   const [title, setTitle] = useState(session?.title ?? "");
   const [autonomy, setAutonomy] = useState("");
+  const [questions, setQuestions] = useState("");
   const [lead, setLead] = useState("");
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
@@ -126,6 +134,7 @@ export function NewTaskDialog({ feed, boardId, policies, session, onClose, onCre
         ...(boardId ? { board_id: boardId } : {}),
         ...(session ? { source_session_id: session.id } : {}),
         ...(autonomy ? { autonomy: autonomy as Autonomy } : {}),
+        ...(questions ? { questions: questions as QuestionMode } : {}),
         ...(lead ? { coordinator: lead } : {}),
         ...(leadModel ? { coordinator_provider_id: leadModel.provider_id, coordinator_model_id: leadModel.model_id } : {}),
         ...(effort ? { coordinator_effort: effort } : {}),
@@ -210,6 +219,17 @@ export function NewTaskDialog({ feed, boardId, policies, session, onClose, onCre
               options={[
                 { value: "", label: "Default" },
                 ...AUTONOMY_OPTIONS.map(({ value, label }) => ({ value, label })),
+              ]}
+            />
+          </Field>
+          <Field label="Questions of workers" hint={QUESTION_OPTIONS.find((o) => o.value === questions)?.hint}>
+            <Select
+              aria-label="Who answers questions of workers"
+              value={questions}
+              onChange={setQuestions}
+              options={[
+                { value: "", label: "Default" },
+                ...QUESTION_OPTIONS.map(({ value, label }) => ({ value, label })),
               ]}
             />
           </Field>

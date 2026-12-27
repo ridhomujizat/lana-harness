@@ -191,7 +191,7 @@ func (t *Task) requestEvidence(rs []EvidenceRequest, stages []Stage, now time.Ti
 func (t Task) evidenceTarget() string {
 	var first, pending string
 	for _, n := range t.Plan.Nodes {
-		if n.Kind == "review" || n.State == NodeSkipped {
+		if n.Kind == "review" || n.Kind == answerNodeKind || n.State == NodeSkipped {
 			continue
 		}
 		if n.State == NodeRunning {

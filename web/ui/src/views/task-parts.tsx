@@ -427,6 +427,7 @@ export function DecisionCard({
   };
 
   if (decision.kind === "quota") return <QuotaDecision task={task} feed={feed} decision={decision} />;
+  if (decision.kind === "worker_question") return <QuestionCard task={task} feed={feed} decision={decision} plain={plain} />;
   if (isReviewDecision(decision)) return <ReviewDecision task={task} feed={feed} decision={decision} />;
 
   /* A question about one step shows the proof of that step, not what later
@@ -498,6 +499,57 @@ export function DecisionCard({
           ) : null}
         </div>
       )}
+      {error ? <InlineError>{error}</InlineError> : null}
+    </section>
+  );
+}
+
+/* A worker asks for a decision. A proposed answer goes out with one click, and
+   the owner can always write another one. */
+function QuestionCard({ feed, task, decision, plain }: { feed: TaskFeed; task: Task; decision: TaskDecision; plain: boolean }) {
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState("");
+  const [error, setError] = useState("");
+  const step = task.plan.nodes.find((node) => node.id === decision.node_id);
+  const answer = async (key: string, response: string) => {
+    if (sending || !response) return;
+    setSending(key);
+    setError("");
+    try {
+      await feed.decide(task, decision, response);
+    } catch (err) {
+      setError(taskErrorText(err));
+    } finally {
+      setSending("");
+    }
+  };
+  const own = decision.choices.length > 0;
+  return (
+    <section className={cn("tk-decision", plain && "is-plain")} aria-label={"Decision: " + decision.title}>
+      <h3>{decision.title}</h3>
+      {step ? <p className="tk-decision-quiet">{step.title}</p> : null}
+      <p className="tk-question">{decision.reason}</p>
+      {own ? (
+        <div className="tk-choices">
+          {decision.choices.map((choice, index) => (
+            <Button key={choice.id} size="sm" className="tk-choice" loading={sending === "choice" + index} disabled={Boolean(sending)} onClick={() => void answer("choice" + index, choice.id)}>
+              <span>{choice.id}</span>
+            </Button>
+          ))}
+        </div>
+      ) : null}
+      <form
+        className="tk-guide"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void answer("text", text.trim());
+        }}
+      >
+        <Textarea rows={2} aria-label="Your answer" placeholder={own ? "Or write your own answer" : "Write your answer"} value={text} onChange={(event) => setText(event.target.value)} />
+        <Button type="submit" size="sm" variant="primary" loading={sending === "text"} disabled={!text.trim() || Boolean(sending)}>
+          Send answer
+        </Button>
+      </form>
       {error ? <InlineError>{error}</InlineError> : null}
     </section>
   );

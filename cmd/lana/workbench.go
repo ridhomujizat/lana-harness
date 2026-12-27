@@ -20,7 +20,7 @@ const workbenchStopTimeout = 10 * time.Second
 // Claude Code SessionStart hook.
 func cmdWorkbench(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "error: use lana workbench serve|stop|hook|use|task-mcp")
+		fmt.Fprintln(os.Stderr, "error: use lana workbench serve|stop|hook|use|task-mcp|task-wait")
 		return 2
 	}
 	if args[0] == "hook" {
@@ -56,6 +56,8 @@ func cmdWorkbench(args []string) int {
 			return fail(err, 1)
 		}
 		return 0
+	case "task-wait":
+		return cmdWorkbenchTaskWait(home, args[1:])
 	case "use":
 		return cmdWorkbenchUse(args[1:])
 	default:

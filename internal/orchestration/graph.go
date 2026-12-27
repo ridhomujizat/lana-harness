@@ -245,7 +245,7 @@ func ValidateTaskDependencies(target Task, scopeTasks []Task) error {
 func ComputeProgress(plan Plan) Progress {
 	var completed, total int
 	for _, n := range plan.Nodes {
-		if n.Kind == "check" || n.Kind == "decision" {
+		if n.Kind == "check" || n.Kind == "decision" || n.Kind == answerNodeKind {
 			continue
 		}
 		if n.State == NodeSkipped {
@@ -294,6 +294,9 @@ func EvaluateNodeReadiness(task Task, nodeID string, scopeTasks map[string]Task)
 	}
 	if node.State != NodePending && node.State != NodeQueued {
 		return false, fmt.Sprintf("node is %s", node.State)
+	}
+	if task.leadHas(nodeID) {
+		return false, leadReads
 	}
 
 	// Check incoming edges: order edges accept passed or validly skipped;
@@ -424,7 +427,8 @@ func InvalidateEvidenceForNode(task *Task, nodeID string, now time.Time) []strin
 		}
 	}
 	for i := range task.Decisions {
-		if affected[task.Decisions[i].NodeID] && task.Decisions[i].Status == "resolved" {
+		// The answer to a question of a worker holds for every later try.
+		if d := task.Decisions[i]; affected[d.NodeID] && d.Status == "resolved" && d.Kind != workerQuestion {
 			task.Decisions[i].Status = "invalidated"
 		}
 	}

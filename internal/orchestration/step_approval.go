@@ -75,7 +75,7 @@ func (t *Task) askStoppedStep(a Attempt, byOwner bool, now time.Time) {
 // on without the answer or are gone. A takeover ends only when it is given back.
 func (t *Task) dropStepQuestions(about func(nodeID string) bool) {
 	for i := range t.Decisions {
-		if d := &t.Decisions[i]; d.Status == "pending" && d.NodeID != "" && d.Kind != ownerTakeover && about(d.NodeID) {
+		if d := &t.Decisions[i]; d.open() && d.NodeID != "" && d.Kind != ownerTakeover && about(d.NodeID) {
 			d.Status = "invalidated"
 		}
 	}

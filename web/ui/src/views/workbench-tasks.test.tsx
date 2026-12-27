@@ -209,13 +209,13 @@ describe("Workbench tasks", () => {
     const { rerender } = render(<Page />);
     fireEvent.click(await screen.findByRole("button", { name: "Tasks, 1 working" }));
     fireEvent.click(within(panel()).getByRole("button", { name: "Task settings" }));
-    fireEvent.click(await within(panel()).findByRole("radio", { name: /Ask first/ }));
+    fireEvent.click(await within(panel()).findByRole("radio", { name: /^Ask first/ }));
     expect(within(panel()).getByText("You have unsaved changes.")).toBeTruthy();
 
     /* The settings of the new space are still on their way. */
     vi.mocked(getOrchestrationSettings).mockReturnValue(new Promise(() => {}));
     rerender(<Page spaceId="other" />);
-    expect(within(panel()).queryByRole("radio", { name: /Ask first/ })).toBeNull();
+    expect(within(panel()).queryByRole("radio", { name: /^Ask first/ })).toBeNull();
     expect(within(panel()).queryByRole("button", { name: "Save settings" })).toBeNull();
     expect(vi.mocked(getOrchestrationSettings).mock.lastCall?.[0]).toMatchObject({ spaceId: "other" });
   });

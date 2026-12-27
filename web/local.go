@@ -52,6 +52,8 @@ func (s *Server) registerLocalRoutes() {
 	s.mux.HandleFunc(localOrchestrationTaskPath, s.handleLocalWorkbenchOrchTask)
 	s.mux.HandleFunc(localOrchestrationTaskActionPath, s.handleLocalWorkbenchOrchTaskAction)
 	s.mux.HandleFunc(localOrchestrationTaskReportStepPath, s.handleLocalWorkbenchOrchReportStep)
+	s.mux.HandleFunc(localOrchestrationTaskAnswerPath, s.handleLocalWorkbenchOrchAnswer)
+	s.mux.HandleFunc(localOrchestrationSettingsPath, s.handleLocalWorkbenchOrchSettings)
 }
 
 // handleLocalSignInLink answers POST /v1/local/sign-in-link (API-WLG-008). A

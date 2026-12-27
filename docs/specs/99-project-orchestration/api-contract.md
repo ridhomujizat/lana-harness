@@ -191,6 +191,14 @@ Example receipt for an accepted standalone task
 
 For a required approval, return the pending decision reference and no dispatch. Proceed without a project. Only an unclear goal or target requires clarification before creation. For unavailable transport, preserve the request for an explicit retry and reconcile by identity before resubmitting.
 
+### Questions of workers
+
+1. The prompt of a `work` step tells the worker to end with one fenced `lana-question` block: `question`, `choices` (at most 6) and `why`. The attempt ends as `completed` and its work stays in the worktree. The runtime raises the decision `worker_question` with the proposed `choices`. Node checks and proof are skipped for that attempt, and no retry is counted.
+2. `questions` is `auto | lead | owner` on the task and in the settings of the scope. The task's value comes first, then the settings, then `auto`.
+3. When the lead answers, the decision has the status `with_lead` and a plan node of kind `answer` with the ID `answer_<decision id>` runs with the role coordinator. The node does not count in the progress and clients do not show it. The lead returns one fenced `lana-answer` block with `owner`, `answer` and `why`. An unusable answer, a failure, `owner: true`, or a fourth question of the same step changes the decision to `pending` for the owner.
+4. The response to `worker_question` is free text. A response that reads `cancel` is an answer here. It does not cancel the task.
+5. Skipping, retrying or changing the step, or cancelling the task, sets its open question to `invalidated`. A resolved question stays valid when the step runs again.
+
 ## HTTP and agent commands
 
 Proposed bases are `/v1/projects/{id}` and `/v1/workbench/spaces/{space_id}`. Share task and orchestration handlers with authentication, CSRF and access checks on the resolved scope and each child resource. Board endpoints are project-only. Agent tools call the same service with the originating principal and scoped permissions. Treat worker and template text as data.
@@ -209,6 +217,7 @@ Proposed bases are `/v1/projects/{id}` and `/v1/workbench/spaces/{space_id}`. Sh
 | POST /tasks/{task}/actions with `set_done_when` | Owner only. Replace the `done_when` list with the expected revision. Creates a plan revision, rechecks changed items and keeps the other results. An agent uses `propose_done_when`, which creates the decision `done_when_change`. |
 | POST /tasks/{task}/actions with `use_result` or `undo_result` | Owner only, on a finished task. Add the result to the project folder, or take it out. `result_place` says where it is (`project` or `branch`), `integrated_ref` names the commit, and `result_repos` lists the parts in a folder with many repositories. When the result cannot go in, the task gets a decision `result_approval` (`approve`, `reject` with a comment, `keep`) or `git_integration` (`save`, `repair`, `retry`, `keep`). |
 | POST /tasks/{task}/actions with `push_result` | Owner only, on a finished task whose repository has a remote. Push the result as its own branch. `pushed` lists the branches (`repo`, `remote`, `branch`, `ref`, `url`, `pull_request`). A question before or after a push is the decision `push_approval` with the action `push_result` (`approve`, `keep`) or `push_failed` (`retry`, `keep`). |
+| POST /tasks/{task}/actions with `set_questions` | Owner only. Change who answers the questions of this task (`questions`: `auto`, `lead`, `owner`). An open question moves to the lead or back to the owner. |
 | POST /tasks/{task}/decisions | Resolve a pending check or input request once, with decision ID, candidate reference and response. When a coding tool has no quota left, Lana does not try again: decision kind `quota` offers retry, reassign (with `choice_override`, the agent) and cancel. With `resume_at` set, Lana answers retry by itself at that time. |
 | GET /orchestration/settings, PATCH /orchestration/settings | Read effective values and sources, update scoped policies, profiles, schedules and automation bindings. Device-wide limits use the device settings authority. |
 | GET /orchestration/choices | Filter by applicable board, stage, role and device. Return authorized agents and tool profiles with supported models, account modes, safe labels and availability. `cannot_work` tells why a tool may only review and lead on this laptop. `laptops` lists the linked laptops that are online, each with its `tools`, its own `cannot_work` by tool, and a `reason` when it takes no step at all. A stage choice names a laptop with `device_id`, and a plan step names it with `laptop` (id or name). |
@@ -246,6 +255,13 @@ A task whose earlier task was canceled, failed or was removed asks the owner wit
 An automated check ends after two minutes. Lana then stops it with every process that it started, and asks the owner. A tool that ends or is canceled is stopped in the same way.
 
 The owner may answer a pending decision in chat. The agent then calls `orchestration_task` with `decide` and the owner's exact words. Lana checks these words against the log: they must be in the owner's message, or in the owner's answer to a question, of the same turn, and later than the decision. A worker, a scheduled turn or an agent on its own cannot answer. A publish approval and a push approval always need the task card.
+
+In a Workbench pane, Claude Code uses these tools under the same rule. Lana compares the words with the prompts that the pane's hook recorded after the decision.
+
+- `lana_task_answer` (`POST /v1/local/workbench/orchestration/tasks/{task}/answer`) resolves a pending decision of a task of this pane.
+- `lana_task_settings` (`GET` and `POST /v1/local/workbench/orchestration/settings`) reads or changes `questions` and `autonomy` of the space. A change needs a prompt that the owner typed in this pane.
+- `lana_task_action` with `set_questions` changes one task.
+- `lana workbench task-wait <task id>` runs in the background of the pane. It ends with a short text when the task needs the owner or has ended, so the agent can tell the owner.
 
 A chat message closes an open question of the same session, and then starts the next turn. Lana does not take it as a confirmation.
 

@@ -1035,6 +1035,10 @@
 }
 
 .tk-decision .textarea { min-height: 36px; }
+.tk-question { white-space: pre-line; overflow-wrap: anywhere; }
+.tk-answered { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
+.tk-answered p { margin: 0; }
+.tk-answered p + p { margin-top: 2px; color: var(--text-2); }
 
 .tk-choices {
   display: flex;

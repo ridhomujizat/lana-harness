@@ -228,6 +228,7 @@ func (t Task) workerPrompt(n *PlanNode) {
 	}
 	n.Instructions += t.handover(*n)
 	if len(t.DoneWhen) == 0 {
+		n.Instructions += askInstructions
 		return
 	}
 	own := *n
@@ -245,7 +246,7 @@ func (t Task) workerPrompt(n *PlanNode) {
 	if open := t.blockers(); !t.RepairPending && len(open) > 0 {
 		n.Instructions += "\nOpen review findings, repair those in this step's files: " + asPrompt(open)
 	}
-	n.Instructions += "\nAssignment: " + t.assignment(own) + "\nReturn a short fenced lana-result JSON object with arrays delivered, left_out (each with a reason), and added (work beyond the request). The next agent starts from it, so name in delivered the files, functions and formats it needs to go on."
+	n.Instructions += "\nAssignment: " + t.assignment(own) + "\nReturn a short fenced lana-result JSON object with arrays delivered, left_out (each with a reason), and added (work beyond the request). The next agent starts from it, so name in delivered the files, functions and formats it needs to go on." + askInstructions
 }
 
 // promptChecks holds the last result of each check, with the end of its output.

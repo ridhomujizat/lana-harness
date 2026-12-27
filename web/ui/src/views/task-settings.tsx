@@ -9,7 +9,7 @@ import { InlineError } from "./task-parts";
 import { setScopeProfiles } from "./task-profiles";
 import { StageDoneWhen } from "./stage-done-when";
 import { taskErrorText } from "./task-feed";
-import { AUTONOMY_OPTIONS } from "./task-new";
+import { AUTONOMY_OPTIONS, QUESTION_OPTIONS } from "./task-new";
 import { TaskTriggers } from "./task-triggers";
 import "../styles/pages/tasks.css";
 
@@ -82,6 +82,7 @@ export function settingsPatch(before: OrchestrationSettings, after: Orchestratio
     patch.evidence_requests = after.evidence_requests ?? [];
   }
   if (before.autonomy !== after.autonomy) patch.autonomy = after.autonomy;
+  if (before.questions !== after.questions) patch.questions = after.questions;
   if (after.coordinator && before.coordinator !== after.coordinator) patch.coordinator = after.coordinator;
   if (after.reviewer && before.reviewer !== after.reviewer) patch.reviewer = after.reviewer;
   if (JSON.stringify(before.policies) !== JSON.stringify(after.policies)) {
@@ -212,6 +213,26 @@ export function TaskSettings({ scope, onBack }: { scope: TaskScope; onBack: () =
             ))}
           </div>
           {source("autonomy")}
+        </section>
+
+        <section className="tk-section" aria-label="Questions of workers">
+          <h3>Who answers questions of workers</h3>
+          <div className="tk-options" role="radiogroup" aria-label="Who answers questions of workers">
+            {QUESTION_OPTIONS.map((option) => (
+              <label key={option.value} className="tk-option">
+                <Radio
+                  name="tk-questions"
+                  checked={draft.questions === option.value}
+                  onChange={() => change({ questions: option.value })}
+                />
+                <span>
+                  <b>{option.label}</b>
+                  <span>{option.hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          {source("questions")}
         </section>
 
         <ProofField defaults="Task" value={draft.evidence_requests} onChange={(evidence_requests) => change({ evidence_requests })} />

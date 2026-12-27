@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -85,8 +86,8 @@ func TestWorkbenchTaskMCPInsidePaneCallsAuthenticatedDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 5 {
-		t.Fatalf("expected 5 workbench task tools, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 7 {
+		t.Fatalf("expected 7 workbench task tools, got %d", len(toolsRes.Tools))
 	}
 
 	callRes, err := cs.CallTool(ctx, &sdk.CallToolParams{
@@ -356,6 +357,14 @@ func TestWorkbenchTaskMCPActionStepSchemaOmitsTitleRequirement(t *testing.T) {
 		}
 		return false
 	}
+	for _, name := range []string{"lana_task_start", "lana_task_action"} {
+		raw, _ := json.Marshal(schemaFor(name))
+		for _, field := range []string{`"model":`, `"effort":`} {
+			if !strings.Contains(string(raw), field) {
+				t.Errorf("%s steps cannot name %s", name, field)
+			}
+		}
+	}
 	if !requiredTitle(schemaFor("lana_task_start")) {
 		t.Fatal("lana_task_start steps must require title")
 	}
@@ -370,5 +379,49 @@ func TestWorkbenchTaskMCPActionStepSchemaOmitsTitleRequirement(t *testing.T) {
 		if !strings.Contains(strings.ToLower(desc), phrase) {
 			t.Fatalf("steps description missing %q: %q", phrase, desc)
 		}
+	}
+}
+
+// The agent of a pane hears about its task through task-wait.
+func TestTaskWait(t *testing.T) {
+	oldSecret, oldClient := taskMCPSecret, taskMCPClient
+	t.Cleanup(func() { taskMCPSecret, taskMCPClient = oldSecret, oldClient })
+	taskMCPSecret = func(string) (daemonSecretFile, bool) {
+		return daemonSecretFile{Addr: "127.0.0.1:18300", Secret: "s"}, true
+	}
+	const asks = `{"id":"task_1","key":"T-1","state":"running","decisions":[{"id":"dec_1","kind":"worker_question","status":"pending","reason":"Which bank?","choices":["BCA"]}]}`
+	for name, c := range map[string]struct {
+		replies []string // "" is a daemon that is away
+		want    string
+		fails   bool
+	}{
+		"a question while it runs": {[]string{`{"state":"running"}`, "", asks}, "Which bank?", false},
+		"done":                     {[]string{`{"key":"T-1","state":"done"}`}, "state: done", false},
+		"canceled":                 {[]string{`{"state":"canceled"}`}, "canceled", false},
+		"not its task":             {[]string{"403"}, "", true},
+	} {
+		n := 0
+		taskMCPClient = &http.Client{Transport: handlerRoundTripper{handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			reply := c.replies[min(n, len(c.replies)-1)]
+			n++
+			switch reply {
+			case "":
+				w.WriteHeader(http.StatusServiceUnavailable)
+			case "403":
+				w.WriteHeader(http.StatusForbidden)
+			default:
+				_, _ = w.Write([]byte(reply))
+			}
+		})}}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		text, err := waitForTask(ctx, t.TempDir(), "pane", "task_1", time.Millisecond, time.Minute)
+		cancel()
+		if (err != nil) != c.fails || !strings.Contains(text, c.want) {
+			t.Errorf("%s: %q %v", name, text, err)
+		}
+	}
+	taskMCPClient = &http.Client{Transport: handlerRoundTripper{handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) })}}
+	if _, err := waitForTask(t.Context(), t.TempDir(), "pane", "task_1", time.Millisecond, 20*time.Millisecond); err == nil {
+		t.Error("a daemon that stays away must end the wait")
 	}
 }

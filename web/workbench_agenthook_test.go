@@ -466,3 +466,43 @@ func TestWorkbenchAgentHookCodexFolder(t *testing.T) {
 		t.Fatal("the Claude folder must still install")
 	}
 }
+
+func TestAgentHookFolderTaskSkill(t *testing.T) {
+	const bin = "/opt/lana/lana"
+	skill := func(dir string) bool {
+		_, err := os.Stat(filepath.Join(dir, "skills", agenthook.TaskSkillName, "SKILL.md"))
+		return err == nil
+	}
+	owner := AgentHookFolder{Dir: t.TempDir(), Account: "claude-code"}
+	if err := owner.install(bin); err != nil || !skill(owner.Dir) {
+		t.Fatalf("install: %v, skill %v", err, skill(owner.Dir))
+	}
+	if ok, err := owner.installed(bin); !ok || err != nil {
+		t.Fatalf("installed: %v, %v", ok, err)
+	}
+
+	// An account without a skills folder keeps the place free for the link.
+	account := AgentHookFolder{Dir: t.TempDir(), Account: "work"}
+	if err := account.install(bin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(account.Dir, "skills")); !os.IsNotExist(err) {
+		t.Fatalf("account got its own skills folder: %v", err)
+	}
+	if ok, err := account.installed(bin); !ok || err != nil {
+		t.Fatalf("account installed: %v, %v", ok, err)
+	}
+	if err := os.Symlink(filepath.Join(owner.Dir, "skills"), filepath.Join(account.Dir, "skills")); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := account.installed(bin); !ok || err != nil {
+		t.Fatalf("linked account installed: %v, %v", ok, err)
+	}
+
+	if err := owner.remove(); err != nil || skill(owner.Dir) {
+		t.Fatalf("remove: %v, skill %v", err, skill(owner.Dir))
+	}
+	if err := account.remove(); err != nil {
+		t.Fatalf("remove of the linked account: %v", err)
+	}
+}
