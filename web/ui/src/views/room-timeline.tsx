@@ -1822,6 +1822,12 @@ export function RoomView({
       return;
     }
     if (scrolledSession.current === focusSession) return;
+    if (project) {
+      /* A project shows only the picked chat, so it opens at its newest message. */
+      scrolledSession.current = focusSession;
+      pinToBottom(scrollRef, stickRef);
+      return;
+    }
     const node = scrollRef.current;
     const target = Array.from(node?.querySelectorAll<HTMLElement>("[data-session]") ?? [])
       .find((item) => item.dataset.session === focusSession);
@@ -1830,7 +1836,7 @@ export function RoomView({
       stickRef.current = false;
       target.scrollIntoView?.({ block: "center" });
     }
-  }, [focusSession, nodes]);
+  }, [focusSession, nodes, project]);
 
   /* AC-ROOM-003: scrolling to the top loads the previous page of segments and
      holds the visible position. */

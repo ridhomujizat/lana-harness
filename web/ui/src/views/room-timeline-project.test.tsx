@@ -597,4 +597,23 @@ describe("Session footer slot (Spec 99)", () => {
     expect(screen.getByTestId("late-card")).toBeTruthy();
     expect(scroller.scrollTop).toBe(680);
   });
+
+  it("opens the picked chat at its newest message", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({ segments: [segment({ session_id: "s1", project: "postmen" })], has_more: false });
+    vi.mocked(listEvents).mockResolvedValue({ events: [userText(1, "t1", "First words")], last_seq: 1 });
+    const jump = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = jump;
+    const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
+    try {
+      const { container } = render(<RoomView room={room()} project="postmen" focusSession="s1" />);
+      await screen.findByText("First words");
+      const scroller = container.querySelector(".room-timeline-scroll") as HTMLElement;
+      await waitFor(() => expect(scroller.scrollTop).toBe(900));
+      expect(jump).not.toHaveBeenCalled();
+    } finally {
+      height.mockRestore();
+      Element.prototype.scrollIntoView = original;
+    }
+  });
 });
