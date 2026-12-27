@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -285,6 +287,8 @@ type resumeState struct {
 	// resumeID and model name the runtime session to resume; empty starts a
 	// new one.
 	resumeID, model string
+	// taskTool is the task tool fingerprint that session last received.
+	taskTool string
 	// switched reports that a stored runtime session of this runtime was
 	// dropped, so the runtime's live process must not be reused.
 	switched bool
@@ -317,7 +321,7 @@ func externalResume(events []core.SessionEvent, runtime, account string) resumeS
 			}
 			stored = true
 			if metaAccount == account {
-				st.resumeID, st.model = payload.ClaudeSessionID, payload.Model
+				st.resumeID, st.model, st.taskTool = payload.ClaudeSessionID, payload.Model, payload.TaskTool
 			} else {
 				st.resumeID, st.model = "", ""
 			}
@@ -331,6 +335,31 @@ func externalResume(events []core.SessionEvent, runtime, account string) resumeS
 	}
 	st.switched = stored && st.resumeID == ""
 	return st
+}
+
+// findSpec returns the spec named name.
+func findSpec(specs []core.ToolSpec, name string) (core.ToolSpec, bool) {
+	for _, spec := range specs {
+		if spec.Name == name {
+			return spec, true
+		}
+	}
+	return core.ToolSpec{}, false
+}
+
+// specFingerprint identifies one version of a tool's description and schema.
+func specFingerprint(spec core.ToolSpec) string {
+	sum := sha256.Sum256([]byte(spec.Description + "\x00" + string(spec.InputSchema)))
+	return hex.EncodeToString(sum[:8])
+}
+
+// taskToolUpdate gives a resumed Claude Code conversation the current task
+// tool. Claude Code replays the version a conversation loaded first, so after
+// an update of lana an old chat would say it cannot do what the tool now does.
+func taskToolUpdate(spec core.ToolSpec) string {
+	return "<tool-update>\nlana was updated since this conversation started. mcp__lana__" + spec.Name +
+		" now works as described here. This replaces the version you loaded before; call the tool with this input schema.\n\n" +
+		spec.Description + "\n\nInput schema:\n" + string(spec.InputSchema) + "\n</tool-update>"
 }
 
 // claudeToolNote tells Claude how lana's tools are named over MCP. tools are
@@ -415,6 +444,8 @@ type externalTurn struct {
 	// an account that failed before output leaves no session to resume or
 	// stick to (REQ-PAF-003).
 	pendingMeta *core.SystemMessage
+	// taskTool is the fingerprint of the task tool this turn offers.
+	taskTool string
 	// requested is the chain's requested value (API-CCT-008).
 	requested string
 	// content is set by the first text, thinking, or tool event.
@@ -542,7 +573,7 @@ func (x *externalTurn) handle(ev core.RuntimeEvent) {
 			x.pendingMeta = &core.SystemMessage{
 				V: core.PayloadVersion, Subtype: core.SystemSubtypeRuntime, Runtime: x.runtime,
 				ClaudeSessionID: ev.ClaudeSessionID, Model: ev.Model, Tools: ev.Tools, Version: ev.Version,
-				Account: x.metaAccount(),
+				Account: x.metaAccount(), TaskTool: x.taskTool,
 			}
 		}
 		if h := x.rn.reg.hooksExternal(); h.Tier != nil && ev.Tier != "" {
@@ -1015,6 +1046,15 @@ func (rn *Runner) externalAttempt(ctx context.Context, x *externalTurn, prep ext
 		// lana's own log.
 		if block := movedContext(chain, x.turnID, st.previous, target.Provider); block != "" {
 			input = append([]core.ContentBlock{{Kind: core.BlockText, Text: block}}, input...)
+		}
+	}
+
+	taskTool, haveTaskTool := findSpec(prep.specs, OrchestrationTaskTool)
+	x.taskTool = ""
+	if haveTaskTool && runtime == llmcall.ClaudeCode {
+		x.taskTool = specFingerprint(taskTool)
+		if st.resumeID != "" && st.taskTool != x.taskTool {
+			input = append([]core.ContentBlock{{Kind: core.BlockText, Text: taskToolUpdate(taskTool)}}, input...)
 		}
 	}
 

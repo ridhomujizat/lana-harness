@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ridhomujizat/lana-harness/core"
@@ -203,5 +205,52 @@ func TestPlanDeferralKeepsOrchestrationTaskInBase(t *testing.T) {
 	}
 	if containsString(deferrable, OrchestrationTaskTool) {
 		t.Fatalf("deferrable=%v, %s must not be deferred", deferrable, OrchestrationTaskTool)
+	}
+}
+
+// versionedTool is a task tool whose description changes with an update.
+type versionedTool struct {
+	fakeMCPTool
+	description *string
+}
+
+func (v versionedTool) Spec() core.ToolSpec {
+	return core.ToolSpec{Name: v.name, Description: *v.description, InputSchema: json.RawMessage(`{"type":"object"}`)}
+}
+
+// Claude Code replays the tool version a conversation loaded first, so a
+// resumed chat gets a changed task tool once with the owner's message.
+func TestResumedChatLearnsChangedTaskTool(t *testing.T) {
+	h, rt := claudeHarness(t, mock.Script{}, map[string]core.AgentConfig{"assistant": {Model: "claude-code/opus"}}, helloScript)
+	description := "First version."
+	if err := h.tools.Register(versionedTool{fakeMCPTool{name: OrchestrationTaskTool}, &description}); err != nil {
+		t.Fatal(err)
+	}
+	h.reg.SetToolHost(&fakeToolHost{})
+	info, err := h.store.Create(context.Background(), core.NewSession{Agent: "assistant", Channel: "web", Project: "proj-1", Workspace: h.ws})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.info = info
+	h.run(t, "one")
+	h.run(t, "two")
+	description = "Second version, with boards."
+	h.run(t, "three")
+	h.run(t, "four")
+	turns := rt.recorded()
+	if len(turns) != 4 {
+		t.Fatalf("turns = %d, want 4", len(turns))
+	}
+	for i, turn := range turns {
+		var text strings.Builder
+		for _, block := range turn.Input {
+			text.WriteString(block.Text)
+		}
+		if got := strings.Contains(text.String(), "<tool-update>"); got != (i == 2) {
+			t.Errorf("turn %d: tool update = %v", i+1, got)
+		}
+		if i == 2 && !strings.Contains(text.String(), description) {
+			t.Errorf("turn 3 has no new description: %s", text.String())
+		}
 	}
 }
