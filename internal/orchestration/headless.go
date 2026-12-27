@@ -105,6 +105,9 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 			if req.EvidenceDir != "" {
 				args = append(args, "--add-dir", req.EvidenceDir)
 			}
+		} else if req.Role == RoleReviewer && req.EvidenceDir != "" {
+			// One refused look at the proof ends the run without an answer.
+			args = append(args, "--add-dir", filepath.Dir(req.EvidenceDir))
 		}
 	case "command-code":
 		// Both modes only read. "plan" ends the whole run at the first refused
@@ -159,8 +162,25 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 		// One refused look outside the folder ends the run without an answer.
 		prompt += insideOnly
 	}
-	return append(args, prompt), nil
+	if a.id == "antigravity" && req.Role == RoleReviewer {
+		prompt += insideReview
+	}
+	return append(args, fitArgument(prompt)), nil
 }
+
+// maxArgument is below the 128 KiB that Linux allows for one argument.
+const maxArgument = 120 << 10
+
+// fitArgument leaves out the middle of a prompt that no program could get.
+func fitArgument(s string) string {
+	if len(s) <= maxArgument {
+		return s
+	}
+	const head, note = maxArgument / 3, "\n\n[Lana left out a part here, because the text was too long. Read the files instead.]\n\n"
+	return strings.ToValidUTF8(s[:head], "") + note + strings.ToValidUTF8(s[len(s)-(maxArgument-head-len(note)):], "")
+}
+
+const insideReview = "\n\nRead only inside the current folder and the proof files named above. Nobody can approve a look at any other folder, and one refused call ends this run."
 
 const insideOnly = "\n\nRead and write only inside the current folder, with relative paths. Nobody can approve a look at any other folder, and one refused call ends this run."
 

@@ -77,6 +77,9 @@ echo done`)
 				}
 				got := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
 				prompt := formatScopedPrompt(req)
+				if tc.id == "antigravity" && role == RoleReviewer {
+					prompt += insideReview
+				}
 				if tc.id == "antigravity" && role == RoleWorker && runtime.GOOS != "darwin" {
 					prompt += insideOnly
 				}

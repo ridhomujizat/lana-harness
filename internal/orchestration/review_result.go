@@ -161,9 +161,27 @@ func reviewOutcomeSummary(t *Task) string {
 	return base + " " + ensureSentence(detail)
 }
 
-// unreadableReviewQuestion is for the owner. The reason in detail stays on the
-// attempt, where the next reviewer reads it.
-const unreadableReviewQuestion = "The reviewer finished twice, but Lana could not read its result. This says nothing about the work itself. Try the review again, or accept the work without it."
+// unreadableReviewQuestion tells the owner what the reviewer returned instead
+// of a result.
+func unreadableReviewQuestion(answer, failure string, err error) string {
+	answer = strings.TrimSpace(answer)
+	if _, detail, ok := strings.Cut(failure, " returned empty output"); ok {
+		failure = strings.TrimPrefix(detail, ": ")
+	}
+	why := ""
+	switch {
+	case answer == "" && failure == "":
+		why = "The reviewer stopped without an answer and gave no reason."
+	case answer == "":
+		why = "The reviewer stopped without an answer: " + ensureSentence(capRunes(failure, 400))
+	case lastReviewBlock(answer) != "":
+		why = "The result of the reviewer is not complete: " + ensureSentence(strings.TrimPrefix(err.Error(), "invalid lana-review: "))
+	default:
+		r := []rune(answer)
+		why = "The answer of the reviewer holds no result. It ends with: \"" + strings.TrimSpace(string(r[max(0, len(r)-300):])) + "\""
+	}
+	return RedactSensitive(why + "\nThis says nothing about the work itself. Try the review again, or accept the work without it.")
+}
 
 func unreadableReviewSummary(err error) string {
 	if err == nil {
@@ -221,6 +239,28 @@ func (t Task) workerPrompt(n *PlanNode) {
 	n.Instructions += "\nAssignment: " + t.assignment(*n) + "\nReturn a short fenced lana-result JSON object with arrays delivered, left_out (each with a reason), and added (work beyond the request). Git supplies the changed files."
 }
 
+// promptChecks holds the last result of each check, with the end of its output.
+// All results of all tries would make the prompt grow with every try.
+func (t Task) promptChecks() []CheckRecord {
+	end := func(s string) string {
+		r := []rune(s)
+		return string(r[max(0, len(r)-1500):])
+	}
+	last := map[[4]string]int{}
+	key := func(c CheckRecord) [4]string { return [4]string{c.NodeID, c.Kind, c.GateID, c.Name} }
+	for i, c := range t.Checks {
+		last[key(c)] = i
+	}
+	out := []CheckRecord{}
+	for i, c := range t.Checks {
+		if last[key(c)] == i {
+			c.Observed, c.Diagnostic = end(c.Observed), end(c.Diagnostic)
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 func (t Task) reviewPrompt() string {
 	t.RepairPending = false // Compare repairs against the original scope.
 	var assignments []string
@@ -243,6 +283,6 @@ func (t Task) reviewPrompt() string {
 	if hasCommandless {
 		commandNote = " For a command item without a command, name the test you used in reason."
 	}
-	return "\nAssignments: " + strings.Join(assignments, "\n") + "\nDone when: " + asPrompt(t.DoneWhen) + "\nChecks: " + asPrompt(t.Checks) + "\nOpen blockers: " + asPrompt(t.blockers()) +
+	return "\nAssignments: " + strings.Join(assignments, "\n") + "\nDone when: " + asPrompt(t.DoneWhen) + "\nChecks: " + asPrompt(t.promptChecks()) + "\nOpen blockers: " + asPrompt(t.blockers()) +
 		"\nCompare the assignments with the reports and diff. Identify missing and unrequested work. Recheck open blockers by ID, marking fixed ones. Report new issues only on changed lines except critical security or data loss. Return one JSON object in a fenced lana-review block. Use results [{\"id\":\"...\",\"status\":\"met|not_met|needs_owner\",\"reason\":\"...\"}] for exactly these IDs: " + asPrompt(pending) + "." + commandNote + " Use findings [] or up to six blockers and six notes with kind bug|missing|unrequested|note, title, file, line, trigger, severity, category, optional id, status and done_when_id. Bugs need concrete triggers."
 }

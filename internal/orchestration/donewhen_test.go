@@ -439,7 +439,7 @@ func TestStructuredReviewPlainSummaryAndDiffStat(t *testing.T) {
 			t.Fatalf("expected review_unclear decision, got state=%s decisions=%+v", task.State, task.Decisions)
 		}
 		dec := task.Decisions[len(task.Decisions)-1]
-		if dec.Reason != unreadableReviewQuestion || !slices.Equal(dec.Choices, []string{"retry", "accept", "cancel"}) {
+		if !strings.HasPrefix(dec.Reason, "The result of the reviewer is not complete: Supply a results array") || !slices.Equal(dec.Choices, []string{"retry", "accept", "cancel"}) {
 			t.Fatalf("question %+v", dec)
 		}
 		var revAtt *Attempt

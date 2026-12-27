@@ -153,7 +153,7 @@ func rejectedEvidenceReason(t *Task) string {
 // A passing result continues through the existing gate and Git finalization.
 func (s *Service) finishReview(t *Task, nIdx int, a *Attempt, settings ScopeSettings, stages []Stage, now time.Time, events *[]Event) (passed, dispatch bool) {
 	n := &t.Plan.Nodes[nIdx]
-	rawSummary := a.Summary
+	rawSummary, failure := a.Summary, a.Error
 	a.State = "failed"
 	a.ReconciliationStatus = "reconciled"
 	if a.ReviewStale {
@@ -191,6 +191,9 @@ func (s *Service) finishReview(t *Task, nIdx int, a *Attempt, settings ScopeSett
 		result, err := parseReview(rawSummary, t.DoneWhen)
 		if err != nil {
 			summary := RedactSensitive(unreadableReviewSummary(err))
+			if failure != "" {
+				summary = "The review could not be read. " + ensureSentence(failure)
+			}
 			a.Summary = summary
 			a.Error = summary
 			t.Checks = append(t.Checks, CheckRecord{ID: newID("chk"), TaskID: t.ID, NodeID: n.ID, AttemptID: a.ID, GateID: "independent_review", Kind: "agent_review", Name: n.Title, Reviewer: n.Assignee, Status: "failed", CandidateRef: a.CandidateRef, Observed: summary, Diagnostic: summary, CreatedAt: now})
@@ -201,7 +204,7 @@ func (s *Service) finishReview(t *Task, nIdx int, a *Attempt, settings ScopeSett
 				t.State = TaskQueued
 				return false, true
 			}
-			t.askReviewOwner(n, a, stages, now, "review_unclear", unreadableReviewQuestion, "retry", "accept", "cancel")
+			t.askReviewOwner(n, a, stages, now, "review_unclear", unreadableReviewQuestion(rawSummary, failure, err), "retry", "accept", "cancel")
 			return false, false
 		}
 		n.RetryCount = 0
