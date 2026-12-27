@@ -65,6 +65,8 @@ export function TaskResult({ feed, task, onFiles, compact }: { feed: TaskFeed; t
   const inProject = task.result_place === "project";
   const canPush = task.allowed_actions.includes("push_result");
   const canUse = task.allowed_actions.includes("use_result");
+  /* On the remote it has reached its place, so the folder is only an offer. */
+  const out = !inProject && task.pushed.some((p) => p.current);
   if (!inProject && !canUse) return null;
   const act = async (action: TaskAction) => {
     setBusy(action);
@@ -82,9 +84,9 @@ export function TaskResult({ feed, task, onFiles, compact }: { feed: TaskFeed; t
   return (
     <section className={cn("tk-result", compact && "is-compact")} aria-label="Result">
       <div className="tk-result-text">
-        <b>{inProject ? "Added to your " + place : "Result is ready"}</b>
+        <b>{inProject ? "Added to your " + place : out ? "Result is pushed" : "Result is ready"}</b>
         <span>
-          {count + (repos.length ? " in " + repos.join(", ") : "") + (inProject ? "" : " · not in your " + place + " yet")}
+          {count + (repos.length ? " in " + repos.join(", ") : "") + (inProject ? "" : " · not in your " + place + (out ? "" : " yet"))}
         </span>
         {task.pushed.map((p) => (
           <span key={p.repo}>
@@ -102,11 +104,11 @@ export function TaskResult({ feed, task, onFiles, compact }: { feed: TaskFeed; t
       </div>
       <div className="tk-result-acts">
         {canUse ? (
-          <Button size="sm" variant="primary" icon="check" loading={busy === "use_result"} disabled={Boolean(busy)} onClick={() => void act("use_result")}>
+          <Button size="sm" variant={out ? "secondary" : "primary"} icon="check" loading={busy === "use_result"} disabled={Boolean(busy)} onClick={() => void act("use_result")}>
             Use this result
           </Button>
         ) : null}
-        <OpenResult feed={feed} task={task} onFiles={onFiles} primary={!canUse} />
+        <OpenResult feed={feed} task={task} onFiles={onFiles} primary={!canUse || out} />
         {onFiles && mainFile(task.changed_files) ? (
           <Button size="sm" icon="files" onClick={onFiles}>
             Files

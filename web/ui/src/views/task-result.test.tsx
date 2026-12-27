@@ -159,6 +159,7 @@ describe("a result that needs the owner", () => {
     const branch = { remote: "origin", branch: "lana/td-2-dashboard", candidate_ref: "abc" };
     const pushed = done({ pushed: [{ ...branch, url: "https://github.com/me/app/pull/7", pull_request: true }] });
     const view = render(<InlineTaskCard feed={feed} task={pushed} onViewGraph={vi.fn()} />);
+    expect(screen.getByText("Result is pushed")).toBeTruthy();
     expect(screen.getByText(/Pushed to origin\/lana\/td-2-dashboard/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Pull request" }).getAttribute("href")).toBe("https://github.com/me/app/pull/7");
     expect(screen.queryByRole("button", { name: "Push" })).toBeNull();
