@@ -366,3 +366,28 @@ echo "agy: no output produced: a tool was denied" >&2`)
 		t.Fatalf("args = %s", args)
 	}
 }
+
+func TestGoCachesStayOutOfTheProject(t *testing.T) {
+	was := hasSandbox
+	t.Cleanup(func() { hasSandbox = was })
+	hasSandbox = func() bool { return true }
+	dir, tmp := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("TMPDIR", tmp)
+	build := "GOCACHE=" + filepath.Join(tmp, "lana-go", "build")
+	if got := goCaches(t.Context(), false); !slices.Equal(got, []string{build}) {
+		t.Fatalf("without Go: %v", got)
+	}
+	fakePrintClient(t, dir, "go", `printf '/my mods\nhttps://proxy.example,direct\n'`)
+	if got := goCaches(t.Context(), true); !slices.Equal(got, []string{build}) {
+		t.Fatalf("offline: %v", got)
+	}
+	want := []string{build, "GOMODCACHE=" + filepath.Join(tmp, "lana-go", "mod"), "GOPROXY=file:///my%20mods/cache/download,https://proxy.example,direct"}
+	if got := goCaches(t.Context(), false); !slices.Equal(got, want) {
+		t.Fatalf("got %v", got)
+	}
+	hasSandbox = func() bool { return false }
+	if got := goCaches(t.Context(), false); got != nil {
+		t.Fatalf("no sandbox: %v", got)
+	}
+}

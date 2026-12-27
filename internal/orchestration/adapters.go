@@ -538,6 +538,9 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 	if err != nil {
 		return ExecutionStatus{}, err
 	}
+	if req.Role == RoleWorker {
+		cmd.Env = append(cmd.Env, goCaches(ctx, a.id == "codex")...)
+	}
 	if req.EvidenceDir != "" {
 		cmd.Env = append(cmd.Env, "LANA_EVIDENCE_DIR="+req.EvidenceDir)
 	}

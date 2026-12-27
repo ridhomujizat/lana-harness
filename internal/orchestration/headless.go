@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,6 +73,25 @@ func (a *BuiltinCLIAdapter) headlessEnv(base []string, dir string) ([]string, er
 		return agyenv.Build(base, dir), nil
 	}
 	return nil, a.accountPinError()
+}
+
+// goCaches moves the caches of Go to the temporary folder. A sandbox refuses
+// writes to the usual ones, and a worker then puts them inside the project. The
+// owner's modules serve as the first source. A worker without a network keeps
+// the owner's module folder, which it can read.
+func goCaches(ctx context.Context, offline bool) []string {
+	if !hasSandbox() {
+		return nil
+	}
+	dir := filepath.Join(os.TempDir(), "lana-go")
+	env := []string{"GOCACHE=" + filepath.Join(dir, "build")}
+	out, err := exec.CommandContext(ctx, "go", "env", "GOMODCACHE", "GOPROXY").Output()
+	mod, proxy, ok := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	if err != nil || !ok || offline {
+		return env
+	}
+	saved := url.URL{Scheme: "file", Path: filepath.Join(mod, "cache", "download")}
+	return append(env, "GOMODCACHE="+filepath.Join(dir, "mod"), "GOPROXY="+saved.String()+","+proxy)
 }
 
 func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error) {
