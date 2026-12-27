@@ -40,36 +40,37 @@ export interface InlineTaskCardProps {
   onHideGraph?: () => void;
 }
 
-/* A hidden card stays away until its task moves to another state, so a
-   question or a result is never missed. */
-const HIDDEN_KEY = "lana.task-card.hidden.";
-
-function useHiddenCard(task: Task): [boolean, () => void] {
-  const key = HIDDEN_KEY + task.id;
-  const [local, setLocal] = useState("");
-  let saved = local;
+/* What the owner did with a card holds for one moment of the task. A hidden
+   card comes back when the task moves to another state, and a folded card opens
+   for a new question, so a question or a result is never missed. */
+function useCardChoice(name: string, task: Task, moment: string): [boolean, (on: boolean) => void] {
+  const key = "lana.task-card." + name + "." + task.id;
+  /* A new object on each choice, so the card always shows it. */
+  const [local, setLocal] = useState({ moment: "" });
+  let saved = local.moment;
   try {
-    saved = window.localStorage.getItem(key) ?? local;
+    saved = window.localStorage.getItem(key) ?? local.moment;
   } catch {
-    /* Storage is off: the card stays hidden until the page reloads. */
+    /* Storage is off: the choice holds until the page reloads. */
   }
-  const hide = () => {
-    setLocal(task.state);
+  const choose = (on: boolean) => {
+    setLocal({ moment: on ? moment : "" });
     try {
-      window.localStorage.setItem(key, task.state);
+      if (on) window.localStorage.setItem(key, moment);
+      else window.localStorage.removeItem(key);
     } catch {
       /* As above. */
     }
   };
-  return [saved === task.state, hide];
+  return [saved === moment, choose];
 }
 
 export function InlineTaskCard(props: InlineTaskCardProps) {
-  const [hidden, hide] = useHiddenCard(props.task);
+  const [hidden, hide] = useCardChoice("hidden", props.task, props.task.state);
   if (hidden) return null;
   return (
     <TaskScopeProvider scope={props.feed.scope}>
-      <InlineTaskCardContent {...props} onHide={hide} />
+      <InlineTaskCardContent {...props} onHide={() => hide(true)} />
     </TaskScopeProvider>
   );
 }
@@ -97,6 +98,7 @@ function InlineTaskCardContent({
   const steps = applicable.length ? applicable : stepOrder(task.plan);
   const done = task.state === "done";
   const over = done || task.state === "canceled";
+  const [folded, fold] = useCardChoice("folded", task, decision?.id || "open");
 
   const start = async () => {
     setStarting(true);
@@ -131,6 +133,19 @@ function InlineTaskCardContent({
     );
   }
 
+  if (folded && !graphOpen && !proofOpen) {
+    return (
+      <section className="tk-inline is-line" aria-label={"Lana task: " + task.title}>
+        <span className="tk-mono tk-inline-id">{taskKey(task)}</span>
+        <span className="tk-inline-status" data-tip-compact={task.title}>{task.title}</span>
+        <span className="tk-inline-meta">{taskProgressText(task)}</span>
+        <TaskBadge state={task.state} />
+        <IconButton icon="chevron-down" size="sm" label="Expand this card" aria-expanded={false} onClick={() => fold(false)} />
+        {hide}
+      </section>
+    );
+  }
+
   return (
     <section className={"tk-inline" + (graphOpen ? " is-compact" : "")} aria-label={"Lana task: " + task.title}>
       <div className="tk-inline-top">
@@ -141,6 +156,9 @@ function InlineTaskCardContent({
         <span className="tk-muted">This session</span>
         <span className="tk-spacer" />
         <TaskBadge state={task.state} />
+        {!graphOpen && !proofOpen ? (
+          <IconButton icon="chevron-up" size="sm" label="Collapse this card" aria-expanded onClick={() => fold(true)} />
+        ) : null}
         {hide}
       </div>
       <h3>{task.title}</h3>

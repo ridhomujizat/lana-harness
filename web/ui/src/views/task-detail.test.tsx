@@ -518,6 +518,25 @@ describe("InlineTaskCard", () => {
     expect(feed.decide).toHaveBeenCalledWith(t, t.decisions[0], "semi", "");
   });
 
+  it("folds to one line, stays folded, and opens for a new question", () => {
+    const card = (t: Task) => <InlineTaskCard feed={feedOf([t])} task={t} onViewGraph={() => {}} />;
+    const t = task({ id: "task_fold" });
+    const { unmount } = render(card(t));
+    fireEvent.click(screen.getByRole("button", { name: "Collapse this card" }));
+    expect(screen.queryByRole("button", { name: "View graph" })).toBeNull();
+    expect(screen.getByText("Export CSV")).toBeTruthy();
+    expect(screen.getByText("0 of 3 steps")).toBeTruthy();
+    unmount();
+    const again = render(card(t));
+    expect(screen.getByRole("button", { name: "Expand this card" })).toBeTruthy();
+    const asks = task({ id: "task_fold", state: "needs_input", decisions: [{ id: "d9", title: "Which separator?", reason: "Excel expects ;", choices: ["retry"], status: "pending" }] });
+    again.rerender(card(asks));
+    expect(screen.getByText("Excel expects ;")).toBeTruthy();
+    again.rerender(card(t));
+    fireEvent.click(screen.getByRole("button", { name: "Expand this card" }));
+    expect(screen.getByRole("button", { name: "View graph" })).toBeTruthy();
+  });
+
   it("is one line once the task is over", () => {
     const onViewGraph = vi.fn();
     for (const state of ["done", "canceled"] as const) {
