@@ -18,7 +18,17 @@ vi.mock("../api/orchestration", async (orig) => ({
   getOrchestrationSettings: vi.fn(),
 }));
 
+vi.mock("../api/projects", async (orig) => ({
+  ...(await orig<typeof import("../api/projects")>()),
+  listProjectChats: vi.fn(),
+}));
+vi.mock("../api/turns", async (orig) => ({
+  ...(await orig<typeof import("../api/turns")>()),
+  sendMessage: vi.fn(),
+}));
+
 import { ApiError } from "../api/client";
+import { sendMessage } from "../api/turns";
 import {
   createBoard,
   createTask,
@@ -35,7 +45,8 @@ import {
   runTaskAction,
 } from "../api/orchestration";
 import type { Impact } from "../api/orchestration";
-import type { Project } from "../api/projects";
+import { listProjectChats } from "../api/projects";
+import type { Project, ProjectChat } from "../api/projects";
 import { ProjectSessionTask, ProjectTasks } from "./project-tasks";
 import { DEFAULT_STAGES } from "./task-model";
 
@@ -128,6 +139,23 @@ describe("ProjectTasks board", () => {
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getByRole("region", { name: "In Progress" })).toBeTruthy();
     expect(screen.getByText(/PM-1/)).toBeTruthy();
+  });
+
+  it("asks the lead in the task's own chat to change the plan, and opens that chat", async () => {
+    vi.mocked(sendMessage).mockResolvedValue({ turn: "t" });
+    vi.mocked(listProjectChats).mockResolvedValue([{ session_id: "chat-1", agent: "lana" }] as ProjectChat[]);
+    vi.mocked(listTasks).mockResolvedValue({
+      tasks: [task("t1", "Export CSV", { key: "PM-1", source_session_id: "chat-1", allowed_actions: ["revise_plan"] })],
+      cursor: 1,
+    });
+    render(<ProjectTasks project={PROJECT} />);
+    fireEvent.click(await screen.findByText("Export CSV"));
+    const box = await screen.findByRole("textbox", { name: "Change to the plan" });
+    fireEvent.change(box, { target: { value: "Make the sidebar collapse" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/projects/postmen/chats/lana?session=chat-1"));
+    expect(sendMessage).toHaveBeenCalledWith("chat-1", "Change the plan of Lana task PM-1: Make the sidebar collapse");
+    expect(runTaskAction).not.toHaveBeenCalled();
   });
 
   it("hides canceled and child tasks until they are asked for", async () => {

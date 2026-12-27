@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 import { errorMessage } from "../api/client";
 import { createBoard, exportBoard, importBoard, listBoards } from "../api/orchestration";
 import type { Board, BoardStage, NewBoard, Task, TaskAttempt, TaskScope } from "../api/orchestration";
+import { listProjectChats } from "../api/projects";
 import type { Project } from "../api/projects";
+import { sendMessage } from "../api/turns";
 import {
   Badge,
   Button,
@@ -501,6 +503,21 @@ export function ProjectTasks({ project }: { project: Project }) {
             onOpenTask={open}
             onOpenSession={openSession}
             canOpenSession={(attempt) => attempt.session_kind === "chat"}
+            onAskLeader={
+              /* The lead reads the wish and changes the right steps, in the
+                 chat that the task came from. The owner follows it there. */
+              task.source_session_id && !project.device
+                ? async (message) => {
+                    await sendMessage(task.source_session_id, message);
+                    const chats = await listProjectChats(project.id).catch(() => []);
+                    const agent = chats.find((chat) => chat.session_id === task.source_session_id)?.agent;
+                    if (agent)
+                      window.location.hash =
+                        "#/projects/" + encodeURIComponent(project.id) + "/chats/" + encodeURIComponent(agent) +
+                        "?session=" + encodeURIComponent(task.source_session_id);
+                  }
+                : undefined
+            }
           />
         </Drawer>
       ) : null}
