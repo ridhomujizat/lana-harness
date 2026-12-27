@@ -1153,7 +1153,7 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 		// takes an owner message that arrived meanwhile.
 		hasInitial = false
 		pendingTools = true
-		ownerMessage = true
+		ownerMessage = !initial.notice()
 	}
 	for {
 		claimedText := ""

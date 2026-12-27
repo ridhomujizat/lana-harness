@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildHistory,
   contentText,
+  jobNoticeOf,
   knowledgeCompiledLine,
   memoryOpLine,
 } from "./format";
@@ -208,5 +209,26 @@ describe("contentText", () => {
     expect(contentText(null)).toBe("");
     expect(contentText([{ type: "thinking", text: "hidden" }])).toBe("");
     expect(contentText([{ type: "text", text: "" }])).toBe("");
+  });
+});
+
+describe("jobNoticeOf", () => {
+  const note = (state: string, end = "</task-notification>\nThis note is from Lana, not from the owner. Tell the owner.") => ({
+    context_blocks: 1,
+    content: [
+      { type: "text", text: "<context>\ndate: today\n</context>" },
+      { type: "text", text: '<task-notification>\nLana task: WMM-3 "Photos"\ntask_id: task_1\nstate: ' + state + "\n" + end },
+    ],
+  });
+
+  it("reads an old Lana task note that has no job", () => {
+    expect(jobNoticeOf(note("done"))).toMatchObject({ id: "task_1", command: "Photos", status: "exited", exit_code: 0, label: "WMM-3 is done" });
+    expect(jobNoticeOf(note("needs_input"))).toMatchObject({ status: "needs_owner", label: "WMM-3 needs you" });
+    expect(jobNoticeOf(note("failed"))).toMatchObject({ exit_code: 1, label: "WMM-3 failed" });
+  });
+
+  it("leaves the owner's own text alone", () => {
+    expect(jobNoticeOf(note("done", "why do I see this?"))).toBeNull();
+    expect(jobNoticeOf({ content: [{ type: "text", text: "hi" }] })).toBeNull();
   });
 });

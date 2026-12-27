@@ -896,6 +896,8 @@ type externalPrep struct {
 	tools  []string
 	specs  []core.ToolSpec
 	system string
+	// owner is false when a note of lana started the turn (REQ-JBN-004).
+	owner bool
 }
 
 // externalPrepare stores the owner message with its <context> block and
@@ -974,7 +976,7 @@ func (rn *Runner) externalPrepare(ctx context.Context, x *externalTurn, initial 
 		prefix = append(prefix, core.ContentBlock{Kind: core.BlockText, Text: replyQuoteBlock(initial.replyTo)})
 	}
 	input.Content = append(prefix, input.Content...)
-	payload := core.UserMessage{V: core.PayloadVersion, Content: input.Content, ContextBlocks: len(prefix)}
+	payload := core.UserMessage{V: core.PayloadVersion, Content: input.Content, ContextBlocks: len(prefix), Runtime: initial.notice(), Job: initial.job}
 	if initial.replyTo != nil {
 		payload.ReplyTo = initial.replyTo
 	}
@@ -986,8 +988,8 @@ func (rn *Runner) externalPrepare(ctx context.Context, x *externalTurn, initial 
 		out.err = runtimeError(err)
 		return prep, out, false
 	}
-	out.owner = true
-	return externalPrep{input: input.Content, tools: tools, specs: specs, system: system}, out, true
+	out.owner = !initial.notice()
+	return externalPrep{input: input.Content, tools: tools, specs: specs, system: system, owner: out.owner}, out, true
 }
 
 // externalAccount returns the config of the account of target in runtime.
@@ -1002,7 +1004,7 @@ func externalAccount(llm core.LLMRegistry, runtime, provider string) (core.Provi
 func (rn *Runner) externalAttempt(ctx context.Context, x *externalTurn, prep externalPrep, target core.LLMTarget) externalOutcome {
 	res := x.agent
 	runtime := x.runtime
-	out := externalOutcome{owner: true, specs: prep.specs, system: prep.system}
+	out := externalOutcome{owner: prep.owner, specs: prep.specs, system: prep.system}
 	account, ok := externalAccount(rn.reg.llm, runtime, target.Provider)
 	switch {
 	case !ok:
@@ -1066,7 +1068,7 @@ func (rn *Runner) externalAttempt(ctx context.Context, x *externalTurn, prep ext
 		// REQ-DKN-021, REQ-DKN-032: a tool sees an owner turn only for a root
 		// turn that stored an owner message, the same value captureEligible
 		// uses (REQ-MEM-010).
-		ownerTurn := !res.child
+		ownerTurn := !res.child && prep.owner
 		if err := host.Bind(rn.sessionID, prep.specs, rn.claudeToolCall(ctx, x.turnID, res, prep.tools, ownerTurn)); err != nil {
 			slog.Warn("lana tools are not available to the external runtime", "session_id", rn.sessionID, "runtime", runtime, "error", err)
 			x.append(core.KindSystemMessage, core.SystemMessage{V: core.PayloadVersion, Subtype: core.SystemSubtypeNote,

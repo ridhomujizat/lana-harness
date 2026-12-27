@@ -174,3 +174,49 @@ func TestSendJobNoticeDropped(t *testing.T) {
 		t.Fatalf("closed registry: %v", err)
 	}
 }
+
+// A note that starts a Claude Code turn is stored as a note, and its tools do
+// not run as an owner turn (REQ-JBN-004).
+func TestSendJobNoticeClaudeCodeTurnIsNoOwnerTurn(t *testing.T) {
+	var got []bool
+	tool := ownerTurnTool{seen: &got}
+	host := &fakeToolHost{}
+	h, _ := claudeHarness(t, mock.Script{}, map[string]core.AgentConfig{"assistant": {Model: "claude-code/opus", Tools: []string{"owner_probe"}}}, func(ctx context.Context, rt *fakeRuntime, turn core.RuntimeTurn) error {
+		host.bound()(ctx, "toolu_1", "owner_probe", json.RawMessage(`{}`))
+		return helloScript(ctx, rt, turn)
+	})
+	if err := h.tools.Register(tool); err != nil {
+		t.Fatal(err)
+	}
+	h.reg.SetToolHost(host)
+	h.run(t, "hi")
+	notice := core.JobNotice{ID: "task_1", Command: "Build it", Status: "exited", Label: "AB-1 is done"}
+	if err := h.reg.SendJobNotice(h.info.ID, notice, "note"); err != nil {
+		t.Fatal(err)
+	}
+	waitForIdle(t, h)
+	if len(got) != 2 || !got[0] || got[1] {
+		t.Fatalf("owner turns = %v, want [true false]", got)
+	}
+	var stored []core.UserMessage
+	for _, event := range h.events(t) {
+		if event.Kind == core.KindUserMessage {
+			stored = append(stored, payloadOf[core.UserMessage](t, event))
+		}
+	}
+	if len(stored) != 2 || stored[0].Runtime || stored[0].Job != nil || !stored[1].Runtime || stored[1].Job == nil || stored[1].Job.Label != "AB-1 is done" {
+		t.Fatalf("stored messages = %+v", stored)
+	}
+}
+
+// ownerTurnTool records whether each call ran in an owner turn.
+type ownerTurnTool struct{ seen *[]bool }
+
+func (ownerTurnTool) Spec() core.ToolSpec {
+	return core.ToolSpec{Name: "owner_probe", Description: "Probe.", InputSchema: json.RawMessage(`{"type":"object"}`)}
+}
+func (ownerTurnTool) Risk(json.RawMessage) core.Risk { return core.RiskRead }
+func (o ownerTurnTool) Call(_ context.Context, tc core.ToolCtx, _ json.RawMessage) (core.ToolOutput, error) {
+	*o.seen = append(*o.seen, tc.OwnerTurn)
+	return core.ToolOutput{Status: core.ToolStatusSuccess}, nil
+}
