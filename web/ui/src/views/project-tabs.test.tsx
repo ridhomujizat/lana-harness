@@ -288,7 +288,7 @@ describe("ProjectFilesTab", () => {
     expect(screen.getByTestId("files-tab").getAttribute("data-selected")).toBe("src/app.ts");
     expect(
       screen.getByText(
-        "Same Files component as Workbench. Attachments sent in this project's chats show at the bottom of the tree."
+        "Files that you send in this project's chats show at the bottom of the list."
       )
     ).toBeTruthy();
   });

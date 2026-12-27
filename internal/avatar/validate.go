@@ -13,6 +13,9 @@ var keyPattern = regexp.MustCompile(`^[a-zA-Z0-9]$`)
 // hexPattern is the shape of a palette colour after lower-casing (REQ-PXA-003).
 var hexPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 
+// imagePattern is the shape of an uploaded picture (spec 100).
+var imagePattern = regexp.MustCompile(`^img:[0-9a-f]{32}$`)
+
 // ValidateSprite accepts only the sprite shape of the Definitions and the
 // template rules of REQ-PXA-003. Every error says which rule failed.
 func ValidateSprite(s Sprite) error {
@@ -140,6 +143,14 @@ func Normalize(d Document, color string) (Document, error) {
 			return Document{}, err
 		}
 		return Document{Kind: KindDrawn, Sprite: sprite, Prompt: trimPrompt(d.Prompt)}, nil
+	case KindImage:
+		if !imagePattern.MatchString(d.Image) {
+			return Document{}, errors.New("avatar: an image avatar needs an uploaded picture")
+		}
+		if err := ValidateSprite(d.Sprite); err != nil {
+			return Document{}, err
+		}
+		return Document{Kind: KindImage, Image: d.Image, Sprite: d.Sprite}, nil
 	default:
 		return Document{}, fmt.Errorf("avatar: unknown kind %q", d.Kind)
 	}

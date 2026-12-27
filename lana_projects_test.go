@@ -7,10 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ridhomujizat/lana-harness/agent"
 	"github.com/ridhomujizat/lana-harness/config"
 	"github.com/ridhomujizat/lana-harness/core"
+	"github.com/ridhomujizat/lana-harness/internal/orchestration"
 	"github.com/ridhomujizat/lana-harness/internal/projects"
 	"github.com/ridhomujizat/lana-harness/providers/mock"
 )
@@ -266,6 +268,62 @@ func TestAttachRoot(t *testing.T) {
 	}
 	if got, want := rt.attachRoot(info), updated.Folder; got != want {
 		t.Fatalf("attachRoot in folder = %q, want %q", got, want)
+	}
+}
+
+// A new project chat hears about the project's other chats and its tasks.
+func TestProjectPromptRecentWork(t *testing.T) {
+	rt, _ := newProjectsTestRuntime(t)
+	ctx := context.Background()
+	p := makeTestProject(t, rt, projects.Project{Members: []string{"member"}})
+	older, err := rt.CreateProjectSession(ctx, "web", "owner", "assistant", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	titles, ok := rt.store.(core.SessionTitleStore)
+	if !ok {
+		t.Fatal("no title store")
+	}
+	if _, err := titles.SetSessionTitle(ctx, older.ID, "Daily\ndashboard", core.TitleSourceOwner, false); err != nil {
+		t.Fatal(err)
+	}
+	info, err := rt.CreateProjectSession(ctx, "web", "owner", "assistant", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, ok := rt.store.(orchestration.Store)
+	if !ok {
+		t.Fatal("no task store")
+	}
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: p.ID}
+	for i, task := range []orchestration.Task{
+		{ID: "t1", Key: "AL-1", Title: "Kept apart", State: orchestration.TaskDone, CandidateWorktree: "/work/al-1"},
+		{ID: "t2", Key: "AL-2", Title: "Merged", State: orchestration.TaskDone, CandidateWorktree: "/work/al-2", IntegratedRef: "abc"},
+		{ID: "t3", Key: "AL-3", Title: "No Git", State: orchestration.TaskDone, Workspace: "/work/al", CandidateWorktree: "/work/al"},
+	} {
+		task.Scope, task.Revision, task.UpdatedAt = scope, 1, time.Now().Add(time.Duration(i)*time.Second)
+		if _, err := store.SaveTask(ctx, task, 0, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := rt.projectPrompt(ctx, info).Recent
+	for _, want := range []string{
+		`task AL-1 "Kept apart": done; the result is not in the project folder yet, it is in /work/al-1`,
+		`task AL-2 "Merged": done; the result is in the project folder`,
+		`task AL-3 "No Git": done; the result is in the project folder`,
+		`chat "Daily dashboard" with assistant: session_search session_id ` + older.ID,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("recent work lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, info.ID) {
+		t.Fatalf("recent work lists the chat itself:\n%s", got)
+	}
+	info.Channel = "orchestration"
+	if got := rt.projectPrompt(ctx, info).Recent; got != "" {
+		t.Fatalf("a task worker got recent work: %q", got)
 	}
 }
 

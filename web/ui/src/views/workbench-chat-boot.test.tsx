@@ -174,6 +174,17 @@ describe("ChatPane while its agent starts", () => {
     expect(chatApi.chatSay).toHaveBeenCalledTimes(1);
   });
 
+  it("shows a trust question that came while the agent was still starting", () => {
+    const r = render(<ChatPane {...props({ session: session(), starting: { agent: "claude", resume: false } })} />);
+    const options = [{ key: "1", label: "No, exit", selected: true }, { key: "2", label: "Yes, I trust this repository", selected: false }];
+    const dialog = { kind: "other" as const, title: "Trust this repository?", lines: [], options };
+    push({ reset: true, available: false, reason: "waiting", live: { ...live, state: "blocked", input_empty: false, dialog } });
+    expect(screen.queryByText("Trust this repository?")).toBeNull();
+    r.rerender(<ChatPane {...props({ session: { ...running, agent_state: "blocked" } })} />);
+    expect(screen.getByText("Trust this repository?")).toBeTruthy();
+    expect(screen.getByText(/Yes, I trust this repository/)).toBeTruthy();
+  });
+
   it("keeps the resumed conversation while the daemon looks for the agent", () => {
     const r = render(<ChatPane {...props({ session: pending, starting: resume })} />);
     push({ reset: true, items: [say], live: null });

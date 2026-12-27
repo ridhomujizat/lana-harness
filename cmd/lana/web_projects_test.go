@@ -334,3 +334,69 @@ func TestWebBackendAgentDesk(t *testing.T) {
 		t.Fatalf("unknown agent desk = %v, want web.ErrUnknownAgent", err)
 	}
 }
+
+func TestWebBackendProjectSessionsExcludeHiddenChannels(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	st, err := store.Open(ctx, filepath.Join(home, "lana.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	rt, err := lana.New(ctx, lana.Options{
+		Home:      home,
+		Store:     st,
+		Layers:    []config.Layer{{Name: "test", TOML: []byte(webTestLayer)}},
+		Providers: map[string]core.Provider{"mock": mock.New(mock.Script{})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+	leases := newLeaseSet(rt)
+	t.Cleanup(leases.releaseAll)
+	backend := newWebBackend(rt, home, leases, ctx)
+
+	folder := filepath.Join(t.TempDir(), "proj-hidden")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p, err := rt.Projects().Create(projects.Project{Name: "Hidden", Folder: folder, Lead: "assistant"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	webSess, err := backend.CreateProjectSession(ctx, "assistant", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orchSess, err := st.Create(ctx, core.NewSession{Agent: "assistant", Channel: "orchestration", Address: "project:" + p.ID + "/t1/w", Workspace: folder, Project: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Create(ctx, core.NewSession{Agent: "assistant", Channel: "workflow", Address: "wf1", Workspace: folder, Project: p.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Create(ctx, core.NewSession{Agent: "assistant", Channel: "orchestration", Address: "workbench:s1/t1/w", Workspace: folder}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := backend.ProjectSessions(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != webSess.ID {
+		t.Fatalf("ProjectSessions = %+v, want only web session %s", got, webSess.ID)
+	}
+	folderGot, err := backend.FolderSessions(ctx, folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(folderGot) != 0 {
+		t.Fatalf("FolderSessions = %+v, want empty (orchestration excluded)", folderGot)
+	}
+	// Direct lookup by ID still works.
+	opened, err := backend.Session(ctx, orchSess.ID)
+	if err != nil || opened.ID != orchSess.ID {
+		t.Fatalf("Session(%s) = %+v, err = %v", orchSess.ID, opened, err)
+	}
+}

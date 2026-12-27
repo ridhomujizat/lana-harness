@@ -14,28 +14,29 @@ const deferThreshold = 15
 
 // alwaysLoadedBuiltinTools are the core built-in tools kept in the base tool
 // list when built-in deferral is active: file editing/search, shell, asking
-// the owner, tool_search itself, and context-specific team/skill/builder tools.
-// Specialist built-in tools (workflow, calendar, knowledge_*, memory_*,
-// session_search, skill_write, secret_request, send_file, web_*, usage_stats,
-// mcp_manage, job_*) are deferrable and loaded on demand via tool_search or
-// direct call.
+// the owner, tool_search itself, and context-specific team/skill/builder/
+// orchestration tools. Specialist built-in tools (workflow, calendar,
+// knowledge_*, memory_*, session_search, skill_write, secret_request,
+// send_file, web_*, usage_stats, mcp_manage, job_*) are deferrable and loaded
+// on demand via tool_search or direct call.
 var alwaysLoadedBuiltinTools = map[string]bool{
-	"read_file":        true,
-	"write_file":       true,
-	"edit_file":        true,
-	"bash":             true,
-	"grep":             true,
-	"glob":             true,
-	"ask_user":         true,
-	"tool_search":      true,
-	"skill_load":       true,
-	"task":             true,
-	"task_continue":    true,
-	"discuss_start":    true,
-	"discuss_ask":      true,
-	"discuss_more":     true,
-	"discuss_end":      true,
-	"workflow_builder": true,
+	"read_file":           true,
+	"write_file":          true,
+	"edit_file":           true,
+	"bash":                true,
+	"grep":                true,
+	"glob":                true,
+	"ask_user":            true,
+	"tool_search":         true,
+	"skill_load":          true,
+	"task":                true,
+	"task_continue":       true,
+	"discuss_start":       true,
+	"discuss_ask":         true,
+	"discuss_more":        true,
+	"discuss_end":         true,
+	"workflow_builder":    true,
+	OrchestrationTaskTool: true,
 }
 
 // isDeferrableBuiltin reports whether a non-MCP tool name is a specialist

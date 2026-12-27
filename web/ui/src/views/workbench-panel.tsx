@@ -23,6 +23,7 @@ import {
   type WbSpace,
 } from "./workbench-model";
 import { longPress, type MenuTarget } from "./workbench-actions";
+import { SpaceTile } from "./space-tile";
 import { ProgramTile } from "./workbench-tile";
 import { isMacPlatform } from "./workbench-links";
 import { useWbDevice } from "./workbench-device";
@@ -267,15 +268,6 @@ function folderOf(s: WorkbenchSession): string {
 
 function plural(n: number, one: string, many = one + "s"): string {
   return n + " " + (n === 1 ? one : many);
-}
-
-function SpaceTile({ space, label, size = 22 }: { space: WbSpace; label: string; size?: number }) {
-  const letter = label === "~" ? "~" : label.replace(/^[^\p{L}\p{N}]+/u, "")[0]?.toUpperCase() || "?";
-  return (
-    <span className="wb-tile wbp-tile" style={{ background: space.color, width: size, height: size, fontSize: Math.round(size * 0.5) }}>
-      {letter}
-    </span>
-  );
 }
 
 function Mosaic({ spaces, size = 22 }: { spaces: WbSpace[]; size?: number }) {
@@ -818,7 +810,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
           }}
           {...longPress(menuOf)}
         >
-          <SpaceTile space={sp} label={name} size={20} />
+          <SpaceTile space={sp} label={name} size={20} letterSize={10} className="wbp-tile" device={dev?.deviceId ?? ""} />
           <span className="wbp-space-name">{name}</span>
           {hint ? <span className="wbp-space-hint">{hint}</span> : null}
           {spaceSessions(sp).some((id) => on[id] && statusOf(on[id]) === "blocked") ? <i className="wbp-dot" aria-label="Needs you" /> : null}
@@ -942,11 +934,11 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
           {scope === "all" ? (
             <Mosaic spaces={layout.spaces} size={18} />
           ) : viewingRemote && activeRemoteDevice && activeRemoteSpace ? (
-            <SpaceTile space={activeRemoteSpace} label={remoteLabel(activeRemoteDevice, activeRemoteSpace)} size={18} />
+            <SpaceTile space={activeRemoteSpace} label={remoteLabel(activeRemoteDevice, activeRemoteSpace)} size={18} letterSize={9} className="wbp-tile" device={activeRemoteDevice.deviceId} />
           ) : offlineRemote?.space ? (
-            <SpaceTile space={offlineRemote.space} label={switcherName} size={18} />
+            <SpaceTile space={offlineRemote.space} label={switcherName} size={18} letterSize={9} className="wbp-tile" />
           ) : space ? (
-            <SpaceTile space={space} label={label(space)} size={18} />
+            <SpaceTile space={space} label={label(space)} size={18} letterSize={9} className="wbp-tile" device="" />
           ) : (
             <span className="wbp-tile wbp-tile-empty" />
           )}
@@ -1027,7 +1019,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
                     </span>
                   }
                 >
-                  <SpaceTile space={sp} label={label(sp)} size={18} />
+                  <SpaceTile space={sp} label={label(sp)} size={18} letterSize={9} className="wbp-tile" device="" />
                   <span className="wbp-mi-text">
                     <span>{label(sp)}</span>
                   </span>
@@ -1066,7 +1058,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
                         </span>
                       }
                     >
-                      <SpaceTile space={sp} label={spName} size={18} />
+                      <SpaceTile space={sp} label={spName} size={18} letterSize={9} className="wbp-tile" device={dev.deviceId} />
                       <span className="wbp-mi-text">
                         <span>{spName}</span>
                       </span>

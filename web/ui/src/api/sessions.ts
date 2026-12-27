@@ -97,6 +97,8 @@ export interface JobNoticePayload {
   status: string;
   exit_code: number;
   tail: string;
+  /* Replaces the timeline text, for a notice about a Lana task. */
+  label?: string;
 }
 
 /* The user/message payload fields the web surfaces read. reply_to is set when

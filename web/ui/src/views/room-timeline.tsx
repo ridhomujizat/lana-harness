@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { answerApproval } from "../api/approvals";
 import type { ApprovalEvent, ApprovalProof } from "../api/approvals";
 import { uploadAttachments } from "../api/attachments";
@@ -326,6 +326,13 @@ function byUpdatedAt(left: Segment, right: Segment): number {
   return left.updated_at - right.updated_at;
 }
 
+/* The sessions of a page whose messages are shown: the picked project chat
+   only, or every one when no chat is picked. */
+function shownSessionIds(list: Segment[], focus?: string): string[] {
+  const ids = list.map((segment) => segment.session_id);
+  return focus ? ids.filter((id) => id === focus) : ids;
+}
+
 /* Merge a freshly loaded page into the loaded segments by session id, keeping
    the ascending updated_at order. */
 function mergeSegments(current: Segment[], incoming: Segment[]): Segment[] {
@@ -555,7 +562,8 @@ type TimelineNode =
   | { key: string; at: number; kind: "learned"; learnedText: string }
   | { key: string; at: number; kind: "user"; sessionId: string; item: UserThreadItem }
   | { key: string; at: number; kind: "job"; sessionId: string; job: JobNoticePayload }
-  | { key: string; at: number; kind: "turn"; sessionId: string; turn: ChatTurn };
+  | { key: string; at: number; kind: "turn"; sessionId: string; turn: ChatTurn }
+  | { key: string; at: number; kind: "footer"; sessionId: string };
 
 /* Phone tidy (owner, 2026-12-18): several compactions with no message in
    between leave back-to-back summary pills; keep only the newest one. */
@@ -683,12 +691,16 @@ export interface RoomViewProps {
   /* Spec 94 REQ-PJ-026: load only this project's topics, send every message
      with it, and lock the composer chip to it. */
   project?: string;
-  /* Spec 94 REQ-PJ-026: bring this topic into view once it loads. */
+  /* Spec 94 REQ-PJ-026: the project chat to show. Only its messages are
+     listed: each chat has its own memory, so a merged list would read as one
+     conversation that the agent does not remember. */
   focusSession?: string;
   readOnlyReason?: string;
   /* Spec 95 REQ-MDV-041 / MD·8: keep an open remote chat readable when its
      linked laptop goes offline, with its composer disabled. */
   offline?: boolean;
+  /* Spec 99: optional content rendered after the last message of a session. */
+  sessionFooter?: (sessionId: string) => ReactNode;
 }
 
 export function RoomView({
@@ -701,6 +713,7 @@ export function RoomView({
   focusSession,
   readOnlyReason,
   offline = false,
+  sessionFooter,
 }: RoomViewProps) {
   const narrow = useNarrow();
   /* API-WF-021: the reply of a workflow chat command shown above the composer. */
@@ -1047,7 +1060,7 @@ export function RoomView({
             : list
         );
         setHasMore(Boolean(page.has_more));
-        return loadEvents(list.map((segment) => segment.session_id));
+        return loadEvents(shownSessionIds(list, project ? focusSession : ""));
       })
       .then(() => {
         if (alive) {
@@ -1337,6 +1350,9 @@ export function RoomView({
     setLiveChild("");
     setLiveTurnId("");
     setLiveStartedAt(0);
+    /* A turn that ended waits for no approval. The stored decision carries an
+       id of its own, so it does not close the card. */
+    setApprovals((current) => current.filter((item) => item.decided));
   }, []);
 
   /* REQ-ROOM-004: a turn started elsewhere shows up in the timeline. When the
@@ -1375,13 +1391,13 @@ export function RoomView({
         ) {
           finishLive();
         }
-        return loadEvents(list.map((segment) => segment.session_id));
+        return loadEvents(shownSessionIds(list, project ? focusSession : ""));
       })
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, [lastSession, room.name, room.device, offline, loadEvents, finishLive, projectQuery]);
+  }, [lastSession, room.name, room.device, offline, loadEvents, finishLive, projectQuery, project, focusSession]);
 
   /* The live tail streams the newest segment exactly like the session view. It
      opens only once that segment's events have loaded and resumes from the
@@ -1613,6 +1629,8 @@ export function RoomView({
     };
   }, [room.name, room.device, offline, lastMessageAt, lastMessageSession, room.unread]);
 
+  const hasSessionFooter = Boolean(sessionFooter);
+
   const nodes = useMemo<TimelineNode[]>(() => {
     /* REQ-ROOM-002: build the visible items of each segment first, so a segment
        with no visible turn or notice is left out along with its divider. Each
@@ -1630,10 +1648,11 @@ export function RoomView({
     const liveIds = new Set<string>();
     /* Spec 85 REQ-ARC-005: a segment last updated at or before the clear is
        gone from the timeline. */
-    const shownSegments =
-      clearedAt > 0
-        ? segments.filter((segment) => Number(segment.updated_at) > clearedAt)
-        : segments;
+    const shownSegments = segments.filter(
+      (segment) =>
+        (clearedAt <= 0 || Number(segment.updated_at) > clearedAt) &&
+        (!project || !focusSession || segment.session_id === focusSession)
+    );
     for (let index = 0; index < shownSegments.length; index += 1) {
       const segment = shownSegments[index];
       if (!segment) {
@@ -1695,6 +1714,14 @@ export function RoomView({
       for (const item of block.items) {
         list.push(item);
       }
+      if (hasSessionFooter) {
+        list.push({
+          key: "footer-" + block.segment.session_id,
+          at: 0,
+          kind: "footer",
+          sessionId: block.segment.session_id,
+        });
+      }
       first = false;
       previousChannel = channel;
       previousDay = day;
@@ -1743,7 +1770,7 @@ export function RoomView({
       }
     }
     return finalNodes;
-  }, [segments, events, activeSessionId, turnRunning, liveTurnId, liveStartedAt, clearedAt]);
+  }, [segments, events, activeSessionId, turnRunning, liveTurnId, liveStartedAt, clearedAt, hasSessionFooter, project, focusSession]);
 
   useStickToBottom(scrollRef, stickRef);
 
@@ -1784,7 +1811,7 @@ export function RoomView({
     if (stickRef.current) {
       node.scrollTop = node.scrollHeight;
     }
-  }, [nodes, liveText, visibleQueued]);
+  }, [nodes, liveText, visibleQueued, sessionFooter]);
 
   /* Spec 94 REQ-PJ-026: a project chat opened at one topic scrolls to its
      divider once the first page is in. */
@@ -1795,6 +1822,12 @@ export function RoomView({
       return;
     }
     if (scrolledSession.current === focusSession) return;
+    if (project) {
+      /* A project shows only the picked chat, so it opens at its newest message. */
+      scrolledSession.current = focusSession;
+      pinToBottom(scrollRef, stickRef);
+      return;
+    }
     const node = scrollRef.current;
     const target = Array.from(node?.querySelectorAll<HTMLElement>("[data-session]") ?? [])
       .find((item) => item.dataset.session === focusSession);
@@ -1803,7 +1836,7 @@ export function RoomView({
       stickRef.current = false;
       target.scrollIntoView?.({ block: "center" });
     }
-  }, [focusSession, nodes]);
+  }, [focusSession, nodes, project]);
 
   /* AC-ROOM-003: scrolling to the top loads the previous page of segments and
      holds the visible position. */
@@ -1842,7 +1875,7 @@ export function RoomView({
       }
       setSegments((current) => mergeSegments(current, older));
       setHasMore(Boolean(page.has_more));
-      await loadEvents(older.map((segment) => segment.session_id));
+      await loadEvents(shownSessionIds(older, project ? focusSession : ""));
     } catch (failure: unknown) {
       /* Stop auto-paging on error; the user can retry manually or scroll again. */
       setOlderError(errorMessage(failure));
@@ -1858,6 +1891,8 @@ export function RoomView({
     room.name,
     room.device,
     projectQuery,
+    project,
+    focusSession,
     loadEvents,
   ]);
 
@@ -1984,7 +2019,7 @@ export function RoomView({
     }
     stickRef.current =
       node.scrollHeight - node.scrollTop - node.clientHeight < STICK_THRESHOLD;
-    if (node.scrollTop <= 0 && hasMore && !loadingOlder) {
+    if (node.scrollTop <= 0 && hasMore && !loadingOlder && !focusedSegment) {
       void loadOlder();
     }
   }
@@ -3252,6 +3287,21 @@ export function RoomView({
             )}
           </div>
         );
+      case "footer": {
+        const content = sessionFooter?.(node.sessionId);
+        if (!content) {
+          return null;
+        }
+        return (
+          <div
+            className={rowClass(node.key, node.sessionId)}
+            key={node.key}
+            data-session-footer={node.sessionId}
+          >
+            {content}
+          </div>
+        );
+      }
       default:
         return null;
     }
@@ -3563,7 +3613,7 @@ export function RoomView({
       ) : null}
 
       <div className="room-timeline-scroll" ref={scrollRef} onScroll={onScroll}>
-        {!loading && nodes.length === 0 && visibleQueued.length === 0 ? (
+        {!loading && !focusResolving && nodes.length === 0 && visibleQueued.length === 0 ? (
           clearedAt > 0 ? (
             <RoomCleared room={room} team={team} teamFaces={teamFaces} />
           ) : (
@@ -3615,8 +3665,9 @@ export function RoomView({
                     ? (queuedOnly.length > 1
                         ? "Queued " + pos + "/" + queuedOnly.length
                         : "Queued") +
-                      " · waiting for " +
-                      displayLabel(room)
+                      (activeApproval
+                        ? " · answer the permission card first"
+                        : " · waiting for " + displayLabel(room))
                     : "";
                   return (
                     <UserBubble

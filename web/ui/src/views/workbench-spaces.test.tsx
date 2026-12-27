@@ -50,12 +50,29 @@ function props(over: Partial<ManageSpacesProps> = {}): ManageSpacesProps {
     onOpen: vi.fn(),
     onRename: vi.fn(),
     onColor: vi.fn(),
+    onIcon: vi.fn(),
+    onPin: vi.fn(),
     onCloseSpaces: vi.fn(),
     ...over,
   };
 }
 
 describe("ManageSpacesDialog", () => {
+  it("picks an icon and pins a space to the sidebar (spec 100)", () => {
+    const p = props();
+    render(<ManageSpacesDialog {...p} />);
+    fireEvent.click(screen.getByRole("button", { name: "Colour and icon of app" }));
+    fireEvent.click(screen.getByRole("button", { name: "rocket" }));
+    expect(p.onIcon).toHaveBeenCalledWith("sp_app", "rocket", undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Pin app" }));
+    expect(p.onPin).toHaveBeenCalledWith("sp_app", true);
+  });
+
+  it("does not offer to pin a space of a linked laptop", () => {
+    render(<ManageSpacesDialog {...props({ groups: [{ device: "nix", name: "NixOS", layout, sessions }] })} />);
+    expect(screen.queryByRole("button", { name: "Pin app" })).toBeNull();
+  });
+
   it("lists every space with its terminals and marks the current one", () => {
     render(<ManageSpacesDialog {...props()} />);
     expect(screen.getByText("3 spaces · 3 terminals")).toBeTruthy();
@@ -95,7 +112,7 @@ describe("ManageSpacesDialog", () => {
     render(<ManageSpacesDialog {...p} />);
     fireEvent.click(screen.getByRole("button", { name: "Open scratch" }));
     expect(p.onOpen).toHaveBeenCalledWith("sp_e", undefined);
-    fireEvent.click(screen.getByRole("button", { name: "Colour of app" }));
+    fireEvent.click(screen.getByRole("button", { name: "Colour and icon of app" }));
     fireEvent.click(screen.getByRole("button", { name: "Colour #5B7BE0" }));
     expect(p.onColor).toHaveBeenCalledWith("sp_app", "#5B7BE0", undefined);
   });

@@ -60,6 +60,7 @@ type fakeWebBackend struct {
 	// (REQ-ARC-001, REQ-ARC-004).
 	roomArchived map[string]int64
 	roomCleared  map[string]int64
+	roomPinned   map[string]int64
 	// savedAttachments records every file accepted by SaveAttachment.
 	savedAttachments []attach.Info
 	// attachmentPaths maps a workspace-relative attachments/ path to a file on
@@ -700,7 +701,7 @@ func (f *fakeWebBackend) CountRoomUnread(_ context.Context, agent string, sinceM
 	defer f.mu.Unlock()
 	var count int64
 	for _, info := range f.sessions {
-		if info.Agent != agent || info.ParentSessionID != "" || info.Channel == channelWorkflow {
+		if info.Agent != agent || info.ParentSessionID != "" || core.IsChatHiddenChannel(info.Channel) {
 			continue
 		}
 		for _, event := range f.events[info.ID] {
@@ -751,6 +752,11 @@ func (f *fakeWebBackend) RoomStates(_ context.Context) (map[string]core.RoomStat
 		state.ClearedAt = at
 		out[room] = state
 	}
+	for room, at := range f.roomPinned {
+		state := out[room]
+		state.PinnedAt = at
+		out[room] = state
+	}
 	return out, nil
 }
 
@@ -759,6 +765,17 @@ func (f *fakeWebBackend) SetRoomArchived(_ context.Context, room string, at int6
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.roomArchived[room] = at
+	return nil
+}
+
+// SetRoomPinned implements web.Backend (spec 100).
+func (f *fakeWebBackend) SetRoomPinned(_ context.Context, room string, at int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.roomPinned == nil {
+		f.roomPinned = map[string]int64{}
+	}
+	f.roomPinned[room] = at
 	return nil
 }
 

@@ -100,6 +100,7 @@ func (t *bashTool) Call(ctx context.Context, tc core.ToolCtx, raw json.RawMessag
 	if err := checkWorkspace(ws); err != nil {
 		return errorOutput(err.Error())
 	}
+	in.Command = evidenceCommand(tc.SessionID, in.Command)
 	if in.RunInBackground {
 		return t.runBackground(ctx, tc, ws, in.Command)
 	}

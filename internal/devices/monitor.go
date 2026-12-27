@@ -41,6 +41,8 @@ type peerEntry struct {
 	state     PeerState
 	connected bool
 	failures  int
+	lost      bool      // the link broke; the owner did not disconnect it
+	retried   time.Time // last try of Reconnect
 }
 
 // NewMonitor creates a Monitor wired to store, client, and event bus.
@@ -188,6 +190,22 @@ func (m *Monitor) Connect(ctx context.Context, peerID string) (PeerState, error)
 	return got, nil
 }
 
+// Reconnect tries to restore a link that broke while a task step runs on the
+// other laptop. It does nothing for a link that the owner disconnected or did
+// not connect since the start, and tries at most once per PollInterval.
+func (m *Monitor) Reconnect(ctx context.Context, peerID string) bool {
+	m.mu.Lock()
+	entry, ok := m.states[peerID]
+	if !ok || entry.connected || !entry.lost || m.now().Sub(entry.retried) < PollInterval {
+		m.mu.Unlock()
+		return false
+	}
+	entry.retried = m.now()
+	m.mu.Unlock()
+	_, err := m.Connect(ctx, peerID)
+	return err == nil
+}
+
 // Disconnect explicitly disconnects a peer, stops polling it, and notifies
 // listeners so the LAN port can close if no active LAN connections remain.
 func (m *Monitor) Disconnect(peerID string) (PeerState, bool) {
@@ -204,6 +222,7 @@ func (m *Monitor) Disconnect(peerID string) (PeerState, bool) {
 	wasConnected := entry.connected
 	prev := entry.state
 	entry.connected = false
+	entry.lost = false
 	entry.failures = 0
 	next := prev
 	next.Connected = false
@@ -336,6 +355,7 @@ func (m *Monitor) recordSuccess(peer Peer, st StatusResponse, latencyMS int64) {
 		prev = entry.state
 		entry.state = next
 		entry.failures = 0
+		entry.lost = false
 	} else {
 		m.states[peer.ID] = &peerEntry{state: next, connected: true}
 	}
@@ -360,6 +380,7 @@ func (m *Monitor) recordFailure(peer Peer) {
 		return
 	}
 	entry.connected = false
+	entry.lost = true
 	next := prev
 	next.Connected = false
 	next.Status = "offline"
@@ -391,6 +412,7 @@ func (m *Monitor) MarkFailed(peerID string) {
 	}
 	wasConnected := entry.connected
 	prev := entry.state
+	entry.lost = entry.lost || wasConnected
 	entry.connected = false
 	entry.failures = OfflineThreshold
 	next := prev
@@ -427,6 +449,7 @@ func (m *Monitor) MarkUnlinkedRemotely(peerID string) {
 	wasConnected := entry.connected
 	prev := entry.state
 	entry.connected = false
+	entry.lost = false
 	entry.failures = OfflineThreshold
 	next := prev
 	next.Connected = false

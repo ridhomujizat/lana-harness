@@ -265,6 +265,7 @@ describe("spec 94 projects routes (REQ-PJ-020)", () => {
   it("resolves every project tab and rejects an unknown one", () => {
     expect(PROJECT_TABS).toEqual([
       "chats",
+      "tasks",
       "files",
       "instructions",
       "agents",

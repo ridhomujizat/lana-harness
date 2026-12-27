@@ -8,7 +8,6 @@ import {
   listProjectChats,
   listProjectGroups,
   PROJECT_COLORS,
-  PROJECT_ICONS,
   projectAttachmentURL,
   removeProject,
   saveProjectInstructions,
@@ -45,6 +44,7 @@ import { Ic } from "../ui/icons";
 import { AgentAvatar } from "./agent-avatar";
 import { FolderPicker } from "./agent-folder";
 import { GroupList, NewGroupDialog, groupChatHref } from "./project-groups";
+import { IconPicker } from "./icon-picker";
 import { ProjectIcon } from "./project-icon";
 import { FilesTab } from "./workbench-files";
 import { useGitStatus } from "./workbench-git-hooks";
@@ -197,8 +197,7 @@ export function ProjectFilesTab({ project }: { project: Project; onChange: (p: P
       <p className="pt-note pt-files-note">
         <Ic name="info" size={14} />
         <span>
-          Same Files component as Workbench. Attachments sent in this project's chats show at the
-          bottom of the tree.
+          Files that you send in this project's chats show at the bottom of the list.
         </span>
       </p>
     </div>
@@ -1249,27 +1248,17 @@ export function ProjectSettingsTab({
                 onClose={() => setIconOpen(false)}
                 role="dialog"
                 align="start"
-                width={268}
+                width={272}
                 className="pt-icon-pop"
               >
-                <div className="pt-icon-grid" role="group" aria-label="Choose icon">
-                  {PROJECT_ICONS.map((value) => (
-                    <button
-                      key={value}
-                      type="button"
-                      className={cn("pt-icon-choice", value === icon && "is-on")}
-                      aria-label={value}
-                      aria-pressed={value === icon}
-                      data-tip={value}
-                      onClick={() => {
-                        setIcon(value);
-                        setIconOpen(false);
-                      }}
-                    >
-                      <Ic name={value} size={17} />
-                    </button>
-                  ))}
-                </div>
+                <IconPicker
+                  value={icon}
+                  label="Choose icon"
+                  onPick={(value) => {
+                    setIcon(value);
+                    setIconOpen(false);
+                  }}
+                />
               </Popover>
             </div>
             <Field label="Description" hint="Optional">

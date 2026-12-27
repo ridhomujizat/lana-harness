@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { WorkbenchSession } from "../api/workbench";
 import * as api from "../api/workbench";
@@ -82,7 +82,12 @@ vi.mock("./workbench-panel", () => ({
   useLiveDialog: () => null,
 }));
 vi.mock("./workbench-launcher", () => ({
-  NewTerminalLauncher: () => null,
+  NewTerminalLauncher: (props: { open: boolean; mode: string; defaultDir: string; onLaunch: (req: object) => void }) =>
+    props.open ? (
+      <button type="button" onClick={() => props.onLaunch({ program: "claude", dir: props.defaultDir })}>
+        {props.mode + " in " + props.defaultDir}
+      </button>
+    ) : null,
 }));
 
 import { WorkbenchPage } from "./workbench";
@@ -169,37 +174,49 @@ describe("Workbench deep link", () => {
     expect(saved?.activeSpace).toBe("sp2");
   });
 
-  it("creates a space with a shell tab when no space has the folder", async () => {
+  it("makes a space for a new folder and asks which agent to start in it", async () => {
+    const dir = "/Users/me/.lana-worktrees/proj/task_06hb-owner-17";
     setup([], [space("sp1", "", [], undefined)], "sp1");
-    vi.mocked(api.createWorkbenchSession).mockResolvedValue(
-      session("s9", {
-        dir: "/Users/me/proj",
-        cwd: "/Users/me/proj",
-        program: "zsh",
-        command: ["zsh"],
-        pid: 222,
-      })
-    );
-    window.location.hash = "#/workbench?dir=" + encodeURIComponent("/Users/me/proj");
+    vi.mocked(api.createWorkbenchSession).mockResolvedValue(session("s9", { dir, cwd: dir, program: "claude", agent: "claude" }));
+    window.location.hash = "#/workbench?dir=" + encodeURIComponent(dir);
 
     render(<WorkbenchPage />);
-    await flush();
+    const pick = await screen.findByRole("button", { name: "terminal in " + dir });
+    expect(api.createWorkbenchSession).not.toHaveBeenCalled();
+    expect(window.location.hash).toBe("#/workbench");
 
-    await waitFor(() =>
-      expect(api.createWorkbenchSession).toHaveBeenCalledWith(
-        expect.objectContaining({ dir: "/Users/me/proj" }), undefined
-      )
+    fireEvent.click(pick);
+    await waitFor(() => expect(api.createWorkbenchSession).toHaveBeenCalledWith(expect.objectContaining({ dir, command: ["claude"] }), undefined));
+    await waitFor(
+      () => {
+        const saved = vi.mocked(api.putWorkbenchLayout).mock.calls.at(-1)?.[0] as { activeSpace?: string; spaces: { id: string; dir: string; tabs: unknown[] }[] };
+        const made = saved?.spaces.filter((sp) => sp.dir === dir) ?? [];
+        expect(made).toHaveLength(1);
+        expect(made[0]?.tabs).toHaveLength(1);
+        expect(saved.activeSpace).toBe(made[0]?.id);
+      },
+      { timeout: 2000 }
     );
-    expect(await screen.findByText("zsh · proj")).toBeTruthy();
-    await waitFor(() => expect(window.location.hash).toBe("#/workbench"));
+  });
 
+  it("keeps the new space when the layout is read again before it was saved", async () => {
+    const dir = "/Users/me/proj";
+    setup([], [space("sp1", "", [], undefined)], "sp1");
+    window.location.hash = "#/workbench?dir=" + encodeURIComponent(dir);
+    render(<WorkbenchPage />);
+    await screen.findByRole("button", { name: "terminal in " + dir });
+    const connected = vi.mocked(api.subscribeWorkbench).mock.calls.at(-1)?.[1] as () => void;
+    act(() => connected());
+    await flush();
     await waitFor(() => expect(api.putWorkbenchLayout).toHaveBeenCalled(), { timeout: 2000 });
-    const saved = vi.mocked(api.putWorkbenchLayout).mock.calls.at(-1)?.[0] as {
-      activeSpace?: string;
-      spaces?: { id: string; dir: string }[];
-    };
-    expect(saved?.spaces?.some((sp) => sp.dir === "/Users/me/proj")).toBe(true);
-    const created = saved?.spaces?.find((sp) => sp.dir === "/Users/me/proj");
-    expect(saved?.activeSpace).toBe(created?.id);
+    const saved = vi.mocked(api.putWorkbenchLayout).mock.calls.at(-1)?.[0] as { spaces: { dir: string }[] };
+    expect(saved.spaces.map((sp) => sp.dir)).toEqual(["", dir]);
+  });
+
+  it("asks again in a space for the folder that has no terminals", async () => {
+    setup([], [space("sp1", "", [], undefined), space("sp2", "/Users/me/proj", [], undefined)], "sp1");
+    window.location.hash = "#/workbench?dir=" + encodeURIComponent("/Users/me/proj");
+    render(<WorkbenchPage />);
+    expect(await screen.findByRole("button", { name: "terminal in /Users/me/proj" })).toBeTruthy();
   });
 });

@@ -32,6 +32,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/internal/googleacct"
 	"github.com/ridhomujizat/lana-harness/internal/jobs"
 	"github.com/ridhomujizat/lana-harness/internal/llmcall"
+	"github.com/ridhomujizat/lana-harness/internal/orchestration"
 	"github.com/ridhomujizat/lana-harness/internal/pattern"
 	"github.com/ridhomujizat/lana-harness/internal/projects"
 	"github.com/ridhomujizat/lana-harness/internal/question"
@@ -228,7 +229,7 @@ var toolCatalogGroupOrder = []struct {
 	{ID: "calendar", Label: "Calendar", Names: []string{"calendar"}},
 	{ID: "workflows", Label: "Workflows", Names: []string{"workflow"}},
 	{ID: "stats", Label: "Stats", Names: []string{"usage_stats"}},
-	{ID: "chat", Label: "Chat", Names: []string{"task", "task_continue", "ask_user", "secret_request", "discuss_start", "discuss_ask", "discuss_more", "discuss_end"}},
+	{ID: "chat", Label: "Chat", Names: []string{"task", "task_continue", "orchestration_task", "ask_user", "secret_request", "discuss_start", "discuss_ask", "discuss_more", "discuss_end"}},
 }
 
 // Runtime is the library runtime.
@@ -303,6 +304,9 @@ type Runtime struct {
 	// workflowsOnce makes StartWorkflows start the service at most once, like
 	// StartKnowledgeUpkeep.
 	workflowsOnce sync.Once
+	// orchestration is the Spec 99 durable task orchestration service.
+	orchestration     *orchestration.Service
+	orchestrationOnce sync.Once
 	// calendar is the calendar service (spec #35, design §Runtime glue). It is
 	// never nil after New.
 	calendar *calendar.Service
@@ -345,6 +349,18 @@ type Runtime struct {
 // Jobs returns the runtime's background-job registry (REQ-JOB-018,
 // REQ-JOB-020). It is never nil after New.
 func (rt *Runtime) Jobs() *jobs.Registry { return rt.jobs }
+
+// RuntimeTasks returns the background tasks an external agent runtime, such as
+// Claude Code, runs for a session (REQ-JBN-024).
+func (rt *Runtime) RuntimeTasks(sessionID string) []core.RuntimeTask {
+	return rt.registry.RuntimeTasks(sessionID)
+}
+
+// StopRuntimeTask stops one of those tasks. An unknown one returns
+// core.ErrRuntimeTaskNotFound.
+func (rt *Runtime) StopRuntimeTask(ctx context.Context, sessionID, taskID string) error {
+	return rt.registry.StopRuntimeTask(ctx, sessionID, taskID)
+}
 
 func init() {
 	core.RegisterModule("memstore", func() core.Module { return &memstoreModule{} })
@@ -623,6 +639,8 @@ func New(ctx context.Context, opts Options, options ...Option) (*Runtime, error)
 	// The workflow and usage_stats agent tools read the services built above.
 	rt.registerWorkflowTool()
 	rt.registerUsageStatsTool()
+	// Spec 99: durable project and standalone Workbench task orchestration.
+	rt.initOrchestration()
 	// REQ-TB-001, REQ-TB-004: one toolbox service per runtime, over
 	// <LANA_HOME>/tools, with the secret store as its env resolver. The
 	// installed commands are registered at once and refreshed on every change.
@@ -1337,6 +1355,9 @@ func (rt *Runtime) Close() error {
 	if rt.calendar != nil {
 		rt.calendar.Close()
 	}
+	if rt.orchestration != nil {
+		rt.orchestration.Close()
+	}
 	if rt.workflows != nil {
 		rt.workflows.Close()
 	}
@@ -1541,6 +1562,7 @@ func (rt *Runtime) ToolCatalog(agentName string) ([]ToolGroup, error) {
 	_, calendarRegistered := registry.Get(agent.CalendarTool)
 	_, sendFileRegistered := registry.Get(agent.SendFileTool)
 	_, discussRegistered := registry.Get(agent.DiscussTools[0])
+	_, orchestrationRegistered := registry.Get(agent.OrchestrationTaskTool)
 	autoOffered := agent.AutoOfferedTools(agent.AutoOfferState{
 		Root:                true,
 		MCPManageRegistered: mcpManageRegistered,
@@ -1549,6 +1571,7 @@ func (rt *Runtime) ToolCatalog(agentName string) ([]ToolGroup, error) {
 		CalendarRegistered:  calendarRegistered,
 		SendFileRegistered:  sendFileRegistered,
 		Discussion:          inTeam && discussRegistered,
+		OrchestrationTask:   orchestrationRegistered,
 	})
 	groups := make([]ToolGroup, 0, len(toolCatalogGroupOrder)+len(mcpCfg))
 	for _, group := range toolCatalogGroupOrder {
@@ -2125,6 +2148,19 @@ func (rt *Runtime) SetRoomArchived(ctx context.Context, room string, at int64) e
 		return ErrRoomStoreUnsupported
 	}
 	return states.SetRoomArchived(ctx, room, at)
+}
+
+// SetRoomPinned stores a room's sidebar pin time, 0 to unpin it (spec 100
+// REQ-PIN-003). It requires the store to implement core.RoomStateStore.
+func (rt *Runtime) SetRoomPinned(ctx context.Context, room string, at int64) error {
+	if err := rt.closedError(); err != nil {
+		return err
+	}
+	states, ok := rt.store.(core.RoomStateStore)
+	if !ok {
+		return ErrRoomStoreUnsupported
+	}
+	return states.SetRoomPinned(ctx, room, at)
 }
 
 // SetRoomCleared stores a room's clear time and returns the previous value
@@ -2910,7 +2946,7 @@ func validQuestionOutcome(outcome core.QuestionOutcome) bool {
 		return outcome.Reason == ""
 	case core.QuestionStatusUnavailable:
 		switch outcome.Reason {
-		case core.QuestionReasonNoResponder, core.QuestionReasonTimeout, core.QuestionReasonCancelled, core.QuestionReasonInterrupted:
+		case core.QuestionReasonNoResponder, core.QuestionReasonTimeout, core.QuestionReasonCancelled, core.QuestionReasonInterrupted, core.QuestionReasonChatReply:
 			return true
 		}
 	}

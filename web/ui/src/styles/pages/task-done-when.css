@@ -1,0 +1,143 @@
+.modal.dw-dialog {
+  max-width: 636px;
+  max-height: 92dvh;
+  border: 1px solid var(--border);
+}
+.dw-dialog .modal-h { border-bottom: 1px solid var(--divider); padding: 22px 28px; }
+.dw-dialog .modal-b { padding: 20px 28px; }
+.dw-dialog .modal-f { justify-content: flex-end; padding: 18px 28px 24px; }
+.dw-dialog .dw-title,
+.dw-dialog .tk-form > .textarea {
+  padding-inline: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  min-height: 32px;
+}
+.dw-dialog .dw-title { font-weight: 650; font-size: 18px; }
+.dw-dialog .dw-title:focus,
+.dw-dialog .tk-form > .textarea:focus { border-bottom-color: var(--border-strong); }
+.dw-settings,
+.dw-fields { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.dw-settings { gap: 10px; }
+.dw-settings .field {
+  display: grid;
+  grid-template-columns: 36% minmax(0, 1fr);
+  align-items: center;
+}
+.dw-settings .field > :nth-child(n+3) { grid-column: 2; }
+.dw-settings .label { font-weight: 400; color: var(--text-2); }
+.dw-dialog .tk-form > .dw-fields {
+  padding-block: 18px;
+  border-block: 1px solid var(--divider);
+}
+.dw-fields > div:first-child { margin-bottom: 4px; }
+.dw-field { border: 1px solid var(--border); border-radius: 7px; }
+.dw-field:focus-within { border-color: var(--border-strong); }
+.dw-row {
+  display: flex;
+  align-items: center;
+  color: var(--text-2);
+  padding-inline: 9px 4px;
+}
+.dw-row .input,
+.dw-row .select-btn,
+.dw-field > .input {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--fs-sm);
+}
+.dw-row .input { min-width: 0; flex: 1; }
+.dw-row .select-btn { width: 100px; }
+.dw-field > .input { border-top: 1px solid var(--divider); font-family: var(--mono); }
+.dw-field > .select-btn {
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--divider);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--fs-sm);
+}
+.dw-field > .dw-hint { display: block; padding: 0 9px 6px; }
+.dw-row .input:focus-visible,
+.dw-field > .input:focus-visible,
+.dw-field > .select-btn:focus-visible,
+.dw-row .select-btn:focus-visible { outline: 2px solid var(--fg-brand-primary); outline-offset: -2px; }
+.dw-fields .dw-add { justify-content: flex-start; font-weight: 400; color: var(--text-2); }
+.dw-list,
+.dw-decision { overflow-wrap: anywhere; font-size: var(--fs-sm); line-height: 1.5; }
+.dw-list small,
+.dw-decision small,
+.dw-fields small,
+.dw-finding code,
+.dw-plan,
+.dw-check { color: var(--text-2); font-size: var(--fs-xs); }
+.dw-summary,
+.dw-actions,
+.dw-check,
+.dw-plan,
+.dw-notes .btn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dw-summary { margin-bottom: 6px; }
+.dw-panel .dw-summary { font-size: var(--fs-md); font-weight: 600; }
+.dw-item,
+.dw-finding {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 9px;
+  padding-block: 12px;
+  border-bottom: 1px solid var(--divider);
+}
+.dw-item > svg,
+.dw-finding > svg { margin-top: 2px; }
+.dw-item small,
+.dw-finding small,
+.dw-finding code { display: block; margin-top: 2px; }
+.dw-item strong { margin-right: 6px; font-weight: 550; }
+.dw-check { gap: 5px; align-self: start; min-width: 64px; }
+.dw-met > svg { color: var(--green); }
+.dw-not_met > svg,
+.dw-not_met small,
+.dw-bugs svg { color: var(--red); }
+.dw-needs_owner > svg { color: var(--amber); }
+.dw-open > svg { color: var(--text-3); }
+.dw-bugs { margin-top: 22px; }
+.dw-bugs .dw-finding,
+.dw-notes { border: 1px solid var(--border); border-radius: 9px; padding: 12px; margin-top: 10px; }
+.dw-notes .btn { height: auto; width: 100%; padding: 0; justify-content: flex-start; white-space: normal; }
+.dw-notes .btn svg:last-child { margin-left: auto; }
+.dw-notes .btn[aria-expanded="true"] svg:last-child { transform: rotate(90deg); }
+.dw-panel > .dw-actions,
+.dw-panel > .dw-decision { margin-top: auto; }
+.dw-decision { padding-top: 16px; border-top: 1px solid var(--divider); }
+.dw-decision p { margin: 6px 0; color: var(--text-2); }
+.dw-decision .dw-folder { color: var(--text); font-size: var(--fs-xs); }
+.dw-decision .dw-actions { margin: 16px 0 10px; }
+.tk-inline > .dw-list { border-top: 1px solid var(--divider); padding-top: 12px; } .tk-inline .dw-item:last-child { border-bottom: 0; }
+/* The chat card names the result; the full review text is in the task panel. */
+.tk-inline .dw-met small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dw-plan { border-top: 1px solid var(--divider); padding-top: 12px; margin-top: 10px; }
+.tk-graph-bar { flex-wrap: wrap; }
+.tk-graph-bar .seg button { white-space: nowrap; }
+@media (min-width: 721px) {
+  .tk-inline .dw-item { padding-block: 5px; border: 0; }
+  .tk-inline .dw-item > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; }
+}
+@media (max-width: 720px) {
+  .tk-graph-bar .seg button svg { display: none; }
+  .tk-graph-bar .seg { width: 100%; }
+  .tk-graph-bar .seg button { padding: 0 4px; flex: 1 0 auto; justify-content: center; }
+  .dw-dialog .modal-b,
+  .dw-dialog .modal-h,
+  .dw-dialog .modal-f { padding-inline: 14px; }
+  .dw-row { flex-wrap: wrap; }
+  .dw-row .input { flex-basis: 85%; }
+  .dw-row .select-btn { margin-right: auto; }
+  .dw-row .ibtn { width: 36px; height: 38px; }
+  .dw-decision .dw-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dw-decision .btn { min-height: 40px; }
+  .dw-decision .btn:nth-last-child(n+3) { grid-column: 1 / -1; }
+}
+/* The request grows with its text, up to a part of the window. */
+.dw-dialog .tk-form > .textarea { field-sizing: content; min-height: 60px; max-height: 34vh; }

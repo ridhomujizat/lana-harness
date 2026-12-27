@@ -69,6 +69,29 @@ type RuntimeModelLister interface {
 	Models() (models []RuntimeModel, ok bool)
 }
 
+// RuntimeTask is a background task that an external runtime runs itself, for
+// example a shell command Claude Code left running.
+type RuntimeTask struct {
+	ID        string
+	Command   string
+	Status    string // "running", "exited", or "killed"
+	ExitCode  int
+	StartedAt time.Time
+	EndedAt   time.Time // zero while the task runs
+	Tail      string    // the end of its output
+}
+
+// ErrRuntimeTaskNotFound is the error of StopTask for an unknown task.
+var ErrRuntimeTaskNotFound = errors.New("background task not found")
+
+// RuntimeTasks is implemented by a runtime that reports its background tasks.
+type RuntimeTasks interface {
+	// SessionTasks returns the tasks of a lana session, oldest first.
+	SessionTasks(sessionID string) []RuntimeTask
+	// StopTask stops a task. A task that already ended is not an error.
+	StopTask(ctx context.Context, sessionID, taskID string) error
+}
+
 // RuntimeEarlyError is the error AgentRuntime.RunTurn returns when the turn
 // failed before its first content event (text, thinking, tool call, or tool
 // result): the binary is missing, too old, not logged in, the plan window

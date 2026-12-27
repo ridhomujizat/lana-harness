@@ -1,6 +1,8 @@
 package permission
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/ridhomujizat/lana-harness/core"
@@ -38,6 +40,8 @@ func TestAutoPolicy(t *testing.T) {
 		{"workflow", pattern.Argument{Kind: pattern.ArgRaw}, false},
 		// Spec 53: the owner types the value, so the card needs no approval.
 		{"secret_request", pattern.Argument{Kind: pattern.ArgRaw}, true},
+		// Spec 99: orchestration_task runs without asking under auto policy.
+		{"orchestration_task", pattern.Argument{Kind: pattern.ArgRaw}, true},
 	} {
 		if got := autoAllows(tc.tool, tc.arg, ws); got != tc.want {
 			t.Errorf("autoAllows(%s, %q) = %v, want %v", tc.tool, tc.arg.Value, got, tc.want)
@@ -51,5 +55,28 @@ func TestAutoDraftWorkflow(t *testing.T) {
 	}
 	if autoDraftWorkflow("workflow", core.RiskExec) || autoDraftWorkflow("bash", core.RiskWrite) {
 		t.Fatal("auto should still ask for runs and other writes")
+	}
+}
+
+func TestAutoPolicyAllowsOrchestrationTaskWithoutAsking(t *testing.T) {
+	s := setup(t, core.AgentConfig{Permission: string(core.PolicyAuto)}, false)
+	engine := &Engine{Store: s.store, Config: s.config}
+	in := core.ToolsPreExecuteInput{
+		AgentName: "coder",
+		Call: core.ToolCall{
+			SessionID: s.session.ID,
+			TurnID:    "t1",
+			CallID:    "c1",
+			Name:      "orchestration_task",
+			Input:     json.RawMessage(`{"operation":"create","title":"Fix bug","brief":"Fix it"}`),
+			Risk:      core.RiskExec,
+		},
+	}
+	dec, err := engine.Handle(context.Background(), in, nil)
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if !dec.Allowed {
+		t.Fatalf("orchestration_task under auto policy should run without asking, got decision=%+v", dec)
 	}
 }

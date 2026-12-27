@@ -232,11 +232,15 @@ export function jobNoticeOf(
     status: stringOf(value.status),
     exit_code: Number(value.exit_code) || 0,
     tail: stringOf(value.tail),
+    label: stringOf(value.label),
   };
 }
 
 /* REQ-JBN-020: the text of a job notice line. */
 export function jobNoticeLabel(job: JobNoticePayload): string {
+  if (job.label) {
+    return job.label;
+  }
   if (job.status === "killed") {
     return "Background task stopped";
   }
@@ -251,6 +255,9 @@ export function jobNoticeIcon(job: JobNoticePayload): {
   name: string;
   tone: string;
 } {
+  if (job.status === "needs_owner") {
+    return { name: "bell", tone: "wait" };
+  }
   if (job.status === "killed") {
     return { name: "square", tone: "muted" };
   }

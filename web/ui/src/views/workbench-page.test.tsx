@@ -108,6 +108,17 @@ vi.mock("./workbench-launcher", () => ({
     ) : null,
 }));
 
+vi.mock("../api/orchestration", async (orig) => ({
+  ...(await orig<typeof import("../api/orchestration")>()),
+  listTasks: vi.fn(),
+  listTaskEvents: vi.fn(),
+}));
+vi.mock("./agent-label", async (orig) => ({
+  ...(await orig<typeof import("./agent-label")>()),
+  useAgentLabel: () => (name: string) => name,
+}));
+
+import { listTaskEvents, listTasks, normalizeTask } from "../api/orchestration";
 import { WorkbenchPage } from "./workbench";
 import { sessionTitle } from "./workbench-model";
 
@@ -159,6 +170,8 @@ function tabLabelOf(el: HTMLElement): string {
 beforeEach(() => {
   vi.mocked(router.getClaudeAgent).mockResolvedValue({ accounts: [] } as never);
   vi.mocked(router.getAntigravity).mockResolvedValue({ accounts: [], binary: "" } as never);
+  vi.mocked(listTasks).mockResolvedValue({ tasks: [], cursor: 0 });
+  vi.mocked(listTaskEvents).mockResolvedValue({ events: [], cursor: 0 });
   window.sessionStorage.clear();
 });
 
@@ -281,6 +294,44 @@ describe("Workbench tab strip", () => {
     render(<WorkbenchPage />);
     await flush();
     expect(screen.queryByRole("button", { name: /needs you/ })).toBeNull();
+  });
+});
+
+describe("Workbench tasks (spec 99)", () => {
+  it("opens the tasks of the space beside the terminal and adds no session tab", async () => {
+    vi.mocked(listTasks).mockResolvedValue({
+      tasks: [
+        normalizeTask({
+          id: "t1",
+          title: "Export CSV",
+          state: "running",
+          revision: 1,
+          source_session_id: "s1",
+          coordinator: "claude-code",
+          plan: { nodes: [{ id: "q", title: "Filtered query", state: "running", assignee: "claude-code", depends_on: [] }], edges: [] },
+        }),
+      ],
+      cursor: 0,
+    });
+    setup(
+      [session("s1", { agent: "claude", program: "claude", title: "Add an export" })],
+      [{ id: "sp1", name: "~", color: "#3E9C8F", dir: "", tabs: [tabOf("t1", "s1")], activeTab: "t1" }],
+      "sp1"
+    );
+    render(<WorkbenchPage />);
+    await flush();
+    expect(vi.mocked(listTasks).mock.calls[0]?.[0]).toMatchObject({ kind: "workbench", spaceId: "sp1" });
+    expect(tabs()).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Tasks, 1 working" }));
+    const panel = screen.getByRole("complementary", { name: "Tasks" });
+    fireEvent.click(within(panel).getByRole("button", { name: /Export CSV/ }));
+    expect(within(panel).getByRole("group", { name: "Graph of Export CSV" })).toBeTruthy();
+    expect(tabs().filter((t) => !panel.contains(t))).toHaveLength(1);
+    expect(screen.getByTestId("term")).toBeTruthy();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Close tasks" }));
+    expect(screen.queryByRole("complementary", { name: "Tasks" })).toBeNull();
   });
 });
 

@@ -239,6 +239,8 @@ type Backend interface {
 	// SetRoomArchived stores a room's archive time, replacing any previous
 	// value (REQ-ARC-002).
 	SetRoomArchived(ctx context.Context, room string, at int64) error
+	// SetRoomPinned stores a room's pin time, 0 to unpin it (spec 100).
+	SetRoomPinned(ctx context.Context, room string, at int64) error
 	// SetRoomCleared stores a room's clear time and returns the previous value
 	// (REQ-ARC-003).
 	SetRoomCleared(ctx context.Context, room string, at int64) (int64, error)

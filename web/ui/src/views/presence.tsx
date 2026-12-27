@@ -1,12 +1,12 @@
 import { useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 import { getOnlineDevicesSnapshot, hasDeviceFeature, subscribeOnlineDevices } from "../api/devices";
-import { listRooms, openRoomsStream } from "../api/rooms";
+import { listRooms, openRoomsStream, pinRoom } from "../api/rooms";
 import { agentCssColor, isAvatarDoc, isHexColor, isWorkingMood } from "../lib/pixel-avatar";
 import type { AvatarMood } from "../lib/pixel-avatar";
 import { useAgentAvatar } from "../lib/avatar-store";
-import { AvatarImage, useAvatarImage } from "./agent-avatar";
-import { PixelBubble, PixelSprite } from "./pixel-sprite";
+import { AvatarArt, AvatarImage, useAvatarImage } from "./agent-avatar";
+import { PixelBubble } from "./pixel-sprite";
 import { useSessionDevice } from "./session-device";
 import type { Presence, RoomRow } from "../api/rooms";
 
@@ -128,7 +128,7 @@ export function AgentFace({
     >
       {doc ? (
         <>
-          <PixelSprite sprite={doc.sprite} animate={animate} />
+          <AvatarArt avatar={doc} animate={animate} device={device} />
           {animate && size >= 44 ? <PixelBubble /> : null}
         </>
       ) : !image.failed ? (
@@ -696,6 +696,19 @@ export function retryRooms(): Promise<void> {
 export function roomNeedsYou(row: RoomRow): boolean {
   const state = row.presence ? row.presence.state : "";
   return state === "waiting" || state === "problem";
+}
+
+/* Spec 100: pins an agent or a group in the sidebar; the row changes at once
+   and goes back when the server refuses. */
+export async function setRoomPinned(name: string, pinned: boolean): Promise<void> {
+  const before = roomsState.byName[name]?.pinned_at || 0;
+  patchRoom(name, { pinned_at: pinned ? Date.now() : 0 });
+  try {
+    const result = await pinRoom(name, pinned);
+    patchRoom(name, { pinned_at: result.pinned_at });
+  } catch {
+    patchRoom(name, { pinned_at: before });
+  }
 }
 
 /* Tests reset the shared store between cases. */

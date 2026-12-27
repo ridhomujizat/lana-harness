@@ -657,7 +657,7 @@ describe("agent detail header (REQ-WEB-047)", () => {
     const more = screen.getByRole("button", { name: "More agent actions" });
     fireEvent.click(more);
     const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
-    expect(items.map((item) => item.textContent)).toEqual(["Start session", "Duplicate agent", "Delete agent"]);
+    expect(items.map((item) => item.textContent)).toEqual(["Start session", "Duplicate agent", "Pin to sidebar", "Delete agent"]);
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(items[0]!, { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[1]);

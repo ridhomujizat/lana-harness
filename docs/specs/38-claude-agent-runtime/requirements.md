@@ -75,7 +75,7 @@ For a turn, lana shall start (or reuse) one Claude process per lana session with
 --permission-prompts host --permission-prompt-tool stdio`, plus `--model`, `--effort`, and
 `--session-id <uuid>` on the first turn or `--resume <uuid>` when the session already has one, with
 `cwd = workspace`. The UUID is stored in the session log. The process exits after 10 idle minutes and at
-daemon shutdown.
+daemon shutdown (REQ-CCR-010 has the exception for background tasks).
 
 #### Acceptance criteria
 
@@ -172,6 +172,30 @@ custom ID. The agent profile shows "Claude Agent" as its engine.
 - `AC-CCR-010`: Given the owner creates agent `claude` with runtime Claude Agent and model `opus`, when
   saved, then `config.toml` has `runtime = "claude-code"`, `model = "opus"`, no `provider`, and the agent
   answers a chat message.
+
+### REQ-CCR-010: Background tasks of Claude Code
+
+Claude Code can leave shell commands running in the background. They end with its process, and Claude Code
+starts a turn of its own when one ends, or after a resume when one was cut off.
+
+- Each user message carries a `uuid`, and `command_lifecycle` reports it as `queued` and then `started`. A
+  `result` that comes while the message is only `queued`, or whose `origin.kind` is `task-notification`
+  before the message is `started`, does not end the lana turn. Its usage counts for the turn.
+- A cancel before the message is `started` stops the process, so the message does not run later.
+- Outside a lana turn, `can_use_tool` is denied and other control requests get an error. Claude Code
+  waits for the answer before it handles the next message.
+- While `background_tasks_changed` lists tasks, the process stays for up to 2 hours after its last turn
+  instead of 10 minutes. At most 4 such processes stay beside the 2 of REQ-CCR-007; the oldest goes first.
+
+#### Acceptance criteria
+
+- `AC-CCR-011`: Given a resumed session whose background command was cut off, when the owner sends a
+  message, then the turn ends with the answer to that message, also when Claude Code answers it inside its
+  own turn.
+- `AC-CCR-012`: Given no running turn, when Claude Code asks for a permission, then it is denied and the
+  next message is answered.
+- `AC-CCR-013`: Given a running background command, when 10 minutes pass or another session starts a turn,
+  then the command still runs.
 
 ## Failure cases
 

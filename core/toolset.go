@@ -7,7 +7,8 @@ package core
 // owner, sending files, the calendar, workflows and usage stats. Tools that
 // need context stay auto-offered where they apply: skill_load (visible
 // skills), mcp_manage (root turns), task/task_continue (delegates),
-// discuss_* (team leads) and workflow_builder (the guardian chat).
+// discuss_* (team leads), workflow_builder (the guardian chat), and
+// orchestration_task (project, Workbench, and orchestration sessions).
 var StandardTools = []string{
 	"read_file", "write_file", "edit_file", "glob", "grep", "send_file",
 	"bash",

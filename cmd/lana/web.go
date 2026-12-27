@@ -1846,6 +1846,11 @@ func (b *webBackend) RoomStates(ctx context.Context) (map[string]core.RoomState,
 	return b.rt.RoomStates(ctx)
 }
 
+// SetRoomPinned implements web.Backend (spec 100 REQ-PIN-003).
+func (b *webBackend) SetRoomPinned(ctx context.Context, room string, at int64) error {
+	return b.rt.SetRoomPinned(ctx, room, at)
+}
+
 // SetRoomArchived implements web.Backend (REQ-ARC-002).
 func (b *webBackend) SetRoomArchived(ctx context.Context, room string, at int64) error {
 	return b.rt.SetRoomArchived(ctx, room, at)
@@ -1878,7 +1883,24 @@ func (b *webBackend) SessionJobs(ctx context.Context, sessionID string) ([]web.J
 	for _, job := range list {
 		out = append(out, b.webJob(sessionID, job))
 	}
+	for _, task := range b.rt.RuntimeTasks(sessionID) {
+		out = append(out, webTask(task))
+	}
 	return out, nil
+}
+
+// webTask maps a background task of an external runtime to the web port type
+// (REQ-JBN-024).
+func webTask(task core.RuntimeTask) web.Job {
+	row := web.Job{
+		ID: task.ID, Command: task.Command, Status: task.Status, ExitCode: task.ExitCode,
+		StartedAt: task.StartedAt.UnixMilli(), Tail: task.Tail,
+	}
+	if !task.EndedAt.IsZero() {
+		ended := task.EndedAt.UnixMilli()
+		row.EndedAt = &ended
+	}
+	return row
 }
 
 // StopJob implements web.JobBackend. An unknown job id or one of another
@@ -1890,11 +1912,28 @@ func (b *webBackend) StopJob(ctx context.Context, sessionID, jobID string) (web.
 	job, err := b.rt.Jobs().Kill(sessionID, jobID)
 	if err != nil {
 		if errors.Is(err, jobs.ErrUnknownJob) {
-			return web.Job{}, web.ErrJobNotFound
+			return b.stopRuntimeTask(ctx, sessionID, jobID)
 		}
 		return web.Job{}, err
 	}
 	return b.webJob(sessionID, job), nil
+}
+
+// stopRuntimeTask stops a task that is not in lana's own registry.
+func (b *webBackend) stopRuntimeTask(ctx context.Context, sessionID, id string) (web.Job, error) {
+	err := b.rt.StopRuntimeTask(ctx, sessionID, id)
+	if errors.Is(err, core.ErrRuntimeTaskNotFound) {
+		return web.Job{}, web.ErrJobNotFound
+	}
+	if err != nil {
+		return web.Job{}, err
+	}
+	for _, task := range b.rt.RuntimeTasks(sessionID) {
+		if task.ID == id {
+			return webTask(task), nil
+		}
+	}
+	return web.Job{}, web.ErrJobNotFound
 }
 
 // webJob maps a registry job to the web port type. EndedAt stays null while
@@ -2208,12 +2247,16 @@ func (b *webBackend) AgentExists(name string) bool {
 	return false
 }
 
-// ProjectSessions returns the project's top-level sessions, newest first.
+// ProjectSessions returns the project's top-level chat sessions, newest first.
 func (b *webBackend) ProjectSessions(ctx context.Context, project string) ([]core.SessionInfo, error) {
 	if project == "" {
 		return []core.SessionInfo{}, nil
 	}
-	list, err := b.rt.ListAllSessions(ctx, core.SessionFilter{Project: project, TopLevelOnly: true})
+	list, err := b.rt.ListAllSessions(ctx, core.SessionFilter{
+		Project:         project,
+		TopLevelOnly:    true,
+		ExcludeChannels: core.ChatHiddenChannels(),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -2237,7 +2280,12 @@ func (b *webBackend) FolderSessions(ctx context.Context, folder string) ([]core.
 	if root == "" {
 		return []core.SessionInfo{}, nil
 	}
-	list, err := b.rt.ListAllSessions(ctx, core.SessionFilter{NoProject: true, TopLevelOnly: true, Limit: folderSessionScan})
+	list, err := b.rt.ListAllSessions(ctx, core.SessionFilter{
+		NoProject:       true,
+		TopLevelOnly:    true,
+		ExcludeChannels: core.ChatHiddenChannels(),
+		Limit:           folderSessionScan,
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -13,7 +13,7 @@ import {
 import { Ic } from "../ui/icons";
 import { useSheetDrag } from "../ui/sheet-drag";
 import { displayLabel } from "./agent-label";
-import { PresenceLabel, roomKey } from "./presence";
+import { PresenceLabel, roomKey, setRoomPinned } from "./presence";
 import { useProjectNames } from "./project-names";
 import { RoomListRow, RowFace } from "./room-list-row";
 
@@ -96,6 +96,21 @@ export function ListToast({
 /* ---------------------------------------------------------------- */
 
 /* The ⋯ menu of a live row: Archive (not for lana), Clear, View profile. */
+/* Spec 100: show an agent or a group in the sidebar, or take it out. */
+export function PinAgentItem({ name, pinned, onDone }: { name: string; pinned: boolean; onDone?: () => void }) {
+  return (
+    <MenuItem
+      icon={pinned ? "pin-off" : "pin"}
+      onClick={() => {
+        onDone?.();
+        void setRoomPinned(name, !pinned);
+      }}
+    >
+      {pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+    </MenuItem>
+  );
+}
+
 export function ChatMenuItems({
   row,
   onArchive,
@@ -107,6 +122,7 @@ export function ChatMenuItems({
 }) {
   return (
     <>
+      <PinAgentItem name={row.name} pinned={Boolean(row.pinned_at)} />
       {row.name === "lana" ? null : (
         <MenuItem icon="archive" onClick={onArchive}>
           Archive chat
@@ -514,6 +530,22 @@ function ChatSheet({
           </span>
         </div>
         <div className="chat-sheet-items">
+          {archivedView ? null : (
+            <button
+              type="button"
+              className="chat-sheet-item"
+              onClick={() => {
+                void setRoomPinned(row.name, !row.pinned_at);
+                onClose();
+              }}
+            >
+              <Ic name={row.pinned_at ? "pin-off" : "pin"} size={17} />
+              <span className="chat-sheet-item-text">
+                <span className="chat-sheet-item-title">{row.pinned_at ? "Unpin from sidebar" : "Pin to sidebar"}</span>
+                <span className="chat-sheet-item-sub">{row.pinned_at ? "It stays in Chats" : "Open it from the menu"}</span>
+              </span>
+            </button>
+          )}
           {archivedView ? (
             onUnarchive ? (
             <button

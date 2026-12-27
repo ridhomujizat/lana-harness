@@ -292,7 +292,7 @@ func unavailable(reason string) core.QuestionOutcome {
 
 func validReason(reason string) string {
 	switch reason {
-	case core.QuestionReasonTimeout, core.QuestionReasonNoResponder, core.QuestionReasonCancelled, core.QuestionReasonInterrupted:
+	case core.QuestionReasonTimeout, core.QuestionReasonNoResponder, core.QuestionReasonCancelled, core.QuestionReasonInterrupted, core.QuestionReasonChatReply:
 		return reason
 	}
 	return core.QuestionReasonNoResponder

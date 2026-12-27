@@ -506,3 +506,114 @@ describe("Mentions from the panel (REQ-PJ-034)", () => {
     });
   });
 });
+
+describe("One project chat at a time (REQ-PJ-026)", () => {
+  it("shows only the picked chat, not the project's other chats", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [
+        segment({ session_id: "s1", created_at: 1000, updated_at: 2000, project: "postmen" }),
+        segment({ session_id: "s2", created_at: 3000, updated_at: 4000, project: "postmen" }),
+      ],
+      has_more: false,
+    });
+    vi.mocked(listEvents).mockImplementation(async (sessionId) =>
+      sessionId === "s1"
+        ? { events: [userText(1, "t1", "Start the task")], last_seq: 1 }
+        : { events: [userText(1, "t2", "Another chat")], last_seq: 1 }
+    );
+
+    render(<RoomView room={room()} project="postmen" focusSession="s1" />);
+
+    expect(await screen.findByText("Start the task")).toBeTruthy();
+    expect(screen.queryByText("Another chat")).toBeNull();
+    expect(vi.mocked(listEvents).mock.calls.some(([id]) => id === "s2")).toBe(false);
+  });
+});
+
+describe("Session footer slot (Spec 99)", () => {
+  it("places a session footer at the end of its own session inside the timeline, before any later session", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [
+        segment({ session_id: "s1", created_at: 1000, updated_at: 2000, project: "postmen" }),
+        segment({ session_id: "s2", created_at: 3000, updated_at: 4000, project: "postmen" }),
+      ],
+      has_more: false,
+    });
+    vi.mocked(listEvents).mockImplementation(async (sessionId) =>
+      sessionId === "s1"
+        ? { events: [userText(1, "t1", "Start the task")], last_seq: 1 }
+        : { events: [userText(1, "t2", "Later topic message")], last_seq: 1 }
+    );
+
+    const { container } = render(
+      <RoomView
+        room={room()}
+        project="postmen"
+        sessionFooter={(id) => (id === "s1" ? <div data-testid="task-card">CL-1 card</div> : null)}
+      />
+    );
+
+    const msg1 = await screen.findByText("Start the task");
+    const msg2 = await screen.findByText("Later topic message");
+    const card = screen.getByTestId("task-card");
+    const header = container.querySelector(".room-head") as HTMLElement;
+    const timeline = container.querySelector(".room-timeline") as HTMLElement;
+
+    expect(timeline.contains(card)).toBe(true);
+    expect(header.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(msg1.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(card.compareDocumentPosition(msg2) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(container.querySelectorAll("[data-session-footer]")).toHaveLength(1);
+  });
+
+  it("leaves rooms without a sessionFooter unchanged and follows the bottom when the slot appears", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({
+      segments: [segment({ session_id: "s1", created_at: 1000, updated_at: 2000, project: "postmen" })],
+      has_more: false,
+    });
+    vi.mocked(listEvents).mockResolvedValue({
+      events: [userText(1, "t1", "Run task")],
+      last_seq: 1,
+    });
+
+    const { container, rerender } = render(<RoomView room={room()} project="postmen" />);
+    await screen.findByText("Run task");
+    expect(container.querySelector("[data-session-footer]")).toBeNull();
+
+    const scroller = container.querySelector(".room-timeline-scroll") as HTMLElement;
+    let height = 400;
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => height });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 400 });
+    scroller.scrollTop = 0;
+
+    height = 680;
+    rerender(
+      <RoomView
+        room={room()}
+        project="postmen"
+        sessionFooter={(id) => (id === "s1" ? <div data-testid="late-card">Task appeared</div> : null)}
+      />
+    );
+    expect(screen.getByTestId("late-card")).toBeTruthy();
+    expect(scroller.scrollTop).toBe(680);
+  });
+
+  it("opens the picked chat at its newest message", async () => {
+    vi.mocked(roomSegments).mockResolvedValue({ segments: [segment({ session_id: "s1", project: "postmen" })], has_more: false });
+    vi.mocked(listEvents).mockResolvedValue({ events: [userText(1, "t1", "First words")], last_seq: 1 });
+    const jump = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = jump;
+    const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
+    try {
+      const { container } = render(<RoomView room={room()} project="postmen" focusSession="s1" />);
+      await screen.findByText("First words");
+      const scroller = container.querySelector(".room-timeline-scroll") as HTMLElement;
+      await waitFor(() => expect(scroller.scrollTop).toBe(900));
+      expect(jump).not.toHaveBeenCalled();
+    } finally {
+      height.mockRestore();
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+});

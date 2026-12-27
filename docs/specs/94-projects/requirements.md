@@ -91,7 +91,9 @@ are scattered over agents.
   files). Clicking a chat opens it in the project chat view (REQ-PJ-026).
 - REQ-PJ-026: Project chat view (PR · 4/5 rail): left rail with the project's
   chats grouped as in REQ-PJ-025 and mini tabs; right the agent's room
-  timeline showing only this project's topics, composer with the locked
+  timeline showing only the picked chat (each chat has its own history; a new
+  chat gets a short list of the project's latest tasks and other chats in its
+  turn context), composer with the locked
   project chip and the agent chip. Locked chip menu (PR · 5b): Open project,
   New chat in another project…, Continue in another project… (wave 2).
 - REQ-PJ-027: Files tab (PR · 6) is the Workbench Files component (filter,
@@ -135,7 +137,10 @@ are scattered over agents.
   project differs from the previous one; the chat list subtitle shows
   "in <project>" for the newest topic.
 - REQ-PJ-037: Open in Workbench opens (or reuses) a Workbench space whose
-  folder is the project folder: `#/workbench?dir=<abs path>`.
+  folder is the project folder: `#/workbench?dir=<abs path>`. A space without
+  terminals opens the New terminal launcher, so the owner picks the agent and
+  account first (2026-12-26). In a task's own folder new terminals stay in
+  that folder instead of the main checkout.
 - REQ-PJ-038: Light and dark themes both; phone: the project page stacks, the
   Project panel is a bottom sheet (CP · 5).
 

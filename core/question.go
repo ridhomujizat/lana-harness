@@ -20,6 +20,9 @@ const (
 	QuestionReasonCancelled = "cancelled"
 	// QuestionReasonInterrupted means the session resumed with an open request.
 	QuestionReasonInterrupted = "interrupted"
+	// QuestionReasonChatReply means the owner wrote a chat message instead. The
+	// message starts the next turn.
+	QuestionReasonChatReply = "chat_reply"
 )
 
 // Question block lifecycle states recorded on question events.

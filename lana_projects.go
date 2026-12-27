@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/ridhomujizat/lana-harness/agent"
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/attach"
+	"github.com/ridhomujizat/lana-harness/internal/orchestration"
 	"github.com/ridhomujizat/lana-harness/internal/projects"
 )
 
@@ -179,9 +182,64 @@ func (rt *Runtime) AgentWorkspace(agentName string) string {
 	return ws
 }
 
+// projectRecentLimit is the most chats, and the most tasks, projectRecent
+// lists.
+const projectRecentLimit = 5
+
+// projectRecent lists the project's other chats and its latest tasks for the
+// turn <context> block. Every chat has its own history, so without this list an
+// agent cannot tell what "the app you made earlier" is. The sessions of task
+// workers get none: their brief says what to do.
+func (rt *Runtime) projectRecent(ctx context.Context, info core.SessionInfo) string {
+	if info.Channel == "orchestration" || info.ParentSessionID != "" {
+		return ""
+	}
+	oneLine := func(text string) string {
+		text = strings.Join(strings.Fields(text), " ")
+		if runes := []rune(text); len(runes) > 120 {
+			text = string(runes[:120]) + "…"
+		}
+		return text
+	}
+	var lines []string
+	if rt.orchestration != nil {
+		tasks, _, err := rt.orchestration.ListTasks(ctx, orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: info.Project}, orchestration.ListTasksFilter{})
+		if err != nil {
+			slog.Debug("project tasks for the prompt", "project", info.Project, "error", err)
+		}
+		sort.SliceStable(tasks, func(i, j int) bool { return tasks[i].UpdatedAt.After(tasks[j].UpdatedAt) })
+		for _, task := range tasks[:min(len(tasks), projectRecentLimit)] {
+			line := fmt.Sprintf("- task %s %q: %s", task.Key, oneLine(task.Title), task.State)
+			switch {
+			case task.IntegratedRef != "", task.CandidateWorktree != "" && task.CandidateWorktree == task.Workspace:
+				line += "; the result is in the project folder"
+			case task.CandidateWorktree != "":
+				line += "; the result is not in the project folder yet, it is in " + task.CandidateWorktree
+			}
+			lines = append(lines, line)
+		}
+	}
+	chats, err := rt.store.List(ctx, core.SessionFilter{
+		Project: info.Project, ExcludeChannels: core.ChatHiddenChannels(), TopLevelOnly: true, Limit: projectRecentLimit + 1,
+	})
+	if err != nil {
+		slog.Debug("project chats for the prompt", "project", info.Project, "error", err)
+	}
+	for _, chat := range chats {
+		if chat.ID == info.ID || strings.TrimSpace(chat.Title) == "" {
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("- chat %q with %s: session_search session_id %s, around_seq %d", oneLine(chat.Title), chat.Agent, chat.ID, chat.LastSeq))
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "recent work in this project (other chats, you do not remember them; read one when the owner refers to it):\n" + strings.Join(lines, "\n")
+}
+
 // projectPrompt builds the project part of a session's system prompt (spec 94,
 // REQ-PJ-005, REQ-PJ-006). A session without a project gets the zero value.
-func (rt *Runtime) projectPrompt(_ context.Context, info core.SessionInfo) agent.ProjectPrompt {
+func (rt *Runtime) projectPrompt(ctx context.Context, info core.SessionInfo) agent.ProjectPrompt {
 	if info.Project == "" || rt.projects == nil {
 		return agent.ProjectPrompt{}
 	}
@@ -209,6 +267,7 @@ func (rt *Runtime) projectPrompt(_ context.Context, info core.SessionInfo) agent
 	}
 	return agent.ProjectPrompt{
 		Section:             strings.Join(parts, "\n"),
+		Recent:              rt.projectRecent(ctx, info),
 		DisableContextFiles: p.Instructions.Source == "lana",
 	}
 }

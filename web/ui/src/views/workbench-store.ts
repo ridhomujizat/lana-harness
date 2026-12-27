@@ -119,6 +119,9 @@ export class WorkbenchStore {
   private ready = false;
   private running = false;
   private saved = "";
+  /* Layout changes made here, and how many of them the server has. */
+  private edits = 0;
+  private savedEdits = 0;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private reloadTimer: ReturnType<typeof setTimeout> | undefined;
   private stopStream: (() => void) | null = null;
@@ -177,12 +180,18 @@ export class WorkbenchStore {
 
   private save(): void {
     clearTimeout(this.saveTimer);
+    const edits = ++this.edits;
+    const done = () => {
+      this.savedEdits = edits;
+    };
     this.saveTimer = setTimeout(() => {
       const doc = this.doc;
       const json = JSON.stringify(doc);
-      if (json === this.saved || !this.writable) return;
+      if (json === this.saved || !this.writable) return done();
       this.saved = json;
-      putWorkbenchLayout(doc, this.device).catch((err) => this.setError(errorMessage(err)));
+      putWorkbenchLayout(doc, this.device)
+        .catch((err) => this.setError(errorMessage(err)))
+        .finally(done);
     }, SAVE_DELAY_MS);
   }
 
@@ -214,10 +223,17 @@ export class WorkbenchStore {
 
   load = async (): Promise<void> => {
     const run = this.run;
+    const { edits, savedEdits } = this;
     clearTimeout(this.reloadTimer);
     try {
       const [list, raw] = await Promise.all([listWorkbenchSessions(this.device), getWorkbenchLayout(this.device)]);
       if (run !== this.run) return;
+      if (!this.device && this.state.loaded && (this.edits !== edits || savedEdits !== edits)) {
+        /* This answer may be older than a change made here: read again once
+           that change is saved, or it would be lost. */
+        this.reloadTimer = setTimeout(() => void this.load(), RELOAD_MS);
+        return;
+      }
       const map: Sessions = {};
       for (const s of list.sessions || []) map[s.id] = s;
       let next = parseLayout(raw);

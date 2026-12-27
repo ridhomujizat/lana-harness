@@ -381,12 +381,52 @@ func (c *Client) CopyProvider(ctx context.Context, peer Peer, name string, cfg a
 // whether or not the owner connected the laptop.
 const memoryPath = "/v1/peer/memory/"
 
+// workPath is the prefix of the task step routes (spec 99).
+const workPath = "/v1/peer/orchestration/"
+
 // Memory calls POST /v1/peer/memory/<step>. A failure does not disconnect the
 // laptop, since terminals and chats have their own checks.
 func (c *Client) Memory(ctx context.Context, peer Peer, step string, timeout time.Duration, in, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return c.doPeerJSON(ctx, peer, http.MethodPost, memoryPath+step, in, out)
+}
+
+// Orchestration calls /v1/peer/orchestration/<step> on a linked peer (spec 99).
+func (c *Client) Orchestration(ctx context.Context, peer Peer, method, step string, timeout time.Duration, in, out any) error {
+	if timeout <= 0 {
+		timeout = ControlTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return c.doPeerJSON(ctx, peer, method, "/v1/peer/orchestration/"+strings.TrimPrefix(step, "/"), in, out)
+}
+
+// OrchestrationStream sends or reads a file on a peer orchestration route. The
+// caller closes the body of the answer.
+func (c *Client) OrchestrationStream(ctx context.Context, peer Peer, method, step string, body io.Reader) (io.ReadCloser, error) {
+	ep, err := c.Paths.BestEndpoint(peer)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrLaptopOffline, err)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, ep.BaseURL+"/v1/peer/orchestration/"+strings.TrimPrefix(step, "/"), body)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/octet-stream")
+	}
+	req.Header.Set("Authorization", AuthScheme+" "+peer.SecretOut)
+	hc := http.Client{Transport: ep.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrLaptopOffline, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		defer func() { _ = resp.Body.Close() }()
+		return nil, parseAPIError(resp)
+	}
+	return resp.Body, nil
 }
 
 // Transport returns the endpoint (base URL + RoundTripper) for proxying to peer.
@@ -397,7 +437,7 @@ func (c *Client) Transport(peer Peer) (Endpoint, error) {
 func (c *Client) doPeerJSON(ctx context.Context, peer Peer, method, path string, body, out any) error {
 	cands := c.Paths.Candidates(peer)
 	if len(cands) == 0 {
-		if c.OnFailed != nil && !strings.HasPrefix(path, memoryPath) {
+		if c.OnFailed != nil && !strings.HasPrefix(path, memoryPath) && !strings.HasPrefix(path, workPath) {
 			c.OnFailed(peer.ID)
 		}
 		return ErrLaptopOffline
@@ -429,8 +469,9 @@ func (c *Client) doPeerJSON(ctx context.Context, peer Peer, method, path string,
 		}
 	}
 	// Status polls are managed by Monitor.recordFailure (OfflineThreshold = 3);
-	// do not immediately disconnect on a single poll failure.
-	if c.OnFailed != nil && path != "/v1/peer/disconnect" && path != "/v1/peer/status" && !strings.HasPrefix(path, memoryPath) {
+	// do not immediately disconnect on a single poll failure. A task step asks
+	// again by itself, so one failed call does not end the link either.
+	if c.OnFailed != nil && path != "/v1/peer/disconnect" && path != "/v1/peer/status" && !strings.HasPrefix(path, memoryPath) && !strings.HasPrefix(path, workPath) {
 		c.OnFailed(peer.ID)
 	}
 	if lastErr != nil {

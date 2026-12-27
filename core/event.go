@@ -195,6 +195,8 @@ type JobNotice struct {
 	Tail     string `json:"tail"`
 	// StoppedBy is "owner" when the owner stopped the job from the web.
 	StoppedBy string `json:"stopped_by,omitempty"`
+	// Label replaces the timeline text, for a notice about a Lana task.
+	Label string `json:"label,omitempty"`
 }
 
 type AssistantMessage struct {

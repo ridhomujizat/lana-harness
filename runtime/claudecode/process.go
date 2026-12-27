@@ -208,6 +208,11 @@ type process struct {
 	seq      int
 	lastUsed time.Time
 	idle     *time.Timer
+	// idleTimeout is what idle was armed with.
+	idleTimeout time.Duration
+	// tasks counts the background tasks that run in the process.
+	tasks    int
+	book     *taskBook // the session's tasks, for the owner to see
 	stopping bool
 }
 
@@ -222,7 +227,7 @@ type activeTurn struct {
 
 // startProcess starts the binary and its stdout and stderr readers. onExit runs
 // after the process exited and its output was read.
-func startProcess(bin string, args, env []string, dir, sessionID, key, apiKey string, onExit func(*process)) (*process, error) {
+func startProcess(bin string, args, env []string, dir, sessionID, key, apiKey string, book *taskBook, onExit func(*process)) (*process, error) {
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
 	cmd.Env = env
@@ -244,7 +249,7 @@ func startProcess(bin string, args, env []string, dir, sessionID, key, apiKey st
 	}
 	p := &process{
 		sessionID: sessionID, key: key, cmd: cmd, stdin: stdin, apiKey: apiKey,
-		stderr: newTailBuffer(8), done: make(chan struct{}),
+		stderr: newTailBuffer(8), done: make(chan struct{}), book: book,
 		pending: map[string]chan controlResponseBody{}, lastUsed: time.Now(),
 	}
 	stderrDone := make(chan struct{})
@@ -256,6 +261,7 @@ func startProcess(bin string, args, env []string, dir, sessionID, key, apiKey st
 		p.readLoop(stdout)
 		<-stderrDone
 		p.exitErr = cmd.Wait()
+		p.book.stopAll()
 		close(p.done)
 		if onExit != nil {
 			onExit(p)
@@ -311,10 +317,13 @@ func readLine(r *bufio.Reader) ([]byte, error) {
 }
 
 // dispatch routes a stdout line: control responses to their waiter, everything
-// else to the running turn. Lines outside a turn are dropped.
+// else to the running turn. Outside a turn a control request is refused, since
+// Claude Code waits for its answer before it does anything else, and other
+// lines are dropped (REQ-CCR-010).
 func (p *process) dispatch(line []byte) {
 	var head struct {
 		Type     string `json:"type"`
+		Subtype  string `json:"subtype"`
 		Response struct {
 			RequestID string `json:"request_id"`
 		} `json:"response"`
@@ -333,16 +342,58 @@ func (p *process) dispatch(line []byte) {
 		}
 		return
 	}
+	p.book.observe(head.Type, head.Subtype, line)
+	if head.Type == "system" && head.Subtype == "background_tasks_changed" {
+		p.setTasks(line)
+	}
 	p.mu.Lock()
 	t := p.turn
 	p.mu.Unlock()
 	if t == nil {
+		if head.Type == "control_request" {
+			// Not in the read loop: a full stdin pipe must not stop reading.
+			go p.refuse(line)
+		}
 		return
 	}
 	select {
 	case t.lines <- line:
 	case <-t.done:
 	}
+}
+
+// setTasks keeps the number of background tasks. When the last one ends, the
+// idle time starts again: Claude Code still handles the news of that end.
+func (p *process) setTasks(line []byte) {
+	var bg backgroundTasks
+	if json.Unmarshal(line, &bg) != nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.tasks > 0 && len(bg.Tasks) == 0 && p.idle != nil && !p.stopping {
+		p.lastUsed = time.Now()
+		p.idle.Reset(p.idleTimeout)
+	}
+	p.tasks = len(bg.Tasks)
+}
+
+// refusedOutsideTurn is what Claude Code reads when it asks for a permission
+// while no turn runs, so nobody can answer.
+const refusedOutsideTurn = "Nobody is here to approve this now. Do not try again; wait for the owner's next message."
+
+// refuse answers a control request that arrived outside a turn.
+func (p *process) refuse(line []byte) {
+	var env envelope
+	if json.Unmarshal(line, &env) != nil {
+		return
+	}
+	var req canUseTool
+	if json.Unmarshal(env.Request, &req) == nil && req.Subtype == "can_use_tool" {
+		_ = p.write(controlSuccessLine(env.RequestID, permissionResponse(false, refusedOutsideTurn, req.Input)))
+		return
+	}
+	_ = p.write(controlErrorLine(env.RequestID, "no turn is running"))
 }
 
 func (p *process) write(line []byte) error {

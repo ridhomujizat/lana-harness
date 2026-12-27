@@ -11,7 +11,7 @@ const FILES = import.meta.glob("../assets/agents/*.svg", {
 
 /* Agent label (herdr's names) → file name without folder and extension. */
 const AGENT_FILES: Record<string, string> = {
-  claude: "claudecode-color",
+  claude: "claude-color",
   codex: "openai-light",
   gemini: "geminicli-color",
   cursor: "cursor",

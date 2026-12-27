@@ -42,6 +42,8 @@ type Runner struct {
 	knowledgeShown map[string]bool
 	// lastShared suppresses repeated project summaries on consecutive turns.
 	lastShared string
+	// lastProjectRecent does the same for the project's recent work.
+	lastProjectRecent string
 	// externalRT is the runtime of the running external turn, nil otherwise
 	// (ADR 0018). Cancel interrupts it.
 	externalRT core.AgentRuntime
@@ -432,6 +434,11 @@ func (rn *Runner) offeredTools(ctx context.Context, resolved resolvedAgent) ([]s
 	_, sendFileRegistered := rn.reg.tools.Get(SendFileTool)
 	_, discussRegistered := rn.reg.tools.Get(DiscussTools[0])
 	_, builderRegistered := rn.reg.tools.Get(WorkflowBuilderTool)
+	_, orchestrationRegistered := rn.reg.tools.Get(OrchestrationTaskTool)
+	orchestrationEligible := SessionHasOrchestrationScope(resolved.info)
+	if !orchestrationEligible {
+		tools = filterDisabledTools(tools, []string{OrchestrationTaskTool})
+	}
 	for _, name := range AutoOfferedTools(AutoOfferState{
 		Root:                !resolved.child,
 		MCPManageRegistered: mcpManageRegistered,
@@ -441,6 +448,7 @@ func (rn *Runner) offeredTools(ctx context.Context, resolved resolvedAgent) ([]s
 		SendFileRegistered:  sendFileRegistered,
 		Discussion:          resolved.team != "" && !resolved.child && discussRegistered,
 		WorkflowBuilder:     resolved.channel == "workflow" && !resolved.child && builderRegistered,
+		OrchestrationTask:   orchestrationRegistered && orchestrationEligible,
 	}) {
 		if !containsString(tools, name) {
 			tools = append(tools, name)
@@ -697,6 +705,14 @@ func (rn *Runner) buildPrompt(res resolvedAgent, skills []agenthome.Skill, unava
 		for _, file := range files {
 			projectFiles = append(projectFiles, file.Path)
 		}
+	}
+	if !res.child {
+		rn.mu.Lock()
+		if project.Recent != rn.lastProjectRecent {
+			in.ProjectRecent = project.Recent
+			rn.lastProjectRecent = project.Recent
+		}
+		rn.mu.Unlock()
 	}
 	// REQ-PJ-006: the project section follows the project-context section.
 	in.Project = joinNonEmpty(in.Project, project.Section)

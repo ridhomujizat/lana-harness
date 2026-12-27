@@ -32,6 +32,7 @@ import { Ic } from "../ui/icons";
 import { AgentLogo } from "./agent-logo";
 import { agyMostRoom, agyUsed, codexTitle, mostRoom, sortAccounts, sortCodexAccounts } from "./workbench-accounts";
 import { parentDir, useGitResolve } from "./workbench-git-hooks";
+import { taskFolderLabel, taskWorktree } from "./workbench-task-folder";
 import { activeSpace as pickSpace, programName, sessionTitle, shownAgent, spaceCwd, spaceLabel, statusOf, tabSessions, type WbLayout } from "./workbench-model";
 
 /* Workbench UX r2: the new terminal launcher (Cmd+T). One dialog picks what
@@ -78,6 +79,9 @@ export interface NewTerminalLauncherProps {
   phone?: boolean;
   /* Spec 91: "space" makes a new space; "terminal" (default) a new tab. */
   mode?: LauncherMode;
+  /* The folder is already decided (an "Open in Workbench" link, a task's own
+     folder): only the agent is asked (owner, 2026-12-26). */
+  fixedFolder?: boolean;
   /* Spec 91 REQ-WNS-004: the folders of the open terminals in every space. */
   spaceFolders?: LauncherFolder[];
   /* Multi-device: default target device ID (undefined = local) and online
@@ -259,6 +263,8 @@ function codexLaunchable(a: CodexAccount): boolean {
 
 function baseName(path: string): string {
   if (!path) return "~";
+  const task = taskWorktree(path) === path ? taskFolderLabel(path) : "";
+  if (task) return task;
   const parts = path.replace(/\/+$/, "").split("/");
   return parts[parts.length - 1] || path;
 }
@@ -438,6 +444,7 @@ function LauncherDialog({
   onAllWorktrees,
   phone = false,
   mode = "terminal",
+  fixedFolder = false,
   spaceFolders = [],
   defaultDevice,
   defaultDeviceName,
@@ -759,11 +766,11 @@ function LauncherDialog({
     }
   }
   if (!space) {
-    for (const f of activeFolders) {
+    for (const f of fixedFolder ? [] : activeFolders) {
       if (matches([f.label, f.detail, f.path], query)) rows.push({ key: "f:" + f.path, group: "folder", kind: "folder", path: f.path });
     }
     /* The Worktrees tab is the shown laptop's. */
-    if (effectiveDeviceId === foldersDevice && !offline) {
+    if (!fixedFolder && effectiveDeviceId === foldersDevice && !offline) {
       if (matches(["All worktrees…"], query)) rows.push({ key: "x:all", group: "folder", kind: "all-worktrees" });
       if (matches(["New worktree…", "Branch from the base branch"], query)) rows.push({ key: "x:new", group: "folder", kind: "new-worktree" });
     }
@@ -1368,7 +1375,12 @@ function LauncherDialog({
     ) : null;
 
   const crumbs = browse ? browse.display.split("/").filter(Boolean) : [];
-  const header = !space ? (
+  const header = fixedFolder && !space ? (
+    <>
+      <Ic name="terminal" size={16} className="wbl-input-ic" />
+      <span className="wbl-in is-fixed">{"Start in " + folderLabel}</span>
+    </>
+  ) : !space ? (
     <>
       <Ic name="terminal" size={16} className="wbl-input-ic" />
       <span className="wbl-in">New terminal in</span>
@@ -1414,7 +1426,9 @@ function LauncherDialog({
     </>
   );
 
-  const placeholder = !space
+  const placeholder = fixedFolder && !space
+    ? "Search agents and accounts"
+    : !space
     ? "Search programs, folders, terminals"
     : view === "browse"
       ? "Filter folders"
@@ -1439,7 +1453,7 @@ function LauncherDialog({
         <kbd className="wbl-kbd">⌥⏎</kbd> split down
       </span>
       <span className="wbl-spacer" />
-      <span className="wbl-hint wbl-muted">Tab: next group</span>
+      {groupOrder.length > 1 ? <span className="wbl-hint wbl-muted">Tab: next group</span> : null}
     </>
   ) : view === "browse" ? (
     <>
