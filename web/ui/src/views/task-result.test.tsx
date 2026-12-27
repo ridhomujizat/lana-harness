@@ -145,6 +145,33 @@ describe("a result that needs the owner", () => {
     await waitFor(() => expect(feed.decide).toHaveBeenCalledWith(task, task.decisions[0], "reject", "Make it blue"));
   });
 
+  it("asks before a push, and shows where the result went", async () => {
+    const feed = feedOf();
+    const task = waiting({ kind: "push_approval", action: "push_result", reason: "Lana pushes it to github.com/me/app as its own branch lana/td-2-dashboard.", choices: ["approve", "keep"] });
+    const { unmount } = render(<DecisionCard feed={feed} task={task} decision={task.decisions[0]!} />);
+    expect(screen.getByRole("heading", { name: "Push the result?" })).toBeTruthy();
+    expect(screen.getByText(/lana\/td-2-dashboard/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Not now" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Push" }));
+    await waitFor(() => expect(feed.decide).toHaveBeenCalledWith(task, task.decisions[0], "approve", ""));
+    unmount();
+
+    const branch = { remote: "origin", branch: "lana/td-2-dashboard", candidate_ref: "abc" };
+    const pushed = done({ pushed: [{ ...branch, url: "https://github.com/me/app/pull/7", pull_request: true }] });
+    const view = render(<InlineTaskCard feed={feed} task={pushed} onViewGraph={vi.fn()} />);
+    expect(screen.getByText(/Pushed to origin\/lana\/td-2-dashboard/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Pull request" }).getAttribute("href")).toBe("https://github.com/me/app/pull/7");
+    expect(screen.queryByRole("button", { name: "Push" })).toBeNull();
+    view.unmount();
+
+    const later = done({ allowed_actions: ["reopen", "use_result", "push_result"], pushed: [{ ...branch, candidate_ref: "old", url: "javascript:alert(1)" }] });
+    render(<InlineTaskCard feed={feed} task={later} onViewGraph={vi.fn()} />);
+    expect(screen.getByText(/An earlier result is pushed to/)).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Push" }));
+    await waitFor(() => expect(feed.act).toHaveBeenCalledWith(later, { action: "push_result" }));
+  });
+
   it("asks what should change in the plan", async () => {
     const feed = feedOf();
     const task = waiting({ kind: "plan_approval", action: "approve_plan", choices: ["approve", "revise_plan", "cancel"] });

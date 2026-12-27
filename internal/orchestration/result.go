@@ -127,6 +127,10 @@ func (s *Service) deliverResult(ctx context.Context, t *Task, policy GitPolicy, 
 	branch := s.workspace.branchName(ctx, dir)
 	if answer == "" && !policy.DirectIntegrate {
 		remote := s.workspace.hasRemote(ctx, dir)
+		if remote && policy.pushes() && policy.Deliver == "" && s.workspace.pushRemote(ctx, dir) != "" {
+			t.ResultPlace = resultOnBranch // It goes to the remote instead, see pushResult.
+			return nil
+		}
 		if policy.Deliver == deliverAsk || t.Autonomy == AutonomyAskFirst && !t.ownerApproved() || remote {
 			reason := "It goes into the folder on this laptop."
 			if branch != "" {
@@ -186,7 +190,7 @@ func (s *Service) holdResult(t *Task, nodeID string, err error, stages []Stage, 
 	t.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
 	t.Reason = b.reason
 	event := "git.integration_blocked"
-	if b.kind == resultApproval {
+	if b.kind == resultApproval || b.kind == pushApproval {
 		event = "decision.requested"
 	}
 	*events = append(*events, taskEvent(t.Scope, *t, event, "system", map[string]any{"reason": b.reason, "decision_id": dec.ID, "kind": b.kind}, now))
@@ -209,7 +213,7 @@ func (t *Task) reworkResult(from, note string, files []string, now time.Time) bo
 	n.ResumeRef = from
 	n.ScopePaths = nil // The change may be in the files of another step.
 	for i := range t.Decisions {
-		if d := &t.Decisions[i]; d.Kind == resultApproval || d.Kind == gitIntegration {
+		if d := &t.Decisions[i]; d.Kind == resultApproval || d.Kind == gitIntegration || d.Kind == pushApproval {
 			d.Status = "invalidated" // They were about the earlier result.
 		}
 	}

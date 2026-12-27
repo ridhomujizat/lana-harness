@@ -54,6 +54,7 @@ export const TASK_ACTIONS = [
   "request_evidence",
   "use_result",
   "undo_result",
+  "push_result",
 ] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 
@@ -226,6 +227,8 @@ export interface Task extends ReviewFields {
   result_place: "" | "project" | "branch";
   /* The parts of a result in a folder that holds many repositories. */
   result_repos: { repo: string; branch: string; files: string[] }[];
+  /* The branches Lana pushed for this task. */
+  pushed: { repo: string; remote: string; branch: string; url: string; pull_request: boolean; current: boolean }[];
   changed_files: string[];
   changed_added?: number;
   changed_deleted?: number;
@@ -596,6 +599,8 @@ const DECISION_TITLE: Record<string, string> = {
   resolve_restart_interruption: "Lana restarted during this step",
   resolve_git_integration: "The result could not be added",
   use_result: "Result is ready",
+  push_result: "Push the result?",
+  push_failed: "The result is not on the remote yet",
   save_owner_changes: "You have unsaved changes",
   resolve_result_conflict: "You and the agents changed the same lines",
   resolve_candidate_conflict: "Two steps changed the same lines",
@@ -621,7 +626,11 @@ const CHOICE_LABEL: Record<string, string> = {
   repair: "Let an agent combine them",
 };
 
-const RESULT_CHOICE: Record<string, string> = { approve: "Use this result", reject: "Ask for changes" };
+/* What a choice means for one kind of decision. */
+const KIND_CHOICE: Record<string, Record<string, string>> = {
+  result_approval: { approve: "Use this result", reject: "Ask for changes" },
+  push_approval: { approve: "Push" },
+};
 
 function normalizeDecision(value: unknown): TaskDecision {
   const r = rec(value);
@@ -645,7 +654,7 @@ function normalizeDecision(value: unknown): TaskDecision {
          same agent again, so the button would not do what it says. */
       .filter((item) => item !== "reassign")
       .map((item) => {
-        if (typeof item === "string") return { id: item, label: (r.kind === "result_approval" ? RESULT_CHOICE[item] : undefined) ?? CHOICE_LABEL[item] ?? item, detail: "" };
+        if (typeof item === "string") return { id: item, label: KIND_CHOICE[str(r.kind)]?.[item] ?? CHOICE_LABEL[item] ?? item, detail: "" };
         const c = rec(item);
         return { id: str(c.id, c.value), label: str(c.label, c.title, c.id), detail: str(c.detail, c.description) };
       }),
@@ -745,6 +754,14 @@ export function normalizeTask(value: unknown): Task {
     workspace: str(r.workspace),
     result_place: r.result_place === "project" || r.result_place === "branch" ? r.result_place : "",
     result_repos: list(r.result_repos).map(rec).map((p) => ({ repo: str(p.repo), branch: str(p.branch), files: texts(p.files) })),
+    pushed: list(r.pushed).map(rec).map((p) => ({
+      repo: str(p.repo),
+      remote: str(p.remote),
+      branch: str(p.branch),
+      url: /^https?:\/\//.test(str(p.url)) ? str(p.url) : "",
+      pull_request: p.pull_request === true,
+      current: str(p.candidate_ref) === str(r.candidate_ref),
+    })),
     changed_files: texts(r.changed_files),
     ...(typeof r.changed_added === "number" && Number.isFinite(r.changed_added) ? { changed_added: r.changed_added } : {}),
     ...(typeof r.changed_deleted === "number" && Number.isFinite(r.changed_deleted) ? { changed_deleted: r.changed_deleted } : {}),

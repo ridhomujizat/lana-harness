@@ -3294,7 +3294,7 @@ func (s *Service) finalizeVerifiedChangesAndGit(ctx context.Context, task *Task,
 	// A retry must reuse the exact combined candidate recorded before the failed integration.
 	if len(task.Decisions) > 0 {
 		d := task.Decisions[len(task.Decisions)-1]
-		if (d.Kind == gitIntegration || d.Kind == resultApproval) && d.Status == "resolved" && d.CandidateRef != "" && d.CandidateRef == task.CandidateRef {
+		if (d.Kind == gitIntegration || d.Kind == resultApproval || d.Kind == pushApproval) && d.Status == "resolved" && d.CandidateRef != "" && d.CandidateRef == task.CandidateRef {
 			candPath, candBranch, candRef = task.CandidateWorktree, task.CandidateBranch, d.CandidateRef
 		}
 	}
@@ -3404,6 +3404,9 @@ func (s *Service) finalizeVerifiedChangesAndGit(ctx context.Context, task *Task,
 		}
 	}
 	if err := s.deliverResult(ctx, task, settings.Git, task.checkCommands(), events, now); err != nil {
+		return err
+	}
+	if err := s.pushResult(ctx, task, settings, false, events, now); err != nil {
 		return err
 	}
 	if settings.Git.CleanupWorktrees && task.IntegratedRef != "" {

@@ -48,16 +48,16 @@ const LIMITS: LimitField[] = [
 const GIT: { key: string; label: string; hint?: string }[] = [
   { key: "isolate_worktrees", label: "Give each agent its own worktree", hint: "Agents then never write in the same files." },
   { key: "auto_commit", label: "Commit verified changes" },
-  { key: "auto_push", label: "Push the branch" },
-  { key: "create_pr", label: "Open a pull request" },
+  { key: "auto_push", label: "Push the result", hint: "To a new branch of its own, never to your branch. Auto asks you first, Full auto does not." },
+  { key: "create_pr", label: "Open a pull request", hint: "Pushes the result too. On GitHub, with your own gh sign-in." },
   { key: "cleanup_worktrees", label: "Remove finished worktrees", hint: "Only clean worktrees a task made and that are merged." },
 ];
 
 /* What happens to a finished result (GitPolicy.deliver). "always" is the older
    direct_integrate switch, which also counts for a repository with a remote. */
 const DELIVER: { value: string; label: string; hint: string }[] = [
-  { value: "", label: "Automatic", hint: "Adds it to your files. Asks first when the repository has a remote, or when tasks ask first." },
-  { value: "always", label: "Always add it", hint: "Also in a repository with a remote. Nothing is pushed." },
+  { value: "", label: "Automatic", hint: "Adds it to your files. Asks first when the repository has a remote, or when tasks ask first. With push on, a repository with a remote gets the new branch instead." },
+  { value: "always", label: "Always add it", hint: "Also in a repository with a remote." },
   { value: "ask", label: "Ask me first", hint: "Every result waits for you." },
   { value: "keep", label: "Keep it apart", hint: "The result stays outside your files until you use it." },
 ];

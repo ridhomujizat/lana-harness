@@ -157,7 +157,7 @@ func (t *orchestrationTool) decide(ctx context.Context, scope orchestration.Scop
 		return orchestration.Task{}, fmt.Errorf("this task has more than one pending decision; give decision_id: %s", list)
 	}
 	d := open[0]
-	if d.Kind == "publish_approval" {
+	if d.Kind == "publish_approval" || d.Kind == "push_approval" {
 		return orchestration.Task{}, errors.New("the owner must approve publishing on the task card, not in chat")
 	}
 	if t.said == nil {

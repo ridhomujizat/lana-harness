@@ -302,6 +302,12 @@ func (s *Service) deliverRoot(ctx context.Context, t *Task, policy GitPolicy, co
 			detached = append(detached, p.Repo)
 		}
 	}
+	if answer == "" && !policy.DirectIntegrate && policy.Deliver == "" && policy.pushes() && !slices.ContainsFunc(parts, func(p ResultRepo) bool {
+		return p.Repo == "" || s.workspace.pushRemote(ctx, filepath.Join(t.Workspace, p.Repo)) == ""
+	}) {
+		t.ResultPlace = resultOnBranch // Every part goes to its remote instead, see pushResult.
+		return nil
+	}
 	if answer == "" && !policy.DirectIntegrate && (policy.Deliver == deliverAsk || t.Autonomy == AutonomyAskFirst && !t.ownerApproved() || remote) {
 		reason := "It goes into " + strings.Join(labels, ", ") + " on this laptop."
 		if remote {

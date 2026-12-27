@@ -404,7 +404,7 @@ export function DecisionCard({
   const reason = planApproval ? planSentence(task, label) : decision.reason ? plainReason(decision.reason) : "";
   const uncommitted = planApproval ? decision.uncommitted_files : 0;
 
-  const result = decision.kind === "result_approval" || decision.kind === "git_integration";
+  const result = decision.kind === "result_approval" || decision.kind === "git_integration" || decision.kind === "push_approval";
   /* Asking for changes is useless without the changes, so it asks for them. */
   const changes = planApproval ? "revise_plan" : decision.kind === "result_approval" ? "reject" : "";
   const [asking, setAsking] = useState(false);

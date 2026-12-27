@@ -972,6 +972,7 @@ export const ACTION_LABEL: Record<TaskAction, string> = {
   request_evidence: "Ask for more proof",
   use_result: "Use this result",
   undo_result: "Undo",
+  push_result: "Push",
 };
 
 const EVENT_TEXT: Record<string, string> = {
@@ -1005,6 +1006,7 @@ const EVENT_TEXT: Record<string, string> = {
   "decision.requested": "Asked for a decision",
   "decision.resolved": "Resolved a decision",
   "git.integrated": "Added the result",
+  "git.pushed": "Pushed the result",
   "git.integration_blocked": "Could not add the result",
   "result.combining": "Asked an agent to combine the result with newer changes",
   "result.undone": "Took the result out again",

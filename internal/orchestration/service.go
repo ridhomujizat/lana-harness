@@ -526,14 +526,23 @@ func (s *Service) PatchSettings(ctx context.Context, scope Scope, actor string, 
 
 	// Prevent permission expansion by unprivileged callers (REQ-OR-09, AC-OR-02, AC-OR-16).
 	if len(patch.CallerPermissions) > 0 && patch.Git != nil {
-		if patch.Git.AutoPush && !slices.Contains(patch.CallerPermissions, "git.push") {
+		if patch.Git.AutoPush && !cur.Git.AutoPush && !slices.Contains(patch.CallerPermissions, "git.push") {
 			return ScopeSettings{}, codedErr(ErrPermissionDenied, "forbidden", "caller is not authorized to enable git auto_push", nil)
 		}
-		if patch.Git.CreatePR && !slices.Contains(patch.CallerPermissions, "git.pr") {
+		if patch.Git.CreatePR && !cur.Git.CreatePR && !slices.Contains(patch.CallerPermissions, "git.pr") {
 			return ScopeSettings{}, codedErr(ErrPermissionDenied, "forbidden", "caller is not authorized to enable PR/MR creation", nil)
 		}
 	}
 
+	if patch.Git != nil && patch.Git.pushes() && !cur.Git.pushes() && !ownerAction(actor) {
+		return ScopeSettings{}, codedErr(ErrForbidden, "forbidden", "only the owner turns on push, in the task settings", nil)
+	}
+	// With push on, Full auto sends results out without a question. An agent must
+	// not turn that on, also not from an instruction in a chat.
+	if patch.Autonomy != nil && *patch.Autonomy == AutonomyFullAuto && cur.Autonomy != AutonomyFullAuto && cur.Git.pushes() &&
+		(len(patch.CallerPermissions) > 0 && !slices.Contains(patch.CallerPermissions, "git.push") || !ownerAction(actor)) {
+		return ScopeSettings{}, codedErr(ErrForbidden, "forbidden", "Full auto pushes without asking here, so the owner turns it on in the task settings, not in chat", nil)
+	}
 	if patch.Autonomy != nil {
 		if !ValidAutonomy(*patch.Autonomy) {
 			return ScopeSettings{}, codedErr(ErrInvalidInput, "invalid_autonomy", fmt.Sprintf("approval mode must be ask_first, auto or full_auto, got %q", *patch.Autonomy), nil)

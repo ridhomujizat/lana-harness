@@ -63,6 +63,7 @@ export function TaskResult({ feed, task, onFiles, compact }: { feed: TaskFeed; t
   /* The Workbench knows folders, not projects. */
   const place = feed.scope?.kind === "workbench" ? "folder" : "project";
   const inProject = task.result_place === "project";
+  const canPush = task.allowed_actions.includes("push_result");
   const canUse = task.allowed_actions.includes("use_result");
   if (!inProject && !canUse) return null;
   const act = async (action: TaskAction) => {
@@ -85,6 +86,19 @@ export function TaskResult({ feed, task, onFiles, compact }: { feed: TaskFeed; t
         <span>
           {count + (repos.length ? " in " + repos.join(", ") : "") + (inProject ? "" : " · not in your " + place + " yet")}
         </span>
+        {task.pushed.map((p) => (
+          <span key={p.repo}>
+            {(p.current ? "Pushed" : "An earlier result is pushed") + (p.repo ? " " + p.repo : "") + " to " + p.remote + "/" + p.branch}
+            {p.url ? (
+              <>
+                {" · "}
+                <a href={p.url} target="_blank" rel="noreferrer">
+                  {p.pull_request ? "Pull request" : "Open on the web"}
+                </a>
+              </>
+            ) : null}
+          </span>
+        ))}
       </div>
       <div className="tk-result-acts">
         {canUse ? (
@@ -96,6 +110,18 @@ export function TaskResult({ feed, task, onFiles, compact }: { feed: TaskFeed; t
         {onFiles && mainFile(task.changed_files) ? (
           <Button size="sm" icon="files" onClick={onFiles}>
             Files
+          </Button>
+        ) : null}
+        {canPush ? (
+          <Button
+            size="sm"
+            icon="upload"
+            data-tip="Push it to the remote as a new branch"
+            loading={busy === "push_result"}
+            disabled={Boolean(busy)}
+            onClick={() => void act("push_result")}
+          >
+            Push
           </Button>
         ) : null}
         {task.allowed_actions.includes("undo_result") ? (

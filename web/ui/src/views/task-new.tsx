@@ -22,7 +22,7 @@ import "../styles/pages/tasks.css";
 export const AUTONOMY_OPTIONS: { value: Autonomy; label: string; hint: string }[] = [
   { value: "ask_first", label: "Ask first", hint: "You approve the plan before anything runs." },
   { value: "auto", label: "Auto", hint: "Work starts at once. Sensitive actions still ask you." },
-  { value: "full_auto", label: "Full auto", hint: "Runs within the permissions and budgets you already gave." },
+  { value: "full_auto", label: "Full auto", hint: "Like Auto. It also pushes without asking when push is on in the task settings." },
 ];
 
 /* The address of a model, as in every other model picker. */

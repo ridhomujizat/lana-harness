@@ -515,7 +515,7 @@ type Decision struct {
 	TaskID           string     `json:"task_id"`
 	NodeID           string     `json:"node_id,omitempty"`
 	AttemptID        string     `json:"attempt_id,omitempty"`
-	Kind             string     `json:"kind"` // plan_approval|gate_approval|publish_approval|dependency_lost|budget_exhausted|reconcile_uncertain|tool_unavailable|escalation|scope_expansion|no_applicable_steps
+	Kind             string     `json:"kind"` // plan_approval|gate_approval|publish_approval|push_approval|dependency_lost|budget_exhausted|reconcile_uncertain|tool_unavailable|escalation|scope_expansion|no_applicable_steps
 	Action           string     `json:"action"`
 	Reason           string     `json:"reason"`
 	AffectedOutput   string     `json:"affected_output,omitempty"`
@@ -577,6 +577,8 @@ type Task struct {
 	ResultPlace           string         `json:"result_place,omitempty"`   // project|branch: where the result of a Done task is
 	ResultRepos           []ResultRepo   `json:"result_repos,omitempty"`   // the parts of a result in a folder with many repositories
 	UndoneRef             string         `json:"undone_ref,omitempty"`     // commit that reverted the result
+	ResultRemote          bool           `json:"result_remote,omitempty"`  // the result can be pushed
+	Pushed                []PushedResult `json:"pushed,omitempty"`         // branches that Lana pushed for this task
 	ResultRepairs         int            `json:"result_repairs,omitempty"` // times an agent combined the result with newer project files
 	CandidateWorktree     string         `json:"candidate_worktree,omitempty"`
 	CandidateBranch       string         `json:"candidate_branch,omitempty"`

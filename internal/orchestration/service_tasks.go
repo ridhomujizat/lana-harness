@@ -57,7 +57,7 @@ type TaskActionRequest struct {
 	DoneWhen          []DoneWhenItem    `json:"done_when,omitempty"`
 	CommandID         string            `json:"command_id,omitempty"`
 	ExpectedRevision  int               `json:"expected_revision"`
-	Action            string            `json:"action"` // start|move|revise_plan|skip|steer|take_over|give_back|stop_attempt|retry|cancel|reopen|record_check|record_artifact|git_commit|git_integrate|git_cleanup|chat_revise|use_result|undo_result
+	Action            string            `json:"action"` // start|move|revise_plan|skip|steer|take_over|give_back|stop_attempt|retry|cancel|reopen|record_check|record_artifact|git_commit|git_integrate|git_cleanup|chat_revise|use_result|undo_result|push_result
 	StageID           string            `json:"stage_id,omitempty"`
 	NodeID            string            `json:"node_id,omitempty"`
 	AttemptID         string            `json:"attempt_id,omitempty"`
@@ -1478,6 +1478,17 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			"nodes":         targets,
 		}, now))
 
+	case "push_result":
+		if !ownerAction(actor) {
+			mu.Unlock()
+			return Task{}, codedErr(ErrForbidden, "forbidden", "only the owner may push a result", nil)
+		}
+		var err error
+		if dispatchAfter, err = s.pushNow(ctx, &task, actor, stages, &events, now); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+
 	case "use_result", "undo_result":
 		if !ownerAction(actor) {
 			mu.Unlock()
@@ -1811,7 +1822,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		return Task{}, codedErr(ErrInvalidInput, "invalid_choice", fmt.Sprintf("response %q is not in allowed choices %v", req.Response, dec.Choices), nil)
 	}
 	ownerOnly := dec.Kind == "plan_approval" || dec.Kind == "gate_approval" || dec.Kind == "publish_approval" || dec.Kind == "reconcile_uncertain" ||
-		dec.Kind == resultApproval || req.Response == "save" || req.Response == "keep"
+		dec.Kind == resultApproval || dec.Kind == pushApproval || req.Response == "save" || req.Response == "keep"
 	// The owner's linked laptops may answer a plan approval, no other owner decision.
 	linkedPlan := dec.Kind == "plan_approval" && strings.HasPrefix(actor, "peer:")
 	if (ownerOnly || req.Response == "waive" || req.Response == "accept") && !ownerAction(actor) && !linkedPlan {
@@ -1913,7 +1924,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 			task.DependsOnTasks = slices.DeleteFunc(task.DependsOnTasks, func(id string) bool { return slices.Contains(lost, id) })
 		}
 		// These decisions come after the last step, so only the ending runs again.
-		finishOnly := dec.Kind == "publish_approval" || dec.Kind == "gate_approval" || dec.Kind == gitIntegration || dec.Kind == resultApproval
+		finishOnly := dec.Kind == "publish_approval" || dec.Kind == "gate_approval" || dec.Kind == gitIntegration || dec.Kind == resultApproval || dec.Kind == pushApproval
 		if dec.NodeID != "" {
 			if nIdx := findNodeIndex(task.Plan.Nodes, dec.NodeID); nIdx >= 0 {
 				if req.Response == "reassign" && req.ChoiceOverride != "" {
@@ -2142,6 +2153,9 @@ func (s *Service) computeAllowedActions(t Task) []string {
 		}
 		if t.State == TaskDone && t.IntegratedRef != "" {
 			actions = append(actions, "undo_result")
+		}
+		if t.canPush() {
+			actions = append(actions, "push_result")
 		}
 		return actions
 	}
