@@ -1164,6 +1164,7 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 				return Task{}, err
 			}
 		}
+		stepsChanged := len(changedStepIDs) > 0 || !slices.EqualFunc(task.Plan.Nodes, newPlan.Nodes, func(a, b PlanNode) bool { return a.ID == b.ID })
 		task.Plan = newPlan
 		for _, id := range changedStepIDs {
 			InvalidateEvidenceForNode(&task, id, now)
@@ -1183,10 +1184,13 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		if sentBack && task.State == TaskTodo {
 			task.askPlanApproval(scope, stages, &events, now, "", 0)
 		}
-		if len(changedStepIDs) > 0 && task.State == TaskNeedsInput && pendingDecisionID(task) == "" {
-			// The owner says what a stopped or finished step should do instead.
+		if stepsChanged && task.State == TaskNeedsInput && pendingDecisionID(task) == "" {
+			// The owner says what a stopped, failed or finished step should do instead.
 			task.State = TaskQueued
-			task.StageID = task.Plan.Nodes[findNodeIndex(task.Plan.Nodes, changedStepIDs[0])].StageID
+			task.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
+			if len(changedStepIDs) > 0 {
+				task.StageID = task.Plan.Nodes[findNodeIndex(task.Plan.Nodes, changedStepIDs[0])].StageID
+			}
 			task.ReturnStageID, task.Reason = "", ""
 		}
 		if task.State == TaskRunning || task.State == TaskQueued || task.State == TaskReviewing {
@@ -2643,6 +2647,9 @@ func (s *Service) applyPlanStepEdit(
 		if old.ProfileID != converted.ProfileID || newModel {
 			// The model belonged to the agent that had the step before.
 			old.ProviderID, old.ModelID, old.Effort = converted.ProviderID, converted.ModelID, converted.Effort
+		}
+		if old.ProfileID != converted.ProfileID {
+			old.AccountRef, old.AccountLabel, old.AssignmentReason = "", "", "" // So did its account.
 		}
 		old.ProfileID = converted.ProfileID
 		old.ChoiceID = converted.ChoiceID

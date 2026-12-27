@@ -1119,3 +1119,45 @@ func TestStoppedStepSaysWhoStoppedIt(t *testing.T) {
 		}
 	}
 }
+
+// The owner gives a failed step to another agent, or puts a new step in its
+// place. The account of the earlier agent must not come along, and the task
+// goes on once its question is gone.
+func TestFailedStepGoesOnWithAnotherAgent(t *testing.T) {
+	for name, req := range map[string]TaskActionRequest{
+		"other agent": {Steps: []ActivationStep{{ID: "icon", Profile: "codex"}}},
+		"new step":    {Steps: []ActivationStep{{ID: "icon2", Title: "Icon", Goal: "Icon", Kind: "work", Profile: "codex"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTaskActionService(t, NewAdapterRegistry(), false)
+			scope := taskActionScope(t, s)
+			saveReviewB(t, s, Task{
+				ID: "task", Title: "task", Scope: scope, ProjectID: scope.ProjectID, State: TaskNeedsInput,
+				StageID: StageNeedYou, ReturnStageID: StageInProgress, Revision: 1, PlanRevision: 1, Autonomy: AutonomyAuto, Coordinator: "claude-code",
+				Plan: Plan{Revision: 1, Nodes: []PlanNode{
+					{ID: "core", Kind: "work", Title: "Core", Goal: "Core", Assignee: "claude-code", ProfileID: "claude-code", StageID: StageInProgress, State: NodePending},
+					{ID: "icon", Kind: "work", Title: "Icon", Goal: "Icon", Assignee: "antigravity", ProfileID: "antigravity", ProviderID: "antigravity", ModelID: "gemini", AccountRef: "agy-one", AccountLabel: "antigravity", AssignmentReason: "saved", StageID: StageInProgress, State: NodeNeedsInput},
+				}},
+				Decisions: []Decision{{ID: "d", TaskID: "task", NodeID: "icon", Kind: "escalation", Choices: []string{"retry", "cancel"}, Status: "pending"}},
+			})
+			req.Action, req.ExpectedRevision = "revise_plan", 1
+			got, err := s.PerformTaskAction(t.Context(), scope, "task", "default", req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name == "new step" {
+				// The old step goes away in a second call, as the lead did it.
+				if got, err = s.PerformTaskAction(t.Context(), scope, "task", "default", TaskActionRequest{Action: "revise_plan", ExpectedRevision: got.Revision, RemoveSteps: []string{"icon"}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got.State != TaskQueued || got.StageID != StageInProgress || pendingDecisionID(got) != "" {
+				t.Fatalf("the task still waits: %s in %s %+v", got.State, got.StageID, got.Decisions)
+			}
+			n := got.Plan.Nodes[len(got.Plan.Nodes)-1]
+			if n.ProfileID != "codex" || n.AccountRef != "" || n.AccountLabel != "" || n.AssignmentReason != "" {
+				t.Fatalf("the step keeps the old account: %+v", n)
+			}
+		})
+	}
+}
