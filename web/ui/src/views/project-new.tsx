@@ -10,7 +10,6 @@ import {
   getFolderInfo,
   listFolderCandidates,
   PROJECT_COLORS,
-  PROJECT_ICONS,
 } from "../api/projects";
 import type {
   CreateProjectInput,
@@ -35,6 +34,7 @@ import { FolderPicker } from "./agent-folder";
 import { displayLabel } from "./agent-label";
 import { agoLabel } from "./agent-common";
 import { gr8rColor } from "./presence";
+import { IconPicker } from "./icon-picker";
 import { ProjectIcon } from "./project-icon";
 
 /* Spec 94 REQ-PJ-022: the New project dialog. Create new makes a folder from
@@ -159,20 +159,7 @@ export interface IconColorPopoverProps {
 export function IconColorPopover({ icon, color, onChange }: IconColorPopoverProps) {
   return (
     <div className="pj-icon-color">
-      <div className="pj-icon-grid" role="group" aria-label="Icons">
-        {PROJECT_ICONS.map((name) => (
-          <button
-            key={name}
-            type="button"
-            className="pj-icon-tile"
-            aria-label={name}
-            aria-pressed={name === icon}
-            onClick={() => onChange({ icon: name, color })}
-          >
-            <Ic name={name} size={17} />
-          </button>
-        ))}
-      </div>
+      <IconPicker value={icon} onPick={(next) => onChange({ icon: next, color })} />
       <div className="pj-color-row" role="group" aria-label="Colors">
         {COLOR_ORDER.map((name) => (
           <button

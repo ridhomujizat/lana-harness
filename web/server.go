@@ -336,6 +336,7 @@ func New(cfg Config) (*Server, error) {
 	s.registerMemoryRoutes()
 	s.registerOverviewRoutes()
 	s.registerAvatarRoutes()
+	s.registerIconRoutes()
 	s.registerSkillRoutes()
 	s.registerDaemonRoutes()
 	s.registerUpdateRoutes()

@@ -19,6 +19,7 @@ import { isArchived, needsYou } from "../views/room-list-row";
 import type { Route } from "./router";
 import { dragRegion, isMacAppShell } from "./shell";
 import { setHidden, useFloatingAgent } from "./floating-agent-store";
+import { SidebarPins, usePinGroups } from "./sidebar-pins";
 
 export const SIDEBAR_KEY = "lana.sidebar";
 /* The Router tree's manual open/closed choice ("open" | "closed"). */
@@ -604,6 +605,10 @@ export function Sidebar({
   const workbenchAttention = useWorkbenchAttention();
   const workflowNeeds = useWorkflowNeedsYou();
   const rooms = useRooms();
+  /* Spec 100: a pinned row that is on screen carries the highlight, and its
+     page above keeps quiet. */
+  const pins = usePinGroups(route, rooms.rows);
+  const pinnedPage = pins.some((group) => group.rows.some((row) => row.active));
   /* Same rule as the Chats "Needs you" filter: active rooms that are waiting
      or have a problem. Archived rooms are not counted. */
   const chatNeeds = rooms.rows.reduce(
@@ -773,7 +778,7 @@ export function Sidebar({
             <SItem
               key={item.key}
               item={item}
-              active={isActive(item, route)}
+              active={isActive(item, route) && !pinnedPage}
               collapsed={collapsed}
               onNavigate={onNavigate}
               {...countFor(item)}
@@ -783,6 +788,9 @@ export function Sidebar({
             return (
               <Fragment key={"section-" + index}>
                 {items}
+                {pins.map((group) => (
+                  <SidebarPins key={group.section} group={group} rail={rail} onNavigate={onNavigate} />
+                ))}
               </Fragment>
             );
           }

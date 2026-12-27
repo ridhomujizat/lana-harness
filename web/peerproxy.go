@@ -58,6 +58,11 @@ func isPeerAllowedRoute(method, rel string) bool {
 		}
 		return false
 
+	case "icons":
+		// Uploaded icons of the laptop's projects, spaces and agents (spec 100).
+		return len(segs) == 1 && method == http.MethodPost ||
+			len(segs) == 2 && (method == http.MethodGet || method == http.MethodHead)
+
 	case "rooms":
 		if len(segs) == 1 {
 			return true

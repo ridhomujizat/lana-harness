@@ -43,6 +43,8 @@ import {
   renameTab,
   renameSpace,
   setSpaceColor,
+  setSpaceIcon,
+  setSpacePinned,
   SPACE_COLORS,
   folderName,
   spaceCwd,
@@ -63,7 +65,6 @@ import {
   type WbShortcut,
   type Status,
   type WbLayout,
-  type WbSpace,
   type WbTab,
 } from "./workbench-model";
 import { taskWorktree, useTaskFolders } from "./workbench-task-folder";
@@ -90,9 +91,11 @@ import { getAntigravity, getClaudeAgent, type AntigravityAccount, type ClaudeAcc
 import { useWorkbenchRestart } from "./workbench-core";
 import { chime, setSoundEnabled, soundEnabled, unlockAudio } from "./workbench-sound";
 import { ManageSpacesDialog } from "./workbench-spaces";
+import { SpaceTile } from "./space-tile";
+import { IconPicker } from "./icon-picker";
 import { WbTasksContext, useWorkbenchTasks } from "./workbench-tasks";
 import { ActionMenu, CloseSpaceDialog, RenameDialog, longPress, type DialogState, type MenuTarget } from "./workbench-actions";
-import { Menu, MenuItem, MenuSeparator } from "../ui/gr8r";
+import { Menu, MenuItem, MenuSeparator, Modal } from "../ui/gr8r";
 import { LAYOUT_MOTION_MS, holdLayout, reducedMotion, withViewTransition } from "../app/layout-motion";
 import { flushSync } from "react-dom";
 import { PaneAccessContext, RemoteControlBar, usePaneAccess, useRemoteControl, type PaneAccess } from "./workbench-remote";
@@ -129,10 +132,14 @@ function readPhone(): boolean {
    App; reading the hash too keeps direct links working before it is passed. */
 function deepLinkDir(prop?: string): string {
   if (prop) return prop;
+  return deepLinkQuery("dir");
+}
+
+function deepLinkQuery(key: string): string {
   const hash = window.location.hash || "";
   const index = hash.indexOf("?");
   if (index < 0) return "";
-  return new URLSearchParams(hash.slice(index + 1)).get("dir") || "";
+  return new URLSearchParams(hash.slice(index + 1)).get(key) || "";
 }
 
 /* ------------------------------------------------------------------ */
@@ -229,15 +236,6 @@ function TabWorktreeCard({ tabId, rect, tab, sessions }: { tabId: string; rect: 
         </div>
       ))}
     </div>
-  );
-}
-
-function SpaceTile({ space, label, size = 22 }: { space: WbSpace; label: string; size?: number }) {
-  const letter = label === "~" ? "~" : label.replace(/^[^\p{L}\p{N}]+/u, "")[0]?.toUpperCase() || "?";
-  return (
-    <span className="wb-tile" style={{ background: space.color, width: size, height: size }}>
-      {letter}
-    </span>
   );
 }
 
@@ -2405,6 +2403,8 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     setPhoneView("space");
   };
   const [manageSpaces, setManageSpaces] = useState(false);
+  /* Spec 100: the space whose icon is being picked. */
+  const [iconFor, setIconFor] = useState<{ spaceId: string; device?: string } | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
   const findSpace = (id: string, on: WorkbenchStore) => on.state.layout.spaces.find((s) => s.id === id);
   const openRenameSpace = (spaceId: string, on: WorkbenchStore = store) => {
@@ -2499,6 +2499,27 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
           >
             New terminal here
           </MenuItem>
+          {/* The sidebar shows this laptop's spaces (spec 100). */}
+          {on === hub.local ? (
+            <MenuItem
+              icon={sp.pinned ? "pin-off" : "pin"}
+              onClick={() => {
+                setMenu(null);
+                on.update((l) => setSpacePinned(l, sp.id, !sp.pinned));
+              }}
+            >
+              {sp.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+            </MenuItem>
+          ) : null}
+          <MenuItem
+            icon="image"
+            onClick={() => {
+              setMenu(null);
+              setIconFor({ spaceId: sp.id, device: on.device });
+            }}
+          >
+            Change icon…
+          </MenuItem>
           <div className="wb-menu-colors" role="group" aria-label="Space colour">
             {SPACE_COLORS.map((c) => (
               <button
@@ -2520,6 +2541,8 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
   };
   const menuStore = hub.store(menu?.device);
   const dialogStore = hub.store(dialog?.device);
+  const iconStore = hub.store(iconFor?.device);
+  const iconSpace = iconFor ? findSpace(iconFor.spaceId, iconStore) : undefined;
   const overlays = (
     <>
       {manageSpaces ? (
@@ -2533,8 +2556,23 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
           onOpen={(id, dev) => openSpace(id, hub.store(dev))}
           onRename={(id, name, dev) => hub.store(dev).update((l) => renameSpace(l, id, name))}
           onColor={(id, color, dev) => hub.store(dev).update((l) => setSpaceColor(l, id, color))}
+          onIcon={(id, icon, dev) => hub.store(dev).update((l) => setSpaceIcon(l, id, icon))}
+          onPin={(id, pinned) => hub.local.update((l) => setSpacePinned(l, id, pinned))}
           onCloseSpaces={(ids, dev) => ids.forEach((id) => closeSpaceNow(id, hub.store(dev)))}
         />
+      ) : null}
+      {iconSpace ? (
+        <Modal title={"Icon of " + spaceLabel(iconSpace, iconStore.state.sessions)} size="sm" onClose={() => setIconFor(null)}>
+          <IconPicker
+            value={iconSpace.icon || ""}
+            device={iconFor?.device}
+            clearLabel="Use the letter"
+            onPick={(icon) => {
+              iconStore.update((l) => setSpaceIcon(l, iconSpace.id, icon));
+              setIconFor(null);
+            }}
+          />
+        </Modal>
       ) : null}
       {menu ? (
         <ActionMenu
@@ -2837,6 +2875,19 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     clearQuery();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per deep-link folder after the layout loads.
   }, [snap.local.loaded, requestedDir]);
+
+  /* Spec 100: #/workbench?space=<id> opens one space, from the sidebar pins. */
+  const requestedSpace = deepLinkQuery("space");
+  useEffect(() => {
+    if (!snap.local.loaded || !requestedSpace) return;
+    window.history.replaceState(null, "", window.location.pathname + window.location.search + "#/workbench");
+    if (!hub.local.state.layout.spaces.some((sp) => sp.id === requestedSpace)) return;
+    setTarget(null);
+    hub.local.update((l) => selectSpace(l, requestedSpace));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- once per link: shows the space it names
+    setPhoneView("space");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per link after the layout loads.
+  }, [snap.local.loaded, requestedSpace]);
 
   /* Sessions in no space. Workbench UX r2 replaces the "N unplaced terminals
      · open here" link with adopting them.

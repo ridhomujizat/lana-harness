@@ -10,6 +10,7 @@ import { Avatar, AVATAR_PX } from "../ui/gr8r";
 import type { AvatarSize } from "../ui/gr8r";
 import { cn } from "../ui/gr8r";
 import { PixelBubble, PixelSprite } from "./pixel-sprite";
+import { iconImageUrl } from "../api/icons";
 import type { SpriteView } from "./pixel-sprite";
 import { useSessionDevice } from "./session-device";
 
@@ -151,21 +152,53 @@ export function resolveAvatar(
   };
 }
 
+/* The avatar itself: the uploaded picture (spec 100), or the pixel sprite. */
+export function AvatarArt({
+  avatar,
+  view,
+  animate,
+  device,
+}: {
+  avatar: AvatarDoc;
+  view?: SpriteView;
+  animate?: boolean;
+  device?: string;
+}) {
+  const picture = avatar.kind === "image" ? iconImageUrl(avatar.image, device) : "";
+  const [failed, setFailed] = useState("");
+  if (picture && failed !== picture) {
+    return (
+      <img
+        className="av-img av-photo"
+        src={picture}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        decoding="async"
+        onError={() => setFailed(picture)}
+      />
+    );
+  }
+  return <PixelSprite sprite={avatar.sprite} view={view} animate={animate} />;
+}
+
 /* The sprite, plus the thought bubble on a large working avatar. */
 function SpriteFace({
   avatar,
   view,
   animate,
   px,
+  device,
 }: {
   avatar: AvatarDoc;
   view: SpriteView;
   animate: boolean;
   px: number | undefined;
+  device?: string;
 }) {
   return (
     <>
-      <PixelSprite sprite={avatar.sprite} view={view} animate={animate} />
+      <AvatarArt avatar={avatar} view={view} animate={animate} device={device} />
       {animate && (px || 0) >= 44 ? <PixelBubble /> : null}
     </>
   );
@@ -203,7 +236,7 @@ export function AgentAvatar({
     let look: CSSProperties | undefined = style;
     let tone = "";
     if (shape) {
-      inner = <SpriteFace avatar={shape.avatar} view={view} animate={animate} px={px} />;
+      inner = <SpriteFace avatar={shape.avatar} view={view} animate={animate} px={px} device={device} />;
       look = { ...style, "--pxc": shape.color } as CSSProperties;
     } else if (!image.failed) {
       inner = <AvatarImage src={image.src} onError={image.onError} />;
@@ -237,7 +270,7 @@ export function AgentAvatar({
         style={{ ...style, "--pxc": shape.color } as CSSProperties}
         {...rest}
       >
-        <SpriteFace avatar={shape.avatar} view={view} animate={animate} px={px} />
+        <SpriteFace avatar={shape.avatar} view={view} animate={animate} px={px} device={device} />
       </Avatar>
     );
   }

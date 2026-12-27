@@ -271,8 +271,15 @@ export function getWorkbenchLayout(device?: string): Promise<unknown> {
   return request("GET", devicePath(device, "/v1/workbench/layout"));
 }
 
+/* Spec 100: sent after this laptop's layout was saved here, so the sidebar
+   pins follow at once. */
+export const WORKBENCH_LAYOUT_EVENT = "lana:workbench-layout";
+
 export function putWorkbenchLayout(layout: unknown, device?: string): Promise<unknown> {
-  return request("PUT", devicePath(device, "/v1/workbench/layout"), layout);
+  return request("PUT", devicePath(device, "/v1/workbench/layout"), layout).then((result) => {
+    if (!device) window.dispatchEvent(new Event(WORKBENCH_LAYOUT_EVENT));
+    return result;
+  });
 }
 
 /* Spec 61 REQ-WP-001, REQ-WP-002: the daemon reads a file a terminal pointed

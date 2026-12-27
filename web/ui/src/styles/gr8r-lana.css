@@ -315,6 +315,199 @@
   margin-top: 2px;
 }
 
+/* lana: the pinned projects, spaces and agents (spec 100). */
+.side-pins-h {
+  padding-right: 4px;
+}
+
+.side-pins-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.side-pins-toggle:hover {
+  color: var(--text);
+}
+
+.side-pins-toggle .chev {
+  color: var(--text-3);
+  transition: transform var(--dur);
+}
+
+.side-pins-toggle .chev.open {
+  transform: rotate(90deg);
+}
+
+.side-pins-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.side-pins-list[hidden] {
+  display: none;
+}
+
+.side-pin {
+  position: relative;
+}
+
+.sitem .pico.side-pin-ico {
+  width: 20px;
+  height: 20px;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+}
+
+.sitem .pico.side-pin-ico .i {
+  color: inherit !important;
+}
+
+.side-pin .sitem .trunc {
+  flex: 1;
+}
+
+.side-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.side-dot.is-needs {
+  background: var(--amber);
+}
+
+.side-dot.is-working {
+  background: var(--green);
+}
+
+.side-dot.is-done {
+  background: var(--blue);
+}
+
+/* The rail keeps the dot on the corner of the icon. */
+.collapsed .side-pin .side-dot {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+}
+
+.side-unpin {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  opacity: 0;
+  transform: translateY(-50%);
+}
+
+.side-pin:hover .side-unpin,
+.side-unpin:focus-visible {
+  opacity: 1;
+}
+
+.side-pin:hover .side-dot {
+  visibility: hidden;
+}
+
+.side-pin:hover .sitem .trunc {
+  margin-right: 14px;
+}
+
+.collapsed .side-unpin {
+  display: none;
+}
+
+.collapsed .side-pin:hover .side-dot {
+  visibility: visible;
+}
+
+/* Touch has no hover: unpin is in the menu of the page itself. */
+@media (hover: none) {
+  .side-unpin {
+    display: none;
+  }
+
+  .side-pin:hover .side-dot {
+    visibility: visible;
+  }
+
+  .side-pin:hover .sitem .trunc {
+    margin-right: 0;
+  }
+
+  .side-pins-h .ibtn {
+    opacity: 1;
+  }
+}
+
+.side-pins-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.side-pins-none {
+  margin: 0;
+  padding: 8px;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+
+/* An uploaded picture on a space tile or an avatar. */
+.wb-tile.is-picture {
+  background: none;
+}
+
+.wb-tile.is-picture img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: contain;
+}
+
+.has-pixel > .av-img.av-photo,
+.av-img.av-photo {
+  border-radius: 28%;
+  clip-path: inset(0 round 28%);
+  object-fit: cover;
+}
+
+.icon-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.icon-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.icon-picker-now {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  box-shadow: 0 0 0 2px var(--accent);
+  object-fit: contain;
+}
+
 @media (max-width: 900px) {
   /* Touch rows in the drawer keep the full row height. */
   .stree-item {

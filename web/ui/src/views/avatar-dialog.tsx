@@ -24,11 +24,11 @@ import {
   Textarea,
 } from "../ui/gr8r";
 import type { ButtonProps, SelectOption } from "../ui/gr8r";
-import { AgentAvatar } from "./agent-avatar";
+import { AgentAvatar, AvatarArt } from "./agent-avatar";
+import { UploadPictureButton } from "./icon-picker";
 import { choiceOptions } from "./agent-runtime";
 import { ModelPicker } from "./model-picker";
 import type { ModelOption } from "./model-picker";
-import { PixelSprite } from "./pixel-sprite";
 
 /* Spec 62: the avatar dialog. The owner shapes the agent's pixel character:
    Randomize, pick each part, recolor, or ask a model to pick parts from a
@@ -39,7 +39,7 @@ import { PixelSprite } from "./pixel-sprite";
 export const HISTORY_LIMIT = 10;
 export const PROMPT_LIMIT = 500;
 
-export type ResultSource = "current" | "default" | "random" | "parts" | "model" | "local";
+export type ResultSource = "current" | "default" | "random" | "parts" | "model" | "local" | "upload";
 
 export interface AvatarResult {
   avatar: AvatarDoc;
@@ -467,7 +467,7 @@ export function AvatarDialog({
             data-testid="avatar-preview"
           >
             {current ? (
-              <PixelSprite sprite={current.avatar.sprite} view="full" animate />
+              <AvatarArt avatar={current.avatar} view="full" animate />
             ) : (
               <span className="avatar-dialog-empty">?</span>
             )}
@@ -500,6 +500,17 @@ export function AvatarDialog({
                 disabled={running || index < 0 || index >= history.length - 1}
                 onClick={() => setIndex((value) => Math.min(history.length - 1, value + 1))}
               />
+              {current ? (
+                <UploadPictureButton
+                  fit="cover"
+                  className="btn btn-secondary"
+                  disabled={locked}
+                  onError={setError}
+                  onUploaded={(image) =>
+                    push({ avatar: { kind: "image", image, sprite: current.avatar.sprite }, model: "", source: "upload" })
+                  }
+                />
+              ) : null}
             </div>
             {current ? (
               <div className="avatar-dialog-sizes" aria-hidden="true">
@@ -540,7 +551,9 @@ export function AvatarDialog({
               <legend className="avatar-dialog-label">Parts</legend>
               {!parts && current ? (
                 <p className="avatar-dialog-hint">
-                  This character was drawn by a model. Randomize or pick a part to start from parts.
+                  {current.avatar.kind === "image"
+                    ? "This is your picture. Randomize to go back to a pixel character."
+                    : "This character was drawn by a model. Randomize or pick a part to start from parts."}
                 </p>
               ) : null}
               <div className="avatar-dialog-part-grid">

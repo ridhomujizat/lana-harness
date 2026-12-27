@@ -1846,6 +1846,11 @@ func (b *webBackend) RoomStates(ctx context.Context) (map[string]core.RoomState,
 	return b.rt.RoomStates(ctx)
 }
 
+// SetRoomPinned implements web.Backend (spec 100 REQ-PIN-003).
+func (b *webBackend) SetRoomPinned(ctx context.Context, room string, at int64) error {
+	return b.rt.SetRoomPinned(ctx, room, at)
+}
+
 // SetRoomArchived implements web.Backend (REQ-ARC-002).
 func (b *webBackend) SetRoomArchived(ctx context.Context, room string, at int64) error {
 	return b.rt.SetRoomArchived(ctx, room, at)

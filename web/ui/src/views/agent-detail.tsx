@@ -40,6 +40,7 @@ import {
   claudeTargetAccount,
   useClaudeAccounts,
 } from "./router/claude-code";
+import { PinAgentItem } from "./chat-archive";
 import { gr8rColor, openCreatedAgentRoom, useRooms } from "./presence";
 import {
   AGENT_ID_HINT,
@@ -1642,6 +1643,11 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
               }}>
                 Duplicate agent
               </MenuItem>
+              <PinAgentItem
+                name={agent.name}
+                pinned={Boolean(byName[agent.name]?.pinned_at)}
+                onDone={() => setActionsOpen(false)}
+              />
               {agent.name !== PROTECTED_AGENT && (
                 <>
                   <MenuSeparator />

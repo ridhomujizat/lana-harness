@@ -179,6 +179,9 @@ type RoomState struct {
 	ReadAt     int64
 	ArchivedAt int64
 	ClearedAt  int64
+	// PinnedAt is when the room was pinned to the sidebar, 0 when it is not
+	// (spec 100).
+	PinnedAt int64
 }
 
 // RoomStateStore is an optional SessionStore extension that stores the archive
@@ -190,6 +193,9 @@ type RoomStateStore interface {
 	// SetRoomArchived stores at as the archive time of room, replacing any
 	// previous value (REQ-ARC-002).
 	SetRoomArchived(ctx context.Context, room string, at int64) error
+	// SetRoomPinned stores at as the pin time of room, 0 to unpin it
+	// (spec 100 REQ-PIN-003).
+	SetRoomPinned(ctx context.Context, room string, at int64) error
 	// SetRoomCleared stores at as the clear time of room and returns the
 	// previous value (REQ-ARC-003).
 	SetRoomCleared(ctx context.Context, room string, at int64) (previous int64, err error)

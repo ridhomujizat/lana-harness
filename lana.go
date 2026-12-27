@@ -2150,6 +2150,19 @@ func (rt *Runtime) SetRoomArchived(ctx context.Context, room string, at int64) e
 	return states.SetRoomArchived(ctx, room, at)
 }
 
+// SetRoomPinned stores a room's sidebar pin time, 0 to unpin it (spec 100
+// REQ-PIN-003). It requires the store to implement core.RoomStateStore.
+func (rt *Runtime) SetRoomPinned(ctx context.Context, room string, at int64) error {
+	if err := rt.closedError(); err != nil {
+		return err
+	}
+	states, ok := rt.store.(core.RoomStateStore)
+	if !ok {
+		return ErrRoomStoreUnsupported
+	}
+	return states.SetRoomPinned(ctx, room, at)
+}
+
 // SetRoomCleared stores a room's clear time and returns the previous value
 // (REQ-ARC-003). It requires the store to implement core.RoomStateStore.
 func (rt *Runtime) SetRoomCleared(ctx context.Context, room string, at int64) (int64, error) {

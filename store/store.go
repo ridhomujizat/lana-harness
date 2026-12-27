@@ -40,7 +40,7 @@ var (
 	ErrInvalidPolicy         = errors.New("invalid policy")
 )
 
-const schemaVersion = 16
+const schemaVersion = 17
 
 var validKinds = map[string]bool{
 	core.KindSessionCreated: true, core.KindTurnStart: true, core.KindTurnEnd: true,
@@ -110,7 +110,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version > schemaVersion {
 		return ErrSchemaTooNew
 	}
-	names := map[int]string{1: "session_log", 2: "session_leases", 3: "session_status_waiting_input", 4: "session_text", 5: "room_reads", 6: "workflows", 7: "calendar", 8: "router", 9: "session_title", 10: "workflow_node_via", 11: "workflow_candidates", 12: "router_call_key", 13: "room_state", 14: "session_project", 15: "orchestration", 16: "orchestration_task_key"}
+	names := map[int]string{1: "session_log", 2: "session_leases", 3: "session_status_waiting_input", 4: "session_text", 5: "room_reads", 6: "workflows", 7: "calendar", 8: "router", 9: "session_title", 10: "workflow_node_via", 11: "workflow_candidates", 12: "router_call_key", 13: "room_state", 14: "session_project", 15: "orchestration", 16: "orchestration_task_key", 17: "room_pinned"}
 	for v := version + 1; v <= schemaVersion; v++ {
 		name := fmt.Sprintf("migrations/%04d_%s.sql", v, names[v])
 		data, err := migrationFS.ReadFile(name)
@@ -873,7 +873,7 @@ func (s *Store) RoomStates(ctx context.Context) (map[string]core.RoomState, erro
 	if err := s.assertOpen(); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT room, read_at, archived_at, cleared_at FROM room_reads")
+	rows, err := s.db.QueryContext(ctx, "SELECT room, read_at, archived_at, cleared_at, pinned_at FROM room_reads")
 	if err != nil {
 		return nil, err
 	}
@@ -882,7 +882,7 @@ func (s *Store) RoomStates(ctx context.Context) (map[string]core.RoomState, erro
 	for rows.Next() {
 		var room string
 		var state core.RoomState
-		if err := rows.Scan(&room, &state.ReadAt, &state.ArchivedAt, &state.ClearedAt); err != nil {
+		if err := rows.Scan(&room, &state.ReadAt, &state.ArchivedAt, &state.ClearedAt, &state.PinnedAt); err != nil {
 			return nil, err
 		}
 		out[room] = state
@@ -896,6 +896,16 @@ func (s *Store) RoomStates(ctx context.Context) (map[string]core.RoomState, erro
 func (s *Store) SetRoomArchived(ctx context.Context, room string, at int64) error {
 	return s.withWrite(ctx, func(conn *sql.Conn) error {
 		_, err := conn.ExecContext(ctx, "INSERT INTO room_reads (room, read_at, archived_at) VALUES (?, 0, ?) ON CONFLICT(room) DO UPDATE SET archived_at = excluded.archived_at", room, at)
+		return err
+	})
+}
+
+// SetRoomPinned implements core.RoomStateStore (spec 100 REQ-PIN-003). It
+// upserts the pin time of a room; 0 unpins it. A row created here keeps
+// read_at 0.
+func (s *Store) SetRoomPinned(ctx context.Context, room string, at int64) error {
+	return s.withWrite(ctx, func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(ctx, "INSERT INTO room_reads (room, read_at, pinned_at) VALUES (?, 0, ?) ON CONFLICT(room) DO UPDATE SET pinned_at = excluded.pinned_at", room, at)
 		return err
 	})
 }

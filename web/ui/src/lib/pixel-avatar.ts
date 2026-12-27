@@ -44,10 +44,14 @@ export interface AvatarParts {
 }
 
 export interface AvatarDoc {
-  kind: "parts" | "drawn";
+  /* "image" is a picture the owner uploaded (spec 100); its sprite is the one
+     shown before, for places that can only draw a sprite. */
+  kind: "parts" | "drawn" | "image";
   parts?: AvatarParts;
   sprite: Sprite;
   prompt?: string;
+  /* "img:<id>" of an image avatar. */
+  image?: string;
 }
 
 export const GRID_W = 16;
@@ -104,6 +108,9 @@ export function isAvatarDoc(value: unknown): value is AvatarDoc {
     return false;
   }
   const doc = value as Partial<AvatarDoc>;
+  if (doc.kind === "image") {
+    return typeof doc.image === "string" && isSprite(doc.sprite);
+  }
   return (doc.kind === "parts" || doc.kind === "drawn") && isSprite(doc.sprite);
 }
 

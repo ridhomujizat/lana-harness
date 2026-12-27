@@ -2016,8 +2016,8 @@ func TestMigrateV12ToV13AddsRoomState(t *testing.T) {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != schemaVersion || schemaVersion != 16 {
-		t.Fatalf("version=%d schemaVersion=%d, want 16", version, schemaVersion)
+	if version != schemaVersion || schemaVersion != 17 {
+		t.Fatalf("version=%d schemaVersion=%d, want 17", version, schemaVersion)
 	}
 	if n := countRows(t, s, "SELECT COUNT(*) FROM pragma_table_info('room_reads') WHERE name IN ('archived_at', 'cleared_at')"); n != 2 {
 		t.Fatalf("room state columns=%d, want 2", n)
@@ -2337,4 +2337,26 @@ func TestCountRoomUnread(t *testing.T) {
 		core.EventDraft{Kind: core.KindQuestionAsked, Payload: map[string]any{"v": 1, "request_id": "q1"}})
 	check(0, 3)
 	check(at, 0)
+}
+
+// Spec 100 REQ-PIN-003: the pin time sits next to the other room state and
+// does not touch it.
+func TestRoomPinned(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTest(t)
+	if err := s.SetRoomArchived(ctx, "dana", 500); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []int64{700, 0} {
+		if err := s.SetRoomPinned(ctx, "dana", at); err != nil {
+			t.Fatal(err)
+		}
+		states, err := s.RoomStates(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := states["dana"]; got != (core.RoomState{ArchivedAt: 500, PinnedAt: at}) {
+			t.Fatalf("state = %+v, want pinned_at %d", got, at)
+		}
+	}
 }
