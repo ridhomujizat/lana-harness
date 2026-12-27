@@ -48,10 +48,11 @@ const (
 type Transcript struct {
 	mu sync.Mutex
 
-	path     string
-	cwd      string
-	offset   int64
-	lastInfo os.FileInfo
+	path           string
+	cwd            string
+	offset         int64
+	lastInfo       os.FileInfo
+	fullTranscript bool
 
 	items   []claudechat.Item
 	index   map[string]int // item id -> position in items
@@ -92,8 +93,10 @@ type rawLine struct {
 	TruncatedFields []string      `json:"truncated_fields"`
 }
 
-// rawToolCall is one tool call of a PLANNER_RESPONSE. Args maps a tool argument
-// name to JSON text held in a string, which decodeToolArgs unwraps.
+// rawToolCall is one tool call of a PLANNER_RESPONSE. In transcript.jsonl Args
+// maps each tool argument name to JSON text held in a string, which
+// decodeToolArgs unwraps. In transcript_full.jsonl Args holds native JSON
+// values, so a JSON string there is the literal value.
 type rawToolCall struct {
 	Name string                     `json:"name"`
 	Args map[string]json.RawMessage `json:"args"`
@@ -109,10 +112,11 @@ type rawMedia struct {
 // working directory, used to relativize file paths in tool summaries.
 func Open(path, cwd string) *Transcript {
 	return &Transcript{
-		path:  path,
-		cwd:   cwd,
-		index: map[string]int{},
-		media: map[string][]mediaRef{},
+		path:           path,
+		cwd:            cwd,
+		fullTranscript: filepath.Base(path) == fullTranscriptFile,
+		index:          map[string]int{},
+		media:          map[string][]mediaRef{},
 	}
 }
 
@@ -279,7 +283,7 @@ func (t *Transcript) ImageBytes(ref string) (string, []byte, bool) {
 }
 
 // conversationDir is the brain/<conversation id> folder three directories above
-// transcript.jsonl.
+// the transcript file (transcript.jsonl or transcript_full.jsonl).
 func conversationDir(transcriptPath string) string {
 	if transcriptPath == "" {
 		return ""
@@ -413,7 +417,7 @@ func (t *Transcript) processPlanner(ln rawLine) {
 // GENERIC result.
 func (t *Transcript) addToolCall(base string, i int, at string, call rawToolCall) {
 	id := fmt.Sprintf("%s-t%d", base, i)
-	decoded, args := decodeToolArgs(call.Args)
+	decoded, args := decodeToolArgs(call.Args, t.fullTranscript)
 	if isFileTool(call.Name) {
 		if abs := absolutePath(args.Path, t.cwd); abs != "" {
 			decoded["file_path"] = abs
@@ -984,12 +988,23 @@ func (t *Transcript) bumpUnknown() {
 	t.metaChanged = true
 }
 
-// decodeToolArgs decodes a tool call's args. Every string value holds JSON text,
-// which is decoded when it parses and kept as the raw string when it does not; a
-// non-string value is kept as it is.
-func decodeToolArgs(rawArgs map[string]json.RawMessage) (map[string]any, toolArgs) {
+// decodeToolArgs decodes a tool call's args. In transcript.jsonl every string
+// value holds JSON text, which is decoded when it parses and kept as the raw
+// string when it does not; a non-string value is kept as it is. In
+// transcript_full.jsonl the values are native JSON, so every value is kept as
+// it is and a string value stays a literal string.
+func decodeToolArgs(rawArgs map[string]json.RawMessage, fullTranscript bool) (map[string]any, toolArgs) {
 	decoded := make(map[string]any, len(rawArgs))
 	for key, raw := range rawArgs {
+		if fullTranscript {
+			var v any
+			if json.Unmarshal(raw, &v) == nil {
+				decoded[key] = v
+			} else {
+				decoded[key] = string(raw)
+			}
+			continue
+		}
 		var s string
 		if json.Unmarshal(raw, &s) == nil {
 			var v any

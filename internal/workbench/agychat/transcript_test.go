@@ -20,6 +20,21 @@ const (
 func writeLines(t *testing.T, lines ...string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "transcript.jsonl")
+	writeTranscript(t, path, lines...)
+	return path
+}
+
+// writeFullLines writes the lines as an uncut transcript_full.jsonl and returns
+// its path.
+func writeFullLines(t *testing.T, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "transcript_full.jsonl")
+	writeTranscript(t, path, lines...)
+	return path
+}
+
+func writeTranscript(t *testing.T, path string, lines ...string) {
+	t.Helper()
 	var b strings.Builder
 	for _, line := range lines {
 		b.WriteString(line)
@@ -28,7 +43,15 @@ func writeLines(t *testing.T, lines ...string) string {
 	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
 		t.Fatalf("write transcript: %v", err)
 	}
-	return path
+}
+
+func inputMap(t *testing.T, it claudechat.Item) map[string]any {
+	t.Helper()
+	var in map[string]any
+	if err := json.Unmarshal(it.Input, &in); err != nil {
+		t.Fatalf("input %s: %v", it.Input, err)
+	}
+	return in
 }
 
 func itemByID(items []claudechat.Item, id string) (claudechat.Item, bool) {
@@ -175,6 +198,170 @@ func TestPermissionFixture(t *testing.T) {
 	meta := tr.Meta()
 	if meta.Context.Used != 2480+8377 || meta.Context.Output != 198 {
 		t.Errorf("context = %+v", meta.Context)
+	}
+}
+
+func TestFullTranscriptNativeArgs(t *testing.T) {
+	longContent := strings.Repeat("0123456789", 850)
+	if len(longContent) <= 8000 {
+		t.Fatalf("long content length = %d, want > 8000", len(longContent))
+	}
+	path := writeFullLines(t,
+		jsonObj(t, map[string]any{
+			"step_index": 0,
+			"source":     "MODEL",
+			"type":       "PLANNER_RESPONSE",
+			"status":     "DONE",
+			"created_at": "2026-12-10T00:00:00Z",
+			"model":      "m",
+			"tool_calls": []map[string]any{
+				{
+					"name": "read_file",
+					"args": map[string]any{"Path": "src/a.txt", "StartLine": 10, "EndLine": 20},
+				},
+				{
+					"name": "write_file",
+					"args": map[string]any{"Path": "src/b.json", "Content": `{"a":1}`, "Overwrite": "true", "Count": "123"},
+				},
+				{
+					"name": "edit_file",
+					"args": map[string]any{
+						"Path": "src/c.go",
+						"Edits": []map[string]any{
+							{"Target": "old1", "Replacement": "new1"},
+							{"Target": "old2", "Replacement": "new2"},
+						},
+					},
+				},
+			},
+		}),
+		jsonObj(t, map[string]any{
+			"step_index": 1,
+			"source":     "MODEL",
+			"type":       "PLANNER_RESPONSE",
+			"status":     "DONE",
+			"created_at": "2026-12-10T00:00:01Z",
+			"model":      "m",
+			"content":    longContent,
+		}),
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	read, ok := itemByID(items, "s0-t0")
+	if !ok {
+		t.Fatalf("read tool missing: %v", idsOf(items))
+	}
+	if read.Name != "Read" || read.Summary == nil || read.Summary.Target != "src/a.txt" || read.Summary.Meta != "lines 10–20" {
+		t.Errorf("read = %+v summary = %+v", read, read.Summary)
+	}
+	readInput := inputMap(t, read)
+	if got := readInput["StartLine"]; got != float64(10) {
+		t.Errorf("read StartLine = %#v, want 10", got)
+	}
+	if got := readInput["EndLine"]; got != float64(20) {
+		t.Errorf("read EndLine = %#v, want 20", got)
+	}
+	if got := readInput["file_path"]; got != "/work/src/a.txt" {
+		t.Errorf("read file_path = %#v", got)
+	}
+
+	write, ok := itemByID(items, "s0-t1")
+	if !ok {
+		t.Fatalf("write tool missing: %v", idsOf(items))
+	}
+	if write.Name != "Write" || write.Summary == nil || write.Summary.Target != "src/b.json" || write.Diff == nil || write.Diff.New != `{"a":1}` {
+		t.Errorf("write = %+v summary = %+v diff = %+v", write, write.Summary, write.Diff)
+	}
+	writeInput := inputMap(t, write)
+	if got := writeInput["Content"]; got != `{"a":1}` {
+		t.Errorf("write Content = %#v, want literal JSON text", got)
+	}
+	if got := writeInput["Overwrite"]; got != "true" {
+		t.Errorf("write Overwrite = %#v, want string \"true\"", got)
+	}
+	if got := writeInput["Count"]; got != "123" {
+		t.Errorf("write Count = %#v, want string \"123\"", got)
+	}
+
+	edit, ok := itemByID(items, "s0-t2")
+	if !ok {
+		t.Fatalf("edit tool missing: %v", idsOf(items))
+	}
+	if edit.Name != "Edit" || edit.Summary == nil || edit.Summary.Target != "src/c.go" || edit.Summary.Meta != "+3 −3" {
+		t.Errorf("edit = %+v summary = %+v", edit, edit.Summary)
+	}
+	if edit.Diff == nil || edit.Diff.Old != "old1\n…\nold2" || edit.Diff.New != "new1\n…\nnew2" {
+		t.Errorf("edit diff = %+v", edit.Diff)
+	}
+
+	assistant, ok := itemByID(items, "s1")
+	if !ok {
+		t.Fatalf("assistant missing: %v", idsOf(items))
+	}
+	if assistant.Kind != "assistant" || assistant.Text != longContent {
+		t.Errorf("assistant text len = %d, want %d", len(assistant.Text), len(longContent))
+	}
+}
+
+func TestFullTranscriptLongReply(t *testing.T) {
+	long := strings.Repeat("abcdefghij", 900) + "middle-marker" + strings.Repeat("klmnopqrst", 900)
+	if len(long) <= 8000 {
+		t.Fatalf("long reply length = %d, want > 8000", len(long))
+	}
+	path := writeFullLines(t, jsonObj(t, map[string]any{
+		"step_index": 0,
+		"source":     "MODEL",
+		"type":       "PLANNER_RESPONSE",
+		"status":     "DONE",
+		"created_at": "2026-12-10T00:00:00Z",
+		"model":      "m",
+		"content":    long,
+	}))
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, ok := itemByID(items, "s0")
+	if !ok {
+		t.Fatalf("assistant missing: %v", idsOf(items))
+	}
+	if it.Text != long || !strings.Contains(it.Text, "middle-marker") {
+		t.Errorf("reply text len = %d, want %d with its middle", len(it.Text), len(long))
+	}
+}
+
+func TestFullTranscriptLongWriteContent(t *testing.T) {
+	long := strings.Repeat("abcdefghij", 900) + "middle-marker" + strings.Repeat("klmnopqrst", 900)
+	if len(long) <= 8000 {
+		t.Fatalf("long content length = %d, want > 8000", len(long))
+	}
+	path := writeFullLines(t, jsonObj(t, map[string]any{
+		"step_index": 0,
+		"source":     "MODEL",
+		"type":       "PLANNER_RESPONSE",
+		"status":     "DONE",
+		"created_at": "2026-12-10T00:00:00Z",
+		"model":      "m",
+		"tool_calls": []map[string]any{
+			{"name": "write_file", "args": map[string]any{"Path": "src/long.txt", "Content": long}},
+		},
+	}))
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, ok := itemByID(items, "s0-t0")
+	if !ok {
+		t.Fatalf("write tool missing: %v", idsOf(items))
+	}
+	if it.Diff == nil || it.Diff.New != long || !strings.Contains(it.Diff.New, "middle-marker") {
+		t.Errorf("write diff len = %d, want %d with its middle", len(it.Diff.New), len(long))
 	}
 }
 

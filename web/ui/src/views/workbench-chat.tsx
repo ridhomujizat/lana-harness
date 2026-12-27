@@ -378,6 +378,22 @@ export function chatCodePath(text: string): string | null {
 
 const OpenFileContext = createContext<((link: string, fallback?: string) => void) | null>(null);
 
+const FILE_SCHEME = /^file:\/\//i;
+
+/* A file:// link's readable path for the title: the scheme is stripped and
+   percent escapes are decoded when they are valid, otherwise the raw text
+   after the scheme is kept. */
+export function pathLinkLabel(path: string): string {
+  const scheme = FILE_SCHEME.exec(path);
+  if (!scheme) return path;
+  const raw = path.slice(scheme[0].length);
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 function PathLink({ path, short, children }: { path: string; short?: string; children: ReactNode }) {
   const open = useContext(OpenFileContext);
   if (!open) return <>{children}</>;
@@ -386,7 +402,7 @@ function PathLink({ path, short, children }: { path: string; short?: string; chi
       role="link"
       tabIndex={0}
       className="wbc-path"
-      title={"Open " + path + " in Files"}
+      title={"Open " + pathLinkLabel(path) + " in Files"}
       onClick={(e) => {
         e.stopPropagation();
         open(path, short);
@@ -400,9 +416,10 @@ function PathLink({ path, short, children }: { path: string; short?: string; chi
   );
 }
 
-const PATH_LINKER: PathLinker = {
+export const PATH_LINKER: PathLinker = {
   match: chatPathMatches,
   code: chatCodePath,
+  url: (href) => (FILE_SCHEME.test(href) ? href : null),
   render: (path, node, key, short) => (
     <PathLink key={key} path={path} short={short}>
       {node}

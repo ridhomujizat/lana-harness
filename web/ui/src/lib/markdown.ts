@@ -1,4 +1,4 @@
-import { createElement as h, memo, useEffect, useRef, useState } from "react";
+import { Fragment, createElement as h, memo, useEffect, useRef, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import { ChartBlock } from "./chart-block";
 import { MermaidBlock } from "./mermaid-block";
@@ -180,12 +180,14 @@ let wikiLinkRenderer: WikiLinkRenderer | null = null;
 
 /* Spec 71: the Workbench chat turns file paths into links that open the
    Files panel. `match` finds paths in plain text, `code` says whether a whole
-   inline code span is one, and `render` wraps the path's node. Set only while
-   one Markdown render runs. */
+   inline code span is one, and `render` wraps the path's node. `url` may turn
+   a link destination the safe schemes refuse into a path for `render`. Set
+   only while one Markdown render runs. */
 export interface PathLinker {
   match: (text: string) => { start: number; end: number; text: string; short?: string }[];
   code: (text: string) => string | null;
   render: (path: string, node: ReactNode, key: string, short?: string) => ReactNode;
+  url?: (href: string) => string | null;
 }
 let pathLinker: PathLinker | null = null;
 let pathLinkSeq = 0;
@@ -294,7 +296,18 @@ function parseInline(
             )
           );
         } else {
-          nodes.push(link.text);
+          const linked = pathLinker?.url ? pathLinker.url(link.url) : null;
+          if (linked && pathLinker) {
+            nodes.push(
+              pathLinker.render(
+                linked,
+                h(Fragment, null, ...parseInline(link.text, depth + 1, false)),
+                "p" + pathLinkSeq++
+              )
+            );
+          } else {
+            nodes.push(link.text);
+          }
         }
         index = link.end;
         continue;

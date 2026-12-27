@@ -131,6 +131,43 @@ func TestTranscriptPath(t *testing.T) {
 	}
 }
 
+func TestTranscriptPathPrefersFull(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".gemini", "antigravity-cli", "brain", uuidA,
+		".system_generated", "logs")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(dir, "transcript.jsonl")
+	if err := os.WriteFile(plain, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := TranscriptPath(home, uuidA); got != plain {
+		t.Errorf("TranscriptPath without full = %q, want %q", got, plain)
+	}
+
+	full := filepath.Join(dir, "transcript_full.jsonl")
+	if err := os.WriteFile(full, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := TranscriptPath(home, uuidA); got != full {
+		t.Errorf("TranscriptPath with full = %q, want %q", got, full)
+	}
+
+	// A directory named transcript_full.jsonl is not a regular file.
+	dirHome := t.TempDir()
+	dirFull := filepath.Join(dirHome, ".gemini", "antigravity-cli", "brain", uuidB,
+		".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.MkdirAll(dirFull, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantPlain := filepath.Join(dirHome, ".gemini", "antigravity-cli", "brain", uuidB,
+		".system_generated", "logs", "transcript.jsonl")
+	if got := TranscriptPath(dirHome, uuidB); got != wantPlain {
+		t.Errorf("TranscriptPath with directory full = %q, want %q", got, wantPlain)
+	}
+}
+
 func TestValidID(t *testing.T) {
 	for _, id := range []string{
 		uuidA,
