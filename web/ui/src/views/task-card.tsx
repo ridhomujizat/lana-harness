@@ -185,7 +185,7 @@ function InlineTaskCardContent({
         <p className="tk-inline-line">{line}</p>
       ) : null}
 
-      {!graphOpen && !decision && <TaskProof mode="chat" feed={feed} task={task} onView={onViewProof ? () => onViewProof(task.id) : undefined} />}
+      {!graphOpen && !decision && (!hasList || !!task.evidence?.length) && <TaskProof mode="chat" feed={feed} task={task} onView={onViewProof ? () => onViewProof(task.id) : undefined} />}
       {feed.stale ? (
         <p className="tk-stale" role="status">
           <Ic name="cloud-off" size={14} />

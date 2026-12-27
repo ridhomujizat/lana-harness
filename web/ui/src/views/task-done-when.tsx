@@ -87,6 +87,9 @@ export function DoneList({ task, feed, labelOf, panel = false }: Props & { panel
   const decision = pendingDecision(task);
   const items = task.done_when ?? [];
   const draft = task.state === "todo" || (decision && isPlanApproval(decision));
+  /* The chat card is only the list. Who wrote an item and how it is checked
+     are on the task page. */
+  const plain = !panel && !draft;
   const lead = task.coordinator ? labelOf(task.coordinator) : "";
   const results = items.some(item => item.status && item.status !== "open");
   const rank = (item: DoneItem) => (states[item.status] ?? states.open)[2];
@@ -101,19 +104,19 @@ export function DoneList({ task, feed, labelOf, panel = false }: Props & { panel
       {ordered.map(item => {
         const [status, icon] = states[item.status] ?? states.open;
         const check = checks.find(c => c.value === item.check.kind);
+        const quiet = plain && item.status !== "not_met" && item.status !== "needs_owner";
         return (
           <div key={item.id} className={"dw-item dw-" + item.status}>
             <Ic name={icon} size={16} />
             <div>
               {item.text}
-              <small>
-                {item.status && item.status !== "open" && <strong>{status}</strong>}
-                {item.status === "open" && <strong>Open</strong>}
-                {(!results || draft) && <span>{author(item, lead)}</span>}{(!results || draft) && item.reason && " · "}
+              {quiet ? <span className="sr-only">{status}</span> : <small>
+                {item.status && <strong>{status}</strong>}
+                {!plain && (!results || draft) && <span>{author(item, lead)}</span>}{!plain && (!results || draft) && item.reason && " · "}
                 {item.reason}
-              </small>
+              </small>}
             </div>
-            {check && <span className="dw-check" data-tip={checkTip(item.check, task.evidence_requests)}>{check.icon}{check.label}</span>}
+            {check && !plain && <span className="dw-check" data-tip={checkTip(item.check, task.evidence_requests)}>{check.icon}{check.label}</span>}
           </div>
         );
       })}

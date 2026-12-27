@@ -161,6 +161,14 @@ describe("Done when", () => {
     expect(screen.getByText("Optional command. Without one, the reviewer checks it.")).toBeTruthy();
   });
 
+  it("shows only the list on the chat card, and why a result is not met", () => {
+    const list = items.map((i, n) => ({ ...i, status: n ? "open" as const : "not_met" as const, reason: n ? "waiting" : "Exit 1" }));
+    render(card(snapshot({ state: "running", done_when: list, evidence_requests: [{ id: "evr_1", kind: "image", description: "The app", node_id: "w", required: true }] }), fake()));
+    for (const item of list) expect(screen.getByText(item.text)).toBeTruthy();
+    expect(screen.getByText("Exit 1", { exact: false })).toBeTruthy();
+    for (const noise of ["From you", "Default", "waiting", "Proof", "Waiting", "Test"]) expect(screen.queryByText(noise)).toBeNull();
+  });
+
   it("edits a draft with provenance and approves the plan in chat", async () => {
     const feed = fake();
     const task = snapshot({
