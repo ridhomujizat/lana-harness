@@ -406,7 +406,7 @@ export function DecisionCard({
 
   const result = decision.kind === "result_approval" || decision.kind === "git_integration" || decision.kind === "push_approval";
   /* Asking for changes is useless without the changes, so it asks for them. */
-  const changes = planApproval ? "revise_plan" : decision.kind === "result_approval" || decision.kind === "gate_approval" ? "reject" : "";
+  const changes = planApproval ? "revise_plan" : ["result_approval", "gate_approval", "step_stopped"].includes(decision.kind) ? "reject" : "";
   const [asking, setAsking] = useState(false);
 
   const answer = async (response: string, comment?: string) => {

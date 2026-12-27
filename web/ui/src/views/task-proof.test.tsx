@@ -387,6 +387,21 @@ it.each([["Try again", "retry"], ["Continue without it", "waive"], ["Cancel task
   }
 );
 
+it("says how a stopped step can go on, and asks for the change", () => {
+  const t = normalizeTask({ ...base, decisions: [{ id: "s", kind: "step_stopped", action: "step_stopped", node_id: "design",
+    reason: "You stopped this step: Design. Nothing runs until you choose.", choices: ["retry", "reject", "cancel"], status: "pending" }] });
+  const f = feed(t);
+  render(<DecisionCard task={t} feed={f} decision={t.decisions[0]!} />);
+  expect(screen.getByText("This step is stopped")).toBeTruthy();
+  expect(screen.getByText(/Nothing runs until you choose/)).toBeTruthy();
+  expect(button("Continue")).toBeTruthy();
+  fireEvent.click(button("Change something"));
+  expect(f.decide).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("What should change?"), { target: { value: "Collapse the sidebar" } });
+  fireEvent.click(button("Change something"));
+  expect(f.decide).toHaveBeenCalledWith(t, t.decisions[0], "reject", "Collapse the sidebar");
+});
+
 it("shows only the proof of the step that a question is about", () => {
   const t = normalizeTask({ ...base,
     evidence_requests: [{ id: "later", kind: "image", description: "the running app", node_id: "later-step" }],

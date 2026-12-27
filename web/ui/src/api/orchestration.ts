@@ -590,6 +590,7 @@ const DECISION_TITLE: Record<string, string> = {
   reconcile_before_retry: "Check what the last attempt did",
   reconcile_after_restart: "Check what the last attempt did",
   approve_gate: "Approve the result",
+  step_stopped: "This step is stopped",
   resolve_failure: "A step failed again",
   dependency_lost: "The task before this one is gone",
   propose_done_when: "Change the Done when list?",
@@ -630,6 +631,7 @@ const CHOICE_LABEL: Record<string, string> = {
 const KIND_CHOICE: Record<string, Record<string, string>> = {
   result_approval: { approve: "Use this result", reject: "Ask for changes" },
   push_approval: { approve: "Push" },
+  step_stopped: { retry: "Continue", reject: "Change something" },
 };
 
 function normalizeDecision(value: unknown): TaskDecision {

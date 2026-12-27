@@ -972,6 +972,9 @@ func TestStoppedStepStartsAgain(t *testing.T) {
 			if stopped.State != TaskNeedsInput || !slices.Contains(stopped.AllowedActions, "retry") {
 				t.Fatalf("after a stop: %s %v", stopped.State, stopped.AllowedActions)
 			}
+			if d := stopped.Decisions; len(d) != 1 || d[0].Kind != stepStopped || d[0].Status != "pending" {
+				t.Fatalf("the owner gets no question: %+v", d)
+			}
 			next.ExpectedRevision = stopped.Revision
 			got, err := s.PerformTaskAction(t.Context(), scope, task.ID, "owner", next)
 			if err != nil {
@@ -980,6 +983,63 @@ func TestStoppedStepStartsAgain(t *testing.T) {
 			if got.State != TaskQueued || got.StageID != StageInProgress || got.Plan.Nodes[0].State != NodePending {
 				t.Fatalf("not started again: %s %s %+v", got.State, got.StageID, got.Plan.Nodes[0])
 			}
+			if got.Decisions[0].Status != "invalidated" {
+				t.Fatalf("the question stays open: %+v", got.Decisions[0])
+			}
 		})
+	}
+}
+
+// The answer to the question of a stopped step reaches the worker, together
+// with a wish that the stopped run did not finish.
+func TestStoppedStepTakesTheAnswer(t *testing.T) {
+	for _, c := range []struct{ answer, comment, note string }{
+		{"retry", "", "Collapse the sidebar"},
+		{"retry", "Green, not blue", "Collapse the sidebar\n\nGreen, not blue"},
+		{"reject", "Green, not blue", "Collapse the sidebar\n\nGreen, not blue"},
+	} {
+		t.Run(c.answer+c.comment, func(t *testing.T) {
+			s := newTaskActionService(t, NewAdapterRegistry(), false)
+			scope := taskActionScope(t, s)
+			task := Task{
+				ID: "task", Title: "task", Scope: scope, ProjectID: scope.ProjectID, State: TaskRunning,
+				StageID: StageInProgress, Revision: 1, PlanRevision: 1, Autonomy: AutonomyAuto, Coordinator: "lana",
+				Plan:     Plan{Revision: 1, Nodes: []PlanNode{{ID: "w", Kind: "work", Title: "Work", Goal: "Work", Assignee: "worker", StageID: StageInProgress, State: NodeRunning, RetryNote: "Collapse the sidebar", ResumeRef: "ref"}}},
+				Attempts: []Attempt{{ID: "att-w", NodeID: "w", TaskID: "task", PlanRevision: 1, State: "running", Executor: "worker", DeviceID: s.LocalDeviceID(), DispatchKey: "dk"}},
+			}
+			saveReviewB(t, s, task)
+			stopped, err := s.PerformTaskAction(t.Context(), scope, task.ID, "owner", TaskActionRequest{Action: "stop_attempt", NodeID: "w", ExpectedRevision: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.ResolveDecision(t.Context(), scope, task.ID, "owner", ResolveDecisionRequest{DecisionID: stopped.Decisions[0].ID, Response: c.answer, Comment: c.comment})
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := got.Plan.Nodes[0]
+			if got.State != TaskQueued || got.StageID != StageInProgress || n.State != NodePending || n.RetryNote != c.note || n.ResumeRef != "ref" {
+				t.Fatalf("after %s: %s %s %+v", c.answer, got.State, got.StageID, n)
+			}
+		})
+	}
+}
+
+// The owner may ask for changes in chat while the approval card is open.
+func TestChangedStepEndsItsApprovalQuestion(t *testing.T) {
+	s := newTaskActionService(t, NewAdapterRegistry(), false)
+	scope := taskActionScope(t, s)
+	task := Task{
+		ID: "task", Title: "task", Scope: scope, ProjectID: scope.ProjectID, State: TaskNeedsInput,
+		StageID: StageNeedYou, ReturnStageID: StageInProgress, Revision: 1, PlanRevision: 1, Autonomy: AutonomyAuto, Coordinator: "lana",
+		Plan:      Plan{Revision: 1, Nodes: []PlanNode{{ID: "design", Kind: "work", Title: "Design", Goal: "Draw", Assignee: "worker", StageID: StageInProgress, State: NodePassed}}},
+		Decisions: []Decision{{ID: "d", TaskID: "task", NodeID: "design", Kind: "gate_approval", Action: "approve_gate", Choices: []string{"approve", "reject", "cancel"}, Status: "pending"}},
+	}
+	saveReviewB(t, s, task)
+	got, err := s.PerformTaskAction(t.Context(), scope, task.ID, "owner", TaskActionRequest{Action: "revise_plan", ExpectedRevision: 1, Steps: []ActivationStep{{ID: "design", Goal: "Draw a sidebar that collapses"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != TaskQueued || got.Decisions[0].Status != "invalidated" || got.Plan.Nodes[0].State != NodePending {
+		t.Fatalf("the changed step does not run: %s %+v %+v", got.State, got.Decisions, got.Plan.Nodes[0])
 	}
 }

@@ -1062,6 +1062,11 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 				stopAttempt(att)
 			}
 		}
+		task.dropStepQuestions(func(id string) bool { return id == node.ID })
+		if task.State == TaskNeedsInput && pendingDecisionID(task) == "" {
+			task.State, task.Reason = TaskQueued, ""
+			task.StageID, task.ReturnStageID = cmp.Or(task.ReturnStageID, findStageByKind(stages, StageInProgress, StageInProgress)), ""
+		}
 		events = append(events, taskEvent(scope, task, "node.skipped", actor, map[string]any{
 			"node_id":       node.ID,
 			"reason":        req.Reason,
@@ -1163,6 +1168,8 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 				task.Plan.Nodes[idx].Reason = "plan revised"
 			}
 		}
+		// A question about the earlier version of a step has its answer now.
+		task.dropStepQuestions(func(id string) bool { return changedSet[id] || !newNodeIDs[id] })
 		task.syncDoneWhen()
 		task.invalidateChangedEvidence()
 		events = append(events, taskEvent(scope, task, "plan.revised", actor, map[string]any{"plan_revision": task.PlanRevision, "reason": req.Reason}, now))
@@ -1170,7 +1177,7 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			task.askPlanApproval(scope, stages, &events, now, "", 0)
 		}
 		if len(changedStepIDs) > 0 && task.State == TaskNeedsInput && pendingDecisionID(task) == "" {
-			// The owner stopped a step and now says what it should do instead.
+			// The owner says what a stopped or finished step should do instead.
 			task.State = TaskQueued
 			task.StageID = task.Plan.Nodes[findNodeIndex(task.Plan.Nodes, changedStepIDs[0])].StageID
 			task.ReturnStageID, task.Reason = "", ""
@@ -1266,6 +1273,7 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			task.State = TaskNeedsInput
 			task.ReturnStageID = task.StageID
 			task.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+			task.askStoppedStep(*att, now)
 		}
 		events = append(events, taskEvent(scope, task, "attempt.stopped", actor, map[string]any{"attempt_id": att.ID, "node_id": att.NodeID}, now))
 
@@ -1317,6 +1325,7 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		}
 		node.State = NodePending
 		node.Reason = ""
+		task.dropStepQuestions(func(id string) bool { return id == node.ID })
 		task.State = TaskQueued
 		task.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
 		events = append(events, taskEvent(scope, task, "node.retried", actor, map[string]any{"node_id": node.ID}, now))
@@ -1870,6 +1879,9 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 			confirmed = &task.Attempts[last]
 		}
 	}
+	if dec.Kind == stepStopped && response == "retry" && strings.TrimSpace(req.Comment) != "" {
+		response = "reject" // It goes on with the owner's note.
+	}
 	switch response {
 	case "waive":
 		dispatch, err := s.waiveEvidence(ctx, &task, *dec, stages, &events, now)
@@ -2047,6 +2059,16 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 				mu.Unlock()
 				return Task{}, codedErr(ErrControlConflict, "cannot_rework", "This task has no step that can change the result. Reopen it with a new plan.", nil)
 			}
+			dispatchAfter = true
+			break
+		}
+		if nIdx := findNodeIndex(task.Plan.Nodes, dec.NodeID); nIdx >= 0 && dec.Kind == stepStopped {
+			n, note := &task.Plan.Nodes[nIdx], req.Comment
+			if n.RetryNote != "" { // The stopped run did not finish this wish.
+				note = n.RetryNote + "\n\n" + note
+			}
+			task.reworkStep(n, note, now)
+			events = append(events, taskEvent(scope, task, "node.retried", actor, map[string]any{"node_id": dec.NodeID}, now))
 			dispatchAfter = true
 			break
 		}

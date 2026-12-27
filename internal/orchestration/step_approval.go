@@ -52,6 +52,31 @@ func (t *Task) askStepApproval(stages []Stage, events *[]Event, now time.Time) b
 	return false
 }
 
+// stepStopped asks how a step that the owner stopped goes on.
+const stepStopped = "step_stopped"
+
+func (t *Task) askStoppedStep(a Attempt, now time.Time) {
+	title := a.NodeID
+	if i := findNodeIndex(t.Plan.Nodes, a.NodeID); i >= 0 && t.Plan.Nodes[i].Title != "" {
+		title = t.Plan.Nodes[i].Title
+	}
+	t.Decisions = append(t.Decisions, Decision{
+		ID: newID("dec"), TaskID: t.ID, NodeID: a.NodeID, AttemptID: a.ID, Kind: stepStopped, Action: stepStopped,
+		Reason:  "You stopped this step: " + title + ". Nothing runs until you choose.",
+		Choices: []string{"retry", "reject", "cancel"}, Status: "pending", CreatedAt: now,
+	})
+}
+
+// dropStepQuestions ends the open questions about steps that start again, go
+// on without the answer or are gone. A takeover ends only when it is given back.
+func (t *Task) dropStepQuestions(about func(nodeID string) bool) {
+	for i := range t.Decisions {
+		if d := &t.Decisions[i]; d.Status == "pending" && d.NodeID != "" && d.Kind != ownerTakeover && about(d.NodeID) {
+			d.Status = "invalidated"
+		}
+	}
+}
+
 // reworkStep sends a finished step back with the owner's note.
 func (t *Task) reworkStep(n *PlanNode, note string, now time.Time) {
 	InvalidateEvidenceForNode(t, n.ID, now)
@@ -59,7 +84,9 @@ func (t *Task) reworkStep(n *PlanNode, note string, now time.Time) {
 		note = "The owner asked for changes to this result."
 	}
 	n.RetryNote = capRunes(RedactSensitive(note), 8000)
-	n.ResumeRef = n.CandidateRef
+	if n.CandidateRef != "" {
+		n.ResumeRef = n.CandidateRef
+	}
 	n.State = NodePending
 	n.Reason = ""
 	t.State = TaskQueued
