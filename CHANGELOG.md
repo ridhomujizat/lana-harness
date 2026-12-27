@@ -7,6 +7,47 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.7.0-beta.1] - 2026-12-27
+
+This version changes the database (schema 14 to 17). An older Lana cannot open the data folder afterwards. The update
+card makes a backup first; before a manual install, copy `~/.lana/lana.db` yourself. For tasks across laptops, update
+every linked laptop.
+
+### Added
+
+- Lana tasks: ask for a result in a project chat or on the project's new Tasks page. The lead agent plans the steps,
+  gives each one to Claude Code, Codex, Antigravity, Command Code or a Lana agent, another agent reviews the work, and
+  the finished result goes to the project folder. You can open it, see its files and undo it.
+- Done when list: your own words say when a task is finished, with a check or proof (text, pictures, video) for each
+  item. What only you can judge waits for you.
+- Need You: questions, approvals and failed steps wait on one card with the reason in plain words. You can also answer
+  in the chat. The chat tells you when its task needs you, is done or failed.
+- Boards: name your own stages and set the agent, model and effort of each one, in Board settings or by asking in chat.
+- When an agent has no quota left, Lana asks whether to wait for the reset, with an automatic continue, or to use
+  another agent.
+- Watch the terminal and the changes of a step in the task, take a step over in the Workbench, or give it to another
+  agent.
+- Run a step or the review on a linked laptop.
+- Push a finished result to its own branch and open a pull request. Both are off until you turn them on.
+- Pin projects, Workbench spaces and agents to the sidebar. Use your own picture as a project icon, a space icon or an
+  agent avatar.
+- Claude Code's background tasks show above the message box.
+- Opening a folder in the Workbench asks which agent to start.
+
+### Changed
+
+- A project chat opens at its newest message, and a new chat knows the project's tasks and other chats.
+- On a Mac, a coding tool that works on a task without permission questions runs in a sandbox: it can write only to
+  the step's folders, the temporary and cache folders, and its own data. Command Code can only work on tasks on a Mac.
+
+### Fixed
+
+- A Claude Code chat no longer stays silent, or answers one message late, after a background command was cut off.
+- A note from Lana, such as the end of a background job, no longer shows as your own message in Claude Code chats, and
+  no longer counts as your instruction.
+- Late terminal replies are no longer typed before the resume line of Switch here in Codex.
+- The Workbench chat view shows whole Antigravity replies.
+
 ## [0.6.0-beta.48] - 2026-12-25
 
 ### Added
