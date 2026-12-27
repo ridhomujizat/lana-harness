@@ -308,6 +308,15 @@ func (s *Service) resolveDoneWhen(ctx context.Context, t *Task, d *Decision, act
 		n.RetryCount = 0
 		if d.Kind == "review_not_converging" {
 			t.ReviewLimit = t.RepairCount + 2
+			before := ancestorNodes(t.Plan, n.ID)
+			if slices.ContainsFunc(t.Plan.Nodes, func(w PlanNode) bool { return w.Kind == "work" && w.State == NodePending && before[w.ID] }) {
+				// The plan changed since the question. The changed step runs as it is now written.
+				n.State, n.Reason = NodePending, ""
+				t.RepairPending = false
+				t.State, t.Reason = TaskQueued, ""
+				t.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
+				return true, true, nil
+			}
 			if !t.queueRepair(n, stages, now) {
 				return true, false, ErrControlConflict
 			}

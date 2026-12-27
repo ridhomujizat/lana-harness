@@ -1048,11 +1048,11 @@ func TestChangedStepEndsItsApprovalQuestion(t *testing.T) {
 // An agent cannot get past the repair limit that way.
 func TestOwnersNewWorkReplacesTheRepair(t *testing.T) {
 	for name, tc := range map[string]struct {
-		actor           string
-		pending, leaves bool
+		actor   string
+		pending bool
 	}{
-		"limit reached":  {actor: "owner", leaves: true},
-		"repair waiting": {actor: "owner", pending: true, leaves: true},
+		"limit reached":  {actor: "owner"},
+		"repair waiting": {actor: "owner", pending: true},
 		"agent":          {actor: "lana"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1079,11 +1079,14 @@ func TestOwnersNewWorkReplacesTheRepair(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !tc.leaves {
+			if tc.actor != "owner" {
 				if got.State != TaskNeedsInput || got.Decisions[0].Status != "pending" || got.ReviewLimit != 2 {
 					t.Fatalf("an agent passed the repair limit: %s %+v limit %d", got.State, got.Decisions, got.ReviewLimit)
 				}
-				return
+				// The owner's answer starts the step as the agent wrote it.
+				if got, err = s.ResolveDecision(t.Context(), scope, task.ID, "owner", ResolveDecisionRequest{DecisionID: "d", Response: "retry"}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if got.State != TaskQueued || pendingDecisionID(got) != "" || got.RepairPending || got.ReviewLimit != 3 {
 				t.Fatalf("the repair goes on: %s %+v pending %v limit %d", got.State, got.Decisions, got.RepairPending, got.ReviewLimit)
