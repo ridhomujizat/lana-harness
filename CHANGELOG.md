@@ -7,6 +7,10 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.7.0-beta.2] - 2026-12-27
+
+Coming from 0.6.0-beta.48 or older? Read the note about the database in 0.7.0-beta.1 first.
+
 ### Added
 
 - `/lana-task` in Claude Code inside the Workbench starts a Lana task, with the work after it or from the conversation.
