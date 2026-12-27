@@ -356,6 +356,14 @@ func TestWorkbenchTaskMCPActionStepSchemaOmitsTitleRequirement(t *testing.T) {
 		}
 		return false
 	}
+	for _, name := range []string{"lana_task_start", "lana_task_action"} {
+		raw, _ := json.Marshal(schemaFor(name))
+		for _, field := range []string{`"model":`, `"effort":`} {
+			if !strings.Contains(string(raw), field) {
+				t.Errorf("%s steps cannot name %s", name, field)
+			}
+		}
+	}
 	if !requiredTitle(schemaFor("lana_task_start")) {
 		t.Fatal("lana_task_start steps must require title")
 	}

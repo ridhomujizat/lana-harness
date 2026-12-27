@@ -1574,7 +1574,9 @@ func (s *Service) planNodeFromActivationStep(
 	// Mark at most ONE compatible work step (matching the calling Claude/pane
 	// executor) as AdoptedCallerSession so the owner's pane keeps that part
 	// while other steps run in separate Lana agent sessions!
-	adoptedCaller := allowAdoptCaller && kind == "work" && resolvedExecutor != "lana"
+	// A step with a model or effort of its own runs apart: the pane keeps the
+	// model it was started with.
+	adoptedCaller := allowAdoptCaller && kind == "work" && resolvedExecutor != "lana" && model == "" && effort == ""
 
 	device, err := s.laptopFor(laptops, st.Laptop, resolvedExecutor, resolvedID, role)
 	if err != nil {
