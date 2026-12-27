@@ -677,7 +677,7 @@ func TestCommandCodeCannotWorkWithoutSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lines := s.planLaptops(t.Context(), initTempGitRepo(t), choices); len(lines) != 1 || strings.Contains(lines[0], "command-code") || !strings.Contains(lines[0], "claude-code") {
+	if lines := s.planLaptops(t.Context(), initTempGitRepo(t), choices); len(lines) != 1 || !strings.HasSuffix(lines[0], " (workers: claude-code; reviewers: claude-code, command-code)") {
 		t.Fatalf("the lead sees %v", lines)
 	}
 	for _, role := range []string{RoleWorker, RoleReviewer} {

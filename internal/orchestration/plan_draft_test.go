@@ -292,3 +292,65 @@ func TestPlanDraftIgnoresAnUnreadableProof(t *testing.T) {
 		t.Error("a task with proof does not ask for it")
 	}
 }
+
+func TestPlanDraftPlacesTheReviewOnALinkedLaptop(t *testing.T) {
+	reg := NewAdapterRegistry()
+	reg.Register(newFakeAdapter("lead", fullCaps(false), nil))
+	reg.Register(NewCLIAdapter("claude-code", "Claude Code", "sh", fullCaps(false), nil))
+	reg.Register(NewCLIAdapter("codex", "Codex", "sh", fullCaps(false), nil))
+	s := NewService(ServiceOptions{LocalDeviceID: "there", Adapters: reg, EvidenceHome: t.TempDir(), DisableAutoExec: true})
+	t.Cleanup(s.Close)
+	links := &commitBridge{inProcessPeerBridge: &inProcessPeerBridge{peers: map[string]*Service{"there": s}, offline: map[string]bool{}}}
+	s.SetPeerTransport(links, "here")
+	scope := taskActionScope(t, s)
+	drafted := func(review string) (Task, error) {
+		task, err := s.CreateTask(t.Context(), scope, "owner", CreateTaskRequest{Title: "Page", Brief: "Make a page", Coordinator: "lead", DraftPlan: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := parsePlanDraft("```lana-plan\n" + `{"steps":[{"id":"a","title":"A","goal":"A","profile":"claude-code","laptop":"there","scope_paths":["a"]},{"id":"b","title":"B","goal":"B","profile":"claude-code","depends_on":["a"],"scope_paths":["b"]}]` + review + "}\n```")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task, s.applyPlanDraft(t.Context(), scope, &task, d, time.Now())
+	}
+	reviewOf := func(task Task) PlanNode {
+		var out []PlanNode
+		for _, n := range task.Plan.Nodes {
+			if n.Kind == "review" {
+				out = append(out, n)
+			}
+		}
+		if len(out) != 1 {
+			t.Fatalf("reviews %+v", out)
+		}
+		return out[0]
+	}
+
+	task, err := drafted(`,"review":{"profile":"codex","laptop":"there"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := reviewOf(task)
+	if n.DeviceID != "there" || n.ProfileID != "codex" || n.Role != RoleReviewer || n.StageID != StageReview || !slices.Equal(n.DependsOn, []string{"b"}) {
+		t.Fatalf("review %+v", n)
+	}
+	// A later review stays with the same agent on the same laptop.
+	task.DoneWhen = []DoneWhenItem{goalItem("ok")}
+	task.Plan.Nodes = append(task.Plan.Nodes, PlanNode{ID: "more", Kind: "work", Role: RoleWorker, State: NodePassed})
+	if !task.scheduleFinalReview(nil) {
+		t.Fatal("no review of the added step")
+	}
+	if last := task.Plan.Nodes[len(task.Plan.Nodes)-1]; last.DeviceID != "there" || last.ProfileID != "codex" {
+		t.Fatalf("later review %+v", last)
+	}
+
+	if task, err = drafted(""); err != nil || reviewOf(task).DeviceID != "" {
+		t.Fatalf("review without a wish: %+v %v", reviewOf(task), err)
+	}
+	for _, bad := range []string{`{"profile":"ghost","laptop":"there"}`, `{"profile":"codex","laptop":"moon"}`} {
+		if _, err := drafted(`,"review":` + bad); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+}

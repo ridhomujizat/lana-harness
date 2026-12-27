@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,29 @@ type planDraft struct {
 	Steps    []ActivationStep `json:"steps"`
 	// Proof maps a requested proof to the step that records it.
 	Proof proofSteps `json:"proof"`
+	// Review places the final review on a linked laptop. Lana adds it itself
+	// when it is empty.
+	Review *struct {
+		Profile string `json:"profile"`
+		Laptop  string `json:"laptop"`
+	} `json:"review"`
+}
+
+// withReview returns the steps, with the review that the lead placed after them.
+func (d planDraft) withReview(title string) []ActivationStep {
+	if d.Review == nil || strings.TrimSpace(d.Review.Profile) == "" || strings.TrimSpace(d.Review.Laptop) == "" {
+		return d.Steps
+	}
+	review := ActivationStep{
+		ID: "review", Title: "Review", Kind: "review", Profile: d.Review.Profile, Laptop: d.Review.Laptop,
+		Goal: "Independently verify combined candidate changes for: " + title,
+	}
+	for _, st := range d.Steps {
+		if !slices.ContainsFunc(d.Steps, func(o ActivationStep) bool { return slices.Contains(o.DependsOn, st.ID) }) {
+			review.DependsOn = append(review.DependsOn, st.ID)
+		}
+	}
+	return append(slices.Clone(d.Steps), review)
 }
 
 // proofSteps ignores a value of another shape: a good plan must not fail over it.
@@ -63,15 +87,19 @@ func (s *Service) addPlanningStep(ctx context.Context, scope Scope, task *Task, 
 		return
 	}
 	var workers []string
+	var offered []ChoiceCatalogItem
 	add := func(c ChoiceCatalogItem) {
 		workers = append(workers, fmt.Sprintf("- %s: %s (%s)", c.ID, c.Name, c.Executor))
 	}
 	first := task.Plan.Nodes[work]
 	for _, c := range catalog {
+		saved := slices.ContainsFunc(settings.Profiles, func(p Profile) bool { return p.ID == c.ID })
+		if saved || len(settings.Profiles) == 0 || first.Pinned && c.ID == first.ChoiceID {
+			offered = append(offered, c)
+		}
 		if !c.Available || c.CannotWork != "" || !c.Capabilities.SupportsRole(RoleWorker) {
 			continue
 		}
-		saved := slices.ContainsFunc(settings.Profiles, func(p Profile) bool { return p.ID == c.ID })
 		if first.Pinned && c.ID == first.ChoiceID || !first.Pinned && (saved || len(settings.Profiles) == 0) {
 			add(c)
 		}
@@ -83,7 +111,7 @@ func (s *Service) addPlanningStep(ctx context.Context, scope Scope, task *Task, 
 		ID: planNodeID, Kind: planNodeKind, Title: "Prepare the plan", StageID: first.StageID, State: NodePending,
 		Role: RoleCoordinator, Assignee: lead.ProfileID, ChoiceID: lead.ID, ProfileID: lead.ProfileID,
 		DependsOn: []string{}, Goal: task.Brief, RetryLimit: 1,
-		Instructions: planInstructions(workers, task, s.workspace.rootNames(ctx, task.Workspace), s.planLaptops(ctx, task.Workspace, catalog)),
+		Instructions: planInstructions(workers, task, s.workspace.rootNames(ctx, task.Workspace), s.planLaptops(ctx, task.Workspace, offered)),
 	}
 	if node.Assignee == "" {
 		node.Assignee = task.Coordinator
@@ -126,21 +154,24 @@ func (s *Service) useCoordinatorModel(ctx context.Context, scope Scope, task *Ta
 }
 
 // planLaptops lists the linked laptops that a step may use, with the workers
-// that can change files there.
+// that can change files there and the agents that can review there.
 func (s *Service) planLaptops(ctx context.Context, workspace string, catalog []ChoiceCatalogItem) []string {
 	if !s.canSendWork(ctx, workspace) {
 		return nil
 	}
 	var lines []string
 	for _, l := range s.Laptops(ctx) {
-		var ids []string
-		for _, c := range catalog {
-			if c.Available && c.CannotWork == "" && c.Capabilities.SupportsRole(RoleWorker) && l.cannotRun(c.Executor, c.Name, RoleWorker) == "" {
-				ids = append(ids, c.ID)
+		can := func(role string) string {
+			var ids []string
+			for _, c := range catalog {
+				if c.Available && (role != RoleWorker || c.CannotWork == "") && c.Capabilities.SupportsRole(role) && l.cannotRun(c.Executor, c.Name, role) == "" {
+					ids = append(ids, c.ID)
+				}
 			}
+			return strings.Join(ids, ", ")
 		}
-		if len(ids) > 0 {
-			lines = append(lines, fmt.Sprintf("- %s: %s (workers: %s)", l.ID, l.Name, strings.Join(ids, ", ")))
+		if workers, reviewers := can(RoleWorker), can(RoleReviewer); workers+reviewers != "" {
+			lines = append(lines, fmt.Sprintf("- %s: %s (workers: %s; reviewers: %s)", l.ID, l.Name, cmp.Or(workers, "none"), cmp.Or(reviewers, "none")))
 		}
 	}
 	return lines
@@ -156,7 +187,7 @@ Workers (use the id before the colon as profile):
 `)
 	b.WriteString(strings.Join(workers, "\n"))
 	if len(laptops) > 0 {
-		b.WriteString("\n\nThese linked laptops can also run a step. Only when the request asks for one of them, add \"laptop\" with the id before the colon to that step, and give it one of the workers listed there. Lana moves the files both ways.\n" + strings.Join(laptops, "\n"))
+		b.WriteString("\n\nThese linked laptops can also run a step. Only when the request asks for one of them, add \"laptop\" with the id before the colon to that step, and give it one of the workers listed there. Lana moves the files both ways. The final review runs on this laptop. Only when the request wants the review on a linked laptop too, add \"review\":{\"profile\":\"reviewer id\",\"laptop\":\"laptop id\"} next to steps, with one of the reviewers listed there, and not the agent that did the work when there is another one.\n" + strings.Join(laptops, "\n"))
 	}
 	if len(repos) > 0 {
 		b.WriteString("\n\nThe project folder holds several Git repositories, each in its own folder: " + strings.Join(repos, ", ") +
@@ -231,7 +262,7 @@ func (s *Service) applyPlanDraft(ctx context.Context, scope Scope, task *Task, d
 		}
 	}
 	plan, err := s.buildPlanFromActivationSteps(ctx, ActivationRequest{
-		Scope: scope, BoardID: task.BoardID, Coordinator: task.Coordinator, Reviewer: task.Reviewer, Steps: d.Steps,
+		Scope: scope, BoardID: task.BoardID, Coordinator: task.Coordinator, Reviewer: task.Reviewer, Steps: d.withReview(task.Title),
 	}, task.Title, task.Brief)
 	if err != nil {
 		return err
