@@ -153,6 +153,7 @@ func (s *Service) RemoteEvidence(ctx context.Context, peer, attempt, id string) 
 		s.evidence.cleanup(attempt)
 		if s.remote.ownsWorktree(rec) {
 			s.remote.removeWorktree(ctx, rec.WorkspacePath)
+			_ = os.Remove(filepath.Join(filepath.Dir(rec.WorkspacePath), attempt+bundleSuffix))
 		}
 		return nil, Evidence{}, nil
 	}
@@ -194,8 +195,8 @@ func (s *Service) receiveEvidence(ctx context.Context, peers PeerTransport, scop
 			}
 			path := "/v1/peer/orchestration/attempts/" + url.PathEscape(a.ID) + "/evidence/" + url.PathEscape(e.ID)
 			var err error
-			f, err = transport.ReadEvidence(ctx, a.DeviceID, path)
-			if err != nil {
+			if f, err = s.fetchEvidence(ctx, transport, a.DeviceID, path, e.Size); err != nil {
+				b.lost = true
 				b.reject(e.Title, err)
 				continue
 			}
@@ -208,6 +209,37 @@ func (s *Service) receiveEvidence(ctx context.Context, peers PeerTransport, scop
 		_ = f.Close()
 	}
 	return b
+}
+
+// fetchEvidence brings one file here completely. A broken transfer is tried
+// again, because the other laptop deletes the file after this.
+func (s *Service) fetchEvidence(ctx context.Context, p EvidenceTransport, device, path string, size int64) (*os.File, error) {
+	var last error
+	for try := range 3 {
+		if try > 0 && !sleep(ctx, s.linkPoll) {
+			break
+		}
+		body, err := p.ReadEvidence(ctx, device, path)
+		if err != nil {
+			last = err
+			continue
+		}
+		kept, err := saveBundle(body, size)
+		_ = body.Close()
+		if err != nil {
+			last = err
+			continue
+		}
+		f, err := os.Open(kept)
+		_ = os.Remove(kept) // The open file stays readable.
+		return f, err
+	}
+	return nil, errors.Join(last, ctx.Err())
+}
+
+// returned reports whether all of the result is on this laptop.
+func (st ExecutionStatus) returned() bool {
+	return !st.notReturned && (st.collected == nil || !st.collected.lost)
 }
 
 func (s *Service) releaseRemoteEvidence(ctx context.Context, a Attempt) {

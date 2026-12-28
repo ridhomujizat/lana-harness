@@ -23,6 +23,7 @@ func (t Task) unapproved(n PlanNode) (StageGate, bool) {
 // askStepApproval holds the task when a finished step needs the owner before
 // the steps after it may start. It reports whether the task waits.
 func (t *Task) askStepApproval(stages []Stage, events *[]Event, now time.Time) bool {
+	waits := false
 	for _, n := range t.Plan.Nodes {
 		g, ok := t.unapproved(n)
 		if !ok {
@@ -35,11 +36,15 @@ func (t *Task) askStepApproval(stages []Stage, events *[]Event, now time.Time) b
 		}
 		if !asked {
 			dec := Decision{
-				ID: newID("dec"), TaskID: t.ID, NodeID: n.ID, Kind: "gate_approval", Action: "approve_gate", Reason: reason,
+				ID: newID("dec"), TaskID: t.ID, NodeID: n.ID, GateID: g.ID, Kind: "gate_approval", Action: "approve_gate", Reason: reason,
 				CandidateRef: n.CandidateRef, Choices: []string{"approve", "reject", "cancel"}, Status: "pending", CreatedAt: now,
 			}
 			t.Decisions = append(t.Decisions, dec)
 			*events = append(*events, taskEvent(t.Scope, *t, "decision.requested", "system", map[string]any{"decision_id": dec.ID, "kind": dec.Kind, "reason": reason}, now))
+		}
+		waits = true
+		if t.project() && t.canGoOn() {
+			continue // Only the steps after it wait.
 		}
 		if t.State != TaskNeedsInput {
 			t.ReturnStageID = t.StageID
@@ -47,9 +52,11 @@ func (t *Task) askStepApproval(stages []Stage, events *[]Event, now time.Time) b
 		t.State = TaskNeedsInput
 		t.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
 		t.Reason = reason
-		return true
+		if !t.project() {
+			return true
+		}
 	}
-	return false
+	return waits && (!t.project() || !t.canGoOn())
 }
 
 // stepStopped asks how a stopped step goes on.
@@ -81,6 +88,16 @@ func (t *Task) dropStepQuestions(about func(nodeID string) bool) {
 	}
 }
 
+// ownerQuestionAbout returns the open question to the owner about a step.
+func (t *Task) ownerQuestionAbout(nodeID string) *Decision {
+	for i := range t.Decisions {
+		if d := &t.Decisions[i]; d.Status == "pending" && d.NodeID == nodeID {
+			return d
+		}
+	}
+	return nil
+}
+
 // reworkStep sends a finished step back with the owner's note.
 func (t *Task) reworkStep(n *PlanNode, note string, now time.Time) {
 	InvalidateEvidenceForNode(t, n.ID, now)
@@ -102,7 +119,7 @@ func (t *Task) reworkStep(n *PlanNode, note string, now time.Time) {
 // reassign gives the step to another agent and forgets the tool, model and
 // account of the earlier one. The step stays on its laptop.
 func (n *PlanNode) reassign(choice string, stages []Stage) {
-	n.ChoiceID, n.Pinned = choice, true
+	n.ChoiceID, n.Pinned, n.Recheck = choice, true, false
 	n.ProfileID, n.ProviderID, n.ModelID, n.Effort = choice, "", "", ""
 	n.AccountRef, n.AccountLabel, n.AssignmentReason = "", "", ""
 	for _, st := range stages {

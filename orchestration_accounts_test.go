@@ -41,3 +41,34 @@ printf '%s|%s' "$HOME" "$SSH_CONNECTION"
 		t.Fatalf("status=%+v err=%v", status, err)
 	}
 }
+
+// A built-in account that the owner switched off or took out of the pool is not
+// offered to a task, and a Codex account keeps its place.
+func TestOrchestrationBuiltinAccountSettings(t *testing.T) {
+	rt := newTestRuntime(t, "http://127.0.0.1:1", func(cfg string) string {
+		return cfg + "\n[providers.claude-code]\nkind = \"claude-code\"\ndisabled = true\n\n[providers.antigravity]\nkind = \"antigravity\"\npool = false\n\n[providers.codex_work]\nkind = \"codex\"\npriority = 7\n"
+	})
+	cat := &runtimeOrchestrationCatalog{rt: rt}
+	get := func(executor, ref string) orchestration.CatalogAccount {
+		t.Helper()
+		for _, a := range cat.AccountsForExecutor(t.Context(), executor) {
+			if a.Ref == ref {
+				return a
+			}
+		}
+		t.Fatalf("%s has no account %s", executor, ref)
+		return orchestration.CatalogAccount{}
+	}
+	if a := get("claude-code", "claude-code"); !a.Disabled || a.SignedIn {
+		t.Errorf("claude-code %+v", a)
+	}
+	if a := get("antigravity", "antigravity"); a.InPool || a.Disabled {
+		t.Errorf("antigravity %+v", a)
+	}
+	if a := get("codex", "codex_work"); a.Priority != 7 || !a.InPool {
+		t.Errorf("codex_work %+v", a)
+	}
+	if a := get("codex", "codex"); a.Priority != 0 || !a.InPool {
+		t.Errorf("codex %+v", a)
+	}
+}

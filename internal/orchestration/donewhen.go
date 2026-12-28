@@ -31,6 +31,7 @@ type DoneWhenItem struct {
 	Status       string        `json:"status"`
 	Reason       string        `json:"reason,omitempty"`
 	CandidateRef string        `json:"candidate_ref,omitempty"`
+	Prior        string        `json:"prior,omitempty"` // status before a recheck; it holds again when nothing changed
 }
 
 func ownerAction(actor string) bool {
@@ -317,6 +318,9 @@ func (t *Task) reopenDoneWhen(affected map[string]bool, resetNotMet bool) {
 		}
 		if !depends || d.Status == "open" || (!resetNotMet && d.Status == "not_met") {
 			continue
+		}
+		if t.project() {
+			d.Prior = d.Status
 		}
 		d.Status = "open"
 		d.Reason = ""

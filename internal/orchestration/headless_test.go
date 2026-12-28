@@ -391,3 +391,14 @@ func TestGoCachesStayOutOfTheProject(t *testing.T) {
 		t.Fatalf("no sandbox: %v", got)
 	}
 }
+
+// Lana gives out the steps, so Claude Code starts no helpers in a Project.
+func TestClaudeWorkerStartsNoOtherAgents(t *testing.T) {
+	a := NewCLIAdapter("claude-code", "Claude Code", "claude", fullCaps(false), nil)
+	for kind, want := range map[ScopeKind]bool{ScopeProject: true, ScopeWorkbench: false} {
+		args, err := a.headlessArgs(ExecutionRequest{Role: RoleWorker, Scope: Scope{Kind: kind}, ConversationID: "c", Goal: "g"})
+		if err != nil || slices.Contains(args, "--disallowedTools=Agent,Task") != want {
+			t.Errorf("%s: %v %v", kind, args, err)
+		}
+	}
+}

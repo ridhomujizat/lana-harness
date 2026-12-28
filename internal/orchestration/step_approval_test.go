@@ -10,6 +10,11 @@ import (
 	"time"
 )
 
+// workersOf lets an agent work in a stage.
+func workersOf(stage, agent string) map[string]*RolePolicy {
+	return map[string]*RolePolicy{RoleWorker: {StageID: stage, Role: RoleWorker, Mode: StagePolicyLeadChooses, Choices: []StageChoice{{ID: agent, ProfileID: agent}}}}
+}
+
 func TestDesignApprovalHoldsTheNextStep(t *testing.T) {
 	var mu sync.Mutex
 	var ran []string
@@ -32,8 +37,8 @@ func TestDesignApprovalHoldsTheNextStep(t *testing.T) {
 	scope := taskActionScope(t, s)
 	board, err := s.CreateBoard(t.Context(), scope.ProjectID, "owner", CreateBoardRequest{Name: "Design first", Mode: "draft", Stages: []Stage{
 		{ID: "todo", Name: "Todo", Kind: StageTodo},
-		{ID: "design", Name: "Design", Kind: "custom", Order: 1, Gates: []StageGate{{ID: "look", Kind: "human_approval", Name: "Owner likes the design", Required: true}}},
-		{ID: "code", Name: "Code", Kind: StageInProgress, Order: 2},
+		{ID: "design", Name: "Design", Kind: "custom", Order: 1, RolePolicies: workersOf("design", "maker"), Gates: []StageGate{{ID: "look", Kind: "human_approval", Name: "Owner likes the design", Required: true}}},
+		{ID: "code", Name: "Code", Kind: StageInProgress, Order: 2, RolePolicies: workersOf("code", "maker")},
 		{ID: "need_you", Name: "Need You", Kind: StageNeedYou, Order: 3},
 		{ID: "done", Name: "Done", Kind: StageDone, Order: 4},
 	}})
@@ -41,7 +46,7 @@ func TestDesignApprovalHoldsTheNextStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err := s.CreateTask(t.Context(), scope, "owner", CreateTaskRequest{
-		BoardID: board.ID, Title: "Page", Brief: "Design and build a page", Coordinator: "maker", Autonomy: AutonomyAuto, Workspace: initTempGitRepo(t), DraftPlan: true,
+		BoardID: board.ID, Title: "Page", Brief: "Design and build a page", Coordinator: "maker", Autonomy: AutonomyAuto, Workspace: initTempGitRepo(t),
 	})
 	if err != nil {
 		t.Fatal(err)

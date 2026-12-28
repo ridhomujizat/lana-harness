@@ -223,11 +223,30 @@ func (t Task) assignment(n PlanNode) string {
 }
 
 func (t Task) workerPrompt(n *PlanNode) {
+	if n.Kind == planNodeKind {
+		n.Instructions += t.planPrompt(*n)
+	}
 	if n.Kind != "work" {
 		return
 	}
-	n.Instructions += t.handover(*n)
+	report := "\nReturn a short fenced lana-result JSON object with arrays delivered, left_out (each with a reason), and added (work beyond the request). The next agent starts from it, so name in delivered the files, functions and formats it needs to go on."
+	inputs, recovery := "", ""
+	if t.project() {
+		report = resultInstructions
+		if len(n.ExpectedOutputs) > 0 {
+			report += "\nThis step must deliver these outputs. List each one in outputs under exactly this name: " + strings.Join(n.ExpectedOutputs, "; ") + "."
+		}
+		report += progressInstructions
+		inputs = t.inputPrompt(*n, t.consumedInputs(*n))
+		if n.Recovery != "" {
+			recovery = "\n\n" + n.Recovery
+		}
+	}
+	n.Instructions += inputs + recovery + t.handover(*n)
 	if len(t.DoneWhen) == 0 {
+		if t.project() {
+			n.Instructions += report
+		}
 		n.Instructions += askInstructions
 		return
 	}
@@ -235,7 +254,7 @@ func (t Task) workerPrompt(n *PlanNode) {
 	own.Goal = "" // The prompt starts with it.
 	if t.RepairPending {
 		n.Goal = "Repair only the listed blockers and unmet items."
-		n.Instructions = n.Goal + t.handover(*n)
+		n.Instructions = n.Goal + inputs + t.handover(*n)
 		n.AcceptanceCriteria = nil
 		for _, d := range t.DoneWhen {
 			if d.Status == "not_met" {
@@ -246,7 +265,7 @@ func (t Task) workerPrompt(n *PlanNode) {
 	if open := t.blockers(); !t.RepairPending && len(open) > 0 {
 		n.Instructions += "\nOpen review findings, repair those in this step's files: " + asPrompt(open)
 	}
-	n.Instructions += "\nAssignment: " + t.assignment(own) + "\nReturn a short fenced lana-result JSON object with arrays delivered, left_out (each with a reason), and added (work beyond the request). The next agent starts from it, so name in delivered the files, functions and formats it needs to go on." + askInstructions
+	n.Instructions += "\nAssignment: " + t.assignment(own) + report + askInstructions
 }
 
 // promptChecks holds the last result of each check, with the end of its output.

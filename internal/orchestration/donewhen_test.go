@@ -220,6 +220,17 @@ func TestDoneWhenStops(t *testing.T) {
 				t.Fatal(task.State)
 			}
 			d := task.Decisions[len(task.Decisions)-1]
+			if mode == "returns" {
+				// Two rounds are over. The owner allows one more, and the defect is back.
+				if calls.Load() != 2 {
+					t.Fatal(calls.Load())
+				}
+				if _, err := s.ResolveDecision(context.Background(), task.Scope, task.ID, "owner", ResolveDecisionRequest{DecisionID: d.ID, Response: "retry"}); err != nil {
+					t.Fatal(err)
+				}
+				task = waitForTaskState(t, s, task.Scope, task.ID, func(x Task) bool { return x.State == TaskNeedsInput })
+				d = task.Decisions[len(task.Decisions)-1]
+			}
 			if mode == "unclear" {
 				if calls.Load() != 2 || d.Kind != "review_unclear" || task.ReviewRound != 0 {
 					t.Fatal(d, calls.Load())

@@ -55,6 +55,16 @@ export const TASK_ACTIONS = [
   "use_result",
   "undo_result",
   "push_result",
+  /* Project tasks only. */
+  "edit_plan",
+  "restore_plan",
+  "set_strategy",
+  "pause",
+  "resume",
+  "set_priority",
+  "follow_up",
+  "keep_workspace",
+  "restore_artifact",
 ] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 
@@ -63,6 +73,35 @@ export type Autonomy = "ask_first" | "auto" | "full_auto";
 /* Who answers a worker that stops with a question. auto: the lead, and the
    owner when the approval mode is Ask first. */
 export type QuestionMode = "auto" | "lead" | "owner";
+
+export type TaskPriority = "high" | "normal" | "low";
+export type TaskStrategy = "auto" | "single" | "swarm";
+
+/* Measured progress of a run, such as 12 of 40 scenes. */
+export interface StepProgress {
+  done: number;
+  total: number;
+  unit: string;
+}
+
+/* One version of an output or contract that a run worked from. */
+export interface ConsumedInput {
+  name: string;
+  producer_node: string;
+  artifact_id: string;
+  version: number;
+  /* Empty means unknown, never unchanged. */
+  digest: string;
+}
+
+/* What a worker reported. Its checks are its own claim, not a passed gate. */
+export interface StepResult {
+  outcome: string;
+  summary: string;
+  reason: string;
+  checks: { name: string; status: string; detail: string }[];
+  input_problem?: { name: string; version: number; reason: string; evidence: string };
+}
 
 export interface TaskNode {
   id: string;
@@ -80,6 +119,16 @@ export interface TaskNode {
   inputs: string[];
   outputs: string[];
   acceptance: string[];
+  /* The fields below come with Project tasks of a newer daemon. */
+  kind?: string;
+  stage_id?: string;
+  /* A view of related steps. It adds no work and no dependency. */
+  group?: string;
+  instructions?: string;
+  /* The names of the shared agreements this step works from. */
+  contracts?: string[];
+  /* What the current run reuses, and why the step runs again. */
+  recovery?: string;
 }
 
 export interface TaskEdge {
@@ -98,6 +147,12 @@ export interface TaskAttempt {
   effort?: string;
   account: string;
   device: string;
+  /* What Lana chose by itself: model, effort, account or device. */
+  auto?: string[];
+  /* Its calls cost money, apart from a plan. */
+  paid?: boolean;
+  /* It stopped without quota; when the quota is back. */
+  quota_back?: string;
   /* Why the lead picked this assignment. */
   reason: string;
   session_id: string;
@@ -112,6 +167,15 @@ export interface TaskAttempt {
   ended_at: string;
   /* null: the server did not narrow the actions for this attempt. */
   allowed_actions: TaskAction[] | null;
+  /* The daemon does not know yet that this run stopped. */
+  open?: boolean;
+  /* Only what the worker measured. */
+  progress?: StepProgress;
+  inputs?: ConsumedInput[];
+  result?: StepResult;
+  error_code?: string;
+  error?: string;
+  recovery?: string;
 }
 
 export interface DecisionChoice {
@@ -138,6 +202,33 @@ export interface TaskDecision {
   response: string;
   actor: string;
   at: string;
+  /* stage_assignment: the stages that no agent may work in yet. */
+  missing?: MissingAssignment[];
+  /* plan_change: the plan that the lead proposes. */
+  plan?: TaskPlan;
+}
+
+export interface MissingAssignment {
+  stage_id: string;
+  stage_name: string;
+  role: StageRole;
+  node_ids: string[];
+}
+
+export interface StageAssignment {
+  stage_id: string;
+  role: StageRole;
+  choice_id: string;
+  /* Also for later tasks; else for this task only. */
+  persist: boolean;
+  /* The owner saw that each call of this agent costs money. */
+  paid?: boolean;
+}
+
+export interface TaskPlan {
+  revision: number;
+  nodes: TaskNode[];
+  edges: TaskEdge[];
 }
 
 export interface TaskCheck {
@@ -157,6 +248,17 @@ export interface TaskArtifact {
   kind: string;
   node_id: string;
   detail: string;
+  attempt_id?: string;
+  version?: number;
+  digest?: string;
+  /* verified: Lana saw the file. reported: only the worker says so. */
+  validation?: "verified" | "reported" | "";
+  path?: string;
+  /* false: a newer version replaced it. */
+  current?: boolean;
+  /* Lana knows this exact file, so it can open it. */
+  stored?: boolean;
+  at?: string;
 }
 
 export const PROOF_KINDS = ["text", "image", "video", "file", "link"] as const;
@@ -207,6 +309,31 @@ export function evidenceURL(scope: TaskScope, taskId: string, item: Evidence, do
   return taskPath(scope, taskId) + "/evidence/" + enc(item.id) + (download ? "?download=1" : "");
 }
 
+/* The address of a stored result, or "" when Lana holds no file of it. */
+export function artifactURL(scope: TaskScope, taskId: string, item: TaskArtifact, download = false): string {
+  if (!item.stored || !item.id) return "";
+  return taskPath(scope, taskId) + "/artifacts/" + enc(item.id) + (download ? "?download=1" : "");
+}
+
+export interface TaskPause {
+  /* pausing: some agents did not confirm the stop yet. */
+  state: "pausing" | "paused";
+  by: string;
+  reason: string;
+  at: string;
+}
+
+/* One entry of the plan history: what made this version. */
+export interface PlanChange {
+  revision: number;
+  actor: string;
+  reason: string;
+  summary: string;
+  /* The version it went back to, or 0. */
+  restored: number;
+  at: string;
+}
+
 export interface Task extends ReviewFields {
   evidence_requests?: EvidenceRequest[];
   evidence?: Evidence[];
@@ -240,7 +367,7 @@ export interface Task extends ReviewFields {
   changed_files: string[];
   changed_added?: number;
   changed_deleted?: number;
-  plan: { revision: number; nodes: TaskNode[]; edges: TaskEdge[] };
+  plan: TaskPlan;
   attempts: TaskAttempt[];
   decisions: TaskDecision[];
   checks: TaskCheck[];
@@ -249,6 +376,24 @@ export interface Task extends ReviewFields {
   progress: { completed: number; total: number };
   created_at: string;
   updated_at: string;
+  /* The fields below come with Project tasks of a newer daemon. */
+  pause?: TaskPause;
+  priority?: TaskPriority;
+  strategy?: TaskStrategy;
+  /* The most workers at once, or exactly that many; 0 leaves it to Lana. */
+  workers?: number;
+  workers_exact?: boolean;
+  /* The Done task that this one continues. */
+  follow_up_of?: string;
+  plan_history?: PlanChange[];
+  /* Every version of the results, also the replaced ones. */
+  artifact_history?: TaskArtifact[];
+  done_at?: string;
+  keep_workspace?: boolean;
+  /* When the temporary files were removed. */
+  cleaned_at?: string;
+  /* What all runs used together, or "". */
+  usage?: string;
 }
 
 export interface TaskEvent {
@@ -342,7 +487,22 @@ export interface Impact {
   permissions: string[];
   tasks: { id: string; title: string; stage_id: string }[];
   removed_stages: { id: string; name: string }[];
+  /* What a plan change does to the steps. */
+  plan?: PlanImpact;
 }
+
+export interface StepRef {
+  id: string;
+  title: string;
+  note: string;
+}
+
+export const PLAN_IMPACT_LISTS = ["added", "changed", "removed", "dependencies", "stopped", "rechecked", "checks", "kept"] as const;
+
+export type PlanImpact = Record<(typeof PLAN_IMPACT_LISTS)[number], StepRef[]> & {
+  /* Why only the owner can apply this. */
+  needs_owner: string[];
+};
 
 export interface ChoiceModel {
   provider_id: string;
@@ -359,6 +519,10 @@ export interface ChoiceAccount {
   label: string;
   available: boolean;
   reason: string;
+  in_pool?: boolean;
+  /* Each call costs money. Auto never uses it. */
+  paid?: boolean;
+  reset_at?: string;
 }
 
 /* A linked laptop that is online, as one agent sees it. */
@@ -386,6 +550,8 @@ export interface ProfileChoice {
   /* Why this agent cannot change files on this laptop. */
   cannot_work?: string;
   laptops?: ChoiceLaptop[];
+  /* Each call costs money: its model is paid by use. */
+  paid?: boolean;
 }
 
 export interface AssignmentPreview {
@@ -520,8 +686,40 @@ function normalizeNode(value: unknown): TaskNode {
     inputs: texts(r.inputs),
     outputs: texts(r.expected_outputs),
     acceptance: texts(r.acceptance_criteria),
+    kind: str(r.kind),
+    stage_id: str(r.stage_id),
+    group: str(r.group).trim(),
+    instructions: str(r.instructions),
+    contracts: texts(r.contracts),
+    recovery: str(r.recovery),
   };
 }
+
+function progressOf(value: unknown): StepProgress | undefined {
+  const r = rec(value);
+  const total = num(r.total);
+  /* Without a total nothing was measured that a bar could show. */
+  if (total <= 0) return undefined;
+  return { done: Math.min(total, Math.max(0, num(r.done))), total, unit: str(r.unit) };
+}
+
+function resultOf(value: unknown): StepResult | undefined {
+  const r = rec(value);
+  if (!str(r.outcome)) return undefined;
+  const problem = rec(r.input_problem);
+  return {
+    outcome: str(r.outcome),
+    summary: str(r.summary),
+    reason: str(r.reason),
+    checks: list(r.checks).map(rec).map((c) => ({ name: str(c.name), status: str(c.status), detail: str(c.detail) })).filter((c) => c.name),
+    ...(str(problem.name, problem.reason)
+      ? { input_problem: { name: str(problem.name), version: num(problem.version), reason: str(problem.reason), evidence: str(problem.evidence) } }
+      : {}),
+  };
+}
+
+/* A run whose end Lana did not see yet. Only these hold a pause open. */
+const OPEN_ATTEMPT = ["queued", "starting", "running", "reviewing", "canceling", "uncertain"];
 
 /* An attempt has its own words for the states a step also knows. */
 function attemptState(value: unknown): NodeState {
@@ -558,6 +756,12 @@ function usageText(value: unknown): string {
   return parts.join(", ");
 }
 
+/* Some tools report nothing: then the sum is only the least that was used. */
+function taskUsage(value: unknown): string {
+  const known = usageText(value);
+  return known && num(rec(value).unknown) > 0 ? "at least " + known : known;
+}
+
 function normalizeAttempt(value: unknown): TaskAttempt {
   const r = rec(value);
   const profile = str(r.agent, r.profile_id, r.executor);
@@ -572,6 +776,9 @@ function normalizeAttempt(value: unknown): TaskAttempt {
     effort: str(r.effort),
     account: str(r.account_label),
     device: str(r.device_name, r.device_id),
+    auto: texts(r.auto),
+    paid: r.paid === true,
+    quota_back: str(r.quota_back),
     reason: str(r.assignment_reason, r.reason),
     session_id: str(r.external_session_id, r.session_id),
     /* Coding tools run in Workbench terminals, Lana agents in chats. */
@@ -584,6 +791,19 @@ function normalizeAttempt(value: unknown): TaskAttempt {
     started_at: str(r.started_at),
     ended_at: str(r.ended_at),
     allowed_actions: Array.isArray(r.allowed_actions) ? actionsOf(r.allowed_actions) : null,
+    open: OPEN_ATTEMPT.includes(str(r.state)) && !str(r.ended_at),
+    progress: progressOf(r.progress ?? rec(r.result).progress),
+    inputs: list(r.inputs).map(rec).map((i) => ({
+      name: str(i.name),
+      producer_node: str(i.producer_node),
+      artifact_id: str(i.artifact_id),
+      version: num(i.version),
+      digest: str(i.digest),
+    })),
+    result: resultOf(r.result),
+    error_code: str(r.error_code),
+    error: str(r.error),
+    recovery: str(r.recovery),
   };
 }
 
@@ -620,6 +840,10 @@ const DECISION_TITLE: Record<string, string> = {
   resolve_candidate_conflict: "Two steps changed the same lines",
   resume_after_sign_in: "Sign in to continue",
   worker_question: "A step has a question",
+  stage_assignment: "Who does this work?",
+  plan_change: "Change the plan?",
+  allow_external: "Act outside the project?",
+  resolve_input: "A step got an input it cannot use",
 };
 
 const CHOICE_LABEL: Record<string, string> = {
@@ -647,7 +871,15 @@ const KIND_CHOICE: Record<string, Record<string, string>> = {
   push_approval: { approve: "Push" },
   quota: { retry: "Try now" },
   step_stopped: { retry: "Continue", reject: "Change something" },
+  plan_change: { approve: "Approve change", reject: "Keep the plan" },
+  publish_approval: { approve: "Allow this step" },
+  reconcile_uncertain: { approve: "It happened, go on", retry: "Do it again" },
 };
+
+function roleOf(value: unknown): StageRole {
+  const role = str(value);
+  return role === "coordinator" || role === "lead" ? "lead" : role === "reviewer" ? "reviewer" : "worker";
+}
 
 function normalizeDecision(value: unknown): TaskDecision {
   const r = rec(value);
@@ -655,7 +887,7 @@ function normalizeDecision(value: unknown): TaskDecision {
   const state = str(r.status, r.state);
   return {
     id: str(r.id),
-    title: str(r.title, /^.+? has no quota left/.exec(r.kind === "quota" ? str(r.reason) : "")?.[0], DECISION_TITLE[str(r.action, r.kind)], r.action === "evidence_missing" ? "Proof is missing" : r.action, "Decision needed"),
+    title: str(r.title, r.kind === "stage_assignment" || r.kind === "plan_change" ? DECISION_TITLE[r.kind] : "", /^.+? has no quota left/.exec(r.kind === "quota" ? str(r.reason) : "")?.[0], DECISION_TITLE[str(r.action, r.kind)], r.action === "evidence_missing" ? "Proof is missing" : r.action, "Decision needed"),
     reason: str(r.reason),
     affects: str(r.affected_output, r.affects),
     kind: r.action === "review_not_converging" || r.action === "done_when_change" || r.action === "done_when_owner" || r.action === "evidence_missing"
@@ -679,6 +911,17 @@ function normalizeDecision(value: unknown): TaskDecision {
     response,
     actor: actorOf(r.actor),
     at: str(r.resolved_at, r.created_at),
+    ...(r.kind === "stage_assignment"
+      ? {
+          missing: list(r.missing).map(rec).map((m) => ({
+            stage_id: str(m.stage_id),
+            stage_name: str(m.stage_name, m.stage_id),
+            role: roleOf(m.role),
+            node_ids: texts(m.node_ids),
+          })),
+        }
+      : {}),
+    ...(r.kind === "plan_change" && r.plan ? { plan: planOf(r.plan) } : {}),
   };
 }
 
@@ -734,7 +977,37 @@ function normalizeArtifact(value: unknown): TaskArtifact {
     kind: str(r.kind, r.type),
     node_id: str(r.producer_node, r.node_id),
     detail: str(r.detail, r.summary, r.path),
+    attempt_id: str(r.attempt_id),
+    version: num(r.version),
+    digest: str(r.digest),
+    validation: r.validation === "verified" || r.validation === "reported" ? r.validation : "",
+    path: str(r.path),
+    current: r.valid !== false,
+    /* The code of a task is a commit, not a file. */
+    stored: Boolean(r.path) && Boolean(r.digest) && r.kind !== "code",
+    at: str(r.created_at),
   };
+}
+
+function planOf(value: unknown, revision = 0): TaskPlan {
+  const plan = rec(value);
+  return {
+    revision: num(plan.revision, revision),
+    nodes: list(plan.nodes)
+      /* A run in which the lead answers a question. The step that asked says so. */
+      .filter((n) => rec(n).kind !== "answer")
+      .map(normalizeNode)
+      .filter((n) => n.id),
+    edges: list(plan.edges)
+      .map((e) => ({ from: str(rec(e).from), to: str(rec(e).to) }))
+      .filter((e) => e.from && e.to),
+  };
+}
+
+function pauseOf(value: unknown): TaskPause | undefined {
+  const r = rec(value);
+  if (r.state !== "pausing" && r.state !== "paused") return undefined;
+  return { state: r.state, by: actorOf(r.by), reason: str(r.reason), at: str(r.at) };
 }
 
 /* Work that counts: a skipped step is neither done nor left to do. */
@@ -745,12 +1018,8 @@ function countedProgress(nodes: TaskNode[]): { completed: number; total: number 
 
 export function normalizeTask(value: unknown): Task {
   const r = rec(value);
-  const plan = rec(r.plan);
-  const nodes = list(plan.nodes)
-    /* A run in which the lead answers a question. The step that asked says so. */
-    .filter((n) => rec(n).kind !== "answer")
-    .map(normalizeNode)
-    .filter((n) => n.id);
+  const plan = planOf(r.plan, num(r.plan_revision));
+  const artifacts = list(r.artifacts).map(normalizeArtifact);
   const progress = rec(r.progress);
   return {
     id: str(r.id),
@@ -786,13 +1055,7 @@ export function normalizeTask(value: unknown): Task {
     changed_files: texts(r.changed_files),
     ...(typeof r.changed_added === "number" && Number.isFinite(r.changed_added) ? { changed_added: r.changed_added } : {}),
     ...(typeof r.changed_deleted === "number" && Number.isFinite(r.changed_deleted) ? { changed_deleted: r.changed_deleted } : {}),
-    plan: {
-      revision: num(plan.revision, num(r.plan_revision)),
-      nodes,
-      edges: list(plan.edges)
-        .map((e) => ({ from: str(rec(e).from), to: str(rec(e).to) }))
-        .filter((e) => e.from && e.to),
-    },
+    plan,
     attempts: list(r.attempts).map(normalizeAttempt),
     decisions: list(r.decisions).map(normalizeDecision).map((d) =>
       d.kind === "done_when_change" ? { ...d, title: doneChangeTitle(doneItems(r.done_when), d.done_when) } : d),
@@ -800,17 +1063,70 @@ export function normalizeTask(value: unknown): Task {
     evidence: proofList<Evidence>(r.evidence)?.filter((item) => item.id),
     evidence_requests: proofList(r.evidence_requests),
     /* A replaced version is history, not a result. */
-    artifacts: list(r.artifacts)
-      .filter((a) => rec(a).valid !== false)
-      .map(normalizeArtifact),
+    artifacts: artifacts.filter((a) => a.current),
     allowed_actions: actionsOf(r.allowed_actions),
     progress:
       typeof progress.total === "number"
         ? { completed: num(progress.completed), total: progress.total }
-        : countedProgress(nodes),
+        : countedProgress(plan.nodes),
     created_at: str(r.created_at),
     updated_at: str(r.updated_at),
+    pause: pauseOf(r.pause),
+    priority: r.priority === "high" || r.priority === "low" ? r.priority : "normal",
+    strategy: r.strategy === "single" || r.strategy === "swarm" ? r.strategy : "auto",
+    workers: num(r.workers),
+    workers_exact: r.workers_exact === true,
+    follow_up_of: str(r.follow_up_of),
+    plan_history: list(r.plan_history).map(rec).map((c) => ({
+      revision: num(c.revision),
+      actor: actorOf(c.actor),
+      reason: str(c.reason),
+      summary: str(c.summary),
+      restored: num(c.restored),
+      at: str(c.at),
+    })).filter((c) => c.revision > 0),
+    artifact_history: artifacts,
+    done_at: str(r.done_at),
+    keep_workspace: r.keep_workspace === true,
+    cleaned_at: str(r.cleaned_at),
+    usage: taskUsage(r.usage),
   };
+}
+
+const EVENT_VALUE: Record<string, string> = { high: "High", normal: "Normal", low: "Low", auto: "Auto", single: "Single", swarm: "Swarm" };
+
+/* The part of an event that says more than its type. */
+function eventDetail(type: string, data: Json): string {
+  const reason = str(data.reason);
+  switch (type) {
+    case "plan.revised": {
+      const summary = str(data.summary);
+      return summary && reason && summary !== reason ? summary.replace(/\.$/, "") + ". " + reason : summary || reason;
+    }
+    case "task.priority_changed":
+      return EVENT_VALUE[str(data.priority)] ?? reason;
+    case "task.strategy_changed": {
+      const workers = num(data.workers);
+      const name = EVENT_VALUE[str(data.strategy, "auto")] ?? "";
+      return name && workers > 0 ? name + (data.workers_exact === true ? ", exactly " : ", at most ") + workers + (workers === 1 ? " worker" : " workers") : name || reason;
+    }
+    case "input.rejected":
+    case "input.replaced": {
+      const input = str(data.input) + (num(data.version) ? " (version " + num(data.version) + ")" : "");
+      return [input, reason].filter(Boolean).join(": ");
+    }
+    case "artifact.recorded":
+    case "artifact.restored":
+      return str(data.name) + (num(data.version) ? " (version " + num(data.version) + ")" : "");
+    case "task.keep_workspace":
+      return data.keep === false ? "Lana removes them seven days after Done" : "They stay";
+    case "knowledge.saved": {
+      const notes = list(data.notes).length;
+      return notes ? notes + (notes === 1 ? " note" : " notes") + " of this project" : "";
+    }
+    default:
+      return reason;
+  }
 }
 
 function normalizeEvent(value: unknown): TaskEvent {
@@ -826,7 +1142,7 @@ function normalizeEvent(value: unknown): TaskEvent {
     attempt_id: str(data.attempt_id),
     actor: actorOf(r.actor),
     message: str(r.message),
-    detail: str(data.reason),
+    detail: eventDetail(str(r.type), data),
     quiet: r.type === "attempt.session_bound" || (r.type === "evidence.collected" && data.count === 0 && !list(data.errors).length),
     at: str(r.created_at),
   };
@@ -1027,7 +1343,19 @@ function normalizeImpact(value: unknown): Impact {
     permissions: texts(r.new_permissions),
     tasks: texts(r.affected_tasks).map((id) => ({ id, title: id, stage_id: "" })),
     removed_stages: texts(r.removed_stages).map((id) => ({ id, name: id })),
+    ...(r.impact ? { plan: planImpactOf(r.impact) } : {}),
   };
+}
+
+function planImpactOf(value: unknown): PlanImpact {
+  const r = rec(value);
+  const lists = Object.fromEntries(
+    PLAN_IMPACT_LISTS.map((key) => [
+      key,
+      list(r[key]).map(rec).map((s) => ({ id: str(s.id), title: str(s.title, s.id), note: str(s.note) })).filter((s) => s.title),
+    ])
+  ) as Record<(typeof PLAN_IMPACT_LISTS)[number], StepRef[]>;
+  return { ...lists, needs_owner: texts(r.needs_owner) };
 }
 
 function normalizeProfileChoice(value: unknown): ProfileChoice {
@@ -1057,13 +1385,23 @@ function normalizeProfileChoice(value: unknown): ProfileChoice {
         label: str(a.label, a.ref, a.id),
         available: a.available !== false,
         reason: str(a.reason),
+        in_pool: a.in_pool === true,
+        paid: a.paid === true,
+        reset_at: str(a.reset_at),
       };
     }),
     auto_account: modes.length ? modes.includes("auto") : r.auto_account !== false,
     available: r.available !== false,
     reason: str(r.reason, r.unavailable_reason),
     cannot_work: str(r.cannot_work),
+    paid: r.paid === true,
   };
+}
+
+/* The account that costs money, when the agent has no plan left to use. */
+export function paidAccount(agent: ProfileChoice): ChoiceAccount | undefined {
+  const pool = agent.accounts.filter((a) => a.in_pool);
+  return pool.some((a) => !a.paid && (a.available || a.reset_at)) ? undefined : pool.find((a) => a.paid && a.available);
 }
 
 function laptopsFor(choice: ProfileChoice, laptops: unknown): ChoiceLaptop[] {
@@ -1237,6 +1575,10 @@ export interface NewTask {
   coordinator_effort?: string;
   /* false keeps it in the first stage until the owner starts it. */
   start?: boolean;
+  priority?: TaskPriority;
+  strategy?: TaskStrategy;
+  workers?: number;
+  workers_exact?: boolean;
 }
 
 /* A conversation becomes a task through "activate": only that route links the
@@ -1259,7 +1601,7 @@ export async function readAttemptOutput(scope: TaskScope, taskId: string, attemp
 
 export async function createTask(scope: TaskScope, input: NewTask): Promise<Task> {
   const { parent_id, ...rest } = input;
-  if (input.source_session_id && !input.autonomy && !input.questions && !input.coordinator && !input.done_when?.length && !input.stage_overrides && !input.evidence_requests?.length && !parent_id) {
+  if (input.source_session_id && !input.autonomy && !input.questions && !input.coordinator && !input.done_when?.length && !input.stage_overrides && !input.evidence_requests?.length && !input.priority && !input.strategy && !parent_id) {
     return taskFrom(
       scope,
       await command<unknown>("POST", scopeBase(scope) + "/tasks/activate", {
@@ -1277,6 +1619,24 @@ export async function createTask(scope: TaskScope, input: NewTask): Promise<Task
   );
 }
 
+/* A step as the owner writes it in a plan change. */
+export interface StepDraft {
+  title: string;
+  goal?: string;
+  kind?: string;
+  /* The profile that does it; empty lets the lead choose. */
+  profile?: string;
+  group?: string;
+}
+
+export interface PlanEdit {
+  op: "add_before" | "add_after" | "add_parallel" | "edit" | "reassign" | "set_dependencies" | "remove";
+  node_id: string;
+  step?: StepDraft;
+  depends_on?: string[];
+  choice_id?: string;
+}
+
 export interface ActionInput {
   done_when?: DoneInput[];
   evidence_requests?: EvidenceRequest[];
@@ -1286,6 +1646,15 @@ export interface ActionInput {
   stage_id?: string;
   message?: string;
   reason?: string;
+  edits?: PlanEdit[];
+  plan_revision?: number;
+  priority?: TaskPriority;
+  strategy?: TaskStrategy;
+  workers?: number;
+  workers_exact?: boolean;
+  keep?: boolean;
+  /* The version to restore. */
+  artifact?: { id: string };
 }
 
 /* A plan change in plain words has its own field on the wire. */
@@ -1322,7 +1691,8 @@ export async function decideTask(
   decision: TaskDecision,
   response: string,
   comment?: string,
-  agent?: string
+  agent?: string,
+  assignments?: StageAssignment[]
 ): Promise<Task> {
   const reply = await command<unknown>("POST", taskPath(scope, task.id) + "/decisions", {
     decision_id: decision.id,
@@ -1330,6 +1700,7 @@ export async function decideTask(
     response,
     comment: comment || undefined,
     choice_override: agent || undefined,
+    ...(assignments ? { assignments: assignments.map((a) => ({ ...a, role: wireRole(a.role) })) } : {}),
     expected_revision: task.revision,
   });
   return taskFrom(scope, reply, task.id);
@@ -1567,7 +1938,13 @@ export function isTasksUnavailable(error: unknown): boolean {
   );
 }
 
-const STALE_CODES = ["stale_revision", "stale_preview", "stale_candidate", "already_resolved", "conflict"];
+/* The plan change can mean more than one thing: what Lana asks back, or "". */
+export function unclearQuestion(error: unknown): string {
+  if (!(error instanceof ApiError) || error.code !== "edit_unclear") return "";
+  return str(rec(error.details[0]).question, error.message);
+}
+
+const STALE_CODES = ["stale_revision", "stale_preview", "preview_mismatch", "stale_candidate", "already_resolved", "conflict"];
 
 /* Someone else changed the task or board since it was read. Other conflicts,
    such as a pending gate, say in their message what to do. */

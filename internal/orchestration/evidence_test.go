@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -131,8 +132,8 @@ func TestEvidenceRepairReviewAndDecisions(t *testing.T) {
 			s.wg.Wait()
 			s.disableAutoExec = true
 			updated, err := s.PerformTaskAction(t.Context(), scope, task.ID, "owner", TaskActionRequest{Action: "request_evidence", EvidenceRequests: []EvidenceRequest{{Kind: "image", Description: "More", Required: true}}})
-			if err != nil || updated.PlanRevision != task.PlanRevision+1 || len(updated.Plan.Nodes) != 3 || len(updated.Attempts) != len(result.Attempts) || updated.State != TaskQueued {
-				t.Fatalf("reopen %v %s", err, updated.State)
+			if err != nil || updated.ID == task.ID || updated.FollowUpOf != task.ID || len(updated.Plan.Nodes) != 1 || len(updated.EvidenceRequests) != 1 || updated.State != TaskQueued {
+				t.Fatalf("follow-up %v %+v", err, updated)
 			}
 		})
 	}
@@ -784,22 +785,76 @@ func TestEvidenceInterruptedCleanup(t *testing.T) {
 	}
 }
 
+// fakeKnowledgeSink keeps notes per project, like the shared memory does.
 type fakeKnowledgeSink struct {
-	mu      sync.Mutex
-	entries []string
+	mu    sync.Mutex
+	notes map[string]map[string]KnowledgeNote
+	saves int
 }
 
-func (f *fakeKnowledgeSink) RecordProjectLearning(_ context.Context, _, _, title, summary string) error {
+func (f *fakeKnowledgeSink) KnowledgeNotes(_ context.Context, projectID string) ([]KnowledgeNote, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.entries = append(f.entries, title+"\n"+summary)
+	var out []KnowledgeNote
+	for _, n := range f.notes[projectID] {
+		if n.Active {
+			n.Body = ""
+			out = append(out, n)
+		}
+	}
+	slices.SortFunc(out, func(a, b KnowledgeNote) int { return strings.Compare(a.ID, b.ID) })
+	return out, nil
+}
+
+func (f *fakeKnowledgeSink) KnowledgeNote(_ context.Context, projectID, id string) (KnowledgeNote, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, ok := f.notes[projectID][id]
+	if !ok {
+		return KnowledgeNote{}, ErrNotFound
+	}
+	return n, nil
+}
+
+func (f *fakeKnowledgeSink) SaveKnowledge(_ context.Context, projectID string, n KnowledgeNote) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.notes[projectID][n.ID].Revision != n.Revision {
+		return errors.New("the note changed")
+	}
+	f.saves++
+	n.Revision = fmt.Sprint("r", f.saves)
+	f.setLocked(projectID, n)
 	return nil
+}
+
+func (f *fakeKnowledgeSink) setLocked(projectID string, n KnowledgeNote) {
+	if f.notes == nil {
+		f.notes = map[string]map[string]KnowledgeNote{}
+	}
+	if f.notes[projectID] == nil {
+		f.notes[projectID] = map[string]KnowledgeNote{}
+	}
+	f.notes[projectID][n.ID] = n
+}
+
+// set changes a note the way the owner does it.
+func (f *fakeKnowledgeSink) set(projectID string, n KnowledgeNote) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.setLocked(projectID, n)
 }
 
 func (f *fakeKnowledgeSink) snapshot() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]string(nil), f.entries...)
+	var out []string
+	for _, notes := range f.notes {
+		for _, n := range notes {
+			out = append(out, n.Description+"\n"+n.Body)
+		}
+	}
+	return out
 }
 
 func TestEvidenceExcludedFromSharedMemory(t *testing.T) {
@@ -808,7 +863,7 @@ func TestEvidenceExcludedFromSharedMemory(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(req.EvidenceDir, "proof_secret_name.log"), []byte("EVIDENCE_EXCERPT_MARKER"), 0600); err != nil {
 			t.Error(err)
 		}
-		return ExecutionStatus{State: "completed", CandidateRef: "c1", Summary: "done"}, nil
+		return ExecutionStatus{State: "completed", CandidateRef: "c1", Summary: "done\n```lana-result\n" + `{"outcome":"done","learned":[{"topic":"Log format","statement":"The log is written as plain text."}]}` + "\n```"}, nil
 	}))
 	reg.Register(newFakeAdapter("reviewer", fullCaps(false), func(_ context.Context, req ExecutionRequest) (ExecutionStatus, error) {
 		return ExecutionStatus{State: "completed", Summary: fakeStructuredReview(req, "met", "checked")}, nil

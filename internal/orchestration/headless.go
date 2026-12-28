@@ -108,6 +108,15 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 		if a.skipsPermissions(req.Role) {
 			args = []string{"-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"}
 		}
+		if req.Scope.Kind == ScopeProject {
+			// Lana gives out the steps. "=" keeps the prompt out of this list.
+			args = append(args, "--disallowedTools=Agent,Task")
+		}
+		if req.ResumeSessionID != "" {
+			args = append(args, "--resume", req.ResumeSessionID)
+		} else if req.ConversationID != "" {
+			args = append(args, "--session-id", req.ConversationID)
+		}
 	case "codex":
 		// A project may have no git. The sandbox still limits Codex to its folder.
 		args = []string{"exec", "--sandbox", mode("workspace-write", "read-only"), "--skip-git-repo-check"}
@@ -179,6 +188,9 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 		args = append(args, "-p")
 	}
 	prompt := formatScopedPrompt(req)
+	if req.ResumeSessionID != "" {
+		prompt = resumePrompt(req)
+	}
 	if a.id == "antigravity" && req.Role == RoleWorker && !a.skipsPermissions(req.Role) {
 		// One refused look outside the folder ends the run without an answer.
 		prompt += insideOnly

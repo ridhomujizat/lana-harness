@@ -65,17 +65,18 @@ func TestPushAsksFirstInAuto(t *testing.T) {
 		t.Fatalf("actions %v", got)
 	}
 
-	// More work on the task updates the same branch, without force.
+	// More work is a follow-up with a branch of its own. The first one stays.
 	first := task.Pushed[0].Ref
 	r.work = func(wt string, _ ExecutionRequest) { putFile(t, filepath.Join(wt, "page.html"), "<h1>blue</h1>\n") }
 	again, err := r.svc.PerformTaskAction(t.Context(), r.scope, task.ID, "owner", TaskActionRequest{Action: "reopen", Reason: "blue"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	task = r.answer(r.settle(again), "approve", "")
-	r.wantDone(task, resultOnBranch)
-	if len(task.Pushed) != 1 || runGit(t, remote, "rev-parse", branch+"^1") != first || runGit(t, remote, "show", branch+":page.html") != "<h1>blue</h1>" {
-		t.Fatalf("pushed %+v", task.Pushed)
+	answerStages(t, r.svc, r.scope, again.ID, "worker")
+	next := r.answer(r.settle(again), "approve", "")
+	r.wantDone(next, resultOnBranch)
+	if len(next.Pushed) != 1 || next.Pushed[0].Branch == branch || runGit(t, remote, "rev-parse", branch) != first || runGit(t, remote, "show", next.Pushed[0].Branch+":page.html") != "<h1>blue</h1>" {
+		t.Fatalf("pushed %+v", next.Pushed)
 	}
 }
 

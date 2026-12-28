@@ -21,11 +21,14 @@ type SessionScopeResolver func(ctx context.Context, sessionID string) (scope orc
 
 const orchestrationToolDescription = "Creates, inspects, or updates durable Lana orchestrated tasks and reports step evidence within the current session's authorized project or Workbench scope. " +
 	"Use operation 'create' when the owner asks for a Lana task (for example: \"pakai task Lana\", \"pakai Lana task\", \"use a Lana task for this\", or a natural variant or follow-up) or their message starts with \"/task\" (the text after it is the work; when it is empty, take the work from the conversation), use 'status', 'action', or 'settings' for follow-ups on an existing task, and use 'report_evidence' from an orchestration worker step. " +
-	"Do NOT call this tool for a question about the feature, a quotation, documentation, a negation (for example: \"jangan pakai task Lana\" or \"don't create a task\"), or ordinary chat. " +
+	"Do NOT call this tool for a question about the feature, a quotation, documentation, a negation (for example: \"jangan pakai task Lana\" or \"don't create a task\"), or ordinary chat. Talk about work is not a request for a task: stay in chat. For complex work you may suggest a Lana task in one sentence, and create it only after the owner agrees. When the owner wants to discuss first, discuss it and create nothing yet. When they want to see the plan first, use autonomy ask_first. " +
 	"When passing done_when items, keep the owner's own wording verbatim in text. " +
 	"After 'create' the task's lead splits the work into steps, so put the owner's wishes in brief: the split (parallel branches, who does what), the model or effort of a step, who reviews, and which result waits for the owner's approval before the work goes on. " +
 	"When the owner wants stages or columns on the board, or an agent, model or effort for a stage, use operation 'board' before 'create': the stages do the split, and every new task goes through them. " +
 	"To change the plan of a task, use action 'revise_plan' with steps and remove_steps. " +
+	"When the owner wants more from a task that is done, use action 'follow_up' with their wish in reason: it makes a new task that knows the finished one. " +
+	"In a project, action 'edit_plan' with edits says it more precisely: add a step before, after or in parallel to another one, change one, give it to another agent, or remove it. Steps that the change does not touch go on. Removing or skipping work, stopping a running step, other files and another agent than the owner chose wait for the owner's approval. The review and the required checks stay. 'restore_plan' with plan_revision goes back to an earlier plan, and 'set_strategy' sets single, auto or swarm and the number of workers, only when the owner asks. " +
+	"When the owner wants a task in a project to stop for now, use action 'pause'; 'resume' goes on from there. 'cancel' ends the task. " +
 	"Use action 'propose_done_when' to add items to the Done when list or, with the id of an item, to change that item; set replace_list only to propose a whole new list. New items in the owner's exact words of this turn join the list at once; for any other change the owner is asked. " +
 	"When a task waits for the owner and the owner answers in chat, use operation 'decide' with the owner's exact words in owner_words; 'status' lists the pending decisions with their choices. Only the owner decides: never answer for them, and ask when their words are not a clear answer. " +
 	"A worker can stop with a question. When the owner says who should answer those, use 'questions': with operation 'settings' for every task here, or with action 'set_questions' for one task, which also gives an open question to the lead."
@@ -75,6 +78,23 @@ var orchestrationToolSpec = json.RawMessage(`{
     "decision_id": {"type": "string", "description": "For decide. Omit when the task has one pending decision."},
     "response": {"type": "string", "description": "For decide: one of the choices of the decision. For a question of a worker also the owner's own answer, complete and clear enough to work with."},
     "owner_words": {"type": "string", "description": "For decide: the owner's answer, copied word for word from the owner's message of this turn."},
+    "priority": {"type": "string", "enum": ["high", "normal", "low"], "description": "For create and action set_priority, in a project: who gets the next free slots. Only when the owner asks for it."},
+    "assignments": {
+      "type": "array",
+      "description": "For decide on a stage_assignment decision with response assign: the agent that the owner names for each entry of its missing list.",
+      "items": {
+        "type": "object",
+        "required": ["stage_id", "role", "choice_id"],
+        "properties": {
+          "stage_id": {"type": "string"},
+          "role": {"type": "string"},
+          "choice_id": {"type": "string", "description": "Agent, such as claude-code, codex or lana-name"},
+          "persist": {"type": "boolean", "description": "True only when the owner wants this agent for later tasks too"},
+          "paid": {"type": "boolean", "description": "True only when the owner agreed that each call of this agent costs money. Lana says when it is needed."}
+        },
+        "additionalProperties": false
+      }
+    },
     "comment": {"type": "string", "description": "For decide: what the owner wants changed, when the response is reject or retry."},
     "steps": {
       "type": "array",
@@ -94,7 +114,13 @@ var orchestrationToolSpec = json.RawMessage(`{
           "depends_on": {"type": "array", "items": {"type": "string"}, "description": "All steps that end before this one. To put a new step before the review, also list the review with its new depends_on."},
           "scope_paths": {"type": "array", "items": {"type": "string"}},
           "approval": {"type": "string", "description": "Only when the owner wants to approve this result before the next steps start: a short question for the owner"},
-          "proof": {"type": "array", "items": {"type": "string"}, "description": "Ids of the evidence_requests that this step now records instead of another step"}
+          "proof": {"type": "array", "items": {"type": "string"}, "description": "Ids of the evidence_requests that this step now records instead of another step"},
+          "group": {"type": "string", "description": "Phase, domain or deliverable, only to sort a large plan"},
+          "expected_outputs": {"type": "array", "items": {"type": "string"}, "description": "Names of the outputs that other steps need"},
+          "inputs": {"type": "array", "description": "Named outputs of earlier steps that this step needs", "items": {"type": "object", "required": ["step", "name"], "properties": {"step": {"type": "string"}, "name": {"type": "string"}}, "additionalProperties": false}},
+          "contracts": {"type": "array", "items": {"type": "string"}, "description": "Names of shared contracts of the task that this step works from"},
+          "stage": {"type": "string", "description": "Id or name of the work stage of the board, when it has several"},
+          "external": {"type": "boolean", "description": "The step acts outside the project, such as publishing"}
         },
         "additionalProperties": false
       }
@@ -117,6 +143,29 @@ var orchestrationToolSpec = json.RawMessage(`{
         "additionalProperties": false
       }
     },
+    "edits": {
+      "type": "array",
+      "maxItems": 100,
+      "description": "For action edit_plan: one proposal, applied in order",
+      "items": {
+        "type": "object",
+        "required": ["op"],
+        "properties": {
+          "op": {"type": "string", "enum": ["add_before", "add_after", "add_parallel", "edit", "reassign", "set_dependencies", "remove", "skip", "contract"]},
+          "node_id": {"type": "string", "description": "Id of the step that the change is about. add_after without it adds the step at the end of the work"},
+          "step": {"type": "object", "description": "For add_* and edit: the same fields as an item of steps, only those that change"},
+          "depends_on": {"type": "array", "items": {"type": "string"}, "description": "For set_dependencies: all steps that end before this one"},
+          "choice_id": {"type": "string", "description": "For reassign: the agent"},
+          "contract": {"type": "object", "required": ["name", "text"], "properties": {"name": {"type": "string"}, "text": {"type": "string"}}, "additionalProperties": false, "description": "For contract: a short agreement that several steps work from. Another text becomes its next version"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "plan_revision": {"type": "integer", "description": "For action restore_plan"},
+    "strategy": {"type": "string", "enum": ["auto", "single", "swarm"], "description": "For create and action set_strategy in a project, only when the owner asks: single is one worker at a time, swarm looks for parallel work"},
+    "workers": {"type": "integer", "minimum": 0, "description": "Most workers at the same time, only when the owner names a number. 0 for no limit"},
+    "workers_exact": {"type": "boolean", "description": "Only when the owner wants exactly that many"},
+    "keep": {"type": "boolean", "description": "For action keep_workspace: true keeps the work folders of a task after seven days, false lets Lana clean them up again"},
     "remove_steps": {"type": "array", "items": {"type": "string"}, "description": "For action revise_plan: ids of steps to remove"},
     "stage_id": {"type": "string"},
     "node_id": {"type": "string"},
@@ -277,6 +326,8 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 		Autonomy         orchestration.AutonomyMode      `json:"autonomy"`
 		Questions        string                          `json:"questions"`
 		Action           string                          `json:"action"`
+		Priority         string                          `json:"priority"`
+		Assignments      []orchestration.StageAssignment `json:"assignments"`
 		DecisionID       string                          `json:"decision_id"`
 		Response         string                          `json:"response"`
 		OwnerWords       string                          `json:"owner_words"`
@@ -291,6 +342,12 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 		DoneWhen         []orchestration.DoneWhenItem    `json:"done_when"`
 		Steps            []orchestration.ActivationStep  `json:"steps"`
 		RemoveSteps      []string                        `json:"remove_steps"`
+		Edits            []orchestration.PlanEdit        `json:"edits"`
+		PlanRevision     int                             `json:"plan_revision"`
+		Strategy         string                          `json:"strategy"`
+		Workers          int                             `json:"workers"`
+		WorkersExact     bool                            `json:"workers_exact"`
+		Keep             *bool                           `json:"keep"`
 		Stages           []orchestration.BoardStep       `json:"stages"`
 	}
 	if err := decodeInput(raw, &in); err != nil {
@@ -305,6 +362,9 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 	// Non-owner or nested subagent turns cannot mutate scope settings or bypass
 	// owner gates.
 	isRootOwnerTurn := tc.OwnerTurn && tc.Depth == 0
+	if in.Operation != "report_evidence" && t.svc.WorksOnStep(tc.SessionID) {
+		return errorOutput("permission denied: you work on one step of a task, so you only do that step and report it. Lana gives the work to the others")
+	}
 	cmdID := resolveCommandID(in.CommandID, tc, in.Operation, raw)
 
 	var result any
@@ -323,6 +383,7 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 		created, cerr := t.svc.CreateTask(ctx, scope, actor, orchestration.CreateTaskRequest{
 			EvidenceRequests: in.EvidenceRequests,
 			CommandID:        cmdID,
+			Priority:         in.Priority,
 			Title:            in.Title,
 			Brief:            in.Brief,
 			BoardID:          boardID,
@@ -333,6 +394,9 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 			Questions:        in.Questions,
 			DoneWhen:         in.DoneWhen,
 			DraftPlan:        true,
+			Strategy:         in.Strategy,
+			Workers:          in.Workers,
+			WorkersExact:     in.WorkersExact,
 		})
 		if cerr != nil {
 			err = cerr
@@ -398,11 +462,39 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 				return errorOutput("name the changes in steps and remove_steps. Use operation 'status' to see the steps with their ids and goals")
 			}
 		}
+		if (in.Action == "pause" || in.Action == "resume") && !isRootOwnerTurn {
+			return errorOutput("permission denied: pausing or resuming a task requires an owner turn")
+		}
+		if in.Action == "set_priority" && !isRootOwnerTurn {
+			return errorOutput("permission denied: changing the priority requires an owner turn")
+		}
+		if (in.Action == "edit_plan" || in.Action == "restore_plan" || in.Action == "set_strategy") && !isRootOwnerTurn {
+			return errorOutput("permission denied: changing the plan requires an owner turn")
+		}
+		if in.Action == "set_strategy" {
+			actor = "owner:chat" // The owner's own choice, given in this turn.
+		}
 		if in.Action == "set_questions" && !isRootOwnerTurn {
 			return errorOutput("permission denied: choosing who answers the workers requires an owner turn")
 		}
 		if in.Action == "request_evidence" && !isRootOwnerTurn {
 			return errorOutput("permission denied: requesting evidence requires an owner turn")
+		}
+		if (in.Action == "follow_up" || in.Action == "keep_workspace") && !isRootOwnerTurn {
+			return errorOutput("permission denied: only the owner continues a finished task or keeps its files")
+		}
+		if in.Action == "keep_workspace" {
+			actor = "owner:chat" // The owner asked for it in this turn.
+		}
+		if in.Action == "reopen" && scope.Kind == orchestration.ScopeProject && !isRootOwnerTurn {
+			task, gerr := t.svc.GetTask(ctx, scope, in.TaskID)
+			if gerr != nil {
+				err = gerr
+				break
+			}
+			if task.State == orchestration.TaskDone {
+				return errorOutput("permission denied: more work on a finished task requires an owner turn")
+			}
 		}
 		// Workers/agents cannot self-authorize git push/PR or override owner gates.
 		if in.Action == "git_commit" || in.Action == "git_integrate" || in.Action == "git_cleanup" {
@@ -417,19 +509,26 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 			DoneWhen:          in.DoneWhen,
 			Steps:             in.Steps,
 			RemoveSteps:       in.RemoveSteps,
+			Edits:             in.Edits,
+			PlanRevision:      in.PlanRevision,
+			Strategy:          in.Strategy,
+			Workers:           in.Workers,
+			WorkersExact:      in.WorkersExact,
 			Action:            in.Action,
 			StageID:           in.StageID,
 			NodeID:            in.NodeID,
 			Reason:            in.Reason,
 			ChatInstruction:   in.ChatInstruction,
 			Questions:         in.Questions,
+			Priority:          in.Priority,
+			Keep:              in.Keep,
 			CallerPermissions: []string{}, // never grant elevated git.push/git.pr automatically
 		})
 	case "decide":
 		if !isRootOwnerTurn {
 			return errorOutput("permission denied: only the owner answers a decision")
 		}
-		result, err = t.decide(ctx, scope, tc, in.TaskID, orchestration.ChatAnswer{DecisionID: in.DecisionID, Response: in.Response, OwnerWords: in.OwnerWords, Comment: in.Comment, CommandID: cmdID})
+		result, err = t.decide(ctx, scope, tc, in.TaskID, orchestration.ChatAnswer{DecisionID: in.DecisionID, Response: in.Response, OwnerWords: in.OwnerWords, Comment: in.Comment, CommandID: cmdID, Assignments: in.Assignments})
 	case "settings":
 		if strings.TrimSpace(in.ChatInstruction) != "" || in.EvidenceRequests != nil || in.Questions != "" || in.Autonomy != "" {
 			if !isRootOwnerTurn {

@@ -211,8 +211,8 @@ export function ProjectTasks({ project }: { project: Project }) {
     [project.id]
   );
   const closeTask = useCallback(() => {
-    /* Escape closes the dialog on top first, not the task below it. */
-    if (document.querySelector(".modal")) return;
+    /* Escape closes the dialog or menu on top first, not the task below it. */
+    if (document.querySelector(".modal, .pop.floating")) return;
     open("");
   }, [open]);
 

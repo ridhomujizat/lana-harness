@@ -92,6 +92,7 @@ type RemoteExecutor struct {
 	mu         sync.Mutex
 	activeRuns map[string]context.CancelFunc
 	commits    sync.Mutex // one change of a linked repository at a time
+	parts      sync.Map   // paths of files that arrive now
 }
 
 // NewRemoteExecutor creates a destination handler bound to svc.

@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -75,6 +76,11 @@ type ExecutionRequest struct {
 	PriorDiagnostic    string            `json:"prior_diagnostic,omitempty"`
 	Permissions        []string          `json:"permissions,omitempty"`
 	ContextRefs        map[string]string `json:"context_refs,omitempty"`
+	PlanRevision       int               `json:"plan_revision,omitempty"`
+	Inputs             []ConsumedInput   `json:"inputs,omitempty"`            // the exact versions to work from
+	Checkpoint         string            `json:"checkpoint,omitempty"`        // earlier result that this attempt goes on from
+	ConversationID     string            `json:"conversation_id,omitempty"`   // name for the new conversation of the tool
+	ResumeSessionID    string            `json:"resume_session_id,omitempty"` // earlier conversation that this attempt continues
 }
 
 // ExecutionHandle identifies a live or adopted external execution session.
@@ -99,6 +105,19 @@ type ExecutionStatus struct {
 	Usage          UsageMetrics
 	SideEffectDone bool
 	Uncertain      bool
+
+	Result *StepResult // the checked structured report of the worker
+	Code   string      // stable error code, see the Code constants
+	digest string      // content of the whole result
+
+	checkpoint string // commit with the files of a try that did not finish
+
+	checked bool // checkStepResult already read the report
+
+	originals []StepOutput // the owner's files that the step changed in a plain folder
+	// The result is still on the other laptop, which must not clean up yet.
+	notReturned bool
+	release     func() // gives the folder free after the outputs are stored
 }
 
 // Adapter is the role-independent executor interface (REQ-OR-08).
@@ -129,22 +148,25 @@ type NativeAgentInfo struct {
 	Skills       []string
 	Tools        []string
 	Permissions  []string
+	Paid         bool     // its model is paid by use, not by a plan
 	AllowedScope []string // empty means allowed in all scopes; otherwise scope keys / project IDs
 }
 
 // CatalogAccount describes a configured local account for an executor/runtime.
 type CatalogAccount struct {
-	Executor   string
-	Ref        string
-	Label      string
-	DeviceID   string
-	InPool     bool
-	Priority   int
-	Disabled   bool
-	SignedIn   bool
-	Cooling    bool
-	Compatible bool
-	Reason     string
+	Executor     string
+	Ref          string
+	Label        string
+	DeviceID     string
+	InPool       bool
+	Priority     int
+	Disabled     bool
+	SignedIn     bool
+	Cooling      bool
+	Compatible   bool
+	Reason       string
+	Paid         bool      // paid by use, not by a plan
+	CoolingUntil time.Time // its quota is used up until then
 }
 
 // CatalogProvider supplies live native agents, models, accounts and devices
@@ -438,6 +460,10 @@ func (a *BuiltinCLIAdapter) Start(ctx context.Context, req ExecutionRequest) (Ex
 			// Real headless CLI runner for non-pane execution; fails closed when
 			// binary is unavailable or exits non-zero.
 			st, err = a.runHeadlessCLI(runCtx, req)
+			if err == nil && req.ResumeSessionID != "" && conversationGone(st) {
+				req.ResumeSessionID = "" // Start again with the whole assignment.
+				st, err = a.runHeadlessCLI(runCtx, req)
+			}
 		}
 
 		state.mu.Lock()
@@ -528,7 +554,9 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 	if binPath, args, err = a.sandboxCommand(ctx, req, binPath, args); err != nil {
 		return ExecutionStatus{}, err
 	}
-	cmd := exec.CommandContext(ctx, binPath, args...)
+	run, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	cmd := exec.CommandContext(run, binPath, args...)
 	if req.WorktreePath != "" {
 		cmd.Dir = req.WorktreePath
 	} else if req.Workspace != "" {
@@ -541,6 +569,9 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 	if req.Role == RoleWorker {
 		cmd.Env = append(cmd.Env, goCaches(ctx, a.id == "codex")...)
 	}
+	if strings.Contains(req.Instructions, knowledgeHeader) {
+		cmd.Env = append(cmd.Env, "LANA_MEMORY_RECALL=off") // The memory hook would add the same notes again.
+	}
 	if req.EvidenceDir != "" {
 		cmd.Env = append(cmd.Env, "LANA_EVIDENCE_DIR="+req.EvidenceDir)
 	}
@@ -550,6 +581,11 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 	}
 	var stderr bytes.Buffer
 	stdout := &eventReader{log: req.Log}
+	if req.Scope.Kind == ScopeProject {
+		stdout.loop = &loopWatch{stop: func(call string) {
+			end(fmt.Errorf("the same tool call failed %d times in a row: %s", maxSameFailure, call))
+		}}
+	}
 	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
 	if req.Log != nil {
@@ -560,6 +596,12 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 	}
 	started := time.Now()
 	if err := runWithTree(cmd, 2*time.Second); err != nil {
+		if run.Err() != nil && ctx.Err() == nil {
+			return ExecutionStatus{
+				State: "failed", Code: CodeNoProgress, Error: RedactSensitive(context.Cause(run).Error()),
+				Usage: UsageMetrics{DurationMS: time.Since(started).Milliseconds(), Unknown: true},
+			}, nil
+		}
 		return ExecutionStatus{
 			State: "failed",
 			Error: a.exitDiagnostic(err, stdout.text(), stderr.String()),
@@ -831,6 +873,20 @@ func (a *BuiltinCLIAdapter) Stop(ctx context.Context, handle ExecutionHandle) er
 		_ = paneHook.KillSession(ctx, handle.ExternalSessionID)
 	}
 	return nil
+}
+
+// Stopped waits until a canceled run has ended.
+func (a *BuiltinCLIAdapter) Stopped(ctx context.Context, handle ExecutionHandle) {
+	a.mu.Lock()
+	st := a.runs[handle.ExternalSessionID]
+	a.mu.Unlock()
+	if st == nil {
+		return
+	}
+	select {
+	case <-st.done:
+	case <-ctx.Done():
+	}
 }
 
 func (a *BuiltinCLIAdapter) Reconcile(ctx context.Context, dispatchKey, externalSessionID string) (ExecutionStatus, bool, error) {
@@ -1109,7 +1165,7 @@ func validateChoiceModelAndAccount(ch StageChoice, item ChoiceCatalogItem, local
 				return codedErr(ErrInvalidPolicy, "invalid_account_pin", "pinned account requires ref", map[string]any{"choice_id": ch.ID})
 			}
 			targetDev := ch.Account.DeviceID
-			if targetDev == "" {
+			if targetDev == "" && ch.DeviceID != deviceAuto {
 				targetDev = ch.DeviceID
 			}
 			if targetDev != "" && localDeviceID != "" && targetDev != localDeviceID && !slices.Contains(item.Devices, targetDev) {
@@ -1158,6 +1214,13 @@ type ResolvedAssignment struct {
 	Pinned       bool
 	Available    bool
 	Unavailable  string
+	ResumeAt     *time.Time // when the quota that it waits for is back
+	Paid         bool       // each call costs money
+
+	modelAuto  bool // the default model of the agent
+	deviceAuto bool
+	unfit      bool // it cannot do the step on any laptop
+	noPlan     bool // only an account that costs money could do it now
 }
 
 // ResolveStageAssignment resolves a single eligible assignment from a stage
@@ -1194,7 +1257,7 @@ func ResolveStageAssignment(
 				Available: true,
 			}, []AssignmentAlternative{}, nil
 		}
-		res := resolveOneChoice(StageChoice{ID: item.ID, ProfileID: item.ProfileID}, item, localDeviceID, "Inherited role default", false)
+		res := resolveOneChoice(StageChoice{ID: item.ID, ProfileID: item.ProfileID}, item, localDeviceID, inheritedAssignment, false)
 		return res, []AssignmentAlternative{}, nil
 	}
 
@@ -1300,24 +1363,36 @@ func ResolveStageAssignment(
 	}
 
 	// 4. Lead chooses best available candidate matching brief & stage guidance.
-	var best *candidate
-	for i := range cands {
-		c := &cands[i]
-		if !c.res.Available {
-			continue
+	// A choice that costs money does not replace a plan that ran out of quota.
+	pick := func(can func(c *candidate) bool) *candidate {
+		var best *candidate
+		for i := range cands {
+			if c := &cands[i]; can(c) && (best == nil || c.score > best.score) {
+				best = c
+			}
 		}
-		if best == nil || c.score > best.score {
-			best = c
-		}
+		return best
+	}
+	best := pick(func(c *candidate) bool { return c.res.Available })
+	waits := pick(func(c *candidate) bool { return c.res.Available || c.res.ResumeAt != nil })
+	if waits != nil && !waits.res.Available && !waits.res.Paid {
+		best = pick(func(c *candidate) bool { return c.res.Available && !c.res.Paid })
 	}
 	if best != nil {
 		return best.res, buildAlternatives(best.choice.ID), nil
+	}
+	if waits != nil {
+		return waits.res, buildAlternatives(waits.choice.ID), nil
 	}
 	// None available — return the first choice with its precise unavailability reason.
 	return cands[0].res, buildAlternatives(cands[0].choice.ID), nil
 }
 
 func resolveOneChoice(ch StageChoice, item ChoiceCatalogItem, localDeviceID, reason string, pinned bool) ResolvedAssignment {
+	auto := ch.DeviceID == deviceAuto
+	if auto {
+		ch.DeviceID = ""
+	}
 	res := ResolvedAssignment{
 		ChoiceID:   ch.ID,
 		ProfileID:  item.ProfileID,
@@ -1329,6 +1404,9 @@ func resolveOneChoice(ch StageChoice, item ChoiceCatalogItem, localDeviceID, rea
 		Reason:     reason,
 		Pinned:     pinned,
 		Available:  item.Available,
+		Paid:       item.Paid,
+		modelAuto:  ch.ModelID == "",
+		deviceAuto: auto,
 	}
 	if item.Kind == "native_agent" {
 		res.AgentName = item.Name
@@ -1342,6 +1420,10 @@ func resolveOneChoice(ch StageChoice, item ChoiceCatalogItem, localDeviceID, rea
 	if res.DeviceID == "" {
 		res.DeviceID = localDeviceID
 	}
+	if item.unfit != "" {
+		res.Available, res.Unavailable, res.unfit = false, item.unfit, true
+		return res
+	}
 	if localDeviceID != "" && res.DeviceID != localDeviceID && (ch.Account == nil || ch.Account.Mode != AccountModePinned) {
 		// The tools and accounts of this laptop say nothing about the other one,
 		// which answers for itself when the step starts.
@@ -1350,7 +1432,7 @@ func resolveOneChoice(ch StageChoice, item ChoiceCatalogItem, localDeviceID, rea
 		return res
 	}
 	if !item.Available {
-		res.Unavailable = item.Reason
+		res.Unavailable, res.ResumeAt = item.Reason, item.ResetAt
 		if res.Unavailable == "" {
 			res.Unavailable = fmt.Sprintf("%s is currently unavailable", item.Name)
 		}
@@ -1389,9 +1471,10 @@ func resolveOneChoice(ch StageChoice, item ChoiceCatalogItem, localDeviceID, rea
 					if acct.Label != "" {
 						res.AccountLabel = acct.Label
 					}
+					res.Paid = res.Paid || acct.Paid
 					if !acct.Available {
 						res.Available = false
-						res.Unavailable = acct.Reason
+						res.Unavailable, res.ResumeAt = acct.Reason, acct.ResetAt
 						if strings.Contains(strings.ToLower(acct.Reason), "signed out") {
 							res.Unavailable = fmt.Sprintf("%s account is signed out. Sign in to %s and retry", item.Name, item.Name)
 						}
@@ -1412,28 +1495,13 @@ func resolveOneChoice(ch StageChoice, item ChoiceCatalogItem, localDeviceID, rea
 
 	// Auto mode: select highest-priority available pooled account if accounts exist.
 	if len(item.Accounts) > 0 {
-		eligible := make([]ChoiceAccountInfo, 0, len(item.Accounts))
-		for _, acct := range item.Accounts {
-			if acct.InPool && acct.Available {
-				eligible = append(eligible, acct)
-			}
-		}
-		sort.Slice(eligible, func(i, j int) bool {
-			if eligible[i].Priority != eligible[j].Priority {
-				return eligible[i].Priority < eligible[j].Priority
-			}
-			return eligible[i].Ref < eligible[j].Ref
-		})
-		if len(eligible) == 0 {
-			res.Available = false
-			res.Unavailable = fmt.Sprintf("no eligible pooled account is currently available for %s. Check account sign-in and pool settings", item.Name)
+		acct, unavailable, resetAt := autoAccount(item)
+		if unavailable != "" {
+			res.Available, res.Unavailable, res.ResumeAt = false, unavailable, resetAt
+			res.noPlan = item.needsPaid() != nil
 			return res
 		}
-		res.AccountRef = eligible[0].Ref
-		res.AccountLabel = eligible[0].Label
-		if res.AccountLabel == "" {
-			res.AccountLabel = eligible[0].Ref
-		}
+		res.AccountRef, res.AccountLabel = acct.Ref, cmp.Or(acct.Label, acct.Ref)
 	}
 	return res
 }

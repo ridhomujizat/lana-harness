@@ -6,6 +6,8 @@ The owner approved the seven-phase delivery order on 2026-12-26 (interview quest
 
 **Status on 2026-12-26:** the code for all seven phases is in the working tree, uncommitted. Go, web, lint and race checks pass, and so do nine scenarios on an isolated daemon, one of them with real Claude Code as worker and reviewer. The boxes below stay open until each acceptance scenario is run as written. Not yet covered live: Codex, Antigravity, OMP and Command Code as workers, two real linked laptops, and video playback in a browser.
 
+> For Project tasks, [project-task-graph-plan.md](project-task-graph-plan.md) wins over this document where they differ: pause, follow-ups instead of reopening, no token limit, plan changes, recovery and retention. [project-task-graph-status.md](project-task-graph-status.md) shows what is built and which test proves it.
+
 ## 1. Shared agent execution
 
 Covers REQ-OR-08, REQ-OR-09, REQ-OR-10, REQ-OR-11, REQ-OR-27, REQ-OR-28, REQ-OR-29, REQ-OR-30.

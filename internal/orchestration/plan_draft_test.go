@@ -40,6 +40,10 @@ func draftTask(t *testing.T, answer string, req CreateTaskRequest) (*Service, Sc
 	reg.Register(worker)
 	s := newTaskActionService(t, reg, true)
 	scope := taskActionScope(t, s)
+	reviewer := "lead"
+	if _, err := s.PatchSettings(t.Context(), scope, "owner", SettingsPatch{Reviewer: &reviewer}); err != nil {
+		t.Fatal(err)
+	}
 	req.Brief, req.Title = "Make a page that splits a bill between friends", "Make a page that splits…"
 	req.Workspace, req.Coordinator, req.DraftPlan = initTempGitRepo(t), "lead", true
 	if req.Autonomy == "" {
@@ -95,6 +99,7 @@ func TestUnusableDraftKeepsTheDefaultPlan(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, scope, task, _ := draftTask(t, answer, CreateTaskRequest{})
+			answerStages(t, s, scope, task.ID, "worker") // No draft named an agent.
 			got := waitForTaskState(t, s, scope, task.ID, func(v Task) bool {
 				return findPlanNode(v.Plan.Nodes, StageInProgress).State == NodePassed
 			})
@@ -189,7 +194,7 @@ func TestAgentCannotStartAPlanThatWasSentBack(t *testing.T) {
 			t.Fatalf("an agent could %s the plan", action.Action)
 		}
 	}
-	task, err = s.PerformTaskAction(t.Context(), scope, task.ID, "session:chat", TaskActionRequest{Action: "chat_revise", ChatInstruction: "Also write a test"})
+	task, err = s.PerformTaskAction(t.Context(), scope, task.ID, "session:chat", TaskActionRequest{Action: "chat_revise", ChatInstruction: "Also add a test"})
 	if err != nil || !hasPendingDecision(task.Decisions, "plan_approval") || len(task.Attempts) != 0 {
 		t.Fatalf("the owner was not asked again: %+v, %v", task.Decisions, err)
 	}
@@ -398,8 +403,10 @@ func TestPlanDraftTakesModelsAndApprovals(t *testing.T) {
 	// The finished design waits for the owner. A no sends it back.
 	at("design").State = NodePassed
 	var events []Event
-	if !task.askStepApproval(nil, &events, time.Now()) || task.State != TaskNeedsInput || !strings.Contains(task.Reason, "Setuju dengan desainnya?") {
-		t.Fatalf("no question: %s %q", task.State, task.Reason)
+	task.askStepApproval(nil, &events, time.Now())
+	task.syncQuestions(nil, time.Now())
+	if d := task.stepAsks(); d == nil || d.NodeID != "design" || !strings.Contains(d.Reason, "Setuju dengan desainnya?") || task.StageID != StageNeedYou {
+		t.Fatalf("no question: %+v", task.Decisions)
 	}
 
 	claude, _ := canonicalProfileMatch(catalog, "claude-code")

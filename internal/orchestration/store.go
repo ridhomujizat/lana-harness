@@ -24,6 +24,9 @@ type Store interface {
 	// Tasks (project or workbench scoped).
 	ListTasks(ctx context.Context, scopeKey string) ([]Task, int64, error)
 	ListAllActiveTasks(ctx context.Context) ([]Task, error)
+	// ListUncleanedTasks returns the Done tasks whose temporary files were not
+	// removed yet.
+	ListUncleanedTasks(ctx context.Context) ([]Task, error)
 	GetTask(ctx context.Context, scopeKey, taskID string) (Task, error)
 	// FindTaskByIDPrefix finds a task in any scope, without regard to letter case.
 	FindTaskByIDPrefix(ctx context.Context, prefix string) (Task, error)
@@ -289,6 +292,20 @@ func (m *MemStore) ListAllActiveTasks(_ context.Context) ([]Task, error) {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (m *MemStore) ListUncleanedTasks(_ context.Context) ([]Task, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []Task
+	for _, byID := range m.tasks {
+		for _, t := range byID {
+			if t.State == TaskDone && t.CleanedAt == nil {
+				out = append(out, cloneJSON(t))
+			}
+		}
+	}
 	return out, nil
 }
 

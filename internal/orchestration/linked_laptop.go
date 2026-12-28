@@ -19,7 +19,11 @@ type CommitTransport interface {
 	Laptops(ctx context.Context) []RemoteCapabilities
 	HaveCommits(ctx context.Context, deviceID, project string) ([]string, error)
 	SendCommits(ctx context.Context, deviceID string, b CommitBundle, r io.Reader) error
-	ReceiveCommits(ctx context.Context, deviceID, attemptID string) (io.ReadCloser, error)
+	// ReceiveCommits reads the result from the byte offset on, when the file
+	// there still has this tag. It returns where the body starts and the tag.
+	ReceiveCommits(ctx context.Context, deviceID, attemptID string, offset int64, tag string) (body io.ReadCloser, from int64, now string, err error)
+	// ReceivedPart tells how much of a file the other laptop already has.
+	ReceivedPart(ctx context.Context, deviceID, project, attempt, digest string) (int64, error)
 	// SendProof brings a file that the reviewer there must look at.
 	SendProof(ctx context.Context, deviceID string, p ProofFile, r io.Reader) error
 }
@@ -93,6 +97,9 @@ func (s *Service) laptopFor(laptops []Laptop, ref, executor, name, role string) 
 	if ref == "" || ref == "local" || ref == s.LocalDeviceID() {
 		return "", nil
 	}
+	if strings.EqualFold(ref, deviceAuto) {
+		return deviceAuto, nil
+	}
 	for _, l := range laptops {
 		// A lead sometimes copies the whole "id: name" of its list.
 		if id, _, _ := strings.Cut(ref, ":"); l.ID == ref || l.ID == id || strings.EqualFold(l.Name, ref) {
@@ -131,6 +138,7 @@ type linkedLaptop struct {
 	sent   bool
 	refuse error // why the other laptop may not know the attempt
 	log    io.Writer
+	tag    string // of the file whose first part is here
 }
 
 // canSendWork reports whether a step can go to a laptop without a mapped folder.
@@ -215,7 +223,12 @@ func (l *linkedLaptop) Start(ctx context.Context, req ExecutionRequest) (Executi
 		return handle, err
 	}
 	if path != "" {
-		err := sendFile(path, func(f io.Reader) error { return peers.SendCommits(ctx, l.att.DeviceID, bundle, f) })
+		err := sendFile(path, func(f *os.File) error {
+			return l.sendPart(ctx, peers, bundle.Project, f, func(p FilePart, r io.Reader) error {
+				bundle.Part = p
+				return peers.SendCommits(ctx, l.att.DeviceID, bundle, r)
+			})
+		})
 		if err != nil {
 			return handle, fmt.Errorf("send the commits to the other laptop: %w", err)
 		}
@@ -237,7 +250,9 @@ func (l *linkedLaptop) Start(ctx context.Context, req ExecutionRequest) (Executi
 		if err != nil {
 			return handle, fmt.Errorf("read the proof %q: %w", e.Title, err)
 		}
-		err = peers.SendProof(ctx, l.att.DeviceID, ProofFile{Project: bundle.Project, Attempt: l.att.ID, ID: e.ID}, f)
+		err = l.sendPart(ctx, peers, bundle.Project, f, func(p FilePart, r io.Reader) error {
+			return peers.SendProof(ctx, l.att.DeviceID, ProofFile{Project: bundle.Project, Attempt: l.att.ID, ID: e.ID, Part: p}, r)
+		})
 		_ = f.Close()
 		if err != nil {
 			return handle, fmt.Errorf("send the proof to the other laptop: %w", err)
@@ -272,7 +287,7 @@ func (l *linkedLaptop) Start(ctx context.Context, req ExecutionRequest) (Executi
 	return handle, nil
 }
 
-func sendFile(path string, send func(io.Reader) error) error {
+func sendFile(path string, send func(*os.File) error) error {
 	defer func() { _ = os.Remove(path) }()
 	f, err := os.Open(path)
 	if err != nil {
@@ -351,48 +366,48 @@ func (l *linkedLaptop) Wait(ctx context.Context, handle ExecutionHandle) (Execut
 		if rec.Generation != l.att.LeaseGeneration {
 			return ExecutionStatus{State: "failed", Error: "The answer of the other laptop belongs to another try of this step."}, nil
 		}
-		st, err := l.collect(ctx, peers, handle.WorktreePath, rec)
+		st, more, err := l.collect(ctx, peers, handle.WorktreePath, rec)
 		if err == nil {
 			// The other laptop keeps its own output, so show the answer here.
 			l.say("\n" + strings.TrimSpace(rec.Summary+"\n"+rec.Error))
 			return st, nil
 		}
 		// The laptop can leave in the middle of a transfer. Ask again.
+		if more {
+			failed = 0
+		}
 		var ce *CodedError
 		if failed++; errors.As(err, &ce) || failed == 5 {
-			return ExecutionStatus{State: "failed", Error: RedactSensitive("bring the result back: " + err.Error()), Usage: rec.Usage}, nil
+			return ExecutionStatus{State: "failed", Error: RedactSensitive("bring the result back: " + err.Error()), Usage: rec.Usage, notReturned: true}, nil
 		}
 	}
 }
 
-// collect moves the worktree here to the commit that the other laptop made.
-func (l *linkedLaptop) collect(ctx context.Context, peers CommitTransport, dir string, rec RemoteAttemptReceipt) (ExecutionStatus, error) {
+// collect moves the worktree here to the commit that the other laptop made. It
+// also reports whether a transfer that broke off brought new bytes.
+func (l *linkedLaptop) collect(ctx context.Context, peers CommitTransport, dir string, rec RemoteAttemptReceipt) (st ExecutionStatus, more bool, err error) {
 	m := l.svc.workspace
 	base := m.CommitSHA(ctx, dir)
 	if rec.State == "completed" && executionRole(l.node) == RoleWorker && rec.CandidateRef != base {
 		if !commitName.MatchString(rec.CandidateRef) {
-			return ExecutionStatus{}, codedErr(ErrInvalidInput, "invalid_commits", "the other laptop named no commit", nil)
+			return ExecutionStatus{}, false, codedErr(ErrInvalidInput, "invalid_commits", "the other laptop named no commit", nil)
 		}
-		body, err := peers.ReceiveCommits(ctx, l.att.DeviceID, l.att.ID)
+		path, more, err := l.fetchCommits(ctx, peers)
 		if err != nil {
-			return ExecutionStatus{}, err
+			return ExecutionStatus{}, more, err
 		}
-		path, err := saveBundle(body, l.svc.maxBundle)
-		_ = body.Close()
-		if err != nil {
-			return ExecutionStatus{}, err
-		}
+		l.tag = "" // It is complete, so a bad one is not continued.
 		defer func() { _ = os.Remove(path) }()
 		ref := "refs/lana/got/" + l.att.ID
 		if err := m.readBundle(ctx, dir, path, l.att.ID, rec.CandidateRef, ref); err != nil {
-			return ExecutionStatus{}, err
+			return ExecutionStatus{}, false, err
 		}
 		defer func() { _, _ = m.gitCmd(context.WithoutCancel(ctx), dir, "update-ref", "-d", ref) }()
 		if !m.isAncestor(ctx, dir, base, rec.CandidateRef) {
-			return ExecutionStatus{}, codedErr(ErrInvalidInput, "invalid_commits", "the result does not continue the commit of this step", nil)
+			return ExecutionStatus{}, false, codedErr(ErrInvalidInput, "invalid_commits", "the result does not continue the commit of this step", nil)
 		}
 		if _, err := m.peerGit(ctx, dir, "reset", "--hard", "--quiet", rec.CandidateRef); err != nil {
-			return ExecutionStatus{}, err
+			return ExecutionStatus{}, false, err
 		}
 	}
 	return ExecutionStatus{
@@ -402,7 +417,7 @@ func (l *linkedLaptop) collect(ctx context.Context, peers CommitTransport, dir s
 		Error:     RedactSensitive(rec.Error),
 		Outputs:   sanitizeOutputs(rec.Outputs),
 		Usage:     rec.Usage,
-	}, nil
+	}, false, nil
 }
 
 // sparseRepos names the folders that a sparse worktree holds.
@@ -418,18 +433,18 @@ func (m *WorkspaceManager) sparseRepos(ctx context.Context, dir string) []string
 }
 
 // markRemoteBack ends the offline state of an attempt.
-func (s *Service) markRemoteBack(scope Scope, taskID, attemptID, nodeID string) {
+func (s *Service) markRemoteBack(scope Scope, taskID, attemptID, nodeID string) bool {
 	ctx := context.Background()
 	mu := s.scopeMutex(scope.Key())
 	mu.Lock()
 	defer mu.Unlock()
 	t, err := s.store.GetTask(ctx, scope.Key(), taskID)
 	if err != nil {
-		return
+		return false
 	}
 	i := slices.IndexFunc(t.Attempts, func(a Attempt) bool { return a.ID == attemptID && a.Disconnected })
 	if i < 0 {
-		return
+		return false
 	}
 	now := s.now().UTC()
 	t.Attempts[i].Disconnected, t.Attempts[i].ReconciliationStatus, t.Attempts[i].Error = false, "reconciled", ""
@@ -439,7 +454,8 @@ func (s *Service) markRemoteBack(scope Scope, taskID, attemptID, nodeID string) 
 	t.Revision++
 	t.UpdatedAt = now
 	ev := taskEvent(scope, t, "attempt.reattached", "system", map[string]any{"attempt_id": attemptID}, now)
-	_, _ = s.store.SaveTask(ctx, t, t.Revision-1, []Event{ev}, nil)
+	_, err = s.store.SaveTask(ctx, t, t.Revision-1, []Event{ev}, nil)
+	return err == nil
 }
 
 // runLinkedNodeAttempt runs a step on a laptop that has no folder for it.

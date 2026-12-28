@@ -4,7 +4,12 @@ import "fmt"
 
 // Task snapshots omit private account references. Rebind only a unique account
 // on the original device. A missing or ambiguous label must never select Auto.
+// An account that Lana picked by itself is not bound: every try may use another.
 func restoreLaunchAccount(node *PlanNode, item ChoiceCatalogItem, localID string) error {
+	if node.AccountAuto {
+		node.AccountRef = ""
+		return nil
+	}
 	if node.AccountRef != "" || node.AccountLabel == "" {
 		return nil
 	}

@@ -788,6 +788,9 @@ func (rn *Runner) runExternalTurn(ctx context.Context, initial inboxItem, turnID
 			return result, true
 		}
 		runErr = &core.ProviderError{Class: "runtime", Message: early.Message}
+		if early.Class == core.ErrorClassQuota {
+			runErr.Class = early.Class // A project task waits for the plan then.
+		}
 	}
 
 	if x.stepStarted {
@@ -988,7 +991,7 @@ func (rn *Runner) externalPrepare(ctx context.Context, x *externalTurn, initial 
 		out.err = runtimeError(err)
 		return prep, out, false
 	}
-	out.owner = !initial.notice()
+	out.owner = initial.byOwner()
 	return externalPrep{input: input.Content, tools: tools, specs: specs, system: system, owner: out.owner}, out, true
 }
 

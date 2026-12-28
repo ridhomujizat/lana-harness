@@ -1,0 +1,470 @@
+package orchestration
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func passed(r ExecutionRequest) (ExecutionStatus, error) {
+	return ExecutionStatus{State: "completed", Summary: report(`{"outcome":"done"}`)}, nil
+}
+
+func nodeState(t Task, id string) NodeState {
+	return t.Plan.Nodes[findNodeIndex(t.Plan.Nodes, id)].State
+}
+
+func attemptsOf(t Task, id string) (out []Attempt) {
+	for _, a := range t.Attempts {
+		if a.NodeID == id {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func (g *graphRun) do(t *testing.T, action string) Task {
+	t.Helper()
+	cur, err := g.GetTask(t.Context(), g.scope, "task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := g.PerformTaskAction(t.Context(), g.scope, "task", "owner", TaskActionRequest{Action: action, ExpectedRevision: cur.Revision})
+	if err != nil {
+		t.Fatalf("%s: %v", action, err)
+	}
+	return got
+}
+
+// tick runs the scheduler until the test ends.
+func (g *graphRun) tick(t *testing.T, s *Service) {
+	ctx, stop := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for sleep(ctx, 5*time.Millisecond) {
+			s.Tick(ctx)
+		}
+	})
+	t.Cleanup(func() { stop(); wg.Wait() })
+}
+
+func quickTransport(t *testing.T, d time.Duration) {
+	old := transportWait
+	transportWait = d
+	t.Cleanup(func() { transportWait = old })
+}
+
+// The exit test of phase 2: Backend fails after its files are there, Frontend
+// goes on, and the answer of the owner repairs Backend from those files.
+func TestFailedBranchGoesOnFromItsCheckpoint(t *testing.T) {
+	front := make(chan struct{})
+	g := newGraphRun(t, func(r ExecutionRequest, try int) (ExecutionStatus, error) {
+		file := filepath.Join(r.WorktreePath, r.NodeID+".txt")
+		switch r.NodeID {
+		case "front":
+			<-front
+		case "back":
+			if try == 1 {
+				write(t, file, "half")
+				return ExecutionStatus{State: "failed", Error: "tests fail"}, nil
+			}
+			if b, err := os.ReadFile(file); err != nil || string(b) != "half" {
+				t.Errorf("try %d lost the files: %q %v", try, b, err)
+			}
+			if try == 2 {
+				return ExecutionStatus{State: "failed", Error: "tests fail"}, nil
+			}
+		case "join":
+			for _, id := range []string{"front", "back"} {
+				if _, err := os.Stat(filepath.Join(r.WorktreePath, id+".txt")); err != nil {
+					t.Errorf("integration has no result of %s", id)
+				}
+			}
+		}
+		write(t, file, "whole "+r.NodeID)
+		return passed(r)
+	})
+	back := workStep("back", "contract")
+	back.Pinned = true
+	g.start(t, []PlanNode{workStep("contract"), workStep("front", "contract"), back, workStep("join", "front", "back")})
+	asked := g.wait(t, func(v Task) bool {
+		return hasPendingDecision(v.Decisions, "escalation") || g.count("answer") > 0 || over(v)
+	})
+	if asked.State != TaskRunning || asked.StageID != StageNeedYou || nodeState(asked, "front") != NodeRunning {
+		t.Fatalf("frontend must go on: %s %s front=%s", asked.State, asked.StageID, nodeState(asked, "front"))
+	}
+	if a := attemptsOf(asked, "back"); len(a) != 2 || a[0].Checkpoint == "" {
+		t.Fatalf("no checkpoint: %+v", a)
+	}
+	close(front)
+	idle := g.wait(t, func(v Task) bool { return v.State == TaskNeedsInput })
+	if nodeState(idle, "front") != NodePassed || nodeState(idle, "join") != NodePending {
+		t.Fatalf("front=%s join=%s", nodeState(idle, "front"), nodeState(idle, "join"))
+	}
+	if _, err := g.ResolveDecision(t.Context(), g.scope, "task", "owner", ResolveDecisionRequest{DecisionID: pendingDecisionID(idle), Response: "retry"}); err != nil {
+		t.Fatal(err)
+	}
+	done := g.wait(t, over)
+	if done.State != TaskDone || g.count("contract") != 1 || g.count("front") != 1 || g.count("back") != 3 || g.count("join") != 1 {
+		t.Fatalf("%s %q contract=%d front=%d back=%d join=%d", done.State, done.Reason, g.count("contract"), g.count("front"), g.count("back"), g.count("join"))
+	}
+}
+
+func TestAnotherWorkerTakesOverAndNeverTheLead(t *testing.T) {
+	g := newGraphRun(t, func(r ExecutionRequest, try int) (ExecutionStatus, error) {
+		if r.NodeID == "hard" {
+			return ExecutionStatus{State: "failed", Error: "cannot do it"}, nil
+		}
+		return passed(r)
+	})
+	var leadRan atomic.Bool
+	g.adapters.Register(g.adapter("boss", func(r ExecutionRequest, _ int) (ExecutionStatus, error) {
+		leadRan.Store(true)
+		return passed(r)
+	}))
+	g.adapters.Register(g.adapter("other", func(r ExecutionRequest, _ int) (ExecutionStatus, error) {
+		if r.NodeID == "hard" && !strings.Contains(r.Instructions, "Another worker takes over") {
+			t.Errorf("the new worker does not know why: %q", r.Instructions)
+		}
+		return passed(r)
+	}))
+	g.lead = "boss"
+	easy := workStep("easy")
+	easy.Assignee, easy.ProfileID = "other", "other"
+	g.start(t, []PlanNode{easy, workStep("hard")})
+	done := g.wait(t, func(v Task) bool { return over(v) || v.State == TaskNeedsInput })
+	tries := attemptsOf(done, "hard")
+	if done.State != TaskDone || len(tries) != 3 || tries[2].Executor != "other" || tries[0].Executor != "worker" || leadRan.Load() {
+		t.Fatalf("%s %q lead=%v tries=%+v", done.State, done.Reason, leadRan.Load(), tries)
+	}
+	if events(t, g, "step.strategy_changed") != 1 {
+		t.Fatal("the change of worker is not in the history")
+	}
+}
+
+func TestLeadChangesTheApproachOnce(t *testing.T) {
+	var fixed atomic.Bool
+	g := newGraphRun(t, func(r ExecutionRequest, try int) (ExecutionStatus, error) {
+		if !strings.Contains(r.PriorDiagnostic, "use the other parser") {
+			return ExecutionStatus{State: "failed", Error: "parser breaks"}, nil
+		}
+		fixed.Store(true)
+		return passed(r)
+	})
+	g.adapters.Register(g.adapter("boss", func(ExecutionRequest, int) (ExecutionStatus, error) {
+		return ExecutionStatus{State: "completed", Summary: "```lana-answer\n{\"answer\":\"use the other parser\"}\n```"}, nil
+	}))
+	g.lead = "boss"
+	g.start(t, []PlanNode{workStep("parse")})
+	done := g.wait(t, func(v Task) bool { return over(v) || v.State == TaskNeedsInput })
+	if done.State != TaskDone || !fixed.Load() || g.count("parse") != 3 {
+		t.Fatalf("%s %q tries=%d", done.State, done.Reason, g.count("parse"))
+	}
+}
+
+func TestLostConnectionWaitsAndIsNotARepair(t *testing.T) {
+	quickTransport(t, 30*time.Millisecond)
+	g := newGraphRun(t, func(r ExecutionRequest, try int) (ExecutionStatus, error) {
+		if try < 3 {
+			return ExecutionStatus{State: "failed", Error: "read: connection reset by peer"}, nil
+		}
+		return passed(r)
+	})
+	g.tick(t, g.Service)
+	g.start(t, []PlanNode{workStep("a")})
+	done := g.wait(t, func(v Task) bool { return over(v) || v.State == TaskNeedsInput })
+	if done.State != TaskDone || g.count("a") != 3 || done.Plan.Nodes[0].RetryCount != 0 {
+		t.Fatalf("%s %q tries=%d repairs=%d", done.State, done.Reason, g.count("a"), done.Plan.Nodes[0].RetryCount)
+	}
+	for i, a := range done.Attempts[1:] {
+		if gap := a.StartedAt.Sub(*done.Attempts[i].EndedAt); gap < transportWait<<i {
+			t.Errorf("try %d started after only %s", i+2, gap)
+		}
+	}
+}
+
+// A publish request whose answer is lost may have worked. It never runs again
+// by itself, and the other steps go on.
+func TestLostPublishAnswerIsNotRepeated(t *testing.T) {
+	quickTransport(t, time.Millisecond)
+	g := newGraphRun(t, func(r ExecutionRequest, _ int) (ExecutionStatus, error) {
+		if r.NodeID == "publish" {
+			return ExecutionStatus{State: "failed", Error: "unexpected EOF"}, nil
+		}
+		return passed(r)
+	})
+	g.tick(t, g.Service)
+	publish := workStep("publish")
+	publish.SideEffectRisk = true
+	publish.ExternalAllowed = publish.externalText()
+	g.start(t, []PlanNode{publish, workStep("report")})
+	got := g.wait(t, func(v Task) bool { return v.State == TaskNeedsInput && nodeState(v, "report") == NodePassed })
+	time.Sleep(50 * time.Millisecond)
+	if g.count("publish") != 1 || !hasPendingDecision(got.Decisions, "reconcile_uncertain") {
+		t.Fatalf("published %d times, decisions %+v", g.count("publish"), got.Decisions)
+	}
+}
+
+func TestPauseStopsEveryStepAndResumeGoesOn(t *testing.T) {
+	g := newGraphRun(t, func(r ExecutionRequest, try int) (ExecutionStatus, error) {
+		file := filepath.Join(r.WorktreePath, r.NodeID+".txt")
+		if try == 1 && r.NodeID != "after" {
+			write(t, file, "half")
+			select {}
+		}
+		if b, _ := os.ReadFile(file); r.NodeID != "after" && string(b) != "half" {
+			t.Errorf("%s lost its files: %q", r.NodeID, b)
+		}
+		write(t, file, "whole "+r.NodeID)
+		return passed(r)
+	})
+	g.start(t, []PlanNode{workStep("a"), workStep("b"), workStep("after", "a", "b")})
+	g.wait(t, func(Task) bool { return g.count("a") == 1 && g.count("b") == 1 })
+	time.Sleep(50 * time.Millisecond) // Both files are written now.
+	if got := g.do(t, "pause"); got.Pause == nil || got.Pause.State != PausePausing || !slices.Contains(got.AllowedActions, "resume") {
+		t.Fatalf("pause %+v actions %v", got.Pause, got.AllowedActions)
+	}
+	got := g.wait(t, func(v Task) bool { return v.Pause != nil && v.Pause.State == PausePaused })
+	for _, a := range got.Attempts {
+		if a.State != "canceled" || a.Checkpoint == "" {
+			t.Fatalf("attempt %+v", a)
+		}
+	}
+	g.Tick(t.Context())
+	g.DispatchReadyNodes(t.Context(), g.scope, "task")
+	g.do(t, "pause") // A second click changes nothing.
+	if g.count("a") != 1 || g.count("b") != 1 {
+		t.Fatal("a paused task started work")
+	}
+	g.do(t, "resume")
+	done := g.wait(t, over)
+	if done.State != TaskDone || g.count("a") != 2 || g.count("b") != 2 || g.count("after") != 1 || done.Pause != nil {
+		t.Fatalf("%s %q a=%d b=%d after=%d", done.State, done.Reason, g.count("a"), g.count("b"), g.count("after"))
+	}
+	if n := done.Plan.Nodes[0]; n.RetryCount != 0 {
+		t.Fatal("a pause counted as a failed try")
+	}
+}
+
+// A result that is already on its way when the owner pauses is kept, but it
+// starts nothing. The pause also survives a restart.
+func TestPauseKeepsALateResultAndSurvivesARestart(t *testing.T) {
+	g := newGraphRun(t, func(r ExecutionRequest, _ int) (ExecutionStatus, error) {
+		select {}
+	})
+	g.start(t, []PlanNode{workStep("a"), workStep("b", "a")})
+	running := g.wait(t, func(Task) bool { return g.count("a") == 1 })
+	cur := running
+	var evs []Event
+	if _, err := cur.pause("owner", "", &evs, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cur, _ = g.store.GetTask(t.Context(), g.scope.Key(), "task")
+	rev := cur.Revision
+	if _, err := cur.pause("owner", "", &evs, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cur.Revision++
+	if _, err := g.store.SaveTask(t.Context(), cur, rev, evs, nil); err != nil {
+		t.Fatal(err)
+	}
+	g.completeAttempt(g.scope, "task", cur.Attempts[0].ID, "a", ExecutionStatus{State: "completed", Summary: report(`{"outcome":"done"}`), CandidateRef: "c"}, "", "")
+	got, _ := g.GetTask(t.Context(), g.scope, "task")
+	if nodeState(got, "a") != NodePassed || got.Pause == nil || got.Pause.State != PausePaused || g.count("b") != 0 {
+		t.Fatalf("a=%s pause=%+v b ran %d times", nodeState(got, "a"), got.Pause, g.count("b"))
+	}
+	next := NewService(ServiceOptions{Adapters: g.adapters, Store: g.store, EvidenceHome: t.TempDir(), Admission: NewResourceAdmission(&testSampler{snap: ResourceSnapshot{CPUs: 4, AvailRAMMB: 4096}})})
+	t.Cleanup(next.Close)
+	if err := next.ReconcileOnStartup(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	next.Tick(t.Context())
+	time.Sleep(50 * time.Millisecond)
+	if after, _ := next.GetTask(t.Context(), g.scope, "task"); after.Pause == nil || g.count("b") != 0 {
+		t.Fatalf("a restart ended the pause: %+v, b ran %d times", after.Pause, g.count("b"))
+	}
+}
+
+// lostPeer takes a step and loses the answer.
+type lostPeer struct {
+	PeerTransport
+	mu         sync.Mutex
+	dispatched int
+	offline    bool
+	arrives    bool
+	receipt    RemoteAttemptReceipt
+}
+
+func (p *lostPeer) Capabilities(context.Context, string) (RemoteCapabilities, error) {
+	return RemoteCapabilities{Online: true, AllowInbound: true}, nil
+}
+
+func (p *lostPeer) Dispatch(_ context.Context, _ string, r RemoteDispatchRequest) (RemoteAttemptReceipt, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.dispatched++
+	if p.dispatched == 1 {
+		p.offline = true
+		if p.arrives {
+			p.receipt = RemoteAttemptReceipt{AttemptID: r.AttemptID, State: "running", Generation: r.Generation}
+		}
+		return RemoteAttemptReceipt{}, errors.New("unexpected EOF")
+	}
+	p.receipt = RemoteAttemptReceipt{AttemptID: r.AttemptID, State: "completed", Summary: report(`{"outcome":"done"}`), Generation: r.Generation, CandidateRef: "c"}
+	return p.receipt, nil
+}
+
+func (p *lostPeer) AttemptStatus(_ context.Context, _, id string) (RemoteAttemptReceipt, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case p.offline:
+		return RemoteAttemptReceipt{}, ErrDeviceOffline
+	case p.receipt.AttemptID != id:
+		return RemoteAttemptReceipt{}, ErrNotFound
+	}
+	return p.receipt, nil
+}
+
+func (p *lostPeer) set(f func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	f()
+}
+
+func (p *lostPeer) sent() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.dispatched
+}
+
+func TestLostDispatchAnswerNeverStartsTwoWriters(t *testing.T) {
+	quickTransport(t, time.Millisecond)
+	for name, arrives := range map[string]bool{"it arrived": true, "it did not arrive": false} {
+		t.Run(name, func(t *testing.T) {
+			g := newGraphRun(t, func(r ExecutionRequest, _ int) (ExecutionStatus, error) { return passed(r) })
+			p := &lostPeer{arrives: arrives}
+			g.SetPeerTransport(p, g.LocalDeviceID())
+			if _, err := g.PatchSettings(t.Context(), g.scope, "owner", SettingsPatch{DeviceMappings: &[]DeviceWorkspaceMapping{{DeviceID: "there", WorkspacePath: "/work"}}}); err != nil {
+				t.Fatal(err)
+			}
+			far := workStep("far")
+			far.DeviceID = "there"
+			g.start(t, []PlanNode{far, workStep("near")})
+			lost := g.wait(t, func(v Task) bool { a := attemptsOf(v, "far"); return len(a) == 1 && a[0].Disconnected })
+			if lost.State == TaskNeedsInput {
+				t.Fatal("a lost connection stopped the task")
+			}
+			g.tick(t, g.Service)
+			time.Sleep(60 * time.Millisecond)
+			if p.sent() != 1 {
+				t.Fatal("a second writer started while nobody knew about the first")
+			}
+			p.set(func() { p.offline = false })
+			if arrives {
+				g.wait(t, func(v Task) bool { return !attemptsOf(v, "far")[0].Disconnected })
+				p.set(func() {
+					p.receipt.State, p.receipt.Summary, p.receipt.CandidateRef = "completed", report(`{"outcome":"done"}`), "c"
+				})
+			}
+			done := g.wait(t, func(v Task) bool { return nodeState(v, "far") == NodePassed })
+			if want := map[bool]int{true: 1, false: 2}[arrives]; p.sent() != want {
+				t.Fatalf("sent %d times, want %d: %+v", p.sent(), want, done.Attempts)
+			}
+		})
+	}
+}
+
+// The owner answers a question once. Another step that asks the same gets that
+// answer, and the steps that asked nothing never wait.
+func TestAnsweredQuestionIsNotAskedAgain(t *testing.T) {
+	ask := "```lana-question\n{\"question\":\"Which database?\"}\n```"
+	g := newGraphRun(t, func(r ExecutionRequest, _ int) (ExecutionStatus, error) {
+		if r.NodeID != "free" && !strings.Contains(r.PriorDiagnostic, "SQLite") {
+			return ExecutionStatus{State: "completed", Summary: ask}, nil
+		}
+		return passed(r)
+	})
+	who := QuestionsOwner
+	if _, err := g.PatchSettings(t.Context(), g.scope, "owner", SettingsPatch{Questions: &who}); err != nil {
+		t.Fatal(err)
+	}
+	g.start(t, []PlanNode{workStep("a"), workStep("b", "a"), workStep("free")})
+	asked := g.wait(t, func(v Task) bool { return v.State == TaskNeedsInput })
+	if nodeState(asked, "free") != NodePassed {
+		t.Fatal("a question stopped a step that did not ask")
+	}
+	if _, err := g.ResolveDecision(t.Context(), g.scope, "task", "owner", ResolveDecisionRequest{DecisionID: pendingDecisionID(asked), Response: "SQLite"}); err != nil {
+		t.Fatal(err)
+	}
+	done := g.wait(t, func(v Task) bool { return over(v) || v.State == TaskNeedsInput && len(v.Decisions) > 1 })
+	if done.State != TaskDone || g.count("a") != 2 || g.count("b") != 2 || g.count("free") != 1 {
+		t.Fatalf("%s %q a=%d b=%d free=%d", done.State, done.Reason, g.count("a"), g.count("b"), g.count("free"))
+	}
+}
+
+func TestApprovalHoldsOnlyTheStepsBehindIt(t *testing.T) {
+	g := newGraphRun(t, func(r ExecutionRequest, _ int) (ExecutionStatus, error) { return passed(r) })
+	design := workStep("design")
+	design.Checks = []StageGate{{ID: "look", Kind: "human_approval", Name: "Look at it", Required: true}}
+	g.start(t, []PlanNode{design, workStep("build", "copy", "design"), workStep("copy"), workStep("print", "copy")})
+	got := g.wait(t, func(v Task) bool { return v.State == TaskNeedsInput })
+	if nodeState(got, "print") != NodePassed || g.count("build") != 0 {
+		t.Fatalf("print=%s build ran %d times", nodeState(got, "print"), g.count("build"))
+	}
+	if why := findPlanNodeByID(got.Plan, "build").Reason; !strings.HasPrefix(why, "waiting for your approval") {
+		t.Fatalf("build says %q", why)
+	}
+	if _, err := g.ResolveDecision(t.Context(), g.scope, "task", "owner", ResolveDecisionRequest{DecisionID: pendingDecisionID(got), Response: "approve"}); err != nil {
+		t.Fatal(err)
+	}
+	if done := g.wait(t, settled); done.State != TaskDone || g.count("design") != 1 || g.count("build") != 1 {
+		t.Fatalf("%s %q design=%d build=%d", done.State, done.Reason, g.count("design"), g.count("build"))
+	}
+}
+
+// A step that is added later and has no agent asks, but the rest goes on.
+func TestLateAssignmentQuestionHoldsOnlyItsStep(t *testing.T) {
+	hold := make(chan struct{})
+	g := newGraphRun(t, func(r ExecutionRequest, _ int) (ExecutionStatus, error) {
+		if r.NodeID == "long" {
+			<-hold
+		}
+		return passed(r)
+	})
+	g.adapters.Register(g.adapter("other", func(r ExecutionRequest, _ int) (ExecutionStatus, error) { return passed(r) }))
+	g.start(t, []PlanNode{workStep("long"), workStep("next", "long")})
+	g.wait(t, func(Task) bool { return g.count("long") == 1 })
+	cur, _ := g.store.GetTask(t.Context(), g.scope.Key(), "task")
+	late := workStep("late")
+	late.Assignee, late.ProfileID = "", ""
+	cur.Plan.Nodes = append(cur.Plan.Nodes, late)
+	cur.Revision++
+	if _, err := g.store.SaveTask(t.Context(), cur, cur.Revision-1, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	g.DispatchReadyNodes(t.Context(), g.scope, "task")
+	asked, _ := g.GetTask(t.Context(), g.scope, "task")
+	d := pendingOf(asked, stageAssignment)
+	if d == nil || asked.State != TaskRunning || asked.StageID != StageNeedYou {
+		t.Fatalf("%s %s %+v", asked.State, asked.StageID, asked.Decisions)
+	}
+	close(hold)
+	idle := g.wait(t, func(v Task) bool { return v.State == TaskNeedsInput })
+	if nodeState(idle, "next") != NodePassed || g.count("late") != 0 || len(idle.Decisions) != 1 {
+		t.Fatalf("next=%s late ran %d times, decisions %+v", nodeState(idle, "next"), g.count("late"), idle.Decisions)
+	}
+	if _, err := g.ResolveDecision(t.Context(), g.scope, "task", "owner", ResolveDecisionRequest{DecisionID: d.ID, Response: "assign", Assignments: []StageAssignment{{StageID: StageInProgress, Role: RoleWorker, ChoiceID: "other"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if done := g.wait(t, settled); done.State != TaskDone || g.count("late") != 1 || g.count("long") != 1 {
+		t.Fatalf("%s %q", done.State, done.Reason)
+	}
+}

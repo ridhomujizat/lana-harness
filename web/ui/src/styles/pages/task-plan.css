@@ -1,0 +1,144 @@
+/* Spec 99, the Project task graph: large plans, plan changes, step facts and
+   the final report. The base of all of it is tasks.css. */
+
+/* ------------------------------------------------------------------ */
+/* Graph                                                               */
+/* ------------------------------------------------------------------ */
+.tk-graph-tools.is-start { right: auto; left: 10px; }
+.tk-graph-tools:empty,
+.tk-steps-tools:empty { display: none; }
+
+/* On a phone the tools get a row of their own above the graph. */
+.tk-graph.has-bar { min-height: 290px; }
+.tk-graph.has-bar .tk-graph-view { margin-top: 44px; }
+
+/* A finished step: its name on one line, in the place of the full card. */
+.tk-node.is-work.is-small {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 10px;
+  border-color: var(--border);
+  border-radius: 10px;
+  box-shadow: none;
+}
+.tk-node.is-work.is-small.is-on { border-color: var(--fg-brand-primary); box-shadow: 0 0 0 2px var(--accent-soft); }
+.tk-node.is-small .tk-node-title { font-size: var(--fs-xs); font-weight: 550; }
+.tk-group-count { flex: none; color: var(--text-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+
+/* A closed group looks like a stack of cards. */
+.tk-node.is-group:not(:focus-visible) {
+  box-shadow: 0 4px 0 -1px var(--surface), 0 4px 0 0 var(--border-strong);
+}
+
+/* What the open step needs and what needs it. The rest stays readable. */
+.tk-node.is-before,
+.tk-node.is-after { border-color: var(--fg-brand-primary); }
+.tk-node.is-after { border-style: dashed; }
+.tk-edge.is-related .tk-edge-line,
+.tk-edge.is-related .tk-edge-tip { stroke: var(--fg-brand-primary); stroke-width: 2.4; }
+
+.tk-node-line > b { color: var(--text-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.tk-node-foot { position: relative; }
+.tk-measured { position: absolute; top: -2px; right: 0; left: 0; height: 3px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.tk-measured > i { display: block; height: 100%; border-radius: inherit; background: var(--blue); }
+
+/* ------------------------------------------------------------------ */
+/* Step list                                                           */
+/* ------------------------------------------------------------------ */
+.tk-steps-tools { display: flex; gap: 4px; justify-content: flex-end; }
+.tk-steps.is-nested { padding-left: 22px; }
+
+/* ------------------------------------------------------------------ */
+/* Header                                                              */
+/* ------------------------------------------------------------------ */
+.tk-start small { display: block; color: var(--text-3); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.tk-pause { background: var(--surface-3); }
+.tk-meta-btn,
+.tk-inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tk-meta-btn:hover:not(:disabled) { color: var(--text); }
+.tk-meta-btn.is-high { color: var(--text); font-weight: 600; }
+.tk-inline-link { display: inline; color: var(--text); overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: 2px; }
+.tk-followup { min-width: 0; overflow-wrap: anywhere; }
+
+/* ------------------------------------------------------------------ */
+/* Dialogs and menus                                                   */
+/* ------------------------------------------------------------------ */
+.tk-mi-tall { height: auto; padding-block: 6px; white-space: normal; }
+.tk-mi-tall small { display: block; color: var(--text-3); font-size: var(--fs-2xs); }
+.tk-impact > .tk-impact { width: 100%; }
+.tk-workers { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.tk-pick-steps { display: flex; flex-direction: column; max-height: min(320px, 40vh); overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r); }
+.tk-pick-steps > label { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 12px; font-size: var(--fs-sm); cursor: pointer; }
+.tk-pick-steps > label + label { border-top: 1px solid var(--divider); }
+.tk-pick-steps > label:hover { background: var(--surface-2); }
+.tk-pick-steps > p { margin: 0; padding: 12px; font-size: var(--fs-sm); }
+.tk-pick-steps .check { flex: none; }
+
+.tk-old-limit { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 12px; border-radius: var(--r); background: var(--surface-2); font-size: var(--fs-sm); }
+.tk-old-limit > span { display: flex; flex: 1 1 220px; flex-direction: column; min-width: 0; }
+.tk-old-limit b { font-weight: 500; }
+.tk-old-limit span span { color: var(--text-3); font-size: var(--fs-xs); }
+
+/* ------------------------------------------------------------------ */
+/* Decisions                                                           */
+/* ------------------------------------------------------------------ */
+.tk-assign { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.tk-assign > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; font-size: var(--fs-sm); }
+.tk-assign > li + li { border-top: 1px solid var(--divider); }
+.tk-assign .tk-row-text { flex: 1 1 130px; }
+.tk-assign small { margin-left: 6px; color: var(--text-3); font-size: var(--fs-xs); font-weight: 400; }
+.tk-assign > li > :last-child { flex: 1 1 180px; min-width: 0; }
+
+/* ------------------------------------------------------------------ */
+/* Step facts                                                          */
+/* ------------------------------------------------------------------ */
+.tk-steplinks .tk-steplink-state { flex: none; font-size: var(--fs-xs); }
+.tk-recovery { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-sm); line-height: 1.45; }
+.tk-recovery > .i { flex: none; margin-top: 3px; }
+.tk-recovery > span { min-width: 0; overflow-wrap: anywhere; }
+.tk-attempt-facts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.tk-attempt-facts:empty { display: none; }
+.tk-attempt-line { margin: 0; font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }
+.tk-attempt-part { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.tk-attempt-part > h4 { margin: 0; color: var(--text-3); font-size: var(--fs-xs); font-weight: 500; }
+.tk-claims { margin: 0; padding: 0; list-style: none; }
+.tk-claims > li { display: flex; align-items: center; gap: 10px; padding: 4px 0; font-size: var(--fs-sm); }
+.tk-digest { cursor: default; }
+.tk-rows > .tk-artifact { flex-wrap: wrap; }
+.tk-rows > .tk-artifact > .tk-row-text { flex: 1 1 160px; }
+.tk-file-links { display: flex; flex: none; gap: 2px; }
+.tk-artifact > .tk-versions { flex: 1 0 100%; padding-left: 24px; }
+.tk-rows.tk-versions > li { flex-wrap: wrap; }
+.tk-rows.tk-versions > li > .tk-row-text { flex: 1 1 180px; }
+.tk-composer-about { width: 100%; font-size: var(--fs-xs); overflow-wrap: anywhere; }
+
+/* ------------------------------------------------------------------ */
+/* Final report                                                        */
+/* ------------------------------------------------------------------ */
+.tk-report { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); font-size: var(--fs-sm); }
+.tk-report p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.tk-report-head { display: flex; align-items: center; gap: 8px; }
+.tk-report-head > .tk-muted { margin-left: auto; font-size: var(--fs-xs); }
+.tk-report-facts { color: var(--text-3); font-size: var(--fs-xs); }
+.tk-report .tk-switch { border-top: 1px solid var(--divider); padding-top: 8px; }
+.tk-report .tk-switch span span { font-size: var(--fs-xs); }
+
+@media (pointer: coarse) {
+  .tk-graph.has-bar .tk-graph-view { margin-top: 66px; }
+  .tk-meta-btn { min-height: 36px; }
+  .tk-pick-steps > label { min-height: 44px; }
+}

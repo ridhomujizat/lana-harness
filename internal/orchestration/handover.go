@@ -14,6 +14,7 @@ func (t Task) handover(n PlanNode) string {
 	if brief != "" && !t.RepairPending && !strings.Contains(n.Goal, brief) {
 		fmt.Fprintf(&b, "\n\nThe request behind the whole task. It is background, so do only your own step:\n%s", shorten(brief, 3000))
 	}
+	b.WriteString(t.inheritedNote())
 	head := false
 	add := func(id, who string, limit int) {
 		report, files := t.lastReport(id)

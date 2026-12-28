@@ -52,7 +52,8 @@ func TestReopenDoneTask(t *testing.T) {
 	}))
 
 	s := proofSvc(t, reg)
-	scope := Scope{Kind: ScopeProject, ProjectID: "reopen-done"}
+	// A Done task of a project gets a follow-up instead (followup_test.go).
+	scope := Scope{Kind: ScopeWorkbench, SpaceID: "reopen-done"}
 	plan := &Plan{
 		Nodes: []PlanNode{
 			{ID: "w", Title: "Work", Kind: "work", Role: RoleWorker, StageID: StageInProgress, State: NodePending, Assignee: "worker", RetryLimit: 1},
@@ -168,7 +169,8 @@ func TestReopenWaivedEvidenceAndAcceptedDoneWhenOpenAgain(t *testing.T) {
 	}))
 
 	s := proofSvc(t, reg)
-	scope := Scope{Kind: ScopeProject, ProjectID: "reopen-waive"}
+	// A Done task of a project gets a follow-up instead (followup_test.go).
+	scope := Scope{Kind: ScopeWorkbench, SpaceID: "reopen-waive"}
 	task, err := s.CreateTask(ctx, scope, "owner", CreateTaskRequest{
 		Title:    "Waived proof",
 		Brief:    "Work",
@@ -318,7 +320,8 @@ func TestReopenParallelWorkersAndWithNodeID(t *testing.T) {
 	}))
 
 	s := proofSvc(t, reg)
-	scope := Scope{Kind: ScopeProject, ProjectID: "reopen-parallel"}
+	// A Done task of a project gets a follow-up instead (followup_test.go).
+	scope := Scope{Kind: ScopeWorkbench, SpaceID: "reopen-parallel"}
 	plan := &Plan{
 		Nodes: []PlanNode{
 			{ID: "setup", Title: "Setup", Kind: "work", Role: RoleWorker, StageID: StageInProgress, State: NodePending, Assignee: "worker"},
@@ -442,7 +445,8 @@ func TestReopenAfterServiceRestart(t *testing.T) {
 		Adapters:     makeReg(),
 		Admission:    NewResourceAdmission(&testSampler{snap: ResourceSnapshot{CPULoadRatio: 0.1, AvailRAMMB: 4096, CPUs: 2}}),
 	})
-	scope := Scope{Kind: ScopeProject, ProjectID: "reopen-restart"}
+	// A Done task of a project gets a follow-up instead (followup_test.go).
+	scope := Scope{Kind: ScopeWorkbench, SpaceID: "reopen-restart"}
 	task, err := svc1.CreateTask(ctx, scope, "owner", CreateTaskRequest{
 		Title:     "Restart reopen",
 		Brief:     "Write restart.txt",
@@ -515,7 +519,8 @@ func TestReopenManualAskFirstTask(t *testing.T) {
 		Adapters:     makeReg(),
 		Admission:    NewResourceAdmission(&testSampler{snap: ResourceSnapshot{CPULoadRatio: 0.1, AvailRAMMB: 4096, CPUs: 2}}),
 	})
-	scope := Scope{Kind: ScopeProject, ProjectID: "reopen-manual"}
+	// A Done task of a project gets a follow-up instead (followup_test.go).
+	scope := Scope{Kind: ScopeWorkbench, SpaceID: "reopen-manual"}
 	task, err := svc1.CreateTask(ctx, scope, "owner", CreateTaskRequest{
 		Title:    "Manual task",
 		Brief:    "Do manual work",

@@ -66,3 +66,42 @@ func TestAntigravityHomeDir(t *testing.T) {
 		t.Fatalf("absolute = %q", got)
 	}
 }
+
+// paidRegistry knows the kind of each provider, as the router does.
+type paidRegistry struct {
+	stubRegistry
+	kinds map[string]string
+	auth  map[string]string
+}
+
+func (r paidRegistry) Kind(name string) (string, bool) { k, ok := r.kinds[name]; return k, ok }
+
+func (r paidRegistry) ClaudeCodeAccount(name string) (core.ProviderConfig, bool) {
+	return core.ProviderConfig{Kind: ClaudeCode, Auth: r.auth[name]}, r.kinds[name] == ClaudeCode
+}
+
+// A plan never moves to paid credit by itself. Paid work that somebody chose
+// keeps its fallbacks.
+func TestWithoutPaidSwitch(t *testing.T) {
+	reg := paidRegistry{
+		kinds: map[string]string{"claude-code": ClaudeCode, "claude-key": ClaudeCode, "codex": CodexProvider, "agy": Antigravity, "ds": "openai_compat"},
+		auth:  map[string]string{"claude-key": core.RuntimeAuthAPIKey},
+	}
+	chain := func(names ...string) []core.LLMTarget {
+		out := []core.LLMTarget{}
+		for _, n := range names {
+			out = append(out, core.LLMTarget{Provider: n, Model: "m"})
+		}
+		return out
+	}
+	for _, c := range [][2][]core.LLMTarget{
+		{chain("claude-code", "claude-key", "ds", "codex", "agy"), chain("claude-code", "codex", "agy")},
+		{chain("ds", "claude-key", "codex"), chain("ds", "claude-key", "codex")},
+		{chain("claude-key", "ds"), chain("claude-key", "ds")},
+		{chain(), chain()},
+	} {
+		if got := WithoutPaidSwitch(reg, c[0]); !reflect.DeepEqual(got, c[1]) {
+			t.Errorf("%v gives %v", c[0], got)
+		}
+	}
+}

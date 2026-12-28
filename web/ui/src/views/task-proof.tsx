@@ -93,18 +93,21 @@ export function ProofField({ value = [], onChange, defaults, task }: FieldProps)
   );
 }
 
-function AskProof({ task, feed }: { task: Task; feed: TaskFeed }) {
+function AskProof({ task, feed, onOpenTask }: { task: Task; feed: TaskFeed; onOpenTask?: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<EvidenceRequest[]>([]);
+  const project = feed.scope?.kind === "project";
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   async function submit() {
     setSaving(true);
     setError("");
     try {
-      await feed.act(task, { action: "request_evidence", evidence_requests: items });
+      const next = await feed.act(task, { action: "request_evidence", evidence_requests: items });
       setOpen(false);
       setItems([]);
+      /* A Done Project task stays as it is: the proof comes from a new one. */
+      if (project && next?.id && next.id !== task.id) onOpenTask?.(next.id);
     } catch (err) {
       setError(taskErrorText(err));
     } finally {
@@ -113,7 +116,9 @@ function AskProof({ task, feed }: { task: Task; feed: TaskFeed }) {
   }
   if (!open) return <Button size="sm" icon="plus" onClick={() => setOpen(true)}>Ask for more proof</Button>;
   return <div className="proof-ask">
-    {task.state === "done" && <small>This reopens the task and adds a step. The first result stays in its history.</small>}
+    {task.state === "done" && <small>{project
+      ? "This makes a follow-up task that collects the proof. The finished task stays as it is."
+      : "This reopens the task and adds a step. The first result stays in its history."}</small>}
     <ProofField value={items} onChange={setItems} task={task} />
     {error && <p role="alert">{error}</p>}
     <Button size="sm" variant="primary" loading={saving} disabled={saving || !items.length} onClick={submit}>Request proof</Button>
@@ -140,6 +145,7 @@ interface ProofProps {
   node?: string;
   onView?: () => void;
   onHide?: () => void;
+  onOpenTask?: (id: string) => void;
 }
 
 export function TaskProof(props: ProofProps) {
@@ -150,7 +156,7 @@ export function TaskProof(props: ProofProps) {
   );
 }
 
-function TaskProofContent({ task, feed, mode, node, onView, onHide }: ProofProps) {
+function TaskProofContent({ task, feed, mode, node, onView, onHide, onOpenTask }: ProofProps) {
   const labelOf = useTaskAgentLabel(feed.scope);
   const [current, setCurrent] = useState("");
   const [expanded, setExpanded] = useState(false);
@@ -252,7 +258,7 @@ function TaskProofContent({ task, feed, mode, node, onView, onHide }: ProofProps
       onClick={onHide ?? onView ?? (() => setExpanded(!expanded))}>
       {onHide ? "Hide proof" : expanded ? "Show less" : "View all proof"}
     </Button>}
-    {canAsk && <AskProof task={task} feed={feed} />}
+    {canAsk && <AskProof task={task} feed={feed} onOpenTask={onOpenTask} />}
     {viewerIndex >= 0 && <ProofViewer {...{ task, scope, labelOf }} media={viewerMedia} index={viewerIndex}
       move={(at) => setCurrent(viewerMedia[at]?.id ?? "")} />}
   </section>;

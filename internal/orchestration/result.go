@@ -102,6 +102,9 @@ func (s *Service) deliverResult(ctx context.Context, t *Task, policy GitPolicy, 
 	if t.CandidateBranch == "" {
 		// No own branch: the agents worked in the project folder itself.
 		t.ResultPlace = resultInProject
+		if t.project() && s.workspace.plainFolder(ctx, dir) {
+			return s.deliverFiles(t, events, now)
+		}
 		return nil
 	}
 	if s.workspace.isRoot(ctx, dir) {
@@ -253,7 +256,11 @@ func (s *Service) undoResult(ctx context.Context, t *Task, actor string, events 
 	if t.State != TaskDone || t.IntegratedRef == "" {
 		return codedErr(ErrControlConflict, "nothing_to_undo", "Lana did not add a result of this task to the project.", nil)
 	}
-	if len(t.ResultRepos) > 0 {
+	if strings.HasPrefix(t.IntegratedRef, filesInFolder) {
+		if err := s.undoFiles(t); err != nil {
+			return err
+		}
+	} else if len(t.ResultRepos) > 0 {
 		if err := s.workspace.removeRootResult(ctx, t.Workspace, t.IntegratedRef, t.ResultRepos); err != nil {
 			return err
 		}
@@ -292,7 +299,9 @@ func (s *Service) useResult(ctx context.Context, t *Task, actor string, stages [
 }
 
 func (t *Task) canUseResult() bool {
-	return t.State == TaskDone && t.IntegratedRef == "" && t.ResultPlace != resultInProject && t.CandidateBranch != "" && t.CandidateRef != ""
+	// A result that was taken out of a plain folder is in the task storage.
+	return t.State == TaskDone && t.IntegratedRef == "" && t.ResultPlace != resultInProject && t.CandidateRef != "" &&
+		(t.CandidateBranch != "" || t.project() && t.ResultPlace == resultOnBranch && len(t.ChangedFiles) > 0)
 }
 
 // checkCommands are the commands that proved the result.

@@ -120,6 +120,7 @@ const asIs: LabelOf = (name) => name;
 export function currentLine(task: Task, labelOf: LabelOf = asIs): string {
   const pending = pendingDecision(task);
   if (pending) return pending.title;
+  if (task.pause) return task.pause.state === "paused" ? "Paused" : "Pausing";
   if (task.reason && !taskLook(task.state).live) return plainReason(summaryText(task.reason));
   const live = task.plan.nodes.filter((n) => nodeLook(n.state).live);
   if (live.length) {
@@ -358,6 +359,10 @@ export function taskSummary(task: Task, labelOf: LabelOf = asIs): { title: strin
   if (task.state === "canceling") return { title: "Stopping the agents", detail: "" };
   if (task.state === "failed") return { title: "A step failed", detail: reason };
 
+  if (task.pause) {
+    return { title: task.pause.state === "paused" ? "The task is paused" : "The agents are stopping", detail: task.pause.reason || skips };
+  }
+
   const live = nodes.filter((n) => nodeLook(n.state).live);
   const first = live[0];
   if (first && live.length > 1) {
@@ -377,7 +382,7 @@ export function taskSummary(task: Task, labelOf: LabelOf = asIs): { title: strin
 
 /* The step after the ones that run now. */
 export function upNext(task: Task, labelOf: LabelOf = asIs): { agent: string; text: string } | null {
-  if (!isOpen(task)) return null;
+  if (!isOpen(task) || task.pause) return null;
   const next = stepOrder(task.plan).find((n) => n.state === "queued" || n.state === "pending");
   if (!next) return null;
   const who = next.assignee ? labelOf(next.assignee) : "An agent";
@@ -812,10 +817,16 @@ function elbow(points: { x: number; y: number }[]): string {
 
 /* Top to bottom: the coordinator centered above the entry steps, parallel
    steps side by side in plan order, a joining step below them. The
-   coordinator's lines are drawing only; they are not dependencies. */
-export function layoutGraph(plan: Task["plan"], compact = false): GraphLayout {
+   coordinator's lines are drawing only; they are not dependencies.
+
+   "stable" (Project tasks) gives every step the same place whatever its state:
+   a finished step draws a smaller card in that place, and nothing around it
+   moves. A step also stands under the steps it waits for. */
+export function layoutGraph(plan: Task["plan"], compact = false, stable = false): GraphLayout {
   const size = compact ? COMPACT : ROOMY;
-  const sizeOf = (node: TaskNode) => (node.state === "skipped" ? size.pill : size.node);
+  const cardOf = (node: TaskNode) =>
+    node.state === "skipped" ? size.pill : stable && node.state === "passed" ? { w: size.node.w, h: size.pill.h } : size.node;
+  const sizeOf = (node: TaskNode) => (stable ? size.node : cardOf(node));
   const deps = dependenciesOf(plan);
   const rows = rowsOf(plan);
   const rowOf = new Map<string, number>();
@@ -830,18 +841,21 @@ export function layoutGraph(plan: Task["plan"], compact = false): GraphLayout {
     for (const from of direct) if (!direct.some((via) => before.get(via)?.has(from))) links.push({ from, to: n.id });
   }
 
-  /* One lane per long line in each row it passes. */
+  /* One lane per long line in each row it passes. In a stable graph the lines
+     that leave one step share a lane, so that a large plan stays narrow. */
+  const laneOf = (link: { from: string; to: string }) => (stable ? link.from : link.from + ">" + link.to);
   const lanes: string[][] = rows.map(() => []);
   for (const link of links) {
     for (let r = (rowOf.get(link.from) ?? 0) + 1; r < (rowOf.get(link.to) ?? 0); r++) {
-      lanes[r]?.push(link.from + ">" + link.to);
+      if (!lanes[r]?.includes(laneOf(link))) lanes[r]?.push(laneOf(link));
     }
   }
   const rowWidth = (r: number) =>
     (rows[r] ?? []).reduce((sum, n) => sum + sizeOf(n).w + size.gapX, 0) -
     size.gapX +
     (lanes[r]?.length ?? 0) * (LANE_W + size.gapX);
-  const inner = Math.max(size.lead.w, ...rows.map((_, r) => rowWidth(r)));
+  const places = stable ? alignRows(rows, lanes, links, size) : null;
+  const inner = places ? places.width : Math.max(size.lead.w, ...rows.map((_, r) => rowWidth(r)));
   const width = inner + size.pad * 2;
 
   /* Row 0 is the coordinator. */
@@ -855,11 +869,23 @@ export function layoutGraph(plan: Task["plan"], compact = false): GraphLayout {
   const topOf = (row: number) => tops[row] ?? 0;
   const bottomOf = (row: number) => topOf(row) + (heights[row] ?? 0);
 
-  const root: PlacedNode = { id: COORDINATOR_ID, node: null, row: 0, x: (width - size.lead.w) / 2, y: topOf(0), ...size.lead };
+  const leadX = places ? size.pad + places.lead - size.lead.w / 2 : (width - size.lead.w) / 2;
+  const root: PlacedNode = { id: COORDINATOR_ID, node: null, row: 0, x: leadX, y: topOf(0), ...size.lead };
   const placed: PlacedNode[] = [root];
   const at = new Map<string, PlacedNode>();
   const laneX = new Map<string, number>();
   rows.forEach((row, r) => {
+    if (places) {
+      for (const node of row) {
+        const card = cardOf(node);
+        const x = size.pad + (places.nodes.get(node.id) ?? 0) - card.w / 2;
+        const p: PlacedNode = { id: node.id, node, row: r + 1, x, y: topOf(r + 1), ...card };
+        placed.push(p);
+        at.set(node.id, p);
+      }
+      for (const lane of lanes[r] ?? []) laneX.set(lane + "@" + r, size.pad + (places.lanes.get(lane + "@" + r) ?? 0));
+      return;
+    }
     let x = (width - rowWidth(r)) / 2;
     for (const node of row) {
       const p: PlacedNode = { id: node.id, node, row: r + 1, x, y: topOf(r + 1), ...sizeOf(node) };
@@ -883,7 +909,7 @@ export function layoutGraph(plan: Task["plan"], compact = false): GraphLayout {
       { x, y: bottomOf(from.row) },
     ];
     for (let row = from.row + 1; row < to.row; row++) {
-      const lane = laneX.get(key + "@" + (row - 1));
+      const lane = laneX.get((stable ? from.id : key) + "@" + (row - 1));
       if (lane !== undefined) points.push({ x: lane, y: topOf(row) }, { x: lane, y: bottomOf(row) });
     }
     const tip = { x: to.x + to.w / 2, y: to.y - 2 };
@@ -907,6 +933,46 @@ export function layoutGraph(plan: Task["plan"], compact = false): GraphLayout {
   edges.sort((a, b) => Number(a.taken) - Number(b.taken));
 
   return { width, height: bottomOf(rows.length) + size.pad, nodes: placed, edges };
+}
+
+/* The middle of every step and lane, row by row. Each one wants to stand under
+   the middle of what leads to it. Where two want the same place they move apart
+   by the same distance. The left edge of the widest row is 0. */
+function alignRows(rows: TaskNode[][], lanes: string[][], links: { from: string; to: string }[], size: GraphSizes) {
+  const into = new Map<string, string[]>();
+  for (const link of links) into.set(link.to, [...(into.get(link.to) ?? []), link.from]);
+  const nodes = new Map<string, number>();
+  const laneAt = new Map<string, number>();
+  let left = -size.lead.w / 2;
+  let right = size.lead.w / 2;
+  let above = new Map<string, number>();
+  rows.forEach((row, r) => {
+    const middle = (ids: string[]) => {
+      const known = ids.flatMap((id) => above.get(id) ?? []);
+      return known.length ? known.reduce((sum, x) => sum + x, 0) / known.length : 0;
+    };
+    const items = [
+      ...row.map((n) => ({ id: n.id, w: size.node.w, lane: false, want: middle(into.get(n.id) ?? []) })),
+      ...(lanes[r] ?? []).map((id) => ({ id, w: LANE_W, lane: true, want: middle([id]) })),
+    ].sort((a, b) => a.want - b.want);
+    const xs: number[] = [];
+    items.forEach((item, i) => {
+      const before = items[i - 1];
+      xs.push(before ? Math.max(item.want, xs[i - 1]! + (before.w + item.w) / 2 + size.gapX) : item.want);
+    });
+    const shift = items.reduce((sum, item, i) => sum + item.want - xs[i]!, 0) / Math.max(1, items.length);
+    above = new Map();
+    items.forEach((item, i) => {
+      const x = xs[i]! + shift;
+      above.set(item.id, x);
+      if (item.lane) laneAt.set(item.id + "@" + r, x);
+      else nodes.set(item.id, x);
+      left = Math.min(left, x - item.w / 2);
+      right = Math.max(right, x + item.w / 2);
+    });
+  });
+  const move = (all: Map<string, number>) => new Map(Array.from(all, ([id, x]) => [id, x - left]));
+  return { width: right - left, lead: -left, nodes: move(nodes), lanes: move(laneAt) };
 }
 
 /* The step an arrow key goes to: the closest one in the next row, or the
@@ -999,6 +1065,15 @@ export const ACTION_LABEL: Record<TaskAction, string> = {
   use_result: "Use this result",
   undo_result: "Undo",
   push_result: "Push",
+  edit_plan: "Change step",
+  restore_plan: "Restore this plan",
+  set_strategy: "Change strategy",
+  pause: "Pause",
+  resume: "Resume",
+  set_priority: "Change priority",
+  follow_up: "Follow up",
+  keep_workspace: "Keep workspace",
+  restore_artifact: "Restore this version",
 };
 
 const EVENT_TEXT: Record<string, string> = {
@@ -1040,6 +1115,24 @@ const EVENT_TEXT: Record<string, string> = {
   "git.integration_blocked": "Could not add the result",
   "result.combining": "Asked an agent to combine the result with newer changes",
   "result.undone": "Took the result out again",
+  "node.reused": "Kept the result of a step",
+  "input.rejected": "A step could not work with an input",
+  "input.replaced": "A step got a newer input",
+  "task.paused": "Paused the task",
+  "task.pausing": "Asked the agents to pause",
+  "task.resumed": "Resumed the task",
+  "task.priority_changed": "Changed the priority",
+  "task.strategy_changed": "Changed the strategy",
+  "task.keep_workspace": "Changed what happens to the temporary files",
+  "task.cleaned": "Removed the temporary files",
+  "task.cleanup_partial": "Removed some of the temporary files",
+  "artifact.restored": "Restored an earlier version",
+  "attempt.fallback": "Went on with another account",
+  "attempt.recovered": "Continued a step from its last safe result",
+  "step.strategy_changed": "Tries a step in another way",
+  "stage.assigned": "Chose who does the work",
+  "knowledge.saved": "Saved something for later tasks",
+  "knowledge.not_saved": "Saved nothing for later tasks",
 };
 
 /* An event without a message still reads as words, with its reason. */

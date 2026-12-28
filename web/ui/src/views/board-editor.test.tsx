@@ -159,6 +159,25 @@ describe("BoardEditor", () => {
     ]);
   });
 
+  it("lets Lana choose the laptop, and tells which account costs money", async () => {
+    const nix = { id: "d_nix", name: "nixos", reason: "", work_reason: "" };
+    vi.mocked(listChoices).mockResolvedValue([
+      profile({ laptops: [nix], accounts: [{ device_id: "studio", ref: "key", label: "API key", available: true, reason: "", in_pool: true, paid: true }] }),
+    ]);
+    render(<BoardEditor scope={SCOPE} board={BOARD} onBack={() => {}} onApplied={() => {}} />);
+    open("In Progress");
+    const add = screen.getByRole("button", { name: "Add agent" }) as HTMLButtonElement;
+    await waitFor(() => expect(add.disabled).toBe(false));
+    fireEvent.click(add);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Claude Code" }));
+    await pickOption("Account for Claude Code", "API key (each call costs money)");
+    await pickOption("Laptop for Claude Code", "Auto: the laptop with room");
+    expect(screen.getByRole("combobox", { name: "Laptop for Claude Code" }).textContent).toContain("Auto");
+    expect(screen.queryByText(/not online/)).toBeNull();
+    fireEvent.click(screen.getByRole("combobox", { name: "Laptop for Claude Code" }));
+    expect(screen.queryByRole("option", { name: /offline/ })).toBeNull();
+  });
+
   it("gives a stage default Done when items", async () => {
     render(<BoardEditor scope={SCOPE} board={BOARD} onBack={() => {}} onApplied={() => {}} />);
     open("Review");

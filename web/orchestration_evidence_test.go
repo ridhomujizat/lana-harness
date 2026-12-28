@@ -2,12 +2,15 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ridhomujizat/lana-harness/internal/orchestration"
 )
@@ -63,6 +66,72 @@ func TestEvidenceContent(t *testing.T) {
 			if wrong := doAuthOrchRequest(t, server, cookie, csrf, "GET", strings.Replace(path, "demo", "another", 1), nil); wrong.Code != 404 {
 				t.Fatal(wrong.Code)
 			}
+		}
+	}
+}
+
+func TestArtifactContent(t *testing.T) {
+	server, _, cookie, csrf, home := newProjectTestServer(t)
+	store := orchestration.NewMemStore()
+	svc := orchestration.NewService(orchestration.ServiceOptions{EvidenceHome: home, Store: store, DisableAutoExec: true})
+	defer svc.Close()
+	server.SetOrchestration(svc)
+	dir := filepath.Join(home, "orchestration", "artifacts", "t")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	task := orchestration.Task{Scope: orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "demo"}, ID: "t", Revision: 1, State: orchestration.TaskDone}
+	for name, text := range map[string]string{"notes.txt": "0123456789", "page.html": "<html><script>alert(1)</script></html>", "lost.txt": ""} {
+		sum := fmt.Sprintf("%x", sha256.Sum256([]byte(name+text)))
+		if text != "" {
+			if err := os.WriteFile(filepath.Join(dir, sum), []byte(text), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		task.Artifacts = append(task.Artifacts, orchestration.Artifact{ID: name, Name: name, Path: "out/" + name, Digest: "sha256:" + sum, Version: 1, Validation: orchestration.ArtifactVerified})
+	}
+	if _, err := store.SaveTask(t.Context(), task, 0, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	const base = "/v1/projects/demo/tasks/t/artifacts/"
+	req := httptest.NewRequest("GET", "http://"+server.Addr()+base+"notes.txt", nil)
+	req.AddCookie(cookie)
+	req.Header.Set("Range", "bytes=2-4")
+	rec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != 206 || rec.Body.String() != "234" || rec.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(rec.Header().Get("Content-Disposition"), "inline") {
+		t.Fatalf("%d %s %+v", rec.Code, rec.Body, rec.Header())
+	}
+	// A page of an agent never runs in the origin of the dashboard.
+	for _, path := range []string{"page.html", "notes.txt?download=1"} {
+		if rec := doAuthOrchRequest(t, server, cookie, csrf, "GET", base+path, nil); rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Disposition"), "attachment") {
+			t.Fatalf("%s: %d %+v", path, rec.Code, rec.Header())
+		}
+	}
+	for _, path := range []string{base + "lost.txt", base + "other", "/v1/projects/another/tasks/t/artifacts/notes.txt", "/v1/workbench/spaces/demo/tasks/t/artifacts/notes.txt"} {
+		if rec := doAuthOrchRequest(t, server, cookie, csrf, "GET", path, nil); rec.Code != 404 {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+	}
+	rec = httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "http://"+server.Addr()+base+"notes.txt", nil))
+	if rec.Code != 401 {
+		t.Fatalf("without a sign-in: %d", rec.Code)
+	}
+}
+
+// The dashboard offers a preview for exactly these types, see canPreview in
+// web/ui/src/views/task-plan-model.ts.
+func TestAgentFilePreview(t *testing.T) {
+	for media, inline := range map[string]bool{
+		"application/pdf": true, "image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true, "text/plain; charset=utf-8": true,
+		"video/mp4": true, "video/webm": true, "video/quicktime": true, "audio/mpeg": true, "audio/mp4": true, "audio/wav": true,
+		"text/html; charset=utf-8": false, "image/svg+xml": false, "application/xml": false, "application/zip": false, "application/octet-stream": false, "": false,
+	} {
+		rec := httptest.NewRecorder()
+		serveAgentFile(rec, httptest.NewRequest("GET", "/", nil), strings.NewReader("x"), "id", "name", media, time.Time{})
+		if got := strings.HasPrefix(rec.Header().Get("Content-Disposition"), "inline"); got != inline || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%q opens in the browser: %v", media, got)
 		}
 	}
 }

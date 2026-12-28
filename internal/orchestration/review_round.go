@@ -128,6 +128,21 @@ func (t *Task) leaveRepairFor(stepIDs []string) {
 	}
 }
 
+// maxAutoReviews is how often Lana reviews a Project result by itself.
+const maxAutoReviews = 2
+
+// reviewsUsed reports whether the next review is for the owner to ask. Each
+// answer to that question allows one more. A failed check is no review.
+func (t *Task) reviewsUsed() bool {
+	allowed := maxAutoReviews
+	for _, d := range t.Decisions {
+		if d.Status != "pending" && (d.Status != "invalidated" || ownerAction(d.Actor)) && (d.Kind == "review_not_converging" || d.Kind == ownerTakeover) {
+			allowed++
+		}
+	}
+	return t.project() && t.ReviewRound >= allowed
+}
+
 // repairScope adds the files of the steps that w builds on. The review covers
 // their work too, and w holds it.
 func repairScope(plan Plan, w PlanNode) []string {
@@ -261,7 +276,7 @@ func (s *Service) finishReview(t *Task, nIdx int, a *Attempt, settings ScopeSett
 		if returned {
 			return stop("A fixed finding returned.")
 		}
-		if t.RepairCount >= t.ReviewLimit-1 || !t.queueRepair(n, stages, now) {
+		if t.RepairCount >= t.ReviewLimit-1 || t.reviewsUsed() || !t.queueRepair(n, stages, now) {
 			return stop("The repair limit was reached.")
 		}
 		return false, true

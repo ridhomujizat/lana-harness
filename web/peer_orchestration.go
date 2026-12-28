@@ -3,7 +3,9 @@ package web
 import (
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ridhomujizat/lana-harness/internal/orchestration"
 )
@@ -15,6 +17,7 @@ func (s *Server) registerPeerOrchestrationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/peer/orchestration/attempts/{attempt}/evidence", s.requirePeer(s.handlePeerEvidence))
 	mux.HandleFunc("GET /v1/peer/orchestration/commits/{project}", s.requirePeer(s.handlePeerHaveCommits))
 	mux.HandleFunc("PUT /v1/peer/orchestration/commits/{project}/{attempt}/{commit}", s.requirePeer(s.handlePeerImportCommits))
+	mux.HandleFunc("GET /v1/peer/orchestration/parts/{project}/{attempt}/{digest}", s.requirePeer(s.handlePeerReceivedPart))
 	mux.HandleFunc("PUT /v1/peer/orchestration/proof/{project}/{attempt}/{evidence}", s.requirePeer(s.handlePeerImportProof))
 	mux.HandleFunc("GET /v1/peer/orchestration/attempts/{attempt}/commits", s.requirePeer(s.handlePeerExportCommits))
 	mux.HandleFunc("GET /v1/peer/orchestration/capabilities", s.requirePeer(s.handlePeerOrchCapabilities))
@@ -40,13 +43,41 @@ func (s *Server) handlePeerHaveCommits(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string][]string{"commits": have})
 }
 
+// filePart reads which part of a file a peer sends. A wrong number gives a part
+// that the service refuses.
+func filePart(r *http.Request) orchestration.FilePart {
+	q := r.URL.Query()
+	number := func(name string) int64 {
+		n, err := strconv.ParseInt(q.Get(name), 10, 64)
+		if err != nil {
+			return -1
+		}
+		return n
+	}
+	return orchestration.FilePart{Offset: number("offset"), Size: number("size"), Digest: q.Get("digest")}
+}
+
+func (s *Server) handlePeerReceivedPart(w http.ResponseWriter, r *http.Request) {
+	svc := s.orchestrationOrError(w)
+	if svc == nil {
+		return
+	}
+	peer, _ := peerFromContext(r.Context())
+	n, err := svc.Remote().ReceivedPart(r.Context(), peer.ID, r.PathValue("project"), r.PathValue("attempt"), r.PathValue("digest"), s.devicesConfig().AllowInbound)
+	if err != nil {
+		s.writeOrchError(w, "read a received part", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"received": n})
+}
+
 func (s *Server) handlePeerImportCommits(w http.ResponseWriter, r *http.Request) {
 	svc := s.orchestrationOrError(w)
 	if svc == nil {
 		return
 	}
 	peer, _ := peerFromContext(r.Context())
-	b := orchestration.CommitBundle{Project: r.PathValue("project"), Attempt: r.PathValue("attempt"), Commit: r.PathValue("commit")}
+	b := orchestration.CommitBundle{Project: r.PathValue("project"), Attempt: r.PathValue("attempt"), Commit: r.PathValue("commit"), Part: filePart(r)}
 	if err := svc.Remote().ImportCommits(r.Context(), peer.ID, b, s.devicesConfig().AllowInbound, r.Body); err != nil {
 		s.writeOrchError(w, "import peer commits", err)
 		return
@@ -60,7 +91,7 @@ func (s *Server) handlePeerImportProof(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	peer, _ := peerFromContext(r.Context())
-	p := orchestration.ProofFile{Project: r.PathValue("project"), Attempt: r.PathValue("attempt"), ID: r.PathValue("evidence")}
+	p := orchestration.ProofFile{Project: r.PathValue("project"), Attempt: r.PathValue("attempt"), ID: r.PathValue("evidence"), Part: filePart(r)}
 	if err := svc.Remote().ImportProof(r.Context(), peer.ID, p, s.devicesConfig().AllowInbound, r.Body); err != nil {
 		s.writeOrchError(w, "import peer proof", err)
 		return
@@ -79,9 +110,7 @@ func (s *Server) handlePeerExportCommits(w http.ResponseWriter, r *http.Request)
 		s.writeOrchError(w, "export peer commits", err)
 		return
 	}
-	defer func() { _ = os.Remove(path) }()
-	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeFile(w, r, path)
+	servePart(w, r, path)
 }
 
 func (s *Server) handlePeerOrchCapabilities(w http.ResponseWriter, r *http.Request) {
@@ -175,4 +204,23 @@ func (s *Server) handlePeerOrchAttemptCancel(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, http.StatusOK, rec)
+}
+
+// servePart serves a kept file so that a broken transfer can go on.
+func servePart(w http.ResponseWriter, r *http.Request, path string) {
+	f, err := os.Open(path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	// The kept file never changes, and a file that is made again has a new time.
+	w.Header().Set("ETag", `"`+st.ModTime().UTC().Format(time.RFC3339Nano)+`"`)
+	http.ServeContent(w, r, "", time.Time{}, f)
 }

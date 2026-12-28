@@ -243,6 +243,44 @@ func WithoutExternal(llm core.LLMRegistry, chain []core.LLMTarget) []core.LLMTar
 	return out
 }
 
+// PaidProvider reports whether each call to provider costs money, unlike the
+// ones of a plan that the owner pays anyway. An unknown provider is not paid.
+func PaidProvider(llm core.LLMRegistry, provider string) bool {
+	k, ok := llm.(interface{ Kind(string) (string, bool) })
+	if !ok {
+		return false
+	}
+	kind, ok := k.Kind(provider)
+	switch kind {
+	case ClaudeCode:
+		accounts, known := llm.(ClaudeCodeAccounts)
+		if !known {
+			return false
+		}
+		cfg, _ := accounts.ClaudeCodeAccount(provider)
+		return cfg.Auth == core.RuntimeAuthAPIKey
+	case Antigravity, CodexProvider, "commandcode":
+		return false
+	}
+	return ok
+}
+
+// WithoutPaidSwitch leaves out the paid targets of a chain that starts with a
+// plan. When the plan is used up, the work waits and does not spend money by
+// itself. A chain whose first target is paid was chosen that way.
+func WithoutPaidSwitch(llm core.LLMRegistry, chain []core.LLMTarget) []core.LLMTarget {
+	if len(chain) == 0 || PaidProvider(llm, chain[0].Provider) {
+		return chain
+	}
+	out := make([]core.LLMTarget, 0, len(chain))
+	for _, t := range chain {
+		if !PaidProvider(llm, t.Provider) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // HasExternal reports whether chain has a Claude Code or Antigravity target.
 func HasExternal(llm core.LLMRegistry, chain []core.LLMTarget) bool {
 	for _, t := range chain {

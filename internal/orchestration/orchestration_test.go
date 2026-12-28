@@ -370,6 +370,9 @@ func TestPhase1AdaptersAutonomyAndStageRouting(t *testing.T) {
 	// Save stage policy on board and run a small fix + complex refactor -> verify separate assignments & clean Activity events.
 	stagesCopy := cloneJSON(board.Stages)
 	stagesCopy[1].RolePolicies = map[string]*RolePolicy{RoleWorker: stagePolicy}
+	stagesCopy[2].RolePolicies = map[string]*RolePolicy{RoleReviewer: {
+		StageID: StageReview, Role: RoleReviewer, Mode: StagePolicyLeadChooses, Choices: []StageChoice{{ID: "rina", ProfileID: "lana-rina"}},
+	}}
 	prev, err := svc.PreviewBoardEdit(ctx, "proj-1", board.ID, "owner", BoardEditRequest{ExpectedRevision: board.Revision, Stages: stagesCopy})
 	if err != nil {
 		t.Fatalf("PreviewBoardEdit: %v", err)
@@ -1033,12 +1036,7 @@ func TestPhase5And6BoardMigrationSettingsTemplatesAndTriggers(t *testing.T) {
 		wfCalls.Add(1)
 		return "run-1", nil
 	})
-	var learnings []string
-	kSink := knowledgeSinkFunc(func(_ context.Context, projectID, taskID, title, summary string) error {
-		learnings = append(learnings, projectID+":"+taskID+":"+title)
-		return nil
-	})
-	svc := NewService(ServiceOptions{Adapters: reg, Workflows: wfBridge, Knowledge: kSink, DisableAutoExec: true})
+	svc := NewService(ServiceOptions{Adapters: reg, Workflows: wfBridge, Knowledge: &fakeKnowledgeSink{}, DisableAutoExec: true})
 	defer svc.Close()
 
 	scope := Scope{Kind: ScopeProject, ProjectID: "proj-mig"}
@@ -1127,7 +1125,6 @@ func TestPhase5And6BoardMigrationSettingsTemplatesAndTriggers(t *testing.T) {
 	if _, err := svc.InvokeWorkflowFromTask(ctx, scope, firstTask.ID, "wf-2", nil); err != nil || wfCalls.Load() != 1 {
 		t.Fatalf("InvokeWorkflowFromTask failed: err=%v calls=%d", err, wfCalls.Load())
 	}
-	_ = learnings
 }
 
 // --- Phase 7: AC-OR-19, AC-OR-20 ---
@@ -1305,12 +1302,6 @@ type workflowBridgeFunc func(ctx context.Context, workflowID, trigger string, in
 
 func (f workflowBridgeFunc) StartWorkflow(ctx context.Context, workflowID, trigger string, input json.RawMessage) (string, error) {
 	return f(ctx, workflowID, trigger, input)
-}
-
-type knowledgeSinkFunc func(ctx context.Context, projectID, taskID, title, summary string) error
-
-func (f knowledgeSinkFunc) RecordProjectLearning(ctx context.Context, projectID, taskID, title, summary string) error {
-	return f(ctx, projectID, taskID, title, summary)
 }
 
 func initTempGitRepo(t *testing.T) string {

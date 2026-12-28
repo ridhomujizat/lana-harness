@@ -34,6 +34,7 @@ type CommitBundle struct {
 	Project string
 	Attempt string
 	Commit  string
+	Part    FilePart
 }
 
 func (b CommitBundle) valid() bool {
@@ -211,11 +212,11 @@ func (r *RemoteExecutor) ImportCommits(ctx context.Context, peer string, b Commi
 	if !b.valid() {
 		return codedErr(ErrInvalidInput, "invalid_request", "invalid commit or attempt", nil)
 	}
-	path, err := saveBundle(body, r.svc.maxBundle)
+	path, err := r.savePart(area, b.Attempt, b.Part, body, r.svc.maxBundle)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(path) }()
+	defer dropPart(path)
 
 	r.commits.Lock()
 	defer r.commits.Unlock()
@@ -244,6 +245,7 @@ type ProofFile struct {
 	Project string
 	Attempt string
 	ID      string
+	Part    FilePart
 }
 
 const (
@@ -276,11 +278,11 @@ func (r *RemoteExecutor) ImportProof(ctx context.Context, peer string, p ProofFi
 	if files, err := os.ReadDir(dir); err != nil || len(files) >= maxProofFiles {
 		return errors.Join(err, codedErr(ErrInvalidInput, "too_much_proof", "too many files for one review", nil))
 	}
-	path, err := saveBundle(body, maxProofBytes)
+	path, err := r.savePart(area, p.Attempt, p.Part, body, maxProofBytes)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(path) }()
+	defer dropPart(path)
 	src, err := os.Open(path)
 	if err != nil {
 		return err
@@ -315,8 +317,8 @@ func (r *RemoteExecutor) tidyLinkedArea(ctx context.Context, area, current strin
 		r.mu.Lock()
 		live := r.activeRuns[id] != nil
 		r.mu.Unlock()
-		if info, statErr := e.Info(); !found && strings.HasSuffix(e.Name(), proofSuffix) && statErr == nil && r.svc.now().Sub(info.ModTime()) < keepUncollected {
-			continue // Its review has not started yet.
+		if info, statErr := e.Info(); !found && (strings.HasSuffix(e.Name(), proofSuffix) || strings.HasSuffix(e.Name(), partSuffix)) && statErr == nil && r.svc.now().Sub(info.ModTime()) < keepUncollected {
+			continue // Its step has not started yet.
 		}
 		if err == nil && !live && (!found || r.svc.now().Sub(rec.UpdatedAt) > keepUncollected) {
 			r.removeWorktree(ctx, filepath.Join(area, e.Name()))
@@ -351,7 +353,8 @@ func (r *RemoteExecutor) removeWorktree(ctx context.Context, path string) {
 }
 
 // ExportCommits packs the result of a finished attempt for the laptop that owns
-// it. The caller removes the file.
+// it. The file stays until the owner releases the attempt, so that a transfer
+// that broke off goes on with the same bytes.
 func (r *RemoteExecutor) ExportCommits(ctx context.Context, peer, attempt string) (string, error) {
 	rec, ok, err := r.svc.store.GetRemoteReceipt(ctx, attempt)
 	if err != nil {
@@ -360,11 +363,22 @@ func (r *RemoteExecutor) ExportCommits(ctx context.Context, peer, attempt string
 	if !ok || peer == "" || rec.AuthorityDevice != peer || rec.State != "completed" || !r.ownsWorktree(rec) || !commitName.MatchString(rec.CandidateRef) {
 		return "", ErrNotFound
 	}
-	path, err := r.svc.workspace.writeBundle(ctx, linkedRepo(filepath.Dir(rec.WorkspacePath)), attempt, rec.CandidateRef, []string{rec.BaseRef}, r.svc.maxBundle)
+	area := filepath.Dir(rec.WorkspacePath)
+	kept := filepath.Join(area, attempt+bundleSuffix)
+	r.commits.Lock()
+	defer r.commits.Unlock()
+	if _, err := os.Stat(kept); err == nil {
+		return kept, nil
+	}
+	path, err := r.svc.workspace.writeBundle(ctx, linkedRepo(area), attempt, rec.CandidateRef, []string{rec.BaseRef}, r.svc.maxBundle)
 	if err == nil && path == "" {
 		return "", ErrNotFound
 	}
-	return path, err
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.Remove(path) }()
+	return kept, moveFile(path, kept)
 }
 
 func validRepoNames(names []string) bool {

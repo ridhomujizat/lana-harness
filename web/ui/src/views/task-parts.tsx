@@ -2,10 +2,12 @@ import { isReviewDecision, ReviewDecision } from "./task-review-decision";
 import { OpenResult } from "./task-result";
 import { QuotaDecision } from "./task-quota";
 import { TaskProof } from "./task-proof";
+import { PlanChangeDecision, StageAssignmentDecision } from "./task-plan-decisions";
+import { changesNothing, impactSections } from "./task-plan-model";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { isStale, previewTaskAction, scopeKey } from "../api/orchestration";
-import type { ActionInput, Impact, Task, TaskDecision, TaskNode, TaskScope } from "../api/orchestration";
+import { isStale, previewTaskAction, scopeKey, unclearQuestion } from "../api/orchestration";
+import type { ActionInput, Impact, PlanImpact, Task, TaskDecision, TaskNode, TaskScope } from "../api/orchestration";
 import { useOnlineDevices } from "../api/devices";
 import { Button, Field, Modal, Skeleton, Textarea, cn } from "../ui/gr8r";
 import { Ic, LanaMark } from "../ui/icons";
@@ -428,6 +430,8 @@ export function DecisionCard({
 
   if (decision.kind === "quota") return <QuotaDecision task={task} feed={feed} decision={decision} />;
   if (decision.kind === "worker_question") return <QuestionCard task={task} feed={feed} decision={decision} plain={plain} />;
+  if (decision.kind === "stage_assignment") return <StageAssignmentDecision task={task} feed={feed} decision={decision} plain={plain} />;
+  if (decision.kind === "plan_change") return <PlanChangeDecision task={task} feed={feed} decision={decision} plain={plain} />;
   if (isReviewDecision(decision)) return <ReviewDecision task={task} feed={feed} decision={decision} />;
 
   /* A question about one step shows the proof of that step, not what later
@@ -565,6 +569,7 @@ function isClean(impact: Impact, taskId: string): boolean {
     !impact.blockers.length &&
     !impact.permissions.length &&
     !impact.removed_stages.length &&
+    !impact.plan &&
     impact.tasks.every((t) => t.id === taskId)
   );
 }
@@ -578,6 +583,33 @@ export function withTitles(impact: Impact, tasks: Task[]): Impact {
       return known ? { id: t.id, title: known.title, stage_id: known.stage_id } : t;
     }),
   };
+}
+
+/* What a plan change does, in plain words. The long list of work that stays is
+   a count until the owner asks for it. */
+export function PlanImpactView({ impact }: { impact: PlanImpact }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="tk-impact">
+      {changesNothing(impact) && !impact.needs_owner.length ? <p>No step changes.</p> : null}
+      {impactSections(impact).map((part) =>
+        part.quiet ? (
+          <div key={part.key} className="tk-impact-part">
+            <button type="button" className="tk-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+              {part.items.length === 1 ? "1 step stays as it is" : part.items.length + " steps stay as they are"}
+              <Ic name={open ? "chevron-up" : "chevron-down"} size={12} />
+            </button>
+            {open ? <ul>{part.items.map((item, index) => <li key={index}>{item}</li>)}</ul> : null}
+          </div>
+        ) : (
+          <div key={part.key} className={"tk-impact-part" + (part.tone ? " is-" + part.tone : "")}>
+            <h4>{part.title}</h4>
+            <ul>{part.items.map((item, index) => <li key={index}>{item}</li>)}</ul>
+          </div>
+        )
+      )}
+    </div>
+  );
 }
 
 export function ImpactList({ impact, taskId = "" }: { impact: Impact; taskId?: string }) {
@@ -597,7 +629,8 @@ export function ImpactList({ impact, taskId = "" }: { impact: Impact; taskId?: s
     <div className="tk-impact">
       {impact.summary ? <p>{impact.summary}</p> : null}
       {section("Must be solved first", impact.blockers, "blocked")}
-      {section("What changes", impact.consequences)}
+      {impact.plan ? <PlanImpactView impact={impact.plan} /> : null}
+      {section(impact.plan ? "Also" : "What changes", impact.consequences)}
       {section("Affected tasks", others.map((t) => t.title))}
       {section("Removed stages", impact.removed_stages.map((s) => s.name))}
       {section("New permissions", impact.permissions, "warn")}
@@ -617,6 +650,10 @@ export interface ImpactDialogProps {
   askReason?: string;
   /* Apply without a question when nothing else is affected. */
   auto?: boolean;
+  /* What the action does, for one whose preview does not say it. */
+  note?: string;
+  /* Back to the form that made this change. */
+  onBack?: () => void;
   onClose: () => void;
   onDone?: (task: Task) => void;
 }
@@ -632,12 +669,14 @@ export function ImpactDialog({
   danger,
   askReason,
   auto,
+  note,
+  onBack,
   onClose,
   onDone,
 }: ImpactDialogProps) {
   const [reason, setReason] = useState("");
   const [shown, setShown] = useState<{ revision: number; reason: string; impact: Impact } | null>(null);
-  const [failed, setFailed] = useState<{ revision: number; text: string } | null>(null);
+  const [failed, setFailed] = useState<{ revision: number; text: string; unclear?: boolean } | null>(null);
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -687,7 +726,11 @@ export function ImpactDialog({
         if (now.auto && isClean(impact, now.task.id)) void apply(impact, why);
       })
       .catch((err) => {
-        if (alive) setFailed({ revision: now.task.revision, text: taskErrorText(err) });
+        if (!alive) return;
+        const question = unclearQuestion(err);
+        setFailed({ revision: now.task.revision, text: question || taskErrorText(err), unclear: Boolean(question) });
+        /* The newer task on screen starts the preview again. */
+        if (isStale(err)) now.feed.refresh();
       });
     return () => {
       alive = false;
@@ -696,6 +739,7 @@ export function ImpactDialog({
 
   const current = shown && shown.revision === task.revision ? shown : null;
   const failure = !current && failed && failed.revision === task.revision ? failed.text : "";
+  const unclear = Boolean(failure && failed?.unclear);
   /* A skipped step always records why, so the server needs a reason. */
   const blocked = Boolean(current?.impact.blockers.length) || (input.action === "skip" && !reason.trim());
 
@@ -730,8 +774,13 @@ export function ImpactDialog({
       className="tk-dialog"
       footer={
         <>
+          {onBack ? (
+            <Button variant="ghost" icon="chevron-left" disabled={applying} onClick={onBack}>
+              Back
+            </Button>
+          ) : null}
           <Button variant="ghost" onClick={onClose}>
-            {input.action === "cancel" ? "Keep working" : "Close"}
+            {input.action === "cancel" ? "Keep working" : current?.impact.plan ? "Cancel" : "Close"}
           </Button>
           <Button
             variant={danger ? "danger" : "primary"}
@@ -745,7 +794,13 @@ export function ImpactDialog({
       }
     >
       {current ? (
-        <ImpactList impact={withTitles(current.impact, feed.tasks)} taskId={task.id} />
+        <ImpactList impact={withTitles({ ...current.impact, summary: current.impact.summary || (note ?? "") }, feed.tasks)} taskId={task.id} />
+      ) : unclear ? (
+        <div className="tk-impact" role="alert">
+          <b>Lana needs to know one thing first</b>
+          <p>{failure}</p>
+          <p className="tk-muted">Nothing changed. Close this and write the change again with the answer.</p>
+        </div>
       ) : failure ? (
         <div className="tk-impact">
           <InlineError>{failure}</InlineError>

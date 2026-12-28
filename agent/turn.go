@@ -61,7 +61,12 @@ type inboxItem struct {
 	// quiet marks a wake/routine turn whose reply is hidden when there is no
 	// update to report (Phase 3 quiet turn).
 	quiet bool
+	// work marks an assignment that Lana wrote for a worker, not the owner.
+	work bool
 }
+
+// byOwner reports whether the owner wrote the item.
+func (item inboxItem) byOwner() bool { return !item.notice() && !item.work }
 
 // isQuietNoUpdate reports whether a quiet wake turn's final text carries no
 // meaningful update and should be hidden from the chat surface.
@@ -287,6 +292,9 @@ func (rn *Runner) resolve(ctx context.Context) (resolvedAgent, error) {
 	if err != nil {
 		return resolvedAgent{}, fmt.Errorf("agent %s: %w", cfgName, err)
 	}
+	if projectTask(info) {
+		targets = llmcall.WithoutPaidSwitch(rn.reg.llm, targets)
+	}
 	requested := llmcall.Requested(provider, model)
 	// ADR 0020, ADR 0022: external runtime targets run in their runtime,
 	// never in lana's loop; runTurn dispatches them.
@@ -336,6 +344,11 @@ func (rn *Runner) resolve(ctx context.Context) (resolvedAgent, error) {
 	delegates := append([]string{}, cfg.Subagents...)
 	if teamName != "" {
 		delegates = mergeDelegates(team.Members, cfg.Subagents)
+	}
+	if info.Channel == "orchestration" && info.Project != "" {
+		// A worker on a step of a Project task starts no other agents. Lana
+		// gives the steps to the workers.
+		teamName, delegates = "", nil
 	}
 	// Every agent with delegates gets the roster, not only a team lead: the
 	// model needs the names the task tool accepts and their roles.
@@ -1153,7 +1166,7 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 		// takes an owner message that arrived meanwhile.
 		hasInitial = false
 		pendingTools = true
-		ownerMessage = !initial.notice()
+		ownerMessage = initial.byOwner()
 	}
 	for {
 		claimedText := ""
@@ -1484,7 +1497,7 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 			}
 			// The claimed message is stored now, so it is no longer re-queued.
 			claimedPending = false
-			if !runtimeNote {
+			if !runtimeNote && !claimedItem.work {
 				ownerMessage = true
 			}
 		}

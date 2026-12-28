@@ -298,6 +298,21 @@ func EvaluateNodeReadiness(task Task, nodeID string, scopeTasks map[string]Task)
 	if task.leadHas(nodeID) {
 		return false, leadReads
 	}
+	if task.waitsForAgent(nodeID) {
+		return false, noAgentYet
+	}
+	if task.reviewAsks(nodeID) {
+		return false, "waiting for your decision about the review"
+	}
+	if task.stopping(nodeID) {
+		return false, stillStopping
+	}
+	if task.asksExternal(nodeID) {
+		return false, waitsForOwner
+	}
+	if task.waitsForPlanChange(node) != nil {
+		return false, "waiting for your answer to the proposed plan"
+	}
 
 	// Check incoming edges: order edges accept passed or validly skipped;
 	// input edges require a valid artifact reference with compatible version!
@@ -390,6 +405,11 @@ func DescendantNodes(plan Plan, startNodeID string) []string {
 	for _, e := range plan.Edges {
 		adj[e.From] = append(adj[e.From], e.To)
 	}
+	for _, n := range plan.Nodes {
+		for _, dep := range n.DependsOn {
+			adj[dep] = append(adj[dep], n.ID)
+		}
+	}
 	seen := map[string]bool{}
 	var out []string
 	var walk func(string)
@@ -412,36 +432,68 @@ func DescendantNodes(plan Plan, startNodeID string) []string {
 // artifacts/evidence when a node's candidate changes or fails review (REQ-OR-12,
 // REQ-OR-13, AC-OR-08, AC-OR-10). Unaffected sibling nodes keep their evidence.
 func InvalidateEvidenceForNode(task *Task, nodeID string, now time.Time) []string {
+	return task.invalidateFrom(nodeID, false, now)
+}
+
+// recheckStep makes a finished step compare its inputs again. It keeps its
+// result when they did not change, and the steps after it do the same.
+func (t *Task) recheckStep(nodeID string, now time.Time) {
+	if i := findNodeIndex(t.Plan.Nodes, nodeID); i >= 0 && t.Plan.Nodes[i].State == NodePassed {
+		t.invalidateFrom(nodeID, true, now)
+	}
+}
+
+// invalidateFrom is the shared part. With recheck the step itself may keep its
+// result too.
+func (t *Task) invalidateFrom(nodeID string, recheck bool, now time.Time) []string {
 	affected := map[string]bool{nodeID: true}
-	descendants := DescendantNodes(task.Plan, nodeID)
+	descendants := DescendantNodes(t.Plan, nodeID)
 	for _, d := range descendants {
 		affected[d] = true
 	}
-	task.outdateEvidence(affected, "")
-	task.reopenDoneWhen(affected, false)
+	for _, n := range t.Plan.Nodes {
+		if t.project() && n.ID != nodeID && (n.staysFinished() && n.State == NodePassed || t.outcomeUnknown(n.ID)) {
+			delete(affected, n.ID)
+		}
+	}
+	descendants = slices.DeleteFunc(descendants, func(id string) bool { return !affected[id] })
+	t.outdateEvidence(affected, "")
+	t.reopenDoneWhen(affected, false)
 	ts := now.UTC()
-	for i := range task.Checks {
-		if affected[task.Checks[i].NodeID] && task.Checks[i].Status != "invalidated" {
-			task.Checks[i].Status = "invalidated"
-			task.Checks[i].InvalidatedAt = &ts
+	for i := range t.Checks {
+		if affected[t.Checks[i].NodeID] && t.Checks[i].Status != "invalidated" {
+			if t.project() {
+				t.Checks[i].Prior = t.Checks[i].Status
+			}
+			t.Checks[i].Status = "invalidated"
+			t.Checks[i].InvalidatedAt = &ts
 		}
 	}
-	for i := range task.Decisions {
+	for i := range t.Decisions {
 		// The answer to a question of a worker holds for every later try.
-		if d := task.Decisions[i]; affected[d.NodeID] && d.Status == "resolved" && d.Kind != workerQuestion {
-			task.Decisions[i].Status = "invalidated"
+		if d := t.Decisions[i]; affected[d.NodeID] && d.Status == "resolved" && d.Kind != workerQuestion {
+			if t.project() {
+				t.Decisions[i].Prior = d.Status
+			}
+			t.Decisions[i].Status = "invalidated"
 		}
 	}
-	for i := range task.Artifacts {
-		if task.Artifacts[i].ProducerNode != "" && affected[task.Artifacts[i].ProducerNode] && task.Artifacts[i].ProducerNode != nodeID {
-			task.Artifacts[i].Valid = false
-			task.Artifacts[i].InvalidatedAt = &ts
+	for i := range t.Artifacts {
+		if t.Artifacts[i].ProducerNode != "" && affected[t.Artifacts[i].ProducerNode] && (recheck || t.Artifacts[i].ProducerNode != nodeID) {
+			t.Artifacts[i].Valid = false
+			t.Artifacts[i].InvalidatedAt = &ts
 		}
 	}
 	// Reset affected non-skipped descendants back to pending so they rerun on new evidence.
-	for i := range task.Plan.Nodes {
-		n := &task.Plan.Nodes[i]
-		if n.ID != nodeID && affected[n.ID] && n.State != NodeSkipped && n.State != NodePending && n.State != NodeRunning && n.State != NodeReviewing {
+	for i := range t.Plan.Nodes {
+		n := &t.Plan.Nodes[i]
+		if n.ID == nodeID && !recheck {
+			n.Recheck = false
+			continue
+		}
+		if affected[n.ID] && n.State != NodeSkipped && n.State != NodePending && n.State != NodeRunning && n.State != NodeReviewing {
+			// A Project step first compares its inputs and may keep its result.
+			n.Recheck = n.Recheck || t.project() && n.State == NodePassed
 			n.State = NodePending
 			n.Reason = fmt.Sprintf("rechecking after %s changed", nodeID)
 		}
@@ -586,15 +638,18 @@ func CheckRequiredGates(task Task, stages []Stage) (bool, string, map[string]any
 			return false, item.Text, map[string]any{"done_when_id": item.ID}
 		}
 	}
-	// Check stage-level required gates for non-skipped stages.
-	skippedStages := map[string]bool{}
+	// Check stage-level required gates. A stage does not apply only when all of
+	// its steps were skipped.
+	skipped, applies := map[string]bool{}, map[string]bool{}
 	for _, n := range task.Plan.Nodes {
-		if n.StageID != "" && n.State == NodeSkipped {
-			skippedStages[n.StageID] = true
+		if n.State == NodeSkipped {
+			skipped[n.StageID] = true
+		} else {
+			applies[n.StageID] = true
 		}
 	}
 	for _, st := range stages {
-		if skippedStages[st.ID] {
+		if skipped[st.ID] && !applies[st.ID] {
 			continue
 		}
 		for _, g := range st.Gates {
@@ -625,22 +680,9 @@ func CheckRequiredGates(task Task, stages []Stage) (bool, string, map[string]any
 
 func gateSatisfied(task Task, nodeID, candidateRef string, g StageGate) bool {
 	if g.Kind == "human_approval" {
-		for _, d := range task.Decisions {
-			if d.Status != "resolved" || (d.Kind != "gate_approval" && d.Kind != "publish_approval") {
-				continue
-			}
-			if d.Resolution != "approve" && d.Resolution != "approved" && d.Resolution != "yes" {
-				continue
-			}
-			if d.NodeID != "" && d.NodeID != nodeID {
-				continue
-			}
-			if candidateRef != "" && d.CandidateRef != "" && d.CandidateRef != candidateRef {
-				continue
-			}
-			return true
-		}
-		return false
+		return slices.ContainsFunc(task.Decisions, func(d Decision) bool {
+			return (d.NodeID == "" || d.NodeID == nodeID) && d.approves(g, candidateRef)
+		})
 	}
 	for _, c := range task.Checks {
 		if c.Status != "passed" || c.InvalidatedAt != nil {
@@ -671,14 +713,35 @@ func gateSatisfied(task Task, nodeID, candidateRef string, g StageGate) bool {
 	return false
 }
 
+// latestCandidate is the output of the last step that made one.
+func latestCandidate(plan Plan) string {
+	latest := ""
+	for _, n := range plan.Nodes {
+		if n.State != NodeSkipped && n.CandidateRef != "" {
+			latest = n.CandidateRef
+		}
+	}
+	return latest
+}
+
 func stageGateSatisfied(task Task, stageID string, g StageGate) bool {
 	if g.Kind == "human_approval" {
-		// An approval given when the step ended still counts after later steps.
+		// An approval given when the step ended still counts after later steps. It
+		// also covers the steps of the stage that this step builds on.
+		covered := map[string]bool{}
+		for _, n := range task.Plan.Nodes {
+			if n.StageID == stageID && n.State == NodePassed && gateSatisfied(task, n.ID, n.CandidateRef, g) {
+				covered[n.ID] = true
+				for id := range ancestorNodes(task.Plan, n.ID) {
+					covered[id] = true
+				}
+			}
+		}
 		steps, approved := 0, 0
 		for _, n := range task.Plan.Nodes {
-			if n.StageID == stageID && n.State == NodePassed {
+			if n.StageID == stageID && n.State == NodePassed && !n.leadOnly() {
 				steps++
-				if gateSatisfied(task, n.ID, n.CandidateRef, g) {
+				if covered[n.ID] {
 					approved++
 				}
 			}
@@ -687,22 +750,11 @@ func stageGateSatisfied(task Task, stageID string, g StageGate) bool {
 			return true
 		}
 	}
-	// Find latest candidate ref among non-skipped nodes.
-	latestCandidate := ""
-	for _, n := range task.Plan.Nodes {
-		if n.State != NodeSkipped && n.CandidateRef != "" {
-			latestCandidate = n.CandidateRef
-		}
-	}
+	latest := latestCandidate(task.Plan)
 	if g.Kind == "human_approval" {
-		for _, d := range task.Decisions {
-			if d.Status == "resolved" && (d.Kind == "gate_approval" || d.Kind == "publish_approval") && (d.Resolution == "approve" || d.Resolution == "approved" || d.Resolution == "yes") {
-				if latestCandidate == "" || d.CandidateRef == "" || d.CandidateRef == latestCandidate {
-					return true
-				}
-			}
-		}
-		return false
+		return slices.ContainsFunc(task.Decisions, func(d Decision) bool {
+			return (d.StageID == stageID || d.StageID == "" && d.GateID == "") && d.approves(g, latest)
+		})
 	}
 	if g.Kind == "publication_receipt" {
 		for _, a := range task.Artifacts {
@@ -727,7 +779,7 @@ func stageGateSatisfied(task Task, stageID string, g StageGate) bool {
 		if g.Kind != "" && c.Kind != g.Kind {
 			continue
 		}
-		if latestCandidate != "" && c.CandidateRef != "" && c.CandidateRef != latestCandidate {
+		if latest != "" && c.CandidateRef != "" && c.CandidateRef != latest {
 			continue
 		}
 		// Independent review check: reviewer cannot be the sole worker of the reviewed work node.
@@ -745,13 +797,35 @@ func stageGateSatisfied(task Task, stageID string, g StageGate) bool {
 		}
 		return true
 	}
-	// If a dedicated review node in this stage passed with an independent assignee, count it.
+	// A passed review counts when it belongs to this stage or covers all its work.
 	if g.Kind == "agent_review" {
-		for _, n := range task.Plan.Nodes {
-			if (n.StageID == stageID || n.Kind == "review") && n.State == NodePassed {
+		for _, r := range task.Plan.Nodes {
+			if r.Kind != "review" || r.State != NodePassed {
+				continue
+			}
+			covered := ancestorNodes(task.Plan, r.ID)
+			missed := slices.ContainsFunc(task.Plan.Nodes, func(n PlanNode) bool {
+				return n.StageID == stageID && n.Kind == "work" && n.State != NodeSkipped && !covered[n.ID] && len(r.DependsOn) > 0
+			})
+			if r.StageID == stageID || !missed {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// approves reports whether the owner approved gate g for the output ref.
+// Decisions of older versions name no gate and count for each one.
+func (d Decision) approves(g StageGate, ref string) bool {
+	if d.Status != "resolved" || d.Kind != "gate_approval" && d.Kind != "publish_approval" {
+		return false
+	}
+	if d.Resolution != "approve" && d.Resolution != "approved" && d.Resolution != "yes" {
+		return false
+	}
+	if d.GateID == "" {
+		return ref == "" || d.CandidateRef == "" || d.CandidateRef == ref
+	}
+	return d.GateID == g.ID && d.CandidateRef == ref
 }

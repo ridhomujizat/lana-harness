@@ -20,7 +20,26 @@ type commitBridge struct {
 	sent, got atomic.Int64
 	old       bool
 	proof     atomic.Int64
-	cutBody   atomic.Bool // the next result breaks off in the middle
+	cutBody   atomic.Bool  // the next result breaks off in the middle
+	cutSends  atomic.Int64 // so many next transfers to there break off after half a file
+	released  atomic.Int64
+	cutProof  atomic.Int64
+}
+
+// half gives the first half of a file and then breaks off, while cuts are left.
+func (b *commitBridge) half(r io.Reader, p FilePart) io.Reader {
+	if b.cutSends.Add(-1) < 0 {
+		return r
+	}
+	return io.MultiReader(io.LimitReader(r, max(1, (p.Size-p.Offset)/2)), brokenReader{})
+}
+
+func (b *commitBridge) ReceivedPart(ctx context.Context, id, project, attempt, digest string) (int64, error) {
+	p, err := b.peer(id)
+	if err != nil {
+		return 0, err
+	}
+	return p.Remote().ReceivedPart(ctx, "here", project, attempt, digest, true)
 }
 
 func (b *commitBridge) Capabilities(ctx context.Context, id string) (RemoteCapabilities, error) {
@@ -51,7 +70,7 @@ func (b *commitBridge) SendCommits(ctx context.Context, id string, c CommitBundl
 	if err != nil {
 		return err
 	}
-	return p.Remote().ImportCommits(ctx, "here", c, true, countReader{r, &b.sent})
+	return p.Remote().ImportCommits(ctx, "here", c, true, countReader{b.half(r, c.Part), &b.sent})
 }
 
 func (b *commitBridge) SendProof(ctx context.Context, id string, f ProofFile, r io.Reader) error {
@@ -60,31 +79,59 @@ func (b *commitBridge) SendProof(ctx context.Context, id string, f ProofFile, r 
 		return err
 	}
 	b.proof.Add(1)
-	return p.Remote().ImportProof(ctx, "here", f, true, r)
+	return p.Remote().ImportProof(ctx, "here", f, true, b.half(r, f.Part))
 }
 
-func (b *commitBridge) ReceiveCommits(ctx context.Context, id, attempt string) (io.ReadCloser, error) {
+func (b *commitBridge) ReceiveCommits(ctx context.Context, id, attempt string, offset int64, tag string) (io.ReadCloser, int64, string, error) {
+	p, err := b.peer(id)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	path, err := p.Remote().ExportCommits(ctx, "here", attempt)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		return nil, 0, "", err
+	}
+	now := st.ModTime().String()
+	if tag != now {
+		offset = 0
+	}
+	_, err = f.Seek(offset, io.SeekStart)
+	var r io.Reader = f
+	if b.cutBody.Swap(false) {
+		r = io.MultiReader(io.LimitReader(f, st.Size()/2), brokenReader{})
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{countReader{r, &b.got}, f}, offset, now, err
+}
+
+func (b *commitBridge) ReadEvidence(ctx context.Context, id, path string) (io.ReadCloser, error) {
 	p, err := b.peer(id)
 	if err != nil {
 		return nil, err
 	}
-	path, err := p.Remote().ExportCommits(ctx, "here", attempt)
+	part := strings.Split(path, "/") // /v1/peer/orchestration/attempts/<attempt>/evidence/<id>
+	f, e, err := p.RemoteEvidence(ctx, "here", part[5], part[7])
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = os.Remove(path) }()
-	if b.cutBody.Swap(false) {
-		return io.NopCloser(io.MultiReader(strings.NewReader("# v2 git bundle\n"), brokenReader{})), nil
+	var r io.Reader = f
+	if b.cutProof.Add(-1) >= 0 {
+		r = io.MultiReader(io.LimitReader(f, e.Size/2), brokenReader{})
 	}
-	f, err := os.Open(path)
 	return struct {
 		io.Reader
 		io.Closer
-	}{countReader{f, &b.got}, f}, err
-}
-
-func (b *commitBridge) ReadEvidence(context.Context, string, string) (io.ReadCloser, error) {
-	return nil, errors.New("no evidence in this test")
+	}{r, f}, nil
 }
 
 func (b *commitBridge) ReleaseEvidence(ctx context.Context, id, attempt string) error {
@@ -92,6 +139,7 @@ func (b *commitBridge) ReleaseEvidence(ctx context.Context, id, attempt string) 
 	if err != nil {
 		return err
 	}
+	b.released.Add(1)
 	_, _, err = p.RemoteEvidence(ctx, "here", attempt, "")
 	return err
 }
@@ -280,7 +328,7 @@ func TestImportProofTrustsNothing(t *testing.T) {
 	if put("here", good, false) == nil || put("..", good, true) == nil {
 		t.Fatal("accepted while switched off, or from a bad laptop name")
 	}
-	for _, f := range []ProofFile{{"..", "att_1", "ev_1"}, {"p", "../x", "ev_1"}, {"p", "att_1", "../../x"}} {
+	for _, f := range []ProofFile{{Project: "..", Attempt: "att_1", ID: "ev_1"}, {Project: "p", Attempt: "../x", ID: "ev_1"}, {Project: "p", Attempt: "att_1", ID: "../../x"}} {
 		if put("here", f, true) == nil {
 			t.Errorf("accepted %+v", f)
 		}
@@ -499,8 +547,24 @@ func TestLinkedStepRefusals(t *testing.T) {
 	t.Run("offline", func(t *testing.T) {
 		l := newLinkedRun(t, initTempGitRepo(t), nothing)
 		l.links.setOffline("there", true)
-		if task := l.settle(l.create(nil)); !strings.Contains(task.Reason, "offline") {
-			t.Fatalf("%q", task.Reason)
+		old := transportWait
+		transportWait = time.Millisecond
+		t.Cleanup(func() { l.svc.Close(); transportWait = old })
+		stop := make(chan struct{})
+		defer close(stop)
+		go func() {
+			for {
+				select {
+				case <-stop:
+					return
+				case <-time.After(5 * time.Millisecond):
+					l.svc.Tick(context.Background())
+				}
+			}
+		}()
+		task := l.settle(l.create(nil))
+		if !strings.Contains(task.Reason, "offline") || len(task.Attempts) != maxTransportTries {
+			t.Fatalf("%q after %d tries", task.Reason, len(task.Attempts))
 		}
 	})
 	t.Run("no git", func(t *testing.T) {

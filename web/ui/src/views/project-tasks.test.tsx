@@ -154,8 +154,19 @@ describe("ProjectTasks board", () => {
     fireEvent.change(box, { target: { value: "Make the sidebar collapse" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(window.location.hash).toBe("#/projects/postmen/chats/lana?session=chat-1"));
-    expect(sendMessage).toHaveBeenCalledWith("chat-1", "Change the plan of Lana task PM-1: Make the sidebar collapse");
+    expect(sendMessage).toHaveBeenCalledWith("chat-1", "Change the plan of Lana task PM-1 (plan version 0): Make the sidebar collapse");
     expect(runTaskAction).not.toHaveBeenCalled();
+  });
+
+  it("closes only the menu on Escape, not the task below it", async () => {
+    vi.mocked(listTasks).mockResolvedValue({ tasks: [task("t1", "Export CSV", { key: "PM-1", allowed_actions: ["set_priority"] })], cursor: 1 });
+    render(<ProjectTasks project={PROJECT} />);
+    fireEvent.click(await screen.findByText("Export CSV"));
+    fireEvent.click(await screen.findByRole("button", { name: "Normal priority" }));
+    expect(screen.getByRole("menuitemradio", { name: /High/ })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("menuitemradio", { name: /High/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Normal priority" })).toBe(document.activeElement);
   });
 
   it("hides canceled and child tasks until they are asked for", async () => {

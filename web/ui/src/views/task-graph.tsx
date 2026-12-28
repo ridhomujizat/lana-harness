@@ -1,10 +1,12 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
-import type { NodeState, Task, TaskState } from "../api/orchestration";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { NodeState, StepProgress, Task, TaskNode, TaskState } from "../api/orchestration";
 import { Badge, IconButton, cn } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import {
   COORDINATOR_ID,
+  attemptsOf,
+  dependenciesOf,
   isOpen,
   layoutGraph,
   neighbour,
@@ -16,6 +18,11 @@ import {
   taskLook,
 } from "./task-model";
 import { AgentMark, StatusGlyph, useStepAgent, useTaskAgentLabel } from "./task-parts";
+import { consumersOf, failureText, firstStep, groupLine, groupState, progressWords, shownPlan, shownState, stepProgress } from "./task-plan-model";
+import type { PlacedEdge } from "./task-model";
+import type { StepGroup } from "./task-plan-model";
+import { FocusActive, GroupMenu, calmMotion, groupCount } from "./task-groups";
+import type { StepGroups } from "./task-groups";
 import "../styles/pages/tasks.css";
 
 /* Spec 99 REQ-OR-24, REQ-OR-25: the task graph, always top to bottom, and the
@@ -72,7 +79,45 @@ export interface TaskGraphProps {
   labelOf?: (name: string) => string;
   device?: string;
   compact?: boolean;
+  /* Only a Project task has groups. With them the graph keeps every step in its
+     place, draws finished steps small and marks what belongs to a step. */
+  groups?: StepGroups;
+  /* Zoom and scroll, kept while the graph is not on screen. */
+  memory?: GraphMemory;
 }
+
+export interface GraphView {
+  zoom: number | null;
+  left: number;
+  top: number;
+}
+
+export interface GraphMemory {
+  read: () => GraphView;
+  save: (part: Partial<GraphView>) => void;
+}
+
+export function useGraphMemory(): GraphMemory {
+  const view = useRef<GraphView>({ zoom: null, left: 0, top: 0 });
+  return useMemo(
+    () => ({
+      read: () => view.current,
+      save: (part) => {
+        view.current = { ...view.current, ...part };
+      },
+    }),
+    []
+  );
+}
+
+/* Below this scale the text of a step cannot be read. */
+const READABLE = 0.8;
+
+/* A narrower graph has no room for the coordinator between its two tool boxes. */
+const TWO_TOOLS = 480;
+
+/* Below this scale the small cards take over. */
+const SMALL_CARDS = 0.6;
 
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 1.6;
@@ -98,6 +143,8 @@ export function TaskGraph({
   labelOf: labelOfProp,
   device,
   compact,
+  groups,
+  memory,
 }: TaskGraphProps) {
   const fallbackLabelOf = useTaskAgentLabel();
   const labelOf = labelOfProp ?? fallbackLabelOf;
@@ -107,7 +154,7 @@ export function TaskGraph({
   const [room, setRoom] = useState(0);
   /* null follows the width of the panel; a number is the owner's own zoom and
      stays through live updates. */
-  const [zoom, setZoom] = useState<number | null>(null);
+  const [zoom, setZoom] = useState<number | null>(() => memory?.read().zoom ?? null);
 
   useEffect(() => {
     const el = viewRef.current;
@@ -120,14 +167,59 @@ export function TaskGraph({
     return () => observer.disconnect();
   }, []);
 
-  const narrow = compact ?? (room > 0 && room < 370);
-  const layout = useMemo(() => layoutGraph(task.plan, narrow), [task.plan, narrow]);
+  const phone = compact ?? (room > 0 && room < 370);
+  const shown = useMemo(() => (groups ? shownPlan(task, groups.list, groups.open) : task.plan), [task, groups]);
+  const boxes = useMemo(() => new Map(groups?.list.map((g) => [g.id, g])), [groups]);
+  const usual = useMemo(() => layoutGraph(shown, phone, Boolean(groups)), [shown, phone, groups]);
+  /* Many parallel steps in a side panel: small cards stay larger on screen than
+     big ones that must shrink to fit. */
+  const narrow = phone || (Boolean(groups) && compact === undefined && fitScale(room, usual.width) < SMALL_CARDS);
+  const layout = useMemo(() => (narrow === phone ? usual : layoutGraph(shown, true, true)), [usual, shown, narrow, phone]);
   /* Fit never overflows, also below ZOOM_MIN: a plan with many branches side
      by side would otherwise lose its first card at the edge. */
   const fit = fitScale(room, layout.width);
   const scale = zoom ?? fit;
   const sizeW = Math.floor(layout.width * scale);
   const sizeH = Math.floor(layout.height * scale);
+
+  /* The scroll comes back once the graph has its real size. */
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    const el = viewRef.current;
+    if (!el || !memory || !room || restored.current) return;
+    restored.current = true;
+    const { left, top } = memory.read();
+    el.scrollLeft = left;
+    el.scrollTop = top;
+  }, [memory, room]);
+  useEffect(() => {
+    memory?.save({ zoom });
+  }, [memory, zoom]);
+
+  /* A step to go to. Its group may have to open first, so it waits for the
+     drawing that has it. */
+  const [goal, setGoal] = useState<{ id: string } | null>(null);
+  const goTo = useCallback(
+    (id: string, readable = false) => {
+      groups?.reveal(id);
+      if (readable) setZoom((now) => ((now ?? fit) < READABLE ? READABLE : now));
+      setGoal({ id });
+    },
+    [groups, fit]
+  );
+  useEffect(() => {
+    const view = viewRef.current;
+    const place = goal && layout.nodes.find((n) => n.id === goal.id);
+    if (!view || !place) return;
+    const el = Array.from(view.querySelectorAll<HTMLElement>("[data-node]")).find((b) => b.dataset.node === place.id);
+    el?.focus({ preventScroll: true });
+    view.scrollTo?.({
+      left: (place.x + place.w / 2) * scale - view.clientWidth / 2,
+      top: (place.y + place.h / 2) * scale - view.clientHeight / 2,
+      behavior: calmMotion() ? "auto" : "smooth",
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one move for each request, not for every new layout
+  }, [goal]);
 
   /* Drag the empty canvas to pan; touch pans with the normal scroll. */
   const startPan = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -152,6 +244,7 @@ export function TaskGraph({
   /* The graph is one Tab stop: the arrows move inside it. The stop follows the
      focus, and falls back when its step leaves the plan. */
   const [focused, setFocused] = useState("");
+  const [inside, setInside] = useState(false);
   const has = (id: string) => layout.nodes.some((n) => n.id === id);
   const tabStop = has(focused) ? focused : has(selected) ? selected : COORDINATOR_ID;
 
@@ -176,8 +269,25 @@ export function TaskGraph({
 
   const coordinator = task.coordinator ? labelOf(task.coordinator) : "Not assigned yet";
 
+  /* What the open or focused step waits for, and what waits for it. */
+  const subject = groups ? (has(selected) ? selected : inside && has(focused) ? focused : "") : "";
+  const before = useMemo(() => new Set(subject ? dependenciesOf(shown).get(subject) : []), [shown, subject]);
+  const after = useMemo(() => new Set(subject ? consumersOf(shown, subject).map((n) => n.id) : []), [shown, subject]);
+  const related = (edge: PlacedEdge) => Boolean(subject) && edge.look !== "visual" && (edge.from === subject || edge.to === subject);
+  /* Marked lines lie over the ones that share their way. */
+  const edges = subject ? [...layout.edges.filter((e) => !related(e)), ...layout.edges.filter(related)] : layout.edges;
+  const relation = (id: string) => (before.has(id) ? "is-before" : after.has(id) ? "is-after" : "");
+  const relationText = (id: string) =>
+    before.has(id) ? "Needed by the selected step." : after.has(id) ? "Waits for the selected step." : "";
+
   return (
-    <div className={cn("tk-graph", narrow && "is-compact")}>
+    <div className={cn("tk-graph", narrow && "is-compact", groups && room > 0 && room < TWO_TOOLS && "has-bar")}>
+      {groups ? (
+        <div className="tk-graph-tools is-start" role="group" aria-label="Steps">
+          <FocusActive task={task} agentOf={stepAgent} onFocus={(id) => goTo(id, true)} />
+          <GroupMenu task={task} groups={groups} />
+        </div>
+      ) : null}
       <div className="tk-graph-tools" role="group" aria-label="Zoom">
         <IconButton
           size="sm"
@@ -202,8 +312,21 @@ export function TaskGraph({
         aria-label={"Graph of " + task.title}
         aria-describedby={hintId}
         onPointerDown={startPan}
+        onScroll={
+          memory
+            ? (event) => {
+                if (restored.current) memory.save({ left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop });
+              }
+            : undefined
+        }
         onKeyDown={onKeyDown}
-        onFocus={(event) => setFocused((event.target as HTMLElement).dataset.node ?? "")}
+        onFocus={(event) => {
+          setFocused((event.target as HTMLElement).dataset.node ?? "");
+          setInside(true);
+        }}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setInside(false);
+        }}
       >
         <span id={hintId} className="sr">
           Use the arrow keys to move between the steps.
@@ -214,10 +337,15 @@ export function TaskGraph({
             style={{ width: layout.width, height: layout.height, transform: `scale(${scale})` }}
           >
             <svg className="tk-edges" width={layout.width} height={layout.height} aria-hidden="true">
-              {layout.edges.map((edge) => (
+              {edges.map((edge) => (
                 <g
                   key={edge.id}
-                  className={cn("tk-edge", "is-" + edge.look, edge.taken && "is-taken")}
+                  className={cn(
+                    "tk-edge",
+                    "is-" + edge.look,
+                    edge.taken && "is-taken",
+                    related(edge) && "is-related"
+                  )}
                   data-edge={edge.id}
                 >
                   <path className="tk-edge-line" d={edge.path} />
@@ -253,7 +381,49 @@ export function TaskGraph({
                   </button>
                 );
               }
-              const look = nodeLook(node.state);
+              const group = boxes.get(placed.id);
+              const common = {
+                "data-node": placed.id,
+                tabIndex: tabStop === placed.id ? 0 : -1,
+                style: place,
+              };
+              if (group) {
+                return (
+                  <GroupCard
+                    key={placed.id}
+                    {...common}
+                    task={task}
+                    group={group}
+                    className={relation(placed.id)}
+                    relation={relationText(placed.id)}
+                    onOpen={() => {
+                      groups?.toggle(group.id);
+                      setGoal({ id: firstStep(task, group)?.id ?? "" });
+                    }}
+                  />
+                );
+              }
+              /* A question makes a step wait for you before its own state says so. */
+              const state = groups ? shownState(task, node) : node.state;
+              const look = nodeLook(state);
+              if (groups && state === "passed") {
+                const line = nodeLine(task, node);
+                return (
+                  <button
+                    key={placed.id}
+                    type="button"
+                    {...common}
+                    className={cn("tk-node", "is-work", "is-passed", "is-small", on && "is-on", relation(placed.id))}
+                    aria-pressed={on}
+                    data-tip={line}
+                    onClick={() => onSelect(node.id)}
+                  >
+                    <StatusGlyph glyph="check" size={15} />
+                    <span className="tk-node-title">{node.title}</span>
+                    <span className="sr">{["Passed.", line, relationText(placed.id)].join(" ")}</span>
+                  </button>
+                );
+              }
               if (node.state === "skipped") {
                 const reason = node.reason ? plainReason(summaryText(node.reason)) : "Not needed";
                 return (
@@ -262,7 +432,7 @@ export function TaskGraph({
                     type="button"
                     data-node={placed.id}
                     tabIndex={tabStop === placed.id ? 0 : -1}
-                    className={cn("tk-node", "is-skipped", "is-pill", on && "is-on")}
+                    className={cn("tk-node", "is-skipped", "is-pill", on && "is-on", relation(placed.id))}
                     style={place}
                     aria-pressed={on}
                     data-tip={reason}
@@ -275,14 +445,17 @@ export function TaskGraph({
                   </button>
                 );
               }
-              const summary = nodeLine(task, node);
+              const progress = groups ? stepProgress(task, node) : undefined;
+              /* A failed step says why, also when only its last run knows. */
+              const summary =
+                (groups && state === "failed" && !node.reason && failureText(attemptsOf(task, node.id)[0])) || nodeLine(task, node);
               return (
                 <button
                   key={placed.id}
                   type="button"
                   data-node={placed.id}
                   tabIndex={tabStop === placed.id ? 0 : -1}
-                  className={cn("tk-node", "is-work", "is-" + node.state, look.live && "is-live", on && "is-on")}
+                  className={cn("tk-node", "is-work", "is-" + state, look.live && "is-live", on && "is-on", relation(placed.id))}
                   style={place}
                   aria-pressed={on}
                   onClick={() => onSelect(node.id)}
@@ -290,13 +463,18 @@ export function TaskGraph({
                   {look.live ? <RunBorder /> : null}
                   <span className="tk-node-head">
                     <AgentMark name={node.assignee} device={device} size={narrow ? 18 : 22} />
-                    <span className="tk-node-title">{node.title}</span>
+                    <span className="tk-node-title" data-tip-compact={groups ? node.title : undefined}>{node.title}</span>
                   </span>
-                  <span className="tk-node-line">{summary || "\u00A0"}</span>
+                  <span className="tk-node-line" data-tip-compact={groups ? summary || undefined : undefined}>
+                    {progress ? <b>{progressWords(progress)}</b> : null}
+                    {progress && node.activity ? " · " + node.activity : progress ? "" : summary || "\u00A0"}
+                  </span>
                   <span className="tk-node-foot">
+                    {progress ? <Measured progress={progress} /> : null}
                     <span className="tk-node-who" data-tip-compact={stepAgent(node)}>{stepAgent(node)}</span>
-                    <NodeStatus state={node.state} />
+                    <NodeStatus state={state} />
                   </span>
+                  {relation(placed.id) ? <span className="sr">{relationText(placed.id)}</span> : null}
                 </button>
               );
             })}
@@ -312,84 +490,203 @@ export function TaskGraph({
   );
 }
 
+/* The line on top of the foot of a step, as long as what was counted. */
+export function Measured({ progress }: { progress: StepProgress }) {
+  return (
+    <span className="tk-measured" aria-hidden="true">
+      <i style={{ width: (progress.done / progress.total) * 100 + "%" }} />
+    </span>
+  );
+}
+
+/* A closed group: how far it is, and what in it needs attention. */
+function GroupCard({
+  task,
+  group,
+  className,
+  relation,
+  onOpen,
+  ...rest
+}: {
+  task: Task;
+  group: StepGroup;
+  className: string;
+  relation: string;
+  onOpen: () => void;
+  "data-node": string;
+  tabIndex: number;
+  style: CSSProperties;
+}) {
+  const state = groupState(task, group);
+  const line = groupLine(task, group);
+  const done = state === "passed" || state === "skipped";
+  return (
+    <button
+      type="button"
+      {...rest}
+      className={cn("tk-node", "is-work", "is-group", "is-" + state, done && "is-small", className)}
+      aria-expanded={false}
+      onClick={onOpen}
+    >
+      {done ? (
+        <>
+          <StatusGlyph glyph={nodeLook(state).glyph} size={15} />
+          <span className="tk-node-title">{group.title}</span>
+          <span className="tk-group-count">{group.nodes.length} steps</span>
+        </>
+      ) : (
+        <>
+          <span className="tk-node-head">
+            <Ic name="layers" size={16} />
+            <span className="tk-node-title" data-tip-compact={group.title}>{group.title}</span>
+          </span>
+          <span className="tk-node-line" data-tip-compact={line}>{line}</span>
+          <span className="tk-node-foot">
+            <span className="tk-node-who">{groupCount(group)}</span>
+            <NodeStatus state={state} />
+          </span>
+        </>
+      )}
+      <span className="sr">Group. Open it to see its steps. {relation}</span>
+    </button>
+  );
+}
+
 /* The same plan as a list: the coordinator first, then every step in order.
    A step is named by its title and state. Its agent and the steps it waits for
    are the description, so no button carries the name of another step. */
-export function StepList({ task, selected = "", onSelect, labelOf: labelOfProp, device }: TaskGraphProps) {
+export function StepList({ task, selected = "", onSelect, labelOf: labelOfProp, device, groups }: TaskGraphProps) {
   const fallbackLabelOf = useTaskAgentLabel();
   const labelOf = labelOfProp ?? fallbackLabelOf;
   const stepAgent = useStepAgent(labelOf);
   const uid = useId();
+  const listRef = useRef<HTMLOListElement>(null);
   const steps = useMemo(() => stepOrder(task.plan), [task.plan]);
   const byId = useMemo(() => new Map(task.plan.nodes.map((n) => [n.id, n.title])), [task.plan]);
   const coordinator = task.coordinator ? labelOf(task.coordinator) : "Not assigned yet";
-  const coordinating = isOpen(task) && taskLook(task.state).live;
-  return (
-    <ol className="tk-steps" aria-label={"Steps of " + task.title}>
-      <li>
+  const coordinating = isOpen(task) && taskLook(task.state).live && !task.pause;
+
+  const [goal, setGoal] = useState<{ id: string } | null>(null);
+  useEffect(() => {
+    const el = goal && Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-step]") ?? []).find((b) => b.dataset.step === goal.id);
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView?.({ block: "center", behavior: calmMotion() ? "auto" : "smooth" });
+  }, [goal]);
+
+  const row = (node: TaskNode, index: number) => {
+    const id = uid + "-" + index;
+    const state = groups ? shownState(task, node) : node.state;
+    const look = nodeLook(state);
+    const progress = groups ? stepProgress(task, node) : undefined;
+    const after = node.depends_on.map((dep) => byId.get(dep)).filter(Boolean);
+    const detail =
+      node.state === "skipped"
+        ? node.reason
+          ? plainReason(summaryText(node.reason))
+          : "Not needed"
+        : node.reason
+          ? plainReason(summaryText(node.reason))
+          : (groups && state === "failed" && failureText(attemptsOf(task, node.id)[0])) || node.activity || (after.length ? "After " + after.join(", ") : "");
+    const who = !node.assignee && node.state === "skipped" ? "" : stepAgent(node);
+    return (
+      <li key={node.id}>
         <button
           type="button"
-          data-step={COORDINATOR_ID}
-          className={cn("tk-step", selected === COORDINATOR_ID && "is-on")}
-          aria-pressed={selected === COORDINATOR_ID}
-          aria-labelledby={uid + "-lead"}
-          aria-describedby={uid + "-lead-who"}
-          onClick={() => onSelect(COORDINATOR_ID)}
+          data-step={node.id}
+          className={cn("tk-step", "is-" + state, selected === node.id && "is-on")}
+          aria-pressed={selected === node.id}
+          aria-labelledby={id + "-title " + id + "-state"}
+          aria-describedby={id + "-detail"}
+          onClick={() => onSelect(node.id)}
         >
-          <AgentMark name={task.coordinator || "Lana"} device={device} size={30} />
+          {node.state === "skipped" ? (
+            <span className="tk-step-skipped-ic" aria-hidden="true">
+              <StatusGlyph glyph="dashed" size={20} />
+            </span>
+          ) : (
+            <AgentMark name={node.assignee} device={device} size={30} />
+          )}
           <span className="tk-step-text">
-            <b id={uid + "-lead"}>Coordinator</b>
-            <span id={uid + "-lead-who"}>{coordinator}</span>
+            <b id={id + "-title"}>{node.title}</b>
+            <span id={id + "-detail"}>
+              {[who, progress ? progressWords(progress) : "", detail].filter(Boolean).join(" · ")}
+            </span>
           </span>
-          <Badge tone={coordinating ? "accent" : taskLook(task.state).tone} className="tk-badge">
-            {coordinating ? "Active" : taskLook(task.state).label}
+          <Badge id={id + "-state"} tone={look.tone} className="tk-badge">
+            {look.label}
           </Badge>
         </button>
       </li>
-      {steps.map((node, index) => {
-        const id = uid + "-" + index;
-        const look = nodeLook(node.state);
-        const after = node.depends_on.map((dep) => byId.get(dep)).filter(Boolean);
-        const detail =
-          node.state === "skipped"
-            ? node.reason
-              ? plainReason(summaryText(node.reason))
-              : "Not needed"
-            : node.reason
-              ? plainReason(summaryText(node.reason))
-              : node.activity || (after.length ? "After " + after.join(", ") : "");
-        const who = !node.assignee && node.state === "skipped" ? "" : stepAgent(node);
-        return (
-          <li key={node.id}>
-            <button
-              type="button"
-              data-step={node.id}
-              className={cn("tk-step", "is-" + node.state, selected === node.id && "is-on")}
-              aria-pressed={selected === node.id}
-              aria-labelledby={id + "-title " + id + "-state"}
-              aria-describedby={id + "-detail"}
-              onClick={() => onSelect(node.id)}
-            >
-              {node.state === "skipped" ? (
+    );
+  };
+
+  /* A group stands where its first step would. */
+  const home = new Map(groups?.list.flatMap((g) => g.nodes.map((n) => [n.id, g] as const)));
+  const drawn = new Set<string>();
+  const place = new Map(steps.map((n, i) => [n.id, i]));
+  return (
+    <>
+      {groups ? (
+        <div className="tk-steps-tools" role="group" aria-label="Steps">
+          <FocusActive
+            task={task}
+            agentOf={stepAgent}
+            onFocus={(id) => {
+              groups.reveal(id);
+              setGoal({ id });
+            }}
+          />
+          <GroupMenu task={task} groups={groups} />
+        </div>
+      ) : null}
+      <ol ref={listRef} className="tk-steps" aria-label={"Steps of " + task.title}>
+        <li>
+          <button
+            type="button"
+            data-step={COORDINATOR_ID}
+            className={cn("tk-step", selected === COORDINATOR_ID && "is-on")}
+            aria-pressed={selected === COORDINATOR_ID}
+            aria-labelledby={uid + "-lead"}
+            aria-describedby={uid + "-lead-who"}
+            onClick={() => onSelect(COORDINATOR_ID)}
+          >
+            <AgentMark name={task.coordinator || "Lana"} device={device} size={30} />
+            <span className="tk-step-text">
+              <b id={uid + "-lead"}>Coordinator</b>
+              <span id={uid + "-lead-who"}>{coordinator}</span>
+            </span>
+            <Badge tone={coordinating ? "accent" : taskLook(task.state).tone} className="tk-badge">
+              {coordinating ? "Active" : task.pause ? "Paused" : taskLook(task.state).label}
+            </Badge>
+          </button>
+        </li>
+        {steps.map((node, index) => {
+          const group = home.get(node.id);
+          if (!group) return row(node, index);
+          if (drawn.has(group.id)) return null;
+          drawn.add(group.id);
+          const open = Boolean(groups?.open.has(group.id));
+          const look = nodeLook(groupState(task, group));
+          return (
+            <li key={group.id}>
+              <button type="button" data-step={group.id} className="tk-step is-group" aria-expanded={open} onClick={() => groups?.toggle(group.id)}>
                 <span className="tk-step-skipped-ic" aria-hidden="true">
-                  <StatusGlyph glyph="dashed" size={20} />
+                  <Ic name={open ? "chevron-down" : "chevron-right"} size={16} />
                 </span>
-              ) : (
-                <AgentMark name={node.assignee} device={device} size={30} />
-              )}
-              <span className="tk-step-text">
-                <b id={id + "-title"}>{node.title}</b>
-                <span id={id + "-detail"}>
-                  {[who, detail].filter(Boolean).join(" · ")}
+                <span className="tk-step-text">
+                  <b>{group.title}</b>
+                  <span>{groupCount(group) + " · " + groupLine(task, group)}</span>
                 </span>
-              </span>
-              <Badge id={id + "-state"} tone={look.tone} className="tk-badge">
-                {look.label}
-              </Badge>
-            </button>
-          </li>
-        );
-      })}
-    </ol>
+                <Badge tone={look.tone} className="tk-badge">
+                  {look.label}
+                </Badge>
+              </button>
+              {open ? <ol className="tk-steps is-nested">{group.nodes.map((n) => row(n, place.get(n.id) ?? 0))}</ol> : null}
+            </li>
+          );
+        })}
+      </ol>
+    </>
   );
 }

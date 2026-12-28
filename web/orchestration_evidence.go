@@ -3,11 +3,14 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"mime"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ridhomujizat/lana-harness/internal/orchestration"
 )
@@ -24,6 +27,22 @@ func (s *Server) handleOrchEvidence(w http.ResponseWriter, r *http.Request, scop
 	}
 	defer func() { _ = f.Close() }()
 	serveEvidence(w, r, f, e)
+}
+
+// handleOrchArtifact shows or downloads one version of a result.
+func (s *Server) handleOrchArtifact(w http.ResponseWriter, r *http.Request, scope orchestration.Scope) {
+	svc := s.orchestrationOrError(w)
+	if svc == nil {
+		return
+	}
+	id := r.PathValue("artifact")
+	f, err := svc.OpenArtifact(r.Context(), scope, r.PathValue("task"), id)
+	if err != nil {
+		s.writeOrchError(w, "open a result", err)
+		return
+	}
+	defer func() { _ = f.Close() }()
+	serveAgentFile(w, r, f, id, f.Name, f.MediaType, f.ModTime)
 }
 
 // handleOrchAttemptOutput returns what a background worker has shown since ?after.
@@ -47,22 +66,30 @@ func serveEvidence(w http.ResponseWriter, r *http.Request, f *os.File, e orchest
 		http.NotFound(w, r)
 		return
 	}
-	media := e.MediaType
+	serveAgentFile(w, r, f, e.ID, e.Title, e.MediaType, st.ModTime())
+}
+
+// serveAgentFile serves a file that an agent made. Only types that cannot run
+// code open in the browser. All other types are downloads.
+func serveAgentFile(w http.ResponseWriter, r *http.Request, f io.ReadSeeker, id, title, media string, mod time.Time) {
 	base, _, err := mime.ParseMediaType(media)
 	if err != nil || base == "" {
 		media = "application/octet-stream"
 	}
-	inline := inlineAttachment(media) || base == "text/plain" || base == "video/mp4" || base == "video/webm"
+	// canPreview in web/ui/src/views/task-plan-model.ts names the same types.
+	inline := inlineAttachment(media) || slices.Contains([]string{
+		"text/plain", "video/mp4", "video/webm", "video/quicktime", "audio/mpeg", "audio/mp4", "audio/wav",
+	}, base)
 	disposition := "inline"
 	if !inline || r.URL.Query().Get("download") == "1" {
 		disposition = "attachment"
 	}
-	name := strings.ReplaceAll(e.Title, "/", "_")
+	name := strings.ReplaceAll(title, "/", "_")
 	w.Header().Set("Content-Type", media)
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
-	http.ServeContent(w, r, e.ID, st.ModTime(), f)
+	http.ServeContent(w, r, id, mod, f)
 }
 
 func (s *Server) cleanupProjectEvidence(ctx context.Context, id string) {

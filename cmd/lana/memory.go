@@ -370,9 +370,24 @@ func memoryHook(in io.Reader, home, reader string) any {
 	} else if event.Event != "UserPromptSubmit" {
 		return empty
 	}
-	text, err := (sharedmemory.Client{Home: home, Workspace: event.Cwd, Reader: reader}).Recall(query, session)
-	if err != nil || text == "" {
+	client := sharedmemory.Client{Home: home, Workspace: event.Cwd, Reader: reader}
+	if os.Getenv("LANA_MEMORY_RECALL") == "off" {
+		// The prompt of a project task already has the notes that fit it.
+		if _, err := client.Resolve(); err != nil {
+			return empty
+		}
+		return memoryAnswer(reader, client.Preferences())
+	}
+	text, err := client.Recall(query, session)
+	if err != nil {
 		return empty
+	}
+	return memoryAnswer(reader, text)
+}
+
+func memoryAnswer(reader, text string) any {
+	if text == "" {
+		return struct{}{}
 	}
 	if reader == "agy" {
 		return agyInjectAnswer{InjectSteps: []agyInjectStep{{SystemMessage: agySystemMessage{SystemMessage: text}}}}

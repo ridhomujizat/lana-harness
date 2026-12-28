@@ -28,6 +28,9 @@ type evidenceStore struct {
 	temporary bool
 	mu        sync.Mutex
 	sessions  map[string]ExecutionRequest
+
+	filesMu sync.Mutex // guards the file records of plain folders
+	digests sync.Map   // path to cachedDigest
 }
 
 func newEvidenceStore(home string) evidenceStore {
@@ -157,6 +160,15 @@ func (s *Service) BindEvidenceSession(session string, req ExecutionRequest) func
 	es.mu.Unlock()
 	return func() { es.mu.Lock(); delete(es.sessions, session); es.mu.Unlock() }
 }
+
+// WorksOnStep reports whether a Lana session does a step of a task now.
+func (s *Service) WorksOnStep(session string) bool {
+	s.evidence.mu.Lock()
+	defer s.evidence.mu.Unlock()
+	_, ok := s.evidence.sessions[session]
+	return ok
+}
+
 func (s *Service) ReportNativeEvidence(scope Scope, session, task string, inputs []EvidenceInput) error {
 	es := &s.evidence
 	es.mu.Lock()
@@ -199,6 +211,7 @@ type evidenceBatch struct {
 	task, node, attempt string
 	store               *evidenceStore
 	inbox               *os.Root
+	lost                bool // a proof is still on the other laptop
 }
 
 func (es *evidenceStore) batch(scope Scope, task, node, att string) *evidenceBatch {
@@ -532,7 +545,7 @@ func (s *Service) removeTaskEvidence(t Task) error {
 	}
 	_ = os.Remove(s.evidence.path("evidence", t.ID))
 	_ = os.Remove(s.evidence.path("exclusions", t.ID))
-	return nil
+	return os.RemoveAll(s.evidence.path("artifacts", t.ID))
 }
 func (s *Service) DeleteScopeEvidence(ctx context.Context, scope Scope) error {
 	tasks, _, err := s.store.ListTasks(ctx, scope.Key())

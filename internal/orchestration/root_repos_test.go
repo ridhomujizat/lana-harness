@@ -93,6 +93,7 @@ func TestRootResultGoesIntoEachRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	answerStages(t, r.svc, r.scope, again.ID, "worker")
 	task = r.settle(again)
 	r.wantDone(task, resultInProject)
 	if readFile(t, filepath.Join(root, "api", "main.txt")) != "api\nbetter route\n" {
