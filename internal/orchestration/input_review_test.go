@@ -35,7 +35,9 @@ func TestReviewPendingAddition(t *testing.T) {
 			copyStep := workStep("copy")
 			copyStep.ExpectedOutputs = []string{"Copy"}
 			g.startIn(t, dir, []PlanNode{copyStep, workStep("hold", "copy")})
-			v := g.waitPassed(t, "copy", 1)
+			g.waitPassed(t, "copy", 1)
+			// The start of the other step changes the task. An answer to an older revision is refused.
+			v := g.wait(t, func(v Task) bool { return g.count("hold") == 1 && findPlanNode(v.Plan.Nodes, "hold").State == NodeRunning })
 			if a := v.artifactFrom("copy", "Copy"); a == nil || a.Version != 1 {
 				t.Fatalf("missing original copy: %+v", a)
 			}
