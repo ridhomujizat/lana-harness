@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +26,39 @@ type sseBlock struct {
 	ID      string
 	Data    string
 	Comment string
+}
+
+// recordingResponseWriter is an http.ResponseWriter and http.Flusher for
+// tests that call a stream handler directly and observe when the response
+// header was written and flushed.
+type recordingResponseWriter struct {
+	header      http.Header
+	wroteHeader atomic.Bool
+	flushOnce   sync.Once
+	flushed     chan struct{}
+}
+
+func newRecordingResponseWriter() *recordingResponseWriter {
+	return &recordingResponseWriter{header: make(http.Header), flushed: make(chan struct{})}
+}
+
+func (w *recordingResponseWriter) Header() http.Header { return w.header }
+
+func (w *recordingResponseWriter) WriteHeader(int) {
+	w.wroteHeader.Store(true)
+}
+
+func (w *recordingResponseWriter) Write(p []byte) (int, error) {
+	w.wroteHeader.Store(true)
+	return len(p), nil
+}
+
+func (w *recordingResponseWriter) Flush() {
+	w.flushOnce.Do(func() { close(w.flushed) })
+}
+
+func (w *recordingResponseWriter) HeaderWritten() bool {
+	return w.wroteHeader.Load()
 }
 
 func newStreamTestServer(t *testing.T, backend Backend) (*Server, *httptest.Server, *http.Cookie, string) {

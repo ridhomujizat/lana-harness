@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -546,6 +547,56 @@ func TestToolboxStreamEmitsChanged(t *testing.T) {
 	}
 	if change.Package != "obscura" {
 		t.Fatalf("change = %+v", change)
+	}
+}
+
+// headerTrackingToolboxBackend records whether Subscribe was called after the
+// stream flushed its header.
+type headerTrackingToolboxBackend struct {
+	*fakeToolboxBackend
+	writer                *recordingResponseWriter
+	subscribedAfterHeader atomic.Bool
+}
+
+func (b *headerTrackingToolboxBackend) Subscribe() (<-chan string, func()) {
+	if b.writer.HeaderWritten() {
+		b.subscribedAfterHeader.Store(true)
+	}
+	return b.fakeToolboxBackend.Subscribe()
+}
+
+// The toolbox stream subscribes before it writes and flushes the header, so a
+// change made once the client sees the stream open is not lost.
+func TestToolboxStreamSubscribesBeforeHeader(t *testing.T) {
+	writer := newRecordingResponseWriter()
+	backend := &headerTrackingToolboxBackend{fakeToolboxBackend: newFakeToolboxBackend(), writer: writer}
+	s, _ := newSessionTestServer(t, newFakeWebBackend())
+	s.toolboxMu.Lock()
+	s.toolbox = backend
+	s.toolboxMu.Unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/v1/toolbox/stream", nil).WithContext(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.handleToolboxStream(writer, req)
+	}()
+
+	select {
+	case <-writer.flushed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("toolbox stream did not flush its header")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("toolbox stream did not return after cancel")
+	}
+	if backend.subscribedAfterHeader.Load() {
+		t.Fatal("toolbox stream subscribed after writing the header")
 	}
 }
 
