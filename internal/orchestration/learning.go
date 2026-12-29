@@ -133,7 +133,7 @@ func readTopic(topic string, note KnowledgeNote) topicNote {
 			n.Earlier = append([]claim{n.Current}, n.Earlier...)
 		}
 		n.Unclear = nil // The owner read the note and settled it.
-		n.Current = claim{Statement: own, Kind: learnedDecision, Owner: true, Source: "written by the owner", At: note.Updated}
+		n.Current = claim{Statement: own, Kind: learnedDecision, Owner: true, Source: writtenByOwner, At: note.Updated}
 	} else if !strings.Contains(text, needsClarifying) {
 		n.Unclear = nil
 	}
@@ -230,8 +230,24 @@ func (n *topicNote) settle(over func(claim) bool) {
 }
 
 var (
-	noTopic     = regexp.MustCompile(`[^a-z0-9]+`)
-	clientData  = regexp.MustCompile(`[\w.+-]+@[\w-]+\.[\w.-]+|\+?\d[\d ().-]{8,}\d`)
+	noTopic = regexp.MustCompile(`[^a-z0-9]+`)
+	// Notes are read by every later task, so they follow a stricter rule than logs.
+	noteSecret = regexp.MustCompile(`(?i)[\w-]*(?:password|passwd|passcode|passphrase|pwd|_pass|sandi|secret|token|credentials?|api[ _-]?key|private[ _-]?key|\bpin)\b["']?` +
+		`(?:\s*[:=]\s*\S|\s+(?:is|adalah)\s+["']?[^\s"']*[\d!@#$%^&*_]|[ \t]+["']?[^\s"']*(?:[a-z]{2}\d|\d[a-z]{2}))` +
+		`|(?:password|passcode|passphrase|sandi) (?:is|adalah) ["']?[^\s"'.,;]+["']?[.,;]?\s*(?:\n|$)|\bpin\s+\d{4}|\bpass=\S` +
+		`|\b(?:login|user(?:name)?)\b:?[ \t]+\S+[ \t]+/[ \t]+\S|(?-i:\bBasic\s+[A-Za-z0-9]{2,}(?:[0-9=]|[a-z][A-Z])[A-Za-z0-9+/=]{4,})` +
+		`|hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/|[?&][\w-]*(?:key|token|sig|signature|secret|password)=[^\s&]{4,}` +
+		`|\b[a-z]{2}_(?:live|test)_\w{8,}|\beyJ[\w-]{8,}\.[\w-]+|-----BEGIN [A-Z ]*PRIVATE KEY|://[^\s/:@]+:[^\s/@]+@`)
+	noteContact = regexp.MustCompile(`(?i)[\p{L}\p{N}_.+-]+@[\p{L}\p{N}-]+\.[\p{L}\p{N}.-]+|[\p{L}\p{N}_.+-]+\s*[(\[]\s*at\s*[)\]]\s*[\p{L}\p{N}-]+` +
+		`|\+?\p{Nd}[\p{Nd} \t\p{Z}\p{Pd}()./]{8,}\p{Nd}|\b\d{3}[\p{Pd}. ]\d{4}\b|\b(?:telp|telepon|tel|phone|call|hp|wa|whatsapp)\b[.:]*\s*\+?\d{6}`)
+	// noteNumber matches dates, addresses in a network and amounts, which look
+	// like phone numbers or codes.
+	noteNumber = regexp.MustCompile(`(?i)\b(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?:[T ]\d{2}:\d{2}(?::\d{2})?)?\b` +
+		`|\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b` +
+		`|\b(?:\d{1,3}(?:[.,]\d{3})+|\d{1,6}) ?(?:bytes?|[KMGT]i?B|ms|seconds?|minutes?|hours?|days?|weeks?|months?|years?|characters?|detik|menit|jam|hari|minggu|bulan|tahun|karakter)\b` +
+		`|\b(?:Rp|IDR|USD) ?\d{1,3}(?:[.,]\d{3})+\b`)
+	digitBefore = regexp.MustCompile(`\d[ \t.()/-]*$`)
+	digitAfter  = regexp.MustCompile(`^[ \t.()/-]*\d`)
 	looksLogged = regexp.MustCompile("```" + `|\d{2}:\d{2}:\d{2}|(?m)^\s*(?:at \S+\(|goroutine \d+|Traceback |\[?(?:ERROR|WARN|INFO|DEBUG)\b)`)
 	isProgress  = regexp.MustCompile(`(?i)^\W*(?:done|finished|completed|implemented|in progress|started|todo|selesai|sedang|sudah)\b`)
 )
@@ -250,9 +266,85 @@ func topicID(topic string) string {
 func reusable(topic, statement, source string) bool {
 	all := topic + "\n" + statement + "\n" + source
 	return strings.ContainsFunc(topic, unicode.IsLetter) && len(strings.TrimSpace(statement)) >= 3 &&
-		RedactSensitive(all) == all && !strings.Contains(all, "[REDACTED]") &&
+		!private(all) &&
 		len([]rune(statement)) <= maxStatement && strings.Count(statement, "\n") < 6 &&
-		!clientData.MatchString(all) && !looksLogged.MatchString(statement) && !isProgress.MatchString(statement)
+		!looksLogged.MatchString(statement) && !isProgress.MatchString(statement)
+}
+
+const writtenByOwner = "written by the owner"
+
+// withoutNumbers takes out dates and amounts. One with more digits beside it can
+// be a part of a phone number, so it stays.
+func withoutNumbers(text string) string {
+	var b strings.Builder
+	end := 0
+	for _, m := range noteNumber.FindAllStringIndex(text, -1) {
+		if digitBefore.MatchString(text[:m[0]]) || digitAfter.MatchString(text[m[1]:]) {
+			continue
+		}
+		b.WriteString(text[end:m[0]] + "number")
+		end = m[1]
+	}
+	return b.String() + text[end:]
+}
+
+// private reports whether a text holds a secret or data of a client.
+func private(text string) bool {
+	if RedactSensitive(text) != text || strings.Contains(text, "[REDACTED]") {
+		return true
+	}
+	text = withoutNumbers(text)
+	return noteSecret.MatchString(text) || noteContact.MatchString(text)
+}
+
+// sourceText names where a claim comes from. A part with private data, such as a
+// step title with a mail address, is left out.
+func sourceText(task, step, source string) string {
+	out := "an earlier task"
+	if !private(task) {
+		out = "task " + task
+	}
+	if step != "" && !private(step) {
+		out += ", step " + step
+	}
+	if source != "" && !private(source) {
+		out += ", " + source
+	}
+	return out
+}
+
+// clean takes private data out of everything that the note is about to hold,
+// also out of its history. What the owner wrote into the note by hand stays. It
+// reports false when the current text itself may not be saved.
+func (n *topicNote) clean() (ok, changed bool) {
+	drop := func(c claim) bool { return c.Source != writtenByOwner && private(c.Statement) }
+	before := len(n.Unclear) + len(n.Earlier)
+	n.Unclear, n.Earlier = slices.DeleteFunc(n.Unclear, drop), slices.DeleteFunc(n.Earlier, drop)
+	changed = len(n.Unclear)+len(n.Earlier) != before
+	fix := func(c *claim) {
+		if private(c.Source) {
+			c.Source, changed = "an earlier task", true
+		}
+		if private(c.Step) {
+			c.Step, changed = "", true
+		}
+		if private(c.Task) {
+			c.Task, changed = textDigest(c.Task), true
+		}
+	}
+	fix(&n.Current)
+	for i := range n.Unclear {
+		fix(&n.Unclear[i])
+	}
+	for i := range n.Earlier {
+		fix(&n.Earlier[i])
+	}
+	for i, id := range n.Tasks {
+		if private(id) {
+			n.Tasks[i], changed = textDigest(id), true
+		}
+	}
+	return !drop(n.Current) && !private(n.Topic), changed
 }
 
 type learnedClaim struct {
@@ -282,15 +374,11 @@ func (t *Task) learned() []learnedClaim {
 				if strings.EqualFold(l.Kind, learnedDecision) {
 					kind = learnedDecision
 				}
-				src := fmt.Sprintf("task %s, step %s", name, cmp.Or(n.Title, n.ID))
-				if l.Source != "" {
-					src += ", " + l.Source
-				}
 				at := a.StartedAt
 				if a.EndedAt != nil {
 					at = *a.EndedAt
 				}
-				out = append(out, learnedClaim{l.Topic, claim{Statement: l.Statement, Kind: kind, Task: t.ID, Step: n.ID, Source: src, At: at}})
+				out = append(out, learnedClaim{l.Topic, claim{Statement: l.Statement, Kind: kind, Task: t.ID, Step: n.ID, Source: sourceText(name, cmp.Or(n.Title, n.ID), l.Source), At: at}})
 			}
 			break
 		}
@@ -304,11 +392,11 @@ func (t *Task) learned() []learnedClaim {
 		if !reusable(topic, d.answer(), "") || !reusable(topic, statement, "") {
 			continue
 		}
-		src := "task " + name
+		step := ""
 		if i := findNodeIndex(t.Plan.Nodes, d.NodeID); i >= 0 {
-			src += ", step " + cmp.Or(t.Plan.Nodes[i].Title, d.NodeID)
+			step = cmp.Or(t.Plan.Nodes[i].Title, d.NodeID)
 		}
-		out = append(out, learnedClaim{topic, claim{Statement: statement, Kind: learnedDecision, Owner: true, Task: t.ID, Step: d.NodeID, Source: src, At: *d.ResolvedAt}})
+		out = append(out, learnedClaim{topic, claim{Statement: statement, Kind: learnedDecision, Owner: true, Task: t.ID, Step: d.NodeID, Source: sourceText(name, step, ""), At: *d.ResolvedAt}})
 	}
 	return out
 }
@@ -399,7 +487,7 @@ func (s *Service) saveLearned(ctx context.Context, sink KnowledgeSink, task Task
 			return "", err
 		}
 		note := KnowledgeNote{ID: id, Active: true}
-		topic := topicNote{Topic: l.topic, Current: l.claim, Tasks: []string{l.Task}}
+		topic, added := topicNote{Topic: l.topic, Current: l.claim, Tasks: []string{l.Task}}, true
 		switch {
 		case err != nil:
 			if slices.Contains(task.Knowledge, id) {
@@ -412,9 +500,14 @@ func (s *Service) saveLearned(ctx context.Context, sink KnowledgeSink, task Task
 			continue
 		default:
 			topic, note.Revision = readTopic(l.topic, old), old.Revision
-			if !topic.add(l.claim) {
-				return "", nil
-			}
+			added = topic.add(l.claim)
+		}
+		ok, cleaned := topic.clean()
+		if !ok {
+			return "", errors.New("the note would hold private data")
+		}
+		if !added && !cleaned {
+			return "", nil
 		}
 		note.Description = capRunes(strings.Join(strings.Fields(topic.Topic+": "+topic.Current.Statement), " "), 400)
 		if len(topic.Unclear) > 0 {

@@ -293,7 +293,9 @@ func (rn *Runner) resolve(ctx context.Context) (resolvedAgent, error) {
 		return resolvedAgent{}, fmt.Errorf("agent %s: %w", cfgName, err)
 	}
 	if projectTask(info) {
-		targets = llmcall.WithoutPaidSwitch(rn.reg.llm, targets)
+		if targets = llmcall.WithoutPaidSwitch(rn.reg.llm, targets); len(targets) == 0 {
+			return resolvedAgent{}, fmt.Errorf("agent %s: %w", cfgName, llmcall.ErrOnlyPaid)
+		}
 	}
 	requested := llmcall.Requested(provider, model)
 	// ADR 0020, ADR 0022: external runtime targets run in their runtime,

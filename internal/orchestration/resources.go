@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,7 +15,8 @@ import (
 
 // ResourceSnapshot captures real device CPU load and available RAM.
 type ResourceSnapshot struct {
-	CPULoadRatio float64 `json:"cpu_load_ratio"` // normalized 0.0..1.0+ (loadavg / NumCPU)
+	CPULoadRatio float64 `json:"cpu_load_ratio"` // busy share of all CPUs, else loadavg / NumCPU, which can pass 1.0
+	CPUMeasured  bool    `json:"cpu_measured"`   // the share was measured, not guessed from the load average
 	AvailRAMMB   int64   `json:"avail_ram_mb"`
 	CPUs         int     `json:"cpus"`
 }
@@ -25,7 +27,7 @@ type ResourceSampler interface {
 	Sample() ResourceSnapshot
 }
 
-// OSResourceSampler reads real host CPU load and available RAM.
+// OSResourceSampler reads real host CPU use and available RAM.
 type OSResourceSampler struct{}
 
 // The scheduler asks for every ready step, so a sample serves for a moment.
@@ -35,27 +37,60 @@ var lastSample struct {
 	snap ResourceSnapshot
 }
 
+const (
+	sampleEvery = 3 * time.Second
+	cpuFresh    = 30 * time.Second // an older measurement says nothing about now
+)
+
 func (OSResourceSampler) Sample() ResourceSnapshot {
 	lastSample.Lock()
 	defer lastSample.Unlock()
-	if time.Since(lastSample.at) > 3*time.Second {
+	if time.Since(lastSample.at) > sampleEvery {
 		lastSample.at, lastSample.snap = time.Now(), readResources()
 	}
 	return lastSample.snap
 }
 
 func readResources() ResourceSnapshot {
-	cpus := runtime.NumCPU()
-	if cpus < 1 {
-		cpus = 1
+	snap := ResourceSnapshot{AvailRAMMB: readAvailableRAMMB(), CPUs: max(1, runtime.NumCPU())}
+	if snap.CPULoadRatio, snap.CPUMeasured = hostCPU.latest(time.Now()); !snap.CPUMeasured {
+		snap.CPULoadRatio = readLoadAvg1() / float64(snap.CPUs)
 	}
-	load := readLoadAvg1()
-	avail := readAvailableRAMMB()
-	return ResourceSnapshot{
-		CPULoadRatio: load / float64(cpus),
-		AvailRAMMB:   avail,
-		CPUs:         cpus,
+	return snap
+}
+
+// cpuMeter measures the busy share of the CPUs in the background, because one
+// measurement takes some seconds and the scheduler must not wait for it.
+type cpuMeter struct {
+	measure func(context.Context) (float64, error) // the mean of several samples
+
+	mu      sync.Mutex
+	running bool
+	share   float64
+	at      time.Time
+}
+
+var hostCPU = &cpuMeter{measure: measureCPU}
+
+// latest returns the last measurement and starts the next one. It reports false
+// while there is none, and the caller uses the load average then.
+func (m *cpuMeter) latest(now time.Time) (float64, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.running {
+		m.running = true
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			share, err := m.measure(ctx)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if m.running = false; err == nil {
+				m.share, m.at = share, time.Now()
+			}
+		}()
 	}
+	return m.share, !m.at.IsZero() && now.Sub(m.at) < cpuFresh
 }
 
 func readLoadAvg1() float64 {
@@ -130,6 +165,7 @@ type ResourceAdmission struct {
 	scopeLimits      map[string]ResourceLimits
 	active           map[string]*AdmissionLease
 	pausedByPressure bool
+	pausedByLoad     bool // by the load average, before a measurement was there
 	rrOrder          []string
 	rrCursor         int
 }
@@ -370,12 +406,15 @@ func (r *ResourceAdmission) pressureLocked() bool {
 		resumeRAM = minRAM + 256
 	}
 
+	if r.pausedByPressure && r.pausedByLoad && snap.CPUMeasured {
+		lowCPU = highCPU // The load average was only a guess, so the first measurement decides.
+	}
 	if r.pausedByPressure {
 		if snap.CPULoadRatio <= lowCPU && (snap.AvailRAMMB <= 0 || snap.AvailRAMMB >= resumeRAM) {
 			r.pausedByPressure = false
 		}
 	} else if snap.CPULoadRatio >= highCPU || snap.AvailRAMMB > 0 && snap.AvailRAMMB < minRAM {
-		r.pausedByPressure = true
+		r.pausedByPressure, r.pausedByLoad = true, !snap.CPUMeasured
 	}
 	return r.pausedByPressure
 }

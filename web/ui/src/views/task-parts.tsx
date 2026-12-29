@@ -23,6 +23,7 @@ import {
   displayAgentName,
   isPlanApproval,
   plainReason,
+  planApprovalDetails,
   planSentence,
   stageGlyph,
   stageKind,
@@ -364,6 +365,24 @@ export function MidCut({ value, className }: { value: string; className?: string
   );
 }
 
+/* The words of a question, complete and with their lines. A long text starts
+   folded and says so, because an approval counts for all of it. */
+export function DecisionText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 900 || text.split("\n").length > 12;
+  if (!text) return null;
+  return (
+    <div className="tk-decision-text">
+      <p className={cn("tk-pre", long && !open && "is-folded")}>{text}</p>
+      {long ? (
+        <Button size="sm" variant="ghost" icon={open ? "chevron-up" : "chevron-down"} aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "Show less" : "Show all " + text.length.toLocaleString("en-US") + " characters"}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* A decision only the owner can make                                  */
 /* ------------------------------------------------------------------ */
@@ -403,7 +422,9 @@ export function DecisionCard({
   ] : decision.choices.length ? decision.choices : asksText ? [] : APPROVAL;
   const planApproval = isPlanApproval(decision);
   const heading = planApproval ? "Approve the plan?" : decision.title;
-  const reason = planApproval ? planSentence(task, label) : decision.reason ? plainReason(decision.reason) : "";
+  /* The words that allow an action outside the project stay as they are. */
+  const exact = planApproval ? planApprovalDetails(decision.reason) : /^(publish_approval|reconcile_uncertain)$/.test(decision.kind) ? decision.reason : "";
+  const reason = planApproval ? planSentence(task, label) : exact || !decision.reason ? "" : plainReason(decision.reason);
   const uncommitted = planApproval ? decision.uncommitted_files : 0;
 
   const result = decision.kind === "result_approval" || decision.kind === "git_integration" || decision.kind === "push_approval";
@@ -441,6 +462,7 @@ export function DecisionCard({
     <section className={cn("tk-decision", plain && "is-plain")} aria-label={"Decision: " + decision.title}>
       <h3>{heading}</h3>
       {reason ? <p className="tk-decision-body">{reason}</p> : null}
+      <DecisionText text={exact} />
       {uncommitted > 0 ? (
         <p className="tk-decision-quiet">
           {uncommitted === 1

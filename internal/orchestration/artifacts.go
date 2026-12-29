@@ -260,6 +260,7 @@ func (s *Service) recordArtifact(ctx context.Context, t *Task, a Artifact, stage
 	if !t.newVersion(&a, now) || t.State.IsTerminal() {
 		return a, false // Nothing changed, or the finished steps keep their result.
 	}
+	t.forbidSwapped(a)
 	producer := findNodeIndex(t.Plan.Nodes, a.ProducerNode)
 	switch {
 	case a.Kind == KindContract:
@@ -402,6 +403,7 @@ func (s *Service) restoreArtifact(ctx context.Context, t *Task, id string, stage
 	if t.State == TaskDone {
 		return a, false, nil // Its steps and its outcome stay.
 	}
+	t.forbidSwapped(a)
 	if a.Kind == KindContract {
 		t.recheckContract(a.Name, now)
 		t.goOnWithRecheck(stages)

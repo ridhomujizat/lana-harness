@@ -62,6 +62,7 @@ type stepQuestion struct {
 	Choices  []string `json:"choices"`
 	Why      string   `json:"why"`
 	Topic    string   `json:"topic"`
+	Acted    *bool    `json:"acted"` // an external step: whether it acted before it asked
 }
 
 // parseQuestion reads the question at the end of a worker's message.
@@ -115,7 +116,7 @@ func (s *Service) askQuestion(ctx context.Context, t *Task, n *PlanNode, att *At
 	if att.CandidateRef != "" {
 		n.CandidateRef, n.ResumeRef = att.CandidateRef, att.CandidateRef
 	}
-	if old := t.answeredBefore(n.ID, q.Question); old != nil && t.project() {
+	if old := t.answeredBefore(n.ID, q.Question); old != nil && t.project() && (!n.SideEffectRisk || !old.byLead()) {
 		// The same question was settled before, so nobody is asked again.
 		again := *old
 		again.ID, again.NodeID, again.AttemptID, again.CreatedAt, again.ResolvedAt = newID("dec"), n.ID, att.ID, now, &now
@@ -157,6 +158,9 @@ func (s *Service) askLead(ctx context.Context, t *Task, decisionID string) bool 
 		if old.Kind == workerQuestion && old.NodeID == d.NodeID && old.ID != d.ID && old.byLead() {
 			answered++
 		}
+	}
+	if step >= 0 && t.project() && t.Plan.Nodes[step].SideEffectRisk {
+		return false // The owner decides what goes out.
 	}
 	if step < 0 || answered >= maxLeadAnswers || findNodeIndex(t.Plan.Nodes, answerNodeID(d.ID)) >= 0 {
 		return false
@@ -345,6 +349,7 @@ func (t *Task) syncQuestions(stages []Stage, now time.Time) {
 	if t.State == TaskCanceled || t.State == TaskCanceling || t.State == TaskDone || t.State == TaskFailed {
 		return
 	}
+	t.renewApprovals(now)
 	for i := range t.Decisions {
 		d := &t.Decisions[i]
 		if d.Kind != workerQuestion {
@@ -466,6 +471,9 @@ func (s *Service) DecideInChat(ctx context.Context, scope Scope, taskID string, 
 	if d.Kind == "publish_approval" || d.Kind == pushApproval {
 		return bad("the owner must approve publishing on the task card, not in chat")
 	}
+	if d.Kind == "reconcile_uncertain" && strings.TrimSpace(a.Response) == "retry" {
+		return bad("the owner must allow a second run on the task card, not in chat")
+	}
 	quote := plainWords(a.OwnerWords)
 	if strings.TrimSpace(quote) == "" {
 		return bad("owner_words is required: copy the owner's answer word for word")
@@ -478,7 +486,7 @@ func (s *Service) DecideInChat(ctx context.Context, scope Scope, taskID string, 
 			return bad("the owner wrote that before this question came up. Tell the owner what is asked and wait for the answer: %s", d.Reason)
 		}
 		note := cmp.Or(strings.TrimSpace(a.Comment), "In chat: \""+strings.TrimSpace(a.OwnerWords)+"\"")
-		return s.ResolveDecision(ctx, scope, taskID, "owner", ResolveDecisionRequest{CommandID: a.CommandID, DecisionID: d.ID, Response: strings.TrimSpace(a.Response), Comment: note, Assignments: a.Assignments})
+		return s.ResolveDecision(ctx, scope, taskID, "owner", ResolveDecisionRequest{CommandID: a.CommandID, DecisionID: d.ID, Response: strings.TrimSpace(a.Response), Comment: note, Assignments: a.Assignments, planOnly: true})
 	}
 	return bad("the owner did not say that in this turn; copy the owner's own words, or ask the owner")
 }

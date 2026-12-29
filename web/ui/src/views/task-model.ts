@@ -112,6 +112,13 @@ export function plainReason(reason: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/* What the owner reads before an approval of the plan: everything the server
+   says except its fixed first sentence. It names each action outside the
+   project, so nothing else may be left out or put in other words. */
+export function planApprovalDetails(reason: string): string {
+  return reason.replace(/^Ask first policy requires plan approval before dispatching workers(\.\s*|$)/, "").trim();
+}
+
 type LabelOf = (name: string) => string;
 const asIs: LabelOf = (name) => name;
 

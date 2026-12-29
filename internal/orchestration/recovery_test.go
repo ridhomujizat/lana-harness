@@ -203,7 +203,7 @@ func TestLostPublishAnswerIsNotRepeated(t *testing.T) {
 	g.tick(t, g.Service)
 	publish := workStep("publish")
 	publish.SideEffectRisk = true
-	publish.ExternalAllowed = publish.externalText()
+	publish = allowed(publish)
 	g.start(t, []PlanNode{publish, workStep("report")})
 	got := g.wait(t, func(v Task) bool { return v.State == TaskNeedsInput && nodeState(v, "report") == NodePassed })
 	time.Sleep(50 * time.Millisecond)

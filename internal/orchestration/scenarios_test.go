@@ -178,6 +178,14 @@ func TestMarketingScenario(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The approved campaign does not publish itself. That action has its own question.
+	asked = sc.until(t, func(v Task) bool { return pendingOf(v, "publish_approval") != nil })
+	if sc.count("publish") != 0 {
+		t.Fatal("published with the approval of the campaign")
+	}
+	if _, err := sc.ResolveDecision(t.Context(), sc.scope, sc.id, "owner", ResolveDecisionRequest{DecisionID: pendingOf(asked, "publish_approval").ID, Response: "approve"}); err != nil {
+		t.Fatal(err)
+	}
 	unsure := sc.until(t, func(v Task) bool { return pendingOf(v, "reconcile_uncertain") != nil })
 	sc.restart(t)
 	for range 3 {

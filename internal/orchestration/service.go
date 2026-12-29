@@ -827,6 +827,16 @@ func (s *Service) ListChoices(ctx context.Context, scope Scope, role, deviceFilt
 					Available:  true,
 				}}
 			}
+			if scope.Kind != ScopeProject { // Only a project keeps apart what costs money.
+				models = slices.Clone(models)
+				for i := range models {
+					models[i].Paid = false
+				}
+			}
+			available, reason := lanaAvail, lanaReason
+			if available && ag.Unavailable != "" {
+				available, reason = false, ag.Unavailable
+			}
 			choices = append(choices, ChoiceCatalogItem{
 				Skills:          ag.Skills,
 				Tools:           ag.Tools,
@@ -836,8 +846,8 @@ func (s *Service) ListChoices(ctx context.Context, scope Scope, role, deviceFilt
 				Kind:            "native_agent",
 				Name:            ag.Name,
 				Executor:        "lana",
-				Available:       lanaAvail,
-				Reason:          lanaReason,
+				Available:       available,
+				Reason:          reason,
 				Roles:           lanaCaps.Roles,
 				Capabilities:    lanaCaps,
 				DefaultProvider: ag.ProviderID,
@@ -914,6 +924,7 @@ func (s *Service) ListChoices(ctx context.Context, scope Scope, role, deviceFilt
 			ID:           adapter.ID(),
 			ProfileID:    adapter.ID(),
 			Kind:         "tool",
+			Paid:         adapter.ID() == "dsh" && scope.Kind == ScopeProject, // It has only its API key.
 			Name:         adapter.Name(),
 			Executor:     adapter.ID(),
 			Available:    avail,

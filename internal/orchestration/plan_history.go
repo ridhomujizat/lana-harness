@@ -100,6 +100,7 @@ func (t *Task) earlierPlan(revision int) (Plan, error) {
 			} else {
 				cur := next.Nodes[j]
 				d.Checks = mergeRequiredChecks(cur.Checks, d.Checks)
+				d.SideEffectRisk = d.SideEffectRisk || cur.SideEffectRisk // An action outside the project stays one.
 				next.Nodes[j] = cur.define(d)
 				if cur.State == NodeSkipped && d.State != NodeSkipped {
 					next.Nodes[j].State, next.Nodes[j].Reason = NodePending, ""

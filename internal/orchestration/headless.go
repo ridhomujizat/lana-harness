@@ -57,6 +57,19 @@ func (a *BuiltinCLIAdapter) accountPinError() error {
 	return fmt.Errorf("%s cannot use this pinned account. Remove the account pin or choose another executor", a.name)
 }
 
+// planEnv leaves out the API keys that make a tool pay for each call although it
+// is signed in with a plan. A step of a Project never does that by itself.
+func (a *BuiltinCLIAdapter) planEnv(base []string) []string {
+	keys := map[string][]string{
+		"claude-code": {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"},
+		"codex":       {"CODEX_API_KEY"},
+	}[a.id]
+	return slices.DeleteFunc(slices.Clone(base), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(keys, name)
+	})
+}
+
 func (a *BuiltinCLIAdapter) headlessEnv(base []string, dir string) ([]string, error) {
 	if dir == "" {
 		return base, nil

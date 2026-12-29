@@ -109,6 +109,8 @@ type ResolveDecisionRequest struct {
 	Comment          string `json:"comment,omitempty"`
 
 	Assignments []StageAssignment `json:"assignments,omitempty"` // for stage_assignment
+
+	planOnly bool // the answer came through an agent, which may have left out an external action
 }
 
 // ListTasks returns tasks strictly within scope and the current scope cursor.
@@ -418,7 +420,11 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		return Task{}, err
 	}
 	if req.Plan != nil && (req.followUp == nil || !req.followUp.evidence) {
-		if err := s.checkPlanSteps(ctx, scope, plan, nil, stages); err != nil {
+		err := s.checkPlanSteps(ctx, scope, plan, nil, stages)
+		if err == nil && (!ownerAction(actor) || req.SourceSessionID != "") { // In a chat the agent writes the steps.
+			err = s.refusePaid(ctx, stages, Task{Scope: scope}, plan)
+		}
+		if err != nil {
 			mu.Unlock()
 			return Task{}, err
 		}
@@ -478,9 +484,6 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		task.BoardID = board.ID
 		task.BoardVersion = board.Version
 		task.Priority = priority
-		if req.Plan != nil && ownerAction(actor) && sourceSessionID == "" {
-			task.allowExternal(nil) // The owner wrote these steps. In a chat the agent does.
-		}
 	} else {
 		task.SpaceID = scope.SpaceID
 	}
@@ -537,6 +540,9 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		if err := task.checkNewPlan(); err != nil {
 			mu.Unlock()
 			return Task{}, err
+		}
+		if ownerAction(actor) && task.SourceSessionID == "" {
+			task.allowShown(Decision{Allows: task.planPermits()}) // The owner wrote these steps. In a chat the agent does.
 		}
 	}
 
@@ -1037,6 +1043,7 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 	stages, _, _ := s.resolveStagesForScope(ctx, scope, task.BoardID)
 	now := s.now().UTC()
 	prevRev := task.Revision
+	waited := task.State == TaskNeedsInput
 	var events []Event
 	dispatchAfter := false
 	var cancelAttemptIDs, pausedAttempts []string
@@ -1257,6 +1264,10 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			mu.Unlock()
 			return Task{}, codedErr(ErrControlConflict, "control_conflict", "owner holds exclusive input control; give back before steering", map[string]any{"attempt_id": att.ID})
 		}
+		if n := findPlanNodeByID(task.Plan, att.NodeID); task.project() && n.SideEffectRisk && !ownerAction(actor) {
+			mu.Unlock()
+			return Task{}, codedErr(ErrForbidden, "owner_decides", "this step acts outside the project, so only the owner may tell it more", map[string]any{"node_id": n.ID})
+		}
 		if err := s.steerLiveAttempt(ctx, att.ID, req.Message); err != nil {
 			mu.Unlock()
 			return Task{}, err
@@ -1382,6 +1393,12 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			return Task{}, codedErr(ErrControlConflict, "reconcile_required", "node carries external side-effect risk; reconcile before retrying", map[string]any{"node_id": node.ID})
 		}
 		if req.ChoiceOverride != "" {
+			if !ownerAction(actor) {
+				if err := s.refusePaidAgent(ctx, stages, task, node.ID, req.ChoiceOverride); err != nil {
+					mu.Unlock()
+					return Task{}, err
+				}
+			}
 			node.reassign(req.ChoiceOverride, stages)
 		}
 		if req.DeviceID != "" {
@@ -1876,6 +1893,8 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 	}
 
 	task.syncQuestions(stages, now)
+	// A question that no longer fits is gone, and its step asks again right away.
+	dispatchAfter = dispatchAfter || waited && task.project() && (task.State == TaskQueued || task.State == TaskRunning)
 	task.trackUsage()
 	task.Revision++
 	task.UpdatedAt = now
@@ -2032,6 +2051,14 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		return Task{}, codedErr(ErrInvalidInput, "choice_required", "name the agent that takes the step over", nil)
 	}
 
+	stages, _, _ := s.resolveStagesForScope(ctx, scope, task.BoardID)
+	if req.Response == "reassign" && !ownerAction(actor) {
+		if err := s.refusePaidAgent(ctx, stages, task, dec.NodeID, req.ChoiceOverride); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+	}
+
 	now := s.now().UTC()
 	dec.Status = "resolved"
 	dec.Resolution = req.Response
@@ -2040,7 +2067,6 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 	dec.ResolvedAt = &now
 	task.dropReviewQuestions(dec.NodeID)
 
-	stages, _, _ := s.resolveStagesForScope(ctx, scope, task.BoardID)
 	prevRev := task.Revision
 	dispatchAfter := false
 	events := []Event{
@@ -2073,7 +2099,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 	var stoppedIDs []string
 	var stoppedRemote []Attempt
 	if dec.Kind == planChangeKind {
-		dispatch, stopped, err := s.resolvePlanChange(ctx, &task, decIdx, actor, req.Response, stages, &events, now)
+		dispatch, stopped, err := s.resolvePlanChange(ctx, &task, decIdx, actor, req.Response, req.planOnly, stages, &events, now)
 		if err != nil {
 			mu.Unlock()
 			return Task{}, err
@@ -2130,10 +2156,12 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 
 	case "approve", "continue", "retry", "reassign", "save", "keep":
 		s.ownerRetries(&task, dec, actor)
-		if response == "approve" {
-			task.allowAnswered(*dec)
+		// A linked laptop and an answer in a chat approve the plan only.
+		if yes := response == "approve" && (dec.Kind == "plan_approval" || dec.Kind == "publish_approval") || response == "retry" && dec.Kind == "reconcile_uncertain"; yes && ownerAction(actor) && !req.planOnly {
+			task.allowShown(*dec)
 		}
-		if response == "approve" && dec.Kind == "reconcile_uncertain" {
+		kept := response == "approve" && dec.Kind == "reconcile_uncertain" && task.keepExternal(*dec)
+		if response == "approve" && dec.Kind == "reconcile_uncertain" && !kept {
 			idx := findNodeIndex(task.Plan.Nodes, dec.NodeID)
 			for i := range task.Attempts {
 				a := &task.Attempts[i]
@@ -2163,7 +2191,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 			task.DependsOnTasks = slices.DeleteFunc(task.DependsOnTasks, func(id string) bool { return slices.Contains(lost, id) })
 		}
 		// These decisions come after the last step, so only the ending runs again.
-		finishOnly := dec.Kind == "publish_approval" || dec.Kind == "gate_approval" || dec.Kind == gitIntegration || dec.Kind == resultApproval || dec.Kind == pushApproval
+		finishOnly := kept || dec.Kind == "publish_approval" || dec.Kind == "gate_approval" || dec.Kind == gitIntegration || dec.Kind == resultApproval || dec.Kind == pushApproval
 		if dec.NodeID != "" {
 			if nIdx := findNodeIndex(task.Plan.Nodes, dec.NodeID); nIdx >= 0 {
 				if req.Response == "reassign" && req.ChoiceOverride != "" {
@@ -2345,12 +2373,13 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 	if confirmed != nil {
 		a := confirmed
 		node := task.Plan.Nodes[findNodeIndex(task.Plan.Nodes, a.NodeID)]
-		alloc := WorktreeAllocation{WorkspacePath: task.Workspace, WorktreePath: a.WorktreePath, Branch: a.WorktreeBranch, BaseRef: a.BaseRef, TaskOwned: a.TaskOwnedWorktree, Isolated: a.TaskOwnedWorktree, IsGit: a.TaskOwnedWorktree || s.workspace.CommitSHA(ctx, a.WorktreePath) != ""}
+		alloc := WorktreeAllocation{WorkspacePath: task.Workspace, WorktreePath: a.WorktreePath, Branch: a.WorktreeBranch, BaseRef: a.BaseRef, StartRef: a.StartRef, TaskOwned: a.TaskOwnedWorktree, Isolated: a.TaskOwnedWorktree, IsGit: a.TaskOwnedWorktree || s.workspace.CommitSHA(ctx, a.WorktreePath) != ""}
 		status := ExecutionStatus{State: "completed", Summary: "Effect confirmed by " + actor, CandidateRef: a.CandidateRef, ChangedFiles: a.ChangedFiles}
 		if a.Executor == ownerExecutor {
 			status.Summary = "The owner changed the files."
 			node.ScopePaths = nil // The owner may change any file.
 		}
+		status.confirmed = task.project() && node.SideEffectRisk && dec.Kind == "reconcile_uncertain"
 		s.verifyAndCompleteAttempt(scope, taskID, a.ID, node, a.ReusedSourceSession, status, ExecutionHandle{ExternalSessionID: a.ExternalSessionID}, alloc, a.AdoptedBaseline, a.HasAdoptedBaseline)
 		return s.GetTask(ctx, scope, taskID)
 	}

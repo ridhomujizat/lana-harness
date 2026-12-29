@@ -236,6 +236,9 @@ func (t Task) workerPrompt(n *PlanNode) {
 		if len(n.ExpectedOutputs) > 0 {
 			report += "\nThis step must deliver these outputs. List each one in outputs under exactly this name: " + strings.Join(n.ExpectedOutputs, "; ") + "."
 		}
+		if n.SideEffectRisk {
+			report += externalInstructions
+		}
 		report += progressInstructions
 		inputs = t.inputPrompt(*n, t.consumedInputs(*n))
 		if n.Recovery != "" {

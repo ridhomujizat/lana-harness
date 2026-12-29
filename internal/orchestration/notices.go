@@ -135,7 +135,14 @@ func taskNotice(old, task Task) (Notice, bool) {
 			}
 			// The other steps of a Project may still run.
 			fromStep = fromStep || task.project()
-			fmt.Fprintf(&b, "waits for the owner: %s\ndecision_id: %s, choices: %s\n", capRunes(d.Reason, 800), d.ID, strings.Join(d.Choices, " | "))
+			reason := capRunes(d.Reason, 800)
+			if len(d.Allows) > 0 || d.Kind == planChangeKind {
+				reason = d.Reason // It names what leaves the project, so nothing of it may be missing.
+			}
+			fmt.Fprintf(&b, "waits for the owner: %s\ndecision_id: %s, choices: %s\n", reason, d.ID, strings.Join(d.Choices, " | "))
+			if len(d.Allows) > 0 {
+				b.WriteString("this names an action outside the project: tell the owner all of it, and that they allow it on the task card, not in chat\n")
+			}
 			if d.Kind == quotaDecision {
 				fmt.Fprintf(&b, "when the owner names another agent or model: action revise_plan with step id %q and the new profile and model\n", d.NodeID)
 			}

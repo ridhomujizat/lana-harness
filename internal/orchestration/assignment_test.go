@@ -503,3 +503,61 @@ func TestDraftRespectsNeededStagesAndTheLead(t *testing.T) {
 		t.Fatalf("%s %q: the lead took the work", task.State, task.Reason)
 	}
 }
+
+// A lead that names a worker which costs money for each call does not lose its
+// plan. The owner is asked who does the stage, and that answer also holds for
+// the steps that come later.
+func TestDraftWithAPaidWorkerAsksTheOwner(t *testing.T) {
+	stages := oneWorkStage("coder")
+	for i := range stages {
+		stages[i].RolePolicies = nil
+	}
+	s, scope := draftRun(t, stages, []string{"dsh", "checker", "helper"},
+		draftStep("write", map[string]any{"profile": "dsh"}),
+		draftStep("publish", map[string]any{"profile": "dsh", "depends_on": []string{"write"}, "external": true}))
+	task := draftedTask(t, s, scope)
+	d := pendingOf(task, stageAssignment)
+	if d == nil || findNodeIndex(task.Plan.Nodes, "write") < 0 || !findPlanNode(task.Plan.Nodes, "publish").SideEffectRisk || len(attemptsOf(task, "write")) != 0 {
+		t.Fatalf("%s %q asks %+v, plan %+v", task.State, task.Reason, d, task.Plan.Nodes)
+	}
+	var answers []StageAssignment
+	for _, m := range d.Missing {
+		answers = append(answers, StageAssignment{StageID: m.StageID, Role: m.Role, ChoiceID: map[string]string{RoleWorker: "dsh", RoleReviewer: "checker"}[m.Role]})
+	}
+	if _, err := s.ResolveDecision(t.Context(), scope, task.ID, "owner", ResolveDecisionRequest{DecisionID: d.ID, Response: "assign", Assignments: answers}); err != nil {
+		t.Fatal(err)
+	}
+	task = waitForTaskState(t, s, scope, task.ID, func(v Task) bool { return pendingOf(v, "publish_approval") != nil })
+	if a := attemptsOf(task, "write"); len(a) != 1 || a[0].ProfileID != "dsh" {
+		t.Fatalf("write ran %+v", a)
+	}
+	next, err := s.PerformTaskAction(t.Context(), scope, task.ID, "lana", TaskActionRequest{Action: "edit_plan", Edits: []PlanEdit{{Op: "add_after", NodeID: "write", Step: &ActivationStep{ID: "more", Title: "More", Goal: "more"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := findPlanNode(next.Plan.Nodes, "more").ProfileID; got != "dsh" {
+		t.Fatalf("the later step has the agent %q", got)
+	}
+}
+
+// The owner agreed to pay for one step. A step that an agent adds beside it does
+// not take that over.
+func TestNewStepInheritsNoPaidAgent(t *testing.T) {
+	g := newGraphRun(t, func(r ExecutionRequest, _ int) (ExecutionStatus, error) { return passed(r) })
+	g.adapters.Register(g.adapter("dsh", func(r ExecutionRequest, _ int) (ExecutionStatus, error) { return passed(r) }))
+	g.ownerChose(t, "worker")
+	g.disableAutoExec = true
+	n := workStep("a")
+	n.Assignee, n.ProfileID, n.Pinned = "dsh", "dsh", true
+	g.start(t, []PlanNode{n})
+	add := func(id string) TaskActionRequest {
+		return TaskActionRequest{Action: "edit_plan", Edits: []PlanEdit{{Op: "add_after", NodeID: "a", Step: &ActivationStep{ID: id, Title: id, Goal: id}}}}
+	}
+	g.as(t, "lana", add("b"))
+	g.disableAutoExec = false
+	g.DispatchReadyNodes(t.Context(), g.scope, "task")
+	v := g.wait(t, over)
+	if a, b := attemptsOf(v, "a"), attemptsOf(v, "b"); len(a) != 1 || a[0].ProfileID != "dsh" || len(b) != 1 || b[0].ProfileID != "worker" {
+		t.Fatalf("a ran %+v, b ran %+v", a, b)
+	}
+}

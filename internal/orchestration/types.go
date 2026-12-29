@@ -411,7 +411,7 @@ type PlanNode struct {
 	AccountAuto          bool           `json:"account_auto,omitempty"`     // Lana picked the account and may pick another
 	QueuedAt             *time.Time     `json:"queued_at,omitempty"`        // since when it waits for a free slot
 	Recheck              bool           `json:"recheck,omitempty"`          // an input may have changed: compare before running again
-	ExternalAllowed      string         `json:"external_allowed,omitempty"` // digest of the external action that the owner allowed
+	ExternalAllowed      string         `json:"external_allowed,omitempty"` // permit of the external action that the owner allowed
 }
 
 // Plan is the versioned DAG for a task.
@@ -464,6 +464,7 @@ type Attempt struct {
 	WorktreeBranch       string            `json:"worktree_branch,omitempty"`
 	TaskOwnedWorktree    bool              `json:"task_owned_worktree,omitempty"`
 	BaseRef              string            `json:"base_ref,omitempty"`
+	StartRef             string            `json:"start_ref,omitempty"` // the base with the work of the earlier steps
 	CandidateRef         string            `json:"candidate_ref,omitempty"`
 	ChangedFiles         []string          `json:"changed_files,omitempty"`
 	DispatchKey          string            `json:"dispatch_key"`
@@ -488,6 +489,7 @@ type Attempt struct {
 	QuotaBack            *time.Time        `json:"quota_back,omitempty"`      // it stopped without quota; when the quota is back
 	ConversationID       string            `json:"conversation_id,omitempty"` // conversation of the tool, which a later try can continue
 	ReleasedAt           *time.Time        `json:"released_at,omitempty"`     // when its temporary files were cleaned up
+	NotActed             bool              `json:"not_acted,omitempty"`       // the worker of an external step asked or refused before it acted
 }
 
 // ConsumedInput is one version of an output or contract that an attempt used.
@@ -541,6 +543,7 @@ type StepResult struct {
 	Reason       string        `json:"reason,omitempty"`
 	InputProblem *InputProblem `json:"input_problem,omitempty"`
 	Learned      []Learning    `json:"learned,omitempty"`
+	Acted        *bool         `json:"acted,omitempty"` // an external step: whether it acted before it stopped
 }
 
 // StepOutput is one claimed output.
@@ -661,6 +664,8 @@ type Decision struct {
 
 	Missing     []MissingAssignment `json:"missing,omitempty"`     // for stage_assignment
 	Assignments []StageAssignment   `json:"assignments,omitempty"` // the answer to it
+
+	Allows map[string]string `json:"allows,omitempty"` // external step to the exact action that this question shows
 
 	Plan *Plan              `json:"plan,omitempty"` // for plan_change: the proposed plan
 	Edit *TaskActionRequest `json:"edit,omitempty"` // for plan_change: the request that leads to it
@@ -1038,6 +1043,8 @@ type ChoiceModelInfo struct {
 	// Efforts are the reasoning effort levels of the model, if it has any.
 	Efforts       []string `json:"efforts,omitempty"`
 	DefaultEffort string   `json:"default_effort,omitempty"`
+
+	Paid bool `json:"paid,omitempty"` // each call costs money
 }
 
 // ChoiceCatalogItem is returned by GET /orchestration/choices.

@@ -60,6 +60,7 @@ type ExecutionRequest struct {
 	ModelID            string            `json:"model_id,omitempty"`
 	Effort             string            `json:"effort,omitempty"`
 	AccountRef         string            `json:"-"` // resolved local account reference; never logged or serialized
+	Paid               bool              `json:"-"` // the owner chose an account that costs money for each call
 	AccountLabel       string            `json:"account_label,omitempty"`
 	DeviceID           string            `json:"device_id,omitempty"`
 	Title              string            `json:"title"`
@@ -114,10 +115,22 @@ type ExecutionStatus struct {
 
 	checked bool // checkStepResult already read the report
 
+	confirmed bool   // the owner said that the external action happened
+	accepted  string // what was still wrong with it then
+	// notStarted says that Lana ended the attempt before any agent ran.
+	notStarted bool
+
 	originals []StepOutput // the owner's files that the step changed in a plain folder
 	// The result is still on the other laptop, which must not clean up yet.
 	notReturned bool
 	release     func() // gives the folder free after the outputs are stored
+}
+
+// accept keeps the result of a confirmed external action although something is
+// wrong with it. Asking again could only end in a second action.
+func (s *ExecutionStatus) accept(problem string) {
+	s.State, s.Error, s.Code, s.accepted = "completed", "", "", problem
+	s.Summary += "\nStill open: " + problem + "."
 }
 
 // Adapter is the role-independent executor interface (REQ-OR-08).
@@ -149,6 +162,7 @@ type NativeAgentInfo struct {
 	Tools        []string
 	Permissions  []string
 	Paid         bool     // its model is paid by use, not by a plan
+	Unavailable  string   // why it cannot start in this scope
 	AllowedScope []string // empty means allowed in all scopes; otherwise scope keys / project IDs
 }
 
@@ -562,7 +576,11 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 	} else if req.Workspace != "" {
 		cmd.Dir = req.Workspace
 	}
-	cmd.Env, err = a.headlessEnv(cmd.Environ(), req.AccountRef)
+	base := cmd.Environ()
+	if req.Scope.Kind == ScopeProject && !req.Paid {
+		base = a.planEnv(base)
+	}
+	cmd.Env, err = a.headlessEnv(base, req.AccountRef)
 	if err != nil {
 		return ExecutionStatus{}, err
 	}
@@ -1117,6 +1135,17 @@ func choiceModel(item ChoiceCatalogItem, providerID, modelID string) (ChoiceMode
 	return ChoiceModelInfo{}, false
 }
 
+// providerCosts tells whether a provider wants money for each call. Its listed
+// models show that; unknown is the answer for a provider without any.
+func (c ChoiceCatalogItem) providerCosts(id string, unknown bool) bool {
+	for _, m := range c.Models {
+		if m.ProviderID == id {
+			return m.Paid
+		}
+	}
+	return unknown
+}
+
 // validateChoiceEffort refuses a reasoning effort that the picked model does
 // not have. Without a model, some model of the agent must have it.
 func validateChoiceEffort(item ChoiceCatalogItem, providerID, modelID, effort string) error {
@@ -1416,6 +1445,10 @@ func resolveOneChoice(ch StageChoice, item ChoiceCatalogItem, localDeviceID, rea
 	}
 	if res.ModelID == "" {
 		res.ModelID = item.DefaultModel
+	}
+	if item.Kind == "native_agent" {
+		m, ok := choiceModel(item, res.ProviderID, res.ModelID)
+		res.Paid = res.Paid || m.Paid || !ok && item.providerCosts(res.ProviderID, false)
 	}
 	if res.DeviceID == "" {
 		res.DeviceID = localDeviceID

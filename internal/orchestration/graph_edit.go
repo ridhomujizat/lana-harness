@@ -94,6 +94,12 @@ func (s *Service) proposePlan(ctx context.Context, scope Scope, task Task, actor
 	if err := ValidatePlan(&next); err != nil {
 		return planChange{}, err
 	}
+	if req.Action == extendPlanAction {
+		next.Nodes = slices.Clone(next.Nodes)
+		if err := s.leavePaidOut(ctx, stages, task, &next); err != nil {
+			return planChange{}, err
+		}
+	}
 	c.plan, c.requests = next, draft.EvidenceRequests
 	if project {
 		if err := task.checkInputs(&c); err != nil {
@@ -139,6 +145,11 @@ func (s *Service) proposePlan(ctx context.Context, scope Scope, task Task, actor
 	}
 	if req.Action != "revise_plan" && len(c.added)+len(c.changed)+len(c.removed)+len(c.contracts) == 0 {
 		return planChange{}, codedErr(ErrInvalidInput, "no_change", "this changes nothing in the plan", nil)
+	}
+	if !ownerAction(actor) {
+		if err := s.refusePaid(ctx, stages, task, c.plan); err != nil {
+			return planChange{}, err
+		}
 	}
 	c.needs = task.needsOwner(c)
 	if req.Action == extendPlanAction {
@@ -278,7 +289,7 @@ func (s *Service) applyPlanEdit(ctx context.Context, scope Scope, t *Task, c *pl
 	}
 	switch e.Op {
 	case "add_before", "add_after", "add_parallel":
-		return s.addStep(ctx, scope, t, e, i, stages)
+		return s.addStep(ctx, scope, t, actor, e, i, stages)
 
 	case "edit":
 		if e.Step == nil {
@@ -352,7 +363,7 @@ func (k PlanContract) check() error {
 
 // addStep puts a new step before, after or beside a step, or at the end of the
 // work when there is no such step (i < 0).
-func (s *Service) addStep(ctx context.Context, scope Scope, t *Task, e PlanEdit, i int, stages []Stage) error {
+func (s *Service) addStep(ctx context.Context, scope Scope, t *Task, actor string, e PlanEdit, i int, stages []Stage) error {
 	if e.Step == nil || strings.TrimSpace(e.Step.Title+e.Step.Goal) == "" {
 		return codedErr(ErrInvalidInput, "invalid_request", "a new step needs a title or a goal", nil)
 	}
@@ -414,6 +425,16 @@ func (s *Service) addStep(ctx context.Context, scope Scope, t *Task, e PlanEdit,
 		}
 		if st.Laptop == "" {
 			n.DeviceID, n.DeviceAuto = model.DeviceID, model.DeviceAuto
+		}
+		if !ownerAction(actor) && st.Model == "" { // The owner agreed to pay for that step only.
+			reason := n.AssignmentReason
+			n.AssignmentReason = ""
+			only := Plan{Nodes: []PlanNode{n}}
+			if err := s.leavePaidOut(ctx, stages, *t, &only); err != nil {
+				return err
+			}
+			n = only.Nodes[0]
+			n.AssignmentReason = reason
 		}
 	}
 	// Keep the list in reading order: beside the target, else before the review.
@@ -764,6 +785,11 @@ func (t *Task) compare(c *planChange) {
 			}
 			continue
 		}
+		if old.State == NodeSkipped && n.State != NodeSkipped {
+			c.changed, touched[old.ID] = append(c.changed, old.ID), true
+			im.Changed = append(im.Changed, ref(n, "no longer skipped"))
+			continue
+		}
 		what, quiet := workChanges(old, n, t.Plan, c.plan), quietChanges(old, n)
 		view := old.Title != n.Title || old.Group != n.Group
 		moved := !slices.Equal(sortedStrings(old.DependsOn), sortedStrings(n.DependsOn))
@@ -975,7 +1001,6 @@ func (s *Service) applyPlanChange(task *Task, c planChange, actor, reason string
 	if project {
 		task.recordPlanChange(c, actor, reason, now)
 	}
-	before := task.Plan
 	task.Plan, task.EvidenceRequests = c.plan, c.requests
 	for _, k := range c.contracts {
 		task.writeContract(k.Name, k.Text, now)
@@ -998,9 +1023,9 @@ func (s *Service) applyPlanChange(task *Task, c planChange, actor, reason string
 		return slices.Contains(c.redo, id) || slices.Contains(c.skipped, id) || findNodeIndex(task.Plan.Nodes, id) < 0
 	})
 	if ownerAction(actor) {
-		task.allowExternal(ownExternal(before, task.Plan))
 		task.leaveRepairFor(c.redo)
 	}
+	task.forbidExternal(c.skipped)
 	task.syncDoneWhen()
 	task.invalidateChangedEvidence()
 	data := map[string]any{"plan_revision": task.PlanRevision, "reason": reason}
@@ -1085,8 +1110,9 @@ func (t *Task) askPlanChange(c planChange, actor, nodeID string, req TaskActionR
 	req.CommandID, req.PreviewID, req.ExpectedRevision, req.CallerPermissions = "", "", 0, nil
 	req.Meta = map[string]string{"requested_by": actor}
 	c.plan.Revision = t.PlanRevision
+	next, external := t.after(c), newExternal(t.Plan, c.plan)
 	d := Decision{
-		ID: newID("dec"), TaskID: t.ID, NodeID: nodeID, Kind: planChangeKind, Action: "approve_plan_change", Reason: planChangeReason(c, req),
+		ID: newID("dec"), TaskID: t.ID, NodeID: nodeID, Kind: planChangeKind, Action: "approve_plan_change", Reason: next.nameExternal(planChangeReason(c, req), external), Allows: next.permits(external),
 		Choices: []string{"approve", "reject"}, Status: "pending", CreatedAt: now, Plan: &c.plan, Edit: &req,
 	}
 	t.Decisions = append(t.Decisions, d)
@@ -1134,7 +1160,7 @@ func (t *Task) endRefinement(nodeID, reason string) {
 // resolvePlanChange carries out the owner's answer to a proposed plan. The
 // change is worked out again against the plan of now. When that gives another
 // result than the owner saw, the owner is asked again.
-func (s *Service) resolvePlanChange(ctx context.Context, task *Task, i int, actor, response string, stages []Stage, events *[]Event, now time.Time) (dispatch bool, stopped []Attempt, err error) {
+func (s *Service) resolvePlanChange(ctx context.Context, task *Task, i int, actor, response string, planOnly bool, stages []Stage, events *[]Event, now time.Time) (dispatch bool, stopped []Attempt, err error) {
 	d := &task.Decisions[i]
 	req, seen, seenReason, nodeID := d.Edit, d.Plan, d.Reason, d.NodeID
 	d.Edit, d.Plan = nil, nil
@@ -1146,13 +1172,18 @@ func (s *Service) resolvePlanChange(ctx context.Context, task *Task, i int, acto
 		if err != nil {
 			return false, nil, codedErr(ErrStaleRevision, "stale_plan_change", "The plan changed since this was proposed: "+err.Error()+" Reject it, or ask for a new proposal.", nil)
 		}
-		if !samePlan(c.plan, *seen) || planChangeReason(c, *req) != seenReason {
+		// renewApprovals keeps the part about the external steps up to date.
+		seenReason, _, _ = strings.Cut(seenReason, externalNote)
+		if !samePlan(c.plan, *seen) || strings.TrimSuffix(planChangeReason(c, *req), ".") != strings.TrimSuffix(seenReason, ".") {
 			d.Status, d.Resolution = "invalidated", ""
 			task.askPlanChange(c, req.Meta["requested_by"], nodeID, *req, events, now)
 			return task.State != TaskNeedsInput, nil, nil
 		}
+		shown := *d
 		stopped = s.applyPlanChange(task, c, actor, req.Reason, stages, now, events)
-		task.allowExternal(nil) // The owner read this whole plan.
+		if !planOnly {
+			task.allowShown(shown) // The question named the new external steps, with all their texts.
+		}
 		task.endRefinement(nodeID, "")
 	} else {
 		task.endRefinement(nodeID, "You did not approve the next steps")

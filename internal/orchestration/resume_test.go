@@ -3,6 +3,7 @@ package orchestration
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -117,6 +118,53 @@ done_ok`)
 	}
 	if second := readArgs(t, dir, 2); !strings.Contains(second, "Go on with your step") || !strings.Contains(second, "tests fail") || strings.Contains(second, "--session-id") {
 		t.Fatalf("second prompt: %s", second)
+	}
+}
+
+// Git can fail for a moment on a busy computer. The step keeps its own worktree
+// and its conversation, and never works in the folder of the owner instead.
+func TestResumeSurvivesAGitHiccup(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
+	for name, call := range map[string]string{"find the repository": "--show-toplevel", "read the commit": "rev-parse*HEAD", "find a commit": "rev-parse --verify", "read the changes": "status --porcelain"} {
+		for nth := 1; nth <= 40; nth++ { // Each place that asks Git gets its turn.
+			failed := false
+			t.Run(fmt.Sprint(name, " ", nth), func(t *testing.T) {
+				g, base := claudeRun(t, noteArgs+`
+echo work > made$n.txt
+[ $n = 1 ] && { echo 'tests fail' >&2; exit 1; }
+done_ok`)
+				dir := initTempGitRepo(t)
+				fakePrintClient(t, filepath.Join(base, "bin"), "git", `
+case "$*" in *`+strings.ReplaceAll(call, " ", "\\ ")+`*)
+  i=1; while ! mkdir "$T/call$i" 2>/dev/null; do i=$((i+1)); done
+  [ $i = `+fmt.Sprint(nth)+` ] && { touch "$T/failed"; echo 'fatal: cannot fork' >&2; exit 128; };;
+esac
+exec '`+git+`' "$@"`)
+				g.startIn(t, dir, []PlanNode{claudeStep("a"), workStep("b", "a")})
+				done := g.wait(t, settled)
+				_, err := os.Stat(filepath.Join(base, "failed"))
+				failed = err == nil
+				tries := attemptsOf(done, "a")
+				for _, a := range done.Attempts {
+					if a.WorktreePath == dir || !a.TaskOwnedWorktree {
+						t.Errorf("the step %s worked in the folder of the owner", a.NodeID)
+					}
+				}
+				if done.State != TaskDone || len(tries) != 2 || tries[0].WorktreePath != tries[1].WorktreePath || tries[0].ConversationID != tries[1].ConversationID {
+					t.Fatalf("%s %q %+v", done.State, done.Reason, tries)
+				}
+				b := attemptsOf(done, "b")
+				if _, err := os.Stat(filepath.Join(b[len(b)-1].WorktreePath, "made1.txt")); err != nil {
+					t.Error("the next step did not get the files")
+				}
+			})
+			if !failed || t.Failed() {
+				break
+			}
+		}
 	}
 }
 

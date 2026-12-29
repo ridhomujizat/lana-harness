@@ -195,7 +195,7 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 		if node.waits(now) {
 			continue
 		}
-		if task.askExternal(node, &events, now) {
+		if task.askAgain(node, &events, now) || task.askExternal(node, &events, now) {
 			changed = true
 			continue
 		}
@@ -672,7 +672,12 @@ func (s *Service) runLocalNodeAttempt(
 		inputRefs = append([]string{strings.TrimSpace(string(sha))}, inputRefs...)
 	}
 	isolate := !att.ReusedSourceSession && settings.Git.IsolateWorktrees && taskSnapshot.Workspace != "" && (len(taskSnapshot.DoneWhen) > 0 || len(taskSnapshot.Plan.Nodes) > 1 || len(inputRefs) > 0)
-	repos := s.workspace.rootNames(runCtx, taskSnapshot.Workspace)
+	repos, err := s.workspace.roots(runCtx, taskSnapshot.Workspace)
+	if err != nil {
+		releaseLease()
+		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{State: "failed", Error: "workspace setup failed: " + err.Error(), notStarted: true}, "", "")
+		return
+	}
 	var stepRepos []string
 	if len(repos) > 0 {
 		// A step never works in the owner's own repositories. The lead only reads.
@@ -708,7 +713,7 @@ func (s *Service) runLocalNodeAttempt(
 					releaseLease()
 					s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{
 						State: "failed",
-						Error: "capture dirty baseline failed: " + berr.Error(),
+						Error: "capture dirty baseline failed: " + berr.Error(), notStarted: true,
 					}, "", "")
 					return
 				}
@@ -740,11 +745,16 @@ func (s *Service) runLocalNodeAttempt(
 				}
 				s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{
 					State: "failed",
-					Error: "workspace setup failed: " + err.Error(),
+					Error: "workspace setup failed: " + err.Error(), notStarted: true,
 				}, "", "")
 				return
 			}
 		}
+	}
+
+	startRef := alloc.StartRef
+	if earlier != nil {
+		startRef = earlier.StartRef // Its worktree already holds the work of that try.
 	}
 
 	// For independent review nodes, assemble actual combined candidate evidence
@@ -757,7 +767,7 @@ func (s *Service) runLocalNodeAttempt(
 		if len(taskSnapshot.DoneWhen) > 0 {
 			// Checks can end review before Start, including a new merge of unchanged inputs.
 			if alloc.TaskOwned {
-				s.recordAttemptHandle(scope, taskSnapshot.ID, att.ID, node.ID, "", alloc.WorktreePath, alloc.Branch, true, alloc.BaseRef, nil, false)
+				s.recordAttemptHandle(scope, taskSnapshot.ID, att.ID, node.ID, "", alloc.WorktreePath, alloc.Branch, true, alloc.BaseRef, startRef, nil, false)
 			}
 			ref, ok := s.prepareReview(runCtx, &taskSnapshot, node, att, alloc)
 			if !ok {
@@ -814,6 +824,7 @@ func (s *Service) runLocalNodeAttempt(
 		Effort:             att.Effort,
 		AccountRef:         assignment.AccountRef,
 		AccountLabel:       assignment.AccountLabel,
+		Paid:               assignment.Paid,
 		DeviceID:           s.LocalDeviceID(),
 		Title:              node.Title,
 		Goal:               node.Goal,
@@ -843,7 +854,7 @@ func (s *Service) runLocalNodeAttempt(
 
 	if linked && !alloc.TaskOwned {
 		releaseLease()
-		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{State: "failed", Error: "a step on another laptop needs its own Git worktree"}, "", "")
+		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{State: "failed", Error: "a step on another laptop needs its own Git worktree", notStarted: true}, "", "")
 		return
 	}
 	if node.leadOnly() && !linked {
@@ -851,10 +862,10 @@ func (s *Service) runLocalNodeAttempt(
 	} else if linked {
 		// The other laptop collects the proof. A restart from here on finds the
 		// worktree again and asks that laptop for the result.
-		s.recordAttemptHandle(scope, taskSnapshot.ID, att.ID, node.ID, "", alloc.WorktreePath, alloc.Branch, alloc.TaskOwned, alloc.BaseRef, nil, false)
+		s.recordAttemptHandle(scope, taskSnapshot.ID, att.ID, node.ID, "", alloc.WorktreePath, alloc.Branch, alloc.TaskOwned, alloc.BaseRef, startRef, nil, false)
 	} else if err := s.prepareEvidence(&execReq, taskSnapshot); err != nil {
 		releaseLease()
-		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{State: "failed", Error: err.Error()}, alloc.WorktreePath, alloc.BaseRef)
+		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{State: "failed", Error: err.Error(), notStarted: true}, alloc.WorktreePath, alloc.BaseRef)
 		return
 	}
 	if runCtx.Err() != nil {
@@ -890,7 +901,7 @@ func (s *Service) runLocalNodeAttempt(
 
 	// Record external session handle, persisted adopted baseline (Point 3),
 	// and emit attempt.session_bound event BEFORE consuming progress.
-	s.recordAttemptHandle(scope, taskSnapshot.ID, att.ID, node.ID, handle.ExternalSessionID, alloc.WorktreePath, alloc.Branch, alloc.TaskOwned, alloc.BaseRef, adoptedBaseline, hasAdoptedBaseline)
+	s.recordAttemptHandle(scope, taskSnapshot.ID, att.ID, node.ID, handle.ExternalSessionID, alloc.WorktreePath, alloc.Branch, alloc.TaskOwned, alloc.BaseRef, startRef, adoptedBaseline, hasAdoptedBaseline)
 
 	live := &liveAttempt{
 		attemptID:          att.ID,
@@ -997,7 +1008,7 @@ func (s *Service) verifyAndCompleteAttempt(
 						if candAlloc.TaskOwned {
 							workDir = candAlloc.WorktreePath
 							workBranch = candAlloc.Branch
-							s.recordAttemptHandle(scope, taskID, attemptID, node.ID, handle.ExternalSessionID, workDir, workBranch, true, origBaseRef, adoptedBaseline, hasAdoptedBaseline)
+							s.recordAttemptHandle(scope, taskID, attemptID, node.ID, handle.ExternalSessionID, workDir, workBranch, true, origBaseRef, "", adoptedBaseline, hasAdoptedBaseline)
 						}
 						if candSHA != "" {
 							status.CandidateRef = candSHA
@@ -1022,14 +1033,24 @@ func (s *Service) verifyAndCompleteAttempt(
 					status.CandidateRef = s.workspace.HeadSHA(bgCtx, workDir)
 				}
 				if len(status.ChangedFiles) == 0 {
-					status.ChangedFiles, _ = s.workspace.ChangedFiles(bgCtx, workDir, origBaseRef)
+					var cerr error
+					if status.ChangedFiles, cerr = s.workspace.ChangedFiles(bgCtx, workDir, origBaseRef); cerr != nil {
+						status.State = "failed" // Nobody can tell whether it stayed in its files.
+						status.Error = "read the changed files failed: " + cerr.Error()
+					}
 				}
 				// Verify edits stayed within declared scope paths.
 				outOfScope := InspectScope(status.ChangedFiles, node.ScopePaths)
 				if len(outOfScope) > 0 {
 					outOfScope = s.withoutInheritedFiles(bgCtx, scope, taskID, node, alloc, workDir, outOfScope)
 				}
-				if len(outOfScope) > 0 {
+				if len(outOfScope) > 0 && status.confirmed && alloc.TaskOwned && s.leaveOut(bgCtx, scope, taskID, node, alloc, workDir, origBaseRef, outOfScope, &status) {
+					status.accept("Lana left out " + strings.Join(outOfScope, ", ") + ", which is outside the files of this step")
+				} else if len(outOfScope) > 0 && status.confirmed {
+					// The action stays done, but these files do not go into the project.
+					status.CandidateRef, status.ChangedFiles = cmp.Or(origBaseRef, status.CandidateRef), nil
+					status.accept("Lana left out its files, because it changed " + strings.Join(outOfScope, ", "))
+				} else if len(outOfScope) > 0 {
 					status.State = "failed"
 					status.Error = fmt.Sprintf("out-of-scope edits detected: %s", strings.Join(outOfScope, ", "))
 				}
@@ -1044,6 +1065,9 @@ func (s *Service) verifyAndCompleteAttempt(
 		asks = asks && node.Kind == "work" && !reusedSource
 		if scope.Kind == ScopeProject && node.Kind == "work" && status.State == "completed" && !asks {
 			s.checkStepResult(bgCtx, &status, node, alloc, workDir)
+			if status.confirmed && status.State == "failed" {
+				status.accept(status.Error)
+			}
 		}
 		rejects := status.Result != nil && status.Result.Outcome == OutcomeInvalidInput
 		// Run automated verification checks independently (never trust worker self-report alone!).
@@ -1055,7 +1079,9 @@ func (s *Service) verifyAndCompleteAttempt(
 					if status.collected != nil {
 						status.collected.runtime(g.Name, res.evidenceOutput)
 					}
-					if !res.Passed {
+					if !res.Passed && status.confirmed {
+						status.accept(fmt.Sprintf("the check %q failed (exit %d)", g.Name, res.ExitCode))
+					} else if !res.Passed {
 						status.State = "failed"
 						status.Error = fmt.Sprintf("verification check %q failed (exit %d): %s", g.Name, res.ExitCode, res.Output)
 						break
@@ -1414,7 +1440,7 @@ func (s *Service) markRemoteDisconnectedOrFailed(scope Scope, taskID, attemptID,
 	_, _ = s.store.SaveTask(ctx, task, prevRev, []Event{ev}, nil)
 }
 
-func (s *Service) recordAttemptHandle(scope Scope, taskID, attemptID, nodeID, externalSessionID, worktreePath, worktreeBranch string, taskOwned bool, baseRef string, adoptedBaseline map[string]string, hasAdoptedBaseline bool) {
+func (s *Service) recordAttemptHandle(scope Scope, taskID, attemptID, nodeID, externalSessionID, worktreePath, worktreeBranch string, taskOwned bool, baseRef, startRef string, adoptedBaseline map[string]string, hasAdoptedBaseline bool) {
 	ctx := context.Background()
 	mu := s.scopeMutex(scope.Key())
 	mu.Lock()
@@ -1437,6 +1463,9 @@ func (s *Service) recordAttemptHandle(scope Scope, taskID, attemptID, nodeID, ex
 			task.Attempts[i].TaskOwnedWorktree = taskOwned
 			if baseRef != "" {
 				task.Attempts[i].BaseRef = baseRef
+			}
+			if startRef != "" {
+				task.Attempts[i].StartRef = startRef
 			}
 			if hasAdoptedBaseline {
 				task.Attempts[i].HasAdoptedBaseline = true
@@ -1681,10 +1710,12 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 			outcome = "answered"
 		case n.Kind == "work" && outcome == "completed" && status.Result != nil && status.Result.Outcome == OutcomeInvalidInput:
 			outcome = "input_rejected"
+			att.NotActed = n.SideEffectRisk && status.Result.Acted != nil && !*status.Result.Acted
 		case n.Kind == "work" && outcome == "completed" && !att.ReusedSourceSession && att.Executor != ownerExecutor:
 			// An agent in the owner's own pane asks the owner there.
 			if q, ok := parseQuestion(status.Summary); ok {
 				question, outcome = q, "asked"
+				att.NotActed = n.SideEffectRisk && q.Acted != nil && !*q.Acted
 			}
 		}
 	}
@@ -1941,7 +1972,7 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 			node.ResumeRef = ""
 			node.RetryNote = ""
 			node.Recovery = ""
-			if task.staleInputs(*node, *att) {
+			if task.staleInputs(*node, *att) && !task.reconciled(att.ID, "approve") {
 				// The result is kept, but an input changed while it was made.
 				node.State, node.Recheck = NodePending, true
 			}
@@ -1958,6 +1989,10 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 				task.recordOutputs(node, att, status, now)
 			}
 			// Record passing automated checks & independent review check records.
+			reviewer, observed := "runtime", ""
+			if status.confirmed && status.accepted != "" {
+				reviewer, observed = "owner", RedactSensitive(att.Summary) // The owner's word counts, not the check.
+			}
 			for _, g := range node.Checks {
 				if g.Kind == "automated_check" && (node.Kind != "review" || len(task.DoneWhen) == 0) {
 					task.Checks = append(task.Checks, CheckRecord{
@@ -1968,9 +2003,10 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 						GateID:       g.ID,
 						Kind:         g.Kind,
 						Name:         g.Name,
-						Reviewer:     "runtime",
+						Reviewer:     reviewer,
 						Status:       "passed",
 						CandidateRef: status.CandidateRef,
+						Observed:     observed,
 						CreatedAt:    now,
 					})
 				}
@@ -2052,7 +2088,8 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 			}
 			maxTotal := 1 + retryLimit + maxHandoffs
 
-			if node.SideEffectRisk {
+			att.NotActed = task.project() && node.SideEffectRisk && status.notStarted
+			if node.SideEffectRisk && !att.NotActed {
 				// Never auto-retry uncertain side effects (REQ-OR-14).
 				node.State = NodeNeedsInput
 				node.Reason = diag
@@ -3241,6 +3278,24 @@ func (s *Service) withoutInheritedFiles(ctx context.Context, scope Scope, taskID
 		files = slices.DeleteFunc(files, func(f string) bool { return !slices.Contains(differs, f) })
 	}
 	return files
+}
+
+// leaveOut takes files out of the result of a confirmed external step and keeps
+// its other files. It reports false when that did not work.
+func (s *Service) leaveOut(ctx context.Context, scope Scope, taskID string, node PlanNode, alloc WorktreeAllocation, workDir, base string, files []string, status *ExecutionStatus) bool {
+	if alloc.StartRef == "" || s.workspace.restoreFiles(ctx, workDir, alloc.StartRef, files) != nil {
+		return false
+	}
+	sha, err := s.workspace.SnapshotTaskWorktree(ctx, workDir, taskID, node.ID)
+	if err != nil || sha == "" {
+		return false
+	}
+	changed, err := s.workspace.ChangedFiles(ctx, workDir, base)
+	if err != nil || len(s.withoutInheritedFiles(ctx, scope, taskID, node, alloc, workDir, InspectScope(changed, node.ScopePaths))) > 0 {
+		return false
+	}
+	status.CandidateRef, status.ChangedFiles = sha, changed
+	return true
 }
 
 // collectInputCandidateRefs collects distinct candidate commits/branches from

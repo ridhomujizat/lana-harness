@@ -105,7 +105,7 @@ func TestRestoreDoesNotRepeatAnExternalAction(t *testing.T) {
 	g := heldRun(t)
 	publish := workStep("publish", "make")
 	publish.SideEffectRisk = true
-	publish.ExternalAllowed = publish.externalText()
+	publish = allowed(publish)
 	g.start(t, []PlanNode{workStep("make"), publish, workStep("hold")})
 	g.waitPassed(t, "publish", 1)
 

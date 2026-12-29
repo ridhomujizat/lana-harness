@@ -12,6 +12,7 @@ import {
   currentLine,
   nodeLook,
   isPlanApproval,
+  planApprovalDetails,
   pendingDecision,
   stepCounts,
   stepOrder,
@@ -19,7 +20,7 @@ import {
   taskProgressText,
   timeAgo,
 } from "./task-model";
-import { AgentMark, AgentMarks, DecisionCard, InlineError, useTaskAgentLabel } from "./task-parts";
+import { AgentMark, AgentMarks, DecisionCard, DecisionText, InlineError, useTaskAgentLabel } from "./task-parts";
 import { TaskScopeProvider } from "./task-profiles";
 import { TaskResult } from "./task-result";
 import { ViewChanges } from "./task-terminal";
@@ -213,6 +214,7 @@ function InlineTaskCardContent({
       {!graphOpen && decision && !approval ? (
         <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={onFiles} plain />
       ) : null}
+      {approval && !graphOpen ? <div className="tk-decision is-plain"><DecisionText text={planApprovalDetails(approval.reason)} /></div> : null}
       {error ? <InlineError>{error}</InlineError> : null}
 
       {!graphOpen ? (

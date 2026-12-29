@@ -105,3 +105,56 @@ func TestWithoutPaidSwitch(t *testing.T) {
 		}
 	}
 }
+
+type paidPool struct {
+	paidRegistry
+	pool []string
+}
+
+func (p paidPool) PoolAccounts(string) []string { return p.pool }
+
+// The address of a pool is no consent to pay, whatever account comes first and
+// also when the built-in account itself uses a key.
+func TestPlanTargetsLeaveOutPaidAccounts(t *testing.T) {
+	reg := func(pool ...string) paidPool {
+		return paidPool{paidRegistry{
+			kinds: map[string]string{"claude-code": ClaudeCode, "metered": ClaudeCode, "plan": ClaudeCode, "ds": "openai_compat"},
+			auth:  map[string]string{"metered": core.RuntimeAuthAPIKey},
+		}, pool}
+	}
+	names := func(list []core.LLMTarget) string {
+		out := ""
+		for _, t := range list {
+			out += t.Provider + " "
+		}
+		return out
+	}
+	ownKey := reg("claude-code")
+	ownKey.auth["claude-code"] = core.RuntimeAuthAPIKey
+	both := reg("claude-code", "plan")
+	both.auth["claude-code"] = core.RuntimeAuthAPIKey
+	for _, c := range []struct {
+		reg         paidPool
+		head        string
+		pool, chain string
+		only        bool
+	}{
+		{reg("metered", "claude-code"), "claude-code", "claude-code ", "claude-code ", false},
+		{reg("metered"), "claude-code", "", "", true},
+		{reg("metered", "claude-code"), "metered", "metered ", "metered ds ", true},
+		{ownKey, "claude-code", "", "", true},
+		{both, "claude-code", "plan ", "claude-code ", false},
+		{reg(), "ds", "ds ", "ds ds ", true},
+	} {
+		head := core.LLMTarget{Provider: c.head, Model: "m"}
+		if got := names(PlanTargets(c.reg, head)); got != c.pool {
+			t.Errorf("%s of %v: %q, want %q", c.head, c.reg.pool, got, c.pool)
+		}
+		if got := names(WithoutPaidSwitch(c.reg, []core.LLMTarget{head, {Provider: "ds", Model: "m"}})); got != c.chain {
+			t.Errorf("chain of %s with %v: %q, want %q", c.head, c.reg.pool, got, c.chain)
+		}
+		if OnlyPaid(c.reg, head) != c.only {
+			t.Errorf("%s of %v: only paid %v", c.head, c.reg.pool, !c.only)
+		}
+	}
+}

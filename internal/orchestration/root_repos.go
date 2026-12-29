@@ -55,14 +55,8 @@ func (m *WorkspaceManager) isRoot(ctx context.Context, dir string) bool {
 }
 
 func (m *WorkspaceManager) rootNames(ctx context.Context, dir string) []string {
-	if strings.TrimSpace(dir) == "" {
-		return nil
-	}
-	info, err := m.runner.DetectRoot(ctx, dir)
-	if err != nil {
-		return nil
-	}
-	return info.Repos
+	names, _ := m.roots(ctx, dir)
+	return names
 }
 
 // store returns the folder whose Git data holds the candidates of a project.
@@ -78,7 +72,10 @@ func (m *WorkspaceManager) store(ctx context.Context, dir string) string {
 func (m *WorkspaceManager) snapshotRoot(ctx context.Context, root string) (commit string, repos []rootRepo, err error) {
 	m.rootMu.Lock()
 	defer m.rootMu.Unlock()
-	names := m.rootNames(ctx, root)
+	names, err := m.roots(ctx, root)
+	if err != nil {
+		return "", nil, err
+	}
 	if len(names) == 0 {
 		return "", nil, fmt.Errorf("%s holds no Git repository", root)
 	}
@@ -98,6 +95,9 @@ func (m *WorkspaceManager) snapshotRoot(ctx context.Context, root string) (commi
 	for _, name := range names {
 		dir := filepath.Join(root, name)
 		out, err := m.gitCmd(ctx, dir, "rev-parse", "--path-format=absolute", "HEAD^{commit}", "HEAD^{tree}", "--git-path", "objects")
+		if gitBusy(err) {
+			return "", nil, err
+		}
 		if err != nil {
 			continue // A repository without a commit has nothing to work on yet.
 		}
@@ -262,7 +262,10 @@ func (m *WorkspaceManager) changedParts(ctx context.Context, store, from, to str
 // each part to the branch checked out in its repository, or none of them.
 func (s *Service) deliverRoot(ctx context.Context, t *Task, policy GitPolicy, commands []string, events *[]Event, now time.Time) error {
 	m, store := s.workspace, rootStore(t.Workspace)
-	candidate := m.commitOf(ctx, store, t.CandidateRef)
+	candidate, err := m.findCandidate(ctx, store, t.CandidateRef)
+	if err != nil {
+		return err
+	}
 	if candidate == "" {
 		t.ResultPlace = resultOnBranch
 		return nil

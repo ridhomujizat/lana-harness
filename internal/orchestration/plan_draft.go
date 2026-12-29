@@ -389,6 +389,9 @@ func (s *Service) applyPlanDraft(ctx context.Context, scope Scope, task *Task, d
 	if err := ValidatePlan(&plan); err != nil {
 		return err
 	}
+	if err := s.leavePaidOut(ctx, stages, *task, &plan); err != nil {
+		return err
+	}
 	next := cloneJSON(*task)
 	next.Plan, next.PlanRevision, next.PlanHistory = plan, plan.Revision, nil
 	if task.project() {
@@ -540,7 +543,7 @@ func (t *Task) askPlanApproval(scope Scope, stages []Stage, events *[]Event, now
 		reason += ". " + notice
 	}
 	dec := Decision{
-		ID: newID("dec"), TaskID: t.ID, Kind: "plan_approval", DoneWhen: t.DoneWhen, Action: "approve_plan", Reason: reason,
+		ID: newID("dec"), TaskID: t.ID, Kind: "plan_approval", DoneWhen: t.DoneWhen, Action: "approve_plan", Reason: t.nameExternal(reason, t.externalSteps()), Allows: t.planPermits(),
 		UncommittedFiles: uncommitted, Choices: []string{"approve", "revise_plan", "cancel"}, Status: "pending", CreatedAt: now,
 	}
 	t.Decisions = append(t.Decisions, dec)

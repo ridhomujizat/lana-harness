@@ -14,6 +14,7 @@ import (
 func save(t *testing.T, s *Service, task *Task) {
 	t.Helper()
 	task.Revision++
+	task.allowMarked()
 	if _, err := s.store.SaveTask(t.Context(), *task, task.Revision-1, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +328,7 @@ func TestAnExternalStepWaitsForTheOwner(t *testing.T) {
 			t.Fatalf("%s %q, published %d times", got.State, got.Reason, sc.count("publish"))
 		}
 	})
-	// Someone else's words need their own approval, and the owner's own do not.
+	// A permission counts for one text.
 	t.Run("who wrote it", func(t *testing.T) {
 		n := workStep("p")
 		n.SideEffectRisk = true
@@ -335,7 +336,7 @@ func TestAnExternalStepWaitsForTheOwner(t *testing.T) {
 		if task.externalAllowed(task.Plan.Nodes[0]) {
 			t.Fatal("allowed without the owner")
 		}
-		task.allowExternal(nil)
+		task.allowShown(Decision{Allows: task.planPermits()})
 		if !task.externalAllowed(task.Plan.Nodes[0]) {
 			t.Fatal("the owner's plan is not enough")
 		}
@@ -347,26 +348,16 @@ func TestAnExternalStepWaitsForTheOwner(t *testing.T) {
 			t.Fatal("a plan from outside can bring its own approval")
 		}
 	})
-	t.Run("agent edit after the owner added it", func(t *testing.T) {
+	// An edit is no answer to a question that shows the action, also from the owner.
+	t.Run("edits allow nothing", func(t *testing.T) {
 		s, scope, task := diamond(t)
 		got, err := s.PerformTaskAction(t.Context(), scope, task.ID, "owner", TaskActionRequest{Action: "edit_plan", Edits: []PlanEdit{{Op: "add_after", NodeID: "d", Step: &ActivationStep{ID: "p", Title: "Post it", Goal: "post it", External: true}}}})
-		if err != nil || !got.externalAllowed(findPlanNode(got.Plan.Nodes, "p")) {
-			t.Fatalf("the owner's own step is not allowed, %v", err)
+		if err != nil || got.externalAllowed(findPlanNode(got.Plan.Nodes, "p")) {
+			t.Fatalf("the step is allowed before the owner read the action, %v", err)
 		}
 		got, err = s.PerformTaskAction(t.Context(), scope, task.ID, "lana", TaskActionRequest{Action: "edit_plan", Edits: []PlanEdit{{Op: "edit", NodeID: "p", Step: &ActivationStep{Goal: "post something else"}}}})
 		if err != nil || got.externalAllowed(findPlanNode(got.Plan.Nodes, "p")) {
 			t.Fatalf("the agent's text is allowed, %v", err)
-		}
-	})
-	// An agent cannot use an earlier approval for another step.
-	t.Run("approved step before it", func(t *testing.T) {
-		p, q := workStep("p", "a"), workStep("q")
-		p.SideEffectRisk, q.SideEffectRisk = true, true
-		task := Task{Scope: Scope{Kind: ScopeProject}, Plan: Plan{Nodes: []PlanNode{workStep("a"), p, q}}}
-		task.allowAnswered(Decision{Kind: "gate_approval", NodeID: "a"})
-		task.Plan.Nodes[2].DependsOn = []string{"a"}
-		if !task.externalAllowed(task.Plan.Nodes[1]) || task.externalAllowed(task.Plan.Nodes[2]) {
-			t.Fatalf("steps = %+v", task.Plan.Nodes)
 		}
 	})
 	// Full auto works within what the owner allowed. It allows nothing itself.

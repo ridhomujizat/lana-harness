@@ -544,12 +544,18 @@ func (c *runtimeOrchestrationCatalog) NativeAgents(_ context.Context, scope orch
 			skills = slices.Clone(cfg.Skills)
 			toolsList = slices.Clone(cfg.Tools)
 		}
+		target := core.LLMTarget{Provider: prov, Model: mod}
+		unavailable := ""
+		if c.rt.router != nil && scope.Kind == orchestration.ScopeProject && len(llmcall.WithoutPaidSwitch(c.rt.router, []core.LLMTarget{target})) == 0 {
+			unavailable = display + " cannot start: " + llmcall.ErrOnlyPaid.Error()
+		}
 		out = append(out, orchestration.NativeAgentInfo{
+			Unavailable: unavailable,
 			Name:        name,
 			DisplayName: display,
 			ProviderID:  prov,
 			ModelID:     mod,
-			Paid:        c.rt.router != nil && llmcall.PaidProvider(c.rt.router, prov),
+			Paid:        c.rt.router != nil && llmcall.OnlyPaid(c.rt.router, target),
 			Skills:      skills,
 			Tools:       toolsList,
 		})
@@ -564,17 +570,17 @@ func (c *runtimeOrchestrationCatalog) ModelsForExecutor(ctx context.Context, exe
 	switch executor {
 	case "claude-code":
 		list, _ := c.rt.router.Models(ctx, core.ClaudeCodeProvider, false)
-		return convertRouterModels(core.ClaudeCodeProvider, list)
+		return c.models(core.ClaudeCodeProvider, list)
 	case "antigravity":
 		list, _ := c.rt.router.Models(ctx, core.AntigravityProvider, false)
-		return convertRouterModels(core.AntigravityProvider, list)
+		return c.models(core.AntigravityProvider, list)
 	case "codex":
 		list, _ := c.rt.router.Models(ctx, core.CodexProvider, false)
-		return convertRouterModels(core.CodexProvider, list)
+		return c.models(core.CodexProvider, list)
 	case "lana":
 		if providerID != "" {
 			list, _ := c.rt.router.Models(ctx, providerID, false)
-			return convertRouterModels(providerID, list)
+			return c.models(providerID, list)
 		}
 		c.rt.cfgMu.RLock()
 		provs := make([]string, 0, len(c.rt.result.Config.Providers))
@@ -586,7 +592,7 @@ func (c *runtimeOrchestrationCatalog) ModelsForExecutor(ctx context.Context, exe
 		var all []orchestration.ChoiceModelInfo
 		for _, p := range provs {
 			list, _ := c.rt.router.Models(ctx, p, false)
-			all = append(all, convertRouterModels(p, list)...)
+			all = append(all, c.models(p, list)...)
 		}
 		return all
 	}
@@ -682,7 +688,8 @@ func (c *runtimeOrchestrationCatalog) OnlineDevices(_ context.Context) []string 
 	return []string{c.LocalDeviceID()}
 }
 
-func convertRouterModels(provider string, in []router.ModelInfo) []orchestration.ChoiceModelInfo {
+func (c *runtimeOrchestrationCatalog) models(provider string, in []router.ModelInfo) []orchestration.ChoiceModelInfo {
+	paid := llmcall.OnlyPaid(c.rt.router, core.LLMTarget{Provider: provider})
 	out := make([]orchestration.ChoiceModelInfo, 0, len(in))
 	for _, m := range in {
 		out = append(out, orchestration.ChoiceModelInfo{
@@ -694,6 +701,8 @@ func convertRouterModels(provider string, in []router.ModelInfo) []orchestration
 
 			Efforts:       m.Efforts,
 			DefaultEffort: m.DefaultEffort,
+
+			Paid: paid,
 		})
 	}
 	return out

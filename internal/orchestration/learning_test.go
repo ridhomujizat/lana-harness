@@ -391,3 +391,88 @@ func TestProjectWithoutSharedMemorySaysSo(t *testing.T) {
 		t.Fatalf("%d entries, notes %v", n, task.Knowledge)
 	}
 }
+
+// Everything that a note holds is read again before it is saved: the title of
+// the step, the name of the task and the history of the note.
+func TestNoPartOfANoteCarriesPrivateData(t *testing.T) {
+	const mail, phone, key = "person@example.com", "+62 812 3456 7890", "api_key=abcdef123456"
+	good := Learning{Topic: "Build", Statement: "The build needs Node 22.", Kind: "state"}
+	leaks := func(t *testing.T, sink *fakeKnowledgeSink) {
+		t.Helper()
+		for _, n := range sink.notes["p"] {
+			for _, bad := range []string{mail, phone, "812 3456", "abcdef123456"} {
+				if strings.Contains(n.ID+n.Description+n.Body, bad) {
+					t.Errorf("the note holds %q:\n%s", bad, n.Body)
+				}
+			}
+		}
+	}
+	for name, change := range map[string]func(*Task){
+		"mail in the step title":  func(v *Task) { v.Plan.Nodes[0].Title = "Write to " + mail },
+		"phone in the step title": func(v *Task) { v.Plan.Nodes[0].Title = "Call " + phone },
+		"key in the step title":   func(v *Task) { v.Plan.Nodes[0].Title = "Use " + key },
+		"mail in the step id": func(v *Task) {
+			v.Plan.Nodes[0].Title, v.Plan.Nodes[0].ID, v.Attempts[0].NodeID, v.Checks[0].NodeID = "", mail, mail, mail
+		},
+		"mail in the task key": func(v *Task) { v.Key = mail },
+		"owner answer": func(v *Task) {
+			v.Plan.Nodes[0].Title = "Write to " + mail
+			d := ownerAnswer("Theme", "Which theme?", "Light")
+			d.NodeID = v.Plan.Nodes[0].ID
+			v.Decisions = []Decision{d}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, sink, done := learnRun(t)
+			task := learnedTask("t1", "n1", good)
+			change(&task)
+			done(task)
+			if sink.saves == 0 {
+				t.Error("the safe fact is lost")
+			}
+			leaks(t, sink)
+		})
+	}
+	// A note from before this rule is cleaned with its next change.
+	t.Run("history", func(t *testing.T) {
+		_, sink, done := learnRun(t)
+		done(learnedTask("t1", "n1", good))
+		n := sink.notes["p"]["project-build"]
+		n.Body = strings.ReplaceAll(n.Body, "step Build", "step Write to "+mail)
+		if !strings.Contains(n.Body, mail) {
+			t.Fatalf("no source in %s", n.Body)
+		}
+		sink.notes["p"][n.ID] = n
+		later := learnedTask("t2", "n1", Learning{Topic: "Build", Statement: "The build needs Node 24.", Kind: "state"})
+		later.Attempts[0].StartedAt = later.Attempts[0].StartedAt.AddDate(0, 1, 0)
+		done(later)
+		if body := sink.notes["p"]["project-build"].Body; !strings.Contains(body, "Node 24") || !strings.Contains(body, "Node 22") {
+			t.Fatalf("notes = %+v", sink.notes)
+		}
+		leaks(t, sink)
+	})
+}
+
+func TestNotesRefuseSecretsAndContacts(t *testing.T) {
+	for _, text := range []string{
+		"The admin password is hunter2-Prod!", "password: hunter2", `{"password":"hunter2-Prod"}`, "kata sandi adalah rahasia123", "token: 9f8a7b6c5d4e", "Use " + "sk_" + "live_51H8xExampleExample",
+		"JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijk", "-----BEGIN PRIVATE KEY----- MIIEvQ", "postgres://app:example@localhost/app",
+		"Call 555-1234", "Call 0812/3456/7890", "Call 0812\u00a03456\u00a07890", "Call 0812\u20133456\u20137890", "Write to jo@müller.de",
+		"db_password: hunter2", "client_secret: abcdef", "adminPassword: hunter2", "DB_PASS=hunter2", "MYSQL_PWD=hunter2", "passwd: hunter2", "the password hunter2 works for staging",
+		"the password is correcthorse", "Use the PIN 482913 for the admin page", "login admin / hunter2", "Basic YWRtaW46aHVudGVyMg==", "Post to https://hooks.slack.com/services/T0/B0/x", "https://api.example.com/?key=abc123def456",
+		"Write to jo (at) example.com", "Call ٠٨١٢ ٣٤٥٦ ٧٨٩٠", "password: 2026-12-28", "Call 021 555 123 456", "phone 0812-34-56-7890", "phone 0812-34-56 7890", "call 0812.345.678 days", "ring 0812 345 678 days a week", "telp 5551234",
+	} {
+		if !private(text) || reusable("Login", text, "") {
+			t.Errorf("%q may be saved", text)
+		}
+	}
+	for _, text := range []string{
+		"The build needs Node 22.", "Password hashing uses bcrypt.", "The token is refreshed every hour.", "The API listens on port 18300.", "Docs are at https://example.com/a/b.", "Images are 1920x1080.",
+		"Releases happen on 2026-12-28 10:30.", "Server 192.168.100.200 is staging.", "Max upload is 100.000.000 bytes.", "Token lifetime is 3600 seconds, a refresh token is 30 days.", "Test pass: 120 of 120 must be green.",
+		"The password is hashed with bcrypt.", "The password is at least 12 characters.", "Basic authentication is off.", "The login is at /v2/login.", "The budget is Rp 100.000.000.",
+	} {
+		if private(text) || !reusable("Build", text, "") {
+			t.Errorf("%q is refused", text)
+		}
+	}
+}

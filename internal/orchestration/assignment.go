@@ -149,7 +149,7 @@ func (s *Service) projectDefault(ctx context.Context, t *Task, settings ScopeSet
 	var only []ChoiceCatalogItem
 	for _, m := range members {
 		item, ok := canonicalProfileMatch(catalog, m)
-		if !ok || sameAgentIdentity(item.ID, t.Coordinator) || item.canTake(st, role) != "" || item.needsPaid() != nil ||
+		if !ok || sameAgentIdentity(item.ID, t.Coordinator) || item.canTake(st, role) != "" || item.Paid || item.needsPaid() != nil ||
 			slices.ContainsFunc(only, func(o ChoiceCatalogItem) bool { return o.ID == item.ID }) {
 			continue
 		}

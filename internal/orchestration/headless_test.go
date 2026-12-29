@@ -402,3 +402,27 @@ func TestClaudeWorkerStartsNoOtherAgents(t *testing.T) {
 		}
 	}
 }
+
+// A key in the environment of Lana makes a signed-in tool pay for each call. A
+// step of a Project gets it only when the owner chose a paid account.
+func TestProjectStepGetsNoAPIKeyOfItsTool(t *testing.T) {
+	bin := t.TempDir()
+	fakePrintClient(t, bin, "claude", `printf '{"type":"result","subtype":"success","result":"key=%s%s"}\n' "$ANTHROPIC_API_KEY" "$CLAUDE_CODE_USE_BEDROCK"`)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("ANTHROPIC_API_KEY", "synthetic")
+	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+	a := NewCLIAdapter("claude-code", "Claude Code", "claude", fullCaps(false), nil)
+	for _, c := range []struct {
+		scope ScopeKind
+		paid  bool
+		want  string
+	}{{ScopeProject, false, "key="}, {ScopeProject, true, "key=synthetic1"}, {ScopeWorkbench, false, "key=synthetic1"}} {
+		st, err := a.runHeadlessCLI(t.Context(), ExecutionRequest{Scope: Scope{Kind: c.scope}, Role: RoleReviewer, Paid: c.paid, Title: "t", Goal: "g", WorktreePath: t.TempDir()})
+		if err != nil || strings.TrimSpace(st.Summary) != c.want {
+			t.Errorf("%s, paid %v: %q, %v", c.scope, c.paid, st.Summary, err)
+		}
+	}
+	if got := (&BuiltinCLIAdapter{id: "codex"}).planEnv([]string{"CODEX_API_KEY=x", "HOME=/h"}); len(got) != 1 {
+		t.Errorf("codex gets %v", got)
+	}
+}

@@ -107,10 +107,15 @@ func (s *Service) deliverResult(ctx context.Context, t *Task, policy GitPolicy, 
 		}
 		return nil
 	}
-	if s.workspace.isRoot(ctx, dir) {
+	if repos, err := s.workspace.roots(ctx, dir); err != nil {
+		return err
+	} else if len(repos) > 0 {
 		return s.deliverRoot(ctx, t, policy, commands, events, now)
 	}
-	candidate := s.workspace.commitOf(ctx, dir, t.CandidateRef)
+	candidate, err := s.workspace.findCandidate(ctx, dir, t.CandidateRef)
+	if err != nil {
+		return err
+	}
 	if candidate == "" { // The commit is on another laptop.
 		t.ResultPlace = resultOnBranch
 		return nil
@@ -183,6 +188,12 @@ func (s *Service) holdResult(t *Task, nodeID string, err error, stages []Stage, 
 		*events = append(*events, taskEvent(t.Scope, *t, "result.combining", "system", map[string]any{"files": b.files}, now))
 		return true
 	}
+	if b.kind == resultApproval {
+		b.reason += t.actedEarlier()
+	}
+	if b.conflict != "" && t.reworkTarget(b.files) == nil {
+		b = holdOn(b.reason) // No agent of this task can repair it.
+	}
 	dec := Decision{
 		ID: newID("dec"), TaskID: t.ID, NodeID: nodeID, Kind: b.kind, Action: b.action, CandidateRef: t.CandidateRef,
 		Reason: b.reason, Choices: b.choices, Status: "pending", CreatedAt: now,
@@ -208,7 +219,7 @@ func conflictNote(files []string) string {
 // reworkResult sends one work step back with the whole result, so its agent can
 // change any part of it.
 func (t *Task) reworkResult(from, note string, files []string, now time.Time) bool {
-	n := reworkTarget(t.Plan, files)
+	n := t.reworkTarget(files)
 	if n == nil {
 		return false
 	}
@@ -222,6 +233,25 @@ func (t *Task) reworkResult(from, note string, files []string, now time.Time) bo
 	}
 	t.clearResult()
 	return true
+}
+
+// reworkTarget finds the step that can change the result. An action outside the
+// project changes nothing in it, so the step before it does the work.
+func (t *Task) reworkTarget(files []string) *PlanNode {
+	plan := t.Plan
+	if t.project() {
+		plan.Nodes = slices.Clone(plan.Nodes)
+		for i := range plan.Nodes {
+			if plan.Nodes[i].SideEffectRisk {
+				plan.Nodes[i].State = NodeSkipped
+			}
+		}
+	}
+	n := reworkTarget(plan, files)
+	if n == nil {
+		return nil
+	}
+	return &t.Plan.Nodes[findNodeIndex(t.Plan.Nodes, n.ID)]
 }
 
 // reworkTarget returns the last work step, or the one whose own paths hold most
@@ -554,11 +584,16 @@ func (m *WorkspaceManager) objectName(ctx context.Context, dir, name string) str
 // commitOf resolves a candidate to its commit. A candidate whose folder had
 // leftovers of a check reads "<commit>-dirty-<hash>".
 func (m *WorkspaceManager) commitOf(ctx context.Context, dir, candidate string) string {
+	sha, _ := m.findCandidate(ctx, dir, candidate)
+	return sha
+}
+
+func (m *WorkspaceManager) findCandidate(ctx context.Context, dir, candidate string) (string, error) {
 	candidate, _, _ = strings.Cut(candidate, "-dirty-")
 	if candidate == "" {
-		return ""
+		return "", nil
 	}
-	return m.CommitRef(ctx, dir, candidate)
+	return m.findCommit(ctx, dir, candidate)
 }
 
 func (m *WorkspaceManager) commitTree(ctx context.Context, dir, tree, message string, parents ...string) (string, error) {

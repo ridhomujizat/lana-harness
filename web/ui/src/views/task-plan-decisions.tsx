@@ -6,7 +6,7 @@ import { Button, Select, Toggle, cn } from "../ui/gr8r";
 import { taskErrorText } from "./task-feed";
 import type { TaskFeed } from "./task-feed";
 import { plainReason } from "./task-model";
-import { InlineError, PlanImpactView, useTaskAgentLabel } from "./task-parts";
+import { DecisionText, InlineError, PlanImpactView, useTaskAgentLabel } from "./task-parts";
 import { planDiff } from "./task-plan-model";
 import { agentOptions } from "./task-plan-edit";
 import "../styles/pages/task-plan.css";
@@ -170,7 +170,7 @@ export function PlanChangeDecision({ feed, task, decision, plain }: Props) {
   return (
     <section className={cn("tk-decision", plain && "is-plain")} aria-label={"Decision: " + decision.title}>
       <h3>{decision.title}</h3>
-      {decision.reason ? <p>{plainReason(decision.reason)}</p> : null}
+      <DecisionText text={decision.reason} />
       {impact ? <PlanImpactView impact={impact} /> : null}
       <p className="tk-decision-quiet">
         {(task.coordinator ? labelOf(task.coordinator) : "The lead") + " proposed this. Nothing changes until you answer."}

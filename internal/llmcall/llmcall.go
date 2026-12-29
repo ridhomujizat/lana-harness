@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -265,20 +266,40 @@ func PaidProvider(llm core.LLMRegistry, provider string) bool {
 	return ok
 }
 
+// ErrOnlyPaid is returned when work that may not spend money by itself has no
+// account of a plan.
+var ErrOnlyPaid = errors.New("every account it may use costs money for each call; to allow that, choose one of them by its own name")
+
+// pooled reports whether t names a pool of accounts and none of them.
+func pooled(t core.LLMTarget) bool { return t.Provider == ClaudeCode || t.Provider == Antigravity }
+
+// PlanTargets is Pool for work that never spends money by itself. The address of
+// a pool names no account, so it is no consent to pay: only the accounts of a
+// plan stay. A target that names its account was chosen that way.
+func PlanTargets(llm core.LLMRegistry, t core.LLMTarget) []core.LLMTarget {
+	pool := Pool(llm, t)
+	if !pooled(t) {
+		return pool
+	}
+	return slices.DeleteFunc(pool, func(a core.LLMTarget) bool { return PaidProvider(llm, a.Provider) })
+}
+
+// OnlyPaid reports whether t can only run on accounts that cost money.
+func OnlyPaid(llm core.LLMRegistry, t core.LLMTarget) bool {
+	if pooled(t) {
+		return len(PlanTargets(llm, t)) == 0
+	}
+	return PaidProvider(llm, t.Provider)
+}
+
 // WithoutPaidSwitch leaves out the paid targets of a chain that starts with a
 // plan. When the plan is used up, the work waits and does not spend money by
-// itself. A chain whose first target is paid was chosen that way.
+// itself. A chain whose first target names a paid account was chosen that way.
 func WithoutPaidSwitch(llm core.LLMRegistry, chain []core.LLMTarget) []core.LLMTarget {
-	if len(chain) == 0 || PaidProvider(llm, chain[0].Provider) {
+	if len(chain) == 0 || !pooled(chain[0]) && PaidProvider(llm, chain[0].Provider) {
 		return chain
 	}
-	out := make([]core.LLMTarget, 0, len(chain))
-	for _, t := range chain {
-		if !PaidProvider(llm, t.Provider) {
-			out = append(out, t)
-		}
-	}
-	return out
+	return slices.DeleteFunc(slices.Clone(chain), func(t core.LLMTarget) bool { return OnlyPaid(llm, t) })
 }
 
 // HasExternal reports whether chain has a Claude Code or Antigravity target.

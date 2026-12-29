@@ -71,13 +71,13 @@ func (t *Task) queueRepair(n *PlanNode, stages []Stage, now time.Time) bool {
 			files = append(files, f.File)
 		}
 	}
-	if w := reworkTarget(t.Plan, files); target == "" && w != nil && len(files) > len(InspectScope(files, w.ScopePaths)) && slices.Contains(n.DependsOn, w.ID) {
+	if w := t.reworkTarget(files); target == "" && w != nil && len(files) > len(InspectScope(files, w.ScopePaths)) && slices.Contains(n.DependsOn, w.ID) {
 		target = w.ID // One of several parallel steps, whose own files need the repair.
 	}
 	idx := -1
 	for i, w := range t.Plan.Nodes {
-		if w.Kind != "work" || w.State == NodeSkipped {
-			continue
+		if w.Kind != "work" || w.State == NodeSkipped || t.project() && w.SideEffectRisk {
+			continue // Nothing repairs an action that already went out.
 		}
 		if w.ID == target {
 			idx = i

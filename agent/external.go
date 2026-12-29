@@ -754,7 +754,10 @@ func (rn *Runner) runExternalTurn(ctx context.Context, initial inboxItem, turnID
 	reason := "end_turn"
 	prep, run, ok := rn.externalPrepare(ctx, x, initial, continueReason, runtime)
 	if ok {
-		candidates := rn.externalCandidates(writeCtx, runtime, head, res.cfg)
+		candidates := rn.externalCandidates(writeCtx, runtime, head, res)
+		if len(candidates) == 0 { // The accounts changed since the turn started.
+			run.err = &core.ProviderError{Class: "runtime", Message: llmcall.ErrOnlyPaid.Error()}
+		}
 		for i, target := range candidates {
 			x = newTurn(target)
 			run = rn.externalAttempt(ctx, x, prep, target)

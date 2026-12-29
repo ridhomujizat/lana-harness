@@ -66,10 +66,20 @@ func (p pushPart) where() string {
 // a resultBlock when the owner must decide first or when the push failed.
 func (s *Service) pushResult(ctx context.Context, t *Task, settings ScopeSettings, force bool, events *[]Event, now time.Time) error {
 	t.ResultRemote = false
-	if t.CandidateBranch == "" || s.workspace.commitOf(ctx, s.workspace.store(ctx, t.Workspace), t.CandidateRef) == "" {
-		return nil // No own branch, or the commit is on another laptop.
+	if t.CandidateBranch == "" {
+		return nil
 	}
-	root := s.workspace.isRoot(ctx, t.Workspace)
+	repos, err := s.workspace.roots(ctx, t.Workspace)
+	if err != nil {
+		return err
+	}
+	root, store := len(repos) > 0, t.Workspace
+	if root {
+		store = rootStore(t.Workspace)
+	}
+	if sha, err := s.workspace.findCandidate(ctx, store, t.CandidateRef); err != nil || sha == "" {
+		return err // Without an error the commit is on another laptop.
+	}
 	if root {
 		t.ResultRemote = slices.ContainsFunc(t.ResultRepos, func(r ResultRepo) bool { return r.Repo != "" && r.Remote })
 	} else {
