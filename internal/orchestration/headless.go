@@ -57,6 +57,19 @@ func (a *BuiltinCLIAdapter) accountPinError() error {
 	return fmt.Errorf("%s cannot use this pinned account. Remove the account pin or choose another executor", a.name)
 }
 
+// planEnv leaves out the API keys that make a tool pay for each call although it
+// is signed in with a plan. A step of a Project never does that by itself.
+func (a *BuiltinCLIAdapter) planEnv(base []string) []string {
+	keys := map[string][]string{
+		"claude-code": {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"},
+		"codex":       {"CODEX_API_KEY"},
+	}[a.id]
+	return slices.DeleteFunc(slices.Clone(base), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(keys, name)
+	})
+}
+
 func (a *BuiltinCLIAdapter) headlessEnv(base []string, dir string) ([]string, error) {
 	if dir == "" {
 		return base, nil
@@ -107,6 +120,15 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 		args = []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", mode("acceptEdits", "plan")}
 		if a.skipsPermissions(req.Role) {
 			args = []string{"-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"}
+		}
+		if req.Scope.Kind == ScopeProject {
+			// Lana gives out the steps. "=" keeps the prompt out of this list.
+			args = append(args, "--disallowedTools=Agent,Task")
+		}
+		if req.ResumeSessionID != "" {
+			args = append(args, "--resume", req.ResumeSessionID)
+		} else if req.ConversationID != "" {
+			args = append(args, "--session-id", req.ConversationID)
 		}
 	case "codex":
 		// A project may have no git. The sandbox still limits Codex to its folder.
@@ -179,6 +201,9 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 		args = append(args, "-p")
 	}
 	prompt := formatScopedPrompt(req)
+	if req.ResumeSessionID != "" {
+		prompt = resumePrompt(req)
+	}
 	if a.id == "antigravity" && req.Role == RoleWorker && !a.skipsPermissions(req.Role) {
 		// One refused look outside the folder ends the run without an answer.
 		prompt += insideOnly

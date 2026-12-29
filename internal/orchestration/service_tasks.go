@@ -48,9 +48,16 @@ type CreateTaskRequest struct {
 	CauseChain            []string          `json:"cause_chain,omitempty"`
 	StageOverrides        map[string]string `json:"stage_overrides,omitempty"`
 	Start                 *bool             `json:"start,omitempty"`
+	Priority              string            `json:"priority,omitempty"`
+	Strategy              string            `json:"strategy,omitempty"`
+	Workers               int               `json:"workers,omitempty"`
+	WorkersExact          bool              `json:"workers_exact,omitempty"`
+	FollowUpOf            string            `json:"follow_up_of,omitempty"`
 	DoneWhen              []DoneWhenItem    `json:"done_when,omitempty"`
 	// DraftPlan lets the coordinator plan the task first. Set by the server.
 	DraftPlan bool `json:"-"`
+
+	followUp *followUp // set when an action on a Done task makes this task
 }
 
 // TaskActionRequest previews or applies a task action (api-contract.md).
@@ -81,6 +88,16 @@ type TaskActionRequest struct {
 	VerifyCommand     string            `json:"verify_command,omitempty"`
 	Meta              map[string]string `json:"meta,omitempty"`
 	Questions         string            `json:"questions,omitempty"` // for set_questions: auto|lead|owner
+
+	Title        string     `json:"title,omitempty"`         // for a plan change that also gives the task another name
+	Brief        string     `json:"brief,omitempty"`         // for a plan change that also gives the task another description
+	Edits        []PlanEdit `json:"edits,omitempty"`         // for edit_plan
+	PlanRevision int        `json:"plan_revision,omitempty"` // for restore_plan
+	Priority     string     `json:"priority,omitempty"`      // for set_priority: high|normal|low
+	Strategy     string     `json:"strategy,omitempty"`      // for set_strategy: auto|single|swarm
+	Workers      int        `json:"workers,omitempty"`       // for set_strategy
+	WorkersExact bool       `json:"workers_exact,omitempty"` // for set_strategy
+	Keep         *bool      `json:"keep,omitempty"`          // for keep_workspace
 }
 
 // ResolveDecisionRequest resolves a pending decision once (api-contract.md).
@@ -92,6 +109,10 @@ type ResolveDecisionRequest struct {
 	Response         string `json:"response"` // approve|reject|retry|reassign|wait|sign_in|cancel|continue|close
 	ChoiceOverride   string `json:"choice_override,omitempty"`
 	Comment          string `json:"comment,omitempty"`
+
+	Assignments []StageAssignment `json:"assignments,omitempty"` // for stage_assignment
+
+	planOnly bool // the answer came through an agent, which may have left out an external action
 }
 
 // ListTasks returns tasks strictly within scope and the current scope cursor.
@@ -110,6 +131,7 @@ func (s *Service) ListTasks(ctx context.Context, scope Scope, filter ListTasksFi
 	}
 	out := make([]Task, 0, len(tasks))
 	for _, t := range tasks {
+		s.showProgress(&t)
 		if !filter.IncludeCanceled && t.State == TaskCanceled && filter.State != string(TaskCanceled) {
 			continue
 		}
@@ -128,6 +150,7 @@ func (s *Service) ListTasks(ctx context.Context, scope Scope, filter ListTasksFi
 		}
 		t.AllowedActions = s.computeAllowedActions(t)
 		t.Progress = ComputeProgress(t.Plan)
+		t.PlanHistory = nil // GetTask has it.
 		t.NormalizeSlices()
 		out = append(out, t)
 	}
@@ -148,6 +171,7 @@ func (s *Service) GetTask(ctx context.Context, scope Scope, taskID string) (Task
 	}
 	t.AllowedActions = s.computeAllowedActions(t)
 	t.Progress = ComputeProgress(t.Plan)
+	s.showProgress(&t)
 	t.NormalizeSlices()
 	return t, nil
 }
@@ -205,6 +229,7 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 						CreatedAt:   s.now().UTC(),
 					})
 				}
+				existing.Existing = true
 				return existing, nil
 			}
 		}
@@ -253,6 +278,9 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 	mu.Lock()
 
 	payloadHash := hashPayload(req)
+	if req.followUp != nil {
+		payloadHash = req.followUp.hash
+	}
 	if req.CommandID != "" {
 		if rec, found, err := s.store.GetCommand(ctx, scope.Key(), req.CommandID); err != nil {
 			mu.Unlock()
@@ -272,6 +300,10 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		}
 	}
 
+	if err := s.inherit(ctx, scope, &req); err != nil {
+		mu.Unlock()
+		return Task{}, err
+	}
 	settings, err := s.loadOrDefaultSettings(ctx, scope)
 	if err != nil {
 		mu.Unlock()
@@ -346,6 +378,25 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		mu.Unlock()
 		return Task{}, err
 	}
+	priority, err := priorityOf(req.Priority)
+	if err != nil {
+		mu.Unlock()
+		return Task{}, err
+	}
+	strategy, workers, exact := "", 0, false
+	if scope.Kind == ScopeProject {
+		if strategy, err = checkedStrategy(req.Strategy, req.Workers, req.WorkersExact); err == nil {
+			err = feasibleWorkers(req.Workers, req.WorkersExact, settings.Limits)
+		}
+		if err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		workers, exact = req.Workers, req.WorkersExact
+		if wantsPlanFirst(req.Brief) || wantsTalkFirst(req.Brief) {
+			autonomy = AutonomyAskFirst // The plan waits for the owner; no work starts.
+		}
+	}
 	now := s.now().UTC()
 	taskID := req.ID
 	if taskID == "" {
@@ -358,7 +409,7 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		plan = cloneJSON(*req.Plan)
 		for i := range plan.Nodes {
 			n := &plan.Nodes[i]
-			n.WorktreePath, n.WorktreeBranch, n.TaskOwnedWorktree = "", "", false
+			n.WorktreePath, n.WorktreeBranch, n.TaskOwnedWorktree, n.ExternalAllowed = "", "", false, ""
 		}
 		plan.Revision = 1
 		if plan.Goal == "" {
@@ -371,8 +422,12 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		mu.Unlock()
 		return Task{}, err
 	}
-	if req.Plan != nil {
-		if err := s.checkPlanSteps(ctx, scope, plan, nil, stages); err != nil {
+	if req.Plan != nil && (req.followUp == nil || !req.followUp.evidence) {
+		err := s.checkPlanSteps(ctx, scope, plan, nil, stages)
+		if err == nil && (!ownerAction(actor) || req.SourceSessionID != "") { // In a chat the agent writes the steps.
+			err = s.refusePaid(ctx, stages, Task{Scope: scope}, plan)
+		}
+		if err != nil {
 			mu.Unlock()
 			return Task{}, err
 		}
@@ -410,6 +465,9 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		Reviewer:              reviewer,
 		Autonomy:              autonomy,
 		Questions:             questions,
+		Strategy:              strategy,
+		Workers:               workers,
+		WorkersExact:          exact,
 		PlanRevision:          1,
 		Plan:                  plan,
 		Attempts:              []Attempt{},
@@ -428,6 +486,7 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		task.ProjectID = scope.ProjectID
 		task.BoardID = board.ID
 		task.BoardVersion = board.Version
+		task.Priority = priority
 	} else {
 		task.SpaceID = scope.SpaceID
 	}
@@ -441,8 +500,14 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		return Task{}, err
 	}
 
+	if req.followUp != nil {
+		task.FollowUpOf, task.Inherited = req.FollowUpOf, req.followUp.inherited
+		if req.followUp.evidence {
+			task.DoneWhen, task.Plan.DoneWhen = nil, nil // Only the proof is asked for.
+		}
+	}
 	if req.DraftPlan && req.Plan == nil {
-		s.addPlanningStep(ctx, scope, &task, settings)
+		s.addPlanningStep(ctx, scope, &task, settings, stages)
 	}
 	s.useCoordinatorModel(ctx, scope, &task, stages)
 	planning := findNodeIndex(task.Plan.Nodes, planNodeID) == 0 && task.Plan.Nodes[0].Kind == planNodeKind
@@ -471,6 +536,16 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 		task.Artifacts[i].Valid = true
 		if task.Artifacts[i].CreatedAt.IsZero() {
 			task.Artifacts[i].CreatedAt = now
+		}
+	}
+
+	if task.project() && req.Plan != nil {
+		if err := task.checkNewPlan(); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		if ownerAction(actor) && task.SourceSessionID == "" {
+			task.allowShown(Decision{Allows: task.planPermits()}) // The owner wrote these steps. In a chat the agent does.
 		}
 	}
 
@@ -655,7 +730,7 @@ func (s *Service) buildDefaultPlan(
 		skip, ruleID, skipReason := EvaluateApplicability(st, taskType, brief)
 
 		var assignee, choiceID, profID, provID, modID, effort, acctLabel, acctRef, devID, assignReason string
-		var pinned bool
+		var pinned, acctAuto, devAuto bool
 		if !skip {
 			var rp *RolePolicy
 			if st.RolePolicies != nil {
@@ -681,6 +756,7 @@ func (s *Service) buildDefaultPlan(
 				devID = resolved.DeviceID
 				assignReason = resolved.Reason
 				pinned = resolved.Pinned
+				acctAuto, devAuto = scope.Kind == ScopeProject && resolved.AccountMode == AccountModeAuto, resolved.deviceAuto
 			} else {
 				assignee = fallback
 			}
@@ -724,6 +800,8 @@ func (s *Service) buildDefaultPlan(
 			AccountRef:       acctRef,
 			DeviceID:         devID,
 			AssignmentReason: assignReason,
+			AccountAuto:      acctAuto,
+			DeviceAuto:       devAuto,
 			Pinned:           pinned,
 			SameAgentReview:  sameAgentRev,
 			DependsOn:        []string{},
@@ -760,6 +838,8 @@ func (s *Service) buildDefaultPlan(
 			DependsOn:  []string{},
 			Goal:       brief,
 			RetryLimit: 1,
+
+			AssignmentReason: inheritedAssignment,
 		})
 	}
 	return Plan{
@@ -799,6 +879,7 @@ func (s *Service) PreviewTaskAction(ctx context.Context, scope Scope, taskID, ac
 	}
 	var affected []string
 	var warnings []string
+	var impact *PlanImpact
 	details := map[string]any{"action": req.Action}
 
 	switch req.Action {
@@ -834,8 +915,22 @@ func (s *Service) PreviewTaskAction(ctx context.Context, scope Scope, taskID, ac
 			warnings = append(warnings, "task currently has active running work")
 		}
 		affected = append(affected, task.ID)
-	case "revise_plan":
-		if req.Plan != nil {
+	case "revise_plan", "chat_revise", "edit_plan", "restore_plan", "skip":
+		if task.project() {
+			stages, _, _ := s.resolveStagesForScope(ctx, scope, task.BoardID)
+			change, err := s.proposePlan(ctx, scope, task, actor, req, stages, s.now().UTC())
+			if err != nil {
+				return Preview{}, err
+			}
+			impact = &change.impact
+			details["summary"] = change.summary()
+			for _, r := range impact.Stopped {
+				warnings = append(warnings, fmt.Sprintf("the running step %q stops", r.Title))
+			}
+			for _, reason := range impact.NeedsOwner {
+				warnings = append(warnings, "the owner is asked first, because "+reason)
+			}
+		} else if req.Plan != nil {
 			planCopy := cloneJSON(*req.Plan)
 			if err := ValidatePlan(&planCopy); err != nil {
 				return Preview{}, err
@@ -858,12 +953,13 @@ func (s *Service) PreviewTaskAction(ctx context.Context, scope Scope, taskID, ac
 		Kind:          "task_action",
 		TargetID:      taskID,
 		Actor:         actor,
-		PayloadHash:   hashPayload(struct{ Action, StageID, NodeID string }{req.Action, req.StageID, req.NodeID}),
+		PayloadHash:   previewHash(req),
 		Revisions:     map[string]int{"task:" + task.ID: task.Revision},
 		AffectedTasks: affected,
 		Warnings:      warnings,
 		Summary:       fmt.Sprintf("Preview %s on task %s (%d warning(s))", req.Action, task.ID, len(warnings)),
 		Details:       details,
+		Impact:        impact,
 		ExpiresAt:     now.Add(15 * time.Minute),
 		CreatedAt:     now,
 	}
@@ -916,7 +1012,7 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		mu.Unlock()
 		return Task{}, codedErr(ErrStaleRevision, "stale_revision", fmt.Sprintf("task revision %d does not match expected %d", task.Revision, req.ExpectedRevision), map[string]any{"current_revision": task.Revision})
 	}
-	if !ownerAction(actor) && slices.Contains([]string{"retry", "skip", "revise_plan", "start", "move"}, req.Action) && hasPendingDecision(task.Decisions, ownerTakeover) {
+	if !ownerAction(actor) && slices.Contains([]string{"retry", "skip", "revise_plan", "chat_revise", "edit_plan", "restore_plan", "start", "move"}, req.Action) && hasPendingDecision(task.Decisions, ownerTakeover) {
 		mu.Unlock()
 		return Task{}, codedErr(ErrControlConflict, "control_conflict", "the owner is changing the files; wait until the owner gives the work back", nil)
 	}
@@ -932,40 +1028,58 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			mu.Unlock()
 			return Task{}, codedErr(ErrStalePreview, "stale_preview", "preview is stale or invalid; generate a fresh preview", nil)
 		}
+		if task.project() && prev.PayloadHash != previewHash(req) {
+			mu.Unlock()
+			return Task{}, codedErr(ErrStalePreview, "preview_mismatch", "this is not the change that was previewed; preview it again", nil)
+		}
+	}
+
+	if task.makesFollowUp(req.Action) {
+		mu.Unlock()
+		return s.createFollowUp(ctx, task, actor, payloadHash, req)
+	}
+	if err := task.doneIsFinal(req.Action); err != nil {
+		mu.Unlock()
+		return Task{}, err
 	}
 
 	stages, _, _ := s.resolveStagesForScope(ctx, scope, task.BoardID)
 	now := s.now().UTC()
 	prevRev := task.Revision
+	waited := task.State == TaskNeedsInput
 	var events []Event
 	dispatchAfter := false
-	var cancelAttemptIDs []string
+	var cancelAttemptIDs, pausedAttempts []string
 	var remoteCancels []Attempt
 	stoppedBy := "owner"
 	if !ownerAction(actor) {
 		stoppedBy = "agent"
 	}
+	noteStopped := func(att Attempt) {
+		cancelAttemptIDs = append(cancelAttemptIDs, att.ID)
+		if att.DeviceID != "" && att.DeviceID != s.LocalDeviceID() {
+			remoteCancels = append(remoteCancels, att)
+		}
+	}
 	stopAttempt := func(att *Attempt) {
 		att.State = "canceled"
 		att.Error = "stopped by " + stoppedBy
 		att.EndedAt = &now
-		cancelAttemptIDs = append(cancelAttemptIDs, att.ID)
-		if att.DeviceID != "" && att.DeviceID != s.LocalDeviceID() {
-			remoteCancels = append(remoteCancels, *att)
-		}
+		noteStopped(*att)
 	}
 	supersedeAttempt := func(att *Attempt) {
 		att.State = "superseded"
 		att.ReconciliationStatus = "reconciled"
 		att.Error = "superseded by plan revision"
 		att.EndedAt = &now
-		cancelAttemptIDs = append(cancelAttemptIDs, att.ID)
-		if att.DeviceID != "" && att.DeviceID != s.LocalDeviceID() {
-			remoteCancels = append(remoteCancels, *att)
-		}
+		noteStopped(*att)
+	}
+	action := req.Action
+	if action == "skip" && task.project() {
+		action = "edit_plan" // A skip changes the plan.
 	}
 
-	switch req.Action {
+	switch action {
 	case "set_done_when", "propose_done_when":
 		if err := task.editDoneWhen(req, actor, now); err != nil {
 			mu.Unlock()
@@ -1020,7 +1134,24 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 				mu.Unlock()
 				return Task{}, codedErr(ErrGatePending, "gate_pending", reason, details)
 			}
+			if task.project() {
+				finished := !slices.ContainsFunc(task.Plan.Nodes, func(n PlanNode) bool { return !n.State.IsTerminal() })
+				if task.Pause != nil || !finished && !ownerAction(actor) {
+					mu.Unlock()
+					return Task{}, codedErr(ErrControlConflict, "not_finished", "the task is paused or still has work to do", nil)
+				}
+				if finished { // The same end as without the move: last review, delivery, report.
+					more, ferr := s.finishTask(ctx, &task, "", latestCandidate(task.Plan), stages, &events, now)
+					if ferr != nil {
+						mu.Unlock()
+						return Task{}, ferr
+					}
+					dispatchAfter = more
+					break
+				}
+			}
 			task.State = TaskDone
+			task.markDone(now)
 			if task.Outcome == "" {
 				task.Outcome = "completed"
 			}
@@ -1077,7 +1208,7 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			}
 		}
 		task.dropStepQuestions(func(id string) bool { return id == node.ID })
-		if task.State == TaskNeedsInput && pendingDecisionID(task) == "" {
+		if task.State == TaskNeedsInput && !task.held() {
 			task.State, task.Reason = TaskQueued, ""
 			task.StageID, task.ReturnStageID = cmp.Or(task.ReturnStageID, findStageByKind(stages, StageInProgress, StageInProgress)), ""
 		}
@@ -1089,123 +1220,41 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		}, now))
 		dispatchAfter = true
 
-	case "revise_plan", "chat_revise":
+	case "revise_plan", "chat_revise", "edit_plan", "restore_plan":
 		if task.State == TaskCanceled {
 			mu.Unlock()
 			return Task{}, codedErr(ErrControlConflict, "task_canceled", "cannot revise a canceled task", nil)
 		}
-		var newPlan Plan
-		var changedStepIDs []string
-		stepEdit := req.Action == "revise_plan" && (len(req.Steps) > 0 || len(req.RemoveSteps) > 0)
-		if stepEdit {
-			plan, changed, serr := s.applyPlanStepEdit(ctx, scope, &task, req, stages, now, stopAttempt)
-			if serr != nil {
-				mu.Unlock()
-				return Task{}, serr
-			}
-			newPlan, changedStepIDs = plan, changed
-		} else if req.Plan != nil {
-			newPlan = cloneJSON(*req.Plan)
-			for i := range newPlan.Nodes {
-				// Worktree facts come from the daemon's own record, never from the caller.
-				n, old := &newPlan.Nodes[i], PlanNode{}
-				if idx := findNodeIndex(task.Plan.Nodes, n.ID); idx >= 0 {
-					old = task.Plan.Nodes[idx]
-				}
-				n.WorktreePath, n.WorktreeBranch, n.TaskOwnedWorktree = old.WorktreePath, old.WorktreeBranch, old.TaskOwnedWorktree
-			}
-		} else if strings.TrimSpace(req.ChatInstruction) != "" {
-			newPlan = applyChatGraphEdit(task.Plan, req.NodeID, req.ChatInstruction, task.Reviewer)
-		} else {
-			mu.Unlock()
-			return Task{}, codedErr(ErrInvalidInput, "invalid_request", "plan or chat_instruction is required", nil)
-		}
-		if err := ValidatePlan(&newPlan); err != nil {
+		change, err := s.proposePlan(ctx, scope, task, actor, req, stages, now)
+		if err != nil {
 			mu.Unlock()
 			return Task{}, err
 		}
-		if req.Plan != nil {
-			if err := s.checkPlanSteps(ctx, scope, newPlan, &task.Plan, stages); err != nil {
-				mu.Unlock()
-				return Task{}, err
+		if len(change.impact.NeedsOwner) > 0 {
+			// The current plan goes on until the owner answers.
+			task.askPlanChange(change, actor, "", req, &events, now)
+			if d := task.blockingQuestion(); d != nil && slices.Contains([]TaskState{TaskRunning, TaskQueued, TaskReviewing}, task.State) {
+				task.holdFor(stages, d.Reason)
 			}
+			break
 		}
-		if !stepEdit {
-			for _, old := range task.Plan.Nodes {
-				if idx := findNodeIndex(newPlan.Nodes, old.ID); idx >= 0 && planNodeChanged(old, newPlan.Nodes[idx]) {
-					changedStepIDs = append(changedStepIDs, old.ID)
-				}
-			}
+		for _, att := range s.applyPlanChange(&task, change, actor, req.Reason, stages, now, &events) {
+			noteStopped(att)
 		}
-		task.PlanRevision++
-		newPlan.Revision = task.PlanRevision
-		changedSet := map[string]bool{}
-		for _, id := range changedStepIDs {
-			changedSet[id] = true
-		}
-		newNodeIDs := map[string]bool{}
-		for _, n := range newPlan.Nodes {
-			newNodeIDs[n.ID] = true
-		}
-		// Unchanged active attempts stay valid under the new revision. Changed
-		// steps are stopped, removed steps are superseded and stopped.
-		for i := range task.Attempts {
-			att := &task.Attempts[i]
-			if att.State != "running" && att.State != "queued" {
-				continue
-			}
-			if !newNodeIDs[att.NodeID] {
-				supersedeAttempt(att)
-				continue
-			}
-			if changedSet[att.NodeID] {
-				if att.State == "running" || att.State == "queued" {
-					stopAttempt(att)
-				}
-				continue
-			}
-			if att.PlanRevision < task.PlanRevision {
-				att.PlanRevision = task.PlanRevision
-			}
-		}
-		if len(task.DoneWhen) > 0 {
-			if err := validateDoneWhen(task.DoneWhen, &newPlan); err != nil {
-				mu.Unlock()
-				return Task{}, err
-			}
-		}
-		stepsChanged := len(changedStepIDs) > 0 || !slices.EqualFunc(task.Plan.Nodes, newPlan.Nodes, func(a, b PlanNode) bool { return a.ID == b.ID })
-		task.Plan = newPlan
-		for _, id := range changedStepIDs {
-			InvalidateEvidenceForNode(&task, id, now)
-			if idx := findNodeIndex(task.Plan.Nodes, id); idx >= 0 {
-				task.Plan.Nodes[idx].State = NodePending
-				task.Plan.Nodes[idx].Reason = "plan revised"
-			}
-		}
-		// A question about the earlier version of a step has its answer now.
-		task.dropStepQuestions(func(id string) bool { return changedSet[id] || !newNodeIDs[id] })
-		if ownerAction(actor) {
-			task.leaveRepairFor(changedStepIDs)
-		}
-		task.syncDoneWhen()
-		task.invalidateChangedEvidence()
-		events = append(events, taskEvent(scope, task, "plan.revised", actor, map[string]any{"plan_revision": task.PlanRevision, "reason": req.Reason}, now))
 		if sentBack && task.State == TaskTodo {
 			task.askPlanApproval(scope, stages, &events, now, "", 0)
-		}
-		if stepsChanged && task.State == TaskNeedsInput && pendingDecisionID(task) == "" {
-			// The owner says what a stopped, failed or finished step should do instead.
-			task.State = TaskQueued
-			task.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
-			if len(changedStepIDs) > 0 {
-				task.StageID = task.Plan.Nodes[findNodeIndex(task.Plan.Nodes, changedStepIDs[0])].StageID
-			}
-			task.ReturnStageID, task.Reason = "", ""
 		}
 		if task.State == TaskRunning || task.State == TaskQueued || task.State == TaskReviewing {
 			dispatchAfter = true
 		}
+
+	case "set_strategy":
+		if err := s.setStrategy(ctx, &task, actor, req.Strategy, req.Workers, req.WorkersExact); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		events = append(events, taskEvent(scope, task, "task.strategy_changed", actor, map[string]any{"strategy": task.Strategy, "workers": task.Workers, "workers_exact": task.WorkersExact}, now))
+		dispatchAfter = task.State == TaskRunning || task.State == TaskQueued || task.State == TaskReviewing
 
 	case "steer":
 		attIdx := findTargetAttempt(task.Attempts, req.AttemptID, req.NodeID)
@@ -1217,6 +1266,10 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		if att.InputOwner == InputOwnerOwner {
 			mu.Unlock()
 			return Task{}, codedErr(ErrControlConflict, "control_conflict", "owner holds exclusive input control; give back before steering", map[string]any{"attempt_id": att.ID})
+		}
+		if n := findPlanNodeByID(task.Plan, att.NodeID); task.project() && n.SideEffectRisk && !ownerAction(actor) {
+			mu.Unlock()
+			return Task{}, codedErr(ErrForbidden, "owner_decides", "this step acts outside the project, so only the owner may tell it more", map[string]any{"node_id": n.ID})
 		}
 		if err := s.steerLiveAttempt(ctx, att.ID, req.Message); err != nil {
 			mu.Unlock()
@@ -1279,9 +1332,18 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			return Task{}, codedErr(ErrNotFound, "attempt_not_found", "no active attempt found to stop", nil)
 		}
 		att := &task.Attempts[attIdx]
-		stopAttempt(att)
 		nodeSkipped := false
-		if nIdx := findNodeIndex(task.Plan.Nodes, att.NodeID); nIdx >= 0 {
+		if task.project() {
+			att.stop(stoppedBy)
+			noteStopped(*att)
+			// Only the owner knows what a stopped external action did. That is asked
+			// when the worker has ended.
+			node := findPlanNodeByID(task.Plan, att.NodeID)
+			nodeSkipped = node.SideEffectRisk && node.State == NodeRunning
+		} else {
+			stopAttempt(att)
+		}
+		if nIdx := findNodeIndex(task.Plan.Nodes, att.NodeID); nIdx >= 0 && !nodeSkipped {
 			if task.Plan.Nodes[nIdx].State == NodeSkipped {
 				nodeSkipped = true
 			} else {
@@ -1318,11 +1380,28 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			return Task{}, codedErr(ErrNotFound, "node_not_found", "no retryable node found", nil)
 		}
 		node := &task.Plan.Nodes[idx]
+		if nodeHasActiveAttempt(task.Attempts, node.ID) {
+			mu.Unlock()
+			return Task{}, codedErr(ErrControlConflict, "attempt_active", "this step still runs. Stop it first, or send it a message", map[string]any{"node_id": node.ID})
+		}
+		if d := task.ownerQuestionAbout(node.ID); d != nil && task.project() {
+			if !ownerAction(actor) {
+				mu.Unlock()
+				return Task{}, codedErr(ErrForbidden, "owner_decides", "this step waits for the owner's answer. Give it with their own words", map[string]any{"node_id": node.ID, "decision_id": d.ID})
+			}
+			d.Actor = actor // The owner allows one more try.
+		}
 		if node.SideEffectRisk {
 			mu.Unlock()
 			return Task{}, codedErr(ErrControlConflict, "reconcile_required", "node carries external side-effect risk; reconcile before retrying", map[string]any{"node_id": node.ID})
 		}
 		if req.ChoiceOverride != "" {
+			if !ownerAction(actor) {
+				if err := s.refusePaidAgent(ctx, stages, task, node.ID, req.ChoiceOverride); err != nil {
+					mu.Unlock()
+					return Task{}, err
+				}
+			}
 			node.reassign(req.ChoiceOverride, stages)
 		}
 		if req.DeviceID != "" {
@@ -1536,6 +1615,7 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		if req.Action == "undo_result" {
 			err = s.undoResult(ctx, &task, actor, &events, now)
 		} else {
+			s.workFolderBack(ctx, &task)
 			dispatchAfter, err = s.useResult(ctx, &task, actor, stages, &events, now)
 		}
 		if err != nil {
@@ -1547,6 +1627,12 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		if req.Artifact == nil || strings.TrimSpace(req.Artifact.Name) == "" {
 			mu.Unlock()
 			return Task{}, codedErr(ErrInvalidInput, "invalid_request", "artifact with name is required", nil)
+		}
+		if task.project() {
+			art, dispatch := s.recordArtifact(ctx, &task, *req.Artifact, stages, now)
+			dispatchAfter = dispatch && task.State.IsActive()
+			events = append(events, taskEvent(scope, task, "artifact.recorded", actor, map[string]any{"artifact_id": art.ID, "name": art.Name, "version": art.Version}, now))
+			break
 		}
 		art := *req.Artifact
 		if art.ID == "" {
@@ -1587,6 +1673,39 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			}
 		}
 		events = append(events, taskEvent(scope, task, "artifact.recorded", actor, map[string]any{"artifact_id": art.ID, "name": art.Name, "version": art.Version}, now))
+
+	case "restore_artifact":
+		if !ownerAction(actor) {
+			mu.Unlock()
+			return Task{}, codedErr(ErrForbidden, "forbidden", "only the owner may restore an earlier version", nil)
+		}
+		if !task.project() || req.Artifact == nil || req.Artifact.ID == "" {
+			mu.Unlock()
+			return Task{}, codedErr(ErrInvalidInput, "invalid_request", "restore_artifact needs the id of a version of a project task", nil)
+		}
+		restored, dispatch, err := s.restoreArtifact(ctx, &task, req.Artifact.ID, stages, now)
+		if err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		dispatchAfter = dispatch
+		events = append(events, taskEvent(scope, task, "artifact.restored", actor, map[string]any{"artifact_id": restored.ID, "restored_from": req.Artifact.ID, "name": restored.Name, "version": restored.Version}, now))
+
+	case "keep_workspace":
+		if !ownerAction(actor) {
+			mu.Unlock()
+			return Task{}, codedErr(ErrForbidden, "forbidden", "only the owner may keep the work folders", nil)
+		}
+		if !task.canKeepWorkspace() {
+			mu.Unlock()
+			return Task{}, codedErr(ErrControlConflict, "already_cleaned", "The temporary files of this task are gone already.", nil)
+		}
+		task.KeepWorkspace = req.Keep == nil || *req.Keep
+		events = append(events, taskEvent(scope, task, "task.keep_workspace", actor, map[string]any{"keep": task.KeepWorkspace}, now))
+
+	case "follow_up":
+		mu.Unlock()
+		return Task{}, codedErr(ErrControlConflict, "not_done", "Only a project task that is done can have a follow-up. Change or retry this task instead.", nil)
 
 	case "record_check":
 		if req.Check == nil || strings.TrimSpace(req.Check.Name) == "" {
@@ -1724,6 +1843,14 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		}
 		events = append(events, taskEvent(scope, task, "git.worktree_cleaned", actor, map[string]any{"worktree_path": wtPath}, now))
 
+	case "set_priority":
+		if err := task.setPriority(req.Priority); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		dispatchAfter = task.State.IsActive()
+		events = append(events, taskEvent(scope, task, "task.priority_changed", actor, map[string]any{"priority": task.Priority}, now))
+
 	case "set_questions":
 		settings, serr := s.loadOrDefaultSettings(ctx, scope)
 		if serr == nil {
@@ -1736,12 +1863,42 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		events = append(events, taskEvent(scope, task, "task.questions_changed", actor, map[string]any{"questions": task.Questions}, now))
 		dispatchAfter = true
 
+	case "pause", "resume":
+		if !task.project() {
+			mu.Unlock()
+			return Task{}, codedErr(ErrInvalidInput, "unknown_action", "only a Project task can be paused", nil)
+		}
+		if req.Action == "pause" {
+			stopping, perr := task.pause(actor, strings.TrimSpace(req.Reason), &events, now)
+			if perr != nil {
+				mu.Unlock()
+				return Task{}, perr
+			}
+			pausedAttempts = stopping
+		} else if task.Pause != nil {
+			task.Pause = nil
+			events = append(events, taskEvent(scope, task, "task.resumed", actor, nil, now))
+			dispatchAfter = true
+			if len(task.Plan.Nodes) > 0 && !slices.ContainsFunc(task.Plan.Nodes, func(n PlanNode) bool { return !n.State.IsTerminal() }) {
+				// The last result came during the pause, so only the ending is left.
+				more, ferr := s.finishTask(ctx, &task, "", latestCandidate(task.Plan), stages, &events, now)
+				if ferr != nil {
+					mu.Unlock()
+					return Task{}, ferr
+				}
+				dispatchAfter = more
+			}
+		}
+
 	default:
 		mu.Unlock()
 		return Task{}, codedErr(ErrInvalidInput, "unknown_action", fmt.Sprintf("unsupported task action %q", req.Action), nil)
 	}
 
 	task.syncQuestions(stages, now)
+	// A question that no longer fits is gone, and its step asks again right away.
+	dispatchAfter = dispatchAfter || waited && task.project() && (task.State == TaskQueued || task.State == TaskRunning)
+	task.trackUsage()
 	task.Revision++
 	task.UpdatedAt = now
 	task.Progress = ComputeProgress(task.Plan)
@@ -1775,16 +1932,9 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 	if req.Action == "request_evidence" {
 		s.notifyEvidence(ctx, task, len(req.EvidenceRequests))
 	}
+	s.stopForPause(scope, task.ID, pausedAttempts)
 	// Signal live local & remote attempts outside the scope lock.
-	for _, attID := range cancelAttemptIDs {
-		s.stopLiveAttempt(ctx, attID)
-		s.evidence.cleanupAttempt(task.ID, attID)
-	}
-	for _, ratt := range remoteCancels {
-		if latest, err := s.ReconcileRemoteAttempt(ctx, scope, task.ID, ratt.ID); err == nil {
-			task = latest
-		}
-	}
+	task = s.signalStopped(ctx, scope, task, cancelAttemptIDs, remoteCancels)
 
 	if task.State == TaskDone {
 		s.maybeCaptureProjectLearning(ctx, task)
@@ -1796,6 +1946,23 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 		}
 	}
 	return task, nil
+}
+
+// signalStopped tells the local and remote workers of ended attempts to stop.
+func (s *Service) signalStopped(ctx context.Context, scope Scope, task Task, ids []string, remote []Attempt) Task {
+	if task.project() && task.State != TaskCanceling && task.State != TaskCanceled {
+		return s.endStopped(ctx, task, ids)
+	}
+	for _, attID := range ids {
+		s.stopLiveAttempt(ctx, attID)
+		s.evidence.cleanupAttempt(task.ID, attID)
+	}
+	for _, ratt := range remote {
+		if latest, err := s.ReconcileRemoteAttempt(ctx, scope, task.ID, ratt.ID); err == nil {
+			task = latest
+		}
+	}
+	return task
 }
 
 // ResolveDecision resolves a pending decision ONCE across both Projects and
@@ -1873,7 +2040,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		return Task{}, codedErr(ErrInvalidInput, "invalid_choice", fmt.Sprintf("response %q is not in allowed choices %v", req.Response, dec.Choices), nil)
 	}
 	ownerOnly := dec.Kind == "plan_approval" || dec.Kind == "gate_approval" || dec.Kind == "publish_approval" || dec.Kind == "reconcile_uncertain" ||
-		dec.Kind == workerQuestion || dec.Kind == resultApproval || dec.Kind == pushApproval || req.Response == "save" || req.Response == "keep"
+		dec.Kind == workerQuestion || dec.Kind == stageAssignment || dec.Kind == planChangeKind || dec.Kind == resultApproval || dec.Kind == pushApproval || req.Response == "save" || req.Response == "keep"
 	// The owner's linked laptops may answer a plan approval and a question of a
 	// worker, no other owner decision.
 	linkedPlan := (dec.Kind == "plan_approval" || dec.Kind == workerQuestion) && strings.HasPrefix(actor, "peer:")
@@ -1887,6 +2054,14 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		return Task{}, codedErr(ErrInvalidInput, "choice_required", "name the agent that takes the step over", nil)
 	}
 
+	stages, _, _ := s.resolveStagesForScope(ctx, scope, task.BoardID)
+	if req.Response == "reassign" && !ownerAction(actor) {
+		if err := s.refusePaidAgent(ctx, stages, task, dec.NodeID, req.ChoiceOverride); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+	}
+
 	now := s.now().UTC()
 	dec.Status = "resolved"
 	dec.Resolution = req.Response
@@ -1895,7 +2070,6 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 	dec.ResolvedAt = &now
 	task.dropReviewQuestions(dec.NodeID)
 
-	stages, _, _ := s.resolveStagesForScope(ctx, scope, task.BoardID)
 	prevRev := task.Revision
 	dispatchAfter := false
 	events := []Event{
@@ -1925,10 +2099,32 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		dispatchAfter = true
 		response = ""
 	}
+	var stoppedIDs []string
+	var stoppedRemote []Attempt
+	if dec.Kind == planChangeKind {
+		dispatch, stopped, err := s.resolvePlanChange(ctx, &task, decIdx, actor, req.Response, req.planOnly, stages, &events, now)
+		if err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		for _, a := range stopped {
+			stoppedIDs = append(stoppedIDs, a.ID)
+			if a.DeviceID != "" && a.DeviceID != s.LocalDeviceID() {
+				stoppedRemote = append(stoppedRemote, a)
+			}
+		}
+		dispatchAfter, response = dispatch, ""
+	}
 	if dec.Kind == stepStopped && response == "retry" && strings.TrimSpace(req.Comment) != "" {
 		response = "reject" // It goes on with the owner's note.
 	}
 	switch response {
+	case "assign":
+		if err := s.assignStages(ctx, &task, dec, req.Assignments, actor, stages, &events, now); err != nil {
+			mu.Unlock()
+			return Task{}, err
+		}
+		dispatchAfter = true
 	case "waive":
 		dispatch, err := s.waiveEvidence(ctx, &task, *dec, stages, &events, now)
 		if err != nil {
@@ -1943,6 +2139,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 	case "close":
 		if dec.Kind == "no_applicable_steps" {
 			task.State = TaskDone
+			task.markDone(now)
 			task.StageID = findStageByKind(stages, StageDone, StageDone)
 			task.Outcome = "closed_no_applicable_steps"
 		}
@@ -1961,12 +2158,19 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		dispatchAfter = dispatch
 
 	case "approve", "continue", "retry", "reassign", "save", "keep":
-		if response == "approve" && dec.Kind == "reconcile_uncertain" {
+		s.ownerRetries(&task, dec, actor)
+		// A linked laptop and an answer in a chat approve the plan only.
+		if yes := response == "approve" && (dec.Kind == "plan_approval" || dec.Kind == "publish_approval") || response == "retry" && dec.Kind == "reconcile_uncertain"; yes && ownerAction(actor) && !req.planOnly {
+			task.allowShown(*dec)
+		}
+		kept := response == "approve" && dec.Kind == "reconcile_uncertain" && task.keepExternal(*dec)
+		if response == "approve" && dec.Kind == "reconcile_uncertain" && !kept {
 			idx := findNodeIndex(task.Plan.Nodes, dec.NodeID)
 			for i := range task.Attempts {
 				a := &task.Attempts[i]
-				if a.ID == dec.AttemptID && a.NodeID == dec.NodeID && a.State == "uncertain" && a.PlanRevision == task.PlanRevision {
+				if a.ID == dec.AttemptID && a.NodeID == dec.NodeID && a.State == "uncertain" && (task.project() || a.PlanRevision == task.PlanRevision) {
 					confirmed = a
+					a.PlanRevision = task.PlanRevision // Other branches may have changed the plan meanwhile.
 					break
 				}
 			}
@@ -1990,7 +2194,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 			task.DependsOnTasks = slices.DeleteFunc(task.DependsOnTasks, func(id string) bool { return slices.Contains(lost, id) })
 		}
 		// These decisions come after the last step, so only the ending runs again.
-		finishOnly := dec.Kind == "publish_approval" || dec.Kind == "gate_approval" || dec.Kind == gitIntegration || dec.Kind == resultApproval || dec.Kind == pushApproval
+		finishOnly := kept || dec.Kind == "publish_approval" || dec.Kind == "gate_approval" || dec.Kind == gitIntegration || dec.Kind == resultApproval || dec.Kind == pushApproval
 		if dec.NodeID != "" {
 			if nIdx := findNodeIndex(task.Plan.Nodes, dec.NodeID); nIdx >= 0 {
 				if req.Response == "reassign" && req.ChoiceOverride != "" {
@@ -2164,6 +2368,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 		return Task{}, err
 	}
 	task.Cursor = cursor
+	task = s.signalStopped(ctx, scope, task, stoppedIDs, stoppedRemote)
 
 	if response == "cancel" {
 		return s.PerformTaskAction(ctx, scope, taskID, actor, TaskActionRequest{Action: "cancel"})
@@ -2171,12 +2376,13 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 	if confirmed != nil {
 		a := confirmed
 		node := task.Plan.Nodes[findNodeIndex(task.Plan.Nodes, a.NodeID)]
-		alloc := WorktreeAllocation{WorkspacePath: task.Workspace, WorktreePath: a.WorktreePath, Branch: a.WorktreeBranch, BaseRef: a.BaseRef, TaskOwned: a.TaskOwnedWorktree, Isolated: a.TaskOwnedWorktree, IsGit: a.TaskOwnedWorktree || s.workspace.CommitSHA(ctx, a.WorktreePath) != ""}
+		alloc := WorktreeAllocation{WorkspacePath: task.Workspace, WorktreePath: a.WorktreePath, Branch: a.WorktreeBranch, BaseRef: a.BaseRef, StartRef: a.StartRef, TaskOwned: a.TaskOwnedWorktree, Isolated: a.TaskOwnedWorktree, IsGit: a.TaskOwnedWorktree || s.workspace.CommitSHA(ctx, a.WorktreePath) != ""}
 		status := ExecutionStatus{State: "completed", Summary: "Effect confirmed by " + actor, CandidateRef: a.CandidateRef, ChangedFiles: a.ChangedFiles}
 		if a.Executor == ownerExecutor {
 			status.Summary = "The owner changed the files."
 			node.ScopePaths = nil // The owner may change any file.
 		}
+		status.confirmed = task.project() && node.SideEffectRisk && dec.Kind == "reconcile_uncertain"
 		s.verifyAndCompleteAttempt(scope, taskID, a.ID, node, a.ReusedSourceSession, status, ExecutionHandle{ExternalSessionID: a.ExternalSessionID}, alloc, a.AdoptedBaseline, a.HasAdoptedBaseline)
 		return s.GetTask(ctx, scope, taskID)
 	}
@@ -2220,8 +2426,17 @@ func (s *Service) computeAllowedActions(t Task) []string {
 		return actions
 	}
 	actions = append(actions, "request_evidence")
+	if t.canKeepWorkspace() {
+		actions = append(actions, "keep_workspace")
+	}
+	if s.canRestore(t) {
+		actions = append(actions, "restore_artifact")
+	}
 	if t.State == TaskDone || t.State == TaskFailed {
 		actions = append(actions, "reopen")
+		if t.State == TaskDone && t.project() {
+			actions = append(actions, "follow_up")
+		}
 		if t.State == TaskFailed {
 			actions = append(actions, "retry", "cancel")
 		}
@@ -2240,6 +2455,22 @@ func (s *Service) computeAllowedActions(t Task) []string {
 		actions = append(actions, "start")
 	}
 	actions = append(actions, "set_done_when", "propose_done_when", "move", "revise_plan", "skip", "cancel")
+	if t.project() && t.State != TaskTodo && t.State != TaskCanceling {
+		if t.Pause == nil {
+			actions = append(actions, "pause")
+		} else {
+			actions = append(actions, "resume")
+		}
+	}
+	if t.project() {
+		actions = append(actions, "set_priority")
+	}
+	if t.project() {
+		actions = append(actions, "edit_plan", "set_strategy")
+		if len(t.PlanHistory) > 0 {
+			actions = append(actions, "restore_plan")
+		}
+	}
 
 	hasLiveRunning := false
 	hasOwnerControl := false
@@ -2433,8 +2664,6 @@ func (s *Service) applyPlanStepEdit(
 	task *Task,
 	req TaskActionRequest,
 	stages []Stage,
-	now time.Time,
-	stopAttempt func(*Attempt),
 ) (Plan, []string, error) {
 	catalog, err := s.ListChoices(ctx, scope, "", "")
 	if err != nil {
@@ -2457,6 +2686,12 @@ func (s *Service) applyPlanStepEdit(
 	}
 
 	newPlan := cloneJSON(task.Plan)
+	// The review of a project moves along with the work, unless the request
+	// says itself what the review waits for.
+	followsWork := func(n PlanNode) bool {
+		return task.project() && req.Action == "revise_plan" && n.Kind == "review" && n.State == NodePending &&
+			!slices.ContainsFunc(req.Steps, func(st ActivationStep) bool { return strings.TrimSpace(st.ID) == n.ID })
+	}
 
 	removeSet := map[string]bool{}
 	for _, raw := range req.RemoveSteps {
@@ -2488,6 +2723,11 @@ func (s *Service) applyPlanStepEdit(
 				if label == "" {
 					label = "unnamed"
 				}
+				if task.project() {
+					return Plan{}, nil, codedErr(ErrGatePending, "review_protected",
+						fmt.Sprintf("cannot remove step %q: required check %q cannot be dropped", n.ID, label),
+						map[string]any{"node_id": n.ID, "gate_id": g.ID})
+				}
 				return Plan{}, nil, codedErr(ErrInvalidInput, "invalid_request",
 					fmt.Sprintf("cannot remove step %q: required check %q cannot be dropped", n.ID, label),
 					map[string]any{"node_id": n.ID, "gate_id": g.ID})
@@ -2507,7 +2747,7 @@ func (s *Service) applyPlanStepEdit(
 		}
 		var dependents []string
 		for _, n := range newPlan.Nodes {
-			if removeSet[n.ID] {
+			if removeSet[n.ID] || followsWork(n) {
 				continue
 			}
 			depends := false
@@ -2591,6 +2831,10 @@ func (s *Service) applyPlanStepEdit(
 			if st.DependsOn == nil {
 				st.DependsOn = slices.Clone(existing.DependsOn)
 			}
+			if st.Contracts == nil {
+				st.Contracts = slices.Clone(existing.Contracts)
+			}
+			st.Group = cmp.Or(st.Group, existing.Group)
 			if st.ExpectedOutputs == nil {
 				st.ExpectedOutputs = slices.Clone(existing.ExpectedOutputs)
 			}
@@ -2647,12 +2891,19 @@ func (s *Service) applyPlanStepEdit(
 		}
 		if idx < 0 {
 			newPlan.Nodes = append(newPlan.Nodes, converted)
+			newPlan.Edges = append(newPlan.Edges, inputEdges(converted.ID, st.Inputs)...)
 			addPlanStepEdges(&newPlan, converted.ID, converted.DependsOn)
 			continue
 		}
 		old := &newPlan.Nodes[idx]
+		if !keepAgent && old.unassigned() {
+			old.AssignmentReason = "" // Now somebody chose its agent.
+		}
+		old.Group = converted.Group
+		old.SideEffectRisk = old.SideEffectRisk || converted.SideEffectRisk
 		newModel := old.ModelID != converted.ModelID || old.Effort != converted.Effort
-		changed := planNodeChanged(*old, converted) || newModel || st.Laptop != "" && old.DeviceID != converted.DeviceID
+		changed := planNodeChanged(*old, converted) || newModel || st.Laptop != "" && old.DeviceID != converted.DeviceID ||
+			st.Inputs != nil || !slices.Equal(old.Contracts, converted.Contracts)
 		if !changed {
 			continue
 		}
@@ -2662,12 +2913,12 @@ func (s *Service) applyPlanStepEdit(
 		}
 		keptEdges := newPlan.Edges[:0]
 		for _, e := range newPlan.Edges {
-			if e.To == old.ID && !newDeps[e.From] {
+			if e.To == old.ID && (!newDeps[e.From] || st.Inputs != nil && e.Kind == EdgeInput) {
 				continue
 			}
 			keptEdges = append(keptEdges, e)
 		}
-		newPlan.Edges = keptEdges
+		newPlan.Edges = append(keptEdges, inputEdges(old.ID, st.Inputs)...)
 		addPlanStepEdges(&newPlan, old.ID, converted.DependsOn)
 		if old.Kind != converted.Kind {
 			old.Kind = converted.Kind
@@ -2686,23 +2937,50 @@ func (s *Service) applyPlanStepEdit(
 		}
 		if old.ProfileID != converted.ProfileID {
 			old.AccountRef, old.AccountLabel, old.AssignmentReason = "", "", "" // So did its account.
+			old.AccountAuto = false
+		}
+		if st.Laptop != "" {
+			old.DeviceAuto = false
 		}
 		old.ProfileID = converted.ProfileID
 		old.ChoiceID = converted.ChoiceID
 		old.DeviceID = converted.DeviceID
 		old.Checks = converted.Checks
-		for ai := range task.Attempts {
-			att := &task.Attempts[ai]
-			if att.NodeID == old.ID && (att.State == "running" || att.State == "queued" || att.State == "canceling") {
-				stopAttempt(att)
-			}
-		}
+		old.Contracts = converted.Contracts
 		if !changedSet[old.ID] {
 			changedSet[old.ID] = true
 			changedIDs = append(changedIDs, old.ID)
 		}
 	}
+	for _, r := range newPlan.Nodes {
+		if followsWork(r) {
+			newPlan.reviewAfterWork(r.ID, task.Plan)
+		}
+	}
 	return newPlan, changedIDs, nil
+}
+
+// reviewAfterWork lets the review of a changed plan wait for the new steps at
+// the end of the work, and no longer for steps that are gone.
+func (p *Plan) reviewAfterWork(review string, before Plan) {
+	r := &p.Nodes[findNodeIndex(p.Nodes, review)]
+	kept := r.DependsOn[:0:0]
+	for _, id := range r.DependsOn {
+		if findNodeIndex(p.Nodes, id) >= 0 {
+			kept = append(kept, id)
+		}
+	}
+	r.DependsOn = kept
+	had := reviewedWork(before)
+	for _, n := range p.Nodes {
+		if n.Kind != "work" || n.State == NodeSkipped || findNodeIndex(before.Nodes, n.ID) >= 0 && !had[n.ID] ||
+			ancestorNodes(*p, review)[n.ID] || ancestorNodes(*p, n.ID)[review] ||
+			slices.ContainsFunc(p.Nodes, func(o PlanNode) bool { return o.Kind == "work" && slices.Contains(o.DependsOn, n.ID) }) {
+			continue
+		}
+		r.DependsOn = append(r.DependsOn, n.ID)
+		addPlanStepEdges(p, review, []string{n.ID})
+	}
 }
 
 func requiredCheckKey(g StageGate) string {

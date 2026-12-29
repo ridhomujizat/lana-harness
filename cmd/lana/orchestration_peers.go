@@ -132,7 +132,7 @@ func (t *daemonPeerOrchTransport) SendCommits(ctx context.Context, deviceID stri
 	if err != nil {
 		return err
 	}
-	step := "commits/" + url.PathEscape(b.Project) + "/" + url.PathEscape(b.Attempt) + "/" + url.PathEscape(b.Commit)
+	step := "commits/" + url.PathEscape(b.Project) + "/" + url.PathEscape(b.Attempt) + "/" + url.PathEscape(b.Commit) + partQuery(b.Part)
 	body, err := t.client.OrchestrationStream(ctx, peer, http.MethodPut, step, r)
 	if err != nil {
 		return peerAnswer(err)
@@ -147,7 +147,7 @@ func (t *daemonPeerOrchTransport) SendProof(ctx context.Context, deviceID string
 	if err != nil {
 		return err
 	}
-	step := "proof/" + url.PathEscape(p.Project) + "/" + url.PathEscape(p.Attempt) + "/" + url.PathEscape(p.ID)
+	step := "proof/" + url.PathEscape(p.Project) + "/" + url.PathEscape(p.Attempt) + "/" + url.PathEscape(p.ID) + partQuery(p.Part)
 	body, err := t.client.OrchestrationStream(ctx, peer, http.MethodPut, step, r)
 	if err != nil {
 		return peerAnswer(err)
@@ -155,18 +155,40 @@ func (t *daemonPeerOrchTransport) SendProof(ctx context.Context, deviceID string
 	return body.Close()
 }
 
-func (t *daemonPeerOrchTransport) ReceiveCommits(ctx context.Context, deviceID, attemptID string) (io.ReadCloser, error) {
+// partQuery tells an up-to-date Lana which part of the file comes. An older one
+// ignores it and gets the whole file.
+func partQuery(p orchestration.FilePart) string {
+	if p.Digest == "" {
+		return ""
+	}
+	return fmt.Sprintf("?offset=%d&size=%d&digest=%s", p.Offset, p.Size, p.Digest)
+}
+
+func (t *daemonPeerOrchTransport) ReceivedPart(ctx context.Context, deviceID, project, attempt, digest string) (int64, error) {
 	peer, err := t.peerFor(ctx, deviceID)
 	if err != nil {
-		return nil, err
+		return 0, err
+	}
+	var out struct {
+		Received int64 `json:"received"`
+	}
+	step := "parts/" + url.PathEscape(project) + "/" + url.PathEscape(attempt) + "/" + url.PathEscape(digest)
+	err = t.client.Orchestration(ctx, peer, http.MethodGet, step, 10*time.Second, nil, &out)
+	return out.Received, peerAnswer(err)
+}
+
+func (t *daemonPeerOrchTransport) ReceiveCommits(ctx context.Context, deviceID, attemptID string, offset int64, tag string) (io.ReadCloser, int64, string, error) {
+	peer, err := t.peerFor(ctx, deviceID)
+	if err != nil {
+		return nil, 0, "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, commitTransferTimeout)
-	body, err := t.client.OrchestrationStream(ctx, peer, http.MethodGet, "attempts/"+url.PathEscape(attemptID)+"/commits", nil)
+	body, from, now, err := t.client.OrchestrationRange(ctx, peer, "attempts/"+url.PathEscape(attemptID)+"/commits", offset, tag)
 	if err != nil {
 		cancel()
-		return nil, peerAnswer(err)
+		return nil, 0, "", peerAnswer(err)
 	}
-	return &timedBody{ReadCloser: body, cancel: cancel}, nil
+	return &timedBody{ReadCloser: body, cancel: cancel}, from, now, nil
 }
 
 const commitTransferTimeout = 30 * time.Minute

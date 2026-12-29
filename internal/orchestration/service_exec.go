@@ -23,7 +23,7 @@ func (s *Service) PumpQueuedTasks(ctx context.Context) {
 	byScope := map[string][]Task{}
 	scopes := make([]string, 0)
 	for _, t := range active {
-		if t.State == TaskQueued || t.State == TaskRunning || t.State == TaskReviewing {
+		if t.Pause == nil && (t.State == TaskQueued || t.State == TaskRunning || t.State == TaskReviewing) {
 			sk := t.Scope.Key()
 			if _, ok := byScope[sk]; !ok {
 				scopes = append(scopes, sk)
@@ -32,12 +32,12 @@ func (s *Service) PumpQueuedTasks(ctx context.Context) {
 		}
 	}
 	ordered := s.admission.FairOrderScopes(scopes)
+	var queue []Task
 	for _, sk := range ordered {
-		scope, ok := parseScopeKey(sk)
-		if !ok {
-			continue
-		}
-		for _, t := range byScope[sk] {
+		queue = append(queue, byScope[sk]...)
+	}
+	for _, t := range queueOrder(queue, s.now()) {
+		if scope, ok := parseScopeKey(t.Scope.Key()); ok {
 			s.DispatchReadyNodes(ctx, scope, t.ID)
 		}
 	}
@@ -54,7 +54,7 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 	mu.Lock()
 
 	task, err := s.store.GetTask(ctx, scope.Key(), taskID)
-	if err != nil || !task.State.IsActive() || task.State == TaskCanceling || task.State == TaskNeedsInput || hasPendingDecision(task.Decisions, "plan_approval") {
+	if err != nil || !task.State.IsActive() || task.project() && task.State == TaskFailed || task.State == TaskCanceling || task.State == TaskNeedsInput || task.Pause != nil || hasPendingDecision(task.Decisions, "plan_approval") {
 		mu.Unlock()
 		return
 	}
@@ -126,6 +126,39 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 	now := s.now().UTC()
 	prevRev := task.Revision
 
+	if s.askMissingAssignments(ctx, &task, stages, catalog, &events, now) {
+		task.Revision++
+		task.UpdatedAt = now
+		task.AllowedActions = s.computeAllowedActions(task)
+		_, err := s.store.SaveTask(ctx, task, prevRev, events, nil)
+		if err != nil || task.State == TaskNeedsInput {
+			mu.Unlock()
+			return
+		}
+		prevRev, events = task.Revision, nil
+	}
+
+	if task.reuseUnchanged(&events, now) {
+		changed = true
+		// Steps that kept their result can be the last ones.
+		more, ferr := s.finishTask(ctx, &task, "", latestCandidate(task.Plan), stages, &events, now)
+		if ferr != nil || !more {
+			task.syncQuestions(stages, now)
+			task.Revision++
+			task.UpdatedAt = now
+			task.Progress = ComputeProgress(task.Plan)
+			task.AllowedActions = s.computeAllowedActions(task)
+			if ferr == nil {
+				_, ferr = s.store.SaveTask(ctx, task, prevRev, events, nil)
+			}
+			mu.Unlock()
+			if ferr == nil {
+				s.maybeCaptureProjectLearning(ctx, task)
+			}
+			return
+		}
+	}
+
 	// Track whether any work node has already claimed task.SourceSessionID so
 	// at most ONE compatible work step reuses the owner's pane (Round 2 Item B).
 	sourceClaimedBy := ""
@@ -146,17 +179,24 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 		}
 	}
 
-	for i := range task.Plan.Nodes {
+	for _, i := range task.startOrder() {
 		node := &task.Plan.Nodes[i]
 		if node.State != NodePending && node.State != NodeQueued {
 			continue
 		}
 		ready, waitReason := EvaluateNodeReadiness(task, node.ID, scopeTasksMap)
 		if !ready {
-			if node.Reason != waitReason {
-				node.Reason = waitReason
+			if node.Reason != waitReason || node.QueuedAt != nil {
+				node.Reason, node.QueuedAt = waitReason, nil // It takes no turn from others.
 				changed = true
 			}
+			continue
+		}
+		if node.waits(now) {
+			continue
+		}
+		if task.askAgain(node, &events, now) || task.askExternal(node, &events, now) {
+			changed = true
 			continue
 		}
 
@@ -172,6 +212,7 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 		if node.DeviceID == "local" {
 			node.DeviceID = s.LocalDeviceID()
 		}
+		catalog := s.stepCatalog(&task, node, stages, catalog)
 		var resolved ResolvedAssignment
 		var rerr error
 		if strings.TrimSpace(node.ProfileID) != "" {
@@ -219,7 +260,12 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 			if node.Pinned && node.ChoiceID != "" {
 				overrideChoice = node.ChoiceID
 			}
-			resolved, _, rerr = ResolveStageAssignment(rp, catalog, s.LocalDeviceID(), task.Brief+" "+node.Goal, overrideChoice, node.ChoiceID, node.AssignmentReason, fallback)
+			var others []AssignmentAlternative
+			resolved, others, rerr = ResolveStageAssignment(rp, catalog, s.LocalDeviceID(), task.Brief+" "+node.Goal, overrideChoice, node.ChoiceID, node.AssignmentReason, fallback)
+			resolved.explainFallback(&task, others)
+		}
+		if rerr == nil {
+			s.placeStep(ctx, &task, node, &resolved)
 		}
 		if rerr == nil && resolved.AccountMode == AccountModePinned && (resolved.DeviceID != s.LocalDeviceID() || (node.DeviceID != "" && node.DeviceID != s.LocalDeviceID())) {
 			rerr = fmt.Errorf("%s cannot send a pinned local account to another device. Choose a local executor", resolved.Executor)
@@ -271,6 +317,11 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 			resolved.Unavailable = "This project has no Git commit yet, so Lana cannot send it to another laptop."
 		}
 
+		if waits, isNew := task.waitForQuota(node, resolved, &events, now); waits {
+			changed = changed || isNew
+			continue
+		}
+
 		// Pinned unavailable tool or account NEVER silently falls back (REQ-OR-08, REQ-OR-29, AC-OR-01, AC-OR-22).
 		if !resolved.Available {
 			node.State = NodeNeedsInput
@@ -308,21 +359,29 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 
 		// Reserve scope + device compute capacity (REQ-OR-17, AC-OR-04).
 		attemptID := newID("att")
-		leaseKey := fmt.Sprintf("att:%s:%s:%s", scope.Key(), task.ID, attemptID)
+		leaseKey := attemptLease(scope, task.ID, attemptID)
 		isolateGit := settings.Git.IsolateWorktrees && task.Workspace != "" && (activeGitNodes > 0 || len(toLaunch) > 0)
-		wsKey := task.Workspace
+		wsKey, writes := task.Workspace, node.WritePaths
 		if isolateGit {
 			// Isolated Git worktrees don't conflict with sibling writers!
 			wsKey = ""
 		}
-		admitted, qReason := s.admission.TryAdmit(AdmissionLease{
+		awayOn := ""
+		if targetDevice != s.LocalDeviceID() && task.project() {
+			awayOn = targetDevice
+		}
+		if task.project() {
+			wsKey, writes = s.writeClaim(ctx, task, *node, settings.Git.IsolateWorktrees, targetDevice, remotePath)
+		}
+		admitted, qReason := s.admit(ctx, &task, node, AdmissionLease{
+			Device:        awayOn,
 			Key:           leaseKey,
 			ScopeKey:      scope.Key(),
 			TaskID:        task.ID,
 			NodeID:        node.ID,
 			Role:          role,
 			WorkspaceKey:  wsKey,
-			WritePaths:    node.WritePaths,
+			WritePaths:    writes,
 			IsCoordinator: role == RoleCoordinator,
 		})
 		if !admitted {
@@ -354,6 +413,11 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 		dispatchKey := fmt.Sprintf("dk:%s:%d:%s:%d", task.ID, task.PlanRevision, node.ID, seq)
 		leaseGen := int64(seq)
 
+		autoParts := task.autoParts(*node, resolved)
+		if task.project() {
+			startsOn(catalog, resolved)
+		}
+
 		// Record requested and resolved assignment with safe labels only (REQ-OR-30).
 		if resolved.AgentName != "" {
 			node.Assignee = resolved.AgentName
@@ -375,6 +439,7 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 		node.ModelID = resolved.ModelID
 		node.AccountLabel = resolved.AccountLabel
 		node.AccountRef = resolved.AccountRef
+		node.AccountAuto = task.project() && resolved.AccountMode == AccountModeAuto
 		node.DeviceID = targetDevice
 		node.AssignmentReason = resolved.Reason
 		node.State = NodeRunning
@@ -383,6 +448,7 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 			task.dropReviewQuestions(node.ID)
 		}
 		node.Reason = ""
+		node.RetryAt = nil
 		node.InputOwner = InputOwnerCoordinator
 
 		// Collect most recent failed check diagnostic for bounded repair (REQ-OR-14).
@@ -430,6 +496,8 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 			AccountLabel:         resolved.AccountLabel,
 			AccountRef:           resolved.AccountRef,
 			AssignmentReason:     resolved.Reason,
+			Auto:                 autoParts,
+			Paid:                 resolved.Paid,
 			ReusedSourceSession:  reuseSource,
 			InputOwner:           InputOwnerCoordinator,
 			Workspace:            task.Workspace,
@@ -447,6 +515,10 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 				}
 			}
 		}
+		att.Inputs = task.consumedInputs(*node)
+		att.InputKey = inputKey(*node, att.Inputs)
+		att.StepKey = stepKey(*node)
+		att.Recovery = node.Recovery
 		task.Attempts = append(task.Attempts, att)
 		if node.Kind == "review" {
 			task.State = TaskReviewing
@@ -469,6 +541,8 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 			"account_label":     att.AccountLabel, // safe label ONLY, never credentials/ref!
 			"device_id":         att.DeviceID,
 			"assignment_reason": att.AssignmentReason,
+			"effort":            att.Effort,
+			"auto":              att.Auto,
 			"dispatch_key":      att.DispatchKey,
 		}, now))
 		if targetDevice != s.LocalDeviceID() && remotePath == "" {
@@ -529,6 +603,7 @@ func (s *Service) DispatchReadyNodes(ctx context.Context, scope Scope, taskID st
 				spec.node.Role = RoleReviewer
 			}
 			task.workerPrompt(&spec.node)
+			spec.node.Instructions += s.knowledgeFor(s.rootContext(), task, spec.node)
 			if l, ok := spec.adapter.(*linkedLaptop); ok {
 				l.node = spec.node
 				s.runLinkedNodeAttempt(spec.runCtx, spec.cancel, task, spec.assignment, l, spec.leaseKey, spec.priorDiag)
@@ -597,7 +672,12 @@ func (s *Service) runLocalNodeAttempt(
 		inputRefs = append([]string{strings.TrimSpace(string(sha))}, inputRefs...)
 	}
 	isolate := !att.ReusedSourceSession && settings.Git.IsolateWorktrees && taskSnapshot.Workspace != "" && (len(taskSnapshot.DoneWhen) > 0 || len(taskSnapshot.Plan.Nodes) > 1 || len(inputRefs) > 0)
-	repos := s.workspace.rootNames(runCtx, taskSnapshot.Workspace)
+	repos, err := s.workspace.roots(runCtx, taskSnapshot.Workspace)
+	if err != nil {
+		releaseLease()
+		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{State: "failed", Error: "workspace setup failed: " + err.Error(), notStarted: true}, "", "")
+		return
+	}
 	var stepRepos []string
 	if len(repos) > 0 {
 		// A step never works in the owner's own repositories. The lead only reads.
@@ -612,6 +692,7 @@ func (s *Service) runLocalNodeAttempt(
 		isolate, stepRepos = true, taskSnapshot.stepRepos(node, repos)
 	}
 	var alloc WorktreeAllocation
+	earlier := s.resumable(runCtx, taskSnapshot, node, att, adapter)
 	var adoptedBaseline map[string]string
 	hasAdoptedBaseline := false
 	if taskSnapshot.Workspace != "" && s.workspace != nil {
@@ -632,7 +713,7 @@ func (s *Service) runLocalNodeAttempt(
 					releaseLease()
 					s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{
 						State: "failed",
-						Error: "capture dirty baseline failed: " + berr.Error(),
+						Error: "capture dirty baseline failed: " + berr.Error(), notStarted: true,
 					}, "", "")
 					return
 				}
@@ -646,6 +727,12 @@ func (s *Service) runLocalNodeAttempt(
 				BaseRef:       baseRef,
 				StartRef:      baseRef,
 			}
+		} else if earlier != nil {
+			alloc = WorktreeAllocation{
+				WorkspacePath: taskSnapshot.Workspace, WorktreePath: earlier.WorktreePath, Branch: earlier.WorktreeBranch,
+				BaseRef: earlier.BaseRef, StartRef: s.workspace.CommitSHA(runCtx, earlier.WorktreePath),
+				IsGit: true, Isolated: true, TaskOwned: true,
+			}
 		} else {
 			var err error
 			alloc, err = s.workspace.PrepareWorkspaceWithInputs(withRepos(runCtx, stepRepos), taskSnapshot.Workspace, taskSnapshot.ID, node.ID, isolate, inputRefs)
@@ -658,11 +745,16 @@ func (s *Service) runLocalNodeAttempt(
 				}
 				s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{
 					State: "failed",
-					Error: "workspace setup failed: " + err.Error(),
+					Error: "workspace setup failed: " + err.Error(), notStarted: true,
 				}, "", "")
 				return
 			}
 		}
+	}
+
+	startRef := alloc.StartRef
+	if earlier != nil {
+		startRef = earlier.StartRef // Its worktree already holds the work of that try.
 	}
 
 	// For independent review nodes, assemble actual combined candidate evidence
@@ -675,7 +767,7 @@ func (s *Service) runLocalNodeAttempt(
 		if len(taskSnapshot.DoneWhen) > 0 {
 			// Checks can end review before Start, including a new merge of unchanged inputs.
 			if alloc.TaskOwned {
-				s.recordAttemptHandle(scope, taskSnapshot.ID, att.ID, node.ID, "", alloc.WorktreePath, alloc.Branch, true, alloc.BaseRef, nil, false)
+				s.recordAttemptHandle(scope, taskSnapshot.ID, att.ID, node.ID, "", alloc.WorktreePath, alloc.Branch, true, alloc.BaseRef, startRef, nil, false)
 			}
 			ref, ok := s.prepareReview(runCtx, &taskSnapshot, node, att, alloc)
 			if !ok {
@@ -732,6 +824,7 @@ func (s *Service) runLocalNodeAttempt(
 		Effort:             att.Effort,
 		AccountRef:         assignment.AccountRef,
 		AccountLabel:       assignment.AccountLabel,
+		Paid:               assignment.Paid,
 		DeviceID:           s.LocalDeviceID(),
 		Title:              node.Title,
 		Goal:               node.Goal,
@@ -746,11 +839,22 @@ func (s *Service) runLocalNodeAttempt(
 		AdoptedByCaller:    att.ReusedSourceSession && node.AdoptedCallerSession,
 		PriorDiagnostic:    RedactSensitive(priorDiag),
 		ContextRefs:        ctxRefs,
+		PlanRevision:       att.PlanRevision,
+		Inputs:             att.Inputs,
+		Checkpoint:         node.ResumeRef,
+	}
+	if earlier != nil {
+		execReq.ConversationID, execReq.ResumeSessionID = earlier.ConversationID, earlier.ConversationID
+	} else if c, ok := adapter.(conversations); ok && c.ResumesConversation() && taskSnapshot.project() && node.Kind == "work" && !att.ReusedSourceSession {
+		execReq.ConversationID = newConversationID()
+	}
+	if execReq.ConversationID != "" {
+		s.recordConversation(scope, taskSnapshot.ID, att.ID, execReq.ConversationID)
 	}
 
 	if linked && !alloc.TaskOwned {
 		releaseLease()
-		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{State: "failed", Error: "a step on another laptop needs its own Git worktree"}, "", "")
+		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{State: "failed", Error: "a step on another laptop needs its own Git worktree", notStarted: true}, "", "")
 		return
 	}
 	if node.leadOnly() && !linked {
@@ -758,19 +862,26 @@ func (s *Service) runLocalNodeAttempt(
 	} else if linked {
 		// The other laptop collects the proof. A restart from here on finds the
 		// worktree again and asks that laptop for the result.
-		s.recordAttemptHandle(scope, taskSnapshot.ID, att.ID, node.ID, "", alloc.WorktreePath, alloc.Branch, alloc.TaskOwned, alloc.BaseRef, nil, false)
+		s.recordAttemptHandle(scope, taskSnapshot.ID, att.ID, node.ID, "", alloc.WorktreePath, alloc.Branch, alloc.TaskOwned, alloc.BaseRef, startRef, nil, false)
 	} else if err := s.prepareEvidence(&execReq, taskSnapshot); err != nil {
 		releaseLease()
-		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{State: "failed", Error: err.Error()}, alloc.WorktreePath, alloc.BaseRef)
+		s.completeAttempt(scope, taskSnapshot.ID, att.ID, node.ID, ExecutionStatus{State: "failed", Error: err.Error(), notStarted: true}, alloc.WorktreePath, alloc.BaseRef)
 		return
 	}
 	if runCtx.Err() != nil {
 		return
 	}
+	s.beforeStep(runCtx, taskSnapshot, node, att, alloc, &execReq)
 	closeLog := func() {}
 	if !att.ReusedSourceSession {
 		if log := s.evidence.newWorkerLog(att.ID); log != nil {
 			execReq.Log = log
+			log.seen = func(text string) {
+				if p := readProgress(text, s.now().UTC()); p != nil {
+					s.progress.Store(att.ID, p)
+				}
+			}
+			defer s.progress.Delete(att.ID)
 			closeLog = log.Close
 			defer log.Close()
 		}
@@ -790,7 +901,7 @@ func (s *Service) runLocalNodeAttempt(
 
 	// Record external session handle, persisted adopted baseline (Point 3),
 	// and emit attempt.session_bound event BEFORE consuming progress.
-	s.recordAttemptHandle(scope, taskSnapshot.ID, att.ID, node.ID, handle.ExternalSessionID, alloc.WorktreePath, alloc.Branch, alloc.TaskOwned, alloc.BaseRef, adoptedBaseline, hasAdoptedBaseline)
+	s.recordAttemptHandle(scope, taskSnapshot.ID, att.ID, node.ID, handle.ExternalSessionID, alloc.WorktreePath, alloc.Branch, alloc.TaskOwned, alloc.BaseRef, startRef, adoptedBaseline, hasAdoptedBaseline)
 
 	live := &liveAttempt{
 		attemptID:          att.ID,
@@ -820,6 +931,7 @@ func (s *Service) runLocalNodeAttempt(
 	if waitErr != nil {
 		if runCtx.Err() != nil {
 			// Check if task was canceled vs daemon shutdown.
+			s.waitStopped(adapter, handle) // The slot stays taken until the process is gone.
 			if cur, gerr := s.store.GetTask(context.Background(), scope.Key(), taskSnapshot.ID); gerr == nil && cur.State == TaskCanceled {
 				return
 			}
@@ -833,7 +945,11 @@ func (s *Service) runLocalNodeAttempt(
 		}
 	}
 
-	releaseLease()
+	if taskSnapshot.project() && !alloc.IsGit {
+		status.release = releaseLease // No other step may write here before the outputs are stored.
+	} else {
+		releaseLease()
+	}
 	s.verifyAndCompleteAttempt(scope, taskSnapshot.ID, att.ID, node, att.ReusedSourceSession, status, handle, alloc, adoptedBaseline, hasAdoptedBaseline)
 }
 
@@ -861,6 +977,7 @@ func (s *Service) verifyAndCompleteAttempt(
 	workBranch := alloc.Branch
 	origBaseRef := alloc.BaseRef
 	bgCtx = s.collectLocalEvidence(bgCtx, scope, taskID, attemptID, node.ID, &status, workDir, alloc.WorkspacePath)
+	s.afterStep(scope, taskID, node, alloc, workDir, &status)
 
 	if status.State == "completed" {
 		if workDir != "" && s.workspace != nil {
@@ -891,7 +1008,7 @@ func (s *Service) verifyAndCompleteAttempt(
 						if candAlloc.TaskOwned {
 							workDir = candAlloc.WorktreePath
 							workBranch = candAlloc.Branch
-							s.recordAttemptHandle(scope, taskID, attemptID, node.ID, handle.ExternalSessionID, workDir, workBranch, true, origBaseRef, adoptedBaseline, hasAdoptedBaseline)
+							s.recordAttemptHandle(scope, taskID, attemptID, node.ID, handle.ExternalSessionID, workDir, workBranch, true, origBaseRef, "", adoptedBaseline, hasAdoptedBaseline)
 						}
 						if candSHA != "" {
 							status.CandidateRef = candSHA
@@ -916,14 +1033,24 @@ func (s *Service) verifyAndCompleteAttempt(
 					status.CandidateRef = s.workspace.HeadSHA(bgCtx, workDir)
 				}
 				if len(status.ChangedFiles) == 0 {
-					status.ChangedFiles, _ = s.workspace.ChangedFiles(bgCtx, workDir, origBaseRef)
+					var cerr error
+					if status.ChangedFiles, cerr = s.workspace.ChangedFiles(bgCtx, workDir, origBaseRef); cerr != nil {
+						status.State = "failed" // Nobody can tell whether it stayed in its files.
+						status.Error = "read the changed files failed: " + cerr.Error()
+					}
 				}
 				// Verify edits stayed within declared scope paths.
 				outOfScope := InspectScope(status.ChangedFiles, node.ScopePaths)
 				if len(outOfScope) > 0 {
 					outOfScope = s.withoutInheritedFiles(bgCtx, scope, taskID, node, alloc, workDir, outOfScope)
 				}
-				if len(outOfScope) > 0 {
+				if len(outOfScope) > 0 && status.confirmed && alloc.TaskOwned && s.leaveOut(bgCtx, scope, taskID, node, alloc, workDir, origBaseRef, outOfScope, &status) {
+					status.accept("Lana left out " + strings.Join(outOfScope, ", ") + ", which is outside the files of this step")
+				} else if len(outOfScope) > 0 && status.confirmed {
+					// The action stays done, but these files do not go into the project.
+					status.CandidateRef, status.ChangedFiles = cmp.Or(origBaseRef, status.CandidateRef), nil
+					status.accept("Lana left out its files, because it changed " + strings.Join(outOfScope, ", "))
+				} else if len(outOfScope) > 0 {
 					status.State = "failed"
 					status.Error = fmt.Sprintf("out-of-scope edits detected: %s", strings.Join(outOfScope, ", "))
 				}
@@ -936,16 +1063,25 @@ func (s *Service) verifyAndCompleteAttempt(
 		}
 		_, asks := parseQuestion(status.Summary)
 		asks = asks && node.Kind == "work" && !reusedSource
+		if scope.Kind == ScopeProject && node.Kind == "work" && status.State == "completed" && !asks {
+			s.checkStepResult(bgCtx, &status, node, alloc, workDir)
+			if status.confirmed && status.State == "failed" {
+				status.accept(status.Error)
+			}
+		}
+		rejects := status.Result != nil && status.Result.Outcome == OutcomeInvalidInput
 		// Run automated verification checks independently (never trust worker self-report alone!).
 		// The work of a step that asks is not finished, so its checks come later.
-		if status.State == "completed" && !asks {
+		if status.State == "completed" && !asks && !rejects {
 			for _, g := range node.Checks {
 				if g.Kind == "automated_check" && strings.TrimSpace(g.Command) != "" {
 					res := s.workspace.RunVerificationCommand(bgCtx, workDir, g.Command, 2*time.Minute)
 					if status.collected != nil {
 						status.collected.runtime(g.Name, res.evidenceOutput)
 					}
-					if !res.Passed {
+					if !res.Passed && status.confirmed {
+						status.accept(fmt.Sprintf("the check %q failed (exit %d)", g.Name, res.ExitCode))
+					} else if !res.Passed {
 						status.State = "failed"
 						status.Error = fmt.Sprintf("verification check %q failed (exit %d): %s", g.Name, res.ExitCode, res.Output)
 						break
@@ -955,6 +1091,13 @@ func (s *Service) verifyAndCompleteAttempt(
 		}
 	}
 	_ = workBranch
+	if scope.Kind == ScopeProject && (status.State == "canceled" || status.State == "failed" && errorCode(status, s.now()) != CodeOutOfScope) {
+		status.checkpoint = s.checkpoint(bgCtx, taskID, node, workDir, origBaseRef, alloc.TaskOwned)
+	}
+	s.keepOutputs(scope, taskID, node, alloc, workDir, &status)
+	if status.release != nil {
+		status.release()
+	}
 	s.completeAttempt(scope, taskID, attemptID, node.ID, status, workDir, origBaseRef)
 }
 
@@ -1042,7 +1185,9 @@ func (s *Service) runRemoteNodeAttempt(
 	if err != nil {
 		// A refusal is an answer: nothing runs there, so a cancel can settle here.
 		dispatched = !errors.Is(err, ErrForbidden)
-		s.markRemoteDisconnectedOrFailed(scope, taskID, att.ID, node.ID, false, err.Error())
+		// Without an answer the laptop may already work, so Tick asks it first.
+		unknown := dispatched && !errors.Is(err, ErrNotFound) && scope.Kind == ScopeProject
+		s.markRemoteDisconnectedOrFailed(scope, taskID, att.ID, node.ID, unknown, err.Error())
 		return
 	}
 
@@ -1051,7 +1196,16 @@ func (s *Service) runRemoteNodeAttempt(
 		_, _ = s.ReconcileRemoteAttempt(ctx, scope, taskID, att.ID)
 	}
 
-	// 3. Observe remote receipt until completion, cancellation or disconnect (AC-OR-20).
+	s.followRemote(ctx, scope, taskID, node, att, remoteWorkspace, receipt, releaseLease)
+}
+
+// followRemote watches the receipt until completion, cancellation or
+// disconnect (AC-OR-20).
+func (s *Service) followRemote(ctx context.Context, scope Scope, taskID string, node PlanNode, att Attempt, remoteWorkspace string, receipt RemoteAttemptReceipt, releaseLease func()) {
+	peers := s.peerTransport()
+	if peers == nil {
+		return
+	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -1138,10 +1292,26 @@ func (s *Service) ReconcileRemoteAttempt(ctx context.Context, scope Scope, taskI
 		return task, nil // Its own waiter asks until the laptop is back.
 	}
 	receipt, err := peers.AttemptStatus(ctx, att.DeviceID, att.ID)
+	if errors.Is(err, ErrNotFound) && task.project() {
+		// The step never reached the laptop, so another try cannot run twice.
+		s.markRemoteDisconnectedOrFailed(scope, taskID, att.ID, att.NodeID, false, "The step did not arrive: the laptop is offline or lost the connection.")
+		return s.GetTask(ctx, scope, taskID)
+	}
 	if err != nil {
 		return task, codedErr(ErrDeviceOffline, "device_offline", err.Error(), nil)
 	}
 	if receipt.State == "running" || receipt.State == "accepted" {
+		if i := findNodeIndex(task.Plan.Nodes, att.NodeID); i >= 0 && att.Disconnected && task.project() && s.markRemoteBack(scope, taskID, att.ID, att.NodeID) {
+			node, back := task.Plan.Nodes[i], *att
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				s.adoptSlot(task, node, back)
+				release := sync.OnceFunc(func() { s.admission.Release(attemptLease(scope, taskID, back.ID)) })
+				defer release()
+				s.followRemote(s.rootContext(), scope, taskID, node, back, receipt.WorkspacePath, receipt, release)
+			}()
+		}
 		return task, nil
 	}
 	if receipt.Generation < att.LeaseGeneration {
@@ -1164,6 +1334,18 @@ func (s *Service) ReconcileRemoteAttempt(ctx context.Context, scope Scope, taskI
 func (s *Service) settleRemoteCancel(ctx context.Context, scope Scope, cur Task, attemptID, nodeID string) (Task, error) {
 	prevRev := cur.Revision
 	now := s.now().UTC()
+	if i := slices.IndexFunc(cur.Attempts, func(a Attempt) bool { return a.ID == attemptID && a.State == "canceling" }); i >= 0 && cur.State != TaskCanceling && cur.State != TaskCanceled {
+		// A pause stopped it, so its step goes on later.
+		stages, _, _ := s.resolveStagesForScope(ctx, scope, cur.BoardID)
+		var events []Event
+		cur.stopConfirmed(i, "", stages, &events, now)
+		cur.Revision++
+		cur.UpdatedAt = now
+		_, err := s.store.SaveTask(ctx, cur, prevRev, events, nil)
+		cur.AllowedActions = s.computeAllowedActions(cur)
+		cur.NormalizeSlices()
+		return cur, err
+	}
 	for i := range cur.Attempts {
 		if cur.Attempts[i].ID == attemptID {
 			cur.Attempts[i].State = "canceled"
@@ -1238,6 +1420,10 @@ func (s *Service) markRemoteDisconnectedOrFailed(scope Scope, taskID, attemptID,
 			task.Plan.Nodes[nIdx].Reason = reason
 		}
 	}
+	if task.project() && !disconnected {
+		s.remoteUnavailable(ctx, &task, attemptID, nodeID, reason, prevRev, now)
+		return
+	}
 	evType := "attempt.failed"
 	if disconnected {
 		evType = "attempt.disconnected"
@@ -1254,7 +1440,7 @@ func (s *Service) markRemoteDisconnectedOrFailed(scope Scope, taskID, attemptID,
 	_, _ = s.store.SaveTask(ctx, task, prevRev, []Event{ev}, nil)
 }
 
-func (s *Service) recordAttemptHandle(scope Scope, taskID, attemptID, nodeID, externalSessionID, worktreePath, worktreeBranch string, taskOwned bool, baseRef string, adoptedBaseline map[string]string, hasAdoptedBaseline bool) {
+func (s *Service) recordAttemptHandle(scope Scope, taskID, attemptID, nodeID, externalSessionID, worktreePath, worktreeBranch string, taskOwned bool, baseRef, startRef string, adoptedBaseline map[string]string, hasAdoptedBaseline bool) {
 	ctx := context.Background()
 	mu := s.scopeMutex(scope.Key())
 	mu.Lock()
@@ -1277,6 +1463,9 @@ func (s *Service) recordAttemptHandle(scope Scope, taskID, attemptID, nodeID, ex
 			task.Attempts[i].TaskOwnedWorktree = taskOwned
 			if baseRef != "" {
 				task.Attempts[i].BaseRef = baseRef
+			}
+			if startRef != "" {
+				task.Attempts[i].StartRef = startRef
 			}
 			if hasAdoptedBaseline {
 				task.Attempts[i].HasAdoptedBaseline = true
@@ -1405,6 +1594,7 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 			}
 		}
 		events = append(events, taskEvent(scope, task, "attempt.superseded_result", "system", map[string]any{"attempt_id": attemptID}, now))
+		task.settlePause(&events, now)
 		task.Revision++
 		task.UpdatedAt = now
 		task.Progress = ComputeProgress(task.Plan)
@@ -1416,7 +1606,9 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 		}
 		s.evidence.cleanupAttempt(task.ID, att.ID)
 		mu.Unlock()
-		s.releaseRemoteEvidence(ctx, *att)
+		if status.returned() {
+			s.releaseRemoteEvidence(ctx, *att)
+		}
 		if dispatchNext && !s.disableAutoExec {
 			s.DispatchReadyNodes(ctx, scope, task.ID)
 		}
@@ -1428,6 +1620,19 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 	// Enforce exactly-once completion: if this attempt already reached a
 	// terminal state, ignore duplicate completions (Round 2 Item E).
 	if att.State != "running" && att.State != "queued" && att.State != "canceling" {
+		mu.Unlock()
+		return
+	}
+	if att.State == "canceling" && (status.State != "completed" || att.stoppedByHand()) {
+		// After a pause, a result that was already there still counts.
+		stages, _, _ := s.resolveStagesForScope(ctx, scope, task.BoardID)
+		task.stopConfirmed(attIdx, status.checkpoint, stages, &events, now)
+		task.Revision++
+		task.UpdatedAt = now
+		task.AllowedActions = s.computeAllowedActions(task)
+		if _, err := s.store.SaveTask(ctx, task, prevRev, events, nil); err == nil {
+			s.evidence.cleanupAttempt(task.ID, attemptID)
+		}
 		mu.Unlock()
 		return
 	}
@@ -1449,13 +1654,21 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 		return
 	}
 
+	task.recordOriginals(status.originals, now)
 	task.acceptEvidence(att, &status, now)
 	if status.collected != nil {
 		events = append(events, taskEvent(scope, task, "evidence.collected", "system", map[string]any{"attempt_id": att.ID, "count": len(status.collected.Items), "errors": att.EvidenceErrors}, now))
 	}
+	if i := findNodeIndex(task.Plan.Nodes, nodeID); i >= 0 && task.project() && task.Plan.Nodes[i].Kind == "work" && status.State == "completed" && !status.checked {
+		if _, asks := parseQuestion(status.Summary); !asks {
+			// This result was checked elsewhere, so its files stay reported.
+			s.checkStepResult(ctx, &status, task.Plan.Nodes[i], WorktreeAllocation{}, "")
+		}
+	}
 	att.Usage = status.Usage
 	att.Summary = RedactSensitive(status.Summary)
 	att.Error = RedactSensitive(status.Error)
+	att.Result, att.ErrorCode = status.Result, errorCode(status, now)
 	if att.CandidateRef != "" && len(task.DoneWhen) > 0 && status.State == "completed" {
 		if idx := findNodeIndex(task.Plan.Nodes, nodeID); idx >= 0 && task.Plan.Nodes[idx].Kind == "review" {
 			if status.CandidateRef == "" || worktreePath == "" {
@@ -1488,25 +1701,50 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 	if nIdx >= 0 && task.Plan.Nodes[nIdx].Kind == planNodeKind && (outcome == "completed" || outcome == "failed" && status.Error != restartInterruption) {
 		outcome = "planned"
 	}
+	rejected := task.project() && task.State == TaskFailed
+	stageID, reason, asked := task.StageID, task.Reason, len(task.Decisions)
 	var question stepQuestion
 	if nIdx >= 0 {
 		switch n := task.Plan.Nodes[nIdx]; {
 		case n.Kind == answerNodeKind && status.Error != restartInterruption:
 			outcome = "answered"
+		case n.Kind == "work" && outcome == "completed" && status.Result != nil && status.Result.Outcome == OutcomeInvalidInput:
+			outcome = "input_rejected"
+			att.NotActed = n.SideEffectRisk && status.Result.Acted != nil && !*status.Result.Acted
 		case n.Kind == "work" && outcome == "completed" && !att.ReusedSourceSession && att.Executor != ownerExecutor:
 			// An agent in the owner's own pane asks the owner there.
 			if q, ok := parseQuestion(status.Summary); ok {
 				question, outcome = q, "asked"
+				att.NotActed = n.SideEffectRisk && q.Acted != nil && !*q.Acted
 			}
 		}
 	}
 
+	if nIdx >= 0 && task.project() && status.State == "failed" && transportFailure(*att) {
+		// A review, a plan or an answer that lost its connection says nothing yet.
+		n := &task.Plan.Nodes[nIdx]
+		if n.Kind != "work" && !n.SideEffectRisk && s.recoverStep(ctx, &task, n, att, 0, settings, stages, &events, now) {
+			outcome = "reconnect"
+		}
+	}
+
 	switch outcome {
+	case "reconnect":
+		att.State, att.ReconciliationStatus = "failed", "reconciled"
+		if task.State == TaskReviewing {
+			task.State = TaskQueued
+		}
+		dispatchNext = true
+
 	case "planned":
 		dispatchNext = s.finishPlanning(ctx, scope, &task, attIdx, status, stages, &events, now)
 
 	case "asked":
 		s.askQuestion(ctx, &task, &task.Plan.Nodes[nIdx], att, question, settings, &events, now)
+		dispatchNext, _ = s.finishTask(ctx, &task, nodeID, status.CandidateRef, stages, &events, now)
+
+	case "input_rejected":
+		s.rejectInput(ctx, &task, nIdx, att, *status.Result.InputProblem, settings, stages, &events, now)
 		dispatchNext, _ = s.finishTask(ctx, &task, nodeID, status.CandidateRef, stages, &events, now)
 
 	case "answered":
@@ -1733,6 +1971,11 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 			node.State = NodePassed
 			node.ResumeRef = ""
 			node.RetryNote = ""
+			node.Recovery = ""
+			if task.staleInputs(*node, *att) && !task.reconciled(att.ID, "approve") {
+				// The result is kept, but an input changed while it was made.
+				node.State, node.Recheck = NodePending, true
+			}
 			if node.Kind == "review" && len(task.DoneWhen) > 0 {
 				node.Reason = att.Summary
 			} else {
@@ -1742,32 +1985,14 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 			node.CandidateRef = status.CandidateRef
 			node.Outputs = sanitizeOutputs(status.Outputs)
 
-			// Record produced artifacts for any expected outputs or summary.
-			for _, outName := range node.ExpectedOutputs {
-				val := ""
-				if v, ok := status.Outputs[outName]; ok {
-					val = fmt.Sprint(v)
-				} else if att.Summary != "" {
-					val = att.Summary
-				}
-				if strings.TrimSpace(val) != "" {
-					task.Artifacts = append(task.Artifacts, Artifact{
-						ID:           newID("art"),
-						TaskID:       task.ID,
-						ScopeKey:     scope.Key(),
-						Name:         outName,
-						Kind:         "output",
-						ProducerNode: node.ID,
-						AttemptID:    att.ID,
-						Version:      1,
-						CandidateRef: status.CandidateRef,
-						Summary:      RedactSensitive(val),
-						Valid:        true,
-						CreatedAt:    now,
-					})
-				}
+			if node.Kind == "work" || len(node.ExpectedOutputs) > 0 {
+				task.recordOutputs(node, att, status, now)
 			}
 			// Record passing automated checks & independent review check records.
+			reviewer, observed := "runtime", ""
+			if status.confirmed && status.accepted != "" {
+				reviewer, observed = "owner", RedactSensitive(att.Summary) // The owner's word counts, not the check.
+			}
 			for _, g := range node.Checks {
 				if g.Kind == "automated_check" && (node.Kind != "review" || len(task.DoneWhen) == 0) {
 					task.Checks = append(task.Checks, CheckRecord{
@@ -1778,9 +2003,10 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 						GateID:       g.ID,
 						Kind:         g.Kind,
 						Name:         g.Name,
-						Reviewer:     "runtime",
+						Reviewer:     reviewer,
 						Status:       "passed",
 						CandidateRef: status.CandidateRef,
+						Observed:     observed,
 						CreatedAt:    now,
 					})
 				}
@@ -1856,13 +2082,14 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 			}
 			totalAttempts := 0
 			for _, a := range task.Attempts {
-				if ended, _ := quotaReached(a.Error, now); a.NodeID == node.ID && a.Error != restartInterruption && !ended {
+				if ended, _ := quotaReached(a.Error, now); a.NodeID == node.ID && a.Error != restartInterruption && a.ErrorCode != CodeInvalidInput && !ended {
 					totalAttempts++
 				}
 			}
 			maxTotal := 1 + retryLimit + maxHandoffs
 
-			if node.SideEffectRisk {
+			att.NotActed = task.project() && node.SideEffectRisk && status.notStarted
+			if node.SideEffectRisk && !att.NotActed {
 				// Never auto-retry uncertain side effects (REQ-OR-14).
 				node.State = NodeNeedsInput
 				node.Reason = diag
@@ -1877,10 +2104,16 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 					Status:    "pending",
 					CreatedAt: now,
 				}
+				if task.project() { // The answer can be lost after the action went out.
+					att.State, att.ReconciliationStatus = "uncertain", "uncertain"
+					dec.AttemptID, dec.Choices = att.ID, []string{"approve", "retry", "cancel"}
+				}
 				task.Decisions = append(task.Decisions, dec)
 				task.State = TaskNeedsInput
 				task.ReturnStageID = task.StageID
 				task.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
+			} else if noQuota && s.quotaAlternative(ctx, &task, node, att, quotaBack, stages, &events, now) {
+				dispatchNext = true
 			} else if noQuota {
 				node.State = NodeNeedsInput
 				dec := askQuota(&task, node, att.ID, diag, quotaBack, now)
@@ -1891,6 +2124,16 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 				task.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
 				task.Reason = dec.Reason
 				events = append(events, taskEvent(scope, task, "decision.requested", "system", map[string]any{"decision_id": dec.ID, "node_id": node.ID}, now))
+			} else if task.project() && node.Kind == "work" {
+				if status.checkpoint != "" {
+					att.Checkpoint, node.ResumeRef = status.checkpoint, status.checkpoint
+				}
+				if s.recoverStep(ctx, &task, node, att, retryLimit, settings, stages, &events, now) {
+					dispatchNext = true
+				} else {
+					task.escalate(node.ID, att.ID, totalAttempts, diag, stages, &events, now)
+					dispatchNext = true // Other branches go on.
+				}
 			} else if node.RetryCount < retryLimit {
 				// Same-worker repair retry with exact redacted diagnostic (REQ-OR-14).
 				node.RetryCount++
@@ -1930,7 +2173,15 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 		}
 	}
 
+	if rejected { // The owner ended the task. This late result only stays on its step.
+		task.State, task.StageID, task.Reason, task.Decisions = TaskFailed, stageID, reason, task.Decisions[:asked]
+	}
+	task.settlePause(&events, now)
 	task.syncQuestions(stages, now)
+	if task.project() && task.State != TaskNeedsInput {
+		dispatchNext = true // The other branches do not wait for this step.
+	}
+	task.trackUsage()
 	task.Revision++
 	task.UpdatedAt = now
 	task.Progress = ComputeProgress(task.Plan)
@@ -1942,7 +2193,9 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 	}
 	s.evidence.cleanupAttempt(task.ID, att.ID)
 	mu.Unlock()
-	s.releaseRemoteEvidence(ctx, *att)
+	if status.returned() {
+		s.releaseRemoteEvidence(ctx, *att)
+	}
 
 	if task.State == TaskDone {
 		s.maybeCaptureProjectLearning(ctx, task)
@@ -2124,6 +2377,7 @@ func (s *Service) ReconcileOnStartup(ctx context.Context) error {
 				// Still alive on executor (e.g. Workbench pane alive in core):
 				// reattach a single live waiter so it finishes cleanly!
 				att.ReconciliationStatus = "reconciled"
+				s.adoptSlot(cur, node, *att)
 				events = append(events, taskEvent(scope, cur, "attempt.reattached", "system", map[string]any{"attempt_id": att.ID, "external_session_id": att.ExternalSessionID}, now))
 				changed = true
 				taskWatch = append(taskWatch, runningWork{
@@ -2145,7 +2399,15 @@ func (s *Service) ReconcileOnStartup(ctx context.Context) error {
 				// Native agent turn unfinished, headless CLI process gone, or adapter
 				// unavailable after restart: NEVER leave "running" without a live waiter!
 				isSideEffect := nIdx >= 0 && cur.Plan.Nodes[nIdx].SideEffectRisk
-				if isSideEffect || st.Uncertain {
+				kept := ""
+				if cur.project() && nIdx >= 0 {
+					kept = s.checkpoint(ctx, cur.ID, cur.Plan.Nodes[nIdx], att.WorktreePath, att.BaseRef, att.TaskOwnedWorktree)
+				}
+				if att.State == "canceling" && cur.State != TaskCanceling && !st.Uncertain {
+					cur.stopConfirmed(i, kept, stages, &events, now)
+					cleanupAttempts = append(cleanupAttempts, att.ID)
+					changed = true
+				} else if isSideEffect || st.Uncertain {
 					att.State = "uncertain"
 					att.ReconciliationStatus = "uncertain"
 					att.EndedAt = &now
@@ -2153,7 +2415,7 @@ func (s *Service) ReconcileOnStartup(ctx context.Context) error {
 						cur.Plan.Nodes[nIdx].State = NodeNeedsInput
 						cur.Plan.Nodes[nIdx].Reason = "daemon restarted while attempt was in flight; confirm status before continuing"
 					}
-					if !hasPendingDecision(cur.Decisions, "reconcile_uncertain") {
+					if d := cur.ownerQuestionAbout(att.NodeID); d == nil || d.Kind != "reconcile_uncertain" {
 						dec := Decision{
 							ID:        newID("dec"),
 							TaskID:    cur.ID,
@@ -2190,6 +2452,12 @@ func (s *Service) ReconcileOnStartup(ctx context.Context) error {
 						if interrupted < maxRestartInterruptions {
 							n.State = NodePending
 							n.Reason = "restarting after daemon restart"
+							if kept != "" {
+								att.Checkpoint, n.ResumeRef = kept, kept
+							}
+							if cur.project() {
+								n.Recovery = "Lana restarted while this step worked. " + goesOn(*n)
+							}
 							cur.State = TaskQueued
 							needsDispatch = true
 							events = append(events, taskEvent(scope, cur, "attempt.restarted_after_crash", "system", map[string]any{
@@ -2226,9 +2494,13 @@ func (s *Service) ReconcileOnStartup(ctx context.Context) error {
 		}
 
 		if changed {
+			cur.settlePause(&events, now)
+			cur.syncQuestions(stages, now)
+			needsDispatch = needsDispatch || cur.project() && cur.State != TaskNeedsInput
 			cur.Revision++
 			cur.UpdatedAt = now
 			cur.Progress = ComputeProgress(cur.Plan)
+			cur.trackUsage()
 			cur.AllowedActions = s.computeAllowedActions(cur)
 			if _, serr := s.store.SaveTask(ctx, cur, prevRev, events, nil); serr != nil {
 				mu.Unlock()
@@ -2297,6 +2569,18 @@ func restartInterruptions(attempts []Attempt, nodeID string) int {
 	return n
 }
 
+func attemptLease(scope Scope, taskID, attemptID string) string {
+	return fmt.Sprintf("att:%s:%s:%s", scope.Key(), taskID, attemptID)
+}
+
+func (s *Service) adoptSlot(t Task, n PlanNode, a Attempt) {
+	lease := AdmissionLease{Key: attemptLease(t.Scope, t.ID, a.ID), ScopeKey: t.Scope.Key(), TaskID: t.ID, NodeID: n.ID, Role: executionRole(n)}
+	if a.DeviceID != "" && a.DeviceID != s.LocalDeviceID() && t.project() {
+		lease.Device = a.DeviceID
+	}
+	s.admission.Adopt(lease)
+}
+
 func (s *Service) attachReconciledWaiter(scope Scope, taskID string, node PlanNode, att Attempt, adapter Adapter, handle ExecutionHandle, alloc WorktreeAllocation) {
 	s.liveMu.Lock()
 	if _, exists := s.liveAttempts[att.ID]; exists {
@@ -2329,11 +2613,13 @@ func (s *Service) attachReconciledWaiter(scope Scope, taskID string, node PlanNo
 			delete(s.liveAttempts, att.ID)
 			s.liveMu.Unlock()
 			close(live.done)
+			s.admission.Release(attemptLease(scope, taskID, att.ID))
 		}()
 
 		status, waitErr := adapter.Wait(runCtx, handle)
 		if waitErr != nil {
 			if runCtx.Err() != nil {
+				s.waitStopped(adapter, handle)
 				return
 			}
 			if node.SideEffectRisk {
@@ -2342,6 +2628,7 @@ func (s *Service) attachReconciledWaiter(scope Scope, taskID string, node PlanNo
 				status = ExecutionStatus{State: "failed", Error: RedactSensitive(waitErr.Error())}
 			}
 		}
+		s.admission.Release(attemptLease(scope, taskID, att.ID)) // The next step can use it at once.
 		s.verifyAndCompleteAttempt(scope, taskID, att.ID, node, att.ReusedSourceSession, status, handle, alloc, att.AdoptedBaseline, att.HasAdoptedBaseline)
 	}()
 }
@@ -2500,29 +2787,15 @@ func (s *Service) stopLiveAttempt(ctx context.Context, attemptID string) {
 	}
 }
 
-func (s *Service) maybeCaptureProjectLearning(ctx context.Context, task Task) {
-	// Strictly project tasks only (REQ-OR-20, REQ-OR-35, AC-OR-17, AC-OR-28)!
-	if task.Scope.Kind != ScopeProject {
-		return
+// waitStopped waits for the end of a stopped run while Lana itself goes on.
+func (s *Service) waitStopped(adapter Adapter, handle ExecutionHandle) {
+	if a, ok := adapter.(interface {
+		Stopped(context.Context, ExecutionHandle)
+	}); ok {
+		ctx, cancel := context.WithTimeout(s.rootContext(), 30*time.Second)
+		defer cancel()
+		a.Stopped(ctx, handle)
 	}
-	s.mu.RLock()
-	sink := s.knowledge
-	s.mu.RUnlock()
-	if sink == nil {
-		return
-	}
-	settings, err := s.loadOrDefaultSettings(ctx, task.Scope)
-	if err != nil || !settings.KnowledgeLearning {
-		return
-	}
-	var summaryParts []string
-	for _, n := range task.Plan.Nodes {
-		if n.State == NodePassed {
-			summaryParts = append(summaryParts, n.Title)
-		}
-	}
-	summary := RedactSensitive(fmt.Sprintf("Completed %s (%s). Source task: %s", task.Title, strings.Join(summaryParts, " -> "), task.ID))
-	_ = sink.RecordProjectLearning(ctx, task.Scope.ProjectID, task.ID, RedactSensitive(task.Title), summary)
 }
 
 func countNodeAttempts(attempts []Attempt, nodeID string) int {
@@ -3007,6 +3280,24 @@ func (s *Service) withoutInheritedFiles(ctx context.Context, scope Scope, taskID
 	return files
 }
 
+// leaveOut takes files out of the result of a confirmed external step and keeps
+// its other files. It reports false when that did not work.
+func (s *Service) leaveOut(ctx context.Context, scope Scope, taskID string, node PlanNode, alloc WorktreeAllocation, workDir, base string, files []string, status *ExecutionStatus) bool {
+	if alloc.StartRef == "" || s.workspace.restoreFiles(ctx, workDir, alloc.StartRef, files) != nil {
+		return false
+	}
+	sha, err := s.workspace.SnapshotTaskWorktree(ctx, workDir, taskID, node.ID)
+	if err != nil || sha == "" {
+		return false
+	}
+	changed, err := s.workspace.ChangedFiles(ctx, workDir, base)
+	if err != nil || len(s.withoutInheritedFiles(ctx, scope, taskID, node, alloc, workDir, InspectScope(changed, node.ScopePaths))) > 0 {
+		return false
+	}
+	status.CandidateRef, status.ChangedFiles = sha, changed
+	return true
+}
+
 // collectInputCandidateRefs collects distinct candidate commits/branches from
 // prerequisite nodes (or all passed work nodes for a review node) in
 // deterministic node ID order (Round 2 Item C).
@@ -3198,6 +3489,9 @@ func (t *Task) blockingQuestion() *Decision {
 			if ready, _ := EvaluateNodeReadiness(own, n.ID, nil); ready {
 				return nil
 			}
+			if question == nil {
+				question = t.waitsForPlanChange(n)
+			}
 		case NodeNeedsInput, NodeFailed:
 			for i := range t.Decisions {
 				if d := &t.Decisions[i]; question == nil && d.Status == "pending" && d.NodeID == n.ID {
@@ -3213,6 +3507,9 @@ func (t *Task) blockingQuestion() *Decision {
 // integration, and declares TaskDone with a task.completed event. Shared by
 // completeAttempt, ResolveDecision, resolveDoneWhen and waiveEvidence.
 func (s *Service) finishTask(ctx context.Context, t *Task, nodeID, candidateRef string, stages []Stage, events *[]Event, now time.Time) (bool, error) {
+	if t.project() && t.State == TaskFailed {
+		return false, nil // The owner ended it. A late result of another branch is only kept.
+	}
 	allDone := true
 	for _, n := range t.Plan.Nodes {
 		if !n.State.IsTerminal() {
@@ -3247,6 +3544,9 @@ func (s *Service) finishTask(ctx context.Context, t *Task, nodeID, candidateRef 
 		}
 		return true, nil
 	}
+	if t.Pause != nil {
+		return false, nil // Resume finishes it.
+	}
 	if t.scheduleFinalReview(stages) {
 		t.State = TaskQueued
 		t.StageID = findStageByKind(stages, StageReview, StageReview)
@@ -3270,8 +3570,20 @@ func (s *Service) finishTask(ctx context.Context, t *Task, nodeID, candidateRef 
 		t.ReturnStageID = t.StageID
 		t.StageID = findStageByKind(stages, StageNeedYou, StageNeedYou)
 		t.Reason = reason
-		if !hasPendingDecision(t.Decisions, "gate_approval") {
+		if !hasPendingDecision(t.Decisions, "gate_approval") && !hasPendingDecision(t.Decisions, planChangeKind) {
+			// The approval counts only for this gate and this output.
+			gateID, _ := gateDetails["gate_id"].(string)
+			gateStage, _ := gateDetails["stage_id"].(string)
+			if id, _ := gateDetails["node_id"].(string); id != "" {
+				if i := findNodeIndex(t.Plan.Nodes, id); i >= 0 {
+					nodeID, candidateRef = id, t.Plan.Nodes[i].CandidateRef
+				}
+			} else if gateStage != "" {
+				candidateRef = latestCandidate(t.Plan)
+			}
 			dec := Decision{
+				GateID:       gateID,
+				StageID:      gateStage,
 				ID:           newID("dec"),
 				TaskID:       t.ID,
 				NodeID:       nodeID,
@@ -3296,6 +3608,7 @@ func (s *Service) finishTask(ctx context.Context, t *Task, nodeID, candidateRef 
 		return s.holdResult(t, nodeID, gitErr, stages, events, now), nil
 	}
 	t.State = TaskDone
+	t.markDone(now)
 	t.StageID = findStageByKind(stages, StageDone, StageDone)
 	t.ReturnStageID = ""
 	t.Reason = ""

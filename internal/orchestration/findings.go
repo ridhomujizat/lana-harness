@@ -2,10 +2,14 @@ package orchestration
 
 import (
 	"context"
+	"errors"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Finding struct {
@@ -56,11 +60,14 @@ func (m *WorkspaceManager) lineChanged(dir, from, to string, f Finding) bool {
 		return false
 	}
 	diff, err := m.gitCmd(context.Background(), dir, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "-U0", from, to, "--", f.File)
-	if err != nil || len(diff) == 0 {
-		return false
-	}
-	if f.Line == 0 {
-		return true
+	return err == nil && lineInDiff(diff, f.Line)
+}
+
+// lineInDiff reports whether a diff without context changes the line. Line 0 is
+// the whole file.
+func lineInDiff(diff []byte, line int) bool {
+	if len(diff) == 0 || line == 0 {
+		return len(diff) > 0
 	}
 	for _, match := range changedHunk.FindAllSubmatch(diff, -1) {
 		start, _ := strconv.Atoi(string(match[1]))
@@ -68,11 +75,52 @@ func (m *WorkspaceManager) lineChanged(dir, from, to string, f Finding) bool {
 		if len(match[2]) > 0 {
 			count, _ = strconv.Atoi(string(match[2]))
 		}
-		if f.Line >= start && f.Line < start+count {
+		if line >= start && line < start+count {
 			return true
 		}
 	}
 	return false
+}
+
+// changedSinceReview reports whether the file of a finding changed after the
+// previous review. Without commits it compares the kept copies. A file that Lana
+// does not know counts as changed, so that a real problem is not hidden.
+func (s *Service) changedSinceReview(t *Task, dir, ref string, f Finding) bool {
+	if !t.project() || !strings.HasPrefix(ref, "nogit-") && !strings.Contains(ref, "-dirty-") {
+		return s.workspace.lineChanged(dir, t.PreviousCandidate, ref, f)
+	}
+	name := path.Clean(filepath.ToSlash(f.File))
+	if !filepath.IsLocal(filepath.FromSlash(name)) {
+		return true
+	}
+	es := &s.evidence
+	now, err := es.fileDigestCached(dir, name)
+	reviewed := es.loadFolder(t.ID).Owner[name]
+	for _, a := range t.Artifacts {
+		if digest := es.versionFiles(t.ID, a)[name]; digest != "" && a.Validation == ArtifactVerified && a.CreatedAt.Before(t.previousReview()) {
+			reviewed = digest
+		}
+	}
+	if err != nil || reviewed == "" || !es.hasCopy(t.ID, reviewed) {
+		return err != nil || now != reviewed
+	}
+	if now == reviewed {
+		return false
+	}
+	// Git compares two files also outside a repository. It ends with 1 for a difference.
+	_, err = s.workspace.gitCmd(context.Background(), dir, "diff", "--no-index", "--no-ext-diff", "--no-textconv", "-U0", "--", es.copyPath(t.ID, reviewed), filepath.Join(dir, filepath.FromSlash(name)))
+	var diff *gitError
+	return !errors.As(err, &diff) || diff.code != 1 || lineInDiff(diff.stdout, f.Line)
+}
+
+// previousReview is the time when the review of the previous candidate started.
+func (t *Task) previousReview() (at time.Time) {
+	for _, a := range t.Attempts {
+		if i := findNodeIndex(t.Plan.Nodes, a.NodeID); i >= 0 && t.Plan.Nodes[i].Kind == "review" && a.CandidateRef == t.PreviousCandidate && a.StartedAt.After(at) {
+			at = a.StartedAt
+		}
+	}
+	return at
 }
 
 func outsideAssignment(t Task, file string) bool {
@@ -111,7 +159,7 @@ func (s *Service) classifyFinding(t *Task, f *Finding, dir, ref string) {
 		f.Reason = "Outside scope was not established."
 	}
 	critical := f.Severity == "critical" && (f.Category == "security" || f.Category == "data_loss")
-	if f.Kind != "note" && t.ReviewRound > 1 && !critical && !s.workspace.lineChanged(dir, t.PreviousCandidate, ref, *f) {
+	if f.Kind != "note" && t.ReviewRound > 1 && !critical && !s.changedSinceReview(t, dir, ref, *f) {
 		f.ReportedKind = reported
 		f.Kind = "note"
 		f.Reason = "These lines did not change since the previous candidate."

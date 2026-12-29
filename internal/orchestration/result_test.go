@@ -61,7 +61,9 @@ func newResultRun(t *testing.T, dir string, work func(dir string, req ExecutionR
 	reg := NewAdapterRegistry()
 	reg.Register(newFakeAdapter("worker", fullCaps(false), func(_ context.Context, req ExecutionRequest) (ExecutionStatus, error) {
 		r.prompts = append(r.prompts, formatScopedPrompt(req))
-		r.work(req.WorktreePath, req)
+		if req.NodeID != planNodeID {
+			r.work(req.WorktreePath, req)
+		}
 		return ExecutionStatus{State: "completed", Summary: "done"}, nil
 	}))
 	reg.Register(newFakeAdapter("reviewer", fullCaps(false), func(_ context.Context, req ExecutionRequest) (ExecutionStatus, error) {
@@ -75,7 +77,7 @@ func newResultRun(t *testing.T, dir string, work func(dir string, req ExecutionR
 func (r *resultRun) task(autonomy AutonomyMode, scopePaths []string, checks ...StageGate) Task {
 	r.t.Helper()
 	task, err := r.svc.CreateTask(r.t.Context(), r.scope, "owner", CreateTaskRequest{
-		Title: "Result", Brief: "Make it", Workspace: r.dir, Autonomy: autonomy, DoneWhen: append([]DoneWhenItem{goalItem("ok")}, r.doneWhen...),
+		Title: "Result", Brief: "Make it", Workspace: r.dir, Autonomy: autonomy, Coordinator: "worker", Reviewer: "reviewer", DoneWhen: append([]DoneWhenItem{goalItem("ok")}, r.doneWhen...),
 		Plan: &Plan{Nodes: []PlanNode{
 			{ID: "w", Title: "Work", Kind: "work", Role: RoleWorker, Assignee: "worker", StageID: StageInProgress, ScopePaths: scopePaths, Checks: checks},
 			{ID: "r", Title: "Review", Kind: "review", Role: RoleReviewer, Assignee: "reviewer", StageID: StageReview, DependsOn: []string{"w"}},

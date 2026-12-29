@@ -2,6 +2,7 @@ package sharedmemory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -146,6 +147,25 @@ func OwnerNotes(ctx context.Context, home, project, query string) ([]OwnerNote, 
 	}
 	slices.SortStableFunc(out, func(a, b OwnerNote) int { return strings.Compare(b.Updated, a.Updated) })
 	return out, nil
+}
+
+// ReadAnyNote reads a note, or the archived one with this id.
+func ReadAnyNote(home, project, id string) (n OwnerNote, archived bool, err error) {
+	root, err := ownerRoot(home, project)
+	if err != nil {
+		return OwnerNote{}, false, err
+	}
+	defer func() { _ = root.Close() }()
+	if n, err = readOwnerNote(root, id); !errors.Is(err, fs.ErrNotExist) {
+		return n, false, err
+	}
+	old, err := root.OpenRoot(".archive")
+	if err != nil {
+		return OwnerNote{}, false, err
+	}
+	defer func() { _ = old.Close() }()
+	n, err = readOwnerNote(old, id)
+	return n, err == nil, err
 }
 
 func ReadOwnerNote(home, project, id string) (OwnerNote, error) {

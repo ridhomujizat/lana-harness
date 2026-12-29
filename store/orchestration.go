@@ -232,11 +232,21 @@ func (s *Store) ListTasks(ctx context.Context, scopeKey string) ([]orchestration
 
 // ListAllActiveTasks returns all non-terminal tasks across every scope for daemon reconciliation & scheduling.
 func (s *Store) ListAllActiveTasks(ctx context.Context) ([]orchestration.Task, error) {
+	return s.tasksWhere(ctx, "state NOT IN ('done', 'canceled')")
+}
+
+// ListUncleanedTasks returns the done tasks whose temporary files were not removed yet.
+func (s *Store) ListUncleanedTasks(ctx context.Context) ([]orchestration.Task, error) {
+	return s.tasksWhere(ctx, "state = 'done' AND json_extract(data_json, '$.cleaned_at') IS NULL")
+}
+
+// tasksWhere reads the tasks of every scope that meet a fixed condition.
+func (s *Store) tasksWhere(ctx context.Context, where string) ([]orchestration.Task, error) {
 	if err := s.assertOpen(); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT data_json FROM orchestration_tasks WHERE state NOT IN ('done', 'canceled') ORDER BY created_at ASC, task_id ASC")
+		"SELECT data_json FROM orchestration_tasks WHERE "+where+" ORDER BY created_at ASC, task_id ASC")
 	if err != nil {
 		return nil, err
 	}

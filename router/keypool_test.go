@@ -389,3 +389,25 @@ func TestPoolAccounts(t *testing.T) {
 		t.Fatalf("antigravity pool = %v", got)
 	}
 }
+
+// Codex accounts have a pool order too, as the other subscriptions.
+func TestCodexAccountPriority(t *testing.T) {
+	useCodexKind(t)
+	ten, off := 10, false
+	r, err := New(Config{Providers: map[string]core.ProviderConfig{
+		"codex-b":   {Kind: core.CodexKind},
+		"codex-a":   {Kind: core.CodexKind, Priority: &ten},
+		"codex-off": {Kind: core.CodexKind, Pool: &off},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]int{"codex": 0, "codex-a": 10, "codex-b": 100, "codex-off": 100} {
+		if got, ok := r.AccountPriority(name); !ok || got != want {
+			t.Errorf("AccountPriority(%s) = %d %v, want %d", name, got, ok, want)
+		}
+	}
+	if got, want := r.PoolAccounts(core.CodexKind), []string{"codex", "codex-a", "codex-b"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("pool = %v, want %v", got, want)
+	}
+}

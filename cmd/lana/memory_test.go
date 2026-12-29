@@ -375,3 +375,31 @@ func TestMemorySyncCommands(t *testing.T) {
 	}
 	run(1, "resolve", "note", "wrong")
 }
+
+// The prompt of a project task already has the notes that fit it, so its hook
+// gives only the preferences of the owner.
+func TestMemoryHookOfAProjectTask(t *testing.T) {
+	t.Setenv("LANA_MEMORY_RECALL", "off")
+	home, dir, ws := t.TempDir(), t.TempDir(), t.TempDir()
+	for path, text := range map[string]string{
+		filepath.Join(home, "shared-memory.json"):              fmt.Sprintf(`[{"workspaces":[%q],"directory":%q,"readers":["claude"]}]`, ws, dir),
+		filepath.Join(dir, "graph.md"):                         "---\ndescription: Use Pele\n---\nprivate",
+		filepath.Join(home, "shared-memory", "preferences.md"): "Answer briefly",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for cwd, want := range map[string]bool{ws: true, t.TempDir(): false} {
+		got, err := json.Marshal(memoryHook(strings.NewReader(fmt.Sprintf(`{"cwd":%q,"hook_event_name":"UserPromptSubmit","prompt":"graph"}`, cwd)), home, "claude"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text := string(got); strings.Contains(text, "Pele") || strings.Contains(text, "Answer briefly") != want {
+			t.Errorf("bound %v: %s", want, text)
+		}
+	}
+}

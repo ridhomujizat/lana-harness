@@ -400,6 +400,8 @@ func (t *Transcript) processLine(raw []byte) {
 		t.processResponseItem(ln)
 	case "event_msg":
 		t.processEvent(ln)
+	case "compacted":
+		t.addItem(claudechat.Item{ID: t.lineID(ln), Kind: "divider", At: ln.Timestamp, Text: "Conversation compacted"})
 	case "token_usage_record":
 		// The token_count event carries the cumulative usage the chat shows.
 	case "world_state":
@@ -553,6 +555,9 @@ func (t *Transcript) processEvent(ln rawLine) {
 		}
 	case "sub_agent_activity":
 		t.applySubAgentActivity(ln, p)
+	case "raw_response_completed":
+		// Per-response usage bookkeeping (response_id, token_usage,
+		// usage_metadata, guardian), not a chat item.
 	default:
 		t.bumpUnknown()
 	}
@@ -646,8 +651,9 @@ func (t *Transcript) processResponseItem(ln rawLine) {
 		t.processToolCall(ln, p, true)
 	case "custom_tool_call_output", "function_call_output":
 		t.processToolOutput(ln, p)
-	case "additional_tools", "configuration_update":
-		// Harness bookkeeping (tool lists, mid-thread settings), not a chat
+	case "additional_tools", "configuration_update", "compaction":
+		// Harness bookkeeping (tool lists, mid-thread settings, encrypted
+		// compacted context carried into a forked/guardian thread), not a chat
 		// item.
 	default:
 		t.bumpUnknown()

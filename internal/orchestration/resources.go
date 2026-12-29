@@ -1,18 +1,22 @@
 package orchestration
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 )
 
 // ResourceSnapshot captures real device CPU load and available RAM.
 type ResourceSnapshot struct {
-	CPULoadRatio float64 `json:"cpu_load_ratio"` // normalized 0.0..1.0+ (loadavg / NumCPU)
+	CPULoadRatio float64 `json:"cpu_load_ratio"` // busy share of all CPUs, else loadavg / NumCPU, which can pass 1.0
+	CPUMeasured  bool    `json:"cpu_measured"`   // the share was measured, not guessed from the load average
 	AvailRAMMB   int64   `json:"avail_ram_mb"`
 	CPUs         int     `json:"cpus"`
 }
@@ -23,21 +27,70 @@ type ResourceSampler interface {
 	Sample() ResourceSnapshot
 }
 
-// OSResourceSampler reads real host CPU load and available RAM.
+// OSResourceSampler reads real host CPU use and available RAM.
 type OSResourceSampler struct{}
 
+// The scheduler asks for every ready step, so a sample serves for a moment.
+var lastSample struct {
+	sync.Mutex
+	at   time.Time
+	snap ResourceSnapshot
+}
+
+const (
+	sampleEvery = 3 * time.Second
+	cpuFresh    = 30 * time.Second // an older measurement says nothing about now
+)
+
 func (OSResourceSampler) Sample() ResourceSnapshot {
-	cpus := runtime.NumCPU()
-	if cpus < 1 {
-		cpus = 1
+	lastSample.Lock()
+	defer lastSample.Unlock()
+	if time.Since(lastSample.at) > sampleEvery {
+		lastSample.at, lastSample.snap = time.Now(), readResources()
 	}
-	load := readLoadAvg1()
-	avail := readAvailableRAMMB()
-	return ResourceSnapshot{
-		CPULoadRatio: load / float64(cpus),
-		AvailRAMMB:   avail,
-		CPUs:         cpus,
+	return lastSample.snap
+}
+
+func readResources() ResourceSnapshot {
+	snap := ResourceSnapshot{AvailRAMMB: readAvailableRAMMB(), CPUs: max(1, runtime.NumCPU())}
+	if snap.CPULoadRatio, snap.CPUMeasured = hostCPU.latest(time.Now()); !snap.CPUMeasured {
+		snap.CPULoadRatio = readLoadAvg1() / float64(snap.CPUs)
 	}
+	return snap
+}
+
+// cpuMeter measures the busy share of the CPUs in the background, because one
+// measurement takes some seconds and the scheduler must not wait for it.
+type cpuMeter struct {
+	measure func(context.Context) (float64, error) // the mean of several samples
+
+	mu      sync.Mutex
+	running bool
+	share   float64
+	at      time.Time
+}
+
+var hostCPU = &cpuMeter{measure: measureCPU}
+
+// latest returns the last measurement and starts the next one. It reports false
+// while there is none, and the caller uses the load average then.
+func (m *cpuMeter) latest(now time.Time) (float64, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.running {
+		m.running = true
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			share, err := m.measure(ctx)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if m.running = false; err == nil {
+				m.share, m.at = share, time.Now()
+			}
+		}()
+	}
+	return m.share, !m.at.IsZero() && now.Sub(m.at) < cpuFresh
 }
 
 func readLoadAvg1() float64 {
@@ -81,17 +134,10 @@ func readAvailableRAMMB() int64 {
 			}
 		}
 	}
-	// macOS hw.memsize fallback (conservative 40% available estimate if vm_stat unavailable).
-	if runtime.GOOS == "darwin" {
-		if raw, err := sysctlRaw("hw.memsize"); err == nil && len(raw) >= 8 {
-			b := []byte(raw)
-			totalBytes := *(*uint64)(unsafe.Pointer(&b[0]))
-			if totalBytes > 0 {
-				return int64(totalBytes/(1024*1024)) * 40 / 100
-			}
-		}
+	if mb, ok := kernelAvailRAMMB(); ok {
+		return mb
 	}
-	return 4096
+	return 0 // Unknown. It never blocks a step.
 }
 
 // AdmissionLease represents an active compute reservation for a running attempt.
@@ -105,6 +151,7 @@ type AdmissionLease struct {
 	WritePaths    []string
 	IsCoordinator bool
 	IdleWaiting   bool
+	Device        string // a linked laptop that does the work; it takes no slot of this one
 }
 
 // ResourceAdmission enforces device-wide and per-scope concurrency limits,
@@ -118,6 +165,7 @@ type ResourceAdmission struct {
 	scopeLimits      map[string]ResourceLimits
 	active           map[string]*AdmissionLease
 	pausedByPressure bool
+	pausedByLoad     bool // by the load average, before a measurement was there
 	rrOrder          []string
 	rrCursor         int
 }
@@ -197,7 +245,9 @@ func (r *ResourceAdmission) activeCountsLocked(scopeKey string) (deviceActive, s
 		if lease.IdleWaiting {
 			continue
 		}
-		deviceActive++
+		if lease.Device == "" {
+			deviceActive++
+		}
 		if lease.ScopeKey == scopeKey {
 			scopeActive++
 		}
@@ -208,6 +258,79 @@ func (r *ResourceAdmission) activeCountsLocked(scopeKey string) (deviceActive, s
 // busyReason names no load figures: they change on every check, and each new
 // reason saves the task again.
 const busyReason = "queued: this computer is busy, so the step starts when the load drops"
+
+// writeConflict starts the reason of a step that waits for the files of another.
+const writeConflict = "queued: waiting for conflicting write"
+
+// room gives the free slots of this laptop and, for the projects and tasks of
+// the claims, the free and the used ones.
+func (r *ResourceAdmission) room(claims []slotClaim) (free int, scopeFree, scopeUses, taskUses map[string]int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	scopeFree, scopeUses, taskUses = map[string]int{}, map[string]int{}, map[string]int{}
+	for _, l := range r.active {
+		if !l.IdleWaiting {
+			scopeUses[l.ScopeKey]++
+			taskUses[l.TaskID]++
+		}
+	}
+	devCap := 0
+	for _, c := range claims {
+		var scopeCap int
+		devCap, scopeCap = r.capsLocked(c.scope)
+		scopeFree[c.scope] = scopeCap - scopeUses[c.scope]
+	}
+	used, _ := r.activeCountsLocked("")
+	return devCap - used, scopeFree, scopeUses, taskUses
+}
+
+// usedOn counts the steps that this laptop sent to a linked one.
+func (r *ResourceAdmission) usedOn(device string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, l := range r.active {
+		if l.Device == device {
+			n++
+		}
+	}
+	return n
+}
+
+// Adopt books the slot of a run that went on while Lana restarted. It cannot be
+// refused, and new steps wait until it ends.
+func (r *ResourceAdmission) Adopt(lease AdmissionLease) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.active[lease.Key]; !exists {
+		r.active[lease.Key] = &lease
+	}
+}
+
+// busy tells whether this laptop has no room for one more step.
+func (r *ResourceAdmission) busy() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	devCap, _ := r.capsLocked("")
+	used, _ := r.activeCountsLocked("")
+	return used >= devCap || r.pressureLocked()
+}
+
+// capsLocked gives the most steps at once of this laptop and of a project.
+func (r *ResourceAdmission) capsLocked(scopeKey string) (device, scope int) {
+	device = r.deviceLimits.MaxDeviceConcurrent
+	if device <= 0 {
+		device = 2
+	}
+	scope = r.deviceLimits.MaxScopeConcurrent
+	if sl, ok := r.scopeLimits[scopeKey]; ok && sl.MaxScopeConcurrent > 0 {
+		scope = sl.MaxScopeConcurrent
+	}
+	if scope <= 0 {
+		scope = device
+	}
+	return device, scope
+}
 
 // TryAdmit attempts to reserve a compute slot for req. Returns (true, "") on
 // admission, or (false, reason) with a user-facing queue reason.
@@ -220,6 +343,50 @@ func (r *ResourceAdmission) TryAdmit(lease AdmissionLease) (bool, string) {
 	}
 
 	// 1. Check CPU/RAM pressure with hysteresis (high/low watermarks).
+	if lease.Device == "" && r.pressureLocked() {
+		return false, busyReason
+	}
+
+	// 2. Check conflicting non-isolated writes on the same workspace (REQ-OR-15, REQ-OR-17).
+	if lease.WorkspaceKey != "" {
+		for _, cur := range r.active {
+			if cur.IdleWaiting || cur.WorkspaceKey != lease.WorkspaceKey {
+				continue
+			}
+			if pathsOverlap(cur.WritePaths, lease.WritePaths) {
+				return false, fmt.Sprintf(writeConflict+" on workspace by %s", cur.NodeID)
+			}
+		}
+	}
+
+	// 3. Enforce device-wide and per-scope concurrency limits.
+	deviceActive, scopeActive := r.activeCountsLocked(lease.ScopeKey)
+	devCap, scopeCap := r.capsLocked(lease.ScopeKey)
+
+	// Prevent coordinator deadlock on a 1-slot device: if a coordinator is
+	// reserving the last slot while waiting on children, release coordinator
+	// idle slots automatically (handled via SetIdleWaiting), and never let a
+	// coordinator take the sole remaining slot when a child task needs it.
+	if lease.IsCoordinator && lease.Device == "" && devCap == 1 && deviceActive >= 1 {
+		return false, "queued: device slot busy with active worker"
+	}
+
+	if deviceActive >= devCap && lease.Device == "" {
+		return false, fmt.Sprintf("queued: device concurrency limit reached (%d/%d)", deviceActive, devCap)
+	}
+	if scopeActive >= scopeCap {
+		return false, fmt.Sprintf("queued: scope concurrency limit reached (%d/%d)", scopeActive, scopeCap)
+	}
+
+	copyLease := lease
+	r.active[lease.Key] = &copyLease
+	r.recordScopeOrderLocked(lease.ScopeKey)
+	return true, ""
+}
+
+// pressureLocked checks the CPU load and the free RAM, with a gap between the
+// marks where it stops and where it goes on.
+func (r *ResourceAdmission) pressureLocked() bool {
 	snap := r.sampler.Sample()
 	devLim := r.deviceLimits
 	highCPU := devLim.CPUHighWatermark
@@ -239,68 +406,17 @@ func (r *ResourceAdmission) TryAdmit(lease AdmissionLease) (bool, string) {
 		resumeRAM = minRAM + 256
 	}
 
+	if r.pausedByPressure && r.pausedByLoad && snap.CPUMeasured {
+		lowCPU = highCPU // The load average was only a guess, so the first measurement decides.
+	}
 	if r.pausedByPressure {
-		if snap.CPULoadRatio <= lowCPU && snap.AvailRAMMB >= resumeRAM {
+		if snap.CPULoadRatio <= lowCPU && (snap.AvailRAMMB <= 0 || snap.AvailRAMMB >= resumeRAM) {
 			r.pausedByPressure = false
-		} else {
-			return false, busyReason
 		}
-	} else {
-		if snap.CPULoadRatio >= highCPU {
-			r.pausedByPressure = true
-			return false, busyReason
-		}
-		if snap.AvailRAMMB > 0 && snap.AvailRAMMB < minRAM {
-			r.pausedByPressure = true
-			return false, busyReason
-		}
+	} else if snap.CPULoadRatio >= highCPU || snap.AvailRAMMB > 0 && snap.AvailRAMMB < minRAM {
+		r.pausedByPressure, r.pausedByLoad = true, !snap.CPUMeasured
 	}
-
-	// 2. Check conflicting non-isolated writes on the same workspace (REQ-OR-15, REQ-OR-17).
-	if lease.WorkspaceKey != "" {
-		for _, cur := range r.active {
-			if cur.IdleWaiting || cur.WorkspaceKey != lease.WorkspaceKey {
-				continue
-			}
-			if pathsOverlap(cur.WritePaths, lease.WritePaths) {
-				return false, fmt.Sprintf("queued: waiting for conflicting write on workspace by %s", cur.NodeID)
-			}
-		}
-	}
-
-	// 3. Enforce device-wide and per-scope concurrency limits.
-	deviceActive, scopeActive := r.activeCountsLocked(lease.ScopeKey)
-	devCap := devLim.MaxDeviceConcurrent
-	if devCap <= 0 {
-		devCap = 2
-	}
-	scopeCap := devLim.MaxScopeConcurrent
-	if sl, ok := r.scopeLimits[lease.ScopeKey]; ok && sl.MaxScopeConcurrent > 0 {
-		scopeCap = sl.MaxScopeConcurrent
-	}
-	if scopeCap <= 0 {
-		scopeCap = devCap
-	}
-
-	// Prevent coordinator deadlock on a 1-slot device: if a coordinator is
-	// reserving the last slot while waiting on children, release coordinator
-	// idle slots automatically (handled via SetIdleWaiting), and never let a
-	// coordinator take the sole remaining slot when a child task needs it.
-	if lease.IsCoordinator && devCap == 1 && deviceActive >= 1 {
-		return false, "queued: device slot busy with active worker"
-	}
-
-	if deviceActive >= devCap {
-		return false, fmt.Sprintf("queued: device concurrency limit reached (%d/%d)", deviceActive, devCap)
-	}
-	if scopeActive >= scopeCap {
-		return false, fmt.Sprintf("queued: scope concurrency limit reached (%d/%d)", scopeActive, scopeCap)
-	}
-
-	copyLease := lease
-	r.active[lease.Key] = &copyLease
-	r.recordScopeOrderLocked(lease.ScopeKey)
-	return true, ""
+	return r.pausedByPressure
 }
 
 // SetIdleWaiting releases or reclaims compute slot accounting for an attempt
@@ -412,4 +528,20 @@ func CheckBudget(task Task, limits ResourceLimits) (exceeded bool, reason string
 		}
 	}
 	return false, ""
+}
+
+// UnmarshalJSON also remembers whether a request empties max_tokens. A request
+// that does not name it leaves an older limit alone.
+func (l *ResourceLimits) UnmarshalJSON(data []byte) error {
+	type plain ResourceLimits
+	if err := json.Unmarshal(data, (*plain)(l)); err != nil {
+		return err
+	}
+	var named map[string]json.RawMessage
+	if err := json.Unmarshal(data, &named); err != nil {
+		return err
+	}
+	_, ok := named["max_tokens"]
+	l.clearTokens = ok && l.MaxTokens == 0
+	return nil
 }

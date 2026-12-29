@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -406,6 +407,9 @@ func ClassifyActivationIntent(ownerMessage, goal string, hasActiveTask bool) Int
 				return IntentDecision{Activate: true, Action: "cancel", Reason: "explicit cancel request"}
 			}
 		}
+		if wantsTalkFirst(rest) {
+			return talkFirstIntent
+		}
 		return startIntent(goal)
 	}
 	lower := strings.ToLower(raw)
@@ -482,11 +486,57 @@ func ClassifyActivationIntent(ownerMessage, goal string, hasActiveTask bool) Int
 		if hasActiveTask && (strings.Contains(lower, "tambahkan") || strings.Contains(lower, "add test") || strings.Contains(lower, "add a test") || strings.Contains(lower, "update the task") || strings.Contains(lower, "ubah task")) {
 			return IntentDecision{Activate: true, Action: "followup", Reason: "follow-up on active task"}
 		}
-		return IntentDecision{Activate: false, Action: "none", Reason: "no explicit request for managed Lana orchestration"}
+		return IntentDecision{Activate: false, Action: "none", Reason: noExplicitRequest}
 	}
 
+	if wantsTalkFirst(raw) {
+		return talkFirstIntent
+	}
 	return startIntent(goal)
 }
+
+// talkFirstIntent answers an owner who names a task but wants to talk about it
+// first. Nothing starts until the owner says so.
+var talkFirstIntent = IntentDecision{
+	Action:              "none",
+	ClarificationNeeded: "The owner wants to discuss this first. Talk it through in chat, and start the task when the owner says so.",
+	Reason:              "the owner wants to discuss first",
+}
+
+// wantsTalkFirst reports an owner who wants to discuss before anything starts.
+func wantsTalkFirst(text string) bool {
+	return asksFor(text, "discuss first", "discuss it first", "discuss this first", "talk about it first", "talk it through first", "don't start yet", "do not start yet",
+		"diskusi dulu", "diskusikan dulu", "bahas dulu", "ngobrol dulu", "jangan mulai dulu", "jangan dikerjakan dulu")
+}
+
+// wantsPlanFirst reports an owner who wants to see the plan before any work.
+func wantsPlanFirst(text string) bool {
+	return asksFor(text, "plan first", "plan it first", "plan this first", "make a plan first", "show me the plan first", "plan before",
+		"rencanakan dulu", "buat rencana dulu", "bikin rencana dulu", "susun rencana dulu", "rencananya dulu")
+}
+
+func asksFor(text string, phrases ...string) bool {
+	lower := strings.ToLower(text)
+	return slices.ContainsFunc(phrases, func(p string) bool {
+		return strings.Contains(lower, p) && !refusedBefore(lower, p) && !strings.Contains(lower, "no need to "+p) && !isInsideQuotes(lower, p)
+	})
+}
+
+// consentWords are all the words of a plain yes to a suggested task.
+var consentWords = strings.Fields("ya iya yes yep ok oke okay sure boleh silakan silahkan setuju lanjut lanjutkan mulai start saja aja please go ahead do it gas deh dong yuk")
+
+func isConsent(text string) bool {
+	words := strings.Fields(plainWords(text))
+	return len(words) > 0 && len(words) <= 5 && !slices.ContainsFunc(words, func(w string) bool { return !slices.Contains(consentWords, w) })
+}
+
+// canSuggest tells whether the message was ordinary talk about work, for which
+// an agent may suggest a task.
+func (d IntentDecision) canSuggest() bool {
+	return d.Reason == noExplicitRequest || d.Reason == talkFirstIntent.Reason
+}
+
+const noExplicitRequest = "no explicit request for managed Lana orchestration"
 
 // startIntent starts a task, or asks what it is about when the goal is only
 // "ini"/"this".

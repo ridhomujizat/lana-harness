@@ -7,6 +7,30 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.7.0-beta.3] - 2026-12-29
+
+### Added
+
+- Project tasks run as a graph. Steps that do not depend on each other run side by side, and a step gets the named
+  results of the steps before it. The graph shows live activity, what a step needs and what waits for it. The plan can
+  change while it runs: finished work that is not affected stays, and earlier plans can be restored.
+- A step that acts outside the project, such as publishing or sending, needs its own permission. The question shows the
+  exact action and what it works from. When one of them changes, Lana asks again.
+- In a chat, a plan change can also rename a task and correct its description. Another task can be made next to an open
+  one.
+
+### Changed
+
+- A finished step keeps its full card in the graph, with a Done badge.
+- Changes of a plan that still waits for your approval no longer ask for a permission each time.
+
+### Fixed
+
+- Replacing all steps of a plan keeps the review.
+- The sections of a finished task with many files no longer overlap in the Overview.
+- A link to a task opens it while the Tasks tab is already open, and the first chat of a project shows without a reload.
+- The Workbench reads the compaction lines of Codex 0.178 to 0.180.
+
 ## [0.7.0-beta.2] - 2026-12-27
 
 Coming from 0.6.0-beta.48 or older? Read the note about the database in 0.7.0-beta.1 first.

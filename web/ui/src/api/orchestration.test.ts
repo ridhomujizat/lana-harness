@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applyBoard,
+  artifactURL,
   createTask,
   createTrigger,
   decideTask,
@@ -22,6 +23,7 @@ import {
   runTaskAction,
   scopeBase,
   setTriggerEnabled,
+  unclearQuestion,
 } from "./orchestration";
 import type { TaskScope } from "./orchestration";
 import { ApiError } from "./client";
@@ -99,6 +101,22 @@ describe("orchestration scopes", () => {
       events: [{ id: "e8", task_id: "task_csv", node_id: "design", actor: "You", detail: "No visual change" }],
     });
     expect(sent(1).path).toBe("/v1/workbench/spaces/space_notes/tasks/events?after=7");
+  });
+
+  it("says what an event of a Project task is about", async () => {
+    const wire: [string, object, string][] = [
+      ["plan.revised", { summary: "Adds \"Docs\".", reason: "The owner asked" }, "Adds \"Docs\". The owner asked"],
+      ["task.priority_changed", { priority: "high" }, "High"],
+      /* Auto is saved as nothing. */
+      ["task.strategy_changed", { strategy: "", workers: 3 }, "Auto, at most 3 workers"],
+      ["artifact.restored", { name: "notes", version: 3 }, "notes (version 3)"],
+      ["input.rejected", { input: "schema", version: 2, reason: "No id column" }, "schema (version 2): No id column"],
+      ["knowledge.saved", { notes: ["n1", "n2"] }, "2 notes of this project"],
+      ["attempt.fallback", { reason: "The first account has no quota" }, "The first account has no quota"],
+    ];
+    fetchMock.mockResolvedValueOnce(reply({ events: wire.map(([type, data], i) => ({ id: "e" + i, cursor: i + 1, type, data })), cursor: 9 }));
+    const { events } = await listTaskEvents(PROJECT, 0);
+    expect(events.map((e) => e.detail)).toEqual(wire.map((w) => w[2]));
   });
 
   it("asks for a new snapshot when the server forgot the cursor", async () => {
@@ -277,6 +295,41 @@ describe("mutations", () => {
     const open = await previewTaskAction(PROJECT, normalizeTask(WIRE_TASK), input);
     expect(open.blockers).toEqual([]);
     expect(open.consequences).toHaveLength(2);
+  });
+
+  it("reads the impact of a plan change", async () => {
+    fetchMock.mockResolvedValueOnce(reply({ preview_id: "p1", impact: { added: [{ id: "x", title: "Tests" }], stopped: [{ id: "format" }], needs_owner: ["More access"] } }));
+    const impact = await previewTaskAction(PROJECT, normalizeTask(WIRE_TASK), { action: "edit_plan", edits: [{ op: "add_after", node_id: "format", step: { title: "Tests" } }] });
+    expect(sent().body).toEqual({ action: "edit_plan", edits: [{ op: "add_after", node_id: "format", step: { title: "Tests" } }], expected_revision: 12 });
+    expect(impact.preview_id).toBe("p1");
+    expect(impact.plan).toMatchObject({ added: [{ id: "x", title: "Tests" }], stopped: [{ id: "format", title: "format" }], removed: [], needs_owner: ["More access"] });
+  });
+
+  it("asks back only for an unclear change", () => {
+    expect(unclearQuestion(new ApiError(422, "edit_unclear", "unclear", [{ question: "Which step?" }]))).toBe("Which step?");
+    expect(unclearQuestion(new ApiError(422, "edit_unclear", "Say which step"))).toBe("Say which step");
+    expect(unclearQuestion(new ApiError(409, "stale_revision", "old"))).toBe("");
+  });
+
+  it("sends one answer for all missing stages", async () => {
+    const task = normalizeTask({ ...WIRE_TASK, decisions: [{ id: "d1", kind: "stage_assignment", missing: [{ stage_id: "dev", stage_name: "Development", role: "coordinator", node_ids: ["format"] }] }] });
+    expect(task.decisions[0]).toMatchObject({ title: "Who does this work?", missing: [{ stage_id: "dev", role: "lead" }] });
+    fetchMock.mockResolvedValueOnce(reply(WIRE_TASK));
+    await decideTask(PROJECT, task, task.decisions[0]!, "assign", undefined, undefined, [{ stage_id: "dev", role: "worker", choice_id: "rina", persist: true }]);
+    expect(sent().body).toMatchObject({ decision_id: "d1", response: "assign", assignments: [{ stage_id: "dev", role: "worker", choice_id: "rina", persist: true }] });
+  });
+
+  it("links only to files the server keeps", () => {
+    const artifacts = [
+      { id: "a1", kind: "document", title: "Guide", path: "docs/guide.md", digest: "sha256:11aa" },
+      { id: "a2", kind: "document", title: "Only named", path: "docs/other.md" },
+      { id: "a3", kind: "code", title: "Commit", path: "src", digest: "tree:22bb" },
+    ];
+    const task = normalizeTask({ ...WIRE_TASK, artifacts });
+    const link = (i: number, download?: boolean) => artifactURL(PROJECT, task.id, task.artifacts[i]!, download);
+    expect(link(0)).toMatch(/\/v1\/projects\/post%20men\/tasks\/task_csv\/artifacts\/a1$/);
+    expect(link(0, true)).toContain("download=1");
+    expect([link(1), link(2)]).toEqual(["", ""]);
   });
 
   it("answers a decision with its ID and candidate", async () => {

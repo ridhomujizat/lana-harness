@@ -161,6 +161,9 @@ export function TaskSettings({ scope, onBack }: { scope: TaskScope; onBack: () =
   const dirty = Object.keys(patch).length > 0;
   const missing = (field: LimitField) => Boolean(field.required) && !draft.limits[field.key];
   const incomplete = Boolean(patch.limits) && LIMITS.some(missing);
+  /* Projects no longer limit tokens. A limit from before can only be cleared. */
+  const project = scope.kind === "project";
+  const oldTokens = project ? Number(draft.limits.max_tokens) || 0 : 0;
   const change = (next: Partial<OrchestrationSettings>) => {
     setDraft({ ...draft, ...next });
     setNote("");
@@ -243,7 +246,7 @@ export function TaskSettings({ scope, onBack }: { scope: TaskScope; onBack: () =
           <h3>Limits</h3>
           {source("limits")}
           <div className="tk-grid">
-            {LIMITS.map((field) => {
+            {LIMITS.filter((field) => !project || field.key !== "max_tokens").map((field) => {
               const value = draft.limits[field.key];
               /* A typed 0 stays visible, or "0.5" could not be typed. */
               const shown = value == null ? "" : field.percent ? Math.round(value * 1000) / 10 : value;
@@ -274,6 +277,17 @@ export function TaskSettings({ scope, onBack }: { scope: TaskScope; onBack: () =
               );
             })}
           </div>
+          {oldTokens > 0 ? (
+            <div className="tk-old-limit">
+              <span>
+                <b>Token limit for one task: {oldTokens.toLocaleString("en-US")}</b>
+                <span>An older setting that still stops tasks. New projects have no token limit.</span>
+              </span>
+              <Button size="sm" onClick={() => change({ limits: { ...draft.limits, max_tokens: null } })}>
+                Clear limit
+              </Button>
+            </div>
+          ) : null}
           <label className="tk-switch">
             <span>
               <b>Strict cost limit</b>

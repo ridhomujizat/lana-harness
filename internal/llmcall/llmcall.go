@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -241,6 +242,64 @@ func WithoutExternal(llm core.LLMRegistry, chain []core.LLMTarget) []core.LLMTar
 		}
 	}
 	return out
+}
+
+// PaidProvider reports whether each call to provider costs money, unlike the
+// ones of a plan that the owner pays anyway. An unknown provider is not paid.
+func PaidProvider(llm core.LLMRegistry, provider string) bool {
+	k, ok := llm.(interface{ Kind(string) (string, bool) })
+	if !ok {
+		return false
+	}
+	kind, ok := k.Kind(provider)
+	switch kind {
+	case ClaudeCode:
+		accounts, known := llm.(ClaudeCodeAccounts)
+		if !known {
+			return false
+		}
+		cfg, _ := accounts.ClaudeCodeAccount(provider)
+		return cfg.Auth == core.RuntimeAuthAPIKey
+	case Antigravity, CodexProvider, "commandcode":
+		return false
+	}
+	return ok
+}
+
+// ErrOnlyPaid is returned when work that may not spend money by itself has no
+// account of a plan.
+var ErrOnlyPaid = errors.New("every account it may use costs money for each call; to allow that, choose one of them by its own name")
+
+// pooled reports whether t names a pool of accounts and none of them.
+func pooled(t core.LLMTarget) bool { return t.Provider == ClaudeCode || t.Provider == Antigravity }
+
+// PlanTargets is Pool for work that never spends money by itself. The address of
+// a pool names no account, so it is no consent to pay: only the accounts of a
+// plan stay. A target that names its account was chosen that way.
+func PlanTargets(llm core.LLMRegistry, t core.LLMTarget) []core.LLMTarget {
+	pool := Pool(llm, t)
+	if !pooled(t) {
+		return pool
+	}
+	return slices.DeleteFunc(pool, func(a core.LLMTarget) bool { return PaidProvider(llm, a.Provider) })
+}
+
+// OnlyPaid reports whether t can only run on accounts that cost money.
+func OnlyPaid(llm core.LLMRegistry, t core.LLMTarget) bool {
+	if pooled(t) {
+		return len(PlanTargets(llm, t)) == 0
+	}
+	return PaidProvider(llm, t.Provider)
+}
+
+// WithoutPaidSwitch leaves out the paid targets of a chain that starts with a
+// plan. When the plan is used up, the work waits and does not spend money by
+// itself. A chain whose first target names a paid account was chosen that way.
+func WithoutPaidSwitch(llm core.LLMRegistry, chain []core.LLMTarget) []core.LLMTarget {
+	if len(chain) == 0 || !pooled(chain[0]) && PaidProvider(llm, chain[0].Provider) {
+		return chain
+	}
+	return slices.DeleteFunc(slices.Clone(chain), func(t core.LLMTarget) bool { return OnlyPaid(llm, t) })
 }
 
 // HasExternal reports whether chain has a Claude Code or Antigravity target.

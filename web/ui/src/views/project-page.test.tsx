@@ -184,6 +184,31 @@ afterEach(() => {
 });
 
 describe("ProjectPage", () => {
+  it("shows a chat that started since the first load on the way back to the page", async () => {
+    vi.mocked(getProject).mockResolvedValue(project({ stats: { chats: 0, needs_you: 0, working: 0, last_active: 0 } }));
+    vi.mocked(listProjectChats).mockResolvedValue([]);
+    vi.mocked(listProjectAttachments).mockResolvedValue([]);
+    const { rerender } = render(<ProjectPage id="postmen" tab="chats" />);
+    await screen.findByText("0 chats");
+    await waitFor(() => expect(listProjectChats).toHaveBeenCalledTimes(1));
+    await screen.findByTestId("project-composer");
+
+    vi.mocked(getProject).mockResolvedValue(project({ name: "Not taken over", stats: { chats: 1, needs_you: 0, working: 0, last_active: 1 } }));
+    vi.mocked(listProjectChats).mockResolvedValue([chat({ session_id: "s-new", title: "First chat", status: "done" })]);
+    rerender(<ProjectPage id="postmen" agent="postman-creater" session="s-new" />);
+    expect(listProjectChats).toHaveBeenCalledTimes(1);
+    rerender(<ProjectPage id="postmen" tab="chats" />);
+    expect(await screen.findByText("First chat")).toBeTruthy();
+    expect(screen.getByText("1 chat")).toBeTruthy();
+    expect(screen.queryByText("Not taken over")).toBeNull();
+
+    vi.mocked(listProjectChats).mockRejectedValue(new Error("offline"));
+    rerender(<ProjectPage id="postmen" tab="tasks" />);
+    rerender(<ProjectPage id="postmen" tab="chats" />);
+    await waitFor(() => expect(listProjectChats).toHaveBeenCalledTimes(4));
+    expect(screen.getByText("First chat")).toBeTruthy();
+  });
+
   it("renders the header, the chat sections and the summary card", async () => {
     const now = Math.floor(Date.now() / 1000);
     vi.mocked(getProject).mockResolvedValue(project());

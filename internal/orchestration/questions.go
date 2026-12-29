@@ -54,13 +54,15 @@ func (t Task) leadAnswers(settings ScopeSettings) bool {
 }
 
 const askInstructions = "\n\nDecide yourself what you can decide, and name it in your report. Ask only when the work needs a decision that belongs to the owner: a permission, data or access that is missing, or a choice that changes the result and that neither the request nor the project settles. Then do not guess and do not only mention it. First finish the work that does not depend on the answer. After that, end your message with one fenced lana-question block in place of any other block, in the owner's language, with plain words that make sense without your report:\n```lana-question\n" +
-	`{"question":"the question","choices":["first choice","second choice"],"why":"what depends on it"}` +
-	"\n```\nLeave choices empty when the answer is free text. The step continues from your work with the answer."
+	`{"question":"the question","choices":["first choice","second choice"],"why":"what depends on it","topic":"short name of the subject"}` +
+	"\n```\nLeave choices empty when the answer is free text. Put questions that belong together into one block. The step continues from your work with the answer."
 
 type stepQuestion struct {
 	Question string   `json:"question"`
 	Choices  []string `json:"choices"`
 	Why      string   `json:"why"`
+	Topic    string   `json:"topic"`
+	Acted    *bool    `json:"acted"` // an external step: whether it acted before it asked
 }
 
 // parseQuestion reads the question at the end of a worker's message.
@@ -75,7 +77,7 @@ func parseQuestion(message string) (stepQuestion, bool) {
 		q = stepQuestion{Question: block}
 	}
 	clean := func(s string, limit int) string { return capRunes(strings.TrimSpace(RedactSensitive(s)), limit) }
-	q.Question, q.Why = clean(q.Question, 2000), clean(q.Why, 1000)
+	q.Question, q.Why, q.Topic = clean(q.Question, 2000), clean(q.Why, 1000), clean(q.Topic, 120)
 	var choices []string
 	for _, c := range q.Choices {
 		if c = clean(c, 200); c != "" && !slices.Contains(choices, c) && len(choices) < 6 {
@@ -104,12 +106,25 @@ func (n PlanNode) leadOnly() bool { return n.Kind == planNodeKind || n.Kind == a
 
 // askQuestion holds the step of an ended attempt until its question has an answer.
 func (s *Service) askQuestion(ctx context.Context, t *Task, n *PlanNode, att *Attempt, q stepQuestion, settings ScopeSettings, events *[]Event, now time.Time) {
-	att.State, att.ReconciliationStatus = "completed", "reconciled"
+	if att.State != "failed" {
+		att.State, att.ReconciliationStatus = "completed", "reconciled"
+	}
+	att.InputKey = "" // The step is not finished, so nothing reuses this result.
 	att.Summary = withoutQuestion(att.Summary, q)
 	n.State, n.Reason = NodeNeedsInput, q.Question
 	n.WorktreePath = att.WorktreePath
 	if att.CandidateRef != "" {
 		n.CandidateRef, n.ResumeRef = att.CandidateRef, att.CandidateRef
+	}
+	if old := t.answeredBefore(n.ID, q.Question); old != nil && t.project() && (!n.SideEffectRisk || !old.byLead()) {
+		// The same question was settled before, so nobody is asked again.
+		again := *old
+		again.ID, again.NodeID, again.AttemptID, again.CreatedAt, again.ResolvedAt = newID("dec"), n.ID, att.ID, now, &now
+		defer func() { t.Decisions = append(t.Decisions, again) }()
+		n.State, n.Reason = NodePending, ""
+		n.RetryNote = capRunes(fmt.Sprintf("You asked: %s\nThis was already answered in this task: %s\nGo on from your earlier work with this answer.", q.Question, RedactSensitive(old.answer())), 12000)
+		*events = append(*events, taskEvent(t.Scope, *t, "question.answered", old.Actor, map[string]any{"decision_id": old.ID, "node_id": n.ID, "reason": old.Resolution}, now))
+		return
 	}
 	reason := q.Question
 	if q.Why != "" {
@@ -117,7 +132,7 @@ func (s *Service) askQuestion(ctx context.Context, t *Task, n *PlanNode, att *At
 	}
 	d := Decision{
 		ID: newID("dec"), TaskID: t.ID, NodeID: n.ID, AttemptID: att.ID, Kind: workerQuestion, Action: workerQuestion,
-		Reason: reason, Choices: q.Choices, Status: "pending", CreatedAt: now,
+		Reason: reason, Topic: q.Topic, Choices: q.Choices, Status: "pending", CreatedAt: now,
 	}
 	if d.Choices == nil {
 		d.Choices = []string{}
@@ -143,6 +158,9 @@ func (s *Service) askLead(ctx context.Context, t *Task, decisionID string) bool 
 		if old.Kind == workerQuestion && old.NodeID == d.NodeID && old.ID != d.ID && old.byLead() {
 			answered++
 		}
+	}
+	if step >= 0 && t.project() && t.Plan.Nodes[step].SideEffectRisk {
+		return false // The owner decides what goes out.
 	}
 	if step < 0 || answered >= maxLeadAnswers || findNodeIndex(t.Plan.Nodes, answerNodeID(d.ID)) >= 0 {
 		return false
@@ -199,6 +217,11 @@ The question:
 	}
 	for _, item := range t.DoneWhen {
 		b.WriteString("\nDone when: " + item.Text)
+	}
+	for _, name := range step.Contracts {
+		if a := t.contract(name); a != nil {
+			fmt.Fprintf(&b, "\nShared contract %s, version %d:\n%s", a.Name, a.Version, shorten(a.Summary, 3000))
+		}
 	}
 	for _, old := range t.Decisions {
 		if old.Kind == workerQuestion && old.Status == "resolved" {
@@ -265,6 +288,11 @@ func (t *Task) finishAnswer(n *PlanNode, att *Attempt, status ExecutionStatus, e
 // askOwner moves a question from the lead to the owner.
 func (t *Task) askOwner(d *Decision, why string, now time.Time) {
 	d.Status, d.CreatedAt = "pending", now
+	if d.Action == changeStrategy {
+		// The lead found no other way, so the owner decides about the failure.
+		d.Kind, d.Action, d.Choices = "escalation", "resolve_failure", []string{"retry", "reassign", "cancel"}
+		d.Reason, _, _ = strings.Cut(d.Reason, "\n\nWhat must the worker do differently?")
+	}
 	if why != "" {
 		d.Reason += "\n\n" + why
 	}
@@ -288,6 +316,9 @@ func (t *Task) takeAnswer(d *Decision, actor, answer string, events *[]Event, no
 	}
 	// Earlier notes stay, the newest is the one that must not be cut off.
 	note := fmt.Sprintf("You asked: %s\n%s answered: %s\nGo on from your earlier work with this answer.", d.Reason, who, RedactSensitive(d.answer()))
+	if d.Action == changeStrategy {
+		note = fmt.Sprintf("%s changes the approach of this step: %s", who, RedactSensitive(d.answer()))
+	}
 	if n.RetryNote != "" {
 		old := []rune(n.RetryNote)
 		note = string(old[max(0, len(old)-4000):]) + "\n\n" + note
@@ -318,6 +349,7 @@ func (t *Task) syncQuestions(stages []Stage, now time.Time) {
 	if t.State == TaskCanceled || t.State == TaskCanceling || t.State == TaskDone || t.State == TaskFailed {
 		return
 	}
+	t.renewApprovals(now)
 	for i := range t.Decisions {
 		d := &t.Decisions[i]
 		if d.Kind != workerQuestion {
@@ -334,6 +366,10 @@ func (t *Task) syncQuestions(stages []Stage, now time.Time) {
 			t.Plan.Nodes[j].State, t.Plan.Nodes[j].Reason = NodeSkipped, "The question is closed"
 			t.dropStepQuestions(func(id string) bool { return id == t.Plan.Nodes[j].ID })
 		}
+	}
+	if t.project() {
+		t.syncBranches(stages, now)
+		return
 	}
 	needYou := findStageByKind(stages, StageNeedYou, StageNeedYou)
 	switch q := t.openQuestion(); {
@@ -404,6 +440,8 @@ type ChatAnswer struct {
 	OwnerWords string `json:"owner_words"` // copied from the owner's message
 	Comment    string `json:"comment"`
 	CommandID  string `json:"command_id"`
+
+	Assignments []StageAssignment `json:"assignments"` // for a stage_assignment
 }
 
 // DecideInChat gives the owner's chat answer to a pending decision. said is
@@ -433,6 +471,9 @@ func (s *Service) DecideInChat(ctx context.Context, scope Scope, taskID string, 
 	if d.Kind == "publish_approval" || d.Kind == pushApproval {
 		return bad("the owner must approve publishing on the task card, not in chat")
 	}
+	if d.Kind == "reconcile_uncertain" && strings.TrimSpace(a.Response) == "retry" {
+		return bad("the owner must allow a second run on the task card, not in chat")
+	}
 	quote := plainWords(a.OwnerWords)
 	if strings.TrimSpace(quote) == "" {
 		return bad("owner_words is required: copy the owner's answer word for word")
@@ -445,7 +486,7 @@ func (s *Service) DecideInChat(ctx context.Context, scope Scope, taskID string, 
 			return bad("the owner wrote that before this question came up. Tell the owner what is asked and wait for the answer: %s", d.Reason)
 		}
 		note := cmp.Or(strings.TrimSpace(a.Comment), "In chat: \""+strings.TrimSpace(a.OwnerWords)+"\"")
-		return s.ResolveDecision(ctx, scope, taskID, "owner", ResolveDecisionRequest{CommandID: a.CommandID, DecisionID: d.ID, Response: strings.TrimSpace(a.Response), Comment: note})
+		return s.ResolveDecision(ctx, scope, taskID, "owner", ResolveDecisionRequest{CommandID: a.CommandID, DecisionID: d.ID, Response: strings.TrimSpace(a.Response), Comment: note, Assignments: a.Assignments, planOnly: true})
 	}
 	return bad("the owner did not say that in this turn; copy the owner's own words, or ask the owner")
 }

@@ -3,7 +3,9 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -370,6 +372,27 @@ func TestPeerCommitRoutes(t *testing.T) {
 	}
 	if rec := call("peer-a", http.MethodGet, "commits/project-p", nil); !strings.Contains(rec.Body.String(), head) {
 		t.Errorf("the sender does not see its commit: %s", rec.Body)
+	}
+	// A broken transfer goes on with the bytes that are missing.
+	digest := fmt.Sprintf("%x", sha256.Sum256(bundle))
+	half := len(bundle) / 2
+	send := func(offset int, body []byte) int {
+		return call("peer-a", http.MethodPut, fmt.Sprintf("commits/project-p/att_1/%s?offset=%d&size=%d&digest=%s", head, offset, len(bundle), digest), body).Code
+	}
+	if code := send(0, bundle[:half]); code < 500 {
+		t.Errorf("half a file = %d", code)
+	}
+	if rec := call("peer-a", http.MethodGet, "parts/project-p/att_1/"+digest, nil); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != fmt.Sprintf(`{"received":%d}`, half) {
+		t.Errorf("received = %d %s", rec.Code, rec.Body)
+	}
+	if code := send(half+1, bundle[half+1:]); code != http.StatusConflict {
+		t.Errorf("a gap = %d", code)
+	}
+	if code := send(half, bundle[half:]); code != http.StatusNoContent {
+		t.Errorf("the rest = %d", code)
+	}
+	if rec := call("", http.MethodGet, "parts/project-p/att_1/"+digest, nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("parts without a link = %d", rec.Code)
 	}
 	if rec := call("peer-c", http.MethodGet, "commits/project-p", nil); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), head) {
 		t.Errorf("another laptop sees the commit: %d %s", rec.Code, rec.Body)

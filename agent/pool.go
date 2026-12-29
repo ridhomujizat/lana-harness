@@ -108,13 +108,24 @@ func stickyAccount(events []core.SessionEvent, runtime string) string {
 	return account
 }
 
+// projectTask reports whether the session does a step of a Project task. Such a
+// step runs without the owner, so it never moves from a plan to paid credit.
+func projectTask(info core.SessionInfo) bool {
+	return info.Channel == "orchestration" && info.Project != ""
+}
+
 // externalCandidates returns the accounts a turn on head tries, in order
 // (REQ-PAF-001): the pool of a pooled address with the session's sticky
 // account first (REQ-PAF-003), without the accounts that rest unless every
 // one does (REQ-PAF-004); a scheduled run keeps only the accounts that allow
-// scheduled runs (REQ-CCT-008, REQ-AGY-008). A pinned address is [head].
-func (rn *Runner) externalCandidates(ctx context.Context, runtime string, head core.LLMTarget, cfg core.AgentConfig) []core.LLMTarget {
+// scheduled runs (REQ-CCT-008, REQ-AGY-008). A pinned address is [head]. A step
+// of a Project task gets no paid account of a pool, so its list can be empty.
+func (rn *Runner) externalCandidates(ctx context.Context, runtime string, head core.LLMTarget, res resolvedAgent) []core.LLMTarget {
+	cfg := res.cfg
 	pool := llmcall.Pool(rn.reg.llm, head)
+	if projectTask(res.info) {
+		pool = llmcall.PlanTargets(rn.reg.llm, head)
+	}
 	if len(pool) <= 1 {
 		return pool
 	}

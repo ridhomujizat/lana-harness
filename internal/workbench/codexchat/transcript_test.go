@@ -413,23 +413,88 @@ func TestRolloutQuestion(t *testing.T) {
 }
 
 // Codex 0.172 writes world_state lines and configuration_update items in live
-// rollouts; they are bookkeeping, not unknown lines (REQ-WCX-005).
+// rollouts, and 0.178-0.180 adds raw_response_completed events and compaction
+// response items; they are bookkeeping, not unknown lines (REQ-WCX-005).
 func TestTranscriptBookkeepingLinesAreKnown(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")
-	lines := `{"timestamp":"2026-12-14T00:00:00Z","type":"session_meta","payload":{"id":"01a27527-72a1-7c42-a542-f5c0a8e961e5","cwd":"/w","cli_version":"0.172.0"}}
+	lines := `{"timestamp":"2026-12-14T00:00:00Z","type":"session_meta","payload":{"id":"01a27527-72a1-7c42-a542-f5c0a8e961e5","cwd":"/w","cli_version":"0.180.0"}}
 {"timestamp":"2026-12-14T00:00:01Z","type":"world_state","payload":{"cwd":"/w"}}
 {"timestamp":"2026-12-14T00:00:02Z","type":"response_item","payload":{"type":"configuration_update","settings":{}}}
-{"timestamp":"2026-12-14T00:00:03Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}
+{"timestamp":"2026-12-14T00:00:03Z","type":"event_msg","payload":{"type":"raw_response_completed","response_id":"resp_1","token_usage":{"total_tokens":1},"usage_metadata":{},"guardian":{}}}
+{"timestamp":"2026-12-14T00:00:04Z","type":"response_item","payload":{"type":"compaction","id":"cmp_1","encrypted_content":"synthetic-encrypted-blob"}}
+{"timestamp":"2026-12-14T00:00:05Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}
 `
 	if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	tr := Open(path, "")
-	if _, _, err := tr.Poll(); err != nil {
+	items, _, err := tr.Poll()
+	if err != nil {
 		t.Fatalf("poll: %v", err)
 	}
 	if got := tr.Meta().UnknownLines; got != 0 {
 		t.Fatalf("unknown lines = %d, want 0", got)
+	}
+	if len(items) != 1 || items[0].Kind != "user" {
+		t.Fatalf("items = %v, want only the user item", idsOf(items))
+	}
+	for _, it := range items {
+		if strings.Contains(it.Text, "synthetic-encrypted-blob") {
+			t.Errorf("item %s leaked the compaction payload", it.ID)
+		}
+	}
+}
+
+// A top-level compacted line marks the conversation as compacted with one
+// divider item and hides its replacement_history (REQ-WCX-005).
+func TestTranscriptCompactedDivider(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	const marker = "SYNTHETIC-REPLACEMENT-HISTORY-MARKER"
+	lines := `{"timestamp":"2026-12-14T00:00:00Z","ordinal":0,"type":"compacted","payload":{"message":"compacted","replacement_history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"` + marker + `"}]}]}}
+`
+	if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	tr := Open(path, "")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+	if got := tr.Meta().UnknownLines; got != 0 {
+		t.Fatalf("unknown lines = %d, want 0", got)
+	}
+	if len(items) != 1 {
+		t.Fatalf("items = %d, want 1 (%v)", len(items), idsOf(items))
+	}
+	div := items[0]
+	if div.Kind != "divider" || div.Text != "Conversation compacted" {
+		t.Errorf("item = kind %q text %q, want divider / Conversation compacted", div.Kind, div.Text)
+	}
+	for _, it := range items {
+		if strings.Contains(it.Text, marker) {
+			t.Errorf("item %s leaked the replacement history", it.ID)
+		}
+	}
+}
+
+// A top-level line type the reader has never seen is still counted as unknown.
+func TestTranscriptUnknownLineTypeCounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	lines := `{"timestamp":"2026-12-14T00:00:00Z","type":"made_up_line","payload":{"x":1}}
+`
+	if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	tr := Open(path, "")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+	if got := tr.Meta().UnknownLines; got != 1 {
+		t.Fatalf("unknown lines = %d, want 1", got)
+	}
+	if len(items) != 0 {
+		t.Errorf("items = %v, want none", idsOf(items))
 	}
 }
 

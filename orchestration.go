@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ridhomujizat/lana-harness/core"
+	"github.com/ridhomujizat/lana-harness/internal/llmcall"
 	"github.com/ridhomujizat/lana-harness/internal/orchestration"
 	"github.com/ridhomujizat/lana-harness/internal/projects"
 	"github.com/ridhomujizat/lana-harness/internal/sharedmemory"
@@ -71,6 +73,7 @@ func (rt *Runtime) initOrchestration() {
 		Knowledge:    &runtimeKnowledgeSink{rt: rt},
 		Logger:       slog.Default(),
 		Notify:       rt.sendTaskNotice,
+		Heard:        rt.heardTaskNotices,
 	})
 	rt.orchestration.SetPaused(rt.Draining)
 
@@ -98,6 +101,34 @@ func (rt *Runtime) sendTaskNotice(n orchestration.Notice) {
 	if err := rt.registry.SendJobNotice(n.SessionID, job, n.Text); err != nil {
 		slog.Warn("task notice send failed", "session_id", n.SessionID, "task", n.Key, "error", err)
 	}
+}
+
+// heardTaskNotices reads which notices about a task the log of a chat has.
+func (rt *Runtime) heardTaskNotices(ctx context.Context, sessionID, taskID string) ([]string, bool) {
+	if rt.store == nil {
+		return nil, false
+	}
+	if _, err := rt.store.Info(ctx, sessionID); err != nil {
+		return nil, false // Not a chat of Lana, or it is gone.
+	}
+	events, err := rt.store.ChainEvents(ctx, sessionID)
+	if err != nil {
+		return nil, false
+	}
+	var texts []string
+	for _, e := range events {
+		var m core.UserMessage
+		if e.Kind != core.KindUserMessage || json.Unmarshal(e.Payload, &m) != nil || m.Job != nil && m.Job.ID != taskID {
+			continue
+		}
+		for _, b := range m.Content {
+			// Lana before 0.7.0 saved a notice that woke an idle chat without its mark.
+			if m.Job != nil || orchestration.IsNotice(b.Text, taskID) {
+				texts = append(texts, b.Text)
+			}
+		}
+	}
+	return texts, true
 }
 
 // ownerWords reads what the owner wrote or chose in one turn.
@@ -298,7 +329,7 @@ func (rt *Runtime) runNativeOrchestrationAttempt(ctx context.Context, req orches
 	}
 
 	started := time.Now()
-	turnID, err := rt.registry.Start(ctx, info.ID, prompt.String())
+	turnID, err := rt.registry.StartWork(ctx, info.ID, prompt.String())
 	if err != nil {
 		return orchestration.ExecutionStatus{}, err
 	}
@@ -316,10 +347,16 @@ func (rt *Runtime) runNativeOrchestrationAttempt(ctx context.Context, req orches
 		return orchestration.ExecutionStatus{}, err
 	}
 	if turnRes.Err != nil {
+		diag := orchestration.RedactSensitive(turnRes.Err.Error())
+		if turnRes.Err.Class == core.ErrorClassQuota {
+			// The words that a coding tool uses, so that the task waits for the quota.
+			diag = agentName + " exited with error: quota exhausted: " + diag
+		}
 		return orchestration.ExecutionStatus{
 			State: "failed",
-			Error: orchestration.RedactSensitive(turnRes.Err.Error()),
+			Error: diag,
 			Usage: orchestration.UsageMetrics{
+				Unknown:      turnRes.Usage.InputTokens+turnRes.Usage.OutputTokens == 0,
 				InputTokens:  int64(turnRes.Usage.InputTokens),
 				OutputTokens: int64(turnRes.Usage.OutputTokens),
 				DurationMS:   time.Since(started).Milliseconds(),
@@ -510,11 +547,18 @@ func (c *runtimeOrchestrationCatalog) NativeAgents(_ context.Context, scope orch
 			skills = slices.Clone(cfg.Skills)
 			toolsList = slices.Clone(cfg.Tools)
 		}
+		target := core.LLMTarget{Provider: prov, Model: mod}
+		unavailable := ""
+		if c.rt.router != nil && scope.Kind == orchestration.ScopeProject && len(llmcall.WithoutPaidSwitch(c.rt.router, []core.LLMTarget{target})) == 0 {
+			unavailable = display + " cannot start: " + llmcall.ErrOnlyPaid.Error()
+		}
 		out = append(out, orchestration.NativeAgentInfo{
+			Unavailable: unavailable,
 			Name:        name,
 			DisplayName: display,
 			ProviderID:  prov,
 			ModelID:     mod,
+			Paid:        c.rt.router != nil && llmcall.OnlyPaid(c.rt.router, target),
 			Skills:      skills,
 			Tools:       toolsList,
 		})
@@ -529,17 +573,17 @@ func (c *runtimeOrchestrationCatalog) ModelsForExecutor(ctx context.Context, exe
 	switch executor {
 	case "claude-code":
 		list, _ := c.rt.router.Models(ctx, core.ClaudeCodeProvider, false)
-		return convertRouterModels(core.ClaudeCodeProvider, list)
+		return c.models(core.ClaudeCodeProvider, list)
 	case "antigravity":
 		list, _ := c.rt.router.Models(ctx, core.AntigravityProvider, false)
-		return convertRouterModels(core.AntigravityProvider, list)
+		return c.models(core.AntigravityProvider, list)
 	case "codex":
 		list, _ := c.rt.router.Models(ctx, core.CodexProvider, false)
-		return convertRouterModels(core.CodexProvider, list)
+		return c.models(core.CodexProvider, list)
 	case "lana":
 		if providerID != "" {
 			list, _ := c.rt.router.Models(ctx, providerID, false)
-			return convertRouterModels(providerID, list)
+			return c.models(providerID, list)
 		}
 		c.rt.cfgMu.RLock()
 		provs := make([]string, 0, len(c.rt.result.Config.Providers))
@@ -551,14 +595,14 @@ func (c *runtimeOrchestrationCatalog) ModelsForExecutor(ctx context.Context, exe
 		var all []orchestration.ChoiceModelInfo
 		for _, p := range provs {
 			list, _ := c.rt.router.Models(ctx, p, false)
-			all = append(all, convertRouterModels(p, list)...)
+			all = append(all, c.models(p, list)...)
 		}
 		return all
 	}
 	return nil
 }
 
-func (c *runtimeOrchestrationCatalog) AccountsForExecutor(_ context.Context, executor string) []orchestration.CatalogAccount {
+func (c *runtimeOrchestrationCatalog) AccountsForExecutor(ctx context.Context, executor string) []orchestration.CatalogAccount {
 	if c.rt.router == nil {
 		return nil
 	}
@@ -584,6 +628,7 @@ func (c *runtimeOrchestrationCatalog) AccountsForExecutor(_ context.Context, exe
 	provs := c.rt.result.Config.Providers
 	c.rt.cfgMu.RUnlock()
 
+	resting := c.accountsWithoutQuota(ctx)
 	seen := map[string]bool{}
 	var accounts []orchestration.CatalogAccount
 	add := func(name string, pc core.ProviderConfig) {
@@ -602,10 +647,15 @@ func (c *runtimeOrchestrationCatalog) AccountsForExecutor(_ context.Context, exe
 			Disabled:   pc.Disabled,
 			SignedIn:   !pc.Disabled,
 			Compatible: true,
+
+			Paid:         llmcall.PaidProvider(c.rt.router, name),
+			CoolingUntil: resting[name],
 		})
 	}
-	// Built-in account first.
-	add(kind, core.ProviderConfig{Kind: kind})
+	// Built-in account first, with the owner's settings for it when there are any.
+	builtin := provs[kind]
+	builtin.Kind = kind
+	add(kind, builtin)
 	names := make([]string, 0, len(provs))
 	for n := range provs {
 		names = append(names, n)
@@ -620,11 +670,29 @@ func (c *runtimeOrchestrationCatalog) AccountsForExecutor(_ context.Context, exe
 	return accounts
 }
 
+// accountsWithoutQuota gives the accounts that rest and until when. It reads
+// what Lana already knows and asks no provider.
+func (c *runtimeOrchestrationCatalog) accountsWithoutQuota(ctx context.Context) map[string]time.Time {
+	out := c.rt.accountCooldowns()
+	now := time.Now()
+	for _, snap := range c.rt.router.Limits(ctx, false) {
+		for _, w := range snap.Windows {
+			// A window with a label counts one model only.
+			full := w.Status == "rejected" || w.Utilization != nil && *w.Utilization >= 1
+			if full && w.Label == "" && w.ResetsAt != nil && w.ResetsAt.After(now) && w.ResetsAt.After(out[snap.Provider]) {
+				out[snap.Provider] = *w.ResetsAt
+			}
+		}
+	}
+	return out
+}
+
 func (c *runtimeOrchestrationCatalog) OnlineDevices(_ context.Context) []string {
 	return []string{c.LocalDeviceID()}
 }
 
-func convertRouterModels(provider string, in []router.ModelInfo) []orchestration.ChoiceModelInfo {
+func (c *runtimeOrchestrationCatalog) models(provider string, in []router.ModelInfo) []orchestration.ChoiceModelInfo {
+	paid := llmcall.OnlyPaid(c.rt.router, core.LLMTarget{Provider: provider})
 	out := make([]orchestration.ChoiceModelInfo, 0, len(in))
 	for _, m := range in {
 		out = append(out, orchestration.ChoiceModelInfo{
@@ -636,6 +704,8 @@ func convertRouterModels(provider string, in []router.ModelInfo) []orchestration
 
 			Efforts:       m.Efforts,
 			DefaultEffort: m.DefaultEffort,
+
+			Paid: paid,
 		})
 	}
 	return out
@@ -694,21 +764,60 @@ type runtimeKnowledgeSink struct {
 	rt *Runtime
 }
 
-func (k *runtimeKnowledgeSink) RecordProjectLearning(_ context.Context, projectID, taskID, title, summary string) error {
+// client opens the shared memory of one project. It is bound to the folder of
+// the project, so no other project can read or change these notes.
+func (k *runtimeKnowledgeSink) client(projectID string) (sharedmemory.Client, string, error) {
 	if k.rt.home == "" || k.rt.projects == nil {
-		return nil
+		return sharedmemory.Client{}, "", sharedmemory.ErrUnbound
 	}
 	p, err := k.rt.projects.Get(projectID)
 	if err != nil || p.Folder == "" {
-		return nil
+		return sharedmemory.Client{}, "", sharedmemory.ErrUnbound
 	}
-	desc := title + " — " + summary
-	body := fmt.Sprintf("Source project: %s\nSource task: %s\n\n%s\n", projectID, taskID, summary)
-	client := sharedmemory.Client{Home: k.rt.home, Workspace: p.Folder, Reader: sharedmemory.Owner}
-	_, err = client.Write(sharedmemory.WriteInput{
-		ID:          "task-learning-" + taskID,
-		Description: desc,
-		Body:        &body,
-	})
+	c := sharedmemory.Client{Home: k.rt.home, Workspace: p.Folder, Reader: sharedmemory.Owner}
+	bound, err := c.Resolve()
+	return c, bound.ID, err
+}
+
+func (k *runtimeKnowledgeSink) KnowledgeNotes(ctx context.Context, projectID string) ([]orchestration.KnowledgeNote, error) {
+	c, id, err := k.client(projectID)
+	if errors.Is(err, sharedmemory.ErrUnbound) {
+		return nil, nil // The project has no shared memory.
+	}
+	if err != nil {
+		return nil, err
+	}
+	list, err := sharedmemory.OwnerNotes(ctx, c.Home, id, "")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]orchestration.KnowledgeNote, 0, len(list))
+	for _, n := range list {
+		if n.Active {
+			out = append(out, orchestration.KnowledgeNote{ID: n.ID, Description: n.Description, Revision: n.Revision, Active: true})
+		}
+	}
+	return out, nil
+}
+
+func (k *runtimeKnowledgeSink) KnowledgeNote(_ context.Context, projectID, id string) (orchestration.KnowledgeNote, error) {
+	c, project, err := k.client(projectID)
+	if err != nil {
+		return orchestration.KnowledgeNote{}, err
+	}
+	n, archived, err := sharedmemory.ReadAnyNote(c.Home, project, id)
+	if errors.Is(err, fs.ErrNotExist) {
+		return orchestration.KnowledgeNote{}, orchestration.ErrNotFound
+	}
+	updated, _ := time.Parse(time.RFC3339, n.Updated) // It also reads fractions. An imported note may have none.
+	return orchestration.KnowledgeNote{ID: n.ID, Description: n.Description, Body: n.Body, Revision: n.Revision, Active: n.Active && !archived, Updated: updated}, err
+}
+
+func (k *runtimeKnowledgeSink) SaveKnowledge(_ context.Context, projectID string, note orchestration.KnowledgeNote) error {
+	c, _, err := k.client(projectID)
+	if err != nil {
+		return err
+	}
+	_, err = c.Write(sharedmemory.WriteInput{ID: note.ID, Revision: note.Revision, Description: note.Description, Body: &note.Body})
 	return err
 }

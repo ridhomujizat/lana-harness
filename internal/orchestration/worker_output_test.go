@@ -55,6 +55,7 @@ func TestAttemptOutputIsKeptAndRemovedWithTheTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.wg.Wait)
+	answerStages(t, s, scope, task.ID, "maker")
 	got := waitForTaskState(t, s, scope, task.ID, func(v Task) bool { return len(v.Attempts) > 0 && v.Attempts[0].State == "completed" })
 	id := got.Attempts[0].ID
 	first, err := s.ReadAttemptOutput(t.Context(), scope, task.ID, id, 0)

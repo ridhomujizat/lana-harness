@@ -552,6 +552,13 @@ func (r *Registry) Start(ctx context.Context, sessionID, text string, attachment
 	return r.start(ctx, sessionID, text, attachments, nil, "")
 }
 
+// StartWork starts a turn with an assignment that Lana wrote, such as a step of
+// a task. It is not the owner speaking: its tools get no owner rights, and
+// nothing in it is remembered as the owner's words.
+func (r *Registry) StartWork(ctx context.Context, sessionID, text string) (string, error) {
+	return r.startItem(ctx, sessionID, inboxItem{text: text, work: true}, "")
+}
+
 // StartReply starts a new turn whose owner message replies to an automation
 // message. reply is the resolved reference.
 func (r *Registry) StartReply(ctx context.Context, sessionID, text string, reply *core.ReplyRef, attachments ...string) (string, error) {
@@ -568,7 +575,11 @@ func (r *Registry) StartContinue(ctx context.Context, sessionID, text, reason st
 // and marks the turn's first user message. reply is the automation message the
 // owner message replies to, when it is a reply.
 func (r *Registry) start(ctx context.Context, sessionID, text string, attachments []string, reply *core.ReplyRef, continueReason string) (string, error) {
-	if strings.TrimSpace(text) == "" && len(attachments) == 0 {
+	return r.startItem(ctx, sessionID, inboxItem{text: text, attachments: append([]string(nil), attachments...), replyTo: reply}, continueReason)
+}
+
+func (r *Registry) startItem(ctx context.Context, sessionID string, item inboxItem, continueReason string) (string, error) {
+	if strings.TrimSpace(item.text) == "" && len(item.attachments) == 0 {
 		return "", ErrEmptyText
 	}
 	if err := r.sessionExists(ctx, sessionID); err != nil {
@@ -592,7 +603,7 @@ func (r *Registry) start(ctx context.Context, sessionID, text string, attachment
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		runner.runChain(turnCtx, inboxItem{text: text, attachments: append([]string(nil), attachments...), replyTo: reply}, turnID, continueReason)
+		runner.runChain(turnCtx, item, turnID, continueReason)
 	}()
 	return turnID, nil
 }

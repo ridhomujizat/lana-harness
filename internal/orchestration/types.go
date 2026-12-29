@@ -400,6 +400,18 @@ type PlanNode struct {
 	RetryNote            string         `json:"retry_note,omitempty"` // owner/leader note carried to the next retry attempt
 	Outputs              map[string]any `json:"outputs,omitempty"`
 	SideEffectRisk       bool           `json:"side_effect_risk,omitempty"` // publish/push needs reconcile before retry
+	Group                string         `json:"group,omitempty"`            // a view of related steps; it adds no work and no dependency
+	Contracts            []string       `json:"contracts,omitempty"`        // names of the shared contracts this step works from
+	InputProblems        int            `json:"input_problems,omitempty"`   // times a consumer rejected an output of this step
+	StrategyChanges      int            `json:"strategy_changes,omitempty"` // recoveries that changed the worker or the instructions
+	Recovery             string         `json:"recovery,omitempty"`         // what the current try reuses and why it runs again
+	DeviceAuto           bool           `json:"device_auto,omitempty"`      // Lana picked the device and may pick another
+	OutputDigest         string         `json:"output_digest,omitempty"`    // content of the whole result; empty is unknown
+	RetryAt              *time.Time     `json:"retry_at,omitempty"`         // a lost connection is tried again then
+	AccountAuto          bool           `json:"account_auto,omitempty"`     // Lana picked the account and may pick another
+	QueuedAt             *time.Time     `json:"queued_at,omitempty"`        // since when it waits for a free slot
+	Recheck              bool           `json:"recheck,omitempty"`          // an input may have changed: compare before running again
+	ExternalAllowed      string         `json:"external_allowed,omitempty"` // permit of the external action that the owner allowed
 }
 
 // Plan is the versioned DAG for a task.
@@ -452,6 +464,7 @@ type Attempt struct {
 	WorktreeBranch       string            `json:"worktree_branch,omitempty"`
 	TaskOwnedWorktree    bool              `json:"task_owned_worktree,omitempty"`
 	BaseRef              string            `json:"base_ref,omitempty"`
+	StartRef             string            `json:"start_ref,omitempty"` // the base with the work of the earlier steps
 	CandidateRef         string            `json:"candidate_ref,omitempty"`
 	ChangedFiles         []string          `json:"changed_files,omitempty"`
 	DispatchKey          string            `json:"dispatch_key"`
@@ -463,6 +476,108 @@ type Attempt struct {
 	Disconnected         bool              `json:"disconnected,omitempty"`
 	StartedAt            time.Time         `json:"started_at"`
 	EndedAt              *time.Time        `json:"ended_at,omitempty"`
+	Inputs               []ConsumedInput   `json:"inputs,omitempty"`          // the exact versions this attempt worked from
+	InputKey             string            `json:"input_key,omitempty"`       // digest of the instructions, criteria and inputs
+	Result               *StepResult       `json:"result,omitempty"`          // the structured answer; nil from an older adapter
+	ErrorCode            string            `json:"error_code,omitempty"`      // stable reason of a failure, one of the Code constants
+	Recovery             string            `json:"recovery,omitempty"`        // what this attempt reused of the one before it
+	Progress             *StepProgress     `json:"progress,omitempty"`        // only what the worker measured
+	Checkpoint           string            `json:"checkpoint,omitempty"`      // commit with the files of a try that did not finish
+	StepKey              string            `json:"step_key,omitempty"`        // digest of the assignment alone
+	Auto                 []string          `json:"auto,omitempty"`            // what Lana chose by itself: model, effort, account, device
+	Paid                 bool              `json:"paid,omitempty"`            // its calls cost money, apart from a plan
+	QuotaBack            *time.Time        `json:"quota_back,omitempty"`      // it stopped without quota; when the quota is back
+	ConversationID       string            `json:"conversation_id,omitempty"` // conversation of the tool, which a later try can continue
+	ReleasedAt           *time.Time        `json:"released_at,omitempty"`     // when its temporary files were cleaned up
+	NotActed             bool              `json:"not_acted,omitempty"`       // the worker of an external step asked or refused before it acted
+}
+
+// ConsumedInput is one version of an output or contract that an attempt used.
+type ConsumedInput struct {
+	Name         string `json:"name,omitempty"`
+	ProducerNode string `json:"producer_node,omitempty"`
+	ArtifactID   string `json:"artifact_id,omitempty"`
+	Version      int    `json:"version,omitempty"`
+	Digest       string `json:"digest,omitempty"` // empty means unknown, never unchanged
+}
+
+// StepProgress is measured progress, such as 12 of 40 rendered scenes.
+type StepProgress struct {
+	Done  int       `json:"done"`
+	Total int       `json:"total"`
+	Unit  string    `json:"unit,omitempty"`
+	At    time.Time `json:"at"`
+}
+
+// Outcomes of a structured step result.
+const (
+	OutcomeDone         = "done"
+	OutcomeFailed       = "failed"
+	OutcomeInvalidInput = "invalid_input"
+)
+
+// Stable error codes of an attempt.
+const (
+	CodeOutputMissing      = "output_missing"
+	CodeInvalidInput       = "invalid_input"
+	CodeOutOfScope         = "out_of_scope"
+	CodeVerificationFailed = "verification_failed"
+	CodeQuotaExhausted     = "quota_exhausted"
+	CodeConnectionLost     = "connection_lost"
+	CodeTimeout            = "timeout"
+	CodeInterrupted        = "interrupted"
+	CodeUncertain          = "uncertain"
+	CodeNoProgress         = "no_progress"
+	CodeWorkerFailed       = "worker_failed"
+)
+
+// StepResult is what a worker reports in its lana-result block, after Lana
+// checked the claimed outputs.
+type StepResult struct {
+	Outcome      string        `json:"outcome"`
+	Summary      string        `json:"summary,omitempty"`
+	Outputs      []StepOutput  `json:"outputs,omitempty"`
+	Checks       []StepCheck   `json:"checks,omitempty"` // the worker's own claim, never a passed gate
+	Progress     *StepProgress `json:"progress,omitempty"`
+	ErrorCode    string        `json:"error_code,omitempty"`
+	Reason       string        `json:"reason,omitempty"`
+	InputProblem *InputProblem `json:"input_problem,omitempty"`
+	Learned      []Learning    `json:"learned,omitempty"`
+	Acted        *bool         `json:"acted,omitempty"` // an external step: whether it acted before it stopped
+}
+
+// StepOutput is one claimed output.
+type StepOutput struct {
+	Name string `json:"name"`
+	Path string `json:"path,omitempty"` // relative to the work folder
+	URL  string `json:"url,omitempty"`
+	Kind string `json:"kind,omitempty"`
+	Note string `json:"note,omitempty"`
+
+	Digest string `json:"digest,omitempty"` // set by Lana
+}
+
+// StepCheck is a check that the worker says it ran.
+type StepCheck struct {
+	Name   string `json:"name"`
+	Status string `json:"status"` // passed|failed|not_run
+	Detail string `json:"detail,omitempty"`
+}
+
+// InputProblem names an input that a consumer cannot work with.
+type InputProblem struct {
+	Name     string `json:"name"`
+	Version  int    `json:"version,omitempty"`
+	Reason   string `json:"reason"`
+	Evidence string `json:"evidence,omitempty"`
+}
+
+// Learning is a fact or decision that later tasks of the project can use.
+type Learning struct {
+	Topic     string `json:"topic"` // short and stable, so that an update replaces the old version
+	Statement string `json:"statement"`
+	Kind      string `json:"kind,omitempty"`   // decision|state
+	Source    string `json:"source,omitempty"` // file or command that shows it
 }
 
 // Artifact tracks a versioned output produced by a node or supplied externally.
@@ -483,7 +598,16 @@ type Artifact struct {
 	SupersededBy  string         `json:"superseded_by,omitempty"`
 	CreatedAt     time.Time      `json:"created_at"`
 	InvalidatedAt *time.Time     `json:"invalidated_at,omitempty"`
+	Digest        string         `json:"digest,omitempty"`     // sha256:, tree: or a provider revision; empty is unknown
+	Validation    string         `json:"validation,omitempty"` // verified|reported
 }
+
+// Validation states of an artifact.
+const (
+	ArtifactVerified = "verified" // Lana saw the file or commit
+	ArtifactReported = "reported" // only the worker says so
+	KindContract     = "contract" // an artifact that the lead or a step wrote as a shared agreement
+)
 
 // CheckRecord records an automated check or independent review bound to a candidate version.
 type CheckRecord struct {
@@ -501,6 +625,7 @@ type CheckRecord struct {
 	Expected      string         `json:"expected,omitempty"`
 	Observed      string         `json:"observed,omitempty"`
 	Diagnostic    string         `json:"diagnostic,omitempty"`
+	Prior         string         `json:"prior,omitempty"` // status before a recheck
 	EvidenceRef   string         `json:"evidence_ref,omitempty"`
 	Details       map[string]any `json:"details,omitempty"`
 	CreatedAt     time.Time      `json:"created_at"`
@@ -524,18 +649,85 @@ type Decision struct {
 	ArtifactID       string     `json:"artifact_id,omitempty"`
 	ArtifactVersion  int        `json:"artifact_version,omitempty"`
 	UncommittedFiles int        `json:"uncommitted_files,omitempty"`
+	GateID           string     `json:"gate_id,omitempty"`  // the gate that this decision settles
+	StageID          string     `json:"stage_id,omitempty"` // the stage of that gate
 	Choices          []string   `json:"choices"`
 	Status           string     `json:"status"` // pending|with_lead|resolved|invalidated
 	Resolution       string     `json:"resolution,omitempty"`
+	Prior            string     `json:"prior,omitempty"` // status before a recheck
 	Actor            string     `json:"actor,omitempty"`
 	Comment          string     `json:"comment,omitempty"`
+	Topic            string     `json:"topic,omitempty"` // of a worker question, for the note about its answer
 	CreatedAt        time.Time  `json:"created_at"`
 	ResumeAt         *time.Time `json:"resume_at,omitempty"` // Lana continues by itself at this time
 	ResolvedAt       *time.Time `json:"resolved_at,omitempty"`
+
+	Missing     []MissingAssignment `json:"missing,omitempty"`     // for stage_assignment
+	Assignments []StageAssignment   `json:"assignments,omitempty"` // the answer to it
+
+	Allows map[string]string `json:"allows,omitempty"` // external step to the exact action that this question shows
+
+	Plan *Plan              `json:"plan,omitempty"` // for plan_change: the proposed plan
+	Edit *TaskActionRequest `json:"edit,omitempty"` // for plan_change: the request that leads to it
+}
+
+// MissingAssignment is one stage of the plan that no agent may work in yet.
+type MissingAssignment struct {
+	StageID   string   `json:"stage_id"`
+	StageName string   `json:"stage_name"`
+	Role      string   `json:"role"`
+	NodeIDs   []string `json:"node_ids"`
+}
+
+// Priorities of a task. Empty means normal.
+const (
+	PriorityHigh   = "high"
+	PriorityNormal = "normal"
+	PriorityLow    = "low"
+)
+
+// Execution strategies of a task. Empty means auto.
+const (
+	StrategyAuto   = "auto"
+	StrategySingle = "single"
+	StrategySwarm  = "swarm"
+)
+
+// States of TaskPause.
+const (
+	PausePausing = "pausing" // some attempts did not confirm the stop yet
+	PausePaused  = "paused"
+)
+
+// TaskPause holds a task until the owner resumes it.
+type TaskPause struct {
+	State  string    `json:"state"`
+	By     string    `json:"by"`
+	Reason string    `json:"reason,omitempty"`
+	At     time.Time `json:"at"`
+}
+
+// PlanChange is one entry of the revision history. Before holds the earlier
+// definition of the changed and removed steps, which is enough to go back.
+type PlanChange struct {
+	Revision int        `json:"revision"`
+	Actor    string     `json:"actor"`
+	Reason   string     `json:"reason,omitempty"`
+	Summary  string     `json:"summary"`
+	Added    []string   `json:"added,omitempty"`
+	Changed  []string   `json:"changed,omitempty"`
+	Removed  []string   `json:"removed,omitempty"`
+	Before   []PlanNode `json:"before,omitempty"`
+	Edges    []PlanEdge `json:"edges,omitempty"` // input edges of those steps
+	Restored int        `json:"restored,omitempty"`
+	At       time.Time  `json:"at"`
 }
 
 // Task is the central durable task aggregate matching the shared wire contract.
 type Task struct {
+	// Existing marks a create that gave the open task of the chat instead of a new one.
+	Existing bool `json:"-"`
+
 	EvidenceRequests []EvidenceRequest `json:"evidence_requests"`
 	Evidence         []Evidence        `json:"evidence"`
 	ID               string            `json:"id"`
@@ -604,7 +796,24 @@ type Task struct {
 	RepairPending         bool           `json:"repair_pending,omitempty"`
 	ReopenReason          string         `json:"reopen_reason,omitempty"`
 	DoneWhen              []DoneWhenItem `json:"done_when,omitempty"`
+
+	Pause         *TaskPause   `json:"pause,omitempty"`
+	Priority      string       `json:"priority,omitempty"`      // high|normal|low
+	Strategy      string       `json:"strategy,omitempty"`      // auto|single|swarm
+	Workers       int          `json:"workers,omitempty"`       // most workers at once; 0 leaves it to the limits
+	WorkersExact  bool         `json:"workers_exact,omitempty"` // the owner wants exactly that many
+	FollowUpOf    string       `json:"follow_up_of,omitempty"`  // the Done task that this one continues
+	Inherited     string       `json:"inherited,omitempty"`     // what the worker needs to know of that task
+	PlanHistory   []PlanChange `json:"plan_history,omitempty"`
+	DoneAt        *time.Time   `json:"done_at,omitempty"`
+	KeepWorkspace bool         `json:"keep_workspace,omitempty"` // no automatic cleanup
+	CleanedAt     *time.Time   `json:"cleaned_at,omitempty"`
+	Knowledge     []string     `json:"knowledge,omitempty"` // notes of the project that this task wrote
+	Usage         *TaskUsage   `json:"usage,omitempty"`
 }
+
+// project reports whether the Project Task Graph rules apply to the task.
+func (t *Task) project() bool { return t.Scope.Kind == ScopeProject }
 
 // NormalizeSlices guarantees non-nil JSON arrays on Task for the wire contract.
 func (t *Task) NormalizeSlices() {
@@ -693,6 +902,7 @@ type Preview struct {
 	Warnings      []string       `json:"warnings,omitempty"`
 	Summary       string         `json:"summary"`
 	Details       map[string]any `json:"details,omitempty"`
+	Impact        *PlanImpact    `json:"impact,omitempty"`
 	ExpiresAt     time.Time      `json:"expires_at"`
 	CreatedAt     time.Time      `json:"created_at"`
 }
@@ -731,6 +941,8 @@ type ResourceLimits struct {
 	MaxTokens           int64    `json:"max_tokens,omitempty"`
 	MaxCostUSD          *float64 `json:"max_cost_usd,omitempty"`
 	HardBudget          bool     `json:"hard_budget,omitempty"`
+
+	clearTokens bool // a request names max_tokens and leaves it empty
 }
 
 // GitPolicy configures optional Git outcomes (REQ-OR-15).
@@ -816,6 +1028,11 @@ type ChoiceAccountInfo struct {
 	InPool    bool   `json:"in_pool"`
 	Priority  int    `json:"priority,omitempty"`
 	Reason    string `json:"reason,omitempty"`
+
+	Paid    bool       `json:"paid,omitempty"`     // each call costs money; Auto never switches to it
+	ResetAt *time.Time `json:"reset_at,omitempty"` // when its quota is back
+	Active  int        `json:"active,omitempty"`   // steps that use it now, in all tasks
+	Tokens  int64      `json:"tokens,omitempty"`   // known use by the open tasks
 }
 
 // ChoiceModelInfo describes a compatible model for a choice.
@@ -829,6 +1046,8 @@ type ChoiceModelInfo struct {
 	// Efforts are the reasoning effort levels of the model, if it has any.
 	Efforts       []string `json:"efforts,omitempty"`
 	DefaultEffort string   `json:"default_effort,omitempty"`
+
+	Paid bool `json:"paid,omitempty"` // each call costs money
 }
 
 // ChoiceCatalogItem is returned by GET /orchestration/choices.
@@ -850,6 +1069,13 @@ type ChoiceCatalogItem struct {
 	Devices         []string            `json:"devices"`
 	// CannotWork tells why this one may only review and lead on this laptop.
 	CannotWork string `json:"cannot_work,omitempty"`
+
+	Skills  []string   `json:"skills,omitempty"` // empty means no known limit
+	Tools   []string   `json:"tools,omitempty"`  // empty means no known limit
+	Paid    bool       `json:"paid,omitempty"`   // each call costs money
+	ResetAt *time.Time `json:"reset_at,omitempty"`
+
+	unfit string // why it cannot do the step that is being assigned
 }
 
 // AssignmentPreviewResult is returned by POST /orchestration/assignment-preview.
@@ -885,7 +1111,8 @@ type ActivationStep struct {
 	ID              string      `json:"id,omitempty"`
 	Title           string      `json:"title"`
 	Goal            string      `json:"goal,omitempty"`
-	Kind            string      `json:"kind,omitempty"` // "work" (default) | "review"
+	Kind            string      `json:"kind,omitempty"`  // "work" (default) | "review"
+	Stage           string      `json:"stage,omitempty"` // id or name of the work stage of the board
 	Agent           string      `json:"agent,omitempty"`
 	Profile         string      `json:"profile,omitempty"`
 	Laptop          string      `json:"laptop,omitempty"` // id or name of a linked laptop
@@ -897,6 +1124,62 @@ type ActivationStep struct {
 	ScopePaths      []string    `json:"scope_paths,omitempty"`
 	ExpectedOutputs []string    `json:"expected_outputs,omitempty"`
 	Checks          []StageGate `json:"checks,omitempty"`
+	Group           string      `json:"group,omitempty"`     // phase, domain or deliverable; only a view
+	Inputs          []StepInput `json:"inputs,omitempty"`    // named outputs that this step really needs
+	Contracts       []string    `json:"contracts,omitempty"` // shared contracts that this step works from
+	External        bool        `json:"external,omitempty"`  // acts outside the project, such as publishing; never repeated by itself
+}
+
+// StepInput names one output of an earlier step.
+type StepInput struct {
+	Step string `json:"step"`
+	Name string `json:"name"`
+}
+
+// PlanEdit is one change of a plan. A list of them is one proposal.
+type PlanEdit struct {
+	Op        string          `json:"op"`                   // add_before|add_after|add_parallel|edit|reassign|set_dependencies|remove|skip|contract
+	NodeID    string          `json:"node_id,omitempty"`    // the step that the change is about
+	Step      *ActivationStep `json:"step,omitempty"`       // for add_* and edit
+	DependsOn []string        `json:"depends_on,omitempty"` // for set_dependencies
+	ChoiceID  string          `json:"choice_id,omitempty"`  // for reassign
+	Contract  *PlanContract   `json:"contract,omitempty"`   // for contract
+}
+
+// PlanContract is a short agreement that several steps work from, such as an
+// API or a storyboard.
+type PlanContract struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+// StepRef names a step in a preview.
+type StepRef struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Note  string `json:"note,omitempty"`
+}
+
+// PlanImpact tells what a proposed plan change does. Nothing in it has happened yet.
+type PlanImpact struct {
+	Added        []StepRef `json:"added,omitempty"`
+	Changed      []StepRef `json:"changed,omitempty"`
+	Removed      []StepRef `json:"removed,omitempty"`
+	Dependencies []StepRef `json:"dependencies,omitempty"` // steps that wait for other steps than before
+	Stopped      []StepRef `json:"stopped,omitempty"`      // running work that stops
+	Rechecked    []StepRef `json:"rechecked,omitempty"`    // finished steps whose inputs are compared again
+	Checks       []StepRef `json:"checks,omitempty"`       // approvals and checks that no longer hold
+	Kept         []StepRef `json:"kept,omitempty"`         // finished or running work that stays as it is
+	NeedsOwner   []string  `json:"needs_owner,omitempty"`  // why only the owner can apply this
+}
+
+// StageAssignment is the owner's answer to one missing assignment.
+type StageAssignment struct {
+	StageID  string `json:"stage_id"`
+	Role     string `json:"role"`
+	ChoiceID string `json:"choice_id"`
+	Persist  bool   `json:"persist,omitempty"` // also for later tasks; else for this task only
+	Paid     bool   `json:"paid,omitempty"`    // the owner knows that this agent costs money for each call
 }
 
 // ActivationChoiceSummary is a compact safe choice summary included in

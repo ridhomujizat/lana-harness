@@ -71,13 +71,13 @@ func (t *Task) queueRepair(n *PlanNode, stages []Stage, now time.Time) bool {
 			files = append(files, f.File)
 		}
 	}
-	if w := reworkTarget(t.Plan, files); target == "" && w != nil && len(files) > len(InspectScope(files, w.ScopePaths)) && slices.Contains(n.DependsOn, w.ID) {
+	if w := t.reworkTarget(files); target == "" && w != nil && len(files) > len(InspectScope(files, w.ScopePaths)) && slices.Contains(n.DependsOn, w.ID) {
 		target = w.ID // One of several parallel steps, whose own files need the repair.
 	}
 	idx := -1
 	for i, w := range t.Plan.Nodes {
-		if w.Kind != "work" || w.State == NodeSkipped {
-			continue
+		if w.Kind != "work" || w.State == NodeSkipped || t.project() && w.SideEffectRisk {
+			continue // Nothing repairs an action that already went out.
 		}
 		if w.ID == target {
 			idx = i
@@ -126,6 +126,21 @@ func (t *Task) leaveRepairFor(stepIDs []string) {
 			t.ReviewLimit = max(t.ReviewLimit, t.RepairCount+2)
 		}
 	}
+}
+
+// maxAutoReviews is how often Lana reviews a Project result by itself.
+const maxAutoReviews = 2
+
+// reviewsUsed reports whether the next review is for the owner to ask. Each
+// answer to that question allows one more. A failed check is no review.
+func (t *Task) reviewsUsed() bool {
+	allowed := maxAutoReviews
+	for _, d := range t.Decisions {
+		if d.Status != "pending" && (d.Status != "invalidated" || ownerAction(d.Actor)) && (d.Kind == "review_not_converging" || d.Kind == ownerTakeover) {
+			allowed++
+		}
+	}
+	return t.project() && t.ReviewRound >= allowed
 }
 
 // repairScope adds the files of the steps that w builds on. The review covers
@@ -261,7 +276,7 @@ func (s *Service) finishReview(t *Task, nIdx int, a *Attempt, settings ScopeSett
 		if returned {
 			return stop("A fixed finding returned.")
 		}
-		if t.RepairCount >= t.ReviewLimit-1 || !t.queueRepair(n, stages, now) {
+		if t.RepairCount >= t.ReviewLimit-1 || t.reviewsUsed() || !t.queueRepair(n, stages, now) {
 			return stop("The repair limit was reached.")
 		}
 		return false, true

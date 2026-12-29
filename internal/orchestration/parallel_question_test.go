@@ -21,7 +21,7 @@ func TestQuestionStaysWhenAnotherStepEnds(t *testing.T) {
 	t.Cleanup(func() { svc.Close() })
 	scope := Scope{Kind: ScopeProject, ProjectID: "beside"}
 	node := func(id, who string, deps ...string) PlanNode {
-		return PlanNode{ID: id, Title: id, Kind: "work", Role: RoleWorker, Assignee: who, StageID: StageInProgress, DependsOn: deps, ScopePaths: []string{id}}
+		return PlanNode{ID: id, Title: id, Kind: "work", Role: RoleWorker, Assignee: who, Pinned: who == "breaks", StageID: StageInProgress, DependsOn: deps, ScopePaths: []string{id}}
 	}
 	task, err := svc.CreateTask(t.Context(), scope, "owner", CreateTaskRequest{
 		Title: "Beside", Brief: "x", Workspace: initTempGitRepo(t), Autonomy: AutonomyAuto, DoneWhen: []DoneWhenItem{goalItem("ok")},

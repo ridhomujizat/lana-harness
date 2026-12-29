@@ -28,7 +28,7 @@ func TestCancelOnAQuestionStopsRunningSteps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	asked := waitForTaskState(t, svc, scope, task.ID, func(tk Task) bool { return tk.State == TaskNeedsInput })
+	asked := waitForTaskState(t, svc, scope, task.ID, func(tk Task) bool { return pendingDecisionID(tk) != "" })
 	var id string
 	for _, d := range asked.Decisions {
 		if d.Status == "pending" {

@@ -19,7 +19,7 @@ const (
 )
 
 // PoolAccounts returns the accounts a pooled address of runtime
-// ("claude-code" or "antigravity") may use, in pool order (REQ-PAF-001): the
+// ("claude-code", "antigravity" or "codex") may use, in pool order (REQ-PAF-001): the
 // built-in account and every account of that runtime, leaving out disabled
 // ones and ones with pool = false, sorted by priority (lower first) then
 // name. Another runtime returns nil. It implements llmcall's pool source.
@@ -53,12 +53,12 @@ func (r *Router) PoolAccounts(runtime string) []string {
 	return out
 }
 
-// AccountPriority returns the pool priority of a Claude Code or Antigravity
-// account (REQ-PAF-001): its priority, else the default (0 for a built-in
+// AccountPriority returns the pool priority of a Claude Code, Antigravity or
+// Codex account (REQ-PAF-001): its priority, else the default (0 for a built-in
 // account, 100 for the others). It reports false for any other name.
 func (r *Router) AccountPriority(name string) (int, bool) {
 	snap := r.snap.Load()
-	for _, runtime := range []string{core.ClaudeCodeKind, core.AntigravityKind} {
+	for _, runtime := range []string{core.ClaudeCodeKind, core.AntigravityKind, core.CodexKind} {
 		if pc, ok := snap.runtimeAccounts(runtime)[name]; ok {
 			return poolPriority(runtime, name, pc), true
 		}
@@ -84,6 +84,14 @@ func (s *snapshot) runtimeAccounts(runtime string) map[string]core.ProviderConfi
 		}
 		if _, ok := out[Antigravity]; !ok {
 			out[Antigravity] = core.ProviderConfig{Kind: core.AntigravityKind}
+		}
+		return out
+	case core.CodexKind:
+		out := map[string]core.ProviderConfig{Codex: {Kind: core.CodexKind}}
+		for name, e := range s.providers {
+			if e.kind == core.CodexKind && !e.custom {
+				out[name] = e.cfg
+			}
 		}
 		return out
 	}

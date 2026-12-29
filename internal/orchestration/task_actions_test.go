@@ -527,7 +527,7 @@ func TestRevisePlanRemoveStepsRules(t *testing.T) {
 			Action: "revise_plan", ExpectedRevision: task.Revision, RemoveSteps: []string{"w1"},
 		})
 		var ce *CodedError
-		if !errors.Is(err, ErrInvalidInput) || !errors.As(err, &ce) || ce.Code != "invalid_request" || (!strings.Contains(ce.Message, "Required gate") && !strings.Contains(ce.Message, "req")) {
+		if !errors.Is(err, ErrGatePending) || !errors.As(err, &ce) || ce.Code != "review_protected" || (!strings.Contains(ce.Message, "Required gate") && !strings.Contains(ce.Message, "req")) {
 			t.Fatalf("required-check removal error = %v", err)
 		}
 	})
@@ -728,7 +728,7 @@ func TestRevisePlanStepDependenciesWriteOrderEdges(t *testing.T) {
 		{ID: "w", Title: "Target", Goal: "Target", Agent: "worker", DependsOn: []string{"dep"}},
 		{ID: "fresh", Title: "Fresh", Goal: "Fresh", Agent: "worker", DependsOn: []string{"dep", "w"}},
 	}}
-	plan, changed, err := s.applyPlanStepEdit(t.Context(), scope, &task, req, stages, s.now().UTC(), func(*Attempt) {})
+	plan, changed, err := s.applyPlanStepEdit(t.Context(), scope, &task, req, stages)
 	if err != nil {
 		t.Fatalf("applyPlanStepEdit: %v", err)
 	}
@@ -760,7 +760,7 @@ func TestRevisePlanStepDependenciesWriteOrderEdges(t *testing.T) {
 	// Re-applying a changed step with the same dependencies adds no duplicates.
 	task.Plan = plan
 	req.Steps = []ActivationStep{{ID: "fresh", Title: "Fresh updated", Goal: "Fresh", Agent: "worker", DependsOn: []string{"dep", "w"}}}
-	plan, _, err = s.applyPlanStepEdit(t.Context(), scope, &task, req, stages, s.now().UTC(), func(*Attempt) {})
+	plan, _, err = s.applyPlanStepEdit(t.Context(), scope, &task, req, stages)
 	if err != nil {
 		t.Fatalf("second applyPlanStepEdit: %v", err)
 	}
@@ -1146,8 +1146,16 @@ func TestFailedStepGoesOnWithAnotherAgent(t *testing.T) {
 				t.Fatal(err)
 			}
 			if name == "new step" {
-				// The old step goes away in a second call, as the lead did it.
+				// The old step goes away in a second call, as the lead did it. Only the
+				// owner deletes work, so the lead's call asks first.
 				if got, err = s.PerformTaskAction(t.Context(), scope, "task", "default", TaskActionRequest{Action: "revise_plan", ExpectedRevision: got.Revision, RemoveSteps: []string{"icon"}}); err != nil {
+					t.Fatal(err)
+				}
+				ask := got.Decisions[len(got.Decisions)-1]
+				if ask.Kind != planChangeKind || findPlanNode(got.Plan.Nodes, "icon").ID == "" {
+					t.Fatalf("the lead deleted work on its own: %+v", ask)
+				}
+				if got, err = s.ResolveDecision(t.Context(), scope, "task", "owner", ResolveDecisionRequest{DecisionID: ask.ID, Response: "approve"}); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,5 +68,52 @@ func TestChatHearsWhatItsTaskNeeds(t *testing.T) {
 	case n := <-heard:
 		t.Fatalf("one notice too many: %+v", n)
 	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// A notice that was lost with the daemon comes once at the next start. What the
+// chat already has in its log does not come again.
+func TestMissedNoticesComeAtTheNextStart(t *testing.T) {
+	now := time.Now()
+	scope := Scope{Kind: ScopeProject, ProjectID: "p"}
+	base := func(id string, state TaskState) Task {
+		return Task{ID: id, Key: id, Title: id, Scope: scope, ProjectID: "p", State: state, Revision: 1, UpdatedAt: now, SourceSessionID: "chat"}
+	}
+	ask := func(id string) Decision {
+		return Decision{ID: id, Kind: "escalation", Status: "pending", Reason: "which " + id, Choices: []string{"retry"}}
+	}
+	asks := base("ASKS", TaskNeedsInput)
+	asks.Decisions = []Decision{ask("d1"), ask("d2")}
+	quota := base("QUOTA", TaskQueued)
+	quota.Plan.Nodes = []PlanNode{{ID: "w", Kind: "work", State: NodeQueued, Reason: noQuotaUntil("Claude", now.Add(time.Hour), now)}}
+	old := base("OLD", TaskDone)
+	old.UpdatedAt = now.Add(-8 * 24 * time.Hour)
+	bench := base("BENCH", TaskDone)
+	bench.Scope = Scope{Kind: ScopeWorkbench, SpaceID: "s"}
+	store := NewMemStore()
+	for _, task := range []Task{asks, quota, old, bench, base("DONE", TaskDone), base("RUNS", TaskRunning)} {
+		if _, err := store.SaveTask(t.Context(), task, 0, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := map[string][]string{"ASKS": {"decision_id: d1, choices: retry"}}
+	start := func() (labels []string) {
+		s := NewService(ServiceOptions{Store: store, DisableAutoExec: true, Notify: func(Notice) {}, Heard: func(_ context.Context, _, id string) ([]string, bool) { return log[id], true }})
+		defer s.Close()
+		for _, n := range s.missedNotices(t.Context()) {
+			labels = append(labels, n.Label)
+			if strings.Contains(n.Text, "which d1") {
+				t.Errorf("an answered notice comes again: %s", n.Text)
+			}
+			log[n.TaskID] = append(log[n.TaskID], n.Text)
+		}
+		slices.Sort(labels)
+		return labels
+	}
+	if got := start(); !slices.Equal(got, []string{"ASKS needs you", "DONE is done", "QUOTA waits for quota"}) {
+		t.Fatalf("missed %q", got)
+	}
+	if got := start(); len(got) != 0 {
+		t.Fatalf("again %q", got)
 	}
 }

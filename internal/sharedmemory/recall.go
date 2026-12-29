@@ -117,7 +117,10 @@ func expiry(meta knowledge.PageMeta) string {
 
 // Rank favors rare terms in the compact catalog. One distinctive term
 // suffices but a common word such as "agent" should not trigger a hit.
-func Rank(query string, notes []Note) []Note {
+func Rank(query string, notes []Note) []Note { return RankN(query, notes, maxNotes) }
+
+// RankN gives at most limit notes.
+func RankN(query string, notes []Note, limit int) []Note {
 	// Cap per-note work even for pasted logs and very long user messages.
 	terms := agenthome.Tokens(query)
 	terms = terms[:min(len(terms), 64)]
@@ -166,7 +169,7 @@ func Rank(query string, notes []Note) []Note {
 			break
 		}
 		hits = append(hits, notes[m.index])
-		if len(hits) == maxNotes {
+		if len(hits) == limit {
 			break
 		}
 	}

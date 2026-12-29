@@ -14,7 +14,7 @@ import (
 const (
 	planNodeKind  = "plan"
 	planNodeID    = "plan"
-	maxDraftSteps = 12
+	maxDraftSteps = 12 // in one draft; the lead adds the rest in later parts
 )
 
 // planDraft is what the coordinator returns from the planning step.
@@ -33,6 +33,12 @@ type planDraft struct {
 		Model   string `json:"model"`
 		Effort  string `json:"effort"`
 	} `json:"review"`
+	// The rest is for a Project task.
+	Strategy  string         `json:"strategy"`
+	Contracts []PlanContract `json:"contracts"`
+	// RefineAfter names steps of this draft. The lead plans the next part from
+	// their results.
+	RefineAfter []string `json:"refine_after"`
 }
 
 // withReview returns the steps, with the review that the lead placed after them.
@@ -65,17 +71,22 @@ func (p *proofSteps) UnmarshalJSON(b []byte) error {
 
 // addPlanningStep puts a step in front of the default plan in which the
 // coordinator drafts the real one (REQ-OR-40). The default steps stay as the
-// fallback. A board with several work stages is a plan already.
-func (s *Service) addPlanningStep(ctx context.Context, scope Scope, task *Task, settings ScopeSettings) {
+// fallback. In the Workbench a board with several work stages is a plan already.
+// In a Project the lead places its steps on those stages.
+func (s *Service) addPlanningStep(ctx context.Context, scope Scope, task *Task, settings ScopeSettings, stages []Stage) {
 	work := -1
+	pinned := false
 	for i, n := range task.Plan.Nodes {
 		if n.State == NodeSkipped || n.Kind != "work" {
 			continue
 		}
-		if work >= 0 {
-			return
+		pinned = pinned || n.Pinned
+		if work >= 0 && (!task.project() || pinned) {
+			return // The plan is there, or the owner said who does each stage.
 		}
-		work = i
+		if work < 0 {
+			work = i
+		}
 	}
 	if work < 0 {
 		return
@@ -121,6 +132,9 @@ func (s *Service) addPlanningStep(ctx context.Context, scope Scope, task *Task, 
 	}
 	if node.Assignee == "" {
 		node.Assignee = task.Coordinator
+	}
+	if task.project() {
+		node.Instructions += stageInstructions(task.Plan, stages, catalog)
 	}
 	for i := range task.Plan.Nodes {
 		if n := &task.Plan.Nodes[i]; len(n.DependsOn) == 0 {
@@ -222,6 +236,7 @@ Only when the request says that the owner must approve or confirm a result befor
 		b.WriteString("\n\nThe project folder holds several Git repositories, each in its own folder: " + strings.Join(repos, ", ") +
 			". Give every step scope_paths that start with the folder of each repository it changes, such as " + repos[0] + "/. A check command runs in a copy of the project folder that holds only the repositories named in scope_paths, so start it with cd into one of those. Write no check that a repository did not change: Lana keeps each step inside its scope_paths.")
 	}
+	b.WriteString(task.inheritedNote())
 	if task.hasOwnerDoneWhen() {
 		b.WriteString("\n\nThe owner already wrote the Done when list. Return an empty done_when. The list:")
 		for _, d := range task.DoneWhen {
@@ -253,6 +268,15 @@ func (t *Task) hasOwnerDoneWhen() bool {
 }
 
 func parsePlanDraft(message string) (planDraft, error) {
+	d, err := readPlanDraft(message)
+	if err == nil && len(d.Steps) == 0 {
+		err = fmt.Errorf("the plan has no steps, expected 1 to %d", maxDraftSteps)
+	}
+	return d, err
+}
+
+// readPlanDraft reads a draft. A later part may be empty.
+func readPlanDraft(message string) (planDraft, error) {
 	var d planDraft
 	block := lastFencedBlock(message, "lana-plan")
 	if strings.TrimSpace(block) == "" {
@@ -261,14 +285,14 @@ func parsePlanDraft(message string) (planDraft, error) {
 	if err := json.Unmarshal([]byte(block), &d); err != nil {
 		return d, fmt.Errorf("the plan could not be read: %w", err)
 	}
-	if len(d.Steps) == 0 || len(d.Steps) > maxDraftSteps {
+	if len(d.Steps) > maxDraftSteps {
 		return d, fmt.Errorf("the plan has %d steps, expected 1 to %d", len(d.Steps), maxDraftSteps)
 	}
 	for _, st := range d.Steps {
 		if st.Kind != "" && st.Kind != "work" {
 			return d, fmt.Errorf("step %q is not a work step", st.ID)
 		}
-		if strings.TrimSpace(st.ID) == "" || st.ID == planNodeID || strings.TrimSpace(st.Goal) == "" || strings.TrimSpace(st.Profile) == "" {
+		if strings.TrimSpace(st.ID) == "" || isPlanStep(st.ID) || strings.TrimSpace(st.Goal) == "" || strings.TrimSpace(st.Profile) == "" {
 			return d, fmt.Errorf("step %q needs its own id, a goal and a profile", st.ID)
 		}
 	}
@@ -277,21 +301,64 @@ func parsePlanDraft(message string) (planDraft, error) {
 			return d, fmt.Errorf("unknown check %q", k)
 		}
 	}
+	for _, id := range d.RefineAfter {
+		if !slices.ContainsFunc(d.Steps, func(st ActivationStep) bool { return st.ID == id }) {
+			return d, fmt.Errorf("refine_after names %q, which is not a step of this draft", id)
+		}
+	}
 	return d, nil
+}
+
+// checkDraft refuses a draft that names another worker or strategy than the
+// task allows.
+func (t *Task) checkDraft(planning PlanNode, d planDraft) error {
+	allowed := strings.Split(planning.Instructions, "\n")
+	for _, st := range d.Steps {
+		if st.Profile == "" {
+			continue // The stage or the owner chooses.
+		}
+		if !slices.ContainsFunc(allowed, func(l string) bool { return strings.HasPrefix(l, "- "+st.Profile+": ") }) {
+			return fmt.Errorf("step %q names an unknown worker %q", st.ID, st.Profile)
+		}
+	}
+	if !t.project() {
+		return nil
+	}
+	strategy, err := checkedStrategy(d.Strategy, 0, false)
+	if err == nil && strategy != "" && t.Strategy != "" && strategy != t.Strategy {
+		err = fmt.Errorf("the owner chose the strategy %s, not %s", t.Strategy, strategy)
+	}
+	return err
 }
 
 // applyPlanDraft replaces the default steps of a task with the drafted ones.
 // The task is unchanged when the draft cannot be used.
 func (s *Service) applyPlanDraft(ctx context.Context, scope Scope, task *Task, d planDraft, now time.Time) error {
 	planning := task.Plan.Nodes[findNodeIndex(task.Plan.Nodes, planNodeID)]
-	allowed := strings.Split(planning.Instructions, "\n")
-	for _, st := range d.Steps {
-		if !slices.ContainsFunc(allowed, func(l string) bool { return strings.HasPrefix(l, "- "+st.Profile+": ") }) {
-			return fmt.Errorf("step %q names an unknown worker %q", st.ID, st.Profile)
+	if err := task.checkDraft(planning, d); err != nil {
+		return err
+	}
+	stages, _, err := s.resolveStagesForScope(ctx, scope, task.BoardID)
+	if err != nil {
+		return err
+	}
+	if !task.project() {
+		d.Contracts, d.RefineAfter = nil, nil
+	} else if err := task.placeSteps(&d, stages, true); err != nil {
+		return err
+	}
+	reviewer := task.Reviewer
+	if task.project() && sameAgentIdentity(reviewer, task.Coordinator) {
+		settings, err := s.loadOrDefaultSettings(ctx, scope)
+		if err != nil {
+			return err
+		}
+		if !settings.namesReviewer() {
+			reviewer = "" // Nobody named one. The lead does not review without a question.
 		}
 	}
 	plan, err := s.buildPlanFromActivationSteps(ctx, ActivationRequest{
-		Scope: scope, BoardID: task.BoardID, Coordinator: task.Coordinator, Reviewer: task.Reviewer, Steps: d.withReview(task.Title),
+		Scope: scope, BoardID: task.BoardID, Coordinator: task.Coordinator, Reviewer: reviewer, Steps: d.withReview(task.Title),
 	}, task.Title, task.Brief)
 	if err != nil {
 		return err
@@ -303,16 +370,50 @@ func (s *Service) applyPlanDraft(ctx context.Context, scope Scope, task *Task, d
 		}
 	}
 	plan.Nodes = append([]PlanNode{planning}, plan.Nodes...)
+	for _, n := range task.Plan.Nodes { // The rule that skipped a stage still holds.
+		if task.project() && n.State == NodeSkipped && !slices.ContainsFunc(plan.Nodes, func(p PlanNode) bool { return p.StageID == n.StageID || p.ID == n.ID }) {
+			n.DependsOn = []string{}
+			plan.Nodes = append(plan.Nodes, n)
+		}
+	}
+	if len(d.RefineAfter) > 0 {
+		later := planning.nextPart(task.freeStepID(planNodeID), d.RefineAfter)
+		plan.Nodes = append(plan.Nodes, later)
+		for _, n := range plan.Nodes {
+			if n.Kind == "review" {
+				plan.joinAfter(n.ID, later.ID) // It looks at the later part too.
+			}
+		}
+	}
 	plan.Goal, plan.Revision = task.Brief, task.PlanRevision+1
 	if err := ValidatePlan(&plan); err != nil {
 		return err
 	}
-	next := cloneJSON(*task)
-	next.Plan, next.PlanRevision = plan, plan.Revision
-	if stages, _, err := s.resolveStagesForScope(ctx, scope, task.BoardID); err == nil {
-		s.useCoordinatorModel(ctx, scope, &next, stages)
-		plan = next.Plan
+	if err := s.leavePaidOut(ctx, stages, *task, &plan); err != nil {
+		return err
 	}
+	next := cloneJSON(*task)
+	next.Plan, next.PlanRevision, next.PlanHistory = plan, plan.Revision, nil
+	if task.project() {
+		for _, k := range d.Contracts {
+			if err := k.check(); err != nil {
+				return err
+			}
+			next.writeContract(k.Name, k.Text, now)
+		}
+		if d.Strategy == StrategySingle {
+			next.Strategy = d.Strategy
+		}
+		if err := next.checkNewPlan(); err != nil {
+			return err
+		}
+		next.Strategy, plan = task.Strategy, next.Plan
+		if short := next.missingWorkers(); short != "" && len(d.RefineAfter) == 0 && planning.RetryCount == 0 {
+			return errors.New(short)
+		}
+	}
+	s.useCoordinatorModel(ctx, scope, &next, stages)
+	plan = next.Plan
 	for i := range next.EvidenceRequests {
 		if r := &next.EvidenceRequests[i]; findNodeIndex(plan.Nodes, r.NodeID) < 0 {
 			r.NodeID = ""
@@ -340,6 +441,9 @@ func (s *Service) applyPlanDraft(ctx context.Context, scope Scope, task *Task, d
 // finishPlanning ends the planning step. The lead gets one more try for a plan
 // that cannot be used. After that the task continues with the default steps.
 func (s *Service) finishPlanning(ctx context.Context, scope Scope, task *Task, attIdx int, status ExecutionStatus, stages []Stage, events *[]Event, now time.Time) (dispatch bool) {
+	if task.Attempts[attIdx].NodeID != planNodeID {
+		return s.finishNextPart(ctx, scope, task, attIdx, status, stages, events, now)
+	}
 	draft, err := planDraft{}, error(nil)
 	if status.State == "completed" {
 		draft, err = parsePlanDraft(status.Summary)
@@ -360,7 +464,7 @@ func (s *Service) finishPlanning(ctx context.Context, scope Scope, task *Task, a
 	if again {
 		node.RetryCount++
 		node.State = NodePending
-		node.RetryNote = "Your plan could not be used: " + capRunes(RedactSensitive(err.Error()), 500) + ". Send the whole plan again as valid JSON, and write every double quote inside a text as \\\"."
+		node.RetryNote = unusableDraft(err)
 	}
 	if err != nil {
 		att.State = "failed"
@@ -380,6 +484,9 @@ func (s *Service) finishPlanning(ctx context.Context, scope Scope, task *Task, a
 		att.State = "completed"
 		att.Summary = RedactSensitive(draft.Summary)
 		node.Reason = ""
+		if len(draft.RefineAfter) == 0 {
+			node.Reason = task.missingWorkers()
+		}
 		*events = append(*events, taskEvent(scope, *task, "plan.drafted", node.Assignee, map[string]any{"attempt_id": att.ID, "steps": len(draft.Steps), "plan_revision": task.PlanRevision}, now))
 	}
 	if task.Autonomy == AutonomyAskFirst || task.planSentBack() {
@@ -388,6 +495,10 @@ func (s *Service) finishPlanning(ctx context.Context, scope Scope, task *Task, a
 	}
 	task.State = TaskQueued
 	return true
+}
+
+func unusableDraft(err error) string {
+	return "Your plan could not be used: " + capRunes(RedactSensitive(err.Error()), 500) + ". Send the whole plan again as valid JSON, and write every double quote inside a text as \\\"."
 }
 
 // replan sends the plan back to the lead with what the owner wants changed. It
@@ -432,7 +543,7 @@ func (t *Task) askPlanApproval(scope Scope, stages []Stage, events *[]Event, now
 		reason += ". " + notice
 	}
 	dec := Decision{
-		ID: newID("dec"), TaskID: t.ID, Kind: "plan_approval", DoneWhen: t.DoneWhen, Action: "approve_plan", Reason: reason,
+		ID: newID("dec"), TaskID: t.ID, Kind: "plan_approval", DoneWhen: t.DoneWhen, Action: "approve_plan", Reason: t.nameExternal(reason, t.externalSteps()), Allows: t.planPermits(),
 		UncommittedFiles: uncommitted, Choices: []string{"approve", "revise_plan", "cancel"}, Status: "pending", CreatedAt: now,
 	}
 	t.Decisions = append(t.Decisions, dec)

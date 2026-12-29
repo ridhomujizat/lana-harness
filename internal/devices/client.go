@@ -405,6 +405,40 @@ func (c *Client) Orchestration(ctx context.Context, peer Peer, method, step stri
 // OrchestrationStream sends or reads a file on a peer orchestration route. The
 // caller closes the body of the answer.
 func (c *Client) OrchestrationStream(ctx context.Context, peer Peer, method, step string, body io.Reader) (io.ReadCloser, error) {
+	resp, err := c.orchestrationDo(ctx, peer, method, step, body, nil)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}
+
+// OrchestrationRange reads a file from offset on, when the file on the peer still
+// has this tag. Else it reads the whole file. It returns where the body starts.
+func (c *Client) OrchestrationRange(ctx context.Context, peer Peer, step string, offset int64, tag string) (body io.ReadCloser, from int64, now string, err error) {
+	header := http.Header{}
+	if offset > 0 && tag != "" {
+		header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+		header.Set("If-Range", tag)
+	}
+	resp, err := c.orchestrationDo(ctx, peer, http.MethodGet, step, nil, header)
+	var refused *APIError
+	if errors.As(err, &refused) && refused.Status == http.StatusRequestedRangeNotSatisfiable {
+		return nil, 0, "", errors.New("the part of the file here does not fit")
+	}
+	if err != nil {
+		return nil, 0, "", err
+	}
+	if resp.StatusCode == http.StatusPartialContent {
+		if !strings.HasPrefix(resp.Header.Get("Content-Range"), fmt.Sprintf("bytes %d-", offset)) {
+			_ = resp.Body.Close()
+			return nil, 0, "", errors.New("the other laptop sent another part of the file")
+		}
+		from = offset
+	}
+	return resp.Body, from, resp.Header.Get("ETag"), nil
+}
+
+func (c *Client) orchestrationDo(ctx context.Context, peer Peer, method, step string, body io.Reader, header http.Header) (*http.Response, error) {
 	ep, err := c.Paths.BestEndpoint(peer)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrLaptopOffline, err)
@@ -416,6 +450,9 @@ func (c *Client) OrchestrationStream(ctx context.Context, peer Peer, method, ste
 	if body != nil {
 		req.Header.Set("Content-Type", "application/octet-stream")
 	}
+	for k, v := range header {
+		req.Header[k] = v
+	}
 	req.Header.Set("Authorization", AuthScheme+" "+peer.SecretOut)
 	hc := http.Client{Transport: ep.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := hc.Do(req)
@@ -426,7 +463,7 @@ func (c *Client) OrchestrationStream(ctx context.Context, peer Peer, method, ste
 		defer func() { _ = resp.Body.Close() }()
 		return nil, parseAPIError(resp)
 	}
-	return resp.Body, nil
+	return resp, nil
 }
 
 // Transport returns the endpoint (base URL + RoundTripper) for proxying to peer.

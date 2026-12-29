@@ -348,6 +348,8 @@ export function BoardEditor({ scope, board: current, tasks = NO_TASKS, onBack, o
 
 const INHERIT = "";
 const AUTO = "auto";
+/* Lana picks the laptop for every try of a step. */
+const AUTO_LAPTOP = "auto";
 
 function accountValue(choice: AgentChoice): string {
   return choice.account.mode === "pinned" ? (choice.account.device_id ?? "") + "|" + (choice.account.ref ?? "") : AUTO;
@@ -392,13 +394,14 @@ export function PolicyEditor({
     setOpenIds((list) => (list.includes(id) ? list.filter((item) => item !== id) : [...list, id]));
 
   /* Why the agent cannot take this role on a laptop; "" is this laptop. */
-  const laptopProblem = (p: ProfileChoice, id: string) => {
+  const laptopProblem = (p: ProfileChoice, id: string): string => {
+    if (id === AUTO_LAPTOP) return addProblem(p);
     if (!id) return p.available ? (role === "worker" ? (p.cannot_work ?? "") : "") : p.reason || "Not available right now.";
     const laptop = p.laptops?.find((l) => l.id === id);
     if (!laptop) return "The laptop of this agent is not online.";
     return role === "worker" ? laptop.work_reason : laptop.reason;
   };
-  const addProblem = (p: ProfileChoice) =>
+  const addProblem = (p: ProfileChoice): string =>
     p.laptops?.some((l) => !laptopProblem(p, l.id)) ? "" : laptopProblem(p, "");
 
   const add = (p: ProfileChoice) => (
@@ -496,7 +499,7 @@ export function PolicyEditor({
                       : "";
               const expanded = openIds.includes(choice.id);
               const laptops = profile?.laptops ?? [];
-              const laptop = choice.device_id ? (laptops.find((l) => l.id === choice.device_id)?.name ?? "Another laptop") : "";
+              const laptop = choice.device_id === AUTO_LAPTOP ? "Any laptop" : choice.device_id ? (laptops.find((l) => l.id === choice.device_id)?.name ?? "Another laptop") : "";
               const levels = choiceLevels(model ? { efforts: model.efforts ?? [], default_effort: model.default_effort } : null);
               const sub = [profile?.kind === "agent" ? "Lana agent" : "", modelLabel, choice.effort ? effortName(choice.effort) : "", laptop].filter(Boolean).join(" / ");
               return (
@@ -593,7 +596,7 @@ export function PolicyEditor({
                               { value: AUTO, label: profile && !profile.auto_account ? "The agent's own account" : "Auto" },
                               ...(profile?.accounts ?? []).map((a) => ({
                                 value: a.device_id + "|" + a.ref,
-                                label: a.label + (a.available ? "" : " (not available)"),
+                                label: a.label + (a.paid ? " (each call costs money)" : "") + (a.available ? "" : " (not available)"),
                               })),
                               ...(account !== AUTO && !pinned ? [{ value: account, label: choice.account.ref ?? "Pinned account" }] : []),
                             ]}
@@ -609,11 +612,15 @@ export function PolicyEditor({
                               }
                               options={[
                                 { value: "", label: "This laptop" },
+                                /* Only tasks of a project look for a laptop. */
+                                ...(scope.kind === "project" || choice.device_id === AUTO_LAPTOP
+                                  ? [{ value: AUTO_LAPTOP, label: "Auto: the laptop with room" }]
+                                  : []),
                                 ...laptops.map((l) => ({
                                   value: l.id,
                                   label: l.name + (laptopProblem(profile, l.id) ? " (not available)" : ""),
                                 })),
-                                ...(choice.device_id && !laptops.some((l) => l.id === choice.device_id)
+                                ...(choice.device_id && choice.device_id !== AUTO_LAPTOP && !laptops.some((l) => l.id === choice.device_id)
                                   ? [{ value: choice.device_id, label: "Another laptop (offline)" }]
                                   : []),
                               ]}

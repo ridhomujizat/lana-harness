@@ -3,6 +3,7 @@ package lana
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -254,5 +255,35 @@ func TestRuntimeOrchestrationToolCatalogAndScopeParity(t *testing.T) {
 		if gotEligible != wantEligible {
 			t.Fatalf("session %+v: SessionHasOrchestrationScope=%v, resolveToolSessionScope err=%v", spec, gotEligible, resolveErr)
 		}
+	}
+}
+
+// A notice counts as heard with and without the mark that Lana saves today.
+// Other messages about the task do not.
+func TestHeardTaskNotices(t *testing.T) {
+	ctx := t.Context()
+	rt := newTestRuntime(t, "http://127.0.0.1:1", nil)
+	chat, err := rt.store.Create(ctx, core.NewSession{Agent: "assistant", Channel: "library", Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	notice := func(id string) string {
+		return "<task-notification>\nLana task: P-1 \"Site\"\ntask_id: " + id + "\nstate: done\n</task-notification>\nThis note is from Lana."
+	}
+	for _, m := range []core.UserMessage{
+		{Content: []core.ContentBlock{{Kind: core.BlockText, Text: "<context>today</context>"}, {Kind: core.BlockText, Text: notice("task_1")}}},
+		{Content: []core.ContentBlock{{Kind: core.BlockText, Text: notice("task_1") + " marked"}}, Job: &core.JobNotice{ID: "task_1"}},
+		{Content: []core.ContentBlock{{Kind: core.BlockText, Text: notice("task_11")}}},
+		{Content: []core.ContentBlock{{Kind: core.BlockText, Text: notice("task_1")}}, Job: &core.JobNotice{ID: "task_2"}},
+		{Content: []core.ContentBlock{{Kind: core.BlockText, Text: "what is\ntask_id: task_1\nstate: done\n"}}},
+	} {
+		m.V = 1
+		if _, err := rt.store.Append(ctx, chat.ID, []core.EventDraft{{Kind: core.KindUserMessage, TurnID: "t", Payload: m}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, ok := rt.heardTaskNotices(ctx, chat.ID, "task_1")
+	if want := []string{notice("task_1"), notice("task_1") + " marked"}; !ok || !slices.Equal(got, want) {
+		t.Fatalf("heard %q", got)
 	}
 }

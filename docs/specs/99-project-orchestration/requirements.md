@@ -2,6 +2,8 @@
 
 Revision 6 · 2026-12-26 · Owner interview, sessions 1–5, stage assignments, standalone Workbench tasks, evidence of work and the definition of done. The owner approved the order of the [seven delivery phases](tasks.md). The [technical contract](api-contract.md) remains a proposal. Implementation is in progress and not released.
 
+> For Project tasks, [project-task-graph-plan.md](project-task-graph-plan.md) wins over this document where they differ: pause, follow-ups instead of reopening, no token limit, plan changes, recovery and retention. [project-task-graph-status.md](project-task-graph-status.md) shows what is built and which test proves it.
+
 ## Purpose
 
 Give the owner one place to ask for work, see what is happening, intervene and verify the result. Work can start in a Workbench session or a project and produce software, research or marketing assets. A simple request can finish in one turn. A longer job can cross tools, devices and restarts without losing its history.

@@ -754,7 +754,10 @@ func (rn *Runner) runExternalTurn(ctx context.Context, initial inboxItem, turnID
 	reason := "end_turn"
 	prep, run, ok := rn.externalPrepare(ctx, x, initial, continueReason, runtime)
 	if ok {
-		candidates := rn.externalCandidates(writeCtx, runtime, head, res.cfg)
+		candidates := rn.externalCandidates(writeCtx, runtime, head, res)
+		if len(candidates) == 0 { // The accounts changed since the turn started.
+			run.err = &core.ProviderError{Class: "runtime", Message: llmcall.ErrOnlyPaid.Error()}
+		}
 		for i, target := range candidates {
 			x = newTurn(target)
 			run = rn.externalAttempt(ctx, x, prep, target)
@@ -788,6 +791,9 @@ func (rn *Runner) runExternalTurn(ctx context.Context, initial inboxItem, turnID
 			return result, true
 		}
 		runErr = &core.ProviderError{Class: "runtime", Message: early.Message}
+		if early.Class == core.ErrorClassQuota {
+			runErr.Class = early.Class // A project task waits for the plan then.
+		}
 	}
 
 	if x.stepStarted {
@@ -988,7 +994,7 @@ func (rn *Runner) externalPrepare(ctx context.Context, x *externalTurn, initial 
 		out.err = runtimeError(err)
 		return prep, out, false
 	}
-	out.owner = !initial.notice()
+	out.owner = initial.byOwner()
 	return externalPrep{input: input.Content, tools: tools, specs: specs, system: system, owner: out.owner}, out, true
 }
 

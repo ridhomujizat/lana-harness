@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Notice tells the chat that a task came from what the owner should hear.
@@ -41,6 +42,61 @@ func (n noticeStore) SaveTask(ctx context.Context, task Task, expectedRevision i
 	return cursor, saveErr
 }
 
+const noticeStart = "<task-notification>\nLana task: "
+
+// noticesKept is how long after its last change a task may still tell its chat.
+const noticesKept = 7 * 24 * time.Hour
+
+// missedNotices finds what the chats of Project tasks did not hear because Lana
+// stopped first. The log of the chat tells what it heard.
+func (s *Service) missedNotices(ctx context.Context) (missed []Notice) {
+	if s.notify == nil || s.heard == nil {
+		return nil
+	}
+	tasks, err := s.store.ListAllActiveTasks(ctx)
+	if err != nil {
+		return nil
+	}
+	if done, err := s.store.ListUncleanedTasks(ctx); err == nil {
+		tasks = append(tasks, done...)
+	}
+	for _, task := range tasks {
+		if !task.project() || task.SourceSessionID == "" || s.now().Sub(task.UpdatedAt) > noticesKept {
+			continue
+		}
+		if _, ok := taskNotice(Task{}, task); !ok {
+			continue
+		}
+		texts, ok := s.heard(ctx, task.SourceSessionID, task.ID)
+		if !ok {
+			continue
+		}
+		log := strings.Join(texts, "\n")
+		old := Task{}
+		for _, d := range task.Decisions {
+			if strings.Contains(log, "decision_id: "+d.ID) {
+				old.Decisions = append(old.Decisions, d)
+			}
+		}
+		if strings.Contains(log, "\nstate: "+string(task.State)+"\n") {
+			old.State = task.State
+		}
+		if wait := task.quotaWait(); wait != "" && strings.Contains(log, capRunes(wait, 400)) {
+			old.Plan, old.State, old.Scope = task.Plan, task.State, task.Scope
+		}
+		if n, ok := taskNotice(old, task); ok {
+			missed = append(missed, n)
+		}
+	}
+	return missed
+}
+
+// IsNotice reports whether a text in the log of a chat is a notice about a task.
+func IsNotice(text, taskID string) bool {
+	head, _, _ := strings.Cut(text, "\nstate: ")
+	return strings.HasPrefix(text, noticeStart) && strings.Contains(head+"\n", "\ntask_id: "+taskID+"\n")
+}
+
 // PaneNotice is the note for an agent in a Workbench pane, about what the owner
 // must know of the task now. It reports false while the task just goes on.
 func PaneNotice(task Task) (string, bool) {
@@ -53,10 +109,24 @@ func PaneNotice(task Task) (string, bool) {
 	return text, ok
 }
 
+// quotaWait tells why a Project task stands still until a quota comes back. It
+// is empty while some step still works.
+func (t *Task) quotaWait() string {
+	if !t.project() || t.Pause != nil || t.State != TaskQueued && t.State != TaskRunning || t.running() {
+		return ""
+	}
+	for _, n := range t.Plan.Nodes {
+		if (n.State == NodePending || n.State == NodeQueued) && strings.Contains(n.Reason, quotaUntil) && !strings.Contains(n.Reason, "It goes on with") {
+			return n.Reason
+		}
+	}
+	return ""
+}
+
 func taskNotice(old, task Task) (Notice, bool) {
 	out := Notice{SessionID: task.SourceSessionID, TaskID: task.ID, Key: task.Key, Title: capRunes(task.Title, 200)}
 	var b strings.Builder
-	fmt.Fprintf(&b, "<task-notification>\nLana task: %s %q\ntask_id: %s\n", task.Key, capRunes(task.Title, 200), task.ID)
+	fmt.Fprintf(&b, noticeStart+"%s %q\ntask_id: %s\n", task.Key, capRunes(task.Title, 200), task.ID)
 	asked := map[string]bool{}
 	for _, d := range old.Decisions {
 		asked[d.ID] = d.Status == "pending"
@@ -71,7 +141,16 @@ func taskNotice(old, task Task) (Notice, bool) {
 				b.WriteString("the owner may also answer in their own words, and the response is then that answer\n")
 				continue
 			}
-			fmt.Fprintf(&b, "waits for the owner: %s\ndecision_id: %s, choices: %s\n", capRunes(d.Reason, 800), d.ID, strings.Join(d.Choices, " | "))
+			// The other steps of a Project may still run.
+			fromStep = fromStep || task.project()
+			reason := capRunes(d.Reason, 800)
+			if len(d.Allows) > 0 || d.Kind == planChangeKind {
+				reason = d.Reason // It names what leaves the project, so nothing of it may be missing.
+			}
+			fmt.Fprintf(&b, "waits for the owner: %s\ndecision_id: %s, choices: %s\n", reason, d.ID, strings.Join(d.Choices, " | "))
+			if len(d.Allows) > 0 {
+				b.WriteString("this names an action outside the project: tell the owner all of it, and that they allow it on the task card, not in chat\n")
+			}
 			if d.Kind == quotaDecision {
 				fmt.Fprintf(&b, "when the owner names another agent or model: action revise_plan with step id %q and the new profile and model\n", d.NodeID)
 			}
@@ -101,6 +180,10 @@ func taskNotice(old, task Task) (Notice, bool) {
 	case task.State == TaskFailed && old.State != TaskFailed:
 		out.Label, out.Failed = task.Key+" failed", true
 		tell = "Tell the owner what went wrong and what they can do."
+	case task.quotaWait() != "" && old.quotaWait() == "":
+		out.Label = task.Key + " waits for quota"
+		fmt.Fprintf(&b, "no step can run now: %s\n", capRunes(task.quotaWait(), 400))
+		tell = "Tell the owner that the task goes on by itself when the quota is back, and that they may name another agent instead."
 	default:
 		return Notice{}, false
 	}
@@ -114,7 +197,7 @@ func taskNotice(old, task Task) (Notice, bool) {
 		if len(files) == 0 {
 			files = a.ChangedFiles
 		}
-		if a.State == "completed" && a.Summary != "" && a.NodeID != planNodeID && !strings.HasPrefix(a.NodeID, answerNodeID("")) {
+		if a.State == "completed" && a.Summary != "" && !isPlanStep(a.NodeID) && !strings.HasPrefix(a.NodeID, answerNodeID("")) {
 			fmt.Fprintf(&b, "last step said: %s\n", capRunes(a.Summary, 1200))
 			break
 		}

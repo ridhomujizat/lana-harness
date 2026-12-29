@@ -85,6 +85,10 @@ func TestOrchestrationToolStrictScopingAndOwnerGuards(t *testing.T) {
 		if out.Status != core.ToolStatusError || !strings.Contains(out.Output, "permission denied") {
 			t.Fatalf("non-root/non-owner settings mutation expected permission denied, got %+v", out)
 		}
+		out, _ = tool.Call(ctx, tc, json.RawMessage(`{"operation":"action","action":"follow_up","task_id":"x","reason":"more"}`))
+		if out.Status != core.ToolStatusError || !strings.Contains(out.Output, "permission denied") {
+			t.Fatalf("an agent started a follow-up on its own: %+v", out)
+		}
 	}
 
 	// 7. Root owner turn creates task bound strictly to scopeA + wsA and returns a short receipt!
@@ -362,6 +366,39 @@ func TestOrchestrationToolCreateLetsTheLeadPlan(t *testing.T) {
 	}
 }
 
+// The agent hears that an answer in chat did not allow a step that acts outside
+// the project, so it does not promise the owner that the step just runs.
+func TestChatApprovalSaysWhatItDoesNotAllow(t *testing.T) {
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat"}
+	ws := t.TempDir()
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil }, func(context.Context, string, string) ([]OwnerWords, error) {
+		return []OwnerWords{{Text: "setuju", At: time.Now().Add(time.Second)}}, nil
+	})
+	for _, outside := range []bool{true, false} {
+		task, err := svc.CreateTask(t.Context(), scope, "lana", orchestration.CreateTaskRequest{Title: "Site", Workspace: ws, Autonomy: orchestration.AutonomyAskFirst, Plan: &orchestration.Plan{Nodes: []orchestration.PlanNode{
+			{ID: "w", Title: "Write", Kind: "work", Role: orchestration.RoleWorker},
+			{ID: "p", Title: "Publish it", Kind: "work", Role: orchestration.RoleWorker, DependsOn: []string{"w"}, SideEffectRisk: outside},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(map[string]string{"operation": "decide", "task_id": task.ID, "response": "approve", "owner_words": "setuju"})
+		out, err := tool.Call(t.Context(), core.ToolCtx{SessionID: "s", TurnID: task.ID, CallID: "c", OwnerTurn: true, AgentName: "lana"}, raw)
+		if err != nil || out.Status != core.ToolStatusSuccess {
+			t.Fatalf("%v %+v", err, out)
+		}
+		var got struct{ ID, Note string }
+		if err := json.Unmarshal([]byte(out.Output), &got); err != nil || got.ID != task.ID {
+			t.Fatalf("%v: %s", err, out.Output)
+		}
+		if says := strings.Contains(got.Note, "Publish it") && strings.Contains(got.Note, "on the task card"); says != outside {
+			t.Errorf("acts outside %v, note %q", outside, got.Note)
+		}
+	}
+}
+
 func TestOwnerAnswersADecisionInChat(t *testing.T) {
 	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
 	defer svc.Close()
@@ -541,6 +578,50 @@ func TestOwnerChangesThePlanInChat(t *testing.T) {
 	}
 }
 
+func TestGraphEditsInChat(t *testing.T) {
+	reg := orchestration.NewAdapterRegistry()
+	reg.Register(planLead{})
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true, Adapters: reg, EvidenceHome: t.TempDir()})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat-graph"}
+	ws := t.TempDir()
+	node := func(id, kind, role string, deps ...string) orchestration.PlanNode {
+		return orchestration.PlanNode{ID: id, Title: id, Kind: kind, Role: role, Goal: "do " + id, Assignee: "lead", ProfileID: "lead", ChoiceID: "lead", DependsOn: deps}
+	}
+	task, err := svc.CreateTask(t.Context(), scope, "owner", orchestration.CreateTaskRequest{Title: "App", Workspace: ws,
+		Plan: &orchestration.Plan{Nodes: []orchestration.PlanNode{node("design", "work", orchestration.RoleWorker), node("app", "work", orchestration.RoleWorker, "design"), node("review", "review", orchestration.RoleReviewer, "app")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil }, nil)
+	call := func(owner bool, rest string) orchestration.Task {
+		t.Helper()
+		out, err := tool.Call(t.Context(), core.ToolCtx{SessionID: "s", TurnID: "t", CallID: "c" + rest, OwnerTurn: owner, AgentName: "lana"}, json.RawMessage(`{"operation":"action","task_id":"`+task.ID+`",`+rest+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if owner != (out.Status == core.ToolStatusSuccess) {
+			t.Fatalf("%s: %+v", rest, out)
+		}
+		got, _ := svc.GetTask(t.Context(), scope, task.ID)
+		return got
+	}
+	add := `"action":"edit_plan","edits":[{"op":"add_parallel","node_id":"app","step":{"id":"docs","title":"Docs"}}]`
+	call(false, add)
+	if got := call(true, add); len(got.Plan.Nodes) != 4 || len(got.PlanHistory) != 1 || got.PlanHistory[0].Actor != "lana" {
+		t.Fatalf("%+v", got.PlanHistory)
+	}
+	// The agent may not delete work, also not when the owner is in the chat.
+	got := call(true, `"action":"edit_plan","edits":[{"op":"remove","node_id":"docs"}]`)
+	if d := got.Decisions[len(got.Decisions)-1]; len(got.Plan.Nodes) != 4 || d.Kind != "plan_change" || d.Status != "pending" {
+		t.Fatalf("%+v", got.Decisions)
+	}
+	call(false, `"action":"set_strategy","strategy":"single"`)
+	if got := call(true, `"action":"set_strategy","strategy":"swarm","workers":2`); got.Strategy != "swarm" || got.Workers != 2 {
+		t.Fatalf("strategy %q, workers %d", got.Strategy, got.Workers)
+	}
+}
+
 // The owner says in a project chat who answers the workers.
 func TestQuestionSettingsInChat(t *testing.T) {
 	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
@@ -584,5 +665,124 @@ func TestQuestionSettingsInChat(t *testing.T) {
 	settings, _ := svc.GetSettings(t.Context(), scope)
 	if got.Questions != orchestration.QuestionsLead || settings.Questions != orchestration.QuestionsLead {
 		t.Fatalf("task %q settings %q", got.Questions, settings.Questions)
+	}
+}
+
+func TestPriorityInChat(t *testing.T) {
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat"}
+	ws := t.TempDir()
+	task, err := svc.CreateTask(t.Context(), scope, "owner", orchestration.CreateTaskRequest{Title: "Site", Workspace: ws})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil }, nil)
+	for i, c := range []struct {
+		owner bool
+		value string
+		ok    bool
+	}{{false, "high", false}, {true, "urgent", false}, {true, "high", true}} {
+		out, err := tool.Call(t.Context(), core.ToolCtx{SessionID: "s", TurnID: "t", CallID: strconv.Itoa(i), OwnerTurn: c.owner, AgentName: "lana"},
+			json.RawMessage(`{"operation":"action","action":"set_priority","task_id":"`+task.ID+`","priority":"`+c.value+`"}`))
+		if err != nil || (out.Status == core.ToolStatusSuccess) != c.ok {
+			t.Errorf("%+v: %v %+v", c, err, out)
+		}
+	}
+	if got, _ := svc.GetTask(t.Context(), scope, task.ID); got.Priority != "high" {
+		t.Fatalf("priority %q", got.Priority)
+	}
+}
+
+func TestPauseAndKeepInChat(t *testing.T) {
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat"}
+	ws := t.TempDir()
+	task, err := svc.CreateTask(t.Context(), scope, "owner", orchestration.CreateTaskRequest{Title: "Site", Workspace: ws})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil }, nil)
+	for i, action := range []string{"pause", "resume", "keep_workspace"} {
+		for _, owner := range []bool{false, true} {
+			out, err := tool.Call(t.Context(), core.ToolCtx{SessionID: "s", TurnID: strconv.FormatBool(owner), CallID: strconv.Itoa(i), OwnerTurn: owner, AgentName: "lana"},
+				json.RawMessage(`{"operation":"action","action":"`+action+`","task_id":"`+task.ID+`","keep":true}`))
+			if err != nil || (out.Status == core.ToolStatusSuccess) != owner {
+				t.Fatalf("%s, owner %v: %v %s", action, owner, err, out.Output)
+			}
+			got, _ := svc.GetTask(t.Context(), scope, task.ID)
+			if owner && (got.Pause != nil) != (action == "pause") || got.KeepWorkspace != (owner && action == "keep_workspace") {
+				t.Fatalf("%s, owner %v: pause %+v keep %v", action, owner, got.Pause, got.KeepWorkspace)
+			}
+		}
+	}
+}
+
+// A chat holds one open task. A second create says so instead of claiming a new
+// task, and makes one when the owner asked for it.
+func TestSecondCreateInAChat(t *testing.T) {
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	ws := t.TempDir()
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) {
+		return orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat"}, ws, nil
+	}, nil)
+	create := func(turn, title string, separate bool) (got orchestrationCreateResult) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{"operation": "create", "title": title, "brief": title, "separate_task": separate})
+		out, err := tool.Call(t.Context(), core.ToolCtx{SessionID: "s", TurnID: turn, CallID: turn, OwnerTurn: true, AgentName: "lana"}, raw)
+		if err != nil || out.Status != core.ToolStatusSuccess {
+			t.Fatalf("%v %+v", err, out)
+		}
+		if err := json.Unmarshal([]byte(out.Output), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first := create("1", "Catalog", false)
+	if strings.Contains(first.Instruction, "No new task") {
+		t.Fatalf("the first create: %q", first.Instruction)
+	}
+	if again := create("2", "Checkout", false); again.TaskID != first.TaskID || !strings.Contains(again.Instruction, "No new task was created") || !strings.Contains(again.Instruction, first.Key) {
+		t.Fatalf("the second create: %+v", again)
+	}
+	if other := create("3", "Checkout", true); other.TaskID == first.TaskID || other.Title != "Checkout" || strings.Contains(other.Instruction, "No new task") {
+		t.Fatalf("a separate task: %+v", other)
+	}
+}
+
+// A change of a plan that the owner still has to approve needs no permission of
+// its own. Everything else does, also the same change once the work started.
+func TestDraftPlanChangesNeedNoPermission(t *testing.T) {
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat"}
+	ws := t.TempDir()
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil }, nil)
+	task, err := svc.CreateTask(t.Context(), scope, "lana", orchestration.CreateTaskRequest{Title: "Site", Workspace: ws, Autonomy: orchestration.AutonomyAskFirst, Plan: &orchestration.Plan{Nodes: []orchestration.PlanNode{{ID: "w", Title: "Write", Kind: "work", Role: orchestration.RoleWorker}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	risk := func(operation, action, id string) core.Risk {
+		raw, _ := json.Marshal(map[string]string{"operation": operation, "action": action, "task_id": id})
+		return tool.Risk(raw)
+	}
+	for _, action := range []string{"edit_plan", "revise_plan", "propose_done_when"} {
+		if got := risk("action", action, task.ID); got != core.RiskRead {
+			t.Errorf("%s of a draft has the risk %v", action, got)
+		}
+		if got := risk("action", action, "task_other"); got != core.RiskExec {
+			t.Errorf("%s of an unknown task has the risk %v", action, got)
+		}
+	}
+	if risk("action", "cancel", task.ID) != core.RiskExec || risk("decide", "", task.ID) != core.RiskExec || risk("create", "", "") != core.RiskExec {
+		t.Error("an action that is more than a draft needs no permission")
+	}
+	if _, err := svc.ResolveDecision(t.Context(), scope, task.ID, "owner", orchestration.ResolveDecisionRequest{DecisionID: task.Decisions[0].ID, Response: "approve"}); err != nil {
+		t.Fatal(err)
+	}
+	if risk("action", "edit_plan", task.ID) != core.RiskExec {
+		t.Error("a change of approved work needs no permission")
 	}
 }

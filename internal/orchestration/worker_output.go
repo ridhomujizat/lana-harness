@@ -28,6 +28,7 @@ type workerLog struct {
 	f    *os.File
 	size int
 	part []byte
+	seen func(text string) // gets every stored part
 }
 
 func (es *evidenceStore) newWorkerLog(attempt string) *workerLog {
@@ -55,10 +56,19 @@ func (l *workerLog) Write(p []byte) (int, error) {
 }
 
 func (l *workerLog) store(p []byte) {
-	if len(p) == 0 || l.size >= maxWorkerLog {
+	if len(p) == 0 {
+		return
+	}
+	if l.size >= maxWorkerLog {
+		if l.seen != nil {
+			l.seen(string(p))
+		}
 		return
 	}
 	text := RedactSensitive(string(ansiCodes.ReplaceAll(p, nil)))
+	if l.seen != nil {
+		l.seen(text)
+	}
 	if l.size += len(text); l.size >= maxWorkerLog {
 		text += "\n[Lana stopped recording here: the output is too long]\n"
 	}
@@ -139,6 +149,7 @@ type eventReader struct {
 	final string
 	done  bool
 	open  bool // a line of the answer is still being written
+	loop  *loopWatch
 }
 
 func (r *eventReader) Write(p []byte) (int, error) {
@@ -171,6 +182,7 @@ type toolContent struct {
 	Name    string          `json:"name"`
 	Input   map[string]any  `json:"input"`
 	Content json.RawMessage `json:"content"`
+	IsError bool            `json:"is_error"`
 }
 
 func (r *eventReader) line(raw []byte) {
@@ -210,7 +222,12 @@ func (r *eventReader) line(raw []byte) {
 				r.show(c.Text)
 			case c.Type == "tool_use":
 				r.tool(c.Name, c.Input)
+				if r.loop != nil {
+					input, _ := json.Marshal(c.Input)
+					r.loop.call = c.Name + " " + capRunes(string(input), 300)
+				}
 			case c.Type == "tool_result":
+				r.loop.result(textOf(c.Content), c.IsError)
 				r.result(textOf(c.Content))
 			}
 		}

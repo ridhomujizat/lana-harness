@@ -72,17 +72,26 @@ func (m *WorkspaceManager) PrepareWorkspaceWithInputs(ctx context.Context, works
 	if _, err := os.Stat(absDir); err != nil {
 		return WorktreeAllocation{}, fmt.Errorf("workspace %q unavailable: %w", absDir, err)
 	}
-	info, err := m.runner.Resolve(ctx, absDir)
+	info, isRepo, err := m.repo(ctx, absDir)
+	if err != nil {
+		return WorktreeAllocation{}, err
+	}
+	var holds []string // the repositories of a folder that is none itself
+	if !isRepo && (isolateParallel || len(inputRefs) > 0) {
+		if holds, err = m.roots(ctx, absDir); err != nil {
+			return WorktreeAllocation{}, err
+		}
+	}
 	root := ""
 	var baseSHA string
-	if err != nil && (isolateParallel || len(inputRefs) > 0) && m.isRoot(ctx, absDir) {
+	if len(holds) > 0 {
 		root = absDir
 		if baseSHA, _, err = m.snapshotRoot(ctx, root); err != nil {
 			return WorktreeAllocation{}, fmt.Errorf("copy the repositories in %s: %w", root, err)
 		}
-		info = gitinfo.Info{Worktree: rootStore(root)}
+		info, isRepo = gitinfo.Info{Worktree: rootStore(root)}, true
 	}
-	if err != nil {
+	if !isRepo {
 		// Non-Git project is explicitly supported (REQ-OR-15).
 		return WorktreeAllocation{
 			WorkspacePath: absDir,
@@ -95,7 +104,11 @@ func (m *WorkspaceManager) PrepareWorkspaceWithInputs(ctx context.Context, works
 		if baseSHA = m.CommitSHA(ctx, info.Worktree); baseSHA == "" {
 			baseSHA = m.HeadSHA(ctx, info.Worktree)
 		}
-		if m.CommitSHA(ctx, info.Worktree) == "" {
+		empty, err := m.withoutCommit(ctx, info.Worktree)
+		if err != nil {
+			return WorktreeAllocation{}, err
+		}
+		if empty {
 			// A new repository has no commit to branch from. Work in the folder
 			// itself, as without Git, and leave the first commit to the owner.
 			return WorktreeAllocation{WorkspacePath: absDir, WorktreePath: absDir}, nil
@@ -120,9 +133,11 @@ func (m *WorkspaceManager) PrepareWorkspaceWithInputs(ctx context.Context, works
 		if ref == "" || seenRef[ref] || strings.Contains(ref, "-dirty-") || strings.HasPrefix(ref, "nogit-") {
 			continue
 		}
-		if _, rerr := m.gitCmd(ctx, info.Worktree, "rev-parse", "--verify", ref+"^{commit}"); rerr == nil {
+		if _, rerr := m.gitCmd(ctx, info.Worktree, "rev-parse", "--verify", "-q", ref+"^{commit}"); rerr == nil {
 			seenRef[ref] = true
 			validRefs = append(validRefs, ref)
+		} else if gitBusy(rerr) {
+			return WorktreeAllocation{}, fmt.Errorf("git cannot read the work of an earlier step: %w", rerr) // Never go on without it.
 		}
 	}
 
@@ -189,6 +204,65 @@ func (m *WorkspaceManager) PrepareWorkspaceWithInputs(ctx context.Context, works
 	return alloc, nil
 }
 
+// repo finds the repository of dir. ok is false for a folder without one. Git can
+// also fail for a moment on a busy computer. That says nothing about the folder,
+// so it is tried again and then returned as an error: a step that lost its own
+// worktree would work in the folder of the owner.
+func (m *WorkspaceManager) repo(ctx context.Context, dir string) (info gitinfo.Info, ok bool, err error) {
+	ok, err = askGit(ctx, dir, func() (err error) { info, err = m.runner.Resolve(ctx, dir); return err })
+	return info, ok, err
+}
+
+// roots names the repositories in dir when dir is outside any itself.
+func (m *WorkspaceManager) roots(ctx context.Context, dir string) (names []string, err error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, nil
+	}
+	_, err = askGit(ctx, dir, func() error {
+		info, err := m.runner.DetectRoot(ctx, dir)
+		names = info.Repos
+		return err
+	})
+	return names, err
+}
+
+// askGit asks up to three times. found is false when the answer is that Lana
+// cannot use Git there, which stays so.
+func askGit(ctx context.Context, dir string, ask func() error) (found bool, err error) {
+	for try := range 3 {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return false, ctx.Err()
+			case <-time.After(time.Duration(try) * 200 * time.Millisecond):
+			}
+		}
+		if err = ask(); err == nil {
+			return true, nil
+		}
+		if errors.Is(err, gitinfo.ErrNotARepo) || errors.Is(err, gitinfo.ErrNotARoot) || errors.Is(err, gitinfo.ErrMissingDir) || errors.Is(err, gitinfo.ErrForbiddenPath) || gitUnusable.MatchString(err.Error()) {
+			return false, nil
+		}
+	}
+	return false, fmt.Errorf("git cannot read %s: %w", dir, err)
+}
+
+// gitUnusable matches a computer without Git, a bare repository, and one of
+// another user. A step works in such a folder itself, as without Git.
+var gitUnusable = regexp.MustCompile(`(?i)executable file not found|must be run in a work tree|dubious ownership|xcode-select|xcrun: error`)
+
+// withoutCommit tells a new repository from one that Git cannot read right now.
+func (m *WorkspaceManager) withoutCommit(ctx context.Context, dir string) (empty bool, err error) {
+	if _, err = m.gitCmd(ctx, dir, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
+		return false, nil
+	}
+	var ge *gitError
+	if errors.As(err, &ge) && ge.code == 1 {
+		return true, nil
+	}
+	return false, fmt.Errorf("git cannot read the commit of %s: %w", dir, err)
+}
+
 // CommitSHA returns the clean HEAD commit SHA of dir, or "" if not a Git repo.
 func (m *WorkspaceManager) CommitSHA(ctx context.Context, dir string) string {
 	if dir == "" {
@@ -203,11 +277,27 @@ func (m *WorkspaceManager) CommitSHA(ctx context.Context, dir string) string {
 
 // CommitRef resolves ref to a commit in dir, or "" when it is unknown there.
 func (m *WorkspaceManager) CommitRef(ctx context.Context, dir, ref string) string {
+	sha, _ := m.findCommit(ctx, dir, ref)
+	return sha
+}
+
+// findCommit is CommitRef that tells an unknown commit from a Git that cannot
+// answer right now.
+func (m *WorkspaceManager) findCommit(ctx context.Context, dir, ref string) (string, error) {
 	out, err := m.gitCmd(ctx, dir, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
-	if err != nil {
-		return ""
+	if gitBusy(err) {
+		return "", fmt.Errorf("git cannot read the commit of the result: %w", err)
 	}
-	return strings.TrimSpace(string(out))
+	if err != nil {
+		return "", nil
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// restoreFiles puts files of a worktree back to what the step started from.
+func (m *WorkspaceManager) restoreFiles(ctx context.Context, dir, start string, files []string) error {
+	_, err := m.gitCmd(ctx, dir, append([]string{"--literal-pathspecs", "restore", "--source=" + start, "--staged", "--worktree", "--"}, files...)...)
+	return err
 }
 
 // SnapshotTaskWorktree commits any uncommitted/untracked worker changes inside
@@ -218,7 +308,9 @@ func (m *WorkspaceManager) SnapshotTaskWorktree(ctx context.Context, wtPath, tas
 	if wtPath == "" {
 		return "", nil
 	}
-	if _, err := m.runner.Resolve(ctx, wtPath); err != nil {
+	if _, ok, err := m.repo(ctx, wtPath); err != nil {
+		return "", err
+	} else if !ok {
 		return m.HeadSHA(ctx, wtPath), nil
 	}
 	clean, err := m.IsClean(ctx, wtPath)
@@ -226,7 +318,11 @@ func (m *WorkspaceManager) SnapshotTaskWorktree(ctx context.Context, wtPath, tas
 		return "", err
 	}
 	if clean {
-		return m.CommitSHA(ctx, wtPath), nil
+		if sha := m.CommitSHA(ctx, wtPath); sha != "" {
+			return sha, nil
+		}
+		_, err := m.withoutCommit(ctx, wtPath)
+		return "", err
 	}
 	if sha, handled, err := m.commitWithoutEvidence(ctx, wtPath, fmt.Sprintf("Lana candidate: %s/%s", taskID, nodeID)); handled {
 		return sha, err
@@ -246,7 +342,11 @@ func (m *WorkspaceManager) SnapshotTaskWorktree(ctx context.Context, wtPath, tas
 	if _, err := m.gitCmd(ctx, wtPath, "-c", "commit.gpgsign=false", "commit", "--no-verify", "-m", msg); err != nil {
 		return "", fmt.Errorf("snapshot git commit: %w", err)
 	}
-	return m.CommitSHA(ctx, wtPath), nil
+	sha := m.CommitSHA(ctx, wtPath)
+	if sha == "" {
+		return "", errors.New("snapshot: git cannot read the new commit")
+	}
+	return sha, nil
 }
 
 // CountUncommittedFiles returns the number of uncommitted/untracked files in a
@@ -285,8 +385,11 @@ func (m *WorkspaceManager) CaptureDirtyBaseline(ctx context.Context, dir string)
 	if dir == "" {
 		return baseline, nil
 	}
-	info, err := m.runner.Resolve(ctx, dir)
+	info, ok, err := m.repo(ctx, dir)
 	if err != nil {
+		return nil, err
+	}
+	if !ok {
 		return baseline, nil
 	}
 	out, err := m.gitCmd(ctx, info.Worktree, "status", "--porcelain", "-z", "-uall")
@@ -312,8 +415,11 @@ func (m *WorkspaceManager) CaptureAdoptedSessionCandidate(ctx context.Context, m
 	if mainRepoDir == "" {
 		return WorktreeAllocation{}, "", nil, nil
 	}
-	info, err := m.runner.Resolve(ctx, mainRepoDir)
+	info, ok, err := m.repo(ctx, mainRepoDir)
 	if err != nil {
+		return WorktreeAllocation{}, "", nil, err
+	}
+	if !ok {
 		return WorktreeAllocation{}, m.HeadSHA(ctx, mainRepoDir), nil, nil
 	}
 	headSHA := m.CommitSHA(ctx, info.Worktree)
@@ -593,7 +699,7 @@ func (m *WorkspaceManager) UnifiedDiff(ctx context.Context, dir, baseRef string,
 	if maxBytes <= 0 {
 		maxBytes = 12000
 	}
-	if _, err := m.runner.Resolve(ctx, dir); err != nil {
+	if _, ok, _ := m.repo(ctx, dir); !ok {
 		return ""
 	}
 	var out []byte
@@ -687,8 +793,8 @@ func (m *WorkspaceManager) ChangedFiles(ctx context.Context, dir, baseRef string
 	if dir == "" {
 		return nil, nil
 	}
-	if _, err := m.runner.Resolve(ctx, dir); err != nil {
-		return nil, nil
+	if _, ok, err := m.repo(ctx, dir); err != nil || !ok {
+		return nil, err
 	}
 	seen := map[string]bool{}
 	var files []string
@@ -728,7 +834,7 @@ func (m *WorkspaceManager) DiffStat(ctx context.Context, dir, baseRef string) (a
 	if dir == "" {
 		return 0, 0, false
 	}
-	if _, err := m.runner.Resolve(ctx, dir); err != nil {
+	if _, ok, _ := m.repo(ctx, dir); !ok {
 		return 0, 0, false
 	}
 	if baseRef != "" && !strings.Contains(baseRef, "-dirty-") && !strings.HasPrefix(baseRef, "nogit-") {
@@ -1024,8 +1130,30 @@ func (m *WorkspaceManager) removeCodingToolArtifacts(ctx context.Context, wtPath
 	return nil
 }
 
-func (m *WorkspaceManager) gitCmd(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	return m.gitRun(ctx, dir, nil, nil, args...)
+func (m *WorkspaceManager) gitCmd(ctx context.Context, dir string, args ...string) (out []byte, err error) {
+	for try := range 3 {
+		if out, err = m.gitRun(ctx, dir, nil, nil, args...); err == nil || !gitReads[args[0]] || !gitBusy(err) || try == 2 {
+			return out, err
+		}
+		select {
+		case <-ctx.Done():
+			return out, err
+		case <-time.After(time.Duration(try+1) * 100 * time.Millisecond):
+		}
+	}
+	return out, err
+}
+
+// gitReads are the commands that change nothing, so they can run again.
+var gitReads = map[string]bool{"rev-parse": true, "status": true, "diff": true, "ls-files": true, "cat-file": true, "show": true, "log": true, "merge-base": true, "rev-list": true, "diff-tree": true, "ls-tree": true}
+
+var gitAnswers = regexp.MustCompile(`(?i)unknown revision|invalid object name|single revision|bad revision|ambiguous argument|not a git repository|not a valid object|bad object|does not exist|exists on disk|no such ref|outside repository|cannot change to|does not have any commits|usage:`)
+
+// gitBusy tells a failure of the moment, such as a computer without a free
+// process, from an answer of Git about the repository.
+func gitBusy(err error) bool {
+	var ge *gitError
+	return errors.As(err, &ge) && (ge.code < 0 || ge.code >= 128) && !gitAnswers.MatchString(ge.text) && !gitUnusable.MatchString(ge.text)
 }
 
 func (m *WorkspaceManager) gitRun(ctx context.Context, dir string, stdin []byte, extraEnv []string, args ...string) ([]byte, error) {
@@ -1033,7 +1161,7 @@ func (m *WorkspaceManager) gitRun(ctx context.Context, dir string, stdin []byte,
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
-	env := append(os.Environ(), extraEnv...)
+	env := append(append(os.Environ(), "LC_ALL=C"), extraEnv...) // gitAnswers reads the English messages.
 	hasEnv := func(key string) bool {
 		prefix := key + "="
 		for _, kv := range env {

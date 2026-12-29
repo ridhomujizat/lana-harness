@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -297,4 +298,41 @@ func failedReviewGates(t *Task, n *PlanNode, attempt string) []string {
 		}
 	}
 	return failures
+}
+
+// reviewHolds reports whether a finished review still judges exactly the current
+// work. Any changed or unknown candidate, input or requirement needs a new one.
+func (t *Task) reviewHolds(n PlanNode) bool {
+	att := t.lastCompleted(n.ID)
+	if att == nil || att.ReviewStale || len(att.ReviewInputs) == 0 || att.InputKey == "" || att.InputKey != inputKey(n, t.consumedInputs(n)) {
+		return false
+	}
+	judged := 0
+	for _, w := range t.Plan.Nodes {
+		if w.Kind != "work" || w.State == NodeSkipped {
+			continue
+		}
+		// The requirements are about the whole task, so all of its work must be judged.
+		if ref := att.ReviewInputs[w.ID]; ref == "" || ref != w.CandidateRef || w.State != NodePassed {
+			return false
+		}
+		judged++
+	}
+	return judged > 0 && !slices.ContainsFunc(t.DoneWhen, func(d DoneWhenItem) bool {
+		was := d.Status
+		if was == "open" {
+			was = d.Prior
+		}
+		return was != "met" && was != "accepted"
+	})
+}
+
+// keepReview gives the requirements the status back that a review left.
+func (t *Task) keepReview(att Attempt) {
+	for i := range t.DoneWhen {
+		if d := &t.DoneWhen[i]; d.Status == "open" && d.Prior != "" {
+			d.Status, d.Prior, d.CandidateRef = d.Prior, "", att.CandidateRef
+		}
+	}
+	t.syncDoneWhen()
 }

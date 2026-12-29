@@ -12,7 +12,7 @@ import {
   runTaskAction,
   scopeKey,
 } from "../api/orchestration";
-import type { ActionInput, NewTask, Task, TaskDecision, TaskEvent, TaskScope } from "../api/orchestration";
+import type { ActionInput, NewTask, StageAssignment, Task, TaskDecision, TaskEvent, TaskScope } from "../api/orchestration";
 import { watchVisibility } from "../api/visibility";
 import { taskLook } from "./task-model";
 import { setScopeProfiles } from "./task-profiles";
@@ -35,7 +35,7 @@ export interface TaskFeed {
   refresh: () => void;
   create: (input: NewTask) => Promise<Task>;
   act: (task: Task, input: ActionInput & { preview_id?: string }) => Promise<Task>;
-  decide: (task: Task, decision: TaskDecision, response: string, comment?: string, agent?: string) => Promise<Task>;
+  decide: (task: Task, decision: TaskDecision, response: string, comment?: string, agent?: string, assignments?: StageAssignment[]) => Promise<Task>;
 }
 
 const POLL_DELAY = 2000;
@@ -326,7 +326,8 @@ export function useTaskFeed(scope: TaskScope | null): TaskFeed {
   const create = useCallback((input: NewTask) => run((s) => createTask(s, input)), [run]);
   const act = useCallback<TaskFeed["act"]>((task, input) => run((s) => runTaskAction(s, task, input)), [run]);
   const decide = useCallback<TaskFeed["decide"]>(
-    (task, decision, response, comment, agent) => run((s) => decideTask(s, task, decision, response, comment, agent)),
+    (task, decision, response, comment, agent, assignments) =>
+      run((s) => decideTask(s, task, decision, response, comment, agent, assignments)),
     [run]
   );
 

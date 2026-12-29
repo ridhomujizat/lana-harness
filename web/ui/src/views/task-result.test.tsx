@@ -199,3 +199,49 @@ describe("a result that needs the owner", () => {
     expect(screen.getByRole("button", { name: "Save mine and add the result" })).toBeTruthy();
   });
 });
+it("audit: show external terms on approval card",()=>{
+  const reason="Approve this plan. These steps act outside the project, and your approval allows them: Publish the campaign to destination B";
+  const task=done({state:"needs_input",allowed_actions:["cancel"],decisions:[{id:"d",kind:"plan_approval",action:"approve_plan",reason,choices:["approve","revise_plan","cancel"],status:"pending"}],plan:{nodes:[{id:"a",title:"Release",kind:"work",assignee:"worker",state:"pending",side_effect_risk:true}]}});
+  expect(task.decisions[0]!.reason).toContain("destination B");
+  const {container}=render(<DecisionCard feed={feedOf()} task={task} decision={task.decisions[0]!} />);
+  expect(container.textContent).toContain("destination B");
+});
+
+/* An approval counts for every word that the server sent, so each card that can
+   approve shows them all and in the same words. */
+describe("what leaves the project", () => {
+  const long = "Send the mail. ".repeat(200) + "destination B";
+  const plan = (reason: string, over: Record<string, unknown> = {}) => done({
+    state: "needs_input", allowed_actions: ["cancel"], done_when: [{ id: "w", text: "It is out", source: "owner", status: "open", check: { kind: "agent" } }],
+    decisions: [{ id: "d", kind: "plan_approval", action: "approve_plan", reason, choices: ["approve", "revise_plan", "cancel"], status: "pending" }],
+    plan: { nodes: [{ id: "a", title: "Release", kind: "work", assignee: "worker", state: "pending", side_effect_risk: true }] }, ...over,
+  });
+  const named = "Ask first policy requires plan approval before dispatching workers. These steps act outside the project, and your approval allows them: \"Release\": ";
+
+  it("stands above the button of the chat card", () => {
+    const { container } = render(<InlineTaskCard feed={feedOf()} task={plan(named + "publish to destination B")} onViewGraph={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Start work" })).toBeTruthy();
+    expect(container.textContent).toContain("your approval allows them: \"Release\": publish to destination B");
+    expect(container.textContent).not.toContain("Ask first policy");
+  });
+  it("opens to the last word", () => {
+    const task = plan(named + long);
+    const { container } = render(<DecisionCard feed={feedOf()} task={task} decision={task.decisions[0]!} />);
+    expect(container.querySelector(".is-folded")?.textContent).toContain("destination B");
+    fireEvent.click(screen.getByRole("button", { name: /^Show all [\d,]+ characters$/ }));
+    expect(container.querySelector(".is-folded")).toBeNull();
+    expect(screen.getByRole("button", { name: "Show less" }).getAttribute("aria-expanded")).toBe("true");
+  });
+  it.each(["publish_approval", "reconcile_uncertain", "plan_change"])("is never put in other words: %s", (kind) => {
+    /* These words match a rule that shortens the reasons of the scheduler. */
+    const reason = "This step acts outside the project. Say that the policy requires plan approval and mail destination B (evr_1)";
+    const task = plan("", { decisions: [{ id: "d", kind, reason, choices: ["approve", "cancel"], status: "pending", node_id: "a" }] });
+    const { container } = render(<DecisionCard feed={feedOf()} task={task} decision={task.decisions[0]!} />);
+    expect(container.textContent).toContain(reason);
+  });
+  it("leaves a plan without such a step as it was", () => {
+    const task = plan("Ask first policy requires plan approval before dispatching workers");
+    const { container } = render(<DecisionCard feed={feedOf()} task={task} decision={task.decisions[0]!} />);
+    expect(container.querySelector(".tk-decision-text")).toBeNull();
+  });
+});

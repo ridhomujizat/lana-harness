@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -642,5 +643,48 @@ func TestMemoryFailureKeepsTheLaptopConnected(t *testing.T) {
 	}
 	if a, b := client.Paths.Candidates(peer), client.Paths.Candidates(peer); a[0].Transport != b[0].Transport {
 		t.Fatal("every request opens a new connection pool")
+	}
+}
+
+// answer is a laptop without a network.
+type answer func(http.ResponseWriter, *http.Request)
+
+func (a answer) RoundTrip(r *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	a(rec, r)
+	return rec.Result(), nil
+}
+
+func TestOrchestrationRange(t *testing.T) {
+	const file = "0123456789"
+	client := NewClient(nil, NewPathManager(nil, answer(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"v1"`)
+		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(file))
+	})))
+	peer := Peer{ID: "b", Host: "b.example.ts.net", Connection: ConnectionTailscale}
+	for name, tc := range map[string]struct {
+		offset int64
+		tag    string
+		from   int64
+	}{
+		"from the start":   {},
+		"the rest":         {offset: 4, tag: `"v1"`, from: 4},
+		"another file":     {offset: 4, tag: `"v0"`},
+		"no tag was given": {offset: 4},
+	} {
+		body, from, tag, err := client.OrchestrationRange(t.Context(), peer, "attempts/a/commits", tc.offset, tc.tag)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		got, _ := io.ReadAll(body)
+		_ = body.Close()
+		if from != tc.from || tag != `"v1"` || string(got) != file[tc.from:] {
+			t.Errorf("%s: %q from %d, tag %s", name, got, from, tag)
+		}
+	}
+	_, _, _, err := client.OrchestrationRange(t.Context(), peer, "attempts/a/commits", 10, `"v1"`)
+	var refused *APIError
+	if err == nil || errors.As(err, &refused) {
+		t.Fatalf("a part without a rest must start again, not fail: %v", err)
 	}
 }

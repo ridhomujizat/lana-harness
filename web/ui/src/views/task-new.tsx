@@ -10,9 +10,11 @@ import { choiceLevels, keptEffort } from "./effort";
 import { EffortControl } from "./effort-control";
 import { ModelPicker } from "./model-picker";
 import type { EvidenceRequest } from "../api/orchestration";
-import type { Autonomy, ProfileChoice, QuestionMode, Task } from "../api/orchestration";
+import type { Autonomy, ProfileChoice, QuestionMode, Task, TaskPriority } from "../api/orchestration";
 import { Button, Field, Input, Modal, Select, Textarea } from "../ui/gr8r";
 import { InlineError } from "./task-parts";
+import { NO_STRATEGY, StrategyFields, strategyInput } from "./task-controls";
+import { PRIORITIES } from "./task-plan-model";
 import { taskErrorText } from "./task-feed";
 import type { TaskFeed } from "./task-feed";
 import "../styles/pages/tasks.css";
@@ -67,7 +69,10 @@ export function NewTaskDialog({ feed, boardId, policies, session, onClose, onCre
   const [choices, setChoices] = useState<ProfileChoice[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [strategy, setStrategy] = useState(NO_STRATEGY);
+  const [priority, setPriority] = useState<TaskPriority>("normal");
   const scope = feed.scope;
+  const project = scope?.kind === "project";
 
   useEffect(() => {
     if (!scope) return undefined;
@@ -138,6 +143,9 @@ export function NewTaskDialog({ feed, boardId, policies, session, onClose, onCre
         ...(lead ? { coordinator: lead } : {}),
         ...(leadModel ? { coordinator_provider_id: leadModel.provider_id, coordinator_model_id: leadModel.model_id } : {}),
         ...(effort ? { coordinator_effort: effort } : {}),
+        /* Only what differs from the default, so an older daemon still takes it. */
+        ...(project && strategy.strategy !== "auto" ? strategyInput(strategy) : {}),
+        ...(project && priority !== "normal" ? { priority } : {}),
       });
       onCreated(task);
     } catch (err) {
@@ -233,6 +241,19 @@ export function NewTaskDialog({ feed, boardId, policies, session, onClose, onCre
               ]}
             />
           </Field>
+          {project ? (
+            <>
+              <StrategyFields value={strategy} onChange={setStrategy} />
+              <Field label="Priority" hint={PRIORITIES.find((p) => p.value === priority)?.hint}>
+                <Select
+                  aria-label="Priority"
+                  value={priority}
+                  onChange={(value) => setPriority(value as TaskPriority)}
+                  options={PRIORITIES.map(({ value, label }) => ({ value, label }))}
+                />
+              </Field>
+            </>
+          ) : null}
           <ProofField value={proof} onChange={setProof} />
         </div>
         {error ? <InlineError>{error}</InlineError> : null}

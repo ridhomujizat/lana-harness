@@ -39,12 +39,6 @@ type WorkflowBridge interface {
 	StartWorkflow(ctx context.Context, workflowID, trigger string, input json.RawMessage) (runID string, err error)
 }
 
-// KnowledgeSink persists policy-approved reusable learnings with provenance for
-// project tasks ONLY (REQ-OR-20, AC-OR-17).
-type KnowledgeSink interface {
-	RecordProjectLearning(ctx context.Context, projectID, taskID, title, summary string) error
-}
-
 // ServiceOptions configures Service.
 type ServiceOptions struct {
 	EvidenceHome    string
@@ -64,6 +58,9 @@ type ServiceOptions struct {
 	DisableAutoExec bool // when true, tests can drive DispatchReadyNodes deterministically
 	// Notify hears when a task from a chat has a question for the owner or ended.
 	Notify func(Notice)
+	// Heard returns the notices about a task that its chat has in its log. It
+	// reports false when the log cannot be read.
+	Heard func(ctx context.Context, sessionID, taskID string) ([]string, bool)
 }
 
 // Service is the single Go application service for Spec 99 orchestration.
@@ -78,6 +75,7 @@ type Service struct {
 	workspace *WorkspaceManager
 	projects  ProjectResolver
 	peers     PeerTransport
+	progress  sync.Map // attempt id -> *StepProgress of a running worker
 	workflows WorkflowBridge
 	knowledge KnowledgeSink
 	remote    *RemoteExecutor
@@ -87,6 +85,7 @@ type Service struct {
 	now             func() time.Time
 	logger          *slog.Logger
 	tickInterval    time.Duration
+	lastCleanup     time.Time
 	disableAutoExec bool
 
 	mu         sync.RWMutex
@@ -99,10 +98,20 @@ type Service struct {
 	// chat activation vs manual conversion (REQ-OR-33, AC-OR-25).
 	scopeLocks   sync.Map // scopeKey -> *sync.Mutex
 	sessionLocks sync.Map // scopeKey+"|"+sessionID -> *sync.Mutex
+	suggested    sync.Map // scopeKey+"|"+sessionID -> owner turn in which a task was only suggested
 
 	// Tracks in-flight local attempts for cancellation, steer, take_over, give_back.
 	liveMu       sync.Mutex
 	liveAttempts map[string]*liveAttempt
+
+	// Accounts whose quota ran out, and until when.
+	restMu  sync.Mutex
+	resting map[string]time.Time
+
+	notify func(Notice)
+	heard  func(ctx context.Context, sessionID, taskID string) ([]string, bool)
+
+	learnMu sync.Mutex // one task at a time changes the notes
 
 	maxBundle int64         // most bytes of commits for one step on another laptop
 	linkPoll  time.Duration // time between two questions about such a step
@@ -179,6 +188,8 @@ func NewService(opts ServiceOptions) *Service {
 		liveAttempts:    map[string]*liveAttempt{},
 		maxBundle:       maxBundleBytes,
 		linkPoll:        time.Second,
+		notify:          opts.Notify,
+		heard:           opts.Heard,
 	}
 	s.remote = NewRemoteExecutor(s)
 	return s
@@ -318,6 +329,9 @@ func (s *Service) Start(ctx context.Context) {
 	runCtx := s.rootCtx
 	s.mu.Unlock()
 
+	for _, n := range s.missedNotices(runCtx) {
+		go s.notify(n)
+	}
 	if err := s.ReconcileOnStartup(runCtx); err != nil && runCtx.Err() == nil {
 		s.logger.Warn("orchestration: startup reconciliation", "error", err)
 	}
@@ -325,6 +339,7 @@ func (s *Service) Start(ctx context.Context) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		s.cleanupDue(runCtx)
 		ticker := time.NewTicker(s.tickInterval)
 		defer ticker.Stop()
 		for {
@@ -365,8 +380,11 @@ func (s *Service) Tick(ctx context.Context) {
 	if err := s.TickTriggers(ctx); err != nil && ctx.Err() == nil {
 		s.logger.Warn("orchestration: tick triggers", "error", err)
 	}
+	s.cleanupDue(ctx)
 	if !s.disableAutoExec {
 		s.resumeAfterQuota(ctx)
+		s.resumePausing(ctx)
+		s.reconcileRemotes(ctx)
 		s.PumpQueuedTasks(ctx)
 	}
 }
@@ -595,6 +613,9 @@ func (s *Service) PatchSettings(ctx context.Context, scope Scope, actor string, 
 		if lim.MaxDeviceConcurrent > 0 && lim.MaxDeviceConcurrent != cur.Limits.MaxDeviceConcurrent && !isOwnerActor {
 			return ScopeSettings{}, codedErr(ErrForbidden, "forbidden", "changing device-wide concurrency limits requires owner authority", nil)
 		}
+		if scope.Kind == ScopeProject && lim.MaxTokens > cur.Limits.MaxTokens {
+			return ScopeSettings{}, codedErr(ErrInvalidInput, "token_limit_retired", "a project has no token limit for its tasks any more. An older limit can only be removed, with 0", map[string]any{"max_tokens": cur.Limits.MaxTokens})
+		}
 		if lim.MaxScopeConcurrent > 0 {
 			cur.Limits.MaxScopeConcurrent = lim.MaxScopeConcurrent
 		}
@@ -621,7 +642,15 @@ func (s *Service) PatchSettings(ctx context.Context, scope Scope, actor string, 
 			cur.Limits.MaxHandoffs = lim.MaxHandoffs
 		}
 		cur.Limits.MaxRuntimeSeconds = lim.MaxRuntimeSeconds
-		cur.Limits.MaxTokens = lim.MaxTokens
+		switch { // Without a word about it an older limit stays.
+		case lim.MaxTokens > 0:
+			cur.Limits.MaxTokens = lim.MaxTokens
+		case lim.clearTokens && cur.Limits.MaxTokens > 0:
+			if !isOwnerActor {
+				return ScopeSettings{}, codedErr(ErrForbidden, "forbidden", "removing the token limit requires owner authority", nil)
+			}
+			cur.Limits.MaxTokens = 0
+		}
 		cur.Limits.MaxCostUSD = lim.MaxCostUSD
 		cur.Limits.HardBudget = lim.HardBudget
 		cur.Sources["limits"] = source
@@ -798,14 +827,27 @@ func (s *Service) ListChoices(ctx context.Context, scope Scope, role, deviceFilt
 					Available:  true,
 				}}
 			}
+			if scope.Kind != ScopeProject { // Only a project keeps apart what costs money.
+				models = slices.Clone(models)
+				for i := range models {
+					models[i].Paid = false
+				}
+			}
+			available, reason := lanaAvail, lanaReason
+			if available && ag.Unavailable != "" {
+				available, reason = false, ag.Unavailable
+			}
 			choices = append(choices, ChoiceCatalogItem{
+				Skills:          ag.Skills,
+				Tools:           ag.Tools,
+				Paid:            ag.Paid && scope.Kind == ScopeProject,
 				ID:              "lana-" + ag.Name,
 				ProfileID:       "lana-" + ag.Name,
 				Kind:            "native_agent",
 				Name:            ag.Name,
 				Executor:        "lana",
-				Available:       lanaAvail,
-				Reason:          lanaReason,
+				Available:       available,
+				Reason:          reason,
 				Roles:           lanaCaps.Roles,
 				Capabilities:    lanaCaps,
 				DefaultProvider: ag.ProviderID,
@@ -851,7 +893,13 @@ func (s *Service) ListChoices(ctx context.Context, scope Scope, role, deviceFilt
 						acctReason = "account is incompatible"
 					}
 				}
+				var resetAt *time.Time
+				if !acct.CoolingUntil.IsZero() {
+					resetAt = &acct.CoolingUntil
+				}
 				accounts = append(accounts, ChoiceAccountInfo{
+					Paid:      acct.Paid && scope.Kind == ScopeProject,
+					ResetAt:   resetAt,
 					Ref:       acct.Ref,
 					Label:     acct.Label,
 					DeviceID:  acct.DeviceID,
@@ -876,6 +924,7 @@ func (s *Service) ListChoices(ctx context.Context, scope Scope, role, deviceFilt
 			ID:           adapter.ID(),
 			ProfileID:    adapter.ID(),
 			Kind:         "tool",
+			Paid:         adapter.ID() == "dsh" && scope.Kind == ScopeProject, // It has only its API key.
 			Name:         adapter.Name(),
 			Executor:     adapter.ID(),
 			Available:    avail,
@@ -982,6 +1031,7 @@ func (s *Service) ListChoices(ctx context.Context, scope Scope, role, deviceFilt
 				name = prof.ID
 			}
 			choices = append(choices, ChoiceCatalogItem{
+				Skills:          prof.Skills,
 				ID:              prof.ID,
 				ProfileID:       prof.ID,
 				Kind:            kind,
@@ -1005,6 +1055,9 @@ func (s *Service) ListChoices(ctx context.Context, scope Scope, role, deviceFilt
 
 	if choices == nil {
 		choices = []ChoiceCatalogItem{}
+	}
+	if scope.Kind == ScopeProject {
+		s.projectAccounts(ctx, choices)
 	}
 	return choices, nil
 }
@@ -1082,6 +1135,12 @@ func (s *Service) PreviewAssignment(ctx context.Context, scope Scope, req Assign
 	fallback := settings.Coordinator
 	if role == RoleReviewer && settings.Reviewer != "" {
 		fallback = settings.Reviewer
+	}
+	if scope.Kind == ScopeProject {
+		if stages, _, err := s.resolveStagesForScope(ctx, scope, req.BoardID); err == nil {
+			st, _ := stagePolicy(stages, cmp.Or(req.StageID, StageInProgress), role)
+			catalog = fitCatalog(catalog, st, role)
+		}
 	}
 	resolved, alts, err := ResolveStageAssignment(policy, catalog, s.LocalDeviceID(), brief, req.OverrideChoiceID, "", "", fallback)
 	if err != nil {
@@ -1176,10 +1235,34 @@ func (s *Service) ActivateFromSession(ctx context.Context, req ActivationRequest
 	}
 
 	activeAssoc, hasActive, _ := s.store.FindActiveSourceAssociation(ctx, req.Scope.Key(), sessionID)
+	rememberTurn := func(taskID string) { // A replay of the turn gets the same receipt.
+		if req.OwnerTurnID != "" {
+			_ = s.store.SaveSourceAssociation(ctx, SourceAssociation{
+				ScopeKey:        req.Scope.Key(),
+				SourceSessionID: sessionID,
+				OwnerTurnID:     req.OwnerTurnID,
+				TaskID:          taskID,
+				Workspace:       req.Workspace,
+				CreatedAt:       s.now().UTC(),
+			})
+		}
+	}
 
 	// Intent classification for non-manual Claude Code chat activations (REQ-OR-31, AC-OR-26).
 	if !req.ManualConvert {
 		intent := ClassifyActivationIntent(req.OwnerMessage, req.Goal, hasActive && !req.SeparateTask)
+		suggest := req.Scope.Kind == ScopeProject && intent.canSuggest()
+		if req.Scope.Kind == ScopeProject {
+			key := req.Scope.Key() + "|" + sessionID
+			if turn, ok := s.suggested.Load(key); ok && !intent.Activate && turn != req.OwnerTurnID && isConsent(req.OwnerMessage) {
+				intent, suggest = startIntent(req.Goal), false // The owner agreed to the suggested task.
+			}
+			if intent.Activate {
+				s.suggested.Delete(key)
+			} else if suggest {
+				s.suggested.Store(key, req.OwnerTurnID)
+			}
+		}
 		if intent.ClarificationNeeded != "" {
 			return ActivationReceipt{
 				Scope:               req.Scope,
@@ -1189,7 +1272,11 @@ func (s *Service) ActivateFromSession(ctx context.Context, req ActivationRequest
 			}, nil
 		}
 		if !intent.Activate {
-			return ActivationReceipt{}, codedErr(ErrForbidden, "activation_declined", intent.Reason, nil)
+			msg := intent.Reason
+			if suggest {
+				msg += ". Go on in chat. For complex work you may suggest a Lana task in one sentence; call this again only after the owner says yes"
+			}
+			return ActivationReceipt{}, codedErr(ErrForbidden, "activation_declined", msg, nil)
 		}
 		if intent.Action == "cancel" && hasActive && !req.SeparateTask {
 			task, err := s.store.GetTask(ctx, req.Scope.Key(), activeAssoc.TaskID)
@@ -1216,29 +1303,18 @@ func (s *Service) ActivateFromSession(ctx context.Context, req ActivationRequest
 		if intent.Action == "followup" && hasActive && !req.SeparateTask {
 			task, err := s.store.GetTask(ctx, req.Scope.Key(), activeAssoc.TaskID)
 			if err == nil {
-				followupNodeID := fmt.Sprintf("followup-%d", len(task.Plan.Nodes)+1)
-				newPlan := cloneJSON(task.Plan)
-				newPlan.Nodes = append(newPlan.Nodes, PlanNode{
-					ID:        followupNodeID,
-					Title:     firstLine(req.Goal, 72),
-					Kind:      "work",
-					StageID:   StageInProgress,
-					State:     NodePending,
-					Assignee:  task.Coordinator,
-					Role:      RoleWorker,
-					Goal:      req.Goal,
-					DependsOn: []string{},
-				})
+				goal := cmp.Or(strings.TrimSpace(req.Goal), strings.TrimSpace(req.OwnerMessage))
 				updated, uerr := s.PerformTaskAction(ctx, req.Scope, task.ID, actor, TaskActionRequest{
 					CommandID:        deriveActivationCommandID(sessionID, req.OwnerTurnID, "followup"),
 					ExpectedRevision: task.Revision,
-					Action:           "revise_plan",
-					Plan:             &newPlan,
+					Action:           "edit_plan",
+					Edits:            []PlanEdit{{Op: "add_after", Step: &ActivationStep{ID: task.freeStepID("followup"), Title: capRunes(firstLine(goal, 0), 72), Goal: goal}}},
 					Reason:           "Follow-up added from conversation",
 				})
 				if uerr != nil {
 					return ActivationReceipt{}, uerr
 				}
+				rememberTurn(task.ID)
 				return s.buildReceipt(ctx, updated, true, pendingDecisionID(updated)), nil
 			}
 		}
@@ -1248,16 +1324,7 @@ func (s *Service) ActivateFromSession(ctx context.Context, req ActivationRequest
 	// unless explicitly distinct work was requested (REQ-OR-33, AC-OR-25).
 	if hasActive && !req.SeparateTask {
 		if task, err := s.store.GetTask(ctx, req.Scope.Key(), activeAssoc.TaskID); err == nil {
-			if req.OwnerTurnID != "" {
-				_ = s.store.SaveSourceAssociation(ctx, SourceAssociation{
-					ScopeKey:        req.Scope.Key(),
-					SourceSessionID: sessionID,
-					OwnerTurnID:     req.OwnerTurnID,
-					TaskID:          task.ID,
-					Workspace:       req.Workspace,
-					CreatedAt:       s.now().UTC(),
-				})
-			}
+			rememberTurn(task.ID)
 			return s.buildReceipt(ctx, task, true, pendingDecisionID(task)), nil
 		}
 	}
@@ -1268,6 +1335,9 @@ func (s *Service) ActivateFromSession(ctx context.Context, req ActivationRequest
 	}
 	if title == "" {
 		title = "Managed task"
+	}
+	if req.Scope.Kind == ScopeProject && wantsPlanFirst(req.OwnerMessage) {
+		req.Autonomy = AutonomyAskFirst
 	}
 
 	// Transfer only scoped brief, constraints and permitted artifact refs —
@@ -1383,6 +1453,7 @@ func (s *Service) buildPlanFromActivationSteps(ctx context.Context, req Activati
 
 	var laptops []Laptop
 	nodes := make([]PlanNode, 0, len(req.Steps)+1)
+	inputs := []PlanEdge{}
 	hasReview := false
 	workAssignees := map[string]bool{}
 	callerAdoptedAssigned := false
@@ -1402,6 +1473,7 @@ func (s *Service) buildPlanFromActivationSteps(ctx context.Context, req Activati
 			hasReview = true
 		}
 		nodes = append(nodes, node)
+		inputs = append(inputs, inputEdges(node.ID, st.Inputs)...)
 	}
 
 	// Automatically append an independent review step if none was supplied!
@@ -1435,6 +1507,7 @@ func (s *Service) buildPlanFromActivationSteps(ctx context.Context, req Activati
 				revID = req.Reviewer
 			}
 		}
+		named := revID != ""
 		if revID == "" {
 			for _, ch := range catalog {
 				if !ch.Available || !ch.Capabilities.SupportsRole(RoleReviewer) {
@@ -1452,9 +1525,14 @@ func (s *Service) buildPlanFromActivationSteps(ctx context.Context, req Activati
 			} else {
 				revID = settings.Reviewer
 			}
+			named = settings.namesReviewer()
 		}
 		if revID == "" {
 			revID = defaultCoord
+		}
+		reason := ""
+		if req.Scope.Kind == ScopeProject && !named {
+			reason = inheritedAssignment // Nobody chose this agent, so the owner is asked.
 		}
 		nodes = append(nodes, PlanNode{
 			ID:              "review",
@@ -1468,8 +1546,11 @@ func (s *Service) buildPlanFromActivationSteps(ctx context.Context, req Activati
 			Role:            RoleReviewer,
 			DeviceID:        stageLaptop(stages, reviewStage, RoleReviewer, revProfile),
 			SameAgentReview: workAssignees[revID] || (revProfile != "" && workAssignees[revProfile]),
-			Goal:            "Independently verify combined candidate changes for: " + title,
-			DependsOn:       leafWorkIDs,
+
+			AssignmentReason: reason,
+
+			Goal:      "Independently verify combined candidate changes for: " + title,
+			DependsOn: leafWorkIDs,
 		})
 	}
 
@@ -1477,7 +1558,7 @@ func (s *Service) buildPlanFromActivationSteps(ctx context.Context, req Activati
 		Revision: 1,
 		Goal:     brief,
 		Nodes:    nodes,
-		Edges:    []PlanEdge{},
+		Edges:    inputs,
 	}
 	if err := ValidatePlan(&plan); err != nil {
 		return Plan{}, err
@@ -1581,6 +1662,15 @@ func (s *Service) planNodeFromActivationStep(
 			workAssignees[resolvedProfile] = true
 		}
 	}
+	if name := strings.TrimSpace(st.Stage); name != "" && kind == "work" {
+		i := slices.IndexFunc(stages, func(s Stage) bool {
+			return s.worksOn() && (strings.EqualFold(s.ID, name) || strings.EqualFold(s.Name, name))
+		})
+		if i < 0 {
+			return PlanNode{}, codedErr(ErrInvalidGraph, "unknown_stage", fmt.Sprintf("step %q names %q, which is no work stage of this board", stepID, name), map[string]any{"step_id": stepID, "stage": name})
+		}
+		stageID = stages[i].ID
+	}
 
 	// Mark at most ONE compatible work step (matching the calling Claude/pane
 	// executor) as AdoptedCallerSession so the owner's pane keeps that part
@@ -1603,9 +1693,18 @@ func (s *Service) planNodeFromActivationStep(
 	if goal == "" {
 		goal = stepTitle
 	}
+	reason := ""
+	if reqChoice == "" && strings.HasPrefix(settings.ScopeKey, "project:") {
+		reason = inheritedAssignment
+	}
 	deps := slices.Clone(st.DependsOn)
 	if deps == nil {
 		deps = []string{}
+	}
+	for _, in := range st.Inputs {
+		if !slices.Contains(deps, in.Step) {
+			deps = append(deps, in.Step)
+		}
 	}
 	checks := slices.Clone(st.Checks)
 	if ask := strings.TrimSpace(st.Approval); ask != "" && kind == "work" {
@@ -1620,6 +1719,7 @@ func (s *Service) planNodeFromActivationStep(
 		Assignee:             resolvedID,
 		ProfileID:            resolvedProfile,
 		ChoiceID:             resolvedID,
+		AssignmentReason:     reason,
 		Role:                 role,
 		DeviceID:             device,
 		Goal:                 goal,
@@ -1631,7 +1731,19 @@ func (s *Service) planNodeFromActivationStep(
 		ProviderID:           provider,
 		ModelID:              model,
 		Effort:               effort,
+		Group:                strings.TrimSpace(st.Group),
+		Contracts:            slices.Clone(st.Contracts),
+		SideEffectRisk:       st.External,
 	}, nil
+}
+
+// inputEdges are the edges of the named outputs that a step needs.
+func inputEdges(to string, inputs []StepInput) []PlanEdge {
+	var out []PlanEdge
+	for _, in := range inputs {
+		out = append(out, PlanEdge{From: strings.TrimSpace(in.Step), To: to, Kind: EdgeInput, ArtifactName: strings.TrimSpace(in.Name), Required: true})
+	}
+	return out
 }
 
 func pendingDecisionID(task Task) string {

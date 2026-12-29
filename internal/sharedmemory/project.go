@@ -285,6 +285,19 @@ func Recall(home, workspace, reader, query string) (string, error) {
 	return (Client{home, workspace, reader}).Recall(query, "")
 }
 
+// Preferences gives the short text that the owner wrote for every agent.
+func (c Client) Preferences() string {
+	data, err := readRegular(filepath.Join(c.Home, "shared-memory", "preferences.md"), 4096)
+	if err != nil || secretlike.Match(string(data)) {
+		return ""
+	}
+	pref := []rune(strings.Join(strings.Fields(string(data)), " "))
+	if len(pref) == 0 {
+		return ""
+	}
+	return "Owner preferences: " + string(pref[:min(400, len(pref))])
+}
+
 func (c Client) Recall(query, session string) (string, error) {
 	if strings.TrimSpace(query) == "" {
 		return "", nil
@@ -302,13 +315,7 @@ func (c Client) Recall(query, session string) (string, error) {
 	}
 	text := Render(Rank(query, notes))
 	if p.ID != "" {
-		data, err := readRegular(filepath.Join(c.Home, "shared-memory", "preferences.md"), 4096)
-		if err == nil && !secretlike.Match(string(data)) {
-			pref := []rune(strings.Join(strings.Fields(string(data)), " "))
-			if len(pref) > 0 {
-				text = strings.TrimSpace("Owner preferences: " + string(pref[:min(400, len(pref))]) + "\n" + text)
-			}
-		}
+		text = strings.TrimSpace(c.Preferences() + "\n" + text)
 	}
 	if session != "" && text != "" && c.repeated(session, text) {
 		return "", nil

@@ -5,13 +5,13 @@ import { proofTab, TaskProof } from "./task-proof";
 import { TaskFiles, TaskResult } from "./task-result";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
-import type { ActionInput, Task, TaskAction, TaskAttempt, TaskEvent, TaskNode } from "../api/orchestration";
+import type { ActionInput, Task, TaskAction, TaskArtifact, TaskAttempt, TaskEvent, TaskNode } from "../api/orchestration";
 import { useLiveDeviceName } from "../api/devices";
 import { Badge, Button, IconButton, cn, Menu, MenuItem, MenuSeparator, Progress, Seg, Tabs, Textarea } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { taskErrorText } from "./task-feed";
 import type { TaskFeed } from "./task-feed";
-import { NodeStatus, StepList, TaskBadge, TaskGraph } from "./task-graph";
+import { NodeStatus, StepList, TaskBadge, TaskGraph, useGraphMemory } from "./task-graph";
 import {
   ACTION_LABEL,
   COORDINATOR_ID,
@@ -21,6 +21,7 @@ import {
   cleanCheckDetail,
   clockOf,
   currentLine,
+  dependenciesOf,
   dayOf,
   eventActor,
   eventView,
@@ -48,6 +49,13 @@ import { AgentMark, DecisionCard, ImpactDialog, InlineError, MidCut, StatusGlyph
 import type { ImpactDialogProps } from "./task-parts";
 import { TaskScopeProvider } from "./task-profiles";
 import { StepTerminal, ViewChanges } from "./task-terminal";
+import { FinalReport, FollowUpDialog, FollowUpOf, FollowUps, PauseStrip, PriorityPicker, StrategyDialog, reportFiles } from "./task-controls";
+import { groupCount, useStepGroups } from "./task-groups";
+import type { StepGroups } from "./task-groups";
+import { PlanEditDialog, PlanHistory, StepPlanMenu } from "./task-plan-edit";
+import { consumersOf, groupLine, groupState, strategyText, survivor, versionName } from "./task-plan-model";
+import type { PlanOp } from "./task-plan-model";
+import { ArtifactList, AttemptFacts, Recovery, StepLinks } from "./task-step-facts";
 import { QUESTION_OPTIONS } from "./task-new";
 import "../styles/pages/tasks.css";
 
@@ -76,7 +84,7 @@ export interface TaskDetailProps {
 }
 
 interface Confirm
-  extends Pick<ImpactDialogProps, "input" | "title" | "confirmLabel" | "danger" | "askReason" | "auto"> {
+  extends Pick<ImpactDialogProps, "input" | "title" | "confirmLabel" | "danger" | "askReason" | "auto" | "note"> {
   /* Runs after the action went through. */
   onApplied?: () => void;
 }
@@ -93,7 +101,30 @@ function TaskDetailContent(props: TaskDetailProps) {
   const { feed, task, tab, onTab, wide, stages } = props;
   const defaultLabelOf = useTaskAgentLabel(feed.scope);
   const labelOf = props.labelOf ?? defaultLabelOf;
-  const [node, setNode] = useState("");
+  /* The controls of the Project task graph stay out of the Workbench. */
+  const project = feed.scope?.kind === "project";
+  const groups = useStepGroups(task, stages);
+  const memory = useGraphMemory();
+  const [node, openNode] = useState("");
+  const [gone, setGone] = useState("");
+  const setNode = (id: string) => {
+    openNode(id);
+    setGone("");
+    if (id) groups.reveal(id);
+  };
+  /* The open step left the plan: go to what is left of its branch, and say so. */
+  const [plan, setPlan] = useState(task.plan);
+  if (plan !== task.plan) {
+    setPlan(task.plan);
+    if (project && node && node !== COORDINATOR_ID && !task.plan.nodes.some((n) => n.id === node)) {
+      const next = survivor(plan, task.plan, node);
+      const name = (id: string, nodes: TaskNode[]) => nodes.find((n) => n.id === id)?.title ?? "the coordinator";
+      openNode(next);
+      groups.reveal(next);
+      setGone("“" + name(node, plan.nodes) + "” is no longer in the plan. This is " + (next === COORDINATOR_ID ? "the coordinator" : "“" + name(next, task.plan.nodes) + "”, the step before it") + ".");
+    }
+  }
+  const [dialog, setDialog] = useState<{ kind: "follow_up" | "strategy" } | { kind: "plan"; op: PlanOp; node: TaskNode } | null>(null);
   const hasList = !!task.done_when?.length;
   const [selection, setGraphView] = useState<string>();
   const graphView = !hasList && selection === "done_when" ? "graph" :
@@ -140,7 +171,11 @@ function TaskDetailContent(props: TaskDetailProps) {
       setBusy("");
     }
   };
-  const act = (input: ActionInput) => run(input.action, () => feed.act(task, input));
+  /* An action on a Done Project task can start a new one: go there. */
+  const follow = (next: Task) => {
+    if (project && next?.id && next.id !== task.id) props.onOpenTask?.(next.id);
+  };
+  const act = (input: ActionInput) => run(input.action, async () => follow(await feed.act(task, input)));
 
   const failedStep = task.plan.nodes.some((n) => n.state === "failed");
   const menu: ReactNode[] = [];
@@ -179,7 +214,10 @@ function TaskDetailContent(props: TaskDetailProps) {
   }
   /* A failed step has its own Retry; the task shows one only without it. */
   if (!failedStep) add("retry", "rotate-cw", () => void act({ action: "retry" }));
-  add("reopen", "undo-2", () =>
+  if (project && allowed.includes("set_strategy")) add("set_strategy", "users-round", () => setDialog({ kind: "strategy" }));
+  if (project && allowed.includes("follow_up")) add("follow_up", "corner-down-right", () => setDialog({ kind: "follow_up" }));
+  /* A follow-up does what reopening a finished Project task did. */
+  else add("reopen", "undo-2", () =>
     setConfirm({ input: { action: "reopen" }, title: "Reopen this task?", confirmLabel: "Reopen task" })
   );
   if (menu.length && allowed.includes("cancel")) menu.push(<MenuSeparator key="sep" />);
@@ -198,9 +236,19 @@ function TaskDetailContent(props: TaskDetailProps) {
   );
 
   const selected = task.plan.nodes.find((n) => n.id === node) ?? null;
+  const restoreFile = (item: TaskArtifact) =>
+    setConfirm({
+      input: { action: "restore_artifact", artifact: { id: item.id } },
+      title: "Restore " + versionName(item) + "?",
+      confirmLabel: "Restore this version",
+      note:
+        "It becomes the current version again. " +
+        (task.state === "done" ? "" : "Lana checks the steps that use it again. ") +
+        "The other versions stay, and Lana never overwrites a file that you changed yourself.",
+    });
   const nodeView =
     node === COORDINATOR_ID ? (
-      <CoordinatorDetail task={task} labelOf={labelOf} device={device} onBack={() => setNode("")} />
+      <CoordinatorDetail task={task} labelOf={labelOf} device={device} onBack={() => setNode("")} project={project} />
     ) : selected ? (
       <NodeDetail
         {...props}
@@ -210,11 +258,28 @@ function TaskDetailContent(props: TaskDetailProps) {
         busy={busy}
         act={act}
         onConfirm={setConfirm}
+        onRestoreFile={restoreFile}
         onBack={() => setNode("")}
+        onSelect={setNode}
+        onPlan={(op) => setDialog({ kind: "plan", op, node: selected })}
       />
     ) : null;
 
-  const graph = <TaskGraph task={task} selected={node} onSelect={setNode} labelOf={labelOf} device={device} />;
+  const graph = (
+    <TaskGraph
+      task={task}
+      selected={node}
+      onSelect={setNode}
+      labelOf={labelOf}
+      device={device}
+      {...(project ? { groups, memory } : {})}
+    />
+  );
+  const goneNote = gone ? (
+    <p className="tk-note" role="status">
+      {gone}
+    </p>
+  ) : null;
   const activity = <Activity task={task} events={events} labelOf={labelOf} device={device} showDays={Boolean(wide)} />;
   const summary = taskSummary(task, labelOf);
   const nextStep = upNext(task, labelOf);
@@ -229,6 +294,17 @@ function TaskDetailContent(props: TaskDetailProps) {
     setNode(id);
     onTab("graph");
   };
+  const openGroup = (id: string) => {
+    groups.reveal(id);
+    onTab("graph");
+  };
+  const restore = (revision: number) =>
+    setConfirm({
+      input: { action: "restore_plan", plan_revision: revision },
+      title: "Go back to version " + revision + " of the plan?",
+      confirmLabel: "Restore this plan",
+      askReason: "Reason (optional)",
+    });
 
   return (
     <div className={"tk-detail" + (wide ? " is-wide" : "")}>
@@ -238,6 +314,18 @@ function TaskDetailContent(props: TaskDetailProps) {
             {taskKey(task) ? <span className="tk-detail-id tk-mono">{taskKey(task)}</span> : null}
             <h2 data-tip-compact={task.title}>{task.title}</h2>
           </div>
+          {project && !task.pause && allowed.includes("pause") ? (
+            <Button
+              size="sm"
+              icon="pause"
+              data-tip="Stops every agent now. Finished work stays."
+              loading={busy === "pause"}
+              disabled={Boolean(busy)}
+              onClick={() => void act({ action: "pause" })}
+            >
+              Pause
+            </Button>
+          ) : null}
           {menu.length ? (
             <>
               <IconButton
@@ -256,8 +344,8 @@ function TaskDetailContent(props: TaskDetailProps) {
           ) : null}
         </div>
         <div className="tk-detail-meta">
-          <TaskBadge state={task.state} />
-          {stage && stage.name !== taskLook(task.state).label ? <span>{stage.name}</span> : null}
+          <TaskBadge state={task.state} label={task.pause ? (task.pause.state === "paused" ? "Paused" : "Pausing") : undefined} />
+          {stage && !task.pause && stage.name !== taskLook(task.state).label ? <span>{stage.name}</span> : null}
           {task.coordinator ? (
             <span className="tk-lead-chip">
               <AgentMark name={task.coordinator} device={device} size={18} />
@@ -265,7 +353,9 @@ function TaskDetailContent(props: TaskDetailProps) {
               <span className="tk-muted">Coordinator</span>
             </span>
           ) : null}
+          {project ? <PriorityPicker task={task} busy={busy} act={act} /> : null}
           {task.updated_at ? <span className="tk-muted">Updated {timeAgo(task.updated_at)}</span> : null}
+          {project ? <FollowUpOf tasks={feed.tasks} task={task} onOpenTask={props.onOpenTask} /> : null}
         </div>
         {feed.stale ? (
           <p className="tk-stale" role="status">
@@ -273,7 +363,8 @@ function TaskDetailContent(props: TaskDetailProps) {
             Connection lost. This is the last known state.
           </p>
         ) : null}
-        {allowed.includes("start") ? (
+        {project ? <PauseStrip task={task} busy={busy} act={act} /> : null}
+        {allowed.includes("start") && !task.pause ? (
           <div className="tk-start">
             <span>{task.plan.nodes.length ? "The plan is ready. Nothing runs until you start it." : "Nothing has started yet."}</span>
             <Button
@@ -322,7 +413,18 @@ function TaskDetailContent(props: TaskDetailProps) {
 
       {shown === "overview" ? (
         <div className="tk-scroll">
-          <Overview {...props} labelOf={labelOf} onSelectStep={openStep} />
+          <Overview
+            {...props}
+            labelOf={labelOf}
+            onSelectStep={openStep}
+            groups={project ? groups : undefined}
+            onOpenGroup={openGroup}
+            onRestore={restore}
+            onRestoreFile={restoreFile}
+            onFollowUp={() => setDialog({ kind: "follow_up" })}
+            busy={busy}
+            act={act}
+          />
         </div>
       ) : shown === "files" ? (
         <TaskFiles feed={feed} task={task} />
@@ -334,6 +436,7 @@ function TaskDetailContent(props: TaskDetailProps) {
               {!nodeView && decision ? (
                 <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={hasFiles ? showFiles : undefined} plain />
               ) : null}
+              {goneNote}
               {nodeView ?? (
                 <>
                   <section className="tk-side-activity" aria-label="Activity">
@@ -356,7 +459,10 @@ function TaskDetailContent(props: TaskDetailProps) {
         ) : (
           <div ref={splitRef} className="tk-graph-pane">
             {nodeView && !showProof ? (
-              <div className="tk-scroll">{nodeView}</div>
+              <div className="tk-scroll">
+                {goneNote}
+                {nodeView}
+              </div>
             ) : (
               <>
                 <div className="tk-graph-bar">
@@ -379,7 +485,7 @@ function TaskDetailContent(props: TaskDetailProps) {
                   <span className="tk-graph-prog">{!showProof && graphView === "done_when" ? roundText(task) : taskProgressText(task)}</span>
                 </div>
                 {showProof ? (
-                  <div className="tk-scroll"><TaskProof mode="panel" feed={feed} task={task} /></div>
+                  <div className="tk-scroll"><TaskProof mode="panel" feed={feed} task={task} onOpenTask={props.onOpenTask} /></div>
                 ) : graphView === "done_when" ? (
                   <DonePanel task={task} feed={feed} labelOf={labelOf} />
                 ) : graphView === "graph" ? (
@@ -406,7 +512,14 @@ function TaskDetailContent(props: TaskDetailProps) {
                     {decision ? (
                       <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={hasFiles ? showFiles : undefined} plain />
                     ) : null}
-                    <StepList task={task} selected={node} onSelect={setNode} labelOf={labelOf} device={device} />
+                    <StepList
+                      task={task}
+                      selected={node}
+                      onSelect={setNode}
+                      labelOf={labelOf}
+                      device={device}
+                      groups={project ? groups : undefined}
+                    />
                   </div>
                 )}
               </>
@@ -423,12 +536,26 @@ function TaskDetailContent(props: TaskDetailProps) {
         leadName={task.coordinator ? labelOf(task.coordinator) : "the coordinator"}
         onSend={(message) => act({ action: "steer", message })}
         asksLeader={Boolean(props.onAskLeader)}
+        about={project && selected ? selected.title : ""}
         onPlan={(message, done) => {
           const ask = props.onAskLeader;
-          if (!ask) setConfirm({ ...planChange(message), onApplied: done });
-          else void run("ask", () => ask("Change the plan of Lana task " + taskKey(task) + ": " + message)).then((ok) => ok && done());
+          /* The step on screen is what the owner means by "this". */
+          const step = project ? selected : null;
+          if (!ask) setConfirm({ ...planChange(message, step?.id), onApplied: done });
+          else {
+            const about = project ? " (plan version " + task.plan.revision + ")" + (step ? ", at the step “" + step.title + "” (" + step.id + ")" : "") : "";
+            void run("ask", () => ask("Change the plan of Lana task " + taskKey(task) + about + ": " + message)).then((ok) => ok && done());
+          }
         }}
       />
+
+      {dialog?.kind === "follow_up" ? (
+        <FollowUpDialog feed={feed} task={task} onClose={() => setDialog(null)} onOpenTask={props.onOpenTask} />
+      ) : dialog?.kind === "strategy" ? (
+        <StrategyDialog feed={feed} task={task} onClose={() => setDialog(null)} />
+      ) : dialog?.kind === "plan" ? (
+        <PlanEditDialog feed={feed} task={task} node={dialog.node} op={dialog.op} onClose={() => setDialog(null)} />
+      ) : null}
 
       {confirm ? (
         <ImpactDialog
@@ -440,8 +567,12 @@ function TaskDetailContent(props: TaskDetailProps) {
           danger={confirm.danger}
           askReason={confirm.askReason}
           auto={confirm.auto}
+          note={confirm.note}
           onClose={() => setConfirm(null)}
-          onDone={confirm.onApplied}
+          onDone={(next) => {
+            confirm.onApplied?.();
+            follow(next);
+          }}
         />
       ) : null}
     </div>
@@ -457,9 +588,9 @@ export function moveTo(stage: { id: string; name: string }): Confirm {
   };
 }
 
-function planChange(message: string): Confirm {
+function planChange(message: string, step?: string): Confirm {
   return {
-    input: { action: "revise_plan", message },
+    input: { action: "revise_plan", message, ...(step ? { node_id: step } : {}) },
     title: "Change the plan?",
     confirmLabel: "Apply new plan",
   };
@@ -561,7 +692,25 @@ function Overview({
   onOpenSession,
   canOpenSession,
   onSelectStep,
-}: TaskDetailProps & { labelOf: (name: string) => string; onSelectStep: (id: string) => void }) {
+  groups,
+  onOpenGroup,
+  onRestore,
+  onRestoreFile,
+  onFollowUp,
+  busy,
+  act,
+}: TaskDetailProps & {
+  labelOf: (name: string) => string;
+  onSelectStep: (id: string) => void;
+  /* Only for a Project task. */
+  groups?: StepGroups;
+  onOpenGroup: (id: string) => void;
+  onRestore: (revision: number) => void;
+  onRestoreFile: (item: TaskArtifact) => void;
+  onFollowUp: () => void;
+  busy: string;
+  act: (input: ActionInput) => Promise<boolean>;
+}) {
   const decision = pendingDecision(task);
   const now = currentLine(task, labelOf);
   const stepAgent = useStepAgent(labelOf);
@@ -572,6 +721,12 @@ function Overview({
   const changeSummary = changes ? changedFilesSummary(changes.files) : null;
   const results = resultArtifacts(task.artifacts);
   const outcome = summaryText(task.outcome);
+  /* A finished Project task starts with its report, which has the outcome, the
+     files and, when the owner asked for some, the proof. */
+  const report = Boolean(groups) && task.state === "done";
+  const listed = report ? results.filter((a) => !reportFiles(task).includes(a)) : results;
+  const home = new Map(groups?.list.flatMap((g) => g.nodes.map((n) => [n.id, g] as const)));
+  const drawn = new Set<string>();
   const openable = useMemo(
     () =>
       task.attempts.find(
@@ -591,7 +746,21 @@ function Overview({
 
   return (
     <>
-      <TaskResult feed={feed} task={task} onFiles={onFiles} />
+      {report ? (
+        <FinalReport
+          feed={feed}
+          task={task}
+          labelOf={labelOf}
+          busy={busy}
+          act={act}
+          onFiles={onFiles}
+          onProof={() => onTab("proof")}
+          onFollowUp={onFollowUp}
+          onRestore={onRestoreFile}
+        />
+      ) : (
+        <TaskResult feed={feed} task={task} onFiles={onFiles} />
+      )}
       {reviewing ? null : question}
       {!!task.done_when?.length && <>
         <DoneList task={task} feed={feed} labelOf={labelOf} panel />
@@ -617,6 +786,27 @@ function Overview({
         {steps.length ? (
           <ul className="tk-ov-steps">
             {steps.map((node) => {
+              const group = home.get(node.id);
+              if (group) {
+                if (drawn.has(group.id)) return null;
+                drawn.add(group.id);
+                const state = nodeLook(groupState(task, group));
+                return (
+                  <li key={group.id}>
+                    <button type="button" className="tk-ov-step" onClick={() => onOpenGroup(group.id)}>
+                      <StatusGlyph glyph={state.glyph} size={16} />
+                      <span className="tk-ov-step-text">
+                        <b>{group.title}</b>
+                        <span>{groupCount(group) + " · " + groupLine(task, group)}</span>
+                      </span>
+                      <Badge tone={state.tone} className="tk-badge">
+                        {state.label}
+                      </Badge>
+                      <Ic name="chevron-right" size={14} className="tk-muted" />
+                    </button>
+                  </li>
+                );
+              }
               const look = nodeLook(node.state);
               const sub =
                 node.state === "skipped"
@@ -659,8 +849,10 @@ function Overview({
           ) : null}
         </div>
       </Section>
-      <TaskProof mode="overview" feed={feed} task={task} onView={() => onTab("proof")} />
-      {outcome ? (
+      {report && !task.evidence_requests?.length ? null : (
+        <TaskProof mode="overview" feed={feed} task={task} onView={() => onTab("proof")} onOpenTask={onOpenTask} />
+      )}
+      {outcome && !report ? (
         <Section title="Outcome">
           <p className="tk-pre">{outcome}</p>
         </Section>
@@ -687,6 +879,7 @@ function Overview({
           </ul>
         </Section>
       ) : null}
+      {groups ? <FollowUps tasks={feed.tasks} task={task} onOpenTask={onOpenTask} /> : null}
       {task.checks.length ? (
         <Section title="Checks">
           <Checks checks={task.checks} />
@@ -706,7 +899,9 @@ function Overview({
           </ul>
         </Section>
       ) : null}
-      {results.length ? (
+      {groups ? (
+        <ArtifactList title="Results" scope={feed.scope} task={task} items={listed} onRestore={onRestoreFile} />
+      ) : results.length ? (
         <Section title="Results">
           <ul className="tk-rows">
             {results.map((a) => (
@@ -721,6 +916,7 @@ function Overview({
           </ul>
         </Section>
       ) : null}
+      {groups ? <PlanHistory scope={feed.scope} task={task} onRestore={onRestore} /> : null}
       <details className="tk-advanced">
         <summary>Advanced</summary>
         <dl>
@@ -730,6 +926,7 @@ function Overview({
           <Fact label="Candidate" value={changes?.ref ?? ""} mono />
           <Fact label="Coordinator" value={task.coordinator ? labelOf(task.coordinator) : "Not assigned"} />
           <Fact label="Approval" value={AUTONOMY_LABEL[task.autonomy] ?? task.autonomy} />
+          <Fact label="Strategy" value={groups && (task.strategy !== "auto" || task.workers) ? strategyText(task) : ""} />
           <Fact label="Questions go to" value={QUESTION_OPTIONS.find((o) => o.value === task.questions)?.label ?? ""} />
           <Fact label="Plan version" value={task.plan.revision ? String(task.plan.revision) : ""} />
           <Fact label="Source session" value={task.source_session_id} mono />
@@ -773,11 +970,13 @@ function CoordinatorDetail({
   labelOf,
   device,
   onBack,
+  project,
 }: {
   task: Task;
   labelOf: (name: string) => string;
   device?: string;
   onBack: () => void;
+  project: boolean;
 }) {
   return (
     <section className="tk-node-detail" aria-label="Coordinator">
@@ -790,6 +989,9 @@ function CoordinatorDetail({
       <p className="tk-muted">
         Plans the steps, assigns them and checks the results. It is not a step itself, so it does not count in the progress.
       </p>
+      {project && task.allowed_actions.includes("revise_plan") ? (
+        <p className="tk-muted">To change the whole plan, choose “Change plan” in the message field below.</p>
+      ) : null}
     </section>
   );
 }
@@ -813,7 +1015,10 @@ interface NodeDetailProps extends TaskDetailProps {
   busy: string;
   act: (input: ActionInput) => Promise<boolean>;
   onConfirm: (confirm: Confirm) => void;
+  onRestoreFile: (item: TaskArtifact) => void;
   onBack: () => void;
+  onSelect: (id: string) => void;
+  onPlan: (op: PlanOp) => void;
 }
 
 const NODE_ICON: Partial<Record<TaskAction, string>> = {
@@ -832,12 +1037,17 @@ function NodeDetail({
   busy,
   act,
   onConfirm,
+  onRestoreFile,
   onBack,
   onOpenSession,
   canOpenSession,
+  onSelect,
+  onPlan,
 }: NodeDetailProps) {
+  const project = feed.scope?.kind === "project";
   const stepAgent = useStepAgent(labelOf);
-  const [guiding, setGuiding] = useState(false);
+  /* Words for the running agent, or for the next try of a failed step. */
+  const [guiding, setGuiding] = useState<"" | "steer" | "retry">("");
   const [guidance, setGuidance] = useState("");
   // The attempt whose terminal is open.
   const [shown, setShown] = useState("");
@@ -847,8 +1057,14 @@ function NodeDetail({
   const attempts = attemptsOf(task, node.id);
   const attempt = attempts[0];
   const actions = nodeActions(task, node);
+  /* Stop comes last, after the menu that changes the step. */
+  const steps: (TaskAction | "plan")[] = project
+    ? [...actions.filter((a) => a !== "stop_attempt"), "plan", ...actions.filter((a) => a === "stop_attempt")]
+    : actions;
   const checks = task.checks.filter((c) => c.node_id === node.id);
   const before = node.depends_on.map((id) => task.plan.nodes.find((n) => n.id === id)?.title ?? id);
+  const beforeSteps = project ? (dependenciesOf(task.plan).get(node.id) ?? []).flatMap((id) => task.plan.nodes.find((n) => n.id === id) ?? []) : [];
+  const made = project ? resultArtifacts(task.artifacts).filter((a) => a.node_id === node.id) : [];
   const target = { node_id: node.id, attempt_id: attempt?.id || undefined };
   const openable = (a: TaskAttempt) => Boolean(a.session_id && onOpenSession && (!canOpenSession || canOpenSession(a)));
   const terminalButton = (a: TaskAttempt, ghost = false) =>
@@ -864,7 +1080,9 @@ function NodeDetail({
   const answered = task.decisions.filter((d) => d.kind === "worker_question" && d.node_id === node.id && d.response);
 
   const run = async (action: TaskAction) => {
-    if (action === "skip") {
+    if (project && action === "retry") {
+      setGuiding((now) => (now === "retry" ? "" : "retry"));
+    } else if (action === "skip") {
       onConfirm({
         input: { action, node_id: node.id },
         title: "Skip this step?",
@@ -898,6 +1116,7 @@ function NodeDetail({
       {question ? (
         <DecisionCard key={question.id} feed={feed} task={task} decision={question} labelOf={labelOf} />
       ) : reason ? <p className="tk-note">{reason}</p> : null}
+      {project && node.recovery !== attempt?.recovery ? <Recovery text={node.recovery} /> : null}
       {node.activity ? (
         <p className="tk-running">
           <Ic name="square-terminal" size={14} />
@@ -909,7 +1128,7 @@ function NodeDetail({
           You control this session. The coordinator waits until you give it back.
         </p>
       ) : null}
-      {attempt || actions.length ? (
+      {attempt || actions.length || project ? (
         <div className="tk-node-acts">
           {attempt && openable(attempt) ? (
             <Button size="sm" icon={sessionIcon(attempt)} onClick={() => onOpenSession?.(attempt)}>
@@ -917,9 +1136,11 @@ function NodeDetail({
             </Button>
           ) : null}
           {attempt ? terminalButton(attempt) : null}
-          {actions.map((action) =>
-            action === "steer" ? (
-              <Button key={action} size="sm" icon="message-square" aria-expanded={guiding} onClick={() => setGuiding((v) => !v)}>
+          {steps.map((action) =>
+            action === "plan" ? (
+              <StepPlanMenu key={action} task={task} node={node} onPick={onPlan} />
+            ) : action === "steer" ? (
+              <Button key={action} size="sm" icon="message-square" aria-expanded={guiding === "steer"} onClick={() => setGuiding((now) => (now === "steer" ? "" : "steer"))}>
                 {ACTION_LABEL.steer}
               </Button>
             ) : (
@@ -931,6 +1152,7 @@ function NodeDetail({
                 className={action === "stop_attempt" ? "tk-stop" : undefined}
                 loading={busy === action}
                 disabled={Boolean(busy)}
+                aria-expanded={project && action === "retry" ? guiding === "retry" : undefined}
                 onClick={() => void run(action)}
               >
                 {ACTION_LABEL[action]}
@@ -939,7 +1161,33 @@ function NodeDetail({
           )}
         </div>
       ) : null}
-      {guiding && actions.includes("steer") ? (
+      {guiding === "retry" && actions.includes("retry") ? (
+        <form
+          className="tk-guide"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const message = guidance.trim();
+            void act({ action: "retry", ...target, ...(message ? { message } : {}) }).then((ok) => {
+              if (!ok) return;
+              setGuidance("");
+              setGuiding("");
+            });
+          }}
+        >
+          <Textarea
+            rows={2}
+            autoFocus
+            aria-label={"Guidance for the next try of " + node.title}
+            placeholder="What should it do differently? (optional)"
+            value={guidance}
+            onChange={(event) => setGuidance(event.target.value)}
+          />
+          <Button type="submit" size="sm" variant="primary" loading={busy === "retry"} disabled={Boolean(busy)}>
+            {guidance.trim() ? "Retry with guidance" : "Retry"}
+          </Button>
+        </form>
+      ) : null}
+      {guiding === "steer" && actions.includes("steer") ? (
         <form
           className="tk-guide"
           onSubmit={(event) => {
@@ -949,7 +1197,7 @@ function NodeDetail({
             void act({ action: "steer", message, ...target }).then((ok) => {
               if (!ok) return;
               setGuidance("");
-              setGuiding(false);
+              setGuiding("");
             });
           }}
         >
@@ -987,8 +1235,17 @@ function NodeDetail({
         </Section>
       ) : null}
       <TaskProof mode="step" feed={feed} task={task} node={node.id} />
-      <Lines title="Starts after" items={before} />
+      {project ? (
+        <>
+          <StepLinks title="Starts after" nodes={beforeSteps} onSelect={onSelect} />
+          <StepLinks title="Used by" nodes={consumersOf(task.plan, node.id)} onSelect={onSelect} />
+        </>
+      ) : (
+        <Lines title="Starts after" items={before} />
+      )}
       <Lines title="Inputs" items={node.inputs} />
+      <Lines title="Works from these agreements" items={project ? node.contracts ?? [] : []} />
+      <ArtifactList title="Results" scope={feed.scope} task={task} items={made} onRestore={onRestoreFile} />
       <Lines title="Expected results" items={node.outputs} />
       <Lines title="Done when" items={node.acceptance} />
       {checks.length ? (
@@ -1018,9 +1275,10 @@ function NodeDetail({
                   </button>
                   {open ? (
                     <div className="tk-attempt-body">
+                      {project ? <AttemptFacts task={task} attempt={a} /> : null}
                       <dl>
                         <Fact label="Agent" value={a.agent ? labelOf(a.agent) : ""} />
-                        <Fact label="Model" value={a.model} />
+                        <Fact label="Model" value={a.model || (project ? "Unknown" : "")} />
                         <Fact label="Effort" value={effortName(a.effort ?? "")} />
                         <Fact label="Provider" value={a.provider} />
                         <Fact label="Account" value={a.account} />
@@ -1116,6 +1374,7 @@ function Composer({
   busy,
   leadName,
   asksLeader,
+  about,
   onSend,
   onPlan,
 }: {
@@ -1123,6 +1382,8 @@ function Composer({
   busy: string;
   leadName: string;
   asksLeader: boolean;
+  /* The step that a plan change is about, or "" for the whole plan. */
+  about: string;
   onSend: (message: string) => Promise<boolean>;
   onPlan: (message: string, done: () => void) => void;
 }) {
@@ -1163,6 +1424,7 @@ function Composer({
           ]}
         />
       ) : null}
+      {mode === "plan" && about ? <span className="tk-muted tk-composer-about">About the step “{about}”</span> : null}
       <div className="tk-composer-row">
         <Textarea
           rows={1}

@@ -24,6 +24,7 @@ func reviewBTask(t *testing.T) (*Service, Task) {
 
 func saveReviewB(t *testing.T, s *Service, v Task) {
 	t.Helper()
+	v.allowMarked()
 	if _, err := s.store.SaveTask(t.Context(), v, 0, nil, nil); err != nil {
 		t.Fatal(err)
 	}
