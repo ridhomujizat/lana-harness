@@ -12,7 +12,7 @@
 .tk-graph.has-bar { min-height: 290px; }
 .tk-graph.has-bar .tk-graph-view { margin-top: 44px; }
 
-/* A finished step: its name on one line, in the place of the full card. */
+/* A group of skipped steps keeps its name and count on one line. */
 .tk-node.is-work.is-small {
   flex-direction: row;
   align-items: center;

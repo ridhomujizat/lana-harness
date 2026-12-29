@@ -826,13 +826,11 @@ function elbow(points: { x: number; y: number }[]): string {
    steps side by side in plan order, a joining step below them. The
    coordinator's lines are drawing only; they are not dependencies.
 
-   "stable" (Project tasks) gives every step the same place whatever its state:
-   a finished step draws a smaller card in that place, and nothing around it
-   moves. A step also stands under the steps it waits for. */
+   "stable" (Project tasks) gives every step the same place whatever its state.
+   A step also stands under the steps it waits for. */
 export function layoutGraph(plan: Task["plan"], compact = false, stable = false): GraphLayout {
   const size = compact ? COMPACT : ROOMY;
-  const cardOf = (node: TaskNode) =>
-    node.state === "skipped" ? size.pill : stable && node.state === "passed" ? { w: size.node.w, h: size.pill.h } : size.node;
+  const cardOf = (node: TaskNode) => (node.state === "skipped" ? size.pill : size.node);
   const sizeOf = (node: TaskNode) => (stable ? size.node : cardOf(node));
   const deps = dependenciesOf(plan);
   const rows = rowsOf(plan);

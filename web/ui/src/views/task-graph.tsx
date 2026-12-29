@@ -80,7 +80,7 @@ export interface TaskGraphProps {
   device?: string;
   compact?: boolean;
   /* Only a Project task has groups. With them the graph keeps every step in its
-     place, draws finished steps small and marks what belongs to a step. */
+     place and marks what belongs to a step. */
   groups?: StepGroups;
   /* Zoom and scroll, kept while the graph is not on screen. */
   memory?: GraphMemory;
@@ -406,24 +406,6 @@ export function TaskGraph({
               /* A question makes a step wait for you before its own state says so. */
               const state = groups ? shownState(task, node) : node.state;
               const look = nodeLook(state);
-              if (groups && state === "passed") {
-                const line = nodeLine(task, node);
-                return (
-                  <button
-                    key={placed.id}
-                    type="button"
-                    {...common}
-                    className={cn("tk-node", "is-work", "is-passed", "is-small", on && "is-on", relation(placed.id))}
-                    aria-pressed={on}
-                    data-tip={line}
-                    onClick={() => onSelect(node.id)}
-                  >
-                    <StatusGlyph glyph="check" size={15} />
-                    <span className="tk-node-title">{node.title}</span>
-                    <span className="sr">{["Passed.", line, relationText(placed.id)].join(" ")}</span>
-                  </button>
-                );
-              }
               if (node.state === "skipped") {
                 const reason = node.reason ? plainReason(summaryText(node.reason)) : "Not needed";
                 return (
@@ -472,7 +454,7 @@ export function TaskGraph({
                   <span className="tk-node-foot">
                     {progress ? <Measured progress={progress} /> : null}
                     <span className="tk-node-who" data-tip-compact={stepAgent(node)}>{stepAgent(node)}</span>
-                    <NodeStatus state={state} />
+                    {groups && state === "passed" ? <TaskBadge state="done" /> : <NodeStatus state={state} />}
                   </span>
                   {relation(placed.id) ? <span className="sr">{relationText(placed.id)}</span> : null}
                 </button>
@@ -519,16 +501,16 @@ function GroupCard({
 }) {
   const state = groupState(task, group);
   const line = groupLine(task, group);
-  const done = state === "passed" || state === "skipped";
+  const skipped = state === "skipped";
   return (
     <button
       type="button"
       {...rest}
-      className={cn("tk-node", "is-work", "is-group", "is-" + state, done && "is-small", className)}
+      className={cn("tk-node", "is-work", "is-group", "is-" + state, skipped && "is-small", className)}
       aria-expanded={false}
       onClick={onOpen}
     >
-      {done ? (
+      {skipped ? (
         <>
           <StatusGlyph glyph={nodeLook(state).glyph} size={15} />
           <span className="tk-node-title">{group.title}</span>
@@ -543,7 +525,7 @@ function GroupCard({
           <span className="tk-node-line" data-tip-compact={line}>{line}</span>
           <span className="tk-node-foot">
             <span className="tk-node-who">{groupCount(group)}</span>
-            <NodeStatus state={state} />
+            {state === "passed" ? <TaskBadge state="done" /> : <NodeStatus state={state} />}
           </span>
         </>
       )}

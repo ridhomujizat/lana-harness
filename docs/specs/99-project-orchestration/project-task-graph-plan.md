@@ -26,7 +26,7 @@ These decisions govern Project tasks. Later decisions supersede earlier alternat
 8. **Resumable workers.** Release idle resources. Prefer a compatible previous session. Otherwise supply a focused handover and verified workspace to a replacement.
 9. **Adaptive review.** Check high-risk inputs before consumption. Use automated checks for simple work. Review the integrated result against Done when. Stop after two automatic reviews or earlier on stalled progress.
 10. **Selective revision.** Identify affected steps before changing a running plan. Version the graph and artifacts separately. Protect independent results and running attempts.
-11. **Adaptive monitoring.** Show live activity, actual blockers and compact completed nodes. Expand details on demand. Only show measured progress.
+11. **Adaptive monitoring.** Show live activity and actual blockers. Keep completed cards full size with a Done badge. Expand details on demand. Only show measured progress.
 12. **Resource scheduling.** Respect global, project and device limits. Adjust admission to actual capacity and make queue reasons visible.
 13. **Workspace isolation.** Choose Git worktrees, document versions, asset folders, dataset snapshots or a combination according to the work. Serialize incompatible writes.
 14. **Capability matching.** Apply owner choices and stage eligibility before selecting an available, capable worker. A profile preference never grants tool access.
@@ -188,7 +188,7 @@ Inspect `service.go`, `resources.go`, `quota.go`, `questions.go`, `adapters.go`,
 
 ### 6. Show progress and recovery in Project
 
-- Keep the coordinator first and exclude it from progress counts. Align parallel nodes and route dependencies downward. Keep completed nodes compact. Show live activity on running nodes, reasons on blocked or failed nodes, and only measured progress. Keep layout stable as status changes.
+- Keep the coordinator first and exclude it from progress counts. Align parallel nodes and route dependencies downward. Keep completed steps and groups full size with a Done badge. Show live activity on running nodes, reasons on blocked or failed nodes, and only measured progress. Keep layout stable as status changes.
 - Highlight dependencies and consumers for the selected step. Add Focus active step with a chooser for multiple workers. Collapse completed branches without hiding blockers or pending decisions.
 - Reuse existing detail views for instructions, worker and device, live output, relevant changes, verification, requested proof, artifacts and attempt history. Show recovery reason, what was reused and what must run again. Never display unsupported actions or invented percentages.
 - Preserve selection, focus, zoom and scroll on live updates and reconnect. If a selected node disappears, focus a surviving predecessor or the coordinator and explain the change. Respect reduced motion.

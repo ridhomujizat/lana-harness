@@ -70,10 +70,13 @@ describe("stable layout", () => {
     for (const edge of layout.edges) expect(at.get(edge.to)!.y).toBeGreaterThan(at.get(edge.from)!.y);
   });
 
-  it("draws a finished step smaller than one that waits", () => {
-    const layout = layoutGraph(task(nodes.map((n) => (n.id === "a" ? { ...n, state: "passed" } : n))).plan, false, true);
-    const at = new Map(layout.nodes.map((n) => [n.id, n]));
-    expect(at.get("a")!.h).toBeLessThan(at.get("b")!.h);
+  it.each([false, true])("keeps card sizes and connectors when a step finishes (compact: %s)", (compact) => {
+    const geometry = (state: string) => {
+      const plan = task(nodes.map((n) => (n.id === "a" ? { ...n, state } : n))).plan;
+      const { nodes: cards, edges } = layoutGraph(plan, compact, true);
+      return { cards: cards.map(({ id, x, y, w, h }) => [id, x, y, w, h]), paths: edges.map((e) => e.path) };
+    };
+    expect(geometry("passed")).toEqual(geometry("running"));
   });
 
   it("lays out 300 steps fast, without two in one place", () => {

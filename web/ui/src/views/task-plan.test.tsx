@@ -108,7 +108,10 @@ describe("Project task graph", () => {
     expect(inGraph(/API/).textContent).toContain("3 of 8 files · go test ./...");
     expect(inGraph(/Screen/).textContent).toContain("A result it named was not there");
     expect(graph().textContent).not.toMatch(/\d+ ?%.*files/);
-    expect(inGraph(/Schema/).className).toContain("is-small");
+    const finished = inGraph(/Schema/);
+    expect(within(finished).getByText("Done").classList.contains("tk-badge")).toBe(true);
+    expect(finished.querySelector(".tk-node-line")?.textContent).toBe("Finished");
+    expect(finished.querySelector(".tk-node-who")?.textContent).toBeTruthy();
   });
 
   it("marks what the open step needs and what waits for it", () => {
@@ -137,6 +140,7 @@ describe("Project task graph", () => {
     expect(graph().querySelectorAll("[data-node]")).toHaveLength(6);
     expect(inGraph(/Part 2/).textContent).toContain("Failed: Step 45");
     expect(inGraph(/Part 0/).textContent).toContain("20 steps");
+    expect(within(inGraph(/Part 0/)).getByText("Done")).toBeTruthy();
     expect(screen.getByText("20 of 100 steps")).toBeTruthy();
     openStep(/Part 2/);
     expect(graph().querySelectorAll("[data-node]")).toHaveLength(25);
