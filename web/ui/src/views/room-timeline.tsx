@@ -26,7 +26,6 @@ import {
 import type { AgentOverview } from "../api/rooms";
 import { listProjects } from "../api/projects";
 import type { Project } from "../api/projects";
-import { ProjectIcon } from "./project-icon";
 import { ProjectPanel } from "./project-panel";
 import "../styles/pages/project-panel.css";
 import { stopDiscussion } from "../api/discussion";
@@ -111,7 +110,7 @@ interface DraftUploadContext {
   roomUpload: boolean;
   sessionId: string;
   newTopic: boolean;
-  project: string | undefined;
+  project: string;
 }
 
 function uploadFailureReason(error: unknown): string {
@@ -554,8 +553,6 @@ type TimelineNode =
       date: string;
       /* REQ-ROOM-002: a lighter divider when the channel and day did not change. */
       topic: boolean;
-      /* Spec 94 REQ-PJ-036: the project of this topic when it changed. */
-      project?: string;
     }
   | { key: string; at: number; kind: "day"; dayLabel: string }
   | { key: string; at: number; kind: "summary"; sessionId: string }
@@ -688,9 +685,10 @@ export interface RoomViewProps {
   /* Spec 85 REQ-ARC-009: the room header's ⋯ menu actions. */
   onArchive?: (archived: boolean) => void;
   onClear?: () => void;
-  /* Spec 94 REQ-PJ-026: load only this project's topics, send every message
-     with it, and lock the composer chip to it. */
-  project?: string;
+  /* Spec 94 REQ-PJ-026: the pinned project of this room ("" = no project).
+     Chats and the floating agent pin the no-project session; a project chat
+     pins its project, so topics never mix between them. */
+  project: string;
   /* Spec 94 REQ-PJ-026: the project chat to show. Only its messages are
      listed: each chat has its own memory, so a merged list would read as one
      conversation that the agent does not remember. */
@@ -782,9 +780,6 @@ export function RoomView({
   const roomMenuRef = useRef<HTMLButtonElement>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
-  /* null = follow the current topic; a string ("" is the Desk) arms the next
-     message as a new topic in that project. */
-  const [armedProject, setArmedProject] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [mentionChips, setMentionChips] = useState<string[]>([]);
   /* Spec 94 wave 2: the chat picker, the invite/send/continue
@@ -811,14 +806,14 @@ export function RoomView({
   const [mentionIndex, setMentionIndex] = useState(0);
   const mentionListId = useId();
   const [mentionDismissed, setMentionDismissed] = useState(false);
-  const clearedAt = Number(room.cleared_at) || 0;
+  /* A clear concerns the Chats conversation only, so project messages are
+     never hidden by cleared_at. */
+  const clearedAt = project ? 0 : Number(room.cleared_at) || 0;
   const archived = Number(room.archived_at) > 0;
   const lana = room.name === "lana";
-  /* Spec 94: the segment filter needs only the pinned prop, so it is known
-     before the first load effect runs. */
-  const hasProjectProp = project !== undefined;
-  const projectQuery =
-    project !== undefined ? (project === "" ? "none" : project) : undefined;
+  /* The segments query: "none" asks for no-project topics, an id for that
+     project's topics. */
+  const projectQuery = project === "" ? "none" : project;
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -828,11 +823,17 @@ export function RoomView({
   const prependRef = useRef<number | null>(null);
   const startedRef = useRef(false);
   /* REQ-ROOM-004: the last session the hub named. Seeded with the room's
-     current last message so the reload effect does not fire on mount (the
-     mount effect below already loads the newest page). */
-  const handledSessionRef = useRef(
-    room.last_message ? room.last_message.session_id : ""
-  );
+     current session so the reload effect does not fire on mount (the mount
+     effect below already loads the newest page). A project chat keys the
+     reload on presence.session_id since last_message covers Chats only. */
+  const liveSessionId = project
+    ? room.presence
+      ? room.presence.session_id
+      : ""
+    : room.last_message
+      ? room.last_message.session_id
+      : "";
+  const handledSessionRef = useRef(liveSessionId);
   /* The last event seq loaded per session, so the live stream opens from what
      was already read instead of replaying the whole log (perf: chat load). */
   const loadedSeqRef = useRef<Record<string, number>>({});
@@ -985,11 +986,11 @@ export function RoomView({
     (room.device
       ? roomSegments(room.name, {
           limit: LIMIT,
-          ...(projectQuery !== undefined ? { project: projectQuery } : {}),
+          project: projectQuery,
         }, room.device)
       : roomSegments(room.name, {
           limit: LIMIT,
-          ...(projectQuery !== undefined ? { project: projectQuery } : {}),
+          project: projectQuery,
         }))
       .then((page) => {
         if (!alive) {
@@ -1067,11 +1068,8 @@ export function RoomView({
   /* Spec #42: report tab presence only for local sessions. */
   useSessionPresence(room.device || offline ? "" : activeSessionId);
 
-  /* Spec 94 REQ-PJ-035: the room follows the newest topic's project unless the
-     caller pins one; picking another project arms the next send. */
-  const currentSegmentProject = lastSegment ? lastSegment.project || "" : "";
-  const fixedProject = hasProjectProp ? project || "" : currentSegmentProject;
-  const displayProject = armedProject !== null ? armedProject : fixedProject;
+  /* Spec 94 REQ-PJ-035: the room is pinned to one project ("" = no project);
+     picking another project opens that project chat. */
 
   /* The slash command menu (owner 2026-11-11). */
   const slashCommands: SlashCommand[] = [
@@ -1111,7 +1109,7 @@ export function RoomView({
       run: () => setDiscuss(true),
     });
   } else {
-    if (displayProject) {
+    if (project) {
       /* The owner writes the work after it and sends it; the agent starts the
          Lana task. */
       slashCommands.push({
@@ -1151,20 +1149,12 @@ export function RoomView({
     (id: string) => (id ? projectsById[id]?.name || id : ""),
     [projectsById]
   );
-  const showProjectName = !project && !armedProject && Boolean(displayProject);
-  const projectTip = "Project · " + projectLabel(displayProject);
-  // The project name opens its panel wherever it is already visible.
-  const projectTrigger = {
-    "aria-label": projectTip,
-    "aria-haspopup": "dialog" as const,
-    "aria-expanded": panelOpen,
-    onClick: () => setPanelOpen(true),
-  };
+  const projectTip = "Project · " + projectLabel(project);
   /* Spec 94 wave 2: local project dialogs only; remote projects are read-only
      until the peer proxy allows project mutations. */
   const activeProjectForDialogs =
-    !room.device && displayProject
-      ? projectsById[displayProject] || emptyProject(displayProject)
+    !room.device && project
+      ? projectsById[project] || emptyProject(project)
       : undefined;
 
   const newestEvents = activeSessionId
@@ -1230,8 +1220,8 @@ export function RoomView({
     () => (team ? mentionNames : [room.name]),
     [team, mentionNames, room.name]
   );
-  const projectForMentions = displayProject
-    ? projectsById[displayProject]
+  const projectForMentions = project
+    ? projectsById[project]
     : undefined;
   const projectAgentsForMentions = useMemo(
     () =>
@@ -1372,7 +1362,7 @@ export function RoomView({
      hub names a new last session, reload the newest page, merge it in ascending
      updated_at order (so the active segment moves to the end) and clear the
      working state when that segment is already settled. */
-  const lastSession = room.last_message ? room.last_message.session_id : "";
+  const lastSession = liveSessionId;
   useEffect(() => {
     if (offline || !lastSession || handledSessionRef.current === lastSession) {
       return;
@@ -1382,11 +1372,11 @@ export function RoomView({
     (room.device
       ? roomSegments(room.name, {
           limit: LIMIT,
-          ...(projectQuery !== undefined ? { project: projectQuery } : {}),
+          project: projectQuery,
         }, room.device)
       : roomSegments(room.name, {
           limit: LIMIT,
-          ...(projectQuery !== undefined ? { project: projectQuery } : {}),
+          project: projectQuery,
         }))
       .then((page) => {
         if (!alive) {
@@ -1623,7 +1613,7 @@ export function RoomView({
   const lastMessageAt = room.last_message?.at;
   const lastMessageSession = room.last_message?.session_id;
   useEffect(() => {
-    if (offline) {
+    if (offline || project) {
       return undefined;
     }
     let timer: number | undefined;
@@ -1640,7 +1630,7 @@ export function RoomView({
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", schedule);
     };
-  }, [room.name, room.device, offline, lastMessageAt, lastMessageSession, room.unread]);
+  }, [room.name, room.device, offline, lastMessageAt, lastMessageSession, room.unread, project]);
 
   const hasSessionFooter = Boolean(sessionFooter);
 
@@ -1703,17 +1693,10 @@ export function RoomView({
     let first = true;
     let previousChannel = "";
     let previousDay = "";
-    let previousProject = "";
     for (const block of blocks) {
       const channel = block.segment.channel;
       const day = dayKey(block.segment.created_at);
       const topic = !first && channel === previousChannel && day === previousDay;
-      const segmentProject = block.segment.project || "";
-      /* Spec 94 REQ-PJ-036: name the project when the topic changed, and on the
-         first visible segment when it runs in a project. */
-      const projectChanged = first
-        ? Boolean(segmentProject)
-        : segmentProject !== previousProject;
       list.push({
         key: "div-" + block.segment.session_id,
         at: block.segment.created_at,
@@ -1722,7 +1705,6 @@ export function RoomView({
         channel,
         date: shortDate(block.segment.created_at),
         topic,
-        project: projectChanged ? segmentProject : undefined,
       });
       for (const item of block.items) {
         list.push(item);
@@ -1738,7 +1720,6 @@ export function RoomView({
       first = false;
       previousChannel = channel;
       previousDay = day;
-      previousProject = segmentProject;
     }
 
     /* REQ-ROOM-002: one day divider per day. A full segment divider already
@@ -1871,12 +1852,12 @@ export function RoomView({
         ? roomSegments(room.name, {
             before: cursor,
             limit: LIMIT,
-            ...(projectQuery !== undefined ? { project: projectQuery } : {}),
+            project: projectQuery,
           }, room.device)
         : roomSegments(room.name, {
             before: cursor,
             limit: LIMIT,
-            ...(projectQuery !== undefined ? { project: projectQuery } : {}),
+            project: projectQuery,
           }));
       const older = page.segments || [];
       const merged = mergeSegments(segments, older);
@@ -2166,10 +2147,7 @@ export function RoomView({
 
   const handleApprovalSendMessage = useCallback(
     async (text: string) => {
-      const body: SendRoomRequest = { text };
-      if (project !== undefined) {
-        body.project = project;
-      }
+      const body: SendRoomRequest = { text, project };
       if (project && focusSession) {
         body.session_id = focusSession;
       }
@@ -2190,7 +2168,7 @@ export function RoomView({
      (owner 2026-11-11): "/new" alone arms it for the next message, and
      "/new <message>" sends that message in a fresh session. */
   function detectInvitee(text: string): { invitee: string; inProject: boolean } | null {
-    if (team || !hasProjectProp || !project) {
+    if (team || !project) {
       return null;
     }
     const projectObj = projectsById[project];
@@ -2241,9 +2219,7 @@ export function RoomView({
                 [item.file],
                 {
                   ...(context.newTopic ? { newTopic: true } : {}),
-                  ...(context.project !== undefined
-                    ? { project: context.project }
-                    : {}),
+                  project: context.project,
                   signal: controller.signal,
                 },
                 room.device
@@ -2253,9 +2229,7 @@ export function RoomView({
                 [item.file],
                 {
                   ...(context.newTopic ? { newTopic: true } : {}),
-                  ...(context.project !== undefined
-                    ? { project: context.project }
-                    : {}),
+                  project: context.project,
                   signal: controller.signal,
                 }
               ));
@@ -2350,17 +2324,12 @@ export function RoomView({
     }
     let context = uploadContextRef.current;
     if (!context) {
-      const startNew = newTopic || armedProject !== null;
-      const projectId = hasProjectProp
-        ? project
-        : armedProject !== null
-          ? armedProject
-          : undefined;
+      const startNew = newTopic;
       context = {
         roomUpload: !currentWebSessionId || startNew,
         sessionId: currentWebSessionId,
         newTopic: startNew,
-        project: projectId,
+        project,
       };
       uploadContextRef.current = context;
     }
@@ -2411,21 +2380,9 @@ export function RoomView({
         return;
       }
     }
-    /* Spec 94 REQ-PJ-035: a picked project starts a new topic there, and the
-       chip's project rides on the send so the server targets that project's
-       session. A plain send leaves the server to continue the newest topic,
-       and a project-pinned room always targets its own project. */
-    const armedId =
-      !hasProjectProp && armedProject !== null ? armedProject : null;
-    if (armedId !== null) {
-      startNew = true;
-    }
+    /* Spec 94 REQ-PJ-035: every send targets the pinned project ("" = no
+       project) so the server continues the newest topic there. */
     const topic = startNew;
-    const sendProject = hasProjectProp
-      ? project
-      : armedId !== null
-        ? armedId
-        : undefined;
     /* Spec 94 REQ-PJ-034: the panel's mentions ride before the text. */
     const outgoing =
       mentionChips.map((path) => "@" + path + " ").join("") + text;
@@ -2482,7 +2439,7 @@ export function RoomView({
           roomUpload: uploadRoom,
           sessionId: currentWebSessionId,
           newTopic: topic,
-          project: sendProject,
+          project,
         };
         uploadContextRef.current = uploadContext;
         await uploadDraftItems(files, uploadContext);
@@ -2561,9 +2518,7 @@ export function RoomView({
         } else if (project && focusSession) {
           body.session_id = focusSession;
         }
-        if (sendProject !== undefined) {
-          body.project = sendProject;
-        }
+        body.project = project;
         if (team && (discuss || discussCommand)) {
           body.discuss = true;
         }
@@ -2576,7 +2531,6 @@ export function RoomView({
         setReplyTarget(null);
         setNewTopic(false);
         setDiscuss(false);
-        setArmedProject(null);
         setMentionChips([]);
         attachmentDraft.clear();
         uploadSessionRef.current = "";
@@ -2656,9 +2610,7 @@ export function RoomView({
                         ...segment,
                         updated_at: now,
                         status: "running",
-                        ...(sendProject !== undefined
-                          ? { project: sendProject }
-                          : {}),
+                        project,
                       }
                     : segment
                 )
@@ -2671,7 +2623,7 @@ export function RoomView({
                     updated_at: now,
                     turn_count: 0,
                     status: "running",
-                    project: sendProject !== undefined ? sendProject : "",
+                    project,
                   },
                 ]);
             return next.slice().sort(byUpdatedAt);
@@ -2737,7 +2689,7 @@ export function RoomView({
   const agentCount = mentionNames.length === 1 ? "1 agent" : mentionNames.length + " agents";
   const teamSubtitle = [
     room.lead ? "Lead: " + agentLabel(room.lead, byName) : "",
-    narrow && showProjectName && room.lead ? "" : agentCount,
+    agentCount,
   ].filter(Boolean).join(" · ");
 
   /* Group rooms: load the agent sessions behind replies in loaded history. */
@@ -2879,25 +2831,12 @@ export function RoomView({
     return "#/chats/" + encodeURIComponent(targetAgent);
   }
 
-  /* Spec 94 REQ-PJ-035: arm the next message for another project ("" = the
-     Desk). A pinned project chat has nothing to arm: open that project. */
+  /* Spec 94 REQ-PJ-035: picking a project opens that project chat. */
   function pickProject(entry: Project) {
     const { id } = entry;
-    const current = hasProjectProp ? project || "" : currentSegmentProject;
-    if (hasProjectProp) {
-      if (id !== current) {
-        window.location.hash = chatRouteHash(room.name, id);
-      }
-      return;
+    if (id !== project) {
+      window.location.hash = chatRouteHash(room.name, id);
     }
-    if (id === current) {
-      setArmedProject(null);
-      return;
-    }
-    setProjects((items) => [entry, ...items.filter((item) => item.id !== id)]);
-    setArmedProject(id);
-    // Wait for the picker to restore focus to its trigger on close.
-    requestAnimationFrame(() => inputRef.current?.focus());
   }
 
   /* Spec 94 REQ-PJ-034: a file mentioned in the panel becomes a chip that is
@@ -2947,8 +2886,7 @@ export function RoomView({
   /* Switching chats is navigation. Mentions keep the current chat. */
   function pickChat(pick: ChatTarget) {
     setChatWithOpen(false);
-    const pid = hasProjectProp ? project || "" : displayProject;
-    window.location.hash = chatRouteHash(pick.name, pid || undefined);
+    window.location.hash = chatRouteHash(pick.name, project || undefined);
   }
 
   async function handleInvited(roomName: string) {
@@ -2982,15 +2920,8 @@ export function RoomView({
     const body: SendRoomRequest = {
       text: "@" + agent + " Retry your last step.",
       ...(project ? { session_id: sessionId } : {}),
+      project,
     };
-    const sendProject = hasProjectProp
-      ? project
-      : armedProject !== null
-        ? armedProject
-        : undefined;
-    if (sendProject !== undefined) {
-      body.project = sendProject;
-    }
     try {
       setActionError("");
       await (room.device ? sendToRoom(room.name, body, room.device) : sendToRoom(room.name, body));
@@ -3130,39 +3061,11 @@ export function RoomView({
           >
             <span className="room-divider-line" aria-hidden="true" />
             <span className="room-divider-text">
-              {node.topic ? (
-                node.project ? (
-                  <span className="room-divider-topic">
-                    <span className="room-divider-newtopic">New topic in</span>
-                    <span className="room-divider-project">
-                      <ProjectIcon
-                        icon={projectsById[node.project]?.icon}
-                        color={projectsById[node.project]?.color}
-                        size={16}
-                      />
-                      {projectLabel(node.project)}
-                    </span>
-                  </span>
-                ) : (
-                  "New topic"
-                )
-              ) : (
-                <>
-                  {"via " +
-                    channelName(node.channel) +
-                    (node.date ? " · " + node.date : "")}
-                  {node.project && !project ? (
-                    <span className="room-divider-project">
-                      <ProjectIcon
-                        icon={projectsById[node.project]?.icon}
-                        color={projectsById[node.project]?.color}
-                        size={16}
-                      />
-                      {projectLabel(node.project)}
-                    </span>
-                  ) : null}
-                </>
-              )}
+              {node.topic
+                ? "New topic"
+                : "via " +
+                  channelName(node.channel) +
+                  (node.date ? " · " + node.date : "")}
             </span>
             <span className="room-divider-line" aria-hidden="true" />
           </div>
@@ -3262,7 +3165,7 @@ export function RoomView({
                   onStop={() => void stopTurn()}
                   onRetry={readOnlyReason ? undefined : (agent) => void retryMember(agent, node.sessionId)}
                   onSendFile={
-                    !room.device && displayProject
+                    !room.device && project
                       ? (file, fromAgent) =>
                           setSendFile({ file, fromAgent })
                       : undefined
@@ -3289,7 +3192,7 @@ export function RoomView({
                     node.sessionId === activeSessionId && node.turn.running && liveThinking
                   }
                 />
-                {!room.device && displayProject && node.turn.sentFiles.length > 0 ? (
+                {!room.device && project && node.turn.sentFiles.length > 0 ? (
                   <ProjectFileActions
                     files={node.turn.sentFiles}
                     fromAgent={room.name}
@@ -3363,18 +3266,6 @@ export function RoomView({
             ) : (
               <PresenceLabel presence={room.presence} />
             )}
-            {showProjectName ? (
-              <button
-                type="button"
-                className="room-head-project"
-                title={projectTip}
-                {...projectTrigger}
-              >
-                <Ic name="folder" size={14} />
-                <span>Project</span>
-                <span className="room-head-project-name">{projectLabel(displayProject)}</span>
-              </button>
-            ) : null}
           </div>
           {team && activeMembers.length > 0 ? (
             <GroupRoster
@@ -3821,48 +3712,20 @@ export function RoomView({
         >
           <SlashMenu state={slash} compact />
         <div className="cbox cx-field">
-          {armedProject || (team && discuss) ? (
+          {team && discuss ? (
             <div className="cx-context">
-              {armedProject ? (
-                <span className="pj-chip-wrap">
-                  <span
-                    className="pj-chip is-armed"
-                    title={projectLabel(armedProject)}
-                  >
-                    <button type="button" className="pj-chip-open" {...projectTrigger}>
-                      <ProjectIcon
-                        icon={projectsById[armedProject]?.icon}
-                        color={projectsById[armedProject]?.color}
-                        size={16}
-                      />
-                      <span className="pj-chip-name">{projectLabel(armedProject)}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="pj-chip-x"
-                      aria-label="Cancel project"
-                      title="Cancel project"
-                      onClick={() => setArmedProject(null)}
-                    >
-                      <Ic name="x" size={11} />
-                    </button>
-                  </span>
-                </span>
-              ) : null}
-              {team && discuss ? (
-                <button
-                  type="button"
-                  className="gc-discussion-mode"
-                  aria-label="Cancel discussion mode"
-                  disabled={sending}
-                  onClick={() => {
-                    setDiscuss(false);
-                    inputRef.current?.focus();
-                  }}
-                >
-                  /discuss <Ic name="x" size={12} />
-                </button>
-              ) : null}
+              <button
+                type="button"
+                className="gc-discussion-mode"
+                aria-label="Cancel discussion mode"
+                disabled={sending}
+                onClick={() => {
+                  setDiscuss(false);
+                  inputRef.current?.focus();
+                }}
+              >
+                /discuss <Ic name="x" size={12} />
+              </button>
             </div>
           ) : null}
           {replyTarget ? (
@@ -4074,7 +3937,7 @@ export function RoomView({
       <ProjectPanel
         open={!offline && (panelOpen || projectPickerOpen)}
         chooseAnother={projectPickerOpen}
-        pinned={hasProjectProp}
+        pinned
         team={team}
         device={room.device}
         deviceName={room.deviceName}
@@ -4082,7 +3945,7 @@ export function RoomView({
           setPanelOpen(false);
           setProjectPickerOpen(false);
         }}
-        projectId={displayProject}
+        projectId={project}
         sessionId={activeSessionId}
         agent={room.name}
         onMention={(path) => {

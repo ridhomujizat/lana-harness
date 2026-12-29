@@ -32,7 +32,10 @@ vi.mock("./project-tasks", () => ({
   ),
 }));
 const presenceMock = vi.hoisted(() => ({
-  byName: {} as Record<string, { presence?: { state?: string; session_id?: string } }>,
+  byName: {} as Record<
+    string,
+    { presence?: { state?: string; session_id?: string; since?: number } }
+  >,
 }));
 vi.mock("./presence", () => ({
   useRooms: () => ({
@@ -307,6 +310,26 @@ describe("Project chat tasks (spec 99)", () => {
     const link = (await screen.findByText("Fresh chat")).closest("a");
     expect(link?.getAttribute("href")).toBe("#/projects/postmen/chats/ui-designer?session=s9");
     expect(link?.className).toContain("is-on");
+  });
+
+  it("reloads project chats when the presence session changes without a state change", async () => {
+    vi.mocked(listProjectChats).mockResolvedValue([]);
+    presenceMock.byName = {
+      "ui-designer": { presence: { state: "working", since: 1, session_id: "s_a" } },
+    };
+    const view = render(<ProjectChatView project={project()} agent="ui-designer" />);
+    await waitFor(() => {
+      expect(vi.mocked(listProjectChats)).toHaveBeenCalledTimes(1);
+    });
+
+    presenceMock.byName = {
+      "ui-designer": { presence: { state: "working", since: 1, session_id: "s_b" } },
+    };
+    view.rerender(<ProjectChatView project={project()} agent="ui-designer" />);
+    await waitFor(() => {
+      expect(vi.mocked(listProjectChats)).toHaveBeenCalledTimes(2);
+    });
+    presenceMock.byName = {};
   });
 });
 

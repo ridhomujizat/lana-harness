@@ -132,7 +132,7 @@ describe("First-message attachments (1B)", () => {
       turn_id: "t1",
     });
 
-    const { container } = render(<RoomView room={room()} />);
+    const { container } = render(<RoomView room={room()} project="" />);
     const input = (await screen.findByLabelText(
       "Message dana"
     )) as HTMLTextAreaElement;
@@ -160,6 +160,7 @@ describe("First-message attachments (1B)", () => {
       text: "Summarize this PDF",
       attachments: ["attachments/2026-12-21/report.pdf"],
       session_id: "s_new",
+      project: "",
     });
     const uploadOrder =
       vi.mocked(uploadRoomAttachments).mock.invocationCallOrder[0] ?? 0;
@@ -179,7 +180,7 @@ describe("First-message attachments (1B)", () => {
       uploaded("second.pdf", "attachments/second.pdf"),
     ]);
 
-    const { container } = render(<RoomView room={room()} />);
+    const { container } = render(<RoomView room={room()} project="" />);
     const input = (await screen.findByLabelText(
       "Message dana"
     )) as HTMLTextAreaElement;
@@ -202,12 +203,13 @@ describe("First-message attachments (1B)", () => {
       text: "Both please",
       attachments: ["attachments/first.pdf", "attachments/second.pdf"],
       session_id: "s_new",
+      project: "",
     });
   });
 
   it("makes no upload request when the file is removed before Send", async () => {
     const report = pdf("report.pdf");
-    const { container } = render(<RoomView room={room()} />);
+    const { container } = render(<RoomView room={room()} project="" />);
     const input = (await screen.findByLabelText(
       "Message dana"
     )) as HTMLTextAreaElement;
@@ -226,6 +228,7 @@ describe("First-message attachments (1B)", () => {
     await waitFor(() => {
       expect(vi.mocked(sendToRoom)).toHaveBeenCalledWith("dana", {
         text: "Just text",
+        project: "",
       });
     });
     expect(vi.mocked(uploadRoomAttachments)).not.toHaveBeenCalled();
@@ -244,7 +247,7 @@ describe("First-message attachments (1B)", () => {
       new ApiError(413, "file_too_large", "file too large", [])
     );
 
-    const { container } = render(<RoomView room={room()} />);
+    const { container } = render(<RoomView room={room()} project="" />);
     const input = (await screen.findByLabelText(
       "Message dana"
     )) as HTMLTextAreaElement;
@@ -295,7 +298,7 @@ describe("First-message attachments (1B)", () => {
       turn_id: "t1",
     });
 
-    const { container } = render(<RoomView room={room()} />);
+    const { container } = render(<RoomView room={room()} project="" />);
     const input = (await screen.findByLabelText(
       "Message dana"
     )) as HTMLTextAreaElement;
@@ -329,6 +332,7 @@ describe("First-message attachments (1B)", () => {
       text: "Check both",
       attachments: ["attachments/first.pdf", "attachments/second.pdf"],
       session_id: "s_new",
+      project: "",
     });
     await waitFor(() => {
       expect(container.querySelectorAll(".attach-chip")).toHaveLength(0);
@@ -345,7 +349,7 @@ describe("First-message attachments (1B)", () => {
         })
     );
 
-    const { container } = render(<RoomView room={room()} />);
+    const { container } = render(<RoomView room={room()} project="" />);
     const input = (await screen.findByLabelText(
       "Message dana"
     )) as HTMLTextAreaElement;
@@ -377,6 +381,7 @@ describe("First-message attachments (1B)", () => {
       text: "Once only",
       attachments: ["attachments/report.pdf"],
       session_id: "s_new",
+      project: "",
     });
   });
 
@@ -393,7 +398,7 @@ describe("First-message attachments (1B)", () => {
         })
     );
 
-    const { container } = render(<RoomView room={room()} />);
+    const { container } = render(<RoomView room={room()} project="" />);
     await screen.findByLabelText("Message dana");
     fireEvent.change(fileInputOf(container), { target: { files: [report] } });
     await screen.findByText("report.pdf");
@@ -420,7 +425,7 @@ describe("First-message attachments (1B)", () => {
         })
     );
 
-    const { container } = render(<RoomView room={room()} />);
+    const { container } = render(<RoomView room={room()} project="" />);
     const input = (await screen.findByLabelText(
       "Message dana"
     )) as HTMLTextAreaElement;
@@ -452,6 +457,7 @@ describe("First-message attachments (1B)", () => {
     expect(vi.mocked(uploadRoomAttachments)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(sendToRoom)).toHaveBeenCalledWith("dana", {
       text: "Summarize my PDF",
+      project: "",
     });
   });
 
@@ -474,7 +480,7 @@ describe("First-message attachments (1B)", () => {
         })
     );
 
-    const { container } = render(<RoomView room={room()} />);
+    const { container } = render(<RoomView room={room()} project="" />);
     const input = (await screen.findByLabelText(
       "Message dana"
     )) as HTMLTextAreaElement;
@@ -509,6 +515,7 @@ describe("First-message attachments (1B)", () => {
       text: "Both please",
       attachments: ["attachments/first.pdf"],
       session_id: "s_new",
+      project: "",
     });
   });
 });

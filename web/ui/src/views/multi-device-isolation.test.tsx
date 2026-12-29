@@ -199,7 +199,7 @@ describe("Round 7 multi-device room identity isolation", () => {
 
     fireEvent.click(screen.getByLabelText("Send message"));
     await waitFor(() => {
-      expect(sendToRoom).toHaveBeenCalledWith("dana", { text: "keep this local" });
+      expect(sendToRoom).toHaveBeenCalledWith("dana", { text: "keep this local", project: "" });
     });
     // Must never send with a remote device id
     expect(vi.mocked(sendToRoom).mock.calls[0]?.[2]).toBeUndefined();

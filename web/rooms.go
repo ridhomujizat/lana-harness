@@ -70,6 +70,15 @@ type presenceJSON struct {
 	Label     string `json:"label"`
 	Since     int64  `json:"since"`
 	SessionID string `json:"session_id"`
+	// Project is the project of the session named by session_id, "" when there
+	// is none (spec 94).
+	Project string `json:"project,omitempty"`
+	// ProjectAgent is the agent of the root session of the project chat, set
+	// together with Project and only when Project is non-empty.
+	ProjectAgent string `json:"project_agent,omitempty"`
+	// ProjectSessionID is the id of the root session of the project chat, set
+	// together with Project and only when Project is non-empty.
+	ProjectSessionID string `json:"project_session_id,omitempty"`
 }
 
 // roomMessageJSON is the last_message object of API-ROOM-001.
@@ -95,9 +104,6 @@ type roomJSON struct {
 	// DisplayName is the human name shown in the UI, "" when unset.
 	DisplayName string `json:"display_name"`
 	Color       string `json:"color"`
-	// Project is the project of the room's newest top-level web session, ""
-	// when it has none (spec 94).
-	Project string `json:"project,omitempty"`
 	// Avatar is the avatar the room shows, never empty, and AvatarSource
 	// "saved" or "default" (spec 62, API-PXA-005).
 	Avatar       avatar.Document `json:"avatar"`
@@ -236,15 +242,17 @@ func (s *Server) handleRoomSegments(w http.ResponseWriter, r *http.Request) {
 		TopLevelOnly:    true,
 		ExcludeChannels: core.ChatHiddenChannels(),
 		Before:          before,
-		UpdatedAfter:    state.ClearedAt,
 		Limit:           limit + 1,
 	}
 	// Spec 94: ?project=<id> keeps that project's segments and
-	// ?project=none keeps the no-project ones.
+	// ?project=none keeps the no-project ones. A room clear only concerns the
+	// no-project sessions, so a project segment list is not cut at cleared_at.
 	switch project := r.URL.Query().Get("project"); project {
 	case "":
+		filter.UpdatedAfter = state.ClearedAt
 	case "none":
 		filter.NoProject = true
+		filter.UpdatedAfter = state.ClearedAt
 	default:
 		filter.Project = project
 	}
@@ -311,8 +319,8 @@ func (s *Server) handleRoomSend(w http.ResponseWriter, r *http.Request) {
 		ReplyTo     *int64   `json:"reply_to"`
 		// Discuss asks the lead to open a discussion (API-RDS-013).
 		Discuss bool `json:"discuss"`
-		// Project is the project of the target session; nil keeps the old
-		// behavior, "" targets a no-project session (spec 94).
+		// Project is the project of the target session; omitted or "" targets
+		// a no-project session (spec 94).
 		Project *string `json:"project"`
 	}
 	if !decodeJSONObject(w, r, roomSendBody, &body) {
@@ -348,6 +356,10 @@ func (s *Server) handleRoomSend(w http.ResponseWriter, r *http.Request) {
 	// to the room and its project is "" (spec 94, 1B).
 	sessionID := body.SessionID
 	created := false
+	project := ""
+	if body.Project != nil {
+		project = *body.Project
+	}
 	if sessionID != "" {
 		if body.NewTopic {
 			writeAPIError(w, http.StatusBadRequest, "invalid_request", "session_id requires an existing project topic")
@@ -358,21 +370,17 @@ func (s *Server) handleRoomSend(w http.ResponseWriter, r *http.Request) {
 			s.writeBackendError(w, "room topic", lookupErr)
 			return
 		}
-		project := ""
-		if body.Project != nil {
-			project = *body.Project
-		}
 		if session.ID != sessionID || session.Agent != name || session.Project != project ||
 			session.Channel != "web" || session.Address != "owner" || session.ParentSessionID != "" ||
-			(state.ClearedAt > 0 && session.CreatedAt <= state.ClearedAt) {
+			(project == "" && state.ClearedAt > 0 && session.CreatedAt <= state.ClearedAt) {
 			writeAPIError(w, http.StatusConflict, "topic_unavailable", "This topic is unavailable. Start a new chat in this project.")
 			return
 		}
 	} else {
-		sessionID, created, err = s.roomWebSession(r.Context(), backend, room, body.NewTopic, state.ClearedAt, body.Project)
+		sessionID, created, err = s.roomWebSession(r.Context(), backend, room, body.NewTopic, state.ClearedAt, project)
 	}
 	if err != nil {
-		if body.Project != nil && *body.Project != "" && s.writeRoomProjectError(w, err) {
+		if project != "" && s.writeRoomProjectError(w, err) {
 			return
 		}
 		s.writeBackendError(w, "room send", err)
@@ -644,9 +652,18 @@ func (s *Server) roomRow(ctx context.Context, agent Agent, meta map[string]agent
 		row.Avatar, row.AvatarSource = s.agentAvatar(agent.Name, row.Color)
 	}
 
-	newest, events, err := s.roomNewestSession(ctx, s.backend, agent.Name)
+	// Presence is agent-wide: it covers project work too. The preview,
+	// last_active_at, and unread are the room's own no-project chat only.
+	newestAny, eventsAny, err := s.roomNewestSession(ctx, s.backend, agent.Name, false)
 	if err != nil {
 		return roomJSON{}, err
+	}
+	newest, events := newestAny, eventsAny
+	if newestAny != nil && newestAny.Project != "" {
+		newest, events, err = s.roomNewestSession(ctx, s.backend, agent.Name, true)
+		if err != nil {
+			return roomJSON{}, err
+		}
 	}
 	if newest != nil {
 		row.LastActiveAt = newest.UpdatedAt
@@ -656,11 +673,6 @@ func (s *Server) roomRow(ctx context.Context, agent Agent, meta map[string]agent
 			row.LastMessage = last
 		}
 	}
-	project, err := s.roomNewestWebProject(ctx, s.backend, agent.Name, newest)
-	if err != nil {
-		return roomJSON{}, err
-	}
-	row.Project = project
 
 	// Unread counts events after the later of the read mark and the clear
 	// (REQ-ARC-004). A room never read and never cleared counts only the last
@@ -682,14 +694,15 @@ func (s *Server) roomRow(ctx context.Context, agent Agent, meta map[string]agent
 		return roomJSON{}, err
 	}
 	row.Turns7d = turns
-	row.Presence = s.roomPresence(ctx, agent.Name, newest, events, waiting, now)
+	row.Presence = s.roomPresence(ctx, agent.Name, newestAny, eventsAny, waiting, now)
 	return row, nil
 }
 
 // roomNewestSession returns the newest top-level session of an agent and its
-// events (API-ROOM-001). The second result is nil when the room has no session.
-func (s *Server) roomNewestSession(ctx context.Context, backend Backend, name string) (*core.SessionInfo, []core.SessionEvent, error) {
-	sessions, err := backend.ListAgentSessions(ctx, core.SessionFilter{Agent: name, TopLevelOnly: true, ExcludeChannels: core.ChatHiddenChannels(), Limit: 1})
+// events (API-ROOM-001). When noProject is true only no-project sessions are
+// considered. The second result is nil when the room has no session.
+func (s *Server) roomNewestSession(ctx context.Context, backend Backend, name string, noProject bool) (*core.SessionInfo, []core.SessionEvent, error) {
+	sessions, err := backend.ListAgentSessions(ctx, core.SessionFilter{Agent: name, TopLevelOnly: true, NoProject: noProject, ExcludeChannels: core.ChatHiddenChannels(), Limit: 1})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -702,33 +715,6 @@ func (s *Server) roomNewestSession(ctx context.Context, backend Backend, name st
 		return nil, nil, err
 	}
 	return &newest, page.Events, nil
-}
-
-// roomNewestWebProject returns the project of a room's newest top-level web
-// session, "" when it has none (spec 94). newest is the room's newest
-// top-level session of any channel; when that one is a web session it is
-// already the answer, otherwise one lookup finds the newest web session.
-func (s *Server) roomNewestWebProject(ctx context.Context, backend Backend, name string, newest *core.SessionInfo) (string, error) {
-	if newest == nil {
-		return "", nil
-	}
-	if newest.Channel == "web" {
-		return newest.Project, nil
-	}
-	sessions, err := backend.ListAgentSessions(ctx, core.SessionFilter{
-		Agent:           name,
-		Channel:         "web",
-		TopLevelOnly:    true,
-		ExcludeChannels: core.ChatHiddenChannels(),
-		Limit:           1,
-	})
-	if err != nil {
-		return "", err
-	}
-	if len(sessions) == 0 {
-		return "", nil
-	}
-	return sessions[0].Project, nil
 }
 
 // Keep the room preview in sync with CountRoomUnread. Tool preambles belong
@@ -952,7 +938,24 @@ func (s *Server) roomPresence(ctx context.Context, name string, newest *core.Ses
 			facts.problem, facts.problemLabel, facts.problemSince, facts.problemSession = true, preview, newest.UpdatedAt, newest.ID
 		}
 	}
-	return resolvePresence(facts)
+	presence := resolvePresence(facts)
+	presence.Project, presence.ProjectAgent, presence.ProjectSessionID = s.presenceProject(ctx, presence.SessionID)
+	return presence
+}
+
+// presenceProject returns the project of the session named by a presence and
+// the agent and id of its root session, reading the root session for a child.
+// All three are empty when there is no root session or it has no project.
+func (s *Server) presenceProject(ctx context.Context, sessionID string) (project, agent, rootID string) {
+	if sessionID == "" {
+		return "", "", ""
+	}
+	root := sessionRoot(ctx, s.backend, sessionID)
+	info, err := lookupSessionInfo(ctx, s.backend, root)
+	if err != nil || info.Project == "" {
+		return "", "", ""
+	}
+	return info.Project, info.Agent, info.ID
 }
 
 // roomWorking reports the newest running session of an agent, including child
@@ -1078,14 +1081,14 @@ func (s *Server) roomRunningLabel(ctx context.Context, info core.SessionInfo) (s
 
 // roomWebSession finds the current web session of a room or creates one. The
 // second result is true when this call created the session (API-ROOM-003). A
-// session created at or before clearedAt is not reused, so the agent answers
-// the next message with an empty context (REQ-ARC-006).
+// no-project session created at or before clearedAt is not reused, so the agent
+// answers the next message with an empty context (REQ-ARC-006). A room clear
+// only concerns the no-project sessions, so clearedAt is ignored for a project.
 //
-// When project is non-nil the target is the newest top-level web/owner session
-// of the room whose project equals it ("" = no project), and a new session is
-// created in that project (spec 94). A nil project keeps the old behavior of
-// taking the newest session of any project.
-func (s *Server) roomWebSession(ctx context.Context, backend Backend, room Agent, newTopic bool, clearedAt int64, project *string) (string, bool, error) {
+// project is the target project: "" is the no-project chat, the newest
+// top-level web/owner session of the room whose project equals it, and a new
+// session is created in that project when project is non-empty (spec 94).
+func (s *Server) roomWebSession(ctx context.Context, backend Backend, room Agent, newTopic bool, clearedAt int64, project string) (string, bool, error) {
 	if !newTopic {
 		filter := core.SessionFilter{
 			Agent:        room.Name,
@@ -1094,27 +1097,25 @@ func (s *Server) roomWebSession(ctx context.Context, backend Backend, room Agent
 			TopLevelOnly: true,
 			Limit:        1,
 		}
-		if project != nil {
-			if *project == "" {
-				filter.NoProject = true
-			} else {
-				filter.Project = *project
-			}
+		if project == "" {
+			filter.NoProject = true
+		} else {
+			filter.Project = project
 		}
 		sessions, err := backend.ListAgentSessions(ctx, filter)
 		if err != nil {
 			return "", false, err
 		}
-		if len(sessions) > 0 && (clearedAt == 0 || sessions[0].CreatedAt > clearedAt) {
+		if len(sessions) > 0 && (project != "" || clearedAt == 0 || sessions[0].CreatedAt > clearedAt) {
 			return sessions[0].ID, false, nil
 		}
 	}
-	if project != nil && *project != "" {
+	if project != "" {
 		creator, ok := backend.(ProjectSessionCreator)
 		if !ok {
 			return "", false, errProjectsUnavailable
 		}
-		session, err := creator.CreateProjectSession(ctx, room.Name, *project)
+		session, err := creator.CreateProjectSession(ctx, room.Name, project)
 		if err != nil {
 			return "", false, err
 		}

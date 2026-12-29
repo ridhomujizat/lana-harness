@@ -88,22 +88,24 @@ func (s *Server) handleRoomAttachments(w http.ResponseWriter, r *http.Request) {
 	}
 
 	newTopic := fields["new_topic"] == "true"
-	var project *string
-	if value, present := fields["project"]; present {
-		project = &value
-	}
+	project := fields["project"]
 
 	state, err := s.roomState(r.Context(), backend, name)
 	if err != nil {
 		s.writeBackendError(w, "room attachments", err)
 		return
 	}
+	// A room clear only concerns the no-project sessions.
+	clearedAt := state.ClearedAt
+	if project != "" {
+		clearedAt = 0
+	}
 
 	unlock := s.lockRoom(name)
 	defer unlock()
-	sessionID, created, err := s.roomWebSession(r.Context(), backend, room, newTopic, state.ClearedAt, project)
+	sessionID, created, err := s.roomWebSession(r.Context(), backend, room, newTopic, clearedAt, project)
 	if err != nil {
-		if project != nil && *project != "" && s.writeRoomProjectError(w, err) {
+		if project != "" && s.writeRoomProjectError(w, err) {
 			return
 		}
 		s.writeBackendError(w, "room attachments", err)

@@ -831,107 +831,6 @@
 /* Room header status + composer chip + divider                        */
 /* ------------------------------------------------------------------ */
 
-.room-head-project,
-.pj-chip-open {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  height: auto;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  box-shadow: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.room-head-sub:has(.room-head-project) {
-  flex-wrap: wrap;
-  gap: 4px 10px;
-}
-.room-head-project {
-  flex: none;
-  max-width: 100%;
-  min-height: 24px;
-  padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--blue) 9%, transparent);
-  color: color-mix(in srgb, var(--blue) 75%, var(--text));
-  font-size: 12px;
-  font-weight: 500;
-}
-.room-head-project svg { flex: none; }
-.room-head-project-name {
-  margin-left: 2px;
-  padding-left: 7px;
-  border-left: 1px solid color-mix(in srgb, var(--blue) 32%, transparent);
-  overflow: hidden;
-  font-weight: 600;
-  line-height: 14px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.room-head-project:hover,
-.room-head-project[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--blue) 16%, transparent);
-  border-color: var(--blue);
-}
-.room-head-project:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
-}
-.pj-chip-open { min-height: 24px; }
-.pj-chip-open:hover .pj-chip-name { text-decoration: underline; }
-
-.pj-chip-wrap { display: inline-flex; flex-shrink: 0; }
-.pj-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 9px 0 7px;
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-full);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  font-size: 12px;
-  cursor: pointer;
-  max-width: 220px;
-}
-.pj-chip:hover { background: var(--bg-secondary-hover); color: var(--text-primary); }
-.pj-chip.has-project { color: var(--text-primary); }
-.pj-chip.is-armed {
-  border-color: var(--border-brand);
-  background: var(--bg-brand-primary);
-  color: var(--text-brand-primary);
-}
-.pj-chip.is-locked { cursor: pointer; }
-.pj-chip-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-.pj-chip-x {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  margin-right: -4px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-.pj-chip-x:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
-
 .pj-mention-chips {
   display: flex;
   flex-wrap: wrap;
@@ -974,24 +873,6 @@
   align-items: center;
   gap: 5px;
   color: var(--text-quaternary);
-}
-
-.room-divider-topic {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-.room-divider-newtopic { color: var(--text-tertiary); }
-.room-divider-project {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px 2px 3px;
-  border-radius: var(--radius-full);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  font-weight: 500;
 }
 
 /* ------------------------------------------------------------------ */

@@ -157,7 +157,7 @@ describe("Group room items (AC-ROOM-012)", () => {
 
 describe("Group composer mentions (REQ-ROOM-008)", () => {
   it("inserts a mention at the cursor without replacing existing names", async () => {
-    render(<RoomView room={teamRoom()} />);
+    render(<RoomView room={teamRoom()} project="" />);
 
     const input = (await screen.findByLabelText(
       "Message the team"
@@ -171,7 +171,7 @@ describe("Group composer mentions (REQ-ROOM-008)", () => {
   });
 
   it("picks the member with Enter from the @ listbox", async () => {
-    render(<RoomView room={teamRoom()} />);
+    render(<RoomView room={teamRoom()} project="" />);
 
     const input = (await screen.findByLabelText(
       "Message the team"

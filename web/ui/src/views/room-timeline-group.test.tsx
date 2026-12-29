@@ -365,7 +365,7 @@ describe("Group room roster and header (Spec 94 wave 2)", () => {
       ev(4, "turn/end", "t1", { reason: "end_turn" }),
     ]);
 
-    const { unmount } = render(<RoomView room={teamRoom()} />);
+    const { unmount } = render(<RoomView room={teamRoom()} project="" />);
     await screen.findByText(/could not answer/);
     expect(document.querySelector(".gc-header-chip")?.textContent).toBe("1 failed");
     unmount();
@@ -376,7 +376,7 @@ describe("Group room roster and header (Spec 94 wave 2)", () => {
       agentReply(3, "t1", "dana", "All done."),
       ev(4, "turn/end", "t1", { reason: "end_turn" }),
     ]);
-    render(<RoomView room={teamRoom()} />);
+    render(<RoomView room={teamRoom()} project="" />);
     await screen.findByText("All done.");
     expect(document.querySelector(".gc-header-chip")?.textContent).toBe("Done");
   });
@@ -392,7 +392,7 @@ describe("Group timeline parts (Spec 94 wave 2)", () => {
       ev(5, "turn/end", "t1", { reason: "end_turn" }),
     ]);
 
-    render(<RoomView room={teamRoom()} />);
+    render(<RoomView room={teamRoom()} project="" />);
     await screen.findByText("Tests are green.");
 
     const handoff = document.querySelector(".gc-handoff");
@@ -532,7 +532,7 @@ describe("Group composer and mentions", () => {
     vi.useFakeTimers();
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
     try {
-      const view = render(<RoomView room={teamRoom({ unread: 1 })} />);
+      const view = render(<RoomView room={teamRoom({ unread: 1 })} project="" />);
       await act(() => vi.advanceTimersByTimeAsync(1100));
       expect(markRoomRead).not.toHaveBeenCalled();
       hidden.mockReturnValue(false);
@@ -554,7 +554,7 @@ describe("Group composer and mentions", () => {
     });
     let finish!: (result: { tokens_before: number; tokens_after: number }) => void;
     vi.mocked(compactSession).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    render(<RoomView room={teamRoom()} />);
+    render(<RoomView room={teamRoom()} project="" />);
     const meter = await screen.findByRole("button", { name: /Context window 80%/ });
     expect(meter.textContent).toBe("80%");
     fireEvent.click(meter);
@@ -587,7 +587,7 @@ describe("Group composer and mentions", () => {
       .mockResolvedValueOnce(usage).mockResolvedValueOnce({ ...usage, context_tokens: 150 });
     let finish!: (result: { tokens_before: number; tokens_after: number }) => void;
     vi.mocked(compactSession).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    const first = render(<RoomView room={teamRoom()} />);
+    const first = render(<RoomView room={teamRoom()} project="" />);
     fireEvent.click(await screen.findByRole("button", { name: /Context window 80%/ }));
     fireEvent.click(screen.getByRole("button", { name: "Compact context" }));
     first.unmount();
@@ -595,13 +595,13 @@ describe("Group composer and mentions", () => {
     vi.mocked(roomSegments).mockResolvedValueOnce({
       segments: [segment({ session_id: "s_other" })], has_more: false,
     });
-    const other = render(<RoomView room={agentRoom()} />);
+    const other = render(<RoomView room={agentRoom()} project="" />);
     fireEvent.click(await screen.findByRole("button", { name: /Context window 80%/ }));
     expect(screen.queryByText("Compacting context…")).toBeNull();
     expect((screen.getByRole("button", { name: "Compact context" }) as HTMLButtonElement).disabled).toBe(false);
     other.unmount();
 
-    render(<RoomView room={teamRoom()} />);
+    render(<RoomView room={teamRoom()} project="" />);
     fireEvent.click(await screen.findByRole("button", { name: /Context window 80%/ }));
     expect(screen.getByText("Compacting context…")).toBeTruthy();
     const button = screen.getByRole("button", { name: /Compact/ }) as HTMLButtonElement;
@@ -620,7 +620,7 @@ describe("Group composer and mentions", () => {
   it("runs /compact in a direct room and recovers after an API failure", async () => {
     installEvents([userText(1, "t1", "Earlier question")]);
     vi.mocked(compactSession).mockRejectedValueOnce(new ApiError(409, "busy", "Could not compact"));
-    render(<RoomView room={agentRoom()} />);
+    render(<RoomView room={agentRoom()} project="" />);
     await screen.findByText("Earlier question");
     const input = screen.getByLabelText("Message lana");
     fireEvent.change(input, { target: { value: "/compact" } });
@@ -634,7 +634,7 @@ describe("Group composer and mentions", () => {
   });
 
   it("uses a single group command menu and can cancel the next discussion", async () => {
-    render(<RoomView room={teamRoom()} />);
+    render(<RoomView room={teamRoom()} project="" />);
     const input = await screen.findByLabelText("Message the team") as HTMLTextAreaElement;
     expect(screen.queryByRole("button", { name: "Discuss" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Mention an agent" })).toBeNull();
@@ -654,7 +654,7 @@ describe("Group composer and mentions", () => {
   });
 
   it("highlights real members without changing the message or sending /discuss as text", async () => {
-    render(<RoomView room={teamRoom()} />);
+    render(<RoomView room={teamRoom()} project="" />);
     const input = await screen.findByLabelText("Message the team");
     const message = "@karin, check with @dana. @stranger, name@lana.com";
     fireEvent.change(input, { target: { value: "/discuss " + message } });
@@ -662,7 +662,7 @@ describe("Group composer and mentions", () => {
     expect(Array.from(tags, (tag) => tag.textContent)).toEqual(["/discuss", "@karin", "@dana"]);
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(sendToRoom).toHaveBeenCalledWith("caretakers", {
-      text: message, discuss: true,
+      text: message, discuss: true, project: "",
     }));
   });
 
@@ -673,7 +673,7 @@ describe("Group composer and mentions", () => {
       agentReply(3, "t1", "karin", "@dana take over. Keep `@lana` as code."),
       ev(4, "turn/end", "t1", { reason: "end_turn" }),
     ]);
-    render(<RoomView room={teamRoom()} />);
+    render(<RoomView room={teamRoom()} project="" />);
     await waitFor(() => expect(document.querySelector(".group-msg-text .gc-tag")?.textContent).toBe("@dana"));
     expect(document.querySelector(".chat-bubble-text")?.textContent).toBe("@karin please review @dana");
     expect(document.querySelectorAll(".chat-bubble-text .gc-tag")).toHaveLength(2);
@@ -682,7 +682,7 @@ describe("Group composer and mentions", () => {
   });
 
   it("picks a mention with Enter", async () => {
-    render(<RoomView room={teamRoom()} />);
+    render(<RoomView room={teamRoom()} project="" />);
     const input = (await screen.findByLabelText(
       "Message the team"
     )) as HTMLTextAreaElement;

@@ -9,6 +9,7 @@ import { AgentAvatar } from "./agent-avatar";
 import { displayLabel } from "./agent-label";
 import { TeamAvatar } from "./discussion";
 import { gr8rColor, PresenceLabel, roomKey } from "./presence";
+import { projectChatLink } from "./project-chat-link";
 import { useProjectNames } from "./project-names";
 import { needsYou, RoomListRow, rowState, rowTime } from "./room-list-row";
 import { RoomView } from "./room-timeline";
@@ -288,8 +289,10 @@ export function ChatRoom({
   const rk = roomKey(row);
   const label = displayLabel(row);
   const projectName = useProjectNames(rows)(row);
+  const projectLink = projectChatLink(row);
   const pending = othersPending(rows, rk);
   const asking = rows.find((other) => roomKey(other) !== rk && isWaiting(other));
+  const askingLink = asking ? projectChatLink(asking) : null;
   return (
     <div className="fa-view fa-room">
       <header className="fa-head">
@@ -311,7 +314,9 @@ export function ChatRoom({
           </span>
           <span className="fa-sub">
             <StatusLine row={row} />
-            {projectName ? <ProjectChip name={projectName} /> : null}
+            {projectName ? (
+              <ProjectChip name={projectName} href={projectLink || undefined} />
+            ) : null}
           </span>
         </span>
         <span className="sp" />
@@ -328,17 +333,28 @@ export function ChatRoom({
         </button>
       </header>
       {asking ? (
-        <button type="button" className="fa-strip" onClick={() => openRoom(roomKey(asking))}>
-          <Face row={asking} colors={colors} size={22} />
-          <span className="fa-strip-text">{stripText(asking)}</span>
-          <span className="fa-strip-go">
-            View
-            <Ic name="chevron-right" size={14} />
-          </span>
-        </button>
+        askingLink ? (
+          <a className="fa-strip" href={askingLink}>
+            <Face row={asking} colors={colors} size={22} />
+            <span className="fa-strip-text">{stripText(asking)}</span>
+            <span className="fa-strip-go">
+              View
+              <Ic name="chevron-right" size={14} />
+            </span>
+          </a>
+        ) : (
+          <button type="button" className="fa-strip" onClick={() => openRoom(roomKey(asking))}>
+            <Face row={asking} colors={colors} size={22} />
+            <span className="fa-strip-text">{stripText(asking)}</span>
+            <span className="fa-strip-go">
+              View
+              <Ic name="chevron-right" size={14} />
+            </span>
+          </button>
+        )
       ) : null}
       <div className="fa-room-body">
-        <RoomView key={rk} room={row} variant="dock" offline={offline} />
+        <RoomView key={rk} room={row} variant="dock" project="" offline={offline} />
       </div>
     </div>
   );

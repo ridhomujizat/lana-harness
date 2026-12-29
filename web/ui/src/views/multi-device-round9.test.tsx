@@ -419,6 +419,7 @@ describe("Round 9 multi-device regressions", () => {
     await waitFor(() => {
       expect(sendToRoom).toHaveBeenCalledWith("dana", {
         text: "local draft while remote offline",
+        project: "",
       });
     });
     expect(vi.mocked(sendToRoom).mock.calls[0]?.[2]).toBeUndefined();
@@ -498,7 +499,7 @@ describe("Round 9 multi-device regressions", () => {
     });
 
     window.location.hash = "#/chats/d_91be04aa~dana";
-    render(<RoomView room={makeRoom({ name: "dana", device: DEVICE_ID, deviceName: DEVICE_NAME })} />);
+    render(<RoomView room={makeRoom({ name: "dana", device: DEVICE_ID, deviceName: DEVICE_NAME })} project="" />);
 
     fireEvent.click(screen.getByLabelText("Chat actions"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "View profile" }));

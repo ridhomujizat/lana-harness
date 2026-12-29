@@ -701,7 +701,7 @@ func (f *fakeWebBackend) CountRoomUnread(_ context.Context, agent string, sinceM
 	defer f.mu.Unlock()
 	var count int64
 	for _, info := range f.sessions {
-		if info.Agent != agent || info.ParentSessionID != "" || core.IsChatHiddenChannel(info.Channel) {
+		if info.Agent != agent || info.ParentSessionID != "" || info.Project != "" || core.IsChatHiddenChannel(info.Channel) {
 			continue
 		}
 		for _, event := range f.events[info.ID] {

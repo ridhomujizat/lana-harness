@@ -207,13 +207,16 @@ export function ChatsPage({
   }
 
   /* REQ-ARC-003/010/011: stop the running turn first when the room is working,
-     then clear; the toast Undo restores the previous cleared_at. */
+     then clear; the toast Undo restores the previous cleared_at. A turn in a
+     project belongs to the project chat, so clearing Chats never cancels it. */
   async function confirmClear(row: RoomRow) {
     if (row.device || clearing) {
       return;
     }
     setClearing(true);
-    const working = Boolean(row.presence && row.presence.state === "working");
+    const working = Boolean(
+      row.presence && row.presence.state === "working" && !row.presence.project
+    );
     const sessionId = row.presence ? row.presence.session_id : "";
     try {
       if (working && sessionId) {
@@ -428,7 +431,7 @@ export function ChatsPage({
             room={shownRoom}
             offline={shownOffline}
             initialDraft={draft}
-            project={project}
+            project={project ?? ""}
             focusSession={focusSession}
             onArchive={shownRoom.device ? undefined : (next) => void setArchived(shownRoom, next)}
             onClear={shownRoom.device ? undefined : () => setClearTarget(shownRoom)}
@@ -468,7 +471,11 @@ export function ChatsPage({
       {clearTarget ? (
         <ClearChatDialog
           label={displayLabel(clearTarget)}
-          working={Boolean(clearTarget.presence && clearTarget.presence.state === "working")}
+          working={Boolean(
+            clearTarget.presence &&
+              clearTarget.presence.state === "working" &&
+              !clearTarget.presence.project
+          )}
           busy={clearing}
           onCancel={() => setClearTarget(null)}
           onConfirm={() => void confirmClear(clearTarget)}

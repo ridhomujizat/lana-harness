@@ -7,6 +7,14 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+### Changed
+
+- Chatting with an agent in Chats and in a project now uses separate sessions. A message in Chats no longer continues a
+  project chat, and both can run at the same time. The last message, the unread count and Clear chat in Chats cover only
+  the chats outside projects. Workflow messages and calendar prompts go to the chat outside projects.
+- "Choose a project…" in a chat opens the agent's chat in that project. A reply notification from a project chat opens
+  that chat.
+
 ## [0.7.0-beta.3] - 2026-12-29
 
 ### Added

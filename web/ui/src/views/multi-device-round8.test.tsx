@@ -205,7 +205,7 @@ describe("Round 8 multi-device regressions", () => {
     );
     fireEvent.click(screen.getByLabelText("Send message"));
     await waitFor(() => {
-      expect(sendToRoom).toHaveBeenCalledWith("dana", { text: "draft before connect" });
+      expect(sendToRoom).toHaveBeenCalledWith("dana", { text: "draft before connect", project: "" });
     });
   });
 
@@ -318,7 +318,7 @@ describe("Round 8 multi-device regressions", () => {
   it("opens read-only remote profile and disables local team Members for remote rooms", async () => {
     window.location.hash = "#/chats/d_91be04aa~dana";
     const remoteAgent = makeRoom({ name: "dana", device: DEVICE_ID, deviceName: DEVICE_NAME });
-    const { unmount } = render(<RoomView room={remoteAgent} />);
+    const { unmount } = render(<RoomView room={remoteAgent} project="" />);
 
     fireEvent.click(screen.getByLabelText("Chat actions"));
     const viewProfile = await screen.findByRole("menuitem", { name: "View profile" });
@@ -335,7 +335,7 @@ describe("Round 8 multi-device regressions", () => {
       device: DEVICE_ID,
       deviceName: DEVICE_NAME,
     });
-    render(<RoomView room={remoteTeam} />);
+    render(<RoomView room={remoteTeam} project="" />);
     fireEvent.click(screen.getByLabelText("Chat actions"));
     expect(await screen.findByText(`Team on ${DEVICE_NAME} (read-only)`)).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: "Members" })).toBeNull();
@@ -351,7 +351,7 @@ describe("Round 8 multi-device regressions", () => {
     });
 
     const remoteRoom = makeRoom({ name: "dana", device: DEVICE_ID, deviceName: DEVICE_NAME });
-    render(<RoomView room={remoteRoom} />);
+    render(<RoomView room={remoteRoom} project="" />);
 
     await waitFor(() => {
       expect(listProjects).toHaveBeenCalledWith(undefined, DEVICE_ID);
