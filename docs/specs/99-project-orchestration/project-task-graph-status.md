@@ -79,6 +79,8 @@ The base is committed as `17964da5` and `b0be9222` on `feature/lana-tasks`. A re
 
 On 29 December 2026, with the fixes: `internal/orchestration` 466 tests, all other Go packages, `golangci-lint` without findings, race runs of the new tests, `go vet` for Linux, web typecheck, lint and 2266 web tests. A browser run against a test daemon with a fake model changed the contract with `record_artifact`, `edit_plan` and `restore_artifact` while a plan or publish approval was open, and gave the publish step other sources with a graph edit: the card followed each time, the earlier answers were refused, and the worker got the text of the approved card.
 
+Later on 29 December 2026, after five fixes from a live test by chat (`6e5023a4`): `internal/orchestration` 467 tests, all other Go packages, `golangci-lint` without findings, `go vet` for Linux, web typecheck, lint and 2269 web tests.
+
 "done" in the table means that the named tests pass. It does not mean that every decision ran end to end with real tools. The live runs below cover a part of them, and linked laptops were only simulated.
 
 `TestRepairContinuesTheClaudeConversation` failed once in a run of the owner. It did not fail again here, also not under load. A Git call that fails for a moment gave the same symptom, because the step then lost its worktree. That is fixed and tested, but nobody could confirm that it was the cause.

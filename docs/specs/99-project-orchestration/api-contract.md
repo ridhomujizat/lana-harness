@@ -246,7 +246,7 @@ Claude Code keeps the version of a tool that a conversation loaded first. Lana t
 
 Changes of a Project plan all go through one calculation, for the preview, the action, an approval and the lead's next part:
 
-- `edit_plan` takes `edits[]`, one proposal of 1 to 100 changes in order: `{op, node_id, step, depends_on, choice_id, contract}` with `op` `add_before`, `add_after`, `add_parallel`, `edit`, `reassign`, `set_dependencies`, `remove`, `skip` or `contract`. `add_after` without `node_id` adds the step after all work and before the review. A new step without an agent or files gets those of the step beside it. `reassign` by the owner also pins the agent.
+- `edit_plan` takes `edits[]`, one proposal of 1 to 100 changes in order: `{op, node_id, step, depends_on, choice_id, contract}` with `op` `add_before`, `add_after`, `add_parallel`, `edit`, `reassign`, `set_dependencies`, `remove`, `skip` or `contract`. `add_after` without `node_id` adds the step after all work and before the review. A new step without an agent or files gets those of the step beside it. `reassign` by the owner also pins the agent. An optional `title` (also for `revise_plan`) renames the task together with the change. A change that waits for the owner names the new title in its question and applies it only after the approval. The brief keeps its first wording.
 - `revise_plan` with `chat_instruction` reads only clear edits in English and Indonesian about the selected `node_id` or one named step. Anything else is refused with `edit_unclear`, with `details.question` and `details.targets[] {id, title, note}`, and changes nothing.
 - `revise_plan` with a whole `plan` takes the definitions of the steps. States, results, reviews and required checks come from the daemon's record.
 - `restore_plan` takes `plan_revision` and makes a new revision from the saved `plan_history` (the last 50 changes, in GetTask only). A finished step that acted outside the project stays finished.
@@ -313,7 +313,7 @@ A task whose earlier task was canceled, failed or was removed asks the owner wit
 
 An automated check ends after two minutes. Lana then stops it with every process that it started, and asks the owner. A tool that ends or is canceled is stopped in the same way.
 
-The owner may answer a pending decision in chat. The agent then calls `orchestration_task` with `decide` and the owner's exact words. Lana checks these words against the log: they must be in the owner's message, or in the owner's answer to a question, of the same turn, and later than the decision. A worker, a scheduled turn or an agent on its own cannot answer. A publish approval and a push approval always need the task card.
+The owner may answer a pending decision in chat. The agent then calls `orchestration_task` with `decide` and the owner's exact words. Lana checks these words against the log: they must be in the owner's message, or in the owner's answer to a question, of the same turn, and later than the decision. A worker, a scheduled turn or an agent on its own cannot answer. A publish approval and a push approval always need the task card. When steps that act outside the project still have no permission after the answer, the tool result has a `note` that names them, so the agent does not say that they run by themselves.
 
 In a Workbench pane, Claude Code uses these tools under the same rule. Lana compares the words with the prompts that the pane's hook recorded after the decision.
 
