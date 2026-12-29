@@ -347,7 +347,8 @@ const (
 //   - tool_result: ID, Output, IsError.
 //   - session_meta: ClaudeSessionID, Model, Tier, Tools, Version. Sent once
 //     per runtime process, on its first init.
-//   - usage: Usage, CostUSD, Model, DurationMS. Sent once per turn, before end.
+//   - usage: Usage, CostUSD, Model, DurationMS, ContextTokens, ContextWindow.
+//     Sent once per turn, before end.
 //   - limits: Windows.
 //   - end: StopReason, IsError, ErrorText. Always the last event.
 type RuntimeEvent struct {
@@ -376,6 +377,12 @@ type RuntimeEvent struct {
 	Usage      Usage
 	CostUSD    float64
 	DurationMS int64
+	// ContextTokens is the size of the last model call of the turn (all its
+	// input plus its output), and ContextWindow is the model's context
+	// window, on the usage event, as an external runtime reported them; zero
+	// when unknown.
+	ContextTokens int64
+	ContextWindow int64
 
 	Windows []RuntimeLimitWindow
 

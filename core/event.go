@@ -117,6 +117,12 @@ type StepEnd struct {
 	// ToolTokens is the estimated token size of the tool declarations sent on
 	// this step, used for session context usage breakdown.
 	ToolTokens int64 `json:"tool_tokens,omitempty"`
+	// ContextTokens is the size of the last model call of the step (all its
+	// input plus its output), and ContextWindow is the model's context window,
+	// as an external runtime reported them. Both are zero when unknown and for
+	// native steps, where Usage is one call.
+	ContextTokens int64 `json:"context_tokens,omitempty"`
+	ContextWindow int64 `json:"context_window,omitempty"`
 }
 
 // PromptSection is one named part of a system prompt, kept so a later turn can

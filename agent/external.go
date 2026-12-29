@@ -465,11 +465,13 @@ type externalTurn struct {
 	toolOrder   []string
 	toolResults map[string]bool
 
-	usage      core.Usage
-	usageSeen  bool
-	costUSD    float64
-	durationMS int64
-	usageModel string
+	usage         core.Usage
+	usageSeen     bool
+	costUSD       float64
+	durationMS    int64
+	usageModel    string
+	contextTokens int64
+	contextWindow int64
 
 	end      core.RuntimeEvent
 	ended    bool
@@ -594,6 +596,7 @@ func (x *externalTurn) handle(ev core.RuntimeEvent) {
 		x.flushText()
 		x.usage, x.usageSeen = ev.Usage, true
 		x.costUSD, x.durationMS = ev.CostUSD, ev.DurationMS
+		x.contextTokens, x.contextWindow = ev.ContextTokens, ev.ContextWindow
 		if ev.Model != "" {
 			x.usageModel = ev.Model
 		}
@@ -801,7 +804,8 @@ func (rn *Runner) runExternalTurn(ctx context.Context, initial inboxItem, turnID
 		if x.usageModel != "" {
 			model = x.usageModel
 		}
-		x.append(core.KindStepEnd, core.StepEnd{V: core.PayloadVersion, Step: 1, Provider: x.provider, Model: model, Usage: x.usage, Effort: x.stepEffort(model)})
+		x.append(core.KindStepEnd, core.StepEnd{V: core.PayloadVersion, Step: 1, Provider: x.provider, Model: model, Usage: x.usage, Effort: x.stepEffort(model),
+			ContextTokens: x.contextTokens, ContextWindow: x.contextWindow})
 		slog.Info("step finished", "session_id", rn.sessionID, "turn_id", turnID, "step", 1,
 			"provider", x.provider, "model", model,
 			"input_tokens", x.usage.InputTokens, "output_tokens", x.usage.OutputTokens,

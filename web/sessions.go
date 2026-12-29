@@ -571,6 +571,7 @@ func (s *Server) handleSessionUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	var usage core.Usage
 	var last int64
+	var lastWindow int64
 	var lastInput, lastCached, lastToolTokens int64
 	var savedChars int64
 	for _, event := range page.Events {
@@ -584,6 +585,10 @@ func (s *Server) handleSessionUsage(w http.ResponseWriter, r *http.Request) {
 			usage.OutputTokens += payload.Usage.OutputTokens
 			usage.CachedInputTokens += payload.Usage.CachedInputTokens
 			last = int64(payload.Usage.InputTokens + payload.Usage.OutputTokens)
+			if payload.ContextTokens > 0 {
+				last = payload.ContextTokens
+			}
+			lastWindow = payload.ContextWindow
 			lastInput = payload.Usage.InputTokens
 			lastCached = payload.Usage.CachedInputTokens
 			if payload.ToolTokens > 0 {
@@ -613,7 +618,11 @@ func (s *Server) handleSessionUsage(w http.ResponseWriter, r *http.Request) {
 		ContextTokens:     last,
 		Breakdown:         breakdown,
 	}
-	if windower, ok := backend.(contextWindower); ok {
+	// A step/end that reported its own window comes from an external runtime
+	// that compacts on its own, so lana's compaction trigger does not apply.
+	if lastWindow > 0 {
+		res.ContextWindow = lastWindow
+	} else if windower, ok := backend.(contextWindower); ok {
 		if window, compactAt, err := windower.ContextWindow(r.Context(), r.PathValue("id")); err == nil {
 			res.ContextWindow, res.CompactAt = window, compactAt
 		}

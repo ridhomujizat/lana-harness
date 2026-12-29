@@ -21,6 +21,10 @@ type mapper struct {
 	// call and its result each emit once (REQ-AGY-005).
 	calls   map[string]bool
 	results map[string]bool
+	// contextTokens and contextWindow are the latest usage_update values with
+	// a nonzero used count.
+	contextTokens int64
+	contextWindow int64
 }
 
 func newMapper(emit func(core.RuntimeEvent), log *slog.Logger, proc *procState, model string) *mapper {
@@ -45,6 +49,8 @@ type updateBody struct {
 	Status        string          `json:"status"`
 	RawInput      json.RawMessage `json:"rawInput"`
 	RawOutput     json.RawMessage `json:"rawOutput"`
+	Used          int64           `json:"used"`
+	Size          int64           `json:"size"`
 }
 
 // handleUpdate maps one session/update notification (REQ-AGY-005).
@@ -71,8 +77,12 @@ func (m *mapper) handleUpdate(params json.RawMessage) {
 		m.toolCall(u)
 	case "tool_call_update":
 		m.toolResult(u)
+	case "usage_update":
+		if u.Used > 0 {
+			m.contextTokens, m.contextWindow = u.Used, u.Size
+		}
 	default:
-		// usage_update, session_info_update, config_option_update,
+		// session_info_update, config_option_update,
 		// available_commands_update, user_message_chunk, plan: ignored.
 	}
 }
@@ -184,7 +194,7 @@ func (m *mapper) result(raw json.RawMessage, interrupted bool) core.RuntimeEvent
 			InputTokens:       u.InputTokens,
 			OutputTokens:      u.OutputTokens,
 			CachedInputTokens: u.CachedReadTokens,
-		}, Model: m.model})
+		}, Model: m.model, ContextTokens: m.contextTokens, ContextWindow: m.contextWindow})
 	}
 	if interrupted {
 		return core.RuntimeEvent{Kind: core.RuntimeEnd, StopReason: core.RuntimeStopCancelled}
