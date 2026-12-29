@@ -275,3 +275,43 @@ func TestReplacedWorkKeepsItsReview(t *testing.T) {
 		t.Fatalf("a step at the end has no review: %v, %v", work, err)
 	}
 }
+
+// Every worker reads the brief, so a plan change can correct it. Once the plan
+// is approved, or when the owner wrote it, the owner decides.
+func TestPlanChangeCorrectsTheBrief(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(*Task)
+		asks   bool
+	}{
+		"a draft from a chat": {func(v *Task) {
+			v.SourceSessionID, v.State = "chat", TaskNeedsInput
+			v.Decisions = []Decision{{ID: "d", Kind: "plan_approval", Status: "pending", Choices: []string{"approve"}}}
+		}, false},
+		"a draft of the owner": {func(v *Task) {
+			v.State = TaskNeedsInput
+			v.Decisions = []Decision{{ID: "d", Kind: "plan_approval", Status: "pending", Choices: []string{"approve"}}}
+		}, true},
+		"work that runs": {func(v *Task) { v.SourceSessionID = "chat" }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, scope, task := diamond(t)
+			task.ID, task.Brief = "other", "Use the folder old/"
+			c.change(&task)
+			saveReviewB(t, s, task)
+			got, err := s.PerformTaskAction(t.Context(), scope, task.ID, "worker", TaskActionRequest{Action: "edit_plan", Brief: "Use the folder new/", Edits: []PlanEdit{{Op: "edit", NodeID: "b", Step: &ActivationStep{Goal: "Write new/b"}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := pendingOf(got, planChangeKind)
+			if (d != nil) != c.asks || d != nil && !strings.Contains(d.Reason, "Use the folder new/") || (got.Brief == "Use the folder new/") == c.asks {
+				t.Fatalf("brief %q, question %+v", got.Brief, d)
+			}
+			if d == nil {
+				return
+			}
+			if got, err = s.ResolveDecision(t.Context(), scope, task.ID, "owner", ResolveDecisionRequest{DecisionID: d.ID, Response: "approve"}); err != nil || got.Brief != "Use the folder new/" {
+				t.Fatalf("after the approval: brief %q, %v", got.Brief, err)
+			}
+		})
+	}
+}

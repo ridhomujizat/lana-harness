@@ -41,6 +41,9 @@ func (c planChange) summary() string {
 	if c.title != "" {
 		parts = append(parts, fmt.Sprintf("renames the task to %q", c.title))
 	}
+	if c.brief != "" {
+		parts = append(parts, fmt.Sprintf("describes the whole task as %q", capRunes(c.brief, 1500)))
+	}
 	if len(parts) == 0 {
 		return "The steps stay the same."
 	}

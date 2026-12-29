@@ -34,6 +34,7 @@ type planChange struct {
 	stalled   []string // of needs: the next part brings no new work
 	restored  int
 	title     string // another name of the task
+	brief     string // another text of what the whole task is about
 }
 
 // proposePlan works out the plan that a request leads to. It is the only way to
@@ -104,6 +105,9 @@ func (s *Service) proposePlan(ctx context.Context, scope Scope, task Task, actor
 	c.plan, c.requests = next, draft.EvidenceRequests
 	if title := RedactSensitive(capRunes(strings.TrimSpace(req.Title), 100)); title != task.Title {
 		c.title = title
+	}
+	if brief := RedactSensitive(strings.TrimSpace(req.Brief)); project && brief != strings.TrimSpace(task.Brief) {
+		c.brief = brief
 	}
 	if project {
 		if err := task.checkInputs(&c); err != nil {
@@ -917,9 +921,16 @@ func (t *Task) needsOwner(c planChange) []string {
 			out = append(out, fmt.Sprintf("it replaces the agent that the owner chose for %q", old.Title))
 		}
 	}
+	const newBrief = "it changes what the whole task is about"
+	if c.brief != "" && t.SourceSessionID == "" {
+		out = append(out, newBrief) // The owner wrote that text.
+	}
 	// The owner still looks at the whole plan, so there is nothing to ask twice.
 	if hasPendingDecision(t.Decisions, "plan_approval") || t.planSentBack() {
 		return out
+	}
+	if c.brief != "" && len(out) == 0 {
+		out = append(out, newBrief)
 	}
 	for _, id := range c.removed {
 		out = append(out, fmt.Sprintf("it removes the step %q", title(t.Plan, id)))
@@ -1009,6 +1020,7 @@ func (s *Service) applyPlanChange(task *Task, c planChange, actor, reason string
 	}
 	task.Plan, task.EvidenceRequests = c.plan, c.requests
 	task.Title = cmp.Or(c.title, task.Title)
+	task.Brief = cmp.Or(c.brief, task.Brief)
 	for _, k := range c.contracts {
 		task.writeContract(k.Name, k.Text, now)
 	}
