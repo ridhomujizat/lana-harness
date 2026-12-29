@@ -1029,13 +1029,6 @@
   overflow-wrap: anywhere;
 }
 
-.tk-decision-text { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
-.tk-decision-text p.is-folded {
-  max-height: 13em;
-  overflow: hidden;
-  mask-image: linear-gradient(to bottom, #000 75%, transparent);
-}
-
 .tk-decision p.tk-decision-quiet {
   color: var(--text-3);
   font-size: var(--fs-xs);

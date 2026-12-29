@@ -20,7 +20,8 @@ import {
   taskProgressText,
   timeAgo,
 } from "./task-model";
-import { AgentMark, AgentMarks, DecisionCard, DecisionText, InlineError, useTaskAgentLabel } from "./task-parts";
+import { DecisionText } from "./decision-text";
+import { AgentMark, AgentMarks, DecisionCard, InlineError, useTaskAgentLabel } from "./task-parts";
 import { TaskScopeProvider } from "./task-profiles";
 import { TaskResult } from "./task-result";
 import { ViewChanges } from "./task-terminal";

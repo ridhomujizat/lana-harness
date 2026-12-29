@@ -366,6 +366,39 @@ func TestOrchestrationToolCreateLetsTheLeadPlan(t *testing.T) {
 	}
 }
 
+// The agent hears that an answer in chat did not allow a step that acts outside
+// the project, so it does not promise the owner that the step just runs.
+func TestChatApprovalSaysWhatItDoesNotAllow(t *testing.T) {
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat"}
+	ws := t.TempDir()
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil }, func(context.Context, string, string) ([]OwnerWords, error) {
+		return []OwnerWords{{Text: "setuju", At: time.Now().Add(time.Second)}}, nil
+	})
+	for _, outside := range []bool{true, false} {
+		task, err := svc.CreateTask(t.Context(), scope, "lana", orchestration.CreateTaskRequest{Title: "Site", Workspace: ws, Autonomy: orchestration.AutonomyAskFirst, Plan: &orchestration.Plan{Nodes: []orchestration.PlanNode{
+			{ID: "w", Title: "Write", Kind: "work", Role: orchestration.RoleWorker},
+			{ID: "p", Title: "Publish it", Kind: "work", Role: orchestration.RoleWorker, DependsOn: []string{"w"}, SideEffectRisk: outside},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(map[string]string{"operation": "decide", "task_id": task.ID, "response": "approve", "owner_words": "setuju"})
+		out, err := tool.Call(t.Context(), core.ToolCtx{SessionID: "s", TurnID: task.ID, CallID: "c", OwnerTurn: true, AgentName: "lana"}, raw)
+		if err != nil || out.Status != core.ToolStatusSuccess {
+			t.Fatalf("%v %+v", err, out)
+		}
+		var got struct{ ID, Note string }
+		if err := json.Unmarshal([]byte(out.Output), &got); err != nil || got.ID != task.ID {
+			t.Fatalf("%v: %s", err, out.Output)
+		}
+		if says := strings.Contains(got.Note, "Publish it") && strings.Contains(got.Note, "on the task card"); says != outside {
+			t.Errorf("acts outside %v, note %q", outside, got.Note)
+		}
+	}
+}
+
 func TestOwnerAnswersADecisionInChat(t *testing.T) {
 	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
 	defer svc.Close()

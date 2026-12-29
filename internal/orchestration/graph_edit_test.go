@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -209,5 +210,32 @@ func TestEditsAreValidatedAtPreviewAndApply(t *testing.T) {
 	}
 	if got, _ := s.GetTask(context.Background(), scope, task.ID); got.Revision != task.Revision {
 		t.Fatal("a refused edit changed the task")
+	}
+}
+
+// A plan change can give the task the name that fits it. One that waits for the
+// owner renames the task only with the owner's yes.
+func TestPlanChangeRenamesTheTask(t *testing.T) {
+	s, scope, task := diamond(t)
+	edit := TaskActionRequest{Action: "edit_plan", Title: " Opens at 7 ", Edits: []PlanEdit{{Op: "edit", NodeID: "b", Step: &ActivationStep{Goal: "Opens at 7"}}}}
+	got, err := s.PerformTaskAction(t.Context(), scope, task.ID, "worker", edit)
+	if err != nil || got.Title != "Opens at 7" {
+		t.Fatalf("title %q, %v", got.Title, err)
+	}
+	edit.Title, edit.Edits = "", []PlanEdit{{Op: "edit", NodeID: "b", Step: &ActivationStep{Goal: "Opens at 7 sharp"}}}
+	if got, err = s.PerformTaskAction(t.Context(), scope, task.ID, "worker", edit); err != nil || got.Title != "Opens at 7" {
+		t.Fatalf("a change without a name: title %q, %v", got.Title, err)
+	}
+	edit.Title, edit.Edits = "Closed", []PlanEdit{{Op: "remove", NodeID: "b"}}
+	got, err = s.PerformTaskAction(t.Context(), scope, task.ID, "worker", edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := pendingOf(got, planChangeKind)
+	if d == nil || got.Title != "Opens at 7" || !strings.Contains(d.Reason, `renames the task to "Closed"`) {
+		t.Fatalf("title %q, question %+v", got.Title, d)
+	}
+	if got, err = s.ResolveDecision(t.Context(), scope, task.ID, "owner", ResolveDecisionRequest{DecisionID: d.ID, Response: "approve"}); err != nil || got.Title != "Closed" {
+		t.Fatalf("after the approval: title %q, %v", got.Title, err)
 	}
 }

@@ -39,6 +39,34 @@ describe("ApprovalCard plain words", () => {
     expect(screen.queryByText("Unknown effect")).toBeNull();
   });
 
+  it("says what a change of a Lana task changes, without opening the details", () => {
+    const edits = [
+      { op: "edit", node_id: "write", step: { goal: "Open at 07.00", model: "opus", depends_on: [] } },
+      { op: "remove", node_id: "publish" },
+      { op: "reassign", node_id: "check", choice_id: "codex", force: true },
+    ];
+    const argument = JSON.stringify({ operation: "action", action: "edit_plan", task_id: "task_1", title: "Opens at 7", edits, remove_steps: ["old"] });
+    render(<ApprovalCard approval={item({ tool: "orchestration_task", argument })} onAnswer={vi.fn()} />);
+    const text = screen.getByText(/Change the step "write"/).textContent || "";
+    expect(text.split("\n")).toEqual([
+      "New name: Opens at 7",
+      'Change the step "write"', "Goal: Open at 07.00", "Model: opus", "Depends on: none",
+      'Remove the step "publish"',
+      'Give the step "check" to codex', "Force: true",
+      "Remove steps: old",
+    ]);
+  });
+
+  it("shows the new Done when items and the answer that goes to a Lana task", () => {
+    const items = [{ id: "dw1", text: "Opens at 07.00", check: { kind: "command", command: "npm test" } }];
+    const { unmount } = render(<ApprovalCard approval={item({ tool: "orchestration_task", argument: JSON.stringify({ operation: "action", action: "propose_done_when", task_id: "t", done_when: items }) })} onAnswer={vi.fn()} />);
+    expect(screen.getByText(/Done when: Opens at 07.00/).textContent).toContain("Checked by: command, npm test");
+    unmount();
+    render(<ApprovalCard approval={item({ tool: "orchestration_task", argument: JSON.stringify({ operation: "decide", response: "approve", owner_words: "ya, setuju" }) })} onAnswer={vi.fn()} />);
+    expect(screen.getByText("ya, setuju")).toBeTruthy();
+    expect(screen.getByText("Response: approve")).toBeTruthy();
+  });
+
   it("shows the affected paths of a file move and keeps Allow once primary", async () => {
     const argument = JSON.stringify({
       from: "notes/draft.md",

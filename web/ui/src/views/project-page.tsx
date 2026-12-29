@@ -441,6 +441,27 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
     };
   }, [id, status, projectId, reloadKey]);
 
+  /* A chat that started since the last request shows on the way back to the page.
+     The current list stays when the request fails. */
+  const chatsShown = useRef("");
+  useEffect(() => {
+    chatsShown.current = chatsStatus === "ready" ? projectId : "";
+  }, [chatsStatus, projectId]);
+  useEffect(() => {
+    if (agent || chatsShown.current !== id) return;
+    let alive = true;
+    Promise.all([getProject(id), listProjectChats(id)])
+      .then(([next, list]) => {
+        if (!alive) return;
+        setProject((current) => (current && current.id === id ? { ...current, stats: next.stats } : current));
+        setChats(list || []);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [id, agent, activeTab]);
+
   const sessionId = session || hashQuery("session") || undefined;
   const crumbId = project?.id || "";
   const crumbName = project?.name || "";

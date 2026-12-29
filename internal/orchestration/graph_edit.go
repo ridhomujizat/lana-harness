@@ -33,6 +33,7 @@ type planChange struct {
 	needs     []string // why an agent cannot apply this without the owner
 	stalled   []string // of needs: the next part brings no new work
 	restored  int
+	title     string // another name of the task
 }
 
 // proposePlan works out the plan that a request leads to. It is the only way to
@@ -101,6 +102,9 @@ func (s *Service) proposePlan(ctx context.Context, scope Scope, task Task, actor
 		}
 	}
 	c.plan, c.requests = next, draft.EvidenceRequests
+	if title := RedactSensitive(capRunes(strings.TrimSpace(req.Title), 100)); title != task.Title {
+		c.title = title
+	}
 	if project {
 		if err := task.checkInputs(&c); err != nil {
 			return planChange{}, err
@@ -1002,6 +1006,7 @@ func (s *Service) applyPlanChange(task *Task, c planChange, actor, reason string
 		task.recordPlanChange(c, actor, reason, now)
 	}
 	task.Plan, task.EvidenceRequests = c.plan, c.requests
+	task.Title = cmp.Or(c.title, task.Title)
 	for _, k := range c.contracts {
 		task.writeContract(k.Name, k.Text, now)
 	}

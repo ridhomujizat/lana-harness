@@ -5,6 +5,8 @@ import { ApiError, errorMessage } from "../api/client";
 import { cut } from "../lib/format";
 import { Badge, Button } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
+import { DecisionText } from "./decision-text";
+import { lanaTaskChange } from "./lana-task-change";
 import { useSessionDevice } from "./session-device";
 
 /* Inline approval card of REQ-WEB-039. It lives in its own slot above the
@@ -230,6 +232,8 @@ export interface ApprovalEffect {
   command: string | null;
   paths: string[];
   target: string;
+  /* What becomes different, when the action alone does not say it. */
+  change?: string;
 }
 
 function clearEffect(
@@ -609,7 +613,7 @@ export function describeEffect(tool: string, argument: string): ApprovalEffect {
   if (name === "orchestration_task") {
     const [actionText, doIt] = lanaTaskAction(object);
     const target = fieldText(object, ["owner_words", "title", "chat_instruction", "reason", "task_id"]) || "A Lana task";
-    return clearEffect(actionText, doIt, { target });
+    return { ...clearEffect(actionText, doIt, { target }), change: lanaTaskChange(object) };
   }
 
   if (name === "ask_user" || name === "askuser") {
@@ -1040,6 +1044,14 @@ export function ApprovalCard({
           <div className="approval-row">
             <span className="approval-label">Affects</span>
             <span className="approval-value">{effect.target}</span>
+          </div>
+        ) : null}
+        {effect.change ? (
+          <div className="approval-row">
+            <span className="approval-label">Details</span>
+            <div className="approval-value">
+              <DecisionText text={effect.change} />
+            </div>
           </div>
         ) : null}
         <div className="approval-row">

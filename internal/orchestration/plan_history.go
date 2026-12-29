@@ -38,6 +38,9 @@ func (c planChange) summary() string {
 	for _, k := range c.contracts {
 		parts = append(parts, fmt.Sprintf("writes the contract %q", k.Name))
 	}
+	if c.title != "" {
+		parts = append(parts, fmt.Sprintf("renames the task to %q", c.title))
+	}
 	if len(parts) == 0 {
 		return "The steps stay the same."
 	}

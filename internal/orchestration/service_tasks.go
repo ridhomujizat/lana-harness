@@ -89,6 +89,7 @@ type TaskActionRequest struct {
 	Meta              map[string]string `json:"meta,omitempty"`
 	Questions         string            `json:"questions,omitempty"` // for set_questions: auto|lead|owner
 
+	Title        string     `json:"title,omitempty"`         // for a plan change that also gives the task another name
 	Edits        []PlanEdit `json:"edits,omitempty"`         // for edit_plan
 	PlanRevision int        `json:"plan_revision,omitempty"` // for restore_plan
 	Priority     string     `json:"priority,omitempty"`      // for set_priority: high|normal|low

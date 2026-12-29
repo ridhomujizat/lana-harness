@@ -14,6 +14,7 @@ import { Ic, LanaMark } from "../ui/icons";
 import { AgentAvatar } from "./agent-avatar";
 import { useAgentLabel } from "./agent-label";
 import { AgentLogo, hasAgentLogo } from "./agent-logo";
+import { DecisionText } from "./decision-text";
 import { ProviderLogo } from "./router/provider-logo";
 import { PROGRAM_TILES } from "./workbench-tiles";
 import { taskErrorText } from "./task-feed";
@@ -362,24 +363,6 @@ export function MidCut({ value, className }: { value: string; className?: string
       </span>
       <span className="tk-mid-tail">{value.slice(split)}</span>
     </span>
-  );
-}
-
-/* The words of a question, complete and with their lines. A long text starts
-   folded and says so, because an approval counts for all of it. */
-export function DecisionText({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
-  const long = text.length > 900 || text.split("\n").length > 12;
-  if (!text) return null;
-  return (
-    <div className="tk-decision-text">
-      <p className={cn("tk-pre", long && !open && "is-folded")}>{text}</p>
-      {long ? (
-        <Button size="sm" variant="ghost" icon={open ? "chevron-up" : "chevron-down"} aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? "Show less" : "Show all " + text.length.toLocaleString("en-US") + " characters"}
-        </Button>
-      ) : null}
-    </div>
   );
 }
 

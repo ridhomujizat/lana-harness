@@ -118,11 +118,14 @@ func (rt *Runtime) heardTaskNotices(ctx context.Context, sessionID, taskID strin
 	var texts []string
 	for _, e := range events {
 		var m core.UserMessage
-		if e.Kind != core.KindUserMessage || json.Unmarshal(e.Payload, &m) != nil || m.Job == nil || m.Job.ID != taskID {
+		if e.Kind != core.KindUserMessage || json.Unmarshal(e.Payload, &m) != nil || m.Job != nil && m.Job.ID != taskID {
 			continue
 		}
 		for _, b := range m.Content {
-			texts = append(texts, b.Text)
+			// Lana before 0.7.0 saved a notice that woke an idle chat without its mark.
+			if m.Job != nil || orchestration.IsNotice(b.Text, taskID) {
+				texts = append(texts, b.Text)
+			}
 		}
 	}
 	return texts, true

@@ -223,6 +223,20 @@ func (t *Task) externalSteps() []string {
 	return ids
 }
 
+// StepsToAllow names the steps that wait for the owner's own permission, because
+// they act outside the project.
+func (t *Task) StepsToAllow() (titles []string) {
+	if t.State.IsTerminal() {
+		return nil
+	}
+	for _, n := range t.Plan.Nodes {
+		if (n.State == NodePending || n.State == NodeQueued) && !t.externalAllowed(n) {
+			titles = append(titles, n.Title)
+		}
+	}
+	return titles
+}
+
 // forbidExternal takes the permission of a step back. A step that the owner left
 // out acts only after a new answer, also when somebody brings it back.
 func (t *Task) forbidExternal(ids []string) {

@@ -42,6 +42,8 @@ func (n noticeStore) SaveTask(ctx context.Context, task Task, expectedRevision i
 	return cursor, saveErr
 }
 
+const noticeStart = "<task-notification>\nLana task: "
+
 // noticesKept is how long after its last change a task may still tell its chat.
 const noticesKept = 7 * 24 * time.Hour
 
@@ -89,6 +91,12 @@ func (s *Service) missedNotices(ctx context.Context) (missed []Notice) {
 	return missed
 }
 
+// IsNotice reports whether a text in the log of a chat is a notice about a task.
+func IsNotice(text, taskID string) bool {
+	head, _, _ := strings.Cut(text, "\nstate: ")
+	return strings.HasPrefix(text, noticeStart) && strings.Contains(head+"\n", "\ntask_id: "+taskID+"\n")
+}
+
 // PaneNotice is the note for an agent in a Workbench pane, about what the owner
 // must know of the task now. It reports false while the task just goes on.
 func PaneNotice(task Task) (string, bool) {
@@ -118,7 +126,7 @@ func (t *Task) quotaWait() string {
 func taskNotice(old, task Task) (Notice, bool) {
 	out := Notice{SessionID: task.SourceSessionID, TaskID: task.ID, Key: task.Key, Title: capRunes(task.Title, 200)}
 	var b strings.Builder
-	fmt.Fprintf(&b, "<task-notification>\nLana task: %s %q\ntask_id: %s\n", task.Key, capRunes(task.Title, 200), task.ID)
+	fmt.Fprintf(&b, noticeStart+"%s %q\ntask_id: %s\n", task.Key, capRunes(task.Title, 200), task.ID)
 	asked := map[string]bool{}
 	for _, d := range old.Decisions {
 		asked[d.ID] = d.Status == "pending"

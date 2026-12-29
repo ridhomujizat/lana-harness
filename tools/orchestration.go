@@ -41,7 +41,7 @@ var orchestrationToolSpec = json.RawMessage(`{
     "evidence_requests": {"type":"array","items":{"type":"object","required":["kind","description"],"properties":{"id":{"type":"string"},"kind":{"type":"string","enum":["text","image","video","file","link"]},"description":{"type":"string"},"node_id":{"type":"string"},"required":{"type":"boolean"}}}},
     "evidence": {"type":"array","maxItems":20,"items":{"type":"object","properties":{"path":{"type":"string"},"caption":{"type":"string"},"url":{"type":"string"},"kind":{"type":"string"}}}},
     "task_id": {"type": "string"},
-    "title": {"type": "string"},
+    "title": {"type": "string", "description": "For create: the name of the task. For actions edit_plan and revise_plan: its new name, only when the change makes the old one wrong."},
     "brief": {"type": "string"},
     "board_id": {"type": "string"},
     "autonomy": {"type": "string", "enum": ["ask_first", "auto", "full_auto"], "description": "For create: this task. For settings: every new task here."},
@@ -184,6 +184,13 @@ type orchestrationCreateResult struct {
 	State              string `json:"state"`
 	WaitingForApproval bool   `json:"waiting_for_approval"`
 	Instruction        string `json:"instruction"`
+}
+
+// orchestrationDecideResult is the task after an answer, and what that answer
+// did not allow.
+type orchestrationDecideResult struct {
+	Note string `json:"note,omitempty"`
+	orchestration.Task
 }
 
 // OwnerWords is one thing that the owner wrote or chose in a turn.
@@ -505,6 +512,7 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 		result, err = t.svc.PerformTaskAction(ctx, scope, in.TaskID, actor, orchestration.TaskActionRequest{
 			EvidenceRequests:  in.EvidenceRequests,
 			CommandID:         cmdID,
+			Title:             in.Title,
 			ExpectedRevision:  in.ExpectedRevision,
 			DoneWhen:          in.DoneWhen,
 			Steps:             in.Steps,
@@ -528,7 +536,13 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 		if !isRootOwnerTurn {
 			return errorOutput("permission denied: only the owner answers a decision")
 		}
-		result, err = t.decide(ctx, scope, tc, in.TaskID, orchestration.ChatAnswer{DecisionID: in.DecisionID, Response: in.Response, OwnerWords: in.OwnerWords, Comment: in.Comment, CommandID: cmdID, Assignments: in.Assignments})
+		var task orchestration.Task
+		task, err = t.decide(ctx, scope, tc, in.TaskID, orchestration.ChatAnswer{DecisionID: in.DecisionID, Response: in.Response, OwnerWords: in.OwnerWords, Comment: in.Comment, CommandID: cmdID, Assignments: in.Assignments})
+		answered := orchestrationDecideResult{Task: task}
+		if steps := task.StepsToAllow(); len(steps) > 0 {
+			answered.Note = fmt.Sprintf("Not allowed yet, because it acts outside the project: %q. Lana asks the owner for it on the task card when it is its turn. Tell the owner that, and do not say that it runs by itself.", steps)
+		}
+		result = answered
 	case "settings":
 		if strings.TrimSpace(in.ChatInstruction) != "" || in.EvidenceRequests != nil || in.Questions != "" || in.Autonomy != "" {
 			if !isRootOwnerTurn {
