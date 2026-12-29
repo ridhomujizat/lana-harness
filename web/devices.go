@@ -698,8 +698,6 @@ func (s *Server) handleDevicesStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
 
 	rt := s.devicesRuntime()
 	if rt == nil || rt.Bus == nil {
@@ -707,6 +705,9 @@ func (s *Server) handleDevicesStream(w http.ResponseWriter, r *http.Request) {
 	}
 	ch, unsub := rt.Bus.Subscribe()
 	defer unsub()
+
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
 
 	hb := s.heartbeat
 	if hb <= 0 {

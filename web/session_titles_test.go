@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -231,5 +232,78 @@ func TestStreamTitleEvent(t *testing.T) {
 	}
 	if got != (titleJSON{Title: "Fix the build", TitleSource: core.TitleSourceAuto}) {
 		t.Fatalf("title event = %+v", got)
+	}
+}
+
+// streamOrderTitleBackend records whether the session stream subscribed, read
+// the title baseline, or read the replay page after writing the header.
+type streamOrderTitleBackend struct {
+	*titleWebBackend
+	writer               *recordingResponseWriter
+	subscribeAfterHeader bool
+	eventsAfterHeader    bool
+	pendingAfterHeader   bool
+}
+
+func (b *streamOrderTitleBackend) Subscribe(ctx context.Context, sessionID string) (*core.Subscription[core.LiveFrame], error) {
+	if b.writer.HeaderWritten() {
+		b.subscribeAfterHeader = true
+	}
+	return b.titleWebBackend.Subscribe(ctx, sessionID)
+}
+
+func (b *streamOrderTitleBackend) Events(ctx context.Context, sessionID string, fromSeq int64) (EventPage, error) {
+	if b.writer.HeaderWritten() {
+		b.eventsAfterHeader = true
+	}
+	return b.titleWebBackend.Events(ctx, sessionID, fromSeq)
+}
+
+func (b *streamOrderTitleBackend) TitlePending(sessionID string) bool {
+	if b.writer.HeaderWritten() {
+		b.pendingAfterHeader = true
+	}
+	return b.titleWebBackend.TitlePending(sessionID)
+}
+
+// The session stream subscribes, reads the title baseline, and reads the
+// replay page before it writes and flushes the header.
+func TestStreamSetsUpBeforeHeader(t *testing.T) {
+	writer := newRecordingResponseWriter()
+	backend := &streamOrderTitleBackend{titleWebBackend: newTitleWebBackend(), writer: writer}
+	info := backend.addSession(core.SessionInfo{ID: id.New(), Channel: "web", Address: "owner", Agent: "helper"})
+	s, _ := newSessionTestServer(t, backend)
+	s.SetHeartbeatInterval(time.Hour)
+	s.SetStreamPollInterval(time.Hour)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/v1/sessions/"+info.ID+"/stream", nil).WithContext(ctx)
+	req.SetPathValue("id", info.ID)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.handleSessionStream(writer, req)
+	}()
+
+	select {
+	case <-writer.flushed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("session stream did not flush its header")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("session stream did not return after cancel")
+	}
+	if backend.subscribeAfterHeader {
+		t.Fatal("session stream subscribed after writing the header")
+	}
+	if backend.eventsAfterHeader {
+		t.Fatal("session stream read the replay page after writing the header")
+	}
+	if backend.pendingAfterHeader {
+		t.Fatal("session stream read the title baseline after writing the header")
 	}
 }
