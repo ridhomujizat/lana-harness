@@ -166,22 +166,20 @@ func TestRoomSendEmptyProjectNewTopicUsesDesk(t *testing.T) {
 	}
 }
 
-// When project is omitted the old behavior stays: the newest web/owner session
-// of any project is reused, and a new topic creates via CreateSession.
-func TestRoomSendOmittedProjectKeepsOldBehavior(t *testing.T) {
+// An omitted project targets the no-project chat: the newest no-project
+// session is reused even when a project session is newer, and when only
+// project sessions exist a no-project session is created.
+func TestRoomSendOmittedProjectUsesNoProjectSession(t *testing.T) {
 	backend := newFakeWebBackend()
 	backend.agentNames["dana"] = true
 	backend.agents = []Agent{{Name: "dana", Kind: "agent"}}
-	older := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Project: "p1", CreatedAt: 1000, UpdatedAt: 1000})
-	newest := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Project: "p2", CreatedAt: 2000, UpdatedAt: 2000})
+	none := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", CreatedAt: 1000, UpdatedAt: 1000})
+	backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Project: "p1", CreatedAt: 2000, UpdatedAt: 2000})
 	s, cookie, csrf := newLoggedInSessionServer(t, backend)
 
 	out := sendRoomMessage(t, s, cookie, csrf, "dana", `{"text":"hi"}`)
-	if out.Created || out.SessionID != newest.ID {
-		t.Fatalf("omitted-project send = %+v, want newest %s", out, newest.ID)
-	}
-	if older.ID == newest.ID {
-		t.Fatal("test setup has identical sessions")
+	if out.Created || out.SessionID != none.ID {
+		t.Fatalf("omitted-project send = %+v, want no-project %s", out, none.ID)
 	}
 
 	out = sendRoomMessage(t, s, cookie, csrf, "dana", `{"text":"new","new_topic":true}`)
@@ -191,6 +189,23 @@ func TestRoomSendOmittedProjectKeepsOldBehavior(t *testing.T) {
 	info, ok := fakeSessionInfo(backend, out.SessionID)
 	if !ok || info.Workspace != "/tmp/workspaces/dana" || info.Project != "" {
 		t.Fatalf("new topic session = %+v, ok = %v", info, ok)
+	}
+
+	// Only a project session exists: an omitted project creates a no-project
+	// session instead of reusing it.
+	only := newFakeWebBackend()
+	only.agentNames["dana"] = true
+	only.agents = []Agent{{Name: "dana", Kind: "agent"}}
+	only.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Project: "p1", CreatedAt: 2000, UpdatedAt: 2000})
+	s2, cookie2, csrf2 := newLoggedInSessionServer(t, only)
+
+	out = sendRoomMessage(t, s2, cookie2, csrf2, "dana", `{"text":"hi"}`)
+	if !out.Created || out.SessionID == "" {
+		t.Fatalf("omitted-project send with only a project session = %+v, want created", out)
+	}
+	info, ok = fakeSessionInfo(only, out.SessionID)
+	if !ok || info.Project != "" || info.Workspace != "/tmp/workspaces/dana" {
+		t.Fatalf("created no-project session = %+v, ok = %v", info, ok)
 	}
 }
 
@@ -356,28 +371,89 @@ func TestRoomSegmentsProjectFilter(t *testing.T) {
 	}
 }
 
-// GET /v1/rooms sets each item's project from the room's newest top-level web
-// session, omitted when empty (spec 94).
+// GET /v1/rooms carries presence.project from the presence session (spec 94):
+// waiting, working and problem on a project session report that project, a
+// child session reports its root's project, a presence without a session has
+// no project, and room rows have no top-level project key.
 func TestRoomListProjectField(t *testing.T) {
+	t.Run("working project", func(t *testing.T) {
+		backend := newFakeWebBackend()
+		backend.agents = []Agent{{Name: "dana", Kind: "agent"}}
+		info := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Project: "p1", Status: "running", CreatedAt: 1000, UpdatedAt: 2000})
+		s, cookie, _ := newLoggedInSessionServer(t, backend)
+		row := roomRowForTest(t, s, cookie, "dana")
+		if row.Presence.State != "working" || row.Presence.SessionID != info.ID || row.Presence.Project != "p1" ||
+			row.Presence.ProjectAgent != "dana" || row.Presence.ProjectSessionID != info.ID {
+			t.Fatalf("presence = %+v, want working on %s in p1", row.Presence, info.ID)
+		}
+	})
+
+	t.Run("problem project", func(t *testing.T) {
+		backend := newFakeWebBackend()
+		backend.agents = []Agent{{Name: "dana", Kind: "agent"}}
+		info := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Project: "p2", CreatedAt: 1000, UpdatedAt: 3000})
+		addSessionEvent(t, backend, info.ID, core.KindTurnEnd, core.TurnEnd{V: 1, TurnID: "t1", Reason: "error", Error: &core.PayloadError{Class: "provider", Message: "boom"}})
+		s, cookie, _ := newLoggedInSessionServer(t, backend)
+		row := roomRowForTest(t, s, cookie, "dana")
+		if row.Presence.State != "problem" || row.Presence.SessionID != info.ID || row.Presence.Project != "p2" ||
+			row.Presence.ProjectAgent != "dana" || row.Presence.ProjectSessionID != info.ID {
+			t.Fatalf("presence = %+v, want problem on %s in p2", row.Presence, info.ID)
+		}
+	})
+
+	t.Run("waiting project", func(t *testing.T) {
+		backend := newFakeWebBackend()
+		backend.agents = []Agent{{Name: "dana", Kind: "agent"}}
+		info := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Project: "p3", Status: "running", CreatedAt: 1000, UpdatedAt: 2000})
+		s, cookie, _ := newLoggedInSessionServer(t, backend)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			_ = s.Approvals().Ask(ctx, core.ApprovalRequest{SessionID: info.ID, ToolName: "bash", Risk: core.RiskExec})
+		}()
+		waitForOpenApproval(t, s)
+		row := roomRowForTest(t, s, cookie, "dana")
+		if row.Presence.State != "waiting" || row.Presence.SessionID != info.ID || row.Presence.Project != "p3" ||
+			row.Presence.ProjectAgent != "dana" || row.Presence.ProjectSessionID != info.ID {
+			t.Fatalf("presence = %+v, want waiting on %s in p3", row.Presence, info.ID)
+		}
+		cancel()
+		waitForNoApproval(t, s)
+	})
+
+	t.Run("child project", func(t *testing.T) {
+		backend := newFakeWebBackend()
+		backend.agents = []Agent{{Name: "dana", Kind: "agent"}, {Name: "lana", Kind: "agent"}}
+		root := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "lana", Channel: "web", Address: "owner", Project: "p4", CreatedAt: 1000, UpdatedAt: 2000})
+		child := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", ParentSessionID: root.ID, Status: "running", CreatedAt: 2000, UpdatedAt: 3000})
+		s, cookie, _ := newLoggedInSessionServer(t, backend)
+		row := roomRowForTest(t, s, cookie, "dana")
+		if row.Presence.State != "working" || row.Presence.SessionID != child.ID || row.Presence.Project != "p4" ||
+			row.Presence.ProjectAgent != root.Agent || row.Presence.ProjectSessionID != root.ID {
+			t.Fatalf("presence = %+v, want working on child %s with root project p4", row.Presence, child.ID)
+		}
+	})
+
+	t.Run("no session", func(t *testing.T) {
+		backend := newFakeWebBackend()
+		backend.agents = []Agent{{Name: "dana", Kind: "agent"}}
+		s, cookie, _ := newLoggedInSessionServer(t, backend)
+		row := roomRowForTest(t, s, cookie, "dana")
+		if row.Presence.SessionID != "" || row.Presence.Project != "" ||
+			row.Presence.ProjectAgent != "" || row.Presence.ProjectSessionID != "" {
+			t.Fatalf("presence = %+v, want no session or project", row.Presence)
+		}
+	})
+
+	// Raw JSON: no top-level project key on any row, and an empty presence
+	// project is omitted.
 	backend := newFakeWebBackend()
 	backend.agents = []Agent{
 		{Name: "dana", Kind: "agent"},
 		{Name: "bobby", Kind: "agent"},
 	}
-	backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Project: "p2", CreatedAt: 1500, UpdatedAt: 1500})
-	backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Project: "p1", CreatedAt: 2000, UpdatedAt: 2000})
-	// A newer non-web session does not decide the room's project.
-	backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "telegram", Address: "1", Project: "p3", CreatedAt: 5000, UpdatedAt: 5000})
-	backend.addSession(core.SessionInfo{ID: id.New(), Agent: "bobby", Channel: "web", Address: "owner", CreatedAt: 1000, UpdatedAt: 1000})
+	dana := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Project: "p1", Status: "running", CreatedAt: 1000, UpdatedAt: 2000})
 	s, cookie, _ := newLoggedInSessionServer(t, backend)
-
-	if row := roomRowForTest(t, s, cookie, "dana"); row.Project != "p1" {
-		t.Fatalf("dana project = %q, want p1", row.Project)
-	}
-	if row := roomRowForTest(t, s, cookie, "bobby"); row.Project != "" {
-		t.Fatalf("bobby project = %q, want empty", row.Project)
-	}
-
 	rr := serveAuth(s, sessionTestRequest(http.MethodGet, "/v1/rooms", "", cookie, ""))
 	var raw struct {
 		Rooms []map[string]any `json:"rooms"`
@@ -386,18 +462,95 @@ func TestRoomListProjectField(t *testing.T) {
 		t.Fatalf("body %q: %v", rr.Body.String(), err)
 	}
 	for _, room := range raw.Rooms {
+		if _, present := room["project"]; present {
+			t.Fatalf("room %v has a top-level project key: %v", room["name"], room["project"])
+		}
 		name, _ := room["name"].(string)
-		_, present := room["project"]
+		presence, _ := room["presence"].(map[string]any)
 		switch name {
 		case "dana":
-			if room["project"] != "p1" {
-				t.Fatalf("dana raw project = %v, want p1", room["project"])
+			if presence["project"] != "p1" || presence["project_agent"] != "dana" || presence["project_session_id"] != dana.ID {
+				t.Fatalf("dana raw presence = %v, want p1 on dana %s", presence, dana.ID)
 			}
 		case "bobby":
-			if present {
-				t.Fatalf("bobby raw room has project: %v", room["project"])
+			for _, key := range []string{"project", "project_agent", "project_session_id"} {
+				if _, present := presence[key]; present {
+					t.Fatalf("bobby raw presence has %s: %v", key, presence[key])
+				}
 			}
 		}
+	}
+}
+
+// A newer project session changes neither the preview, unread, nor
+// last_active_at of the room row, but presence still shows it as working with
+// its project (spec 94).
+func TestRoomRowIgnoresProjectSessionForTimeline(t *testing.T) {
+	backend := newFakeWebBackend()
+	backend.agents = []Agent{{Name: "dana", Kind: "agent"}}
+	now := time.Now().UnixMilli()
+	none := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", CreatedAt: now - 10000, UpdatedAt: now - 10000})
+	backend.appendEvent(none.ID, core.SessionEvent{Kind: core.KindAssistantMessage, CreatedAt: now - 10000, Payload: json.RawMessage(`{"v":1,"content":[{"type":"text","text":"chat reply"}]}`)})
+	proj := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Project: "p1", Status: "running", CreatedAt: now - 1000, UpdatedAt: now - 1000})
+	backend.appendEvent(proj.ID, core.SessionEvent{Kind: core.KindAssistantMessage, CreatedAt: now - 1000, Payload: json.RawMessage(`{"v":1,"content":[{"type":"text","text":"project reply"}]}`)})
+	s, cookie, _ := newLoggedInSessionServer(t, backend)
+
+	row := roomRowForTest(t, s, cookie, "dana")
+	if row.LastActiveAt != none.UpdatedAt {
+		t.Fatalf("last_active_at = %d, want no-project %d", row.LastActiveAt, none.UpdatedAt)
+	}
+	if row.LastMessage == nil || row.LastMessage.SessionID != none.ID || row.LastMessage.Preview != "chat reply" {
+		t.Fatalf("last_message = %+v, want no-project session %s", row.LastMessage, none.ID)
+	}
+	if row.Unread != 1 {
+		t.Fatalf("unread = %d, want 1 (project reply must not count)", row.Unread)
+	}
+	if row.Presence.State != "working" || row.Presence.SessionID != proj.ID || row.Presence.Project != "p1" {
+		t.Fatalf("presence = %+v, want working on project session %s", row.Presence, proj.ID)
+	}
+}
+
+// A cleared room still lists and accepts sends in its older project sessions,
+// while its no-project sessions stay cleared (spec 94).
+func TestRoomClearLeavesProjectSessions(t *testing.T) {
+	backend := newProjectSessionFake()
+	backend.agentNames["dana"] = true
+	backend.agents = []Agent{{Name: "dana", Kind: "agent"}}
+	proj := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", Project: "p1", CreatedAt: 1000, UpdatedAt: 1500})
+	oldNone := backend.addSession(core.SessionInfo{ID: id.New(), Agent: "dana", Channel: "web", Address: "owner", CreatedAt: 1200, UpdatedAt: 1300})
+	s, cookie, csrf := newLoggedInSessionServer(t, backend)
+	backend.mu.Lock()
+	backend.roomCleared["dana"] = 2000
+	backend.mu.Unlock()
+
+	page := segmentsForTest(t, s, cookie, "/v1/rooms/dana/segments?project=p1")
+	if len(page.Segments) != 1 || page.Segments[0].SessionID != proj.ID {
+		t.Fatalf("project segments after clear = %+v, want %s", page.Segments, proj.ID)
+	}
+	nonePage := segmentsForTest(t, s, cookie, "/v1/rooms/dana/segments?project=none")
+	if len(nonePage.Segments) != 0 {
+		t.Fatalf("no-project segments after clear = %+v, want none", nonePage.Segments)
+	}
+	all := segmentsForTest(t, s, cookie, "/v1/rooms/dana/segments")
+	if len(all.Segments) != 0 {
+		t.Fatalf("all segments after clear = %+v, want none", all.Segments)
+	}
+
+	body := fmt.Sprintf(`{"text":"older topic","project":"p1","session_id":%q}`, proj.ID)
+	if out := sendRoomMessage(t, s, cookie, csrf, "dana", body); out.Created || out.SessionID != proj.ID {
+		t.Fatalf("project topic send after clear = %+v, want %s", out, proj.ID)
+	}
+	if out := sendRoomMessage(t, s, cookie, csrf, "dana", `{"text":"in p1","project":"p1"}`); out.Created || out.SessionID != proj.ID {
+		t.Fatalf("project send after clear = %+v, want %s", out, proj.ID)
+	}
+
+	// The no-project chat stays cleared: the next send creates a new session.
+	out := sendRoomMessage(t, s, cookie, csrf, "dana", `{"text":"fresh"}`)
+	if !out.Created || out.SessionID == oldNone.ID || out.SessionID == "" {
+		t.Fatalf("no-project send after clear = %+v, want a new session", out)
+	}
+	if info, ok := fakeSessionInfo(backend.fakeWebBackend, out.SessionID); !ok || info.Project != "" {
+		t.Fatalf("created session = %+v, ok = %v", info, ok)
 	}
 }
 

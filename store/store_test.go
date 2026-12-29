@@ -2339,6 +2339,34 @@ func TestCountRoomUnread(t *testing.T) {
 	check(at, 0)
 }
 
+// CountRoomUnread skips project sessions.
+func TestCountRoomUnreadSkipsProjectSessions(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTest(t)
+	room := createSession(t, s)
+	appendReply := func(session string) {
+		t.Helper()
+		if _, err := s.Append(ctx, session, []core.EventDraft{{
+			Kind:    core.KindAssistantMessage,
+			Payload: core.AssistantMessage{V: 1, StopReason: "end_turn", Content: []core.ContentBlock{{Kind: core.BlockText, Text: "hello"}}},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project, err := s.Create(ctx, core.NewSession{Agent: room.Agent, Channel: "web", Workspace: t.TempDir(), Project: "p1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendReply(project.ID)
+	if got, err := s.CountRoomUnread(ctx, room.Agent, 0); err != nil || got != 0 {
+		t.Fatalf("unread with project reply = %d, %v; want 0", got, err)
+	}
+	appendReply(room.ID)
+	if got, err := s.CountRoomUnread(ctx, room.Agent, 0); err != nil || got != 1 {
+		t.Fatalf("unread with room reply = %d, %v; want 1", got, err)
+	}
+}
+
 // Spec 100 REQ-PIN-003: the pin time sits next to the other room state and
 // does not touch it.
 func TestRoomPinned(t *testing.T) {

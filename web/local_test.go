@@ -184,7 +184,7 @@ func TestLocalSignInLinkNext(t *testing.T) {
 
 // TestSafeNextHash covers the accept rule shared with the dashboard.
 func TestSafeNextHash(t *testing.T) {
-	for _, ok := range []string{"#/chats", "#/workflows", "#/calendar", "#/router", "#/home", "#/sessions/abc-123", "#/settings/general"} {
+	for _, ok := range []string{"#/chats", "#/workflows", "#/calendar", "#/router", "#/home", "#/sessions/abc-123", "#/settings/general", "#/projects/p1/chats/coder?session=s-1", "#/projects/p%201/chats/my%20agent?session=s+1%2F2"} {
 		if got, accepted := SafeNextHash(ok); !accepted || got != ok {
 			t.Errorf("SafeNextHash(%q) = %q, %v; want accepted", ok, got, accepted)
 		}

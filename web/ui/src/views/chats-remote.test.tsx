@@ -353,7 +353,7 @@ describe("Remote chats Round 5 regressions", () => {
       return { events: [], last_seq: 0 };
     });
 
-    render(<RoomView room={remoteRoom} />);
+    render(<RoomView room={remoteRoom} project="" />);
 
     await waitFor(() => {
       expect(listEvents).toHaveBeenCalledWith("s_child", 0, { view: "chat" }, DEVICE_ID);
@@ -573,7 +573,7 @@ describe("Remote chats Round 5 regressions", () => {
       .mockRejectedValueOnce(new ApiError(409, "laptop_offline", `${DEVICE_NAME} is offline.`))
       .mockRejectedValueOnce(new ApiError(409, "question_closed", "question closed"));
 
-    render(<RoomView room={remoteRoom} />);
+    render(<RoomView room={remoteRoom} project="" />);
     await waitFor(() => {
       expect(lastStreamHandlers).not.toBeNull();
     });

@@ -242,13 +242,13 @@ describe("Round 12 multi-device network failure and recovery regressions", () =>
     });
 
     const remoteRoom = makeRoom({ name: "dana", device: DEVICE_ID, deviceName: DEVICE_NAME });
-    const { rerender } = render(<RoomView room={remoteRoom} offline={false} />);
+    const { rerender } = render(<RoomView room={remoteRoom} project="" offline={false} />);
 
     expect(await screen.findByText("existing transcript")).toBeTruthy();
 
     // Offline -> Reconnect #1 starts slow GET #2
-    rerender(<RoomView room={remoteRoom} offline={true} />);
-    rerender(<RoomView room={remoteRoom} offline={false} />);
+    rerender(<RoomView room={remoteRoom} project="" offline={true} />);
+    rerender(<RoomView room={remoteRoom} project="" offline={false} />);
 
     await waitFor(() => {
       expect(getCount).toBe(2);
@@ -276,8 +276,8 @@ describe("Round 12 multi-device network failure and recovery regressions", () =>
     expect(screen.getByText("live sse message")).toBeTruthy();
 
     // Offline -> Reconnect #2 fails listEvents -> transcript stays visible
-    rerender(<RoomView room={remoteRoom} offline={true} />);
-    rerender(<RoomView room={remoteRoom} offline={false} />);
+    rerender(<RoomView room={remoteRoom} project="" offline={true} />);
+    rerender(<RoomView room={remoteRoom} project="" offline={false} />);
     await waitFor(() => {
       expect(getCount).toBe(3);
     });
@@ -298,6 +298,7 @@ describe("Round 12 multi-device network failure and recovery regressions", () =>
       name: "dana",
       device: DEVICE_ID,
       deviceName: DEVICE_NAME,
+      presence: { state: "working", label: "Working", since: 1, session_id: "s_old", project: "repo" },
       last_message: { role: "assistant", agent: "dana", preview: "old", at: 1000, session_id: "s_old", channel: "web" },
     });
     const { rerender } = render(
@@ -312,9 +313,10 @@ describe("Round 12 multi-device network failure and recovery regressions", () =>
     });
     expect(await screen.findByLabelText("Stop the running turn")).toBeTruthy();
 
-    // Room update arrives for a different topic s_new (idle)
+    // Room update arrives: another topic s_new started elsewhere (idle)
     const room2 = makeRoom({
       ...room1,
+      presence: { ...room1.presence, since: 2, session_id: "s_new" },
       last_message: { role: "assistant", agent: "dana", preview: "other topic done", at: 5000, session_id: "s_new", channel: "web" },
     });
     rerender(<RoomView room={room2} project="repo" focusSession="s_old" />);
@@ -338,7 +340,7 @@ describe("Round 12 multi-device network failure and recovery regressions", () =>
     });
 
     const remoteRoom = makeRoom({ name: "dana", device: DEVICE_ID, deviceName: DEVICE_NAME });
-    const { container, rerender } = render(<RoomView room={remoteRoom} offline={false} />);
+    const { container, rerender } = render(<RoomView room={remoteRoom} project="" offline={false} />);
 
     await waitFor(() => {
       expect(openStream).toHaveBeenCalledWith("s_peer", expect.anything());
@@ -355,7 +357,7 @@ describe("Round 12 multi-device network failure and recovery regressions", () =>
     expect(capturedSignal?.aborted).toBe(false);
 
     // Laptop goes offline mid-upload
-    rerender(<RoomView room={remoteRoom} offline={true} />);
+    rerender(<RoomView room={remoteRoom} project="" offline={true} />);
     await waitFor(() => {
       expect(capturedSignal?.aborted).toBe(true);
     });
@@ -384,12 +386,12 @@ describe("Round 12 multi-device network failure and recovery regressions", () =>
     });
 
     const remoteRoom = makeRoom({ name: "dana", device: DEVICE_ID, deviceName: DEVICE_NAME });
-    const { rerender } = render(<RoomView room={remoteRoom} offline={false} />);
+    const { rerender } = render(<RoomView room={remoteRoom} project="" offline={false} />);
 
     expect(await screen.findByText(/Could not reach the daemon/i)).toBeTruthy();
 
-    rerender(<RoomView room={remoteRoom} offline={true} />);
-    rerender(<RoomView room={remoteRoom} offline={false} />);
+    rerender(<RoomView room={remoteRoom} project="" offline={true} />);
+    rerender(<RoomView room={remoteRoom} project="" offline={false} />);
 
     await waitFor(() => {
       expect(screen.queryByText(/Could not reach the daemon/i)).toBeNull();

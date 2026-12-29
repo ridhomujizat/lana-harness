@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
-/* Spec 94 REQ-PJ-036: a room whose newest topic is in a project shows the
+/* Spec 94 REQ-PJ-036: a room whose agent is busy in a project shows that
    project as a chip in the row subtitle, never as "in <project>" text. */
 vi.mock("../api/rooms", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/rooms")>();
@@ -107,8 +107,20 @@ afterEach(() => {
 });
 
 describe("Chat list project subtitle (REQ-PJ-036)", () => {
-  it("shows the newest topic's project as a chip in the row subtitle", async () => {
-    installRows([room({ name: "dana", title: "Finance", project: "postmen" })]);
+  it("shows the project the agent is busy in as a chip in the row subtitle", async () => {
+    installRows([
+      room({
+        name: "dana",
+        title: "Finance",
+        presence: {
+          state: "working",
+          label: "Running bash",
+          since: 1,
+          session_id: "s_proj",
+          project: "postmen",
+        },
+      }),
+    ]);
 
     render(<ChatsPage roomName={NO_ROOM} />);
 

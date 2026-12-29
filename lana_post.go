@@ -70,9 +70,10 @@ func (rt *Runtime) PostAgentMessage(ctx context.Context, agent, text, source, so
 }
 
 // currentWebSession returns the agent's current web chat session: the newest
-// top-level session on channel "web" with address "owner", or a new one created
-// the same way the web backend creates a room session. The find-or-create is
-// serialized per (channel, address, agent), like ChannelSession.
+// top-level no-project session on channel "web" with address "owner", or a new
+// one created the same way the web backend creates a room session. The
+// find-or-create is serialized per (channel, address, agent), like
+// ChannelSession.
 func (rt *Runtime) currentWebSession(ctx context.Context, agentName string) (string, error) {
 	unlock := rt.lockChannelSession("web", "owner", agentName)
 	defer unlock()
@@ -81,6 +82,7 @@ func (rt *Runtime) currentWebSession(ctx context.Context, agentName string) (str
 		Channel:      "web",
 		Address:      "owner",
 		TopLevelOnly: true,
+		NoProject:    true,
 		Limit:        1,
 	})
 	if err != nil {

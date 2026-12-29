@@ -44,6 +44,49 @@ agent = "coder"
 	return rt
 }
 
+// currentWebSession skips a newer project session and returns the no-project
+// chat.
+func TestCurrentWebSessionSkipsProjectSession(t *testing.T) {
+	rt := newNotifyTestRuntime(t)
+	ctx := context.Background()
+	none, err := rt.CreateChannelSession(ctx, "web", "owner", "coder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	if _, err := rt.store.Create(ctx, core.NewSession{Agent: "coder", Channel: "web", Address: "owner", Workspace: t.TempDir(), Project: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := rt.currentWebSession(ctx, "coder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != none.ID {
+		t.Fatalf("currentWebSession = %q, want no-project %q", got, none.ID)
+	}
+}
+
+// roomSession skips a newer project session and returns the no-project chat.
+func TestRoomSessionSkipsProjectSession(t *testing.T) {
+	rt := newNotifyTestRuntime(t)
+	ctx := context.Background()
+	none, err := rt.CreateChannelSession(ctx, "web", "owner", "coder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	if _, err := rt.store.Create(ctx, core.NewSession{Agent: "coder", Channel: "web", Address: "owner", Workspace: t.TempDir(), Project: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := rt.roomSession(ctx, "coder", "Calendar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != none.ID {
+		t.Fatalf("roomSession = %q, want no-project %q", got.ID, none.ID)
+	}
+}
+
 // PostAgentMessage posts into the agent's existing web chat session.
 func TestPostAgentMessageIntoExistingSession(t *testing.T) {
 	rt := newNotifyTestRuntime(t)

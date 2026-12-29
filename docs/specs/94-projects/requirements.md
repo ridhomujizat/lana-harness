@@ -21,8 +21,8 @@ are scattered over agents.
   the UI. It holds attachments of chats outside projects, temp files and the
   agent's own helper scripts.
 - **Project chat**: a session whose `project` is set. It runs in the project
-  folder. In an agent's room it is a topic (segment) like any other, with a
-  "New topic in <project>" divider.
+  folder and is shown only in the project, not in the agent's room on the
+  Chats page (REQ-PJ-035).
 
 ## Rules
 
@@ -129,13 +129,19 @@ are scattered over agents.
 - REQ-PJ-034: In the panel a file's menu has Mention in chat (closes the panel,
   adds `@<relative path>` to the composer as a chip), Open in Workbench,
   Copy path, Reveal in Finder.
-- REQ-PJ-035: Room composer gets a project chip: the current topic's project
-  (locked) or "No project · Desk". Its menu lists the agent's projects and No
-  project; picking a different one makes the next message start a new topic
-  in it. Without a project the panel shows "Work on a project" (CP · 3).
-- REQ-PJ-036: Room dividers read "New topic in [project chip]" when a topic's
-  project differs from the previous one; the chat list subtitle shows
-  "in <project>" for the newest topic.
+- REQ-PJ-035 (changed 2026-12-29): the Chats page and the floating agent show
+  and continue only the agent's no-project sessions; project sessions live in
+  the project chat view (REQ-PJ-026). A message in one never lands in the
+  other. "Choose a project…" in the Chats menu opens the agent's chat in that
+  project. A room send without `project` means no project. Workflow posts and
+  calendar prompts go to the no-project chat.
+- REQ-PJ-036 (changed 2026-12-29): a room row's last message, unread count and
+  last activity cover no-project sessions only, and so does Clear chat.
+  Presence stays agent-wide: `presence.project` names the project the agent
+  is busy in. The chat list row and the floating agent show it as a chip; the
+  room header does not (owner 2026-12-29). Home decisions and the floating
+  agent link to that project chat.
+  A reply notification of a project session opens the project chat.
 - REQ-PJ-037: Open in Workbench opens (or reuses) a Workbench space whose
   folder is the project folder: `#/workbench?dir=<abs path>`. A space without
   terminals opens the New terminal launcher, so the owner picks the agent and

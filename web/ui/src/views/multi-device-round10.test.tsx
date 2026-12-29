@@ -251,7 +251,7 @@ describe("Round 10 multi-device regressions", () => {
       },
     ]);
 
-    render(<RoomView room={makeRoom({ name: "dana", device: DEVICE_ID, deviceName: DEVICE_NAME })} />);
+    render(<RoomView room={makeRoom({ name: "dana", device: DEVICE_ID, deviceName: DEVICE_NAME })} project="" />);
 
     await waitFor(() => {
       expect(listSessionJobs).toHaveBeenCalledWith("s_peer", DEVICE_ID);
@@ -322,7 +322,7 @@ describe("Round 10 multi-device regressions", () => {
     await waitFor(() => {
       expect(sendToRoom).toHaveBeenCalledWith(
         "dana",
-        { text: "check remote approval" },
+        { text: "check remote approval", project: "" },
         DEVICE_ID
       );
     });
@@ -382,14 +382,14 @@ describe("Round 10 multi-device regressions", () => {
     vi.mocked(listProjects).mockResolvedValue([makeProject("remote-proj", "Remote App")]);
     const remoteRoom = makeRoom({ name: "dana", device: DEVICE_ID, deviceName: DEVICE_NAME });
 
-    const { rerender } = render(<RoomView room={remoteRoom} offline={false} />);
+    const { rerender } = render(<RoomView room={remoteRoom} project="" offline={false} />);
 
     fireEvent.click(screen.getByLabelText("Chat actions"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Choose a project…" }));
     expect(await screen.findByText("Remote App")).toBeTruthy();
 
     // Laptop goes offline -> picker closes immediately
-    rerender(<RoomView room={remoteRoom} offline={true} />);
+    rerender(<RoomView room={remoteRoom} project="" offline={true} />);
     await waitFor(() => {
       expect(screen.queryByText("Remote App")).toBeNull();
     });
