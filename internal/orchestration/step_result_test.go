@@ -513,7 +513,7 @@ func TestRunTimeLimitStopsTheRun(t *testing.T) {
 		t.Fatalf("deadline=%v ctx err=%v", gotDeadline, gotErr)
 	}
 	ad.fakeAdapter.mu.Lock()
-	stopped := ad.fakeAdapter.stopped["worker-"+first.ID]
+	stopped := ad.stopped["worker-"+first.ID]
 	ad.fakeAdapter.mu.Unlock()
 	if stopped != 1 {
 		t.Fatalf("stops=%d", stopped)
