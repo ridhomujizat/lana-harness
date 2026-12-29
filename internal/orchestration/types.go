@@ -525,6 +525,7 @@ const (
 	CodeQuotaExhausted     = "quota_exhausted"
 	CodeConnectionLost     = "connection_lost"
 	CodeTimeout            = "timeout"
+	CodeRunTimeLimit       = "run_time_limit"
 	CodeInterrupted        = "interrupted"
 	CodeUncertain          = "uncertain"
 	CodeNoProgress         = "no_progress"
@@ -937,12 +938,13 @@ type ResourceLimits struct {
 	ResumeAvailRAMMB    int64    `json:"resume_avail_ram_mb"`
 	DefaultRetryLimit   int      `json:"default_retry_limit"`
 	MaxHandoffs         int      `json:"max_handoffs"`
-	MaxRuntimeSeconds   int      `json:"max_runtime_seconds,omitempty"`
+	MaxRuntimeSeconds   int      `json:"max_runtime_seconds"`
 	MaxTokens           int64    `json:"max_tokens,omitempty"`
 	MaxCostUSD          *float64 `json:"max_cost_usd,omitempty"`
 	HardBudget          bool     `json:"hard_budget,omitempty"`
 
-	clearTokens bool // a request names max_tokens and leaves it empty
+	clearTokens  bool // a request names max_tokens and leaves it empty
+	clearRuntime bool // a request names max_runtime_seconds and leaves it empty
 }
 
 // GitPolicy configures optional Git outcomes (REQ-OR-15).
@@ -1272,6 +1274,9 @@ func DefaultBoardStages() []Stage {
 	}
 }
 
+// DefaultMaxRuntimeSeconds is the longest run of one step when no limit is set.
+const DefaultMaxRuntimeSeconds = 3 * 60 * 60
+
 // DefaultResourceLimits returns sensible device-aware concurrency defaults.
 func DefaultResourceLimits(cpus int) ResourceLimits {
 	if cpus < 1 {
@@ -1297,6 +1302,7 @@ func DefaultResourceLimits(cpus int) ResourceLimits {
 		ResumeAvailRAMMB:    768,
 		DefaultRetryLimit:   1,
 		MaxHandoffs:         2,
+		MaxRuntimeSeconds:   DefaultMaxRuntimeSeconds,
 	}
 }
 

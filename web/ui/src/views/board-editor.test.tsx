@@ -443,6 +443,46 @@ describe("TaskSettings", () => {
     );
   });
 
+  it("shows the longest run in hours and sends 0.5 as 1800 seconds", async () => {
+    const withRun = { ...wire, limits: { ...wire.limits, max_runtime_seconds: 10800 } };
+    vi.mocked(getOrchestrationSettings).mockResolvedValue(normalizeSettings(withRun));
+    vi.mocked(patchOrchestrationSettings).mockResolvedValue(normalizeSettings({ ...withRun, revision: 6 }));
+    render(<TaskSettings scope={SCOPE} onBack={() => {}} />);
+    const input = (await screen.findByLabelText("Longest run of one step (hours)")) as HTMLInputElement;
+    expect(input.value).toBe("3");
+    fireEvent.change(input, { target: { value: "0.5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() =>
+      expect(patchOrchestrationSettings).toHaveBeenCalledWith(SCOPE, 5, {
+        limits: { ...wire.limits, max_runtime_seconds: 1800, hard_budget: false },
+      })
+    );
+  });
+
+  it("sends an empty longest run as no limit", async () => {
+    const withRun = { ...wire, limits: { ...wire.limits, max_runtime_seconds: 10800 } };
+    vi.mocked(getOrchestrationSettings).mockResolvedValue(normalizeSettings(withRun));
+    vi.mocked(patchOrchestrationSettings).mockResolvedValue(normalizeSettings({ ...withRun, revision: 6 }));
+    render(<TaskSettings scope={SCOPE} onBack={() => {}} />);
+    const input = (await screen.findByLabelText("Longest run of one step (hours)")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() =>
+      expect(patchOrchestrationSettings).toHaveBeenCalledWith(SCOPE, 5, {
+        limits: { ...wire.limits, max_runtime_seconds: null, hard_budget: false },
+      })
+    );
+  });
+
+  it("shows a server zero longest run as empty", async () => {
+    const withZero = { ...wire, limits: { ...wire.limits, max_runtime_seconds: 0 } };
+    vi.mocked(getOrchestrationSettings).mockResolvedValue(normalizeSettings(withZero));
+    render(<TaskSettings scope={SCOPE} onBack={() => {}} />);
+    const input = (await screen.findByLabelText("Longest run of one step (hours)")) as HTMLInputElement;
+    expect(input.value).toBe("");
+    expect(input.placeholder).toBe("No limit");
+  });
+
   it("loads the Markdown of a profile when it opens, and saves only that", async () => {
     vi.mocked(getOrchestrationSettings).mockResolvedValue(normalizeSettings(wire));
     vi.mocked(getProfileMarkdown).mockResolvedValue("---\nid: claude-code\n---\n");

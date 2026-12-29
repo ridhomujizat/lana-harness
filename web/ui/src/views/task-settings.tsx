@@ -24,6 +24,8 @@ interface LimitField {
   required?: boolean;
   /* Sent as a share from 0 to 1, shown in percent. */
   percent?: boolean;
+  /* Stored in seconds, shown in hours. */
+  hours?: boolean;
 }
 
 const LIMITS: LimitField[] = [
@@ -40,7 +42,7 @@ const LIMITS: LimitField[] = [
   { key: "resume_avail_ram_mb", label: "Start again above this free memory (MB)", required: true },
   { key: "default_retry_limit", label: "Retries for a failed step", required: true },
   { key: "max_handoffs", label: "Handovers to another agent", required: true },
-  { key: "max_runtime_seconds", label: "Longest run of one step (seconds)" },
+  { key: "max_runtime_seconds", label: "Longest run of one step (hours)", hint: "Lana stops a longer run and keeps its files. Empty means no limit.", hours: true },
   { key: "max_tokens", label: "Token limit for one task" },
   { key: "max_cost_usd", label: "Cost limit for one task (USD)" },
 ];
@@ -249,7 +251,8 @@ export function TaskSettings({ scope, onBack }: { scope: TaskScope; onBack: () =
             {LIMITS.filter((field) => !project || field.key !== "max_tokens").map((field) => {
               const value = draft.limits[field.key];
               /* A typed 0 stays visible, or "0.5" could not be typed. */
-              const shown = value == null ? "" : field.percent ? Math.round(value * 1000) / 10 : value;
+              const shown =
+                value == null ? "" : field.percent ? Math.round(value * 1000) / 10 : field.hours ? Math.round((value / 3600) * 100) / 100 : value;
               return (
                 <Field
                   key={field.key}
@@ -269,7 +272,13 @@ export function TaskSettings({ scope, onBack }: { scope: TaskScope; onBack: () =
                       const number = Number(text);
                       if (!Number.isFinite(number) || number < 0) return;
                       /* Only cost and load may have decimals on the server. */
-                      const next = field.percent ? number / 100 : field.key === "max_cost_usd" ? number : Math.round(number);
+                      const next = field.percent
+                        ? number / 100
+                        : field.hours
+                          ? Math.round(number * 3600)
+                          : field.key === "max_cost_usd"
+                            ? number
+                            : Math.round(number);
                       change({ limits: { ...draft.limits, [field.key]: text === "" ? null : next } });
                     }}
                   />

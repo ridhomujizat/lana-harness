@@ -530,8 +530,9 @@ func CheckBudget(task Task, limits ResourceLimits) (exceeded bool, reason string
 	return false, ""
 }
 
-// UnmarshalJSON also remembers whether a request empties max_tokens. A request
-// that does not name it leaves an older limit alone.
+// UnmarshalJSON also remembers whether a request names max_tokens or
+// max_runtime_seconds and leaves it empty. A request that does not name them
+// leaves an older limit alone.
 func (l *ResourceLimits) UnmarshalJSON(data []byte) error {
 	type plain ResourceLimits
 	if err := json.Unmarshal(data, (*plain)(l)); err != nil {
@@ -543,5 +544,7 @@ func (l *ResourceLimits) UnmarshalJSON(data []byte) error {
 	}
 	_, ok := named["max_tokens"]
 	l.clearTokens = ok && l.MaxTokens == 0
+	_, ok = named["max_runtime_seconds"]
+	l.clearRuntime = ok && l.MaxRuntimeSeconds == 0
 	return nil
 }
