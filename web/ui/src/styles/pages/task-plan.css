@@ -134,6 +134,8 @@
 .tk-report-head { display: flex; align-items: center; gap: 8px; }
 .tk-report-head > .tk-muted { margin-left: auto; font-size: var(--fs-xs); }
 .tk-report-facts { color: var(--text-3); font-size: var(--fs-xs); }
+/* In this column a basis of 100% would be the height of the whole report. */
+.tk-report > .tk-result.is-compact { flex: none; }
 .tk-report .tk-switch { border-top: 1px solid var(--divider); padding-top: 8px; }
 .tk-report .tk-switch span span { font-size: var(--fs-xs); }
 
