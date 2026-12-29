@@ -963,3 +963,150 @@ func TestRedact(t *testing.T) {
 		}
 	}
 }
+
+// The usage event carries the latest main-agent call's context size (all its
+// input plus its output) and the main model's context window, never the turn
+// total. An interrupted turn has a zero result usage but still reports the
+// latest call's context.
+func TestUsageContextRecorded(t *testing.T) {
+	cases := []struct {
+		name       string
+		fixture    string
+		wantInput  int64
+		wantOutput int64
+		wantTokens int64
+		wantWindow int64
+	}{
+		{"bash", "bash.jsonl", 61330, 161, 31801, 1000000},
+		{"interrupted", "interrupted.jsonl", 0, 0, 29804, 1000000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("testdata", tc.fixture))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var events []core.RuntimeEvent
+			m := &mapper{emit: func(ev core.RuntimeEvent) { events = append(events, ev) }, log: New(core.RuntimeDeps{}, Options{}).log, proc: &procState{}}
+			var res *resultLine
+			for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+				if lr := m.handle([]byte(line)); lr.result != nil {
+					res = lr.result
+				}
+			}
+			if res == nil {
+				t.Fatal("no result line")
+			}
+			u := m.usageEvent(res)
+			if u.Usage.InputTokens != tc.wantInput || u.Usage.OutputTokens != tc.wantOutput ||
+				u.ContextTokens != tc.wantTokens || u.ContextWindow != tc.wantWindow {
+				t.Fatalf("usage = %+v, want input/output %d/%d context %d window %d",
+					u, tc.wantInput, tc.wantOutput, tc.wantTokens, tc.wantWindow)
+			}
+		})
+	}
+}
+
+// Subagent lines never change the context, a message_delta replaces the
+// assistant line's partial answer with the latest call's final count, and the
+// window comes from the main model's entry even with a "[...]" suffix key.
+func TestUsageContextLatestCallAndWindow(t *testing.T) {
+	assistant := func(model, parent string, input, cacheCreate, cacheRead, output int64) string {
+		parentField := "null"
+		if parent != "" {
+			parentField = `"` + parent + `"`
+		}
+		return fmt.Sprintf(`{"type":"assistant","parent_tool_use_id":%s,"message":{"model":%q,"content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":%d}}}`,
+			parentField, model, input, cacheCreate, cacheRead, output)
+	}
+	delta := func(input, cacheCreate, cacheRead, output int64) string {
+		return fmt.Sprintf(`{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_delta","usage":{"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":%d}}}`,
+			input, cacheCreate, cacheRead, output)
+	}
+	entry := func(model string, window int64) string {
+		return fmt.Sprintf(`%q:{"costUSD":0.001,"contextWindow":%d}`, model, window)
+	}
+	result := func(sinceLast string) string {
+		return fmt.Sprintf(`{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","result":"done","usage":{"input_tokens":0,"output_tokens":0},"model_usage_since_last_result":%s}`, sinceLast)
+	}
+	cases := []struct {
+		name       string
+		lines      []string
+		wantTokens int64
+		wantWindow int64
+	}{
+		{
+			"subagent and zero input ignored",
+			[]string{
+				assistant("claude-haiku-5-5", "", 10, 20, 30, 5),
+				assistant("claude-haiku-5-5", "toolu_task", 900, 0, 0, 100),
+				delta(0, 0, 0, 50),
+				result(`{` + entry("claude-haiku-5-5", 200000) + `}`),
+			},
+			65, 200000,
+		},
+		{
+			"message delta replaces latest call",
+			[]string{
+				assistant("claude-haiku-5-5", "", 2, 100, 200, 5),
+				delta(2, 100, 200, 40),
+				assistant("claude-haiku-5-5", "", 1, 10, 20, 3),
+				delta(1, 10, 20, 9),
+				result(`{` + entry("claude-haiku-5-5", 200000) + `}`),
+			},
+			40, 200000,
+		},
+		{
+			"model suffix picks main model",
+			[]string{
+				assistant("claude-opus-5-5", "", 10, 0, 0, 1),
+				result(`{` + entry("claude-opus-5-5[1m]", 1000000) + `,` + entry("claude-haiku-5-5", 200000) + `}`),
+			},
+			11, 1000000,
+		},
+		{
+			"no match with several models",
+			[]string{
+				assistant("claude-unknown", "", 10, 0, 0, 1),
+				result(`{` + entry("claude-opus-5-5[1m]", 1000000) + `,` + entry("claude-haiku-5-5", 200000) + `}`),
+			},
+			11, 0,
+		},
+		{
+			"process model matches suffix",
+			[]string{
+				`{"type":"system","subtype":"init","model":"claude-opus-5-5"}`,
+				assistant("", "", 10, 0, 0, 1),
+				result(`{` + entry("claude-opus-5-5[1m]", 1000000) + `,` + entry("claude-haiku-5-5", 200000) + `}`),
+			},
+			11, 1000000,
+		},
+		{
+			"only entry fallback",
+			[]string{
+				assistant("claude-x", "", 10, 0, 0, 1),
+				result(`{` + entry("claude-y", 300000) + `}`),
+			},
+			11, 300000,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var events []core.RuntimeEvent
+			m := &mapper{emit: func(ev core.RuntimeEvent) { events = append(events, ev) }, log: New(core.RuntimeDeps{}, Options{}).log, proc: &procState{}}
+			var res *resultLine
+			for _, line := range tc.lines {
+				if lr := m.handle([]byte(line)); lr.result != nil {
+					res = lr.result
+				}
+			}
+			if res == nil {
+				t.Fatal("no result line")
+			}
+			u := m.usageEvent(res)
+			if u.ContextTokens != tc.wantTokens || u.ContextWindow != tc.wantWindow {
+				t.Fatalf("usage = %+v, want context %d window %d", u, tc.wantTokens, tc.wantWindow)
+			}
+		})
+	}
+}

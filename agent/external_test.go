@@ -97,7 +97,7 @@ func bashScript(_ context.Context, _ *fakeRuntime, turn core.RuntimeTurn) error 
 	turn.Emit(core.RuntimeEvent{Kind: core.RuntimeTextDelta, Text: "notes.txt."})
 	turn.Emit(core.RuntimeEvent{Kind: core.RuntimeAssistantMessage, Text: "The directory has notes.txt."})
 	turn.Emit(core.RuntimeEvent{Kind: core.RuntimeLimits, Windows: []core.RuntimeLimitWindow{{Type: "five_hour", Status: "allowed", Utilization: &util, ResetsAt: time.Unix(1794088200, 0).UTC()}}})
-	turn.Emit(core.RuntimeEvent{Kind: core.RuntimeUsage, Usage: core.Usage{InputTokens: 100, OutputTokens: 20, CachedInputTokens: 60}, CostUSD: 0.0037, Model: "claude-haiku-5-5", DurationMS: 4428})
+	turn.Emit(core.RuntimeEvent{Kind: core.RuntimeUsage, Usage: core.Usage{InputTokens: 100, OutputTokens: 20, CachedInputTokens: 60}, CostUSD: 0.0037, Model: "claude-haiku-5-5", DurationMS: 4428, ContextTokens: 120, ContextWindow: 200000})
 	return end(turn, core.RuntimeEvent{StopReason: core.RuntimeStopEndTurn})
 }
 
@@ -200,7 +200,8 @@ func TestExternalTurnEvents(t *testing.T) {
 			}
 		case core.KindStepEnd:
 			step := payloadOf[core.StepEnd](t, event)
-			if step.Provider != "claude-code" || step.Usage.InputTokens != 100 || step.Usage.OutputTokens != 20 || step.Usage.CachedInputTokens != 60 {
+			if step.Provider != "claude-code" || step.Usage.InputTokens != 100 || step.Usage.OutputTokens != 20 || step.Usage.CachedInputTokens != 60 ||
+				step.ContextTokens != 120 || step.ContextWindow != 200000 {
 				t.Fatalf("step/end = %+v", step)
 			}
 		case core.KindTurnEnd:

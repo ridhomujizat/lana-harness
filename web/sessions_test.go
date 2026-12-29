@@ -1112,6 +1112,113 @@ func TestSessionUsageIncludesCachedTokens(t *testing.T) {
 	assertAuthError(t, rr, http.StatusNotFound, "not_found")
 }
 
+// fakeWindowBackend adds the contextWindower port to the in-memory backend.
+type fakeWindowBackend struct {
+	*fakeWebBackend
+	window, compactAt int64
+	calls             int
+}
+
+func (b *fakeWindowBackend) ContextWindow(context.Context, string) (int64, int64, error) {
+	b.calls++
+	return b.window, b.compactAt, nil
+}
+
+// A step/end that reported its own context size and window comes from an
+// external runtime: the meter uses them and lana's compaction trigger does not
+// apply. A later native step returns to the summed usage and the backend's
+// window; an old log without the fields behaves as before.
+func TestSessionUsageContextWindow(t *testing.T) {
+	type eventSpec struct {
+		kind    string
+		payload string
+	}
+	cases := []struct {
+		name              string
+		events            []eventSpec
+		wantContextTokens int64
+		wantWindow        int64
+		wantCompactAt     int64
+		wantInput         int64
+		wantBackendCalls  int
+	}{
+		{
+			name: "external step",
+			events: []eventSpec{
+				{core.KindStepEnd, `{"v":1,"step":1,"usage":{"input_tokens":678304,"output_tokens":100},"context_tokens":80000,"context_window":1000000}`},
+			},
+			wantContextTokens: 80000,
+			wantWindow:        1000000,
+			wantCompactAt:     0,
+			wantInput:         678304,
+			wantBackendCalls:  0,
+		},
+		{
+			name: "later native step",
+			events: []eventSpec{
+				{core.KindStepEnd, `{"v":1,"step":1,"usage":{"input_tokens":678304,"output_tokens":100},"context_tokens":80000,"context_window":1000000}`},
+				{core.KindStepEnd, `{"v":1,"step":2,"usage":{"input_tokens":500,"output_tokens":50}}`},
+			},
+			wantContextTokens: 550,
+			wantWindow:        200000,
+			wantCompactAt:     150000,
+			wantInput:         678804,
+			wantBackendCalls:  1,
+		},
+		{
+			name: "old log",
+			events: []eventSpec{
+				{core.KindStepEnd, `{"v":1,"step":1,"usage":{"input_tokens":500,"output_tokens":50}}`},
+			},
+			wantContextTokens: 550,
+			wantWindow:        200000,
+			wantCompactAt:     150000,
+			wantInput:         500,
+			wantBackendCalls:  1,
+		},
+		{
+			name: "compaction summary after external step",
+			events: []eventSpec{
+				{core.KindStepEnd, `{"v":1,"step":1,"usage":{"input_tokens":678304,"output_tokens":100},"context_tokens":80000,"context_window":1000000}`},
+				{core.KindCompactionSummary, `{"v":1,"summary":"s","tokens_after":40000}`},
+			},
+			wantContextTokens: 40000,
+			wantWindow:        1000000,
+			wantCompactAt:     0,
+			wantInput:         678304,
+			wantBackendCalls:  0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			base := newFakeWebBackend()
+			info := base.addSession(core.SessionInfo{ID: id.New(), Channel: "web", Agent: "coder", LastSeq: int64(len(tc.events)), CreatedAt: 1000, UpdatedAt: 2000})
+			for i, ev := range tc.events {
+				base.events[info.ID] = append(base.events[info.ID], core.SessionEvent{
+					SessionID: info.ID, Seq: int64(i + 1), Kind: ev.kind, TurnID: "t1", CreatedAt: 1600, Payload: json.RawMessage(ev.payload),
+				})
+			}
+			backend := &fakeWindowBackend{fakeWebBackend: base, window: 200000, compactAt: 150000}
+			s, cookie, _ := newLoggedInSessionServer(t, backend)
+
+			rr := serveAuth(s, sessionTestRequest(http.MethodGet, "/v1/sessions/"+info.ID+"/usage", "", cookie, ""))
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %q", rr.Code, rr.Body.String())
+			}
+			var usage sessionUsageResponse
+			if err := json.Unmarshal(rr.Body.Bytes(), &usage); err != nil {
+				t.Fatalf("body %q: %v", rr.Body.String(), err)
+			}
+			if usage.ContextTokens != tc.wantContextTokens || usage.ContextWindow != tc.wantWindow ||
+				usage.CompactAt != tc.wantCompactAt || usage.InputTokens != tc.wantInput ||
+				backend.calls != tc.wantBackendCalls {
+				t.Fatalf("usage = %+v, backend calls = %d, want context %d window %d compact %d input %d calls %d",
+					usage, backend.calls, tc.wantContextTokens, tc.wantWindow, tc.wantCompactAt, tc.wantInput, tc.wantBackendCalls)
+			}
+		})
+	}
+}
+
 func TestSessionUsageBreakdown(t *testing.T) {
 	backend := newFakeWebBackend()
 	info := backend.addSession(core.SessionInfo{ID: id.New(), Channel: "web", Agent: "coder", LastSeq: 5, CreatedAt: 1000, UpdatedAt: 2000})

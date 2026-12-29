@@ -1011,3 +1011,33 @@ func TestCompactRetriesWithSmallerSpanOnMaxTokens(t *testing.T) {
 		t.Fatalf("RetainedFromSeq (%d) must be after UptoSeq (%d)", saved.RetainedFromSeq, saved.UptoSeq)
 	}
 }
+
+// estimateTokens anchors on the reported context size of the newest step when
+// there is one, and on the summed usage otherwise. A step with context tokens
+// and zero input tokens (an interrupted turn) is measured too.
+func TestEstimateTokensContextTokens(t *testing.T) {
+	cases := []struct {
+		name string
+		step core.StepEnd
+		want int64
+	}{
+		{"context preferred", core.StepEnd{V: 1, Step: 1, Usage: core.Usage{InputTokens: 678304, OutputTokens: 100}, ContextTokens: 80000}, 80000},
+		{"interrupted context", core.StepEnd{V: 1, Step: 1, ContextTokens: 80000}, 80000},
+		{"summed usage", core.StepEnd{V: 1, Step: 1, Usage: core.Usage{InputTokens: 100, OutputTokens: 20}}, 120},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			payload, err := json.Marshal(tc.step)
+			if err != nil {
+				t.Fatal(err)
+			}
+			events := []core.SessionEvent{
+				{Seq: 1, Kind: core.KindStepStart, Payload: json.RawMessage(`{"v":1,"step":1}`)},
+				{Seq: 2, Kind: core.KindStepEnd, Payload: payload},
+			}
+			if got := estimateTokens(events, core.CompactRequest{}, nil, nil); got != tc.want {
+				t.Fatalf("estimateTokens = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

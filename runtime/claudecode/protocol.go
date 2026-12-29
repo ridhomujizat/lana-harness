@@ -48,6 +48,7 @@ type streamEvent struct {
 			Text     string `json:"text"`
 			Thinking string `json:"thinking"`
 		} `json:"delta"`
+		Usage *resultUsage `json:"usage"`
 	} `json:"event"`
 }
 
@@ -66,6 +67,7 @@ type assistantLine struct {
 	Message struct {
 		Model   string         `json:"model"`
 		Content []contentBlock `json:"content"`
+		Usage   *resultUsage   `json:"usage"`
 	} `json:"message"`
 	// Error is set on synthetic error messages, for example
 	// "authentication_failed" when Claude Code is not logged in.
@@ -101,7 +103,8 @@ type resultUsage struct {
 }
 
 type modelUsage struct {
-	CostUSD float64 `json:"costUSD"`
+	CostUSD       float64 `json:"costUSD"`
+	ContextWindow int64   `json:"contextWindow"`
 }
 
 // resultLine ends a turn. total_cost_usd is cumulative for the Claude session;
@@ -251,11 +254,16 @@ type mapper struct {
 	// skipped is the usage of the results that did not end this turn.
 	skipped     core.Usage
 	skippedCost float64
+	// contextTokens is the size of the latest main-agent API call (all its
+	// input plus its output), and contextModel the model that call named.
+	contextTokens int64
+	contextModel  string
 }
 
 // skipResult drops a result that ended another turn of Claude Code and not
 // this one. Its usage counts for this turn, its errors do not.
 func (m *mapper) skipResult(res *resultLine) {
+	// Only the usage and cost carry over; the context stays the latest call's.
 	ev := m.usageEvent(res)
 	m.skipped, m.skippedCost = ev.Usage, ev.CostUSD
 	m.authFailed, m.apiError = false, ""
@@ -310,19 +318,24 @@ func (m *mapper) handle(line []byte) lineResult {
 			return lineResult{}
 		}
 		var ev streamEvent
-		if json.Unmarshal(line, &ev) != nil || ev.Event.Type != "content_block_delta" {
+		if json.Unmarshal(line, &ev) != nil {
 			return lineResult{}
 		}
-		switch ev.Event.Delta.Type {
-		case "text_delta":
-			if ev.Event.Delta.Text != "" {
-				m.content = true
-				m.emit(core.RuntimeEvent{Kind: core.RuntimeTextDelta, Text: ev.Event.Delta.Text})
-			}
-		case "thinking_delta":
-			if ev.Event.Delta.Thinking != "" {
-				m.content = true
-				m.emit(core.RuntimeEvent{Kind: core.RuntimeThinkingDelta, Text: ev.Event.Delta.Thinking})
+		switch ev.Event.Type {
+		case "message_delta":
+			m.setContext(ev.Event.Usage)
+		case "content_block_delta":
+			switch ev.Event.Delta.Type {
+			case "text_delta":
+				if ev.Event.Delta.Text != "" {
+					m.content = true
+					m.emit(core.RuntimeEvent{Kind: core.RuntimeTextDelta, Text: ev.Event.Delta.Text})
+				}
+			case "thinking_delta":
+				if ev.Event.Delta.Thinking != "" {
+					m.content = true
+					m.emit(core.RuntimeEvent{Kind: core.RuntimeThinkingDelta, Text: ev.Event.Delta.Thinking})
+				}
 			}
 		}
 	case "assistant":
@@ -407,6 +420,10 @@ func (m *mapper) handleAssistant(line []byte) {
 		m.apiError = strings.Join(text, "\n")
 		return
 	}
+	if msg.Message.Model != "" {
+		m.contextModel = msg.Message.Model
+	}
+	m.setContext(msg.Message.Usage)
 	var text []string
 	var calls []core.RuntimeEvent
 	for _, b := range msg.Message.Content {
@@ -536,9 +553,76 @@ func unixTime(sec int64) time.Time {
 	return time.Unix(sec, 0).UTC()
 }
 
+// setContext records the context size of the latest main-agent API call: all
+// its input plus its output. A usage with no input is ignored, and the latest
+// call replaces the earlier value rather than summing into it.
+func (m *mapper) setContext(u *resultUsage) {
+	if u == nil {
+		return
+	}
+	input := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
+	if input <= 0 {
+		return
+	}
+	m.contextTokens = input + u.OutputTokens
+}
+
+// stripContextSuffix removes a "[...]" suffix from a model key, such as
+// "claude-opus-5[1m]".
+func stripContextSuffix(model string) string {
+	if i := strings.IndexByte(model, '['); i > 0 {
+		return model[:i]
+	}
+	return model
+}
+
+// modelWindow returns the context window of model in usage, trying an exact
+// key match first, then both sides with any "[...]" suffix removed.
+func modelWindow(usage map[string]modelUsage, model string) (int64, bool) {
+	if model == "" {
+		return 0, false
+	}
+	if mu, ok := usage[model]; ok {
+		return mu.ContextWindow, true
+	}
+	base := stripContextSuffix(model)
+	for key, mu := range usage {
+		if stripContextSuffix(key) == base {
+			return mu.ContextWindow, true
+		}
+	}
+	return 0, false
+}
+
+// contextWindow resolves the main model's context window from the result's
+// model maps: the remembered model, else the process model, else the only
+// entry when the map has exactly one. It returns zero when nothing matches and
+// never picks a subagent's model when several entries exist.
+func (m *mapper) contextWindow(res *resultLine) int64 {
+	for _, usage := range []map[string]modelUsage{res.SinceLast, res.ModelUsage} {
+		if len(usage) == 0 {
+			continue
+		}
+		if window, ok := modelWindow(usage, m.contextModel); ok {
+			return window
+		}
+		if window, ok := modelWindow(usage, m.proc.model); ok {
+			return window
+		}
+		if len(usage) == 1 {
+			for _, mu := range usage {
+				return mu.ContextWindow
+			}
+		}
+	}
+	return 0
+}
+
 // usageEvent builds the usage event of a result. lana's InputTokens counts all
 // prompt tokens, so Claude's uncached, cache-write, and cache-read input tokens
-// are summed; CachedInputTokens is the cache-read part.
+// are summed; CachedInputTokens is the cache-read part. ContextTokens and
+// ContextWindow carry the size of the latest main-agent call and the model's
+// window, not a sum over the turn's calls.
 func (m *mapper) usageEvent(res *resultLine) core.RuntimeEvent {
 	u := res.Usage
 	cost := 0.0
@@ -569,6 +653,7 @@ func (m *mapper) usageEvent(res *resultLine) core.RuntimeEvent {
 			CachedInputTokens: m.skipped.CachedInputTokens + u.CacheReadInputTokens,
 		},
 		CostUSD: m.skippedCost + cost, Model: model, DurationMS: res.DurationMS,
+		ContextTokens: m.contextTokens, ContextWindow: m.contextWindow(res),
 	}
 }
 
