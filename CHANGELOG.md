@@ -29,6 +29,8 @@ but their config keys, events, and tools may still change between betas.
   short chat could look full. An older chat shows the right size after its next turn.
 - Command Code no longer stops a task step after 100 turns.
 - A change of one task limit no longer clears the limit for the longest run.
+- A change made just as a page opened its live connection could be missed. The connection now watches before it reports
+  that it is open.
 
 ## [0.7.0-beta.3] - 2026-12-29
 

@@ -92,12 +92,11 @@ func (s *Server) handleSessionStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
 
-	// Subscribe before the first status and the replay, so a turn that starts
-	// once the client sees the stream is open is not missed. Frames are
-	// best-effort; the log poll below is the source of truth.
+	// Subscribe, take the title baseline, and read the replay page before the
+	// header is written and flushed, so a turn that starts once the client
+	// sees the stream is open is replayed whole before its live text frames.
+	// Frames are best-effort; the log poll below is the source of truth.
 	sub, err := backend.Subscribe(r.Context(), id)
 	if err != nil {
 		s.logger.Warn("web: stream subscribe", "session", id, "error", err)
@@ -105,15 +104,25 @@ func (s *Server) handleSessionStream(w http.ResponseWriter, r *http.Request) {
 	if sub != nil {
 		defer sub.Close()
 	}
-	lastStatus := statusFromHolder(holder, running)
-	if err := writeSSE(w, flusher, "status", "", lastStatus); err != nil {
-		return
-	}
 	// REQ-TTL-011: the poll below sends a "title" event when the title, its
 	// source, or the pending flag changes, so an open page shows the
 	// automatic title when it arrives.
 	titlePort := s.titleBackend()
 	lastTitle := titleJSON{Title: session.Title, TitleSource: session.TitleSource, TitlePending: s.titlePending(id)}
+	lastSeq := fromSeq
+	page, err := backend.Events(r.Context(), id, lastSeq)
+	if err != nil {
+		s.logger.Warn("web: stream replay", "session", id, "error", err)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	lastStatus := statusFromHolder(holder, running)
+	if err := writeSSE(w, flusher, "status", "", lastStatus); err != nil {
+		return
+	}
 
 	// Subscribe to approvals before replaying the open ones so a request that
 	// opens during the handshake is not missed. The resolver lets a child
@@ -159,13 +168,7 @@ func (s *Server) handleSessionStream(w http.ResponseWriter, r *http.Request) {
 		go pumpFrames(r.Context(), sub, frames)
 	}
 
-	lastSeq := fromSeq
 	chat := chatView(r)
-	page, err := backend.Events(r.Context(), id, lastSeq)
-	if err != nil {
-		s.logger.Warn("web: stream replay", "session", id, "error", err)
-		return
-	}
 	if err := writeEventLines(w, flusher, page.Events, &lastSeq, chat); err != nil {
 		return
 	}

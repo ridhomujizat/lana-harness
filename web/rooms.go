@@ -1464,11 +1464,13 @@ func (s *Server) handleRoomsStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
 
 	events, unsubscribe := s.roomHub.subscribe(rows)
 	defer unsubscribe()
+
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
 	// A new subscriber first gets the full list (API-ROOM-005).
 	if err := writeSSE(w, flusher, "rooms", "", roomsResponse{Rooms: rows}); err != nil {
 		return

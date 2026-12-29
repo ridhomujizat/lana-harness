@@ -713,11 +713,12 @@ func (s *Server) handleWorkflowStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
 
 	changes, unsubscribe := backend.Subscribe()
 	defer unsubscribe()
+
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
 
 	heartbeat := time.NewTicker(s.heartbeatInterval())
 	defer heartbeat.Stop()
