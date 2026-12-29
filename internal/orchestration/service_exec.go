@@ -926,7 +926,16 @@ func (s *Service) runLocalNodeAttempt(
 	s.liveAttempts[att.ID] = live
 	s.liveMu.Unlock()
 
-	status, waitErr := adapter.Wait(runCtx, handle)
+	limit := settings.Limits.MaxRuntimeSeconds
+	limited := limit > 0 && !linked && !att.ReusedSourceSession
+	waitCtx := runCtx
+	cancelWait := func() {}
+	if limited {
+		waitCtx, cancelWait = context.WithTimeout(runCtx, time.Duration(limit)*time.Second)
+	}
+	status, waitErr := adapter.Wait(waitCtx, handle)
+	timedOut := limited && waitCtx.Err() == context.DeadlineExceeded
+	cancelWait()
 	closeLog() // Store the last line before the attempt shows as ended.
 	if waitErr != nil {
 		if runCtx.Err() != nil {
@@ -938,7 +947,16 @@ func (s *Service) runLocalNodeAttempt(
 			// Daemon shutting down — leave attempt running for startup reconciliation!
 			return
 		}
-		if node.SideEffectRisk {
+		if timedOut {
+			_ = adapter.Stop(context.Background(), handle)
+			s.waitStopped(adapter, handle)
+			message := fmt.Sprintf("Stopped after %s, the longest run of one step in the task settings", runtimeLimitWords(limit))
+			if node.SideEffectRisk {
+				status = ExecutionStatus{State: "uncertain", Uncertain: true, Code: CodeRunTimeLimit, Error: message}
+			} else {
+				status = ExecutionStatus{State: "failed", Code: CodeRunTimeLimit, Error: message}
+			}
+		} else if node.SideEffectRisk {
 			status = ExecutionStatus{State: "uncertain", Uncertain: true, Error: RedactSensitive(waitErr.Error())}
 		} else {
 			status = ExecutionStatus{State: "failed", Error: RedactSensitive(waitErr.Error())}
@@ -2784,6 +2802,24 @@ func (s *Service) stopLiveAttempt(ctx context.Context, attemptID string) {
 	s.liveMu.Unlock()
 	if live != nil && live.done != nil {
 		_ = live.adapter.Stop(ctx, live.handle)
+	}
+}
+
+// runtimeLimitWords writes a run limit in seconds as words for an error text.
+func runtimeLimitWords(seconds int) string {
+	count := func(n int, unit string) string {
+		if n == 1 {
+			return fmt.Sprintf("1 %s", unit)
+		}
+		return fmt.Sprintf("%d %ss", n, unit)
+	}
+	switch {
+	case seconds%3600 == 0:
+		return count(seconds/3600, "hour")
+	case seconds%60 == 0:
+		return count(seconds/60, "minute")
+	default:
+		return count(seconds, "second")
 	}
 }
 

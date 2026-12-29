@@ -16,6 +16,12 @@ export interface Presence {
   label: string;
   since: number;
   session_id: string;
+  /* Spec 94: the project of the session in session_id ("" = not in a project). */
+  project?: string;
+  /* Spec 94: the agent of the root session of the project chat (set with project). */
+  project_agent?: string;
+  /* Spec 94: the id of the root session of the project chat (set with project). */
+  project_session_id?: string;
 }
 
 /* One API-ROOM-001 row: an agent or a team with its live state. */
@@ -45,8 +51,6 @@ export interface RoomRow {
   cleared_at?: number;
   /* Spec 100: when it was pinned to the sidebar, 0 or absent when it is not. */
   pinned_at?: number;
-  /* Spec 94: the project of the room's newest top-level web session. */
-  project?: string;
   /* Spec 95: set only on rooms loaded from a linked online laptop. */
   device?: string;
   deviceName?: string;

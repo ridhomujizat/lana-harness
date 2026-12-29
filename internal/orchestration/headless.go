@@ -190,9 +190,11 @@ func (a *BuiltinCLIAdapter) headlessArgs(req ExecutionRequest) ([]string, error)
 			args = append(args, "--effort", effort)
 		}
 	}
+	// Command Code print mode stops after 100 turns by default and has no unlimited value.
+	const commandCodeMaxTurns = "1000000"
 	switch a.id {
 	case "command-code":
-		args = append(args, "--output-format", "json")
+		args = append(args, "--output-format", "json", "--max-turns", commandCodeMaxTurns)
 	case "antigravity":
 		args = append(args, "--output-format", "stream-json")
 	}

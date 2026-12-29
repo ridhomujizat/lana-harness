@@ -494,6 +494,7 @@ describe("Room open loads the log once (perf)", () => {
             channel: "web",
           },
         })}
+        project=""
       />
     );
 
@@ -519,7 +520,7 @@ describe("Room open loads the log once (perf)", () => {
       return { close: () => {} };
     });
 
-    render(<RoomView room={room({ name: "dana" })} />);
+    render(<RoomView room={room({ name: "dana" })} project="" />);
     await screen.findByText("hello");
 
     await waitFor(() => expect(fromSeqs.length).toBeGreaterThan(0));
@@ -545,7 +546,7 @@ describe("Entrance animation (perf)", () => {
       last_seq: 2,
     });
 
-    const { container } = render(<RoomView room={room({ name: "dana" })} />);
+    const { container } = render(<RoomView room={room({ name: "dana" })} project="" />);
     await screen.findByText("hello");
     await screen.findByText("world");
 
@@ -583,7 +584,7 @@ describe("Chat payload diet (view=chat)", () => {
       return { close: () => {} };
     });
 
-    render(<RoomView room={room({ name: "dana" })} />);
+    render(<RoomView room={room({ name: "dana" })} project="" />);
     await screen.findByText("hello");
 
     await waitFor(() => expect(views.length).toBeGreaterThan(0));
@@ -732,7 +733,7 @@ describe("Queued messages while a turn is running", () => {
       turn: "queued",
     });
 
-    const { container } = render(<RoomView room={room()} />);
+    const { container } = render(<RoomView room={room()} project="" />);
     await screen.findByText("first task");
     expect(handlers).not.toBeNull();
     act(() => {
@@ -806,7 +807,7 @@ describe("Queued messages while a turn is running", () => {
         })
     );
 
-    const { container } = render(<RoomView room={room()} />);
+    const { container } = render(<RoomView room={room()} project="" />);
     await screen.findByText("first task");
     act(() => {
       handlers?.onStatus?.({ turn_running: true });
@@ -841,7 +842,7 @@ describe("Queued messages while a turn is running", () => {
       turn: "queued",
     });
 
-    const { container } = render(<RoomView room={room()} />);
+    const { container } = render(<RoomView room={room()} project="" />);
     await screen.findByText("hello");
 
     const input = screen.getByPlaceholderText("Message dana…");

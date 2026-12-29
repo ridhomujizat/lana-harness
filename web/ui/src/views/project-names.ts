@@ -51,8 +51,9 @@ export function useProjectNames(rows: RoomRow[]): (row: RoomRow) => string {
   const needKey = useMemo(() => {
     const pairs = new Set<string>();
     for (const row of rows) {
-      if (row.project) {
-        pairs.add((row.device || "") + "\0" + row.project);
+      const project = row.presence ? row.presence.project || "" : "";
+      if (project) {
+        pairs.add((row.device || "") + "\0" + project);
       }
     }
     return Array.from(pairs).sort().join("\n");
@@ -102,10 +103,11 @@ export function useProjectNames(rows: RoomRow[]): (row: RoomRow) => string {
   }, [needKey]);
 
   return (row: RoomRow) => {
-    if (!row.project) {
+    const project = row.presence ? row.presence.project || "" : "";
+    if (!project) {
       return "";
     }
     const names = namesByDevice.get(row.device || "");
-    return names ? names[row.project] || "" : "";
+    return names ? names[project] || "" : "";
   };
 }

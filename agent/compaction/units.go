@@ -209,13 +209,14 @@ func pruneIndex(events []core.SessionEvent) (map[string]string, error) {
 }
 
 // estimateTokens estimates the request size. With a usable step/end after the
-// latest compaction it anchors on that step's real usage and adds the chars of
-// the model surface the measured request did not include. The measured surface
-// is rebuilt from the events that existed when that request was sent, so the
-// newest step's tool results are counted once and later prunes relieve the
-// estimate exactly as core.DeriveMessages applies them to the turn request.
-// Without usage it falls back to a char estimate of system, tools, and messages
-// (REQ-LTC-010, REQ-LTC-012).
+// latest compaction it anchors on that step's real usage or the context size
+// an external runtime reported, and adds the chars of the model surface the
+// measured request did not include. The measured surface is rebuilt from the
+// events that existed when that request was sent, so the newest step's tool
+// results are counted once and later prunes relieve the estimate exactly as
+// core.DeriveMessages applies them to the turn request. Without usage it falls
+// back to a char estimate of system, tools, and messages (REQ-LTC-010,
+// REQ-LTC-012).
 func estimateTokens(events []core.SessionEvent, req core.CompactRequest, derived []core.Message, _ map[string]string) int64 {
 	sumSeq := int64(0)
 	for _, event := range events {
@@ -224,6 +225,7 @@ func estimateTokens(events []core.SessionEvent, req core.CompactRequest, derived
 		}
 	}
 	var usage core.Usage
+	var contextTokens int64
 	var stepStartSeq, stepSeq int64
 	start := int64(0)
 	for _, event := range events {
@@ -238,8 +240,9 @@ func estimateTokens(events []core.SessionEvent, req core.CompactRequest, derived
 			if json.Unmarshal(event.Payload, &payload) != nil {
 				continue
 			}
-			if payload.Usage.InputTokens > 0 {
+			if payload.Usage.InputTokens > 0 || payload.ContextTokens > 0 {
 				usage = payload.Usage
+				contextTokens = payload.ContextTokens
 				stepSeq = event.Seq
 				stepStartSeq = start
 			}
@@ -248,7 +251,11 @@ func estimateTokens(events []core.SessionEvent, req core.CompactRequest, derived
 	if stepSeq > 0 {
 		covered := measuredSurfaceChars(events, stepStartSeq, stepSeq)
 		delta := int64(messagesChars(derived)) - covered
-		return usage.InputTokens + usage.OutputTokens + delta/4
+		base := usage.InputTokens + usage.OutputTokens
+		if contextTokens > 0 {
+			base = contextTokens
+		}
+		return base + delta/4
 	}
 	chars := int64(len(req.System)) + int64(len(toolsJSON(req.Tools))) + int64(messagesChars(derived))
 	return chars / 4

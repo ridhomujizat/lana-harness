@@ -18,7 +18,7 @@ func ids(events []Event) (out []string) {
 	}
 	return out
 }
-func reply(session, turn string) Event { return Reply("coder", "Fix bug", session, turn, "Done.") }
+func reply(session, turn string) Event { return Reply("coder", "Fix bug", session, turn, "Done.", "") }
 
 func TestBusPublishAssignsIDsAndFansOut(t *testing.T) {
 	clock := newClock()
@@ -138,7 +138,7 @@ func TestBusSlowSubscriberDoesNotBlock(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		for i := 0; i < subscriberBuffer*3; i++ {
-			bus.Publish(Reply("a", "", "s", strings.Repeat("x", i+1), "hi"))
+			bus.Publish(Reply("a", "", "s", strings.Repeat("x", i+1), "hi", ""))
 		}
 		close(done)
 	}()
@@ -188,7 +188,7 @@ func TestExcerptCutsAtWordWithEllipsis(t *testing.T) {
 }
 
 func TestEventMapping(t *testing.T) {
-	r := Reply("coder", "", "s1", "t1", "**Done** — see [PR](http://x)\n\n```\nlog\n```")
+	r := Reply("coder", "", "s1", "t1", "**Done** — see [PR](http://x)\n\n```\nlog\n```", "")
 	if r.Title != "coder · New chat" || r.Body != "Done — see PR [code]" || r.URL != "#/chats/coder" || r.Thread != "s1" {
 		t.Fatalf("reply = %+v", r)
 	}
@@ -277,8 +277,19 @@ func TestChatURL(t *testing.T) {
 			t.Errorf("ChatURL(%q) = %q, want %q", c.agent, got, c.want)
 		}
 	}
-	if got := Reply("my agent/one", "t", "s", "turn", "x").URL; got != "#/chats/my%20agent%2Fone" {
+	if got := Reply("my agent/one", "t", "s", "turn", "x", "").URL; got != "#/chats/my%20agent%2Fone" {
 		t.Errorf("reply URL = %q", got)
+	}
+}
+
+func TestReplyProjectURL(t *testing.T) {
+	got := Reply("my agent/one", "t", "s 1/2", "turn", "x", "p 1/x").URL
+	want := "#/projects/p%201%2Fx/chats/my%20agent%2Fone?session=s+1%2F2"
+	if got != want {
+		t.Fatalf("project reply URL = %q, want %q", got, want)
+	}
+	if got := Reply("coder", "t", "s1", "turn", "x", "").URL; got != "#/chats/coder" {
+		t.Fatalf("no-project reply URL = %q, want #/chats/coder", got)
 	}
 }
 

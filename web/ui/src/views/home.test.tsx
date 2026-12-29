@@ -206,6 +206,28 @@ describe("Home feed (plan step 4)", () => {
     expect(screen.getByText("3 things need your decision.")).toBeTruthy();
   });
 
+  it("links a waiting agent in a project to its project session", async () => {
+    setRooms([
+      room({
+        name: "dana",
+        presence: {
+          state: "waiting",
+          label: "Waiting for your answer",
+          since: Date.now(),
+          session_id: "s_proj",
+          project: "postmen",
+        },
+      }),
+    ]);
+
+    render(<HomePage />);
+
+    const link = await screen.findByRole("link", { name: "Review →" });
+    expect(link.getAttribute("href")).toBe(
+      "#/projects/postmen/chats/dana?session=s_proj"
+    );
+  });
+
   it("renders the working list, recent results and the month's usage estimate", async () => {
     const now = Date.now();
     setRooms([

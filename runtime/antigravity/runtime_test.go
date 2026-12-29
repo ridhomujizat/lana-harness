@@ -519,6 +519,47 @@ func TestEventMapping(t *testing.T) {
 	}
 }
 
+// The usage event carries the latest usage_update's context size and window
+// alongside the turn's Usage values, or zero when no usage_update came.
+func TestUsageContext(t *testing.T) {
+	cases := []struct {
+		name        string
+		fixture     string
+		model       string
+		wantContext int64
+		wantWindow  int64
+		wantInput   int64
+		wantOutput  int64
+		wantCached  int64
+	}{
+		{"turn1", "acp_turn1.jsonl", "gemini-3.8-flash-low", 11434, 1048576, 15469, 117, 17908},
+		{"no usage update", "acp_twoturn.jsonl", "", 0, 0, 1, 1, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, tc.fixture, Options{})
+			turn := h.turn("s1")
+			turn.Config.Model = tc.model
+			turn.Approve = func(context.Context, core.RuntimeApproval) (bool, string) { return true, "" }
+			events, err := h.run(context.Background(), turn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var usage *core.RuntimeEvent
+			for i := range events {
+				if events[i].Kind == core.RuntimeUsage {
+					usage = &events[i]
+				}
+			}
+			if usage == nil || usage.ContextTokens != tc.wantContext || usage.ContextWindow != tc.wantWindow ||
+				usage.Usage.InputTokens != tc.wantInput || usage.Usage.OutputTokens != tc.wantOutput || usage.Usage.CachedInputTokens != tc.wantCached {
+				t.Fatalf("usage = %+v, want context %d window %d in/out/cached %d/%d/%d",
+					usage, tc.wantContext, tc.wantWindow, tc.wantInput, tc.wantOutput, tc.wantCached)
+			}
+		})
+	}
+}
+
 // AC-AGY-009: approval allow answers with the allow_once option; deny with
 // reject_once. Both find the option by kind.
 func TestApprovalAllowDeny(t *testing.T) {

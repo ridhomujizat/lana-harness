@@ -487,7 +487,7 @@ describe("Round 11 multi-device regressions", () => {
       });
 
       const { unmount } = render(
-        <RoomView room={makeRoom({ name: "dana", device: DEVICE_ID, deviceName: DEVICE_NAME })} />
+        <RoomView room={makeRoom({ name: "dana", device: DEVICE_ID, deviceName: DEVICE_NAME })} project="" />
       );
       await waitFor(() => {
         expect(openStream).toHaveBeenCalledWith("s_peer", expect.objectContaining({ device: DEVICE_ID }));
@@ -500,7 +500,7 @@ describe("Round 11 multi-device regressions", () => {
         segments: [makeSegment({ session_id: "s_local" })],
         has_more: false,
       });
-      render(<RoomView room={makeRoom({ name: "dana" })} />);
+      render(<RoomView room={makeRoom({ name: "dana" })} project="" />);
       await waitFor(() => {
         expect(reportPresence).toHaveBeenCalledWith("s_local", true);
       });

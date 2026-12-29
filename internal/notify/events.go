@@ -71,12 +71,17 @@ func WorkflowThread(workflowID, runID string) string {
 }
 
 // Reply is the event of an agent reply: "<agent> · <session title>" over the
-// excerpt of the final assistant text. It opens the agent's chat page. turnID
-// dedupes the publish.
-func Reply(agent, sessionTitle, sessionID, turnID, text string) Event {
+// excerpt of the final assistant text. It opens the project chat when project
+// is non-empty, else the agent's chat page. turnID dedupes the publish.
+func Reply(agent, sessionTitle, sessionID, turnID, text, project string) Event {
 	title := strings.TrimSpace(sessionTitle)
 	if title == "" {
 		title = NewChatTitle
+	}
+	target := ChatURL(agent)
+	if project != "" {
+		target = "#/projects/" + url.PathEscape(project) + "/chats/" + url.PathEscape(agent) +
+			"?session=" + url.QueryEscape(sessionID)
 	}
 	return Event{
 		Kind:      KindReply,
@@ -84,7 +89,7 @@ func Reply(agent, sessionTitle, sessionID, turnID, text string) Event {
 		Agent:     agent,
 		Title:     joinTitle(agentLabel(agent), OneLine(title, titlePartMax)),
 		Body:      Excerpt(text, ReplyMax),
-		URL:       ChatURL(agent),
+		URL:       target,
 		Thread:    sessionID,
 		Key:       "reply:" + sessionID + ":" + turnID,
 	}

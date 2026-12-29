@@ -360,6 +360,7 @@ const ERROR_TEXT: Record<string, string> = {
   quota_exhausted: "The agent has no quota left",
   connection_lost: "The connection to the agent was lost",
   timeout: "It took too long",
+  run_time_limit: "It ran longer than one step may",
   interrupted: "It was interrupted",
   uncertain: "It is not known how it ended",
   worker_failed: "The agent could not finish the work",

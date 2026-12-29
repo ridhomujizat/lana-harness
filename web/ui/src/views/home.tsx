@@ -14,6 +14,7 @@ import {
   workflowDecisions,
 } from "./decisions";
 import { roomKey, roomNeedsYou, useRooms } from "./presence";
+import { projectChatLink } from "./project-chat-link";
 import { LaptopChip } from "../components/laptop-chip";
 import { money } from "./usage-page";
 
@@ -286,7 +287,7 @@ export function HomePage() {
         where: "Chats",
         label: presenceDecisionLabel(row.presence.label, row.presence.state),
         timing: waitingSince(row.presence.since),
-        href: "#/chats/" + encodeURIComponent(rk),
+        href: projectChatLink(row) || "#/chats/" + encodeURIComponent(rk),
         ...(row.device ? { device: row.device } : {}),
         ...(row.deviceName ? { deviceName: row.deviceName } : {}),
       });

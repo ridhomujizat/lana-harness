@@ -1438,6 +1438,8 @@ export function normalizeSettings(value: unknown): OrchestrationSettings {
   for (const [key, v] of Object.entries(rec(r.limits))) {
     if (typeof v === "number" || v === null) limits[key] = v;
   }
+  /* 0 is no limit here, so the field shows empty with its placeholder. */
+  if (limits.max_runtime_seconds === 0) limits.max_runtime_seconds = null;
   const git: Record<string, string | boolean> = {};
   for (const [key, v] of Object.entries(rec(r.git))) {
     if (typeof v === "string" || typeof v === "boolean") git[key] = v;

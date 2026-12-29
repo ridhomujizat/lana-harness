@@ -228,11 +228,11 @@ func (a calendarActions) AgentExists(name string) bool {
 	return ok
 }
 
-// AgentPrompt runs one turn of agent in its room: the newest top-level owner
-// web session of the agent, created when there is none (spec #32,
-// API-ROOM-003). The prompt starts with "Calendar · <title>" so the room shows
-// where it came from. When a turn already runs in the room the prompt is
-// queued in its inbox. It blocks until the turn ends.
+// AgentPrompt runs one turn of agent in its room: the newest top-level
+// no-project owner web session of the agent, created when there is none
+// (spec #32, API-ROOM-003). The prompt starts with "Calendar · <title>" so the
+// room shows where it came from. When a turn already runs in the room the
+// prompt is queued in its inbox. It blocks until the turn ends.
 func (a calendarActions) AgentPrompt(ctx context.Context, agentName, prompt, title string) (string, error) {
 	rt := a.rt
 	// REQ-CCR-007, AC-CCR-008, REQ-AGY-008: Claude Code and Antigravity run
@@ -289,9 +289,9 @@ func (a calendarActions) SendMessage(ctx context.Context, target, text string) e
 	}
 }
 
-// roomSession returns the room session of an agent: its newest top-level web
-// session of the owner, or a new one (spec #32, the web rooms' current
-// session). A new session gets title as its fixed title (spec 40,
+// roomSession returns the room session of an agent: its newest top-level
+// no-project web session of the owner, or a new one (spec #32, the web rooms'
+// current session). A new session gets title as its fixed title (spec 40,
 // REQ-TTL-007); an existing one keeps its title.
 func (rt *Runtime) roomSession(ctx context.Context, agentName, title string) (core.SessionInfo, error) {
 	if err := rt.closedError(); err != nil {
@@ -304,6 +304,7 @@ func (rt *Runtime) roomSession(ctx context.Context, agentName, title string) (co
 		Channel:      calendarRoomChannel,
 		Address:      calendarRoomAddress,
 		TopLevelOnly: true,
+		NoProject:    true,
 		Limit:        1,
 	})
 	if err != nil {

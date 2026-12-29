@@ -432,6 +432,10 @@ func (s *Service) loadOrDefaultSettings(ctx context.Context, scope Scope) (Scope
 		if st.Sources == nil {
 			st.Sources = map[string]string{}
 		}
+		// An older document without the key gets the default. A stored 0 stays 0.
+		if st.Limits.MaxRuntimeSeconds == 0 && !st.Limits.clearRuntime {
+			st.Limits.MaxRuntimeSeconds = DefaultMaxRuntimeSeconds
+		}
 		if len(st.DefaultStages) == 0 && scope.Kind == ScopeWorkbench {
 			st.DefaultStages = DefaultBoardStages()
 		}
@@ -641,7 +645,14 @@ func (s *Service) PatchSettings(ctx context.Context, scope Scope, actor string, 
 		if lim.MaxHandoffs > 0 {
 			cur.Limits.MaxHandoffs = lim.MaxHandoffs
 		}
-		cur.Limits.MaxRuntimeSeconds = lim.MaxRuntimeSeconds
+		switch { // Without a word about it an older limit stays.
+		case lim.MaxRuntimeSeconds > 0:
+			cur.Limits.MaxRuntimeSeconds = lim.MaxRuntimeSeconds
+			cur.Limits.clearRuntime = false
+		case lim.clearRuntime:
+			cur.Limits.MaxRuntimeSeconds = 0
+			cur.Limits.clearRuntime = true
+		}
 		switch { // Without a word about it an older limit stays.
 		case lim.MaxTokens > 0:
 			cur.Limits.MaxTokens = lim.MaxTokens

@@ -7,6 +7,29 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.7.0-beta.4] - 2026-12-30
+
+### Added
+
+- One run of a task step stops after 3 hours. Lana keeps its files and goes on with the usual recovery. Change it under
+  Limits in the task settings, in hours; empty means no limit. It does not cover steps on a linked laptop or in your own
+  Workbench session.
+
+### Changed
+
+- Chatting with an agent in Chats and in a project now uses separate sessions. A message in Chats no longer continues a
+  project chat, and both can run at the same time. The last message, the unread count and Clear chat in Chats cover only
+  the chats outside projects. Workflow messages and calendar prompts go to the chat outside projects.
+- "Choose a project…" in a chat opens the agent's chat in that project. A reply notification from a project chat opens
+  that chat.
+
+### Fixed
+
+- The context meter of Claude Code and Antigravity chats shows the real size. It added up every call of a turn, so a
+  short chat could look full. An older chat shows the right size after its next turn.
+- Command Code no longer stops a task step after 100 turns.
+- A change of one task limit no longer clears the limit for the longest run.
+
 ## [0.7.0-beta.3] - 2026-12-29
 
 ### Added

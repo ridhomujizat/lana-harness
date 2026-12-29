@@ -176,7 +176,7 @@ func (f *replyFeeder) handle(ctx context.Context, event core.SessionEvent) {
 		if err != nil || !replySession(info) {
 			return
 		}
-		f.bus.Publish(notify.Reply(info.Agent, info.Title, info.ID, turnID, text))
+		f.bus.Publish(notify.Reply(info.Agent, info.Title, info.ID, turnID, text, info.Project))
 	}
 }
 

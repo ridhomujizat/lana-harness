@@ -3,6 +3,7 @@ package orchestration
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -433,5 +434,167 @@ func TestFinishedStepsSurviveARestart(t *testing.T) {
 	}
 	if stepOutputs(done)[0].ID != stepOutputs(before)[0].ID {
 		t.Fatal("the finished output was replaced")
+	}
+}
+
+func workerRuntimeService(t *testing.T, work func(ctx context.Context, r ExecutionRequest, try int) (ExecutionStatus, error)) (*Service, Scope, *stoppable) {
+	t.Helper()
+	var mu sync.Mutex
+	tries := 0
+	ad := &stoppable{ends: map[string]context.CancelFunc{}}
+	ad.fakeAdapter = newFakeAdapter("worker", fullCaps(false), func(ctx context.Context, r ExecutionRequest) (ExecutionStatus, error) {
+		mu.Lock()
+		tries++
+		try := tries
+		mu.Unlock()
+		return work(ctx, r, try)
+	})
+	reg := NewAdapterRegistry()
+	reg.Register(ad)
+	s := newTaskActionService(t, reg, true)
+	return s, taskActionScope(t, s), ad
+}
+
+func setRuntimeLimit(t *testing.T, s *Service, scope Scope, raw string) {
+	t.Helper()
+	var p SettingsPatch
+	if err := json.Unmarshal([]byte(`{"limits":{"max_runtime_seconds":`+raw+`}}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PatchSettings(t.Context(), scope, "owner", p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func startWorkerTask(t *testing.T, s *Service, scope Scope) {
+	t.Helper()
+	saveReviewB(t, s, Task{ID: "task", Title: "task", Scope: scope, ProjectID: scope.ProjectID, State: TaskQueued, StageID: StageInProgress, Revision: 1, PlanRevision: 1, Autonomy: AutonomyAuto, Coordinator: "worker", Plan: Plan{Revision: 1, Nodes: []PlanNode{workStep("a")}}})
+	s.DispatchReadyNodes(t.Context(), scope, "task")
+}
+
+func TestRunTimeLimitStopsTheRun(t *testing.T) {
+	var mu sync.Mutex
+	var ctxErr error
+	hasDeadline := false
+	s, scope, ad := workerRuntimeService(t, func(ctx context.Context, _ ExecutionRequest, try int) (ExecutionStatus, error) {
+		if try > 1 {
+			return ExecutionStatus{State: "completed", Summary: "done"}, nil
+		}
+		_, d := ctx.Deadline()
+		mu.Lock()
+		hasDeadline = d
+		mu.Unlock()
+		<-ctx.Done()
+		mu.Lock()
+		ctxErr = ctx.Err()
+		mu.Unlock()
+		return ExecutionStatus{}, ctx.Err()
+	})
+	setRuntimeLimit(t, s, scope, "1")
+	startWorkerTask(t, s, scope)
+	task := waitForTaskState(t, s, scope, "task", func(v Task) bool { return len(v.Attempts) == 2 && v.Attempts[1].State == "completed" })
+	if len(task.Attempts) != 2 {
+		t.Fatalf("attempts=%d reason=%s", len(task.Attempts), task.Reason)
+	}
+	first := task.Attempts[0]
+	if first.State != "failed" || first.ErrorCode != CodeRunTimeLimit {
+		t.Fatalf("first attempt state=%s code=%s error=%s", first.State, first.ErrorCode, first.Error)
+	}
+	if !strings.Contains(first.Error, "Stopped after 1 second, the longest run of one step in the task settings") {
+		t.Fatalf("first error %q", first.Error)
+	}
+	if task.Attempts[1].State != "completed" {
+		t.Fatalf("repair attempt %+v", task.Attempts[1])
+	}
+	mu.Lock()
+	gotErr, gotDeadline := ctxErr, hasDeadline
+	mu.Unlock()
+	if !gotDeadline || gotErr != context.DeadlineExceeded {
+		t.Fatalf("deadline=%v ctx err=%v", gotDeadline, gotErr)
+	}
+	ad.fakeAdapter.mu.Lock()
+	stopped := ad.stopped["worker-"+first.ID]
+	ad.fakeAdapter.mu.Unlock()
+	if stopped != 1 {
+		t.Fatalf("stops=%d", stopped)
+	}
+}
+
+func TestRunTimeLimitZeroDoesNotStop(t *testing.T) {
+	var mu sync.Mutex
+	hasDeadline := true
+	s, scope, _ := workerRuntimeService(t, func(ctx context.Context, _ ExecutionRequest, _ int) (ExecutionStatus, error) {
+		_, d := ctx.Deadline()
+		mu.Lock()
+		hasDeadline = d
+		mu.Unlock()
+		return ExecutionStatus{State: "completed", Summary: "done"}, nil
+	})
+	setRuntimeLimit(t, s, scope, "0")
+	startWorkerTask(t, s, scope)
+	task := waitForTaskState(t, s, scope, "task", func(v Task) bool { return len(v.Attempts) == 1 && v.Attempts[0].State == "completed" })
+	if len(task.Attempts) != 1 || task.Attempts[0].State != "completed" || task.Attempts[0].ErrorCode != "" {
+		t.Fatalf("state=%s attempts=%+v", task.State, task.Attempts)
+	}
+	mu.Lock()
+	got := hasDeadline
+	mu.Unlock()
+	if got {
+		t.Fatal("a limit of 0 set a deadline")
+	}
+}
+
+func TestRunTimeLimitEndsInTime(t *testing.T) {
+	var mu sync.Mutex
+	hasDeadline := false
+	s, scope, _ := workerRuntimeService(t, func(ctx context.Context, _ ExecutionRequest, _ int) (ExecutionStatus, error) {
+		_, d := ctx.Deadline()
+		mu.Lock()
+		hasDeadline = d
+		mu.Unlock()
+		return ExecutionStatus{State: "completed", Summary: "done"}, nil
+	})
+	setRuntimeLimit(t, s, scope, "60")
+	startWorkerTask(t, s, scope)
+	task := waitForTaskState(t, s, scope, "task", func(v Task) bool { return len(v.Attempts) == 1 && v.Attempts[0].State == "completed" })
+	if len(task.Attempts) != 1 || task.Attempts[0].State != "completed" || task.Attempts[0].ErrorCode != "" {
+		t.Fatalf("state=%s attempts=%+v", task.State, task.Attempts)
+	}
+	mu.Lock()
+	got := hasDeadline
+	mu.Unlock()
+	if !got {
+		t.Fatal("the limit did not set a deadline")
+	}
+}
+
+func TestRunTimeLimitSkipsAReusedSourceSession(t *testing.T) {
+	var mu sync.Mutex
+	hasDeadline := true
+	s, scope, _ := workerRuntimeService(t, func(ctx context.Context, r ExecutionRequest, _ int) (ExecutionStatus, error) {
+		_, d := ctx.Deadline()
+		mu.Lock()
+		hasDeadline = d
+		mu.Unlock()
+		if err := os.WriteFile(filepath.Join(r.WorktreePath, "a.txt"), []byte("x"), 0o600); err != nil {
+			return ExecutionStatus{}, err
+		}
+		return ExecutionStatus{State: "completed", Summary: "done"}, nil
+	})
+	setRuntimeLimit(t, s, scope, "1")
+	root := initTempGitRepo(t)
+	n := workStep("a")
+	n.AdoptedCallerSession = true
+	saveReviewB(t, s, Task{ID: "task", Title: "task", Scope: scope, ProjectID: scope.ProjectID, State: TaskQueued, StageID: StageInProgress, Revision: 1, PlanRevision: 1, Autonomy: AutonomyAuto, Coordinator: "worker", Workspace: root, SourceSessionID: "pane", Plan: Plan{Revision: 1, Nodes: []PlanNode{n}}})
+	s.DispatchReadyNodes(t.Context(), scope, "task")
+	task := waitForTaskState(t, s, scope, "task", func(v Task) bool { return len(v.Attempts) == 1 && v.Attempts[0].State == "completed" })
+	if len(task.Attempts) != 1 || !task.Attempts[0].ReusedSourceSession {
+		t.Fatalf("state=%s attempts=%+v", task.State, task.Attempts)
+	}
+	mu.Lock()
+	got := hasDeadline
+	mu.Unlock()
+	if got {
+		t.Fatal("a reused source session was limited")
 	}
 }

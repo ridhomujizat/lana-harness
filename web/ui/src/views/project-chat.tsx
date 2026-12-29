@@ -193,7 +193,13 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
     return () => {
       alive = false;
     };
-  }, [project.id, live?.last_active_at, live?.presence?.state]);
+  }, [
+    project.id,
+    live?.last_active_at,
+    live?.presence?.state,
+    live?.presence?.since,
+    live?.presence?.session_id,
+  ]);
 
   useEffect(() => {
     let alive = true;

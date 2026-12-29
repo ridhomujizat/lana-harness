@@ -303,7 +303,9 @@ export function AgentOverview({
   /* REQ-ROOM-010: refresh at once when the room row changes presence or last
      activity. */
   const presenceKey = row
-    ? (row.presence ? row.presence.state + ":" + row.presence.label : "") +
+    ? (row.presence
+        ? row.presence.state + ":" + row.presence.label + ":" + row.presence.since
+        : "") +
       "@" +
       row.last_active_at
     : "";

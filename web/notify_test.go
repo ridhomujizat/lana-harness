@@ -120,7 +120,7 @@ func TestLocalEventsStreamAndResume(t *testing.T) {
 	if !strings.Contains(ready.Data, `"last_id":""`) {
 		t.Fatalf("ready = %q", ready.Data)
 	}
-	first, _ := bus.Publish(notify.Reply("coder", "Fix", "s1", "t1", "**done**"))
+	first, _ := bus.Publish(notify.Reply("coder", "Fix", "s1", "t1", "**done**", ""))
 	got := decodeNotify(t, waitSSE(t, reader, "notify"))
 	if got.ID != first.ID || got.Kind != notify.KindReply || got.Body != "done" || got.URL != "#/chats/coder" || got.Title != "coder · Fix" {
 		t.Fatalf("notify = %+v", got)
@@ -128,8 +128,8 @@ func TestLocalEventsStreamAndResume(t *testing.T) {
 	waitSSE(t, reader, "ping")
 	closeStream()
 
-	second, _ := bus.Publish(notify.Reply("coder", "Fix", "s1", "t2", "again"))
-	third, _ := bus.Publish(notify.Reply("coder", "Fix", "s1", "t3", "and again"))
+	second, _ := bus.Publish(notify.Reply("coder", "Fix", "s1", "t2", "again", ""))
+	third, _ := bus.Publish(notify.Reply("coder", "Fix", "s1", "t3", "and again", ""))
 	reader, closeStream = openLocalEvents(t, ts, first.ID)
 	defer closeStream()
 	waitSSE(t, reader, "ready")
@@ -286,7 +286,7 @@ func TestSessionPresenceRoute(t *testing.T) {
 	if !bus.Visible("s-1") {
 		t.Fatal("session not visible after the report")
 	}
-	if _, ok := bus.Publish(notify.Reply("a", "", "s-1", "t", "hi")); ok {
+	if _, ok := bus.Publish(notify.Reply("a", "", "s-1", "t", "hi", "")); ok {
 		t.Fatal("reply of a visible session was published")
 	}
 	rr = serveAuth(s, sessionTestRequest(http.MethodPost, "/v1/sessions/s-1/presence", `{"visible":false}`, cookie, csrf))
