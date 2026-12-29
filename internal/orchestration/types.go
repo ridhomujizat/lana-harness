@@ -725,6 +725,9 @@ type PlanChange struct {
 
 // Task is the central durable task aggregate matching the shared wire contract.
 type Task struct {
+	// Existing marks a create that gave the open task of the chat instead of a new one.
+	Existing bool `json:"-"`
+
 	EvidenceRequests []EvidenceRequest `json:"evidence_requests"`
 	Evidence         []Evidence        `json:"evidence"`
 	ID               string            `json:"id"`

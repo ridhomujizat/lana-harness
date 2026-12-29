@@ -10,7 +10,10 @@ import (
 // A graph of 121 steps in many branches runs every step once, never before its
 // inputs, and one failed step delays only the steps behind it.
 func TestLargeGraphRunsEveryStepOnce(t *testing.T) {
-	const branches, depth = 24, 5
+	branches, depth := 24, 5
+	if raceDetector {
+		branches = 8 // Its checks make every step about ten times as slow.
+	}
 	var mu sync.Mutex
 	finished := map[string]bool{}
 	deps := map[string][]string{}

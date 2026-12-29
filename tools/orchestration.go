@@ -43,6 +43,7 @@ var orchestrationToolSpec = json.RawMessage(`{
     "task_id": {"type": "string"},
     "title": {"type": "string", "description": "For create: the name of the task. For actions edit_plan and revise_plan: its new name, only when the change makes the old one wrong."},
     "brief": {"type": "string"},
+    "separate_task": {"type": "boolean", "description": "For create, when this chat already has an open task: true only when the owner asks for another task next to it."},
     "board_id": {"type": "string"},
     "autonomy": {"type": "string", "enum": ["ask_first", "auto", "full_auto"], "description": "For create: this task. For settings: every new task here."},
     "questions": {"type": "string", "enum": ["auto", "lead", "owner"], "description": "Who answers a worker that stops with a question. lead: the task's lead, which passes on what only the owner can decide. owner: always the owner. auto: the lead in auto and full_auto, the owner in ask_first. For create and action set_questions: this task. For settings: every task here without its own choice."},
@@ -229,8 +230,16 @@ func (t *orchestrationTool) Risk(raw json.RawMessage) core.Risk {
 		Questions        string          `json:"questions"`
 		Autonomy         string          `json:"autonomy"`
 		EvidenceRequests json.RawMessage `json:"evidence_requests"`
+		Action           string          `json:"action"`
+		TaskID           string          `json:"task_id"`
 	}
 	if json.Unmarshal(raw, &in) == nil && (in.Operation == "status" || in.Operation == "settings" && strings.TrimSpace(in.ChatInstruction) == "" && in.EvidenceRequests == nil && in.Questions == "" && in.Autonomy == "") {
+		return core.RiskRead
+	}
+	// Nothing runs before the owner approves the plan, and that approval shows
+	// the plan as it is then. A second question for every draft helps nobody.
+	if in.Operation == "action" && slices.Contains([]string{"edit_plan", "revise_plan", "propose_done_when"}, in.Action) &&
+		t.svc != nil && t.svc.PlanIsDraft(context.Background(), in.TaskID) {
 		return core.RiskRead
 	}
 	return core.RiskExec
@@ -328,6 +337,7 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 		Operation        string                          `json:"operation"`
 		TaskID           string                          `json:"task_id"`
 		Title            string                          `json:"title"`
+		SeparateTask     bool                            `json:"separate_task"`
 		Brief            string                          `json:"brief"`
 		BoardID          string                          `json:"board_id"`
 		Autonomy         orchestration.AutonomyMode      `json:"autonomy"`
@@ -404,6 +414,7 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 			Strategy:         in.Strategy,
 			Workers:          in.Workers,
 			WorkersExact:     in.WorkersExact,
+			SeparateTask:     in.SeparateTask,
 		})
 		if cerr != nil {
 			err = cerr
@@ -416,6 +427,9 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 		}
 		if waiting {
 			instruction = "Tell the owner in one sentence that the Lana task was created and is waiting for approval, and do not do the work yourself."
+		}
+		if created.Existing {
+			instruction = fmt.Sprintf("No new task was created: this chat already has the open task %s, and your request changed nothing in it. When the owner wants to change that task, use action. When the owner asks for another task next to it, call create again with separate_task true.", created.Key)
 		}
 		result = orchestrationCreateResult{
 			TaskID:             created.ID,

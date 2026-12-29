@@ -121,6 +121,10 @@ function taskFromHash(): string {
   return at < 0 ? "" : new URLSearchParams(hash.slice(at + 1)).get("task") ?? "";
 }
 
+function tabFromHash(): TaskTab {
+  return /[?&]view=files\b/.test(window.location.hash) ? "files" : "overview";
+}
+
 function projectScope(id: string, device?: string): TaskScope {
   return { kind: "project", id, device };
 }
@@ -164,7 +168,7 @@ export function ProjectTasks({ project }: { project: Project }) {
   const [showCanceled, setShowCanceled] = useState(false);
   const [showChildren, setShowChildren] = useState(false);
   const [opened, setOpened] = useState(taskFromHash);
-  const [tab, setTab] = useState<TaskTab>(() => (/[?&]view=files\b/.test(window.location.hash) ? "files" : "overview"));
+  const [tab, setTab] = useState<TaskTab>(tabFromHash);
   const [wide, setWide] = useState(false);
   const [dialog, setDialog] = useState<"new-task" | "new-board" | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -210,6 +214,16 @@ export function ProjectTasks({ project }: { project: Project }) {
     },
     [project.id]
   );
+  /* A link to a task also works while this page is open. */
+  useEffect(() => {
+    const follow = () => {
+      if (window.location.hash.split("?")[0] !== taskHash(project.id)) return;
+      setOpened(taskFromHash());
+      setTab(tabFromHash());
+    };
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, [project.id]);
   const closeTask = useCallback(() => {
     /* Escape closes the dialog or menu on top first, not the task below it. */
     if (document.querySelector(".modal, .pop.floating")) return;

@@ -239,3 +239,39 @@ func TestPlanChangeRenamesTheTask(t *testing.T) {
 		t.Fatalf("after the approval: title %q, %v", got.Title, err)
 	}
 }
+
+// Replacing all the work keeps the review: it moves behind the new steps, and a
+// request that removes it too is refused.
+func TestReplacedWorkKeepsItsReview(t *testing.T) {
+	s, scope, task := diamond(t)
+	task.ID, task.Attempts = "fresh", nil // Nothing of it ran yet.
+	for i := range task.Plan.Nodes {
+		task.Plan.Nodes[i].State = NodePending
+	}
+	saveReviewB(t, s, task)
+	act := func(req TaskActionRequest) (Task, error) {
+		return s.PerformTaskAction(t.Context(), scope, task.ID, "owner", req)
+	}
+	step := func(id string, on ...string) ActivationStep {
+		return ActivationStep{ID: id, Title: id, Goal: "Write " + id, Agent: "worker", DependsOn: on}
+	}
+	req := TaskActionRequest{Action: "revise_plan", Steps: []ActivationStep{step("x"), step("y", "x"), step("z", "x")}, RemoveSteps: []string{"a", "b", "c", "d", "review"}}
+	if _, err := act(req); err == nil || !strings.Contains(err.Error(), "review") {
+		t.Fatalf("the review went away with the work: %v", err)
+	}
+	req.RemoveSteps = []string{"a", "b", "c", "d"}
+	got, err := act(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deps := sortedStrings(findPlanNode(got.Plan.Nodes, "review").DependsOn); !slices.Equal(deps, []string{"y", "z"}) {
+		t.Fatalf("the review waits for %v", deps)
+	}
+	if work := reviewedWork(got.Plan); len(work) != 3 {
+		t.Fatalf("the review looks at %v", work)
+	}
+	got, err = act(TaskActionRequest{Action: "revise_plan", Steps: []ActivationStep{step("last", "y", "z")}})
+	if work := reviewedWork(got.Plan); err != nil || len(work) != 4 {
+		t.Fatalf("a step at the end has no review: %v, %v", work, err)
+	}
+}

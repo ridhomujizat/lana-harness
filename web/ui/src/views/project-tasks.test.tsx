@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 vi.mock("./presence", () => ({
   useRooms: () => ({ rows: [], byName: {}, connected: true, loading: false }),
@@ -222,6 +222,18 @@ describe("ProjectTasks board", () => {
   it("opens the task a link names", async () => {
     window.location.hash = "#/projects/postmen/tasks?task=t4";
     render(<ProjectTasks project={PROJECT} />);
+    expect(await screen.findByRole("dialog", { name: "Pick a logo" })).toBeTruthy();
+  });
+
+  it("follows a link to another task while the page is open", async () => {
+    window.location.hash = "#/projects/postmen/tasks";
+    render(<ProjectTasks project={PROJECT} />);
+    await screen.findByRole("button", { name: "New task" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => {
+      window.location.hash = "#/projects/postmen/tasks?task=t4";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
     expect(await screen.findByRole("dialog", { name: "Pick a logo" })).toBeTruthy();
   });
 

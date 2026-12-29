@@ -682,7 +682,9 @@ func (t *Task) keepsGates(next Plan) error {
 		}
 		had := reviewedWork(Plan{Nodes: t.Plan.Nodes, Edges: t.Plan.Edges})
 		for _, n := range next.Nodes {
-			if n.Kind == "work" && n.State != NodeSkipped && had[n.ID] && !left[n.ID] {
+			// A plan with only new steps must not lose the review either.
+			lost := had[n.ID] || gone && findNodeIndex(t.Plan.Nodes, n.ID) < 0
+			if n.Kind == "work" && n.State != NodeSkipped && lost && !left[n.ID] {
 				return refuse(old, "The review step %q is required: without it nobody checks %q. You can change who reviews, or ask for a different review.", old.Title, n.Title)
 			}
 		}
@@ -1205,4 +1207,20 @@ func (s *Service) resolvePlanChange(ctx context.Context, task *Task, i int, acto
 func previewHash(req TaskActionRequest) string {
 	req.CommandID, req.PreviewID, req.ExpectedRevision, req.CallerPermissions = "", "", 0, nil
 	return hashPayload(req)
+}
+
+// PlanIsDraft reports whether the task waits for the owner's approval of its
+// first plan, so that no step of the work ran or can run.
+func (s *Service) PlanIsDraft(ctx context.Context, taskID string) bool {
+	active, err := s.store.ListAllActiveTasks(ctx)
+	if err != nil {
+		return false
+	}
+	for _, t := range active {
+		if t.ID == taskID {
+			return t.project() && t.State == TaskNeedsInput && hasPendingDecision(t.Decisions, "plan_approval") &&
+				!slices.ContainsFunc(t.Plan.Nodes, func(n PlanNode) bool { return n.Kind == "work" && n.State != NodePending })
+		}
+	}
+	return false
 }

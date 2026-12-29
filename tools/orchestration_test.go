@@ -718,3 +718,71 @@ func TestPauseAndKeepInChat(t *testing.T) {
 		}
 	}
 }
+
+// A chat holds one open task. A second create says so instead of claiming a new
+// task, and makes one when the owner asked for it.
+func TestSecondCreateInAChat(t *testing.T) {
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	ws := t.TempDir()
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) {
+		return orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat"}, ws, nil
+	}, nil)
+	create := func(turn, title string, separate bool) (got orchestrationCreateResult) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{"operation": "create", "title": title, "brief": title, "separate_task": separate})
+		out, err := tool.Call(t.Context(), core.ToolCtx{SessionID: "s", TurnID: turn, CallID: turn, OwnerTurn: true, AgentName: "lana"}, raw)
+		if err != nil || out.Status != core.ToolStatusSuccess {
+			t.Fatalf("%v %+v", err, out)
+		}
+		if err := json.Unmarshal([]byte(out.Output), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first := create("1", "Catalog", false)
+	if strings.Contains(first.Instruction, "No new task") {
+		t.Fatalf("the first create: %q", first.Instruction)
+	}
+	if again := create("2", "Checkout", false); again.TaskID != first.TaskID || !strings.Contains(again.Instruction, "No new task was created") || !strings.Contains(again.Instruction, first.Key) {
+		t.Fatalf("the second create: %+v", again)
+	}
+	if other := create("3", "Checkout", true); other.TaskID == first.TaskID || other.Title != "Checkout" || strings.Contains(other.Instruction, "No new task") {
+		t.Fatalf("a separate task: %+v", other)
+	}
+}
+
+// A change of a plan that the owner still has to approve needs no permission of
+// its own. Everything else does, also the same change once the work started.
+func TestDraftPlanChangesNeedNoPermission(t *testing.T) {
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat"}
+	ws := t.TempDir()
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil }, nil)
+	task, err := svc.CreateTask(t.Context(), scope, "lana", orchestration.CreateTaskRequest{Title: "Site", Workspace: ws, Autonomy: orchestration.AutonomyAskFirst, Plan: &orchestration.Plan{Nodes: []orchestration.PlanNode{{ID: "w", Title: "Write", Kind: "work", Role: orchestration.RoleWorker}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	risk := func(operation, action, id string) core.Risk {
+		raw, _ := json.Marshal(map[string]string{"operation": operation, "action": action, "task_id": id})
+		return tool.Risk(raw)
+	}
+	for _, action := range []string{"edit_plan", "revise_plan", "propose_done_when"} {
+		if got := risk("action", action, task.ID); got != core.RiskRead {
+			t.Errorf("%s of a draft has the risk %v", action, got)
+		}
+		if got := risk("action", action, "task_other"); got != core.RiskExec {
+			t.Errorf("%s of an unknown task has the risk %v", action, got)
+		}
+	}
+	if risk("action", "cancel", task.ID) != core.RiskExec || risk("decide", "", task.ID) != core.RiskExec || risk("create", "", "") != core.RiskExec {
+		t.Error("an action that is more than a draft needs no permission")
+	}
+	if _, err := svc.ResolveDecision(t.Context(), scope, task.ID, "owner", orchestration.ResolveDecisionRequest{DecisionID: task.Decisions[0].ID, Response: "approve"}); err != nil {
+		t.Fatal(err)
+	}
+	if risk("action", "edit_plan", task.ID) != core.RiskExec {
+		t.Error("a change of approved work needs no permission")
+	}
+}

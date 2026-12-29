@@ -159,7 +159,7 @@ func TestOpenProposalFollowsItsInputs(t *testing.T) {
 			g.resolve(t, planChangeKind, "approve")
 			v = g.wait(t, func(v Task) bool { return over(v) || pendingOf(v, "publish_approval") != nil })
 			if ask := pendingOf(v, "publish_approval"); c.reads == "" && (ask != nil || g.count("publish") != 1 || g.count("copy") != 1) {
-				t.Fatalf("published %d times, copied %d times, %+v", g.count("publish"), g.count("copy"), ask)
+				t.Fatalf("published %d times, copied %d times, %s %q, steps %+v, decisions %+v", g.count("publish"), g.count("copy"), v.State, v.Reason, v.Plan.Nodes, v.Decisions)
 			}
 		})
 	}

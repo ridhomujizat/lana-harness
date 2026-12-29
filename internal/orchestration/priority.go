@@ -120,6 +120,10 @@ const othersFirst = "queued: another task gets the next free slot"
 
 // yields tells why a ready step leaves the free slots to other tasks.
 func (s *Service) yields(ctx context.Context, t Task, now time.Time) string {
+	scope := t.Scope.Key()
+	if free, scopeFree, _, _ := s.admission.room([]slotClaim{{scope: scope}}); free <= 0 || scopeFree[scope] <= 0 {
+		return "" // Without a free slot the limit itself is the reason, and reading all tasks is slow.
+	}
 	active, err := s.store.ListAllActiveTasks(ctx)
 	if err != nil {
 		return ""

@@ -228,6 +228,7 @@ func (s *Service) createTaskSessionLocked(ctx context.Context, scope Scope, acto
 						CreatedAt:   s.now().UTC(),
 					})
 				}
+				existing.Existing = true
 				return existing, nil
 			}
 		}
@@ -2684,6 +2685,12 @@ func (s *Service) applyPlanStepEdit(
 	}
 
 	newPlan := cloneJSON(task.Plan)
+	// The review of a project moves along with the work, unless the request
+	// says itself what the review waits for.
+	followsWork := func(n PlanNode) bool {
+		return task.project() && req.Action == "revise_plan" && n.Kind == "review" && n.State == NodePending &&
+			!slices.ContainsFunc(req.Steps, func(st ActivationStep) bool { return strings.TrimSpace(st.ID) == n.ID })
+	}
 
 	removeSet := map[string]bool{}
 	for _, raw := range req.RemoveSteps {
@@ -2739,7 +2746,7 @@ func (s *Service) applyPlanStepEdit(
 		}
 		var dependents []string
 		for _, n := range newPlan.Nodes {
-			if removeSet[n.ID] {
+			if removeSet[n.ID] || followsWork(n) {
 				continue
 			}
 			depends := false
@@ -2944,7 +2951,35 @@ func (s *Service) applyPlanStepEdit(
 			changedIDs = append(changedIDs, old.ID)
 		}
 	}
+	for _, r := range newPlan.Nodes {
+		if followsWork(r) {
+			newPlan.reviewAfterWork(r.ID, task.Plan)
+		}
+	}
 	return newPlan, changedIDs, nil
+}
+
+// reviewAfterWork lets the review of a changed plan wait for the new steps at
+// the end of the work, and no longer for steps that are gone.
+func (p *Plan) reviewAfterWork(review string, before Plan) {
+	r := &p.Nodes[findNodeIndex(p.Nodes, review)]
+	kept := r.DependsOn[:0:0]
+	for _, id := range r.DependsOn {
+		if findNodeIndex(p.Nodes, id) >= 0 {
+			kept = append(kept, id)
+		}
+	}
+	r.DependsOn = kept
+	had := reviewedWork(before)
+	for _, n := range p.Nodes {
+		if n.Kind != "work" || n.State == NodeSkipped || findNodeIndex(before.Nodes, n.ID) >= 0 && !had[n.ID] ||
+			ancestorNodes(*p, review)[n.ID] || ancestorNodes(*p, n.ID)[review] ||
+			slices.ContainsFunc(p.Nodes, func(o PlanNode) bool { return o.Kind == "work" && slices.Contains(o.DependsOn, n.ID) }) {
+			continue
+		}
+		r.DependsOn = append(r.DependsOn, n.ID)
+		addPlanStepEdges(p, review, []string{n.ID})
+	}
 }
 
 func requiredCheckKey(g StageGate) string {
