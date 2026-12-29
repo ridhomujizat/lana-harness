@@ -314,6 +314,97 @@ func TestTokenLimitOfAProjectOnlyGoesDown(t *testing.T) {
 	}
 }
 
+func TestRuntimeLimitDefaultAndPatchKeepsIt(t *testing.T) {
+	if got := DefaultResourceLimits(4).MaxRuntimeSeconds; got != DefaultMaxRuntimeSeconds {
+		t.Fatalf("default runtime limit %d", got)
+	}
+	if DefaultMaxRuntimeSeconds != 10800 {
+		t.Fatalf("default runtime constant %d", DefaultMaxRuntimeSeconds)
+	}
+	s := newTaskActionService(t, NewAdapterRegistry(), false)
+	scope := taskActionScope(t, s)
+	if got, err := s.GetSettings(t.Context(), scope); err != nil || got.Limits.MaxRuntimeSeconds != 10800 {
+		t.Fatalf("fresh runtime limit %d err %v", got.Limits.MaxRuntimeSeconds, err)
+	}
+	patch := func(limits string) (ScopeSettings, error) {
+		var p SettingsPatch
+		if err := json.Unmarshal([]byte(`{"limits":`+limits+`}`), &p); err != nil {
+			t.Fatal(err)
+		}
+		return s.PatchSettings(t.Context(), scope, "owner", p)
+	}
+	if got, err := patch(`{"max_scope_concurrent":3}`); err != nil || got.Limits.MaxRuntimeSeconds != 10800 {
+		t.Fatalf("patch without the runtime limit gave %d err %v", got.Limits.MaxRuntimeSeconds, err)
+	}
+	if _, err := patch(`{"max_runtime_seconds":-1}`); err == nil {
+		t.Fatal("a negative runtime limit was accepted")
+	}
+}
+
+func TestRuntimeLimitZeroAndNullSurviveAReload(t *testing.T) {
+	s := newTaskActionService(t, NewAdapterRegistry(), false)
+	scope := taskActionScope(t, s)
+	patch := func(limits string) (ScopeSettings, error) {
+		var p SettingsPatch
+		if err := json.Unmarshal([]byte(`{"limits":`+limits+`}`), &p); err != nil {
+			t.Fatal(err)
+		}
+		return s.PatchSettings(t.Context(), scope, "owner", p)
+	}
+	if got, err := patch(`{"max_runtime_seconds":0}`); err != nil || got.Limits.MaxRuntimeSeconds != 0 {
+		t.Fatalf("explicit 0 gave %d err %v", got.Limits.MaxRuntimeSeconds, err)
+	}
+	if got, err := s.GetSettings(t.Context(), scope); err != nil || got.Limits.MaxRuntimeSeconds != 0 {
+		t.Fatalf("stored 0 gave %d err %v", got.Limits.MaxRuntimeSeconds, err)
+	}
+	if got, err := patch(`{"max_scope_concurrent":4}`); err != nil || got.Limits.MaxRuntimeSeconds != 0 {
+		t.Fatalf("a later patch brought the limit back: %d err %v", got.Limits.MaxRuntimeSeconds, err)
+	}
+	if got, err := patch(`{"max_runtime_seconds":5400}`); err != nil || got.Limits.MaxRuntimeSeconds != 5400 {
+		t.Fatalf("explicit 5400 gave %d err %v", got.Limits.MaxRuntimeSeconds, err)
+	}
+	if got, err := patch(`{"max_runtime_seconds":null}`); err != nil || got.Limits.MaxRuntimeSeconds != 0 {
+		t.Fatalf("explicit null gave %d err %v", got.Limits.MaxRuntimeSeconds, err)
+	}
+	if got, err := s.GetSettings(t.Context(), scope); err != nil || got.Limits.MaxRuntimeSeconds != 0 {
+		t.Fatalf("stored null gave %d err %v", got.Limits.MaxRuntimeSeconds, err)
+	}
+}
+
+type fixedSettingsStore struct {
+	Store
+	key string
+	doc ScopeSettings
+}
+
+func (f *fixedSettingsStore) GetSettings(ctx context.Context, scopeKey string) (ScopeSettings, bool, error) {
+	if scopeKey == f.key {
+		return f.doc, true, nil
+	}
+	return f.Store.GetSettings(ctx, scopeKey)
+}
+
+func TestRuntimeLimitOfAnOlderDocumentGivesTheDefault(t *testing.T) {
+	s := newTaskActionService(t, NewAdapterRegistry(), false)
+	scope := taskActionScope(t, s)
+	var legacy ScopeSettings
+	if err := json.Unmarshal([]byte(`{"scope_key":"`+scope.Key()+`","revision":1,"limits":{"max_scope_concurrent":2}}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	s.store = &fixedSettingsStore{Store: s.store, key: scope.Key(), doc: legacy}
+	if got, err := s.GetSettings(t.Context(), scope); err != nil || got.Limits.MaxRuntimeSeconds != 10800 {
+		t.Fatalf("old document gave %d err %v", got.Limits.MaxRuntimeSeconds, err)
+	}
+	var zero ScopeSettings
+	if err := json.Unmarshal([]byte(`{"scope_key":"`+scope.Key()+`","revision":1,"limits":{"max_runtime_seconds":0}}`), &zero); err != nil {
+		t.Fatal(err)
+	}
+	s.store = &fixedSettingsStore{Store: s.store, key: scope.Key(), doc: zero}
+	if got, err := s.GetSettings(t.Context(), scope); err != nil || got.Limits.MaxRuntimeSeconds != 0 {
+		t.Fatalf("stored 0 gave %d err %v", got.Limits.MaxRuntimeSeconds, err)
+	}
+}
+
 func TestUsageKeepsUnknownApart(t *testing.T) {
 	cost := 0.5
 	task := Task{Scope: Scope{Kind: ScopeProject, ProjectID: "p"}, Attempts: []Attempt{

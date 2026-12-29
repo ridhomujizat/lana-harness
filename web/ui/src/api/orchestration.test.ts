@@ -483,6 +483,11 @@ describe("boards and settings", () => {
     });
   });
 
+  it("keeps the longest run in seconds and reads zero as no limit", () => {
+    expect(normalizeSettings({ revision: 2, limits: { max_runtime_seconds: 10800 } }).limits.max_runtime_seconds).toBe(10800);
+    expect(normalizeSettings({ revision: 2, limits: { max_runtime_seconds: 0 } }).limits.max_runtime_seconds).toBeNull();
+  });
+
   it("keeps the executor and agent name of saved profiles", () => {
     const settings = normalizeSettings({
       revision: 2,
