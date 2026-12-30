@@ -54,9 +54,6 @@ type Option func(*Service)
 // WithClock replaces the service clock; tests use it to control time.
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
 
-// WithNotifier installs the owner notifier.
-func WithNotifier(n Notifier) Option { return func(s *Service) { s.notifier = n } }
-
 // WithSessionCheck installs the test IsWorkflowSession uses to recognize a
 // session on channel "workflow".
 func WithSessionCheck(fn func(sessionID string) bool) Option {

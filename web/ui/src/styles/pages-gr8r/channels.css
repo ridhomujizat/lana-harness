@@ -2,9 +2,7 @@
    classes. The list follows the Gr8r projects/members card look; the Telegram
    detail follows the Gr8r settings look (label left, control right). */
 
-/* ------------------------------------------------------------------ */
-/* Channels list                                                       */
-/* ------------------------------------------------------------------ */
+/* Channels list */
 
 .chan-grid {
   display: grid;
@@ -48,9 +46,7 @@
   color: var(--text-3);
 }
 
-/* ------------------------------------------------------------------ */
-/* Channel logos (ChannelLogo, src/views/channel-logo.tsx)             */
-/* ------------------------------------------------------------------ */
+/* Channel logos (ChannelLogo, src/views/channel-logo.tsx) */
 /* An app-icon tile: the white brand glyph on the brand color, the same
    corner radius as the provider logos (.pl). The brand colors stay the same
    in both themes. Multicolor marks (Slack) sit on the neutral tile. */
@@ -176,9 +172,7 @@
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Telegram detail — header                                            */
-/* ------------------------------------------------------------------ */
+/* Telegram detail — header */
 
 .page.channels-detail {
   max-width: var(--page-w-form);
@@ -233,9 +227,7 @@
   padding: var(--s-4);
 }
 
-/* ------------------------------------------------------------------ */
-/* Telegram detail — connected summary                                 */
-/* ------------------------------------------------------------------ */
+/* Telegram detail — connected summary */
 
 .chan-connected-text {
   margin: 0;
@@ -243,9 +235,7 @@
   font-size: var(--fs-sm);
 }
 
-/* ------------------------------------------------------------------ */
-/* Telegram detail — setup checklist                                   */
-/* ------------------------------------------------------------------ */
+/* Telegram detail — setup checklist */
 
 .chan-steps {
   display: flex;
@@ -400,9 +390,7 @@
   width: 100%;
 }
 
-/* ------------------------------------------------------------------ */
-/* Telegram detail — settings rows                                     */
-/* ------------------------------------------------------------------ */
+/* Telegram detail — settings rows */
 
 .chan-switch-label {
   min-width: 26px;
@@ -423,9 +411,7 @@
   line-height: 1.5;
 }
 
-/* ------------------------------------------------------------------ */
-/* Advanced (collapsible panel)                                        */
-/* ------------------------------------------------------------------ */
+/* Advanced (collapsible panel) */
 
 .chan-advanced-body {
   padding: 0;
@@ -511,9 +497,7 @@
   background: var(--accent);
 }
 
-/* ------------------------------------------------------------------ */
-/* Owners + chats tables                                               */
-/* ------------------------------------------------------------------ */
+/* Owners + chats tables */
 
 .chan-sechead {
   display: flex;
@@ -694,9 +678,7 @@
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Add-chat dialog                                                     */
-/* ------------------------------------------------------------------ */
+/* Add-chat dialog */
 
 .chan-dialog-intro {
   margin: 0;

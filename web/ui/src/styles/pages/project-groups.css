@@ -2,9 +2,7 @@
    ChatWithMenu picker. Colors use the existing Gr8r tokens so light and dark
    both follow the theme. */
 
-/* ------------------------------------------------------------------ */
-/* Chat with menu                                                     */
-/* ------------------------------------------------------------------ */
+/* Chat with menu */
 
 .pop.cwm {
   width: min(340px, calc(100vw - 16px));
@@ -94,9 +92,7 @@
   font-size: var(--fs-sm);
 }
 
-/* ------------------------------------------------------------------ */
-/* Member avatar stack (24 px)                                        */
-/* ------------------------------------------------------------------ */
+/* Member avatar stack (24 px) */
 
 .cpg-avstack {
   display: inline-flex;
@@ -119,9 +115,7 @@
   line-height: 1;
 }
 
-/* ------------------------------------------------------------------ */
-/* Group list (Agents tab)                                            */
-/* ------------------------------------------------------------------ */
+/* Group list (Agents tab) */
 
 .cpg-section {
   display: flex;
@@ -198,9 +192,7 @@
   font-size: var(--fs-sm);
 }
 
-/* ------------------------------------------------------------------ */
-/* New group dialog                                                   */
-/* ------------------------------------------------------------------ */
+/* New group dialog */
 
 .modal.cpg-dialog {
   max-width: 500px;

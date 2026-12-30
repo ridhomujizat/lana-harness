@@ -147,20 +147,6 @@ export function toolStatusWord(status: unknown): string {
   }
 }
 
-export function toolLine(
-  name: string,
-  input: unknown,
-  status: unknown
-): string {
-  const parts = [name || "tool"];
-  const arg = cut(primaryArg(name, input), 60);
-  if (arg) {
-    parts.push(arg);
-  }
-  parts.push("· " + toolStatusWord(status));
-  return parts.join(" ");
-}
-
 export function contentText(content: unknown): string {
   if (!Array.isArray(content)) {
     return "";
@@ -404,20 +390,6 @@ export function formatTime(ms: unknown): string {
     return "unknown";
   }
   return date.toLocaleString();
-}
-
-export function sessionStatusText(status: unknown): string {
-  const value = String(status || "");
-  if (value === "idle") {
-    return "Idle";
-  }
-  if (value === "running") {
-    return "Running";
-  }
-  if (!value) {
-    return "Unknown";
-  }
-  return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
 export function inUseText(row: {

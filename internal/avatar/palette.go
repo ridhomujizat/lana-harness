@@ -251,7 +251,6 @@ func mix(a, b string, t float64) string {
 // shade mixes h a third of the way toward the outline colour (REQ-PXA-001).
 func shade(h string) string { return mix(h, out, 0.3) }
 
-// shadeT is mix(h, out, t).
 func shadeT(h string, t float64) string { return mix(h, out, t) }
 
 // hexRGB parses "#rrggbb" into its channels. A malformed value reads as black.

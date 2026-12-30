@@ -172,9 +172,7 @@ function byUpdated(a: ProjectChat, b: ProjectChat): number {
   return b.updated_at - a.updated_at;
 }
 
-/* ------------------------------------------------------------------ */
-/* Chat rows                                                           */
-/* ------------------------------------------------------------------ */
+/* Chat rows */
 
 interface ChatRowProps {
   chat: ProjectChat;
@@ -266,9 +264,7 @@ function ChatRow({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Empty state / composer                                              */
-/* ------------------------------------------------------------------ */
+/* Empty state / composer */
 
 interface ProjectStartProps {
   project: Project;
@@ -340,9 +336,7 @@ function ProjectStart({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Page                                                                */
-/* ------------------------------------------------------------------ */
+/* Page */
 
 export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
   const [project, setProject] = useState<Project | null>(null);

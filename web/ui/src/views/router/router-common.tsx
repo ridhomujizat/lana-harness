@@ -209,10 +209,6 @@ export function kindLabel(kind: string): string {
   return preset ? preset.label : kind || "Unknown";
 }
 
-export function kindPreset(kind: string): KindPreset | undefined {
-  return KIND_PRESETS.find((entry) => entry.value === kind);
-}
-
 /* Plan windows of Claude Code (spec 38): known types get a name, others
    are humanized ("seven_day_opus" → "Seven day opus window"). */
 const WINDOW_LABELS: Record<string, string> = {

@@ -121,8 +121,6 @@
 }
 
 .cx .cx-bar .btn,
-.cx .cx-bar .composer-plus,
-.cx .cx-bar .composer-pill,
 .cx .cx-bar .ibtn {
   height: 26px;
   min-height: 0;
@@ -136,8 +134,6 @@
 }
 
 .cx .cx-bar .btn:hover:not(:disabled),
-.cx .cx-bar .composer-plus:hover,
-.cx .cx-bar .composer-pill:hover,
 .cx .cx-bar .ibtn:hover {
   background: var(--cx-hover);
   color: var(--text);

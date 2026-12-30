@@ -168,9 +168,7 @@ export function MessageFiles({ attachments }: { attachments: UserAttachment[] })
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Preview                                                            */
-/* ------------------------------------------------------------------ */
+/* Preview */
 
 type Loaded =
   | { state: "loading" }
@@ -465,9 +463,7 @@ function PdfPages({ text, truncated }: { text: string; truncated: boolean }) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Long text                                                          */
-/* ------------------------------------------------------------------ */
+/* Long text */
 
 const FOLD_LINES = 12;
 const FOLD_CHARS = 1200;
@@ -495,9 +491,7 @@ export function FoldText({ text, children }: { text: string; children?: React.Re
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Files from an agent (spec 50)                                      */
-/* ------------------------------------------------------------------ */
+/* Files from an agent (spec 50) */
 
 export interface SentFile {
   key: string;

@@ -14,7 +14,6 @@ type restoreAnswer struct {
 	Agents string `json:"agents"`
 }
 
-// decodeRestore decodes a 200 restore answer.
 func decodeRestore(t *testing.T, rr *httptest.ResponseRecorder) restoreAnswer {
 	t.Helper()
 	if rr.Code != http.StatusOK {

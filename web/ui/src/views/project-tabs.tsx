@@ -91,9 +91,7 @@ function chatHref(projectId: string, agent: string): string {
   return "#/projects/" + encodeURIComponent(projectId) + "/chats/" + encodeURIComponent(agent);
 }
 
-/* ------------------------------------------------------------------ */
-/* Files (PR · 6)                                                     */
-/* ------------------------------------------------------------------ */
+/* Files (PR · 6) */
 
 export function ProjectFilesTab({ project }: { project: Project; onChange: (p: Project) => void }) {
   const info = project.folder_info;
@@ -204,9 +202,7 @@ export function ProjectFilesTab({ project }: { project: Project; onChange: (p: P
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Instructions (PR · 7)                                              */
-/* ------------------------------------------------------------------ */
+/* Instructions (PR · 7) */
 
 type InstructionsResult =
   | { id: string; status: "loading" }
@@ -422,9 +418,7 @@ export function ProjectInstructionsTab({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Agents (PR · 8)                                                    */
-/* ------------------------------------------------------------------ */
+/* Agents (PR · 8) */
 
 type AgentDialog = { kind: "lead" | "remove"; agent: string } | null;
 
@@ -1013,9 +1007,7 @@ export function ProjectAgentsTab({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Settings (PR · 9)                                                  */
-/* ------------------------------------------------------------------ */
+/* Settings (PR · 9) */
 
 function chatsLine(count: number): string {
   return "Its " + count + (count === 1 ? " chat stays" : " chats stay") + " as No project.";

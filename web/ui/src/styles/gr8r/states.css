@@ -1,7 +1,5 @@
 /* gr8r-studio: src/styles/states.css */
-/* ============================================================
-   STATES: EMPTY / SKELETON / ERROR
-   ============================================================ */
+/* STATES: EMPTY / SKELETON / ERROR */
 .empty-state {
   display: flex;
   flex-direction: column;

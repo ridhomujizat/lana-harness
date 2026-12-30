@@ -3,9 +3,7 @@
    gr8r/pages/auth.css; these are the Lana bindings (password reveal, one-time
    code field, reset options). */
 
-/* ------------------------------------------------------------------ */
-/* Password / secret field with the reveal button                     */
-/* ------------------------------------------------------------------ */
+/* Password / secret field with the reveal button */
 
 .pw-field {
   position: relative;
@@ -24,9 +22,7 @@
   transform: translateY(-50%);
 }
 
-/* ------------------------------------------------------------------ */
-/* One-time code                                                      */
-/* ------------------------------------------------------------------ */
+/* One-time code */
 
 .auth .code-input {
   width: 12em;
@@ -38,9 +34,7 @@
   text-align: center;
 }
 
-/* ------------------------------------------------------------------ */
-/* Reset options (forgot): text left, action right                    */
-/* ------------------------------------------------------------------ */
+/* Reset options (forgot): text left, action right */
 
 .reset-list {
   display: flex;
@@ -85,9 +79,7 @@
   flex: 0 0 auto;
 }
 
-/* ------------------------------------------------------------------ */
-/* Secondary links                                                    */
-/* ------------------------------------------------------------------ */
+/* Secondary links */
 
 /* The legacy `button` rules would render a `.link` button as a filled button;
    keep it a plain accent link instead. */
@@ -112,9 +104,7 @@
   text-underline-offset: 3px;
 }
 
-/* ------------------------------------------------------------------ */
-/* Responsive                                                         */
-/* ------------------------------------------------------------------ */
+/* Responsive */
 
 @media (max-width: 520px) {
   .reset-list li {
@@ -189,9 +179,7 @@
   margin-top: 2px;
 }
 
-/* ------------------------------------------------------------------ */
-/* Recovery door cards (expired sign-in link, unreachable Lana)       */
-/* ------------------------------------------------------------------ */
+/* Recovery door cards (expired sign-in link, unreachable Lana) */
 
 .recovery {
   display: flex;

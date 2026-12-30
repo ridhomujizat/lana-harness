@@ -7,17 +7,7 @@ import { queryString, request } from "./client";
    The provider calls of API-RTR-006 live here too; api/settings.ts re-exports
    them for older callers. */
 
-/* ------------------------------------------------------------------ */
-/* Providers (API-RTR-006)                                            */
-/* ------------------------------------------------------------------ */
-
-export type ProviderKind =
-  | "openai"
-  | "deepseek"
-  | "anthropic"
-  | "openrouter"
-  | "commandcode"
-  | "openai_compat";
+/* Providers (API-RTR-006) */
 
 export interface ProviderRow {
   name: string;
@@ -150,9 +140,7 @@ export function testProvider(
   return request<ProviderTestResponse>("POST", "/v1/providers/test", body);
 }
 
-/* ------------------------------------------------------------------ */
-/* Overview (API-RTR-008)                                             */
-/* ------------------------------------------------------------------ */
+/* Overview (API-RTR-008) */
 
 export interface RouterProvider {
   name: string;
@@ -220,9 +208,7 @@ export async function getRouter(): Promise<RouterOverview> {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Combos (API-RTR-007)                                               */
-/* ------------------------------------------------------------------ */
+/* Combos (API-RTR-007) */
 
 export interface ComboWriteRequest {
   description: string;
@@ -262,9 +248,7 @@ export function deleteCombo(
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Models (API-RTR-009, API-RTR-010)                                  */
-/* ------------------------------------------------------------------ */
+/* Models (API-RTR-009, API-RTR-010) */
 
 export interface ModelPrice {
   input: number;
@@ -338,9 +322,7 @@ export function testRouterModel(address: string): Promise<ModelTestResponse> {
   return request<ModelTestResponse>("POST", "/v1/router/test", { address });
 }
 
-/* ------------------------------------------------------------------ */
-/* Usage (API-RTR-011)                                                */
-/* ------------------------------------------------------------------ */
+/* Usage (API-RTR-011) */
 
 export type RouterRange = "24h" | "7d" | "30d";
 
@@ -424,9 +406,7 @@ export async function getRouterUsage(range: RouterRange): Promise<RouterUsage> {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Calls (API-RTR-012)                                                */
-/* ------------------------------------------------------------------ */
+/* Calls (API-RTR-012) */
 
 export interface RouterCall {
   id: number;
@@ -483,9 +463,7 @@ export async function listRouterCalls(query: CallsQuery = {}): Promise<CallsPage
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Limits (API-RTR-013)                                               */
-/* ------------------------------------------------------------------ */
+/* Limits (API-RTR-013) */
 
 export interface RateLimitValue {
   limit: number;
@@ -570,9 +548,7 @@ export async function refreshRouterLimits(): Promise<LimitSnapshot[]> {
   return data && Array.isArray(data.limits) ? data.limits : [];
 }
 
-/* ------------------------------------------------------------------ */
-/* Claude Code (spec 38 API-CCR-003, spec 39 API-CCT-005/011)         */
-/* ------------------------------------------------------------------ */
+/* Claude Code (spec 38 API-CCR-003, spec 39 API-CCT-005/011) */
 
 /* The built-in Claude Code account and address prefix (API-CCT-001). */
 export const CLAUDE_CODE_PROVIDER = "claude-code";
@@ -826,9 +802,7 @@ export function saveClaudeCodeModels(
   });
 }
 
-/* ------------------------------------------------------------------ */
-/* Antigravity (spec 74 API-AGY-020..025)                             */
-/* ------------------------------------------------------------------ */
+/* Antigravity (spec 74 API-AGY-020..025) */
 
 /* The built-in Antigravity account and address prefix (API-AGY-003). */
 export const ANTIGRAVITY_PROVIDER = "antigravity";
@@ -1087,9 +1061,7 @@ export function setAntigravityAccountLabel(
   return request<ClaudeLabelResponse>("PUT", agyAccountPath(name, "/label"), body);
 }
 
-/* ------------------------------------------------------------------ */
-/* Codex / ChatGPT (spec 87 REQ-CDX-006..009)                        */
-/* ------------------------------------------------------------------ */
+/* Codex / ChatGPT (spec 87 REQ-CDX-006..009) */
 
 /* The built-in Codex account and address prefix (REQ-CDX-001). */
 export const CODEX_PROVIDER = "codex";
@@ -1244,9 +1216,7 @@ export async function refreshCodexUsage(name: string): Promise<CodexAccount> {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Account order and key pools (spec 75)                              */
-/* ------------------------------------------------------------------ */
+/* Account order and key pools (spec 75) */
 
 /* "api" orders the connections of one API connection pool (spec 80). */
 export type PoolRuntime = "claude-code" | "antigravity" | "codex" | "api";
@@ -1317,9 +1287,7 @@ export async function saveProviderKeys(
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Proxy switch and keys (API-RTR-014)                                */
-/* ------------------------------------------------------------------ */
+/* Proxy switch and keys (API-RTR-014) */
 
 export function setProxyEnabled(
   enabled: boolean,

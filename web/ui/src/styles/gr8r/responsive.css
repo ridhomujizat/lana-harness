@@ -1,17 +1,8 @@
 /* gr8r-studio: src/styles/responsive.css */
-/* ============================================================
-   RESPONSIVE
-   ============================================================ */
+/* RESPONSIVE */
 @media (max-width: 1100px) {
   .grid2 {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .topsearch {
-    width: auto;
-  }
-  .topsearch .lbltxt,
-  .topsearch .kbd {
-    display: none;
   }
 }
 @media (max-width: 900px) {
@@ -90,49 +81,10 @@
   .board {
     padding-bottom: 90px;
   }
-  .proj-h {
-    padding-top: 16px;
-  }
 }
 @media (max-width: 640px) {
   :root {
     --topbar-h: 50px;
-  }
-  .bottomnav {
-    display: flex;
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 45;
-    background: var(--surface);
-    border-top: 1px solid var(--border);
-    padding: 4px 6px calc(4px + var(--safe-bottom));
-  }
-  .bottomnav button {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    padding: 4px 0;
-    min-height: 48px;
-    font-size: var(--fs-2xs);
-    color: var(--text-3);
-    border-radius: var(--r-sm);
-    position: relative;
-  }
-  .bottomnav button.on {
-    color: var(--text);
-  }
-  .bottomnav .bdot {
-    position: absolute;
-    top: 3px;
-    left: calc(50% + 6px);
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--accent);
   }
   .hide-m {
     display: none !important;
@@ -145,41 +97,6 @@
     width: 100%;
   }
   /* list & table become stacked cards */
-  .list-wrap {
-    padding-left: var(--gutter);
-  }
-  .tlist .thead {
-    display: none;
-  }
-  .tlist .trow {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 6px;
-    padding: 8px 6px;
-    min-height: 0;
-    border: 1px solid var(--border);
-    border-radius: var(--r);
-    margin: 6px 0;
-  }
-  .tlist .trow > div {
-    padding: 0;
-  }
-  .tlist .trow .handle {
-    display: none;
-  }
-  .tlist .trow .ttl {
-    flex: 1 1 calc(100% - 30px);
-    order: 1;
-  }
-  .tlist .trow .c-check {
-    order: 0;
-  }
-  .tlist .trow .c-meta {
-    order: 2;
-  }
-  .tlist .trow > div.c-lbl:empty {
-    display: none;
-  }
   .drawer,
   .drawer.full {
     width: 100vw;
@@ -203,21 +120,8 @@
     max-height: 92vh;
     border-radius: var(--r-xl) var(--r-xl) 0 0;
   }
-  .opts,
-  .tmpls {
+  .opts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .themecards {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .fbuild {
-    min-width: 0;
-  }
-  .frow {
-    grid-template-columns: 1fr 1fr;
-  }
-  .frow .conj {
-    display: none;
   }
   .cal-g {
     grid-auto-rows: minmax(72px, 1fr);
@@ -240,9 +144,6 @@
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
-  .tl-left {
-    display: none;
-  }
   .tl {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -257,13 +158,6 @@
   }
   .srow {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .topsearch {
-    border: 0;
-    background: transparent;
-    padding: 0;
-    width: var(--h-md);
-    justify-content: center;
   }
   .crumbs button:not(.cur),
   .crumbs .sep {
@@ -285,8 +179,7 @@
     white-space: nowrap;
   }
   .topbar .ibtn,
-  .topbar .btn,
-  .topsearch {
+  .topbar .btn {
     min-width: 40px;
     min-height: 40px;
   }
@@ -315,7 +208,6 @@
   .drawer,
   .pop,
   .toast,
-  .bulkbar,
   .tab.on::after {
     animation-name: fadeOnly !important;
     animation-duration: 0.12s !important;
@@ -338,7 +230,6 @@
 :root[data-motion='reduce'] .drawer,
 :root[data-motion='reduce'] .pop,
 :root[data-motion='reduce'] .toast,
-:root[data-motion='reduce'] .bulkbar,
 :root[data-motion='reduce'] .tab.on::after {
   animation-name: fadeOnly !important;
   animation-duration: 0.12s !important;

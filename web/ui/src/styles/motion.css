@@ -1,7 +1,5 @@
-/* ============================================================
-   MOTION — Gr8r keyframes and entrance choreography.
-   Imported right after app.css.
-   ============================================================ */
+/* MOTION — Gr8r keyframes and entrance choreography.
+   Imported right after app.css. */
 
 @keyframes riseIn {
   from {
@@ -131,7 +129,6 @@
    Chat and stream containers live below these blocks, so they animate once
    with the page rather than on every update. */
 .page > *,
-.setup-main > *,
 .sessions-empty-pane {
   animation: riseIn 0.36s var(--ease) both;
 }
@@ -153,27 +150,13 @@
   animation: riseIn 0.3s var(--ease) both;
 }
 
-.fx-pop {
-  animation: popCheck 0.42s var(--spring) both;
-}
-
-.fx-added {
-  animation:
-    riseIn 0.3s var(--ease) both,
-    addWash 1.4s var(--ease) both;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .page > *,
-  .setup-main > *,
   .sessions-empty-pane,
   .fx-rise,
-  .fx-pop,
-  .fx-added,
   .dialog[open],
   .dialog.dialog-filter[open],
   .dialog::backdrop,
-  .composer-menu,
   .agent-picker-menu {
     animation: fadeOnly 0.12s both !important;
   }

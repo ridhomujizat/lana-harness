@@ -1,12 +1,6 @@
 /* Gr8r-style rules for the knowledge page (gr8r layer). Use Gr8r tokens and classes. */
 
-.knowledge-stats {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-/* ------------------------------------------------------------------ */
-/* Panels                                                              */
-/* ------------------------------------------------------------------ */
+/* Panels */
 
 .knowledge-note {
   margin: 0 0 8px;
@@ -22,12 +16,6 @@
 .knowledge-path {
   color: var(--text-2);
   word-break: break-all;
-}
-
-.knowledge-panel-path {
-  color: var(--text-3);
-  font-size: var(--fs-2xs);
-  overflow-wrap: anywhere;
 }
 
 .knowledge-facts {
@@ -56,34 +44,7 @@
   margin-top: 8px;
 }
 
-/* ------------------------------------------------------------------ */
-/* Upload                                                              */
-/* ------------------------------------------------------------------ */
-
-.knowledge-dropzone {
-  display: flex;
-  flex: 1 1 260px;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 46px;
-  padding: 12px 16px;
-  border: 1.5px dashed var(--border-strong);
-  border-radius: var(--r-lg);
-  color: var(--text-2);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  transition:
-    background var(--dur),
-    border-color var(--dur),
-    color var(--dur);
-}
-
-.knowledge-dropzone:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent-line);
-  color: var(--text);
-}
+/* Upload */
 
 .knowledge-details {
   margin: 6px 0 0;
@@ -93,9 +54,7 @@
   text-align: left;
 }
 
-/* ------------------------------------------------------------------ */
-/* Sources                                                             */
-/* ------------------------------------------------------------------ */
+/* Sources */
 
 .knowledge-subtitle {
   display: flex;
@@ -182,9 +141,7 @@
   overflow-wrap: anywhere;
 }
 
-/* ------------------------------------------------------------------ */
-/* Report + log                                                        */
-/* ------------------------------------------------------------------ */
+/* Report + log */
 
 .knowledge-loading {
   display: flex;
@@ -200,47 +157,7 @@
   margin-top: 0;
 }
 
-.knowledge-log {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.knowledge-log-entry {
-  padding: 8px 0;
-  border-top: 1px solid var(--divider);
-}
-
-.knowledge-log-entry:first-child {
-  padding-top: 0;
-  border-top: 0;
-}
-
-.knowledge-log-heading {
-  margin: 0 0 4px;
-  color: var(--text-2);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-}
-
-.knowledge-log .knowledge-list {
-  margin-bottom: 0;
-}
-
-/* ------------------------------------------------------------------ */
-/* Error banner                                                        */
-/* ------------------------------------------------------------------ */
-
-@media (max-width: 720px) {
-  .knowledge-stats {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .knowledge-stats .stat + .stat {
-    border-top: 1px solid var(--border);
-    border-left: 0;
-  }
-}
+/* Error banner */
 
 /* Spec 46 REQ-DKN-060, -061: review queue. */
 .review-list {
@@ -252,31 +169,11 @@
   list-style: none;
 }
 
-.review-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: var(--s-3);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  animation: review-enter var(--dur) ease-out both;
-}
-
 @keyframes review-enter {
   from {
     opacity: 0;
     transform: translateY(4px);
   }
-}
-
-.review-head,
-.review-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
 }
 
 .review-title {
@@ -286,21 +183,9 @@
   font-weight: 600;
 }
 
-.review-action,
-.review-time,
-.review-from {
+.review-action {
   color: var(--text-3);
   font-size: var(--fs-xs);
-}
-
-.review-from {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.review-time {
-  margin-left: auto;
 }
 
 .review-desc {
@@ -326,52 +211,7 @@
   color: var(--text);
 }
 
-.review-body {
-  max-height: 320px;
-  margin: 0;
-  padding: var(--s-3);
-  overflow: auto;
-  border-radius: var(--r-sm);
-  background: var(--surface-2);
-  color: var(--text-2);
-  font-size: var(--fs-xs);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.review-acts {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.knowledge-viewer-h {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.knowledge-viewer-h h3 {
-  margin: 0;
-  font-size: var(--fs-sm);
-}
-
-.knowledge-viewer-body {
-  overflow-wrap: anywhere;
-}
-
-
-@media (prefers-reduced-motion: reduce) {
-  .review-card {
-    animation: none;
-  }
-}
-
-
-/* ------------------------------------------------------------------ */
-/* Spec 48: graph, review and activity                                 */
-/* ------------------------------------------------------------------ */
+/* Spec 48: graph, review and activity */
 
 .kg-tab { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .kg-tab > .seg { align-self: flex-start; }
@@ -572,9 +412,7 @@
 .kg-editor p { margin: 0; color: var(--text-2); line-height: 1.6; }
 .kg-editor [role="alert"] { color: var(--red); }
 
-/* ------------------------------------------------------------------ */
 /* Spec 96: the reader. Files on the left, note tabs, the text, details */
-/* ------------------------------------------------------------------ */
 
 .content:has(> .kn-page) { overflow: hidden; }
 .kn-page {

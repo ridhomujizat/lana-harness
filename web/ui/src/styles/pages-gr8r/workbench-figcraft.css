@@ -1,7 +1,6 @@
 /* Spec 67: the read-only FigCraft viewer in Workbench Files. Design: FigCraft
    page "Workbench · FigCraft viewer". */
 
-.fv-tree-icon,
 .fv-file-icon {
   color: var(--violet) !important;
 }

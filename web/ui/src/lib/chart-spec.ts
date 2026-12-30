@@ -17,8 +17,6 @@ export const CHART_TYPES = [
   "heatmap",
   "funnel",
 ] as const;
-export type ChartType = (typeof CHART_TYPES)[number];
-
 export const MAX_CHART_BYTES = 48 * 1024;
 export const MAX_CHART_POINTS = 400;
 export const MAX_CHART_SERIES = 12;

@@ -1,39 +1,7 @@
 /* Spec 66: Workbench files, git changes and worktrees. Design: FigCraft pages
    "Workbench · Files & Changes" and "Workbench · Worktrees". */
 
-/* ------------------------------------------------------------------ */
-/* Changes button in the tab strip (REQ-WG-060)                        */
-/* ------------------------------------------------------------------ */
-
-.wbg-toggle {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--text-3);
-  cursor: pointer;
-}
-
-.wbg-toggle:hover {
-  background: var(--wb-btn-hover);
-  color: var(--text);
-}
-
-.wbg-toggle.is-on {
-  border-color: transparent;
-  background: var(--surface-3);
-  color: var(--text);
-}
-
-.wbg-toggle-lg {
-  height: 32px;
-  padding: 0 8px;
-}
+/* Changes button in the tab strip (REQ-WG-060) */
 
 .wbg-badge {
   display: inline-grid;
@@ -49,9 +17,7 @@
   line-height: 1;
 }
 
-/* ------------------------------------------------------------------ */
-/* Panel (REQ-WG-062)                                                  */
-/* ------------------------------------------------------------------ */
+/* Panel (REQ-WG-062) */
 
 .wbg-panel {
   position: relative;
@@ -72,8 +38,7 @@
 }
 
 .wbg-panel .mono,
-.wbg-dialog .mono,
-.wbg-plus-menu .mono {
+.wbg-dialog .mono {
   font-family: var(--mono);
   font-size: 0.94em;
 }
@@ -373,12 +338,6 @@
   white-space: nowrap;
 }
 
-.wbg-menu-check {
-  display: inline-grid;
-  width: 14px;
-  place-items: center;
-}
-
 .wbg-menu-count {
   color: var(--text-3);
   font-family: var(--mono);
@@ -398,15 +357,6 @@
   height: 1px;
   margin: 4px -4px;
   background: var(--divider);
-}
-
-.wbg-menu-label {
-  padding: 6px 8px 2px;
-  color: var(--text-4);
-  font-size: var(--fs-2xs);
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .wbg-switch {
@@ -539,9 +489,7 @@
   justify-content: center;
 }
 
-/* ------------------------------------------------------------------ */
-/* List column + viewer (REQ-WG-064..068)                              */
-/* ------------------------------------------------------------------ */
+/* List column + viewer (REQ-WG-064..068) */
 
 .wbg-split {
   display: flex;
@@ -1094,9 +1042,7 @@ tr.is-target td {
   color: #1d7a8a;
 }
 
-/* ------------------------------------------------------------------ */
-/* Worktrees tab (REQ-WG-080, 081)                                     */
-/* ------------------------------------------------------------------ */
+/* Worktrees tab (REQ-WG-080, 081) */
 
 .wbg-wt {
   display: flex;
@@ -1319,9 +1265,7 @@ tr.is-target td {
   font-size: var(--fs-xs);
 }
 
-/* ------------------------------------------------------------------ */
-/* Dialogs (REQ-WG-082..085)                                           */
-/* ------------------------------------------------------------------ */
+/* Dialogs (REQ-WG-082..085) */
 
 .wbg-dialog {
   width: min(600px, calc(100vw - 32px));
@@ -1480,9 +1424,7 @@ tr.is-target td {
   color: var(--text-4);
 }
 
-/* ------------------------------------------------------------------ */
-/* Worktree per session (REQ-WG-071..076)                              */
-/* ------------------------------------------------------------------ */
+/* Worktree per session (REQ-WG-071..076) */
 
 .wbg-pane-chip {
   display: inline-flex;
@@ -1542,22 +1484,6 @@ tr.is-target td {
   }
 }
 
-.wbg-space-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.wbg-dots {
-  display: inline-flex;
-  gap: 2px;
-}
-
-.wbg-dots .wbg-wt-dot {
-  width: 7px;
-  height: 7px;
-}
-
 .wbg-tab-card {
   position: fixed;
   z-index: 60;
@@ -1593,43 +1519,6 @@ tr.is-target td {
   font-size: var(--fs-xs);
 }
 
-/* "+" and "⌄": two buttons side by side with a thin divider. */
-.wbg-plus-group {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-}
-
-.wbg-plus-group > .wb-tab-new {
-  flex: none;
-}
-
-.wbg-plus-group > .wbg-plus-more {
-  position: relative;
-  width: 22px;
-  margin-left: 4px;
-}
-
-.wbg-plus-group > .wbg-plus-more::before {
-  position: absolute;
-  top: 50%;
-  left: -2px;
-  width: 1px;
-  height: 14px;
-  background: var(--border);
-  content: "";
-  transform: translateY(-50%);
-}
-
-.wbg-plus-group > .wbg-plus-more.is-open {
-  background: var(--surface-3);
-  color: var(--text);
-}
-
-.wbg-plus-menu {
-  min-width: 300px;
-}
-
 .wbg-font-row {
   display: flex;
   align-items: center;
@@ -1647,9 +1536,7 @@ tr.is-target td {
   text-align: center;
 }
 
-/* ------------------------------------------------------------------ */
-/* Phone sheet (REQ-WG-091)                                            */
-/* ------------------------------------------------------------------ */
+/* Phone sheet (REQ-WG-091) */
 
 .wbg-panel.wbg-sheet {
   position: fixed;
@@ -1734,18 +1621,6 @@ tr.is-target td {
 
 .wbg-sheet .wbg-layout-seg {
   display: none;
-}
-
-/* With the panel open the browser's tab strip is narrow: Accounts and
-   Attached shrink to icons. In Lana.app the strip runs over the panel and
-   has the room, so they stay (owner, 2026-11-22). */
-html:not([data-shell="macos-app"]) .wb-page.wbg-open .wb-attached,
-html:not([data-shell="macos-app"]) .wb-page.wbg-open .wb-acc-btn > span:last-child {
-  display: none;
-}
-
-.wb-tabs > .wbg-toggle {
-  flex: none;
 }
 
 .wbg-viewer-empty {
@@ -1833,25 +1708,10 @@ html:not([data-shell="macos-app"]) .wb-page.wbg-open .wb-acc-btn > span:last-chi
   min-width: 0;
 }
 
-.wbg-space-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--text-4);
-  font-size: var(--fs-xs);
-  font-weight: 400;
-}
-
 .wbg-space-line-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.wb-space-btn > .wb-space-name {
-  flex: 1 1 auto;
-  min-width: 0;
 }
 
 /* Viewer header: a long name ellipsises, the toggles stay. */
@@ -2078,10 +1938,6 @@ tr.is-target > .wbg-ln {
   }
 }
 
-.wbg-space-meta {
-  flex: none;
-}
-
 .wbg-viewer-head,
 .wbg-viewer-foot {
   background: var(--wb-pane-bg-focused);
@@ -2119,9 +1975,7 @@ tr.is-target > .wbg-ln {
   color: var(--wb-term-dim);
 }
 
-/* ------------------------------------------------------------------ */
-/* Draggable pane sizes                                                */
-/* ------------------------------------------------------------------ */
+/* Draggable pane sizes */
 
 /* The handle takes the place of the gap between panes. */
 .wb-split {
@@ -2236,9 +2090,7 @@ body.wb-resizing-col * {
   color: var(--text);
 }
 
-/* ------------------------------------------------------------------ */
-/* View Transitions for panel, focus mode and zoom                     */
-/* ------------------------------------------------------------------ */
+/* View Transitions for panel, focus mode and zoom */
 
 .wbg-panel:not(.wbg-sheet) {
   view-transition-name: wbg-panel;
@@ -2597,20 +2449,6 @@ body.wb-resizing-col * {
   z-index: 10;
 }
 
-/* The "⌄" menu: the label is read in full, the branch chip gives way. */
-.wbg-plus-menu .mi > .trunc {
-  flex: none;
-}
-
-.wbg-plus-menu .mi > .r {
-  min-width: 0;
-  overflow: hidden;
-}
-
-.wbg-plus-menu .mi > .r .wbg-pane-chip {
-  max-width: 160px;
-}
-
 /* Spec 66 REQ-WG-078: the pane's header icon is its drag handle. On hover the
    tile gives way to a grip; dragging shows where the pane will land. */
 .wb-pane-grip {
@@ -2749,9 +2587,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   top: 44px;
 }
 
-/* ------------------------------------------------------------------ */
-/* Spec 69: reported worktree; spec 70: a folder of several repos      */
-/* ------------------------------------------------------------------ */
+/* Spec 69: reported worktree; spec 70: a folder of several repos */
 
 .wbg-pane-chip-root {
   flex: none;
@@ -3156,9 +2992,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   color: var(--text-2);
 }
 
-/* ------------------------------------------------------------------ */
-/* Workbench UX r2: labelled toggle, branch row, Changes stacked        */
-/* ------------------------------------------------------------------ */
+/* Workbench UX r2: labelled toggle, branch row, Changes stacked */
 
 /* Tab strip: "Files | Changes N", each half opens the panel on its tab. */
 .wbg-toggle-pair {
@@ -3503,10 +3337,8 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Files and Changes of a linked laptop (workbench-remote-files.tsx):   */
-/* the rows, header and viewer above, in a plain column.                */
-/* ------------------------------------------------------------------ */
+/* Files and Changes of a linked laptop (workbench-remote-files.tsx): */
+/* the rows, header and viewer above, in a plain column. */
 
 .wbg-remote {
   display: flex;

@@ -1,9 +1,7 @@
 /* Spec 94 (REQ-PJ-021, REQ-PJ-022): Projects page and the New project dialog.
    Gr8r tokens only, so light and dark themes follow the app tokens. */
 
-/* ------------------------------------------------------------------ */
-/* Page header and toolbar                                            */
-/* ------------------------------------------------------------------ */
+/* Page header and toolbar */
 
 .pj-toolbar {
   display: flex;
@@ -37,9 +35,7 @@
   margin-left: auto;
 }
 
-/* ------------------------------------------------------------------ */
-/* Cards and grid                                                     */
-/* ------------------------------------------------------------------ */
+/* Cards and grid */
 
 .projects-grid {
   display: grid;
@@ -269,9 +265,7 @@
   gap: var(--s-2);
 }
 
-/* ------------------------------------------------------------------ */
-/* New project dialog                                                 */
-/* ------------------------------------------------------------------ */
+/* New project dialog */
 
 .pj-dialog {
   max-width: 580px;
@@ -613,9 +607,7 @@
   line-height: 1.5;
 }
 
-/* ------------------------------------------------------------------ */
-/* Icon & color popover                                               */
-/* ------------------------------------------------------------------ */
+/* Icon & color popover */
 
 .pj-icon-color-pop {
   padding: 12px;
@@ -701,9 +693,7 @@
   line-height: 1.45;
 }
 
-/* ------------------------------------------------------------------ */
-/* Choose chats dialog                                                */
-/* ------------------------------------------------------------------ */
+/* Choose chats dialog */
 
 .pj-chat-tools {
   display: flex;
@@ -764,9 +754,7 @@
   font-size: var(--fs-sm);
 }
 
-/* ------------------------------------------------------------------ */
-/* Phone                                                               */
-/* ------------------------------------------------------------------ */
+/* Phone */
 
 @media (max-width: 720px) {
   /* The title and a compact New project button share one row. */

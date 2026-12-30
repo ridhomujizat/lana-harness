@@ -206,13 +206,6 @@
   stroke: var(--red);
 }
 
-.trajectory-overview-empty {
-  margin: 0;
-  color: var(--text-3);
-  font-size: var(--fs-xs);
-  line-height: 16px;
-}
-
 /* ---------------------------------- body --------------------------------- */
 
 .trajectory-body {
@@ -451,10 +444,6 @@
 
 .trajectory-title {
   color: var(--text);
-}
-
-.trajectory-subtool .trajectory-title {
-  color: var(--text-2);
 }
 
 .trajectory-muted {
@@ -754,10 +743,6 @@
 
 .trajectory-section-body {
   padding: 8px;
-}
-
-.trajectory-sep {
-  color: var(--text-4);
 }
 
 .trajectory-empty {

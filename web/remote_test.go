@@ -405,7 +405,6 @@ func TestRemoteRevokeSessions(t *testing.T) {
 	// current for remoteOne's own cookie identifies it without that order.
 	remoteOneID := currentRemoteSessionID(t, s, remoteOne)
 
-	// Revoke one remote session from the local session.
 	revoke := localHostRequest(http.MethodPost, "/v1/auth/sessions/"+remoteOneID+"/revoke", "")
 	revoke.AddCookie(localCookie)
 	revoke.Header.Set(csrfHeaderName, localCSRF)

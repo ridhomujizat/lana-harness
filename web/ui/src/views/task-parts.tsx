@@ -52,9 +52,7 @@ export function useTaskAgentLabel(scope?: TaskScope | null): (name: string) => s
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Circular status glyphs (FigCraft 99C)                               */
-/* ------------------------------------------------------------------ */
+/* Circular status glyphs (FigCraft 99C) */
 
 const GLYPH_TONE: Record<Glyph, string> = {
   empty: "st-todo",
@@ -150,9 +148,7 @@ export function StageGlyph({
   return <StatusGlyph glyph={stageGlyph(stageKind(stage))} size={size} className={className} />;
 }
 
-/* ------------------------------------------------------------------ */
-/* Agent logos and avatars                                             */
-/* ------------------------------------------------------------------ */
+/* Agent logos and avatars */
 
 const TOOL_LOGO: [RegExp, string][] = [
   [/^claude/, "claude"],
@@ -357,9 +353,7 @@ export function MidCut({ value, className }: { value: string; className?: string
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* A decision only the owner can make                                  */
-/* ------------------------------------------------------------------ */
+/* A decision only the owner can make */
 
 const APPROVAL: TaskDecision["choices"] = [
   { id: "approve", label: "Approve", detail: "" },
@@ -555,9 +549,7 @@ function QuestionCard({ feed, task, decision }: { feed: TaskFeed; task: Task; de
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Preview, then apply                                                 */
-/* ------------------------------------------------------------------ */
+/* Preview, then apply */
 
 function isClean(impact: Impact, taskId: string): boolean {
   return (

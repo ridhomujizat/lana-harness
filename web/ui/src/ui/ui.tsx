@@ -233,16 +233,6 @@ export function ErrorNotice({
   );
 }
 
-export function Notice({
-  tone = "info",
-  children,
-}: {
-  tone?: string;
-  children?: ReactNode;
-}) {
-  return <p className={"notice notice-" + tone}>{children}</p>;
-}
-
 export function Loading({ label = "Loading." }: { label?: string }) {
   return <p className="muted">{label}</p>;
 }

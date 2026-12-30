@@ -554,9 +554,7 @@ export function ProjectTasks({ project }: { project: Project }) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Board (P1) and List (P2 desktop table / M1 phone grouped list)      */
-/* ------------------------------------------------------------------ */
+/* Board (P1) and List (P2 desktop table / M1 phone grouped list) */
 
 interface CardsProps {
   cards: Task[];
@@ -953,9 +951,7 @@ function TaskCardItem({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* New board                                                           */
-/* ------------------------------------------------------------------ */
+/* New board */
 
 /* The kind says what a column means to the scheduler: where work waits, runs,
    is checked, asks the owner and ends. */
@@ -1051,9 +1047,7 @@ function NewBoardDialog({ onClose, onCreate }: { onClose: () => void; onCreate: 
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* In a project chat                                                   */
-/* ------------------------------------------------------------------ */
+/* In a project chat */
 
 /* Only tasks started in this chat belong in its picker. */
 export function ProjectSessionTask({

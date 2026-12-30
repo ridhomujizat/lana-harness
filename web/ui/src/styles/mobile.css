@@ -53,7 +53,6 @@
 
   /* Wide tables scroll inside their card instead of clipping. */
   .tbl-wrap,
-  .table-wrap,
   .panel:has(> table) {
     overflow-x: auto;
   }

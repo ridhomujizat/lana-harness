@@ -99,9 +99,7 @@ function signedInText(account: ClaudeAccount | undefined): string {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Sign-in flow                                                        */
-/* ------------------------------------------------------------------ */
+/* Sign-in flow */
 
 /* One sign-in the page follows. command is the terminal fallback. */
 export interface SignInFlow {
@@ -167,9 +165,7 @@ export function SignInCard({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Account row                                                         */
-/* ------------------------------------------------------------------ */
+/* Account row */
 
 function LabelEditor({
   account,
@@ -414,9 +410,7 @@ function accountItem(props: AccountRowProps): OrderItem {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Confirm dialogs                                                     */
-/* ------------------------------------------------------------------ */
+/* Confirm dialogs */
 
 function ConfirmDialog({
   title,
@@ -468,9 +462,7 @@ export function signOutText(account: ClaudeAccount): string {
   return "Agents that use " + account.name + " stop until you sign in again. The account and its folder stay.";
 }
 
-/* ------------------------------------------------------------------ */
-/* Models                                                              */
-/* ------------------------------------------------------------------ */
+/* Models */
 
 const SOURCE_LABELS: Record<string, string> = {
   alias: "Alias",
@@ -714,10 +706,7 @@ function ClaudeModelsPanel({
   );
 }
 
-
-/* ------------------------------------------------------------------ */
-/* Page                                                                */
-/* ------------------------------------------------------------------ */
+/* Page */
 
 export function ClaudeCodeDetail() {
   const emailText = useEmailText();

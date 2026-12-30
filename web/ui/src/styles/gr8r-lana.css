@@ -618,11 +618,6 @@
 .wf-ico.wf-ico-agent {
   background: transparent;
 }
-.setup-agent-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
 
 /* Spec 52: the Lana.app window has no title bar. html[data-shell="macos-app"]
    is set by the app before the page loads; the macOS traffic lights sit at the

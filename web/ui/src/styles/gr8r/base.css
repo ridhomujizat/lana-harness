@@ -1,7 +1,5 @@
 /* gr8r-studio: src/styles/base.css */
-/* ============================================================
-   BASE
-   ============================================================ */
+/* BASE */
 *,
 *::before,
 *::after {
@@ -148,14 +146,6 @@ kbd,
 }
 ::-webkit-scrollbar-track {
   background: transparent;
-}
-.only-m {
-  display: none;
-}
-@media (max-width: 640px) {
-  .only-m {
-    display: block;
-  }
 }
 
 /* Phone viewport (owner report 2026-11-19: the page zoomed in on every input

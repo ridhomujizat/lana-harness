@@ -161,28 +161,6 @@ func ValidClaudeCodeModel(model string) bool {
 	return model != "" && !strings.HasPrefix(model, "-") && strings.TrimSpace(model) == model
 }
 
-// WithoutClaudeCode returns chain without its Claude Code targets: the part
-// lana's own loop and the background passes can call.
-func WithoutClaudeCode(llm core.LLMRegistry, chain []core.LLMTarget) []core.LLMTarget {
-	out := make([]core.LLMTarget, 0, len(chain))
-	for _, t := range chain {
-		if !IsClaudeCode(llm, t) {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
-// HasClaudeCode reports whether chain has a Claude Code target.
-func HasClaudeCode(llm core.LLMRegistry, chain []core.LLMTarget) bool {
-	for _, t := range chain {
-		if IsClaudeCode(llm, t) {
-			return true
-		}
-	}
-	return false
-}
-
 // ExternalRuntime returns the runtime of a provider when it is an external
 // runtime (ADR 0020, ADR 0022): "claude-code" for the built-in claude-code or
 // a provider of kind "claude-code", "antigravity" for the built-in

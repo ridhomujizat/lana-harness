@@ -3,9 +3,7 @@
    gr8r/pages/auth.css; these are the Lana bindings (brand bar, form stack,
    option tiles, ready checklist). */
 
-/* ------------------------------------------------------------------ */
-/* Shell: brand bar, centred card, footer                             */
-/* ------------------------------------------------------------------ */
+/* Shell: brand bar, centred card, footer */
 
 .auth > .auth-foot {
   padding: 16px;
@@ -38,9 +36,7 @@
   max-width: 640px;
 }
 
-/* ------------------------------------------------------------------ */
-/* Forms                                                              */
-/* ------------------------------------------------------------------ */
+/* Forms */
 
 .auth-form {
   display: flex;
@@ -54,10 +50,6 @@
   flex-direction: column;
   gap: var(--s-2);
   min-width: 0;
-}
-
-.auth-status:empty {
-  display: none;
 }
 
 .auth-actions {
@@ -80,25 +72,11 @@
   gap: var(--s-3);
 }
 
-.auth-tip {
-  margin: 0;
-  padding: 8px 12px;
-  color: var(--text-3);
-  font-size: var(--fs-sm);
-}
-
 .auth-save-error {
   min-width: 0;
 }
 
-.alert-body {
-  margin: 2px 0 0;
-  color: var(--text-2);
-}
-
-/* ------------------------------------------------------------------ */
-/* Option tiles                                                       */
-/* ------------------------------------------------------------------ */
+/* Option tiles */
 
 /* The legacy `button` rules (lower layer) leave height/padding/colour on a bare
    <button>; `.opt` is a Gr8r class applied to a <button>, so block those here
@@ -127,31 +105,7 @@
   color: var(--text-3);
 }
 
-/* ------------------------------------------------------------------ */
-/* Connect an AI service: choices, ready card, accounts, key form      */
-/* ------------------------------------------------------------------ */
-
-.setup-sec {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-  min-width: 0;
-}
-
-.setup-sec-t {
-  margin: 0;
-  color: var(--text-2);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.setup-pgrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
+/* Connect an AI service: choices, ready card, accounts, key form */
 
 .setup-choices {
   display: flex;
@@ -308,8 +262,7 @@
   font-size: var(--fs-sm);
 }
 
-.setup-acct-plan,
-.setup-acct-sub {
+.setup-acct-plan {
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
@@ -841,74 +794,13 @@
   margin-top: 0;
 }
 
-/* ------------------------------------------------------------------ */
-/* Pick a model                                                       */
-/* ------------------------------------------------------------------ */
+/* Pick a model */
 
 .auth .select-btn {
   width: 100%;
 }
 
-.setup-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--r);
-  background: var(--sunken);
-}
-
-.setup-note p {
-  margin: 0;
-  color: var(--text-2);
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-}
-
-.setup-addr {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  vertical-align: middle;
-}
-
-.setup-chain {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-}
-
-.setup-logos {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-
-.setup-logo-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.setup-ready-note {
-  margin: -4px 0 0;
-  text-align: center;
-}
-
-.setup-ready-links {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 20px;
-}
-
-/* ------------------------------------------------------------------ */
-/* Restart / spinner                                                  */
-/* ------------------------------------------------------------------ */
+/* Restart / spinner */
 
 .auth-restart {
   display: flex;
@@ -936,16 +828,6 @@
   max-width: 34rem;
 }
 
-.auth-restart-ic {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: var(--r-lg);
-  background: var(--red-soft);
-  color: var(--red);
-}
-
 .auth-spinner {
   width: 32px;
   height: 32px;
@@ -955,64 +837,9 @@
   animation: spin 900ms linear infinite;
 }
 
-/* ------------------------------------------------------------------ */
-/* Ready checklist                                                    */
-/* ------------------------------------------------------------------ */
+/* Ready checklist */
 
-.ready-badge {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  margin: 0 auto;
-  border-radius: var(--r-lg);
-  background: var(--green-soft);
-  color: var(--green);
-}
-
-.ready-row {
-  display: flex;
-  align-items: center;
-  gap: var(--s-3);
-  padding: 12px 16px;
-}
-
-.ready-row + .ready-row {
-  border-top: 1px solid var(--divider);
-}
-
-.ready-ic {
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--r-sm);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-
-.ready-t {
-  font-size: var(--fs-sm);
-  font-weight: 500;
-}
-
-.ready-s {
-  font-size: var(--fs-2xs);
-}
-
-.ready-ok {
-  display: inline-flex;
-  color: var(--green);
-}
-
-.ready-link {
-  align-self: center;
-}
-
-/* ------------------------------------------------------------------ */
-/* Responsive                                                         */
-/* ------------------------------------------------------------------ */
+/* Responsive */
 
 @media (max-width: 640px) {
   .setup-choices .btn,
@@ -1164,9 +991,7 @@
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Review step                                                        */
-/* ------------------------------------------------------------------ */
+/* Review step */
 
 .review-list {
   display: flex;

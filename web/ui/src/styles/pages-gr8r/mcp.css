@@ -1,9 +1,7 @@
 /* Gr8r-style rules for the MCP list, the MCP detail page, and the add-server
    dialog (gr8r layer). Use Gr8r tokens and classes. */
 
-/* ------------------------------------------------------------------ */
-/* Shared bits                                                         */
-/* ------------------------------------------------------------------ */
+/* Shared bits */
 
 .mcp-live {
   margin: 0 0 var(--s-3);
@@ -43,9 +41,7 @@
   justify-content: center;
 }
 
-/* ------------------------------------------------------------------ */
-/* Detail: header, tabs, panels                                        */
-/* ------------------------------------------------------------------ */
+/* Detail: header, tabs, panels */
 
 .mcp-detail-page .mcp-ph-title {
   display: flex;
@@ -317,9 +313,7 @@
   font-size: var(--fs-xs);
 }
 
-/* ------------------------------------------------------------------ */
-/* Add-server dialog                                                   */
-/* ------------------------------------------------------------------ */
+/* Add-server dialog */
 
 .mcp-dialog-form {
   display: flex;

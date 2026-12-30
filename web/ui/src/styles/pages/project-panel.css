@@ -3,9 +3,7 @@
    work; the panel copies the Durable tasks session slider (right slide-over on
    a scrim, portalled on document.body). */
 
-/* ------------------------------------------------------------------ */
-/* The slide-over                                                     */
-/* ------------------------------------------------------------------ */
+/* The slide-over */
 
 .pj-panel-scrim {
   z-index: 60;
@@ -175,9 +173,7 @@
   flex-direction: column;
 }
 
-/* ------------------------------------------------------------------ */
-/* Files tab                                                          */
-/* ------------------------------------------------------------------ */
+/* Files tab */
 
 .pj-files {
   flex: 1;
@@ -431,9 +427,7 @@
   text-decoration: underline;
 }
 
-/* ------------------------------------------------------------------ */
-/* Chats tab                                                          */
-/* ------------------------------------------------------------------ */
+/* Chats tab */
 
 .pj-chats {
   flex: 1;
@@ -477,9 +471,7 @@
 .pj-chat-agent { font-size: var(--fs-xs); color: var(--text-3); }
 .pj-muted { color: var(--text-3); font-size: var(--fs-sm); padding: 6px 2px; }
 
-/* ------------------------------------------------------------------ */
-/* Instructions tab                                                   */
-/* ------------------------------------------------------------------ */
+/* Instructions tab */
 
 .pj-instructions {
   flex: 1;
@@ -552,9 +544,7 @@
 }
 .pj-instructions-empty p { margin: 0; }
 
-/* ------------------------------------------------------------------ */
-/* Agents tab                                                         */
-/* ------------------------------------------------------------------ */
+/* Agents tab */
 
 .pj-agents {
   flex: 1;
@@ -714,9 +704,7 @@
   z-index: 2;
 }
 
-/* ------------------------------------------------------------------ */
-/* Menus: chip start/locked, switch, file actions                     */
-/* ------------------------------------------------------------------ */
+/* Menus: chip start/locked, switch, file actions */
 
 .pj-switch-menu,
 .pj-file-menu {
@@ -731,9 +719,7 @@
 }
 .pj-menu-head-title { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
 
-/* ------------------------------------------------------------------ */
-/* Room header status + composer chip + divider                        */
-/* ------------------------------------------------------------------ */
+/* Room header status + composer chip + divider */
 
 .pj-mention-chips {
   display: flex;
@@ -772,9 +758,7 @@
 }
 .pj-mention-chip-x:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
 
-/* ------------------------------------------------------------------ */
-/* Phone                                                              */
-/* ------------------------------------------------------------------ */
+/* Phone */
 
 @media (max-width: 460px) {
   .pj-panel .pj-tabs .tab {

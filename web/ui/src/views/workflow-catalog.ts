@@ -565,14 +565,6 @@ export function nodeSubtitle(
   }
 }
 
-/* The trigger shown in the list and run headers: the first enabled trigger. */
-export function primaryTrigger(graph: Graph): WfNode | undefined {
-  return (
-    graph.nodes.find((node) => isTrigger(node.type) && node.params.enabled !== false) ||
-    graph.nodes.find((node) => isTrigger(node.type))
-  );
-}
-
 /* A node id that is unique in the graph, from its label. */
 export function newNodeId(graph: Graph, label: string): string {
   const base =

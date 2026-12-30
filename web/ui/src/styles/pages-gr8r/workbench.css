@@ -35,9 +35,7 @@
   flex: 1 1 auto;
 }
 
-/* ---------------------------------------------------------------- */
-/* Status dots                                                      */
-/* ---------------------------------------------------------------- */
+/* Status dots */
 
 .wb-status {
   display: inline-block;
@@ -66,9 +64,7 @@
   box-shadow: inset 0 0 0 1.5px var(--text-4);
 }
 
-/* ---------------------------------------------------------------- */
-/* Panel: Spaces + Agents                                           */
-/* ---------------------------------------------------------------- */
+/* Panel: Spaces + Agents */
 
 .wb-panel {
   position: relative;
@@ -115,49 +111,6 @@
   /* Center the letter on its cap height, not the line box (it sat low). */
   line-height: 1;
   text-box: trim-both cap alphabetic;
-}
-
-.wb-space-x {
-  position: absolute;
-  right: 4px;
-  opacity: 0;
-}
-
-.wb-add-space {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: var(--s-1);
-  padding: 6px var(--s-2);
-  border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--text-3);
-  font: inherit;
-  font-size: var(--fs-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.wb-add-space:hover {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.wb-space-form {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: var(--s-2);
-  padding: var(--s-2);
-  border: 1px solid var(--border);
-  border-radius: var(--r);
-}
-
-.wb-space-form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
 }
 
 .wb-empty-note {
@@ -248,9 +201,7 @@
   white-space: nowrap;
 }
 
-/* ---------------------------------------------------------------- */
-/* Main: tabs + workspace                                           */
-/* ---------------------------------------------------------------- */
+/* Main: tabs + workspace */
 
 .wb-main {
   display: flex;
@@ -411,9 +362,7 @@
   color: var(--text-3);
 }
 
-/* ---------------------------------------------------------------- */
-/* Pane                                                             */
-/* ---------------------------------------------------------------- */
+/* Pane */
 
 .wb-pane {
   display: flex;
@@ -623,9 +572,7 @@
   background: #3a3022;
 }
 
-/* ---------------------------------------------------------------- */
-/* Phone (REQ-WB-055)                                               */
-/* ---------------------------------------------------------------- */
+/* Phone (REQ-WB-055) */
 
 .wb-phone {
   flex-direction: column;
@@ -1075,9 +1022,7 @@
   color: var(--orange, var(--amber));
 }
 
-/* ---------------------------------------------------------------- */
-/* GoRex look: dark tokens, gradient workspace, card panes          */
-/* ---------------------------------------------------------------- */
+/* GoRex look: dark tokens, gradient workspace, card panes */
 
 :root[data-theme="dark"] {
   --wb-term: #191817;
@@ -2146,9 +2091,7 @@ body.wb-resizing {
   white-space: nowrap;
 }
 
-/* ------------------------------------------------------------------ */
-/* Remote control bar and unlock sheet (spec 57, REQ-RA-085)          */
-/* ------------------------------------------------------------------ */
+/* Remote control bar and unlock sheet (spec 57, REQ-RA-085) */
 
 .wb-remote-bar {
   display: flex;
@@ -2227,9 +2170,7 @@ body.wb-resizing {
   overflow-wrap: anywhere;
 }
 
-/* ------------------------------------------------------------------ */
-/* File preview (spec 61, REQ-WP-012, REQ-WP-013)                      */
-/* ------------------------------------------------------------------ */
+/* File preview (spec 61, REQ-WP-012, REQ-WP-013) */
 
 .wb-preview {
   position: relative;
@@ -2594,10 +2535,8 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wb-sheet.is-full {
   margin-left: 0;
 }
 
-/* ------------------------------------------------------------------ */
 /* Workbench UX r2: calmer pane header, account chip, needs-you chip,  */
-/* working spinner, CLI adopt toast. No coloured side bars.            */
-/* ------------------------------------------------------------------ */
+/* working spinner, CLI adopt toast. No coloured side bars. */
 
 /* Working is a small spinning ring (a still dot when motion is reduced). */
 .wb-status-working {
@@ -2799,9 +2738,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wb-sheet.is-full {
   }
 }
 
-/* ---------------------------------------------------------------- */
-/* Workbench UX r2: phone tab bar, pane header, answer card          */
-/* ---------------------------------------------------------------- */
+/* Workbench UX r2: phone tab bar, pane header, answer card */
 
 :root {
   --wb-tabbar-h: calc(56px + var(--safe-bottom));

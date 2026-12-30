@@ -632,9 +632,7 @@ export function TaskIdLine({ task }: { task: Task }) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Overview (D1)                                                       */
-/* ------------------------------------------------------------------ */
+/* Overview (D1) */
 
 const CHECK_LOOK = {
   passed: { glyph: "check", tone: "green", label: "Passed" },
@@ -1100,9 +1098,7 @@ function Fact({ label, value, mono, midCut }: { label: string; value: string; mo
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* One step                                                            */
-/* ------------------------------------------------------------------ */
+/* One step */
 
 function BackRow({ onBack }: { onBack: () => void }) {
   return (
@@ -1469,9 +1465,7 @@ function NodeDetail({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Activity timeline (D7, WG) and the message field                    */
-/* ------------------------------------------------------------------ */
+/* Activity timeline (D7, WG) and the message field */
 
 const ACTIVITY_PAGE = 20;
 

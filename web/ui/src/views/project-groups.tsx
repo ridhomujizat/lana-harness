@@ -73,9 +73,7 @@ export function MemberStack({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* New group dialog                                                   */
-/* ------------------------------------------------------------------ */
+/* New group dialog */
 
 export interface NewGroupDialogProps {
   project: Project;
@@ -246,9 +244,7 @@ function NewGroupDialogBody({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Group list                                                         */
-/* ------------------------------------------------------------------ */
+/* Group list */
 
 export interface GroupListProps {
   project: Project;

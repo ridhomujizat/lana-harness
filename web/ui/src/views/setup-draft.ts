@@ -8,16 +8,11 @@ import type { ProviderPreset } from "./router/presets";
    save. */
 
 const DRAFT_KEY = "lana.setup";
-const SUMMARY_KEY = "lana.setup.summary";
 export const FIRST_AGENT_FOLDER = "~/lana/workspace";
 
 /* The API key cards shown first; the OpenAI-compatible presets sit under
    "More providers". */
 export const MAIN_PRESET_IDS = ["openai", "anthropic", "deepseek", "openrouter"];
-
-export const MAIN_PRESETS: ProviderPreset[] = MAIN_PRESET_IDS.map(
-  (id) => presetById(id) as ProviderPreset
-);
 
 export const MORE_PRESETS: ProviderPreset[] = PROVIDER_PRESETS.filter(
   (preset) => !MAIN_PRESET_IDS.includes(preset.id)
@@ -137,23 +132,7 @@ export interface SetupDraft {
   persona: SetupPersonaDraft;
 }
 
-export interface SetupSummary {
-  providers: string[];
-  claudeCode: boolean;
-  claudeAccount: SetupClaudeAccount | null;
-  model: string;
-  fallback: string;
-  background: string;
-  agentName: string;
-  /* agentLabel is the human name to show, when it differs from the ID. */
-  agentLabel: string;
-  template: string;
-  permission: string;
-  workspace: string;
-}
-
 let memoryDraft: SetupDraft | null = null;
-let memorySummary: SetupSummary | null = null;
 
 function textValue(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback;
@@ -280,60 +259,13 @@ export function clearDraft(): void {
   }
 }
 
-/* Forgets the in-memory copies so the next read comes from storage. Tests
+/* Forgets the in-memory copy so the next read comes from storage. Tests
    use it between renders. */
 export function resetSetupMemory(): void {
   memoryDraft = null;
-  memorySummary = null;
 }
 
-export function readSummary(): SetupSummary | null {
-  if (memorySummary) {
-    return memorySummary;
-  }
-  try {
-    const raw = window.sessionStorage.getItem(SUMMARY_KEY);
-    if (raw) {
-      const parsed = objectValue(JSON.parse(raw));
-      if (Array.isArray(parsed.providers)) {
-        memorySummary = parsed as unknown as SetupSummary;
-        return memorySummary;
-      }
-    }
-  } catch {
-    /* Fall through to the draft. */
-  }
-  return null;
-}
-
-export function writeSummary(summary: SetupSummary): void {
-  memorySummary = summary;
-  try {
-    window.sessionStorage.setItem(SUMMARY_KEY, JSON.stringify(summary));
-  } catch {
-    /* The current page still has the summary in memory. */
-  }
-}
-
-export function summaryFor(draft: SetupDraft): SetupSummary {
-  return {
-    providers: draft.connections.map((connection) => connection.id),
-    claudeCode: draft.claudeCode,
-    claudeAccount: draft.claudeCode ? draft.claudeAccount : null,
-    model: draft.model,
-    fallback: draft.fallback,
-    background: draft.background,
-    agentName: draft.agent.name.trim(),
-    agentLabel: draft.agent.displayName.trim() || draft.agent.name.trim(),
-    template: draft.agent.template,
-    permission: draft.agent.permission,
-    workspace: draft.agent.workspace.trim() || FIRST_AGENT_FOLDER,
-  };
-}
-
-/* ------------------------------------------------------------------ */
-/* Addresses                                                           */
-/* ------------------------------------------------------------------ */
+/* Addresses */
 
 /* The provider part of "provider/model". */
 export function addressProvider(address: string): string {

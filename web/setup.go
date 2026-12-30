@@ -200,8 +200,6 @@ type setupInputError struct {
 	limit      int
 }
 
-func (e *setupInputError) Error() string { return e.message }
-
 func setupFieldError(field, message string) *setupInputError {
 	return &setupInputError{code: "validation_failed", field: field, message: message}
 }

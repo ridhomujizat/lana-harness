@@ -1,7 +1,5 @@
 /* gr8r-studio: src/styles/shell.css */
-/* ============================================================
-   SHELL: SIDEBAR / TOPBAR
-   ============================================================ */
+/* SHELL: SIDEBAR / TOPBAR */
 #app {
   height: 100%;
 }
@@ -185,8 +183,7 @@ svg.logo {
 .sitem .pico .i {
   color: var(--pc, var(--c)) !important;
 }
-.sitem .pico,
-.picon {
+.sitem .pico {
   --pc: color-mix(in srgb, var(--c) var(--pc-mix, 100%), var(--text));
 }
 .sitem .sdot {
@@ -196,29 +193,8 @@ svg.logo {
   margin-left: auto;
   flex-shrink: 0;
 }
-.sitem .fav {
-  color: var(--amber);
-  margin-left: 4px;
-}
-.sitem .hov {
-  margin-left: auto;
-  display: none;
-}
-.sitem:hover .hov {
-  display: flex;
-}
 .sitem:hover .sdot {
   display: none;
-}
-.sitem.drop-before::before {
-  content: '';
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  top: -1px;
-  height: 2px;
-  border-radius: var(--r-2xs);
-  background: var(--accent);
 }
 .sitem.dragging {
   opacity: 0.4;
@@ -251,12 +227,8 @@ svg.logo {
 .collapsed .sitem .ct,
 .collapsed .sgroup-h,
 .collapsed .ws-name,
-.collapsed .ws .chev-d,
 .collapsed .sitem .sdot,
-.collapsed .sitem .fav,
-.collapsed .sitem .hov,
 .collapsed .sub,
-.collapsed .side-search,
 .collapsed .sitem .chev {
   display: none !important;
 }
@@ -317,34 +289,6 @@ svg.logo {
   color: var(--text-4);
   font-size: var(--fs-xs);
 }
-.topsearch {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: var(--h-sm);
-  padding: 0 6px 0 8px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border);
-  color: var(--text-3);
-  font-size: var(--fs-sm);
-  width: 220px;
-  background: var(--sunken);
-  transition: border-color var(--dur);
-}
-.topsearch:hover {
-  border-color: var(--border-strong);
-  color: var(--text-2);
-}
-.topsearch .kbd {
-  margin-left: auto;
-  flex-shrink: 0;
-}
-.topsearch .lbltxt {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
 .content {
   flex: 1;
   overflow: auto;
@@ -364,12 +308,6 @@ svg.logo {
   max-width: var(--page-w);
   margin: 0;
   padding: var(--page-top) var(--gutter) var(--page-bottom);
-}
-.page.page-form {
-  max-width: var(--page-w-form);
-}
-.page.page-read {
-  max-width: var(--page-w-read);
 }
 .page.flush > .ph {
   padding: 24px var(--gutter) 12px;
@@ -419,27 +357,4 @@ h3.sub {
   font-size: var(--fs);
   font-weight: 600;
   margin: 0;
-}
-.eyebrow {
-  font-size: var(--fs-2xs);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
-  color: var(--text-3);
-}
-.bottomnav {
-  display: none;
-}
-.offline-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  background: var(--amber-soft);
-  color: var(--text);
-  font-size: var(--fs-sm);
-  border-bottom: 1px solid var(--border);
-}
-.offline-bar .i {
-  color: var(--amber);
 }

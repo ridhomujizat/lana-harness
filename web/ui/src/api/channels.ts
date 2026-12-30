@@ -195,11 +195,6 @@ export async function readConfigVersion(): Promise<string> {
 
 export { listAgents };
 
-/* GET /v1/agents: the agent picker in the add-chat dialog. */
-export async function listChannelAgents() {
-  return listAgents();
-}
-
 /* PUT /v1/channels/telegram. The caller adds expected_version; the token value
    is never part of the body. */
 export async function saveTelegram(

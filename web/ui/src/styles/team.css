@@ -8,21 +8,9 @@
   min-width: 0;
 }
 
-/* A team session shows a read-only "per agent" pill: each agent uses its own
-   model, so the control never opens the model menu (REQ-TEAM-022). */
-.composer-pill.is-team-model {
-  opacity: 1;
-  cursor: default;
-}
-
-.composer-pill.is-team-model:hover {
-  background: var(--sunken);
-}
-
 /* Team rows in the agent picker, the agents list, and the skills dialog keep
    the stacked avatars (lead first) at their natural width. */
 .agent-option-team .agent-avatar-group,
-.agents-row.is-team .agent-avatar-group,
 .skills-add-team .agent-avatar-group {
   flex: 0 0 auto;
   min-width: 0;

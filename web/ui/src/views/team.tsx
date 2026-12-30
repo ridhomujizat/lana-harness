@@ -18,14 +18,6 @@ export interface TeamView {
   members: string[];
 }
 
-export interface LiveToolEntry {
-  name?: string;
-  input?: unknown;
-  status?: string;
-  output?: unknown;
-  at?: number;
-}
-
 export interface TurnView {
   running?: boolean;
   [key: string]: unknown;

@@ -74,8 +74,6 @@ export function newestUpdatedAt(
   return best;
 }
 
-export const isSubscriptionLimit = isClaudeLimit;
-
 /* The newest time of the Claude Code snapshots, or null. */
 export function claudeUpdatedAt(limits: LimitSnapshot[], names: string[] = []): string | null {
   return newestUpdatedAt(limits, (limit) => isClaudeLimit(limit, names));

@@ -141,9 +141,7 @@ function deepLinkQuery(key: string): string {
   return new URLSearchParams(hash.slice(index + 1)).get(key) || "";
 }
 
-/* ------------------------------------------------------------------ */
-/* Small pieces                                                        */
-/* ------------------------------------------------------------------ */
+/* Small pieces */
 
 function hashColor(text: string): string {
   const colors = ["#B21FB8", "#3B6FD8", "#7652C2", "#2F9E5B", "#D9824B", "#3E9C8F"];
@@ -272,9 +270,7 @@ function tabTip(tab: WbTab, sessions: Sessions): string {
   return lines.join("\n");
 }
 
-/* ------------------------------------------------------------------ */
-/* Desktop panes                                                       */
-/* ------------------------------------------------------------------ */
+/* Desktop panes */
 
 interface PaneActions {
   onFocus: (id: string) => void;
@@ -888,9 +884,7 @@ function SplitView({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Phone                                                               */
-/* ------------------------------------------------------------------ */
+/* Phone */
 
 interface PhoneProps {
   onMenu: (target: MenuTarget) => void;
@@ -1496,9 +1490,7 @@ function PhoneWorkbench(props: PhoneProps) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Page                                                                */
-/* ------------------------------------------------------------------ */
+/* Page */
 
 const PANEL_KEY = "lana.workbench.panel";
 const PANEL_WIDTH_KEY = "lana.workbench.panelWidth";

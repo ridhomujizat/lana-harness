@@ -146,9 +146,7 @@ function chatTimeLabel(value: number): string {
   return agoLabel(ms);
 }
 
-/* ------------------------------------------------------------------ */
-/* Icon & color popover content                                       */
-/* ------------------------------------------------------------------ */
+/* Icon & color popover content */
 
 export interface IconColorPopoverProps {
   icon: string;
@@ -180,9 +178,7 @@ export function IconColorPopover({ icon, color, onChange }: IconColorPopoverProp
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Earlier chats picker                                               */
-/* ------------------------------------------------------------------ */
+/* Earlier chats picker */
 
 function ChooseChatsDialog({
   chats,
@@ -262,9 +258,7 @@ function ChooseChatsDialog({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* New project dialog                                                 */
-/* ------------------------------------------------------------------ */
+/* New project dialog */
 
 export interface NewProjectDialogProps {
   open: boolean;

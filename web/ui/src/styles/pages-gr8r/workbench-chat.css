@@ -578,14 +578,6 @@
   white-space: nowrap;
 }
 
-.wbc-status-src {
-  margin-left: auto;
-  flex: none;
-  color: var(--wb-term-dim);
-  font-family: inherit;
-  font-size: var(--fs-2xs);
-}
-
 .wbc-spin {
   animation: wbc-spin 1s linear infinite;
 }
@@ -2090,10 +2082,6 @@
 
 .wbc-bg-row.is-done {
   opacity: 0.7;
-}
-
-.wbc-bg-kind {
-  color: var(--text-3);
 }
 
 .wbc-bg-text {

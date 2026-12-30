@@ -50,9 +50,7 @@ export function useShell(): KnowledgeShell {
   return shell;
 }
 
-/* ------------------------------------------------------------------ */
-/* What stays as it was while the owner reads another note            */
-/* ------------------------------------------------------------------ */
+/* What stays as it was while the owner reads another note */
 
 const positions = new Map<string, number>();
 const memories = new Map<string, unknown>();
@@ -114,9 +112,7 @@ export function useSessionState<T>(key: string, initial: T): [T, (value: T) => v
   return [value, set];
 }
 
-/* ------------------------------------------------------------------ */
-/* Bars                                                               */
-/* ------------------------------------------------------------------ */
+/* Bars */
 
 export interface Crumb {
   label: string;
@@ -196,9 +192,7 @@ export function PhoneBar({ actions }: { actions: PhoneAction[] }) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Details panel                                                      */
-/* ------------------------------------------------------------------ */
+/* Details panel */
 
 export interface SideSection {
   id: string;
@@ -290,9 +284,7 @@ export function LinkRows({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Note body                                                          */
-/* ------------------------------------------------------------------ */
+/* Note body */
 
 export function Properties({ rows }: { rows: { icon: string; label: string; value: ReactNode }[] }) {
   return (
@@ -363,9 +355,7 @@ export function useOutline(ref: RefObject<HTMLDivElement | null>, items: Outline
   return { track, section };
 }
 
-/* ------------------------------------------------------------------ */
-/* States                                                             */
-/* ------------------------------------------------------------------ */
+/* States */
 
 export function NoteLoading({ label = "Loading note…" }: { label?: string }) {
   return (
@@ -412,9 +402,7 @@ export function NoteGone({ text, back }: { text: string; back: Crumb }) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Link preview                                                       */
-/* ------------------------------------------------------------------ */
+/* Link preview */
 
 const PREVIEW_MS = 350;
 const LEAVE_MS = 180;

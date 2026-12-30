@@ -3,9 +3,7 @@
    sub-tabs (Persona, Tools, Skills, MCP, Rules, Workspace) keep their legacy
    markup, so a few rules here align it with the same look. */
 
-/* ------------------------------------------------------------------ */
-/* Page + header                                                       */
-/* ------------------------------------------------------------------ */
+/* Page + header */
 
 .page.agent-detail-page {
   display: flex;
@@ -101,9 +99,7 @@
   gap: var(--s-2);
 }
 
-/* ------------------------------------------------------------------ */
-/* Tabs                                                                */
-/* ------------------------------------------------------------------ */
+/* Tabs */
 
 .agent-detail-tabbar {
   min-width: 0;
@@ -119,9 +115,7 @@
   outline-offset: 4px;
 }
 
-/* ------------------------------------------------------------------ */
-/* General tab: Gr8r settings rows                                    */
-/* ------------------------------------------------------------------ */
+/* General tab: Gr8r settings rows */
 
 .agent-general-form {
   display: flex;
@@ -409,9 +403,7 @@
   gap: var(--s-3);
 }
 
-/* ------------------------------------------------------------------ */
-/* Overview tab                                                        */
-/* ------------------------------------------------------------------ */
+/* Overview tab */
 
 .ov-page {
   display: flex;
@@ -773,9 +765,7 @@
   width: 100%;
 }
 
-/* ------------------------------------------------------------------ */
-/* Responsive                                                          */
-/* ------------------------------------------------------------------ */
+/* Responsive */
 
 @media (max-width: 760px) {
   .agent-srow-text {
@@ -851,9 +841,7 @@
   margin-right: -8px;
 }
 
-/* ---------------------------------------------------------------- */
-/* Agent instructions and editable memory entries                   */
-/* ---------------------------------------------------------------- */
+/* Agent instructions and editable memory entries */
 
 .agent-advanced {
   margin: var(--s-5) 0;
@@ -944,10 +932,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------------------------------------------------------------- */
-/* Shared agent tabs (Tools, Skills, MCP, Rules, Workspace)          */
-/* Gr8r toolbar, search, perm-t table, toggles and tiles.            */
-/* ---------------------------------------------------------------- */
+/* Shared agent tabs (Tools, Skills, MCP, Rules, Workspace) */
+/* Gr8r toolbar, search, perm-t table, toggles and tiles. */
 
 .agent-tabs-pane {
   display: flex;
@@ -1254,9 +1240,7 @@
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Avatar dialog (spec 43, pixel avatars since spec 62)               */
-/* ------------------------------------------------------------------ */
+/* Avatar dialog (spec 43, pixel avatars since spec 62) */
 
 /* Two columns: the preview stays in view on the left (sticky inside the
    scrolling modal body) while the parts, colors, and AI controls scroll on

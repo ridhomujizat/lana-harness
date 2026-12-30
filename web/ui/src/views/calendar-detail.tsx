@@ -566,9 +566,7 @@ export function EntryDrawer({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Move and scope dialogs                                             */
-/* ------------------------------------------------------------------ */
+/* Move and scope dialogs */
 
 export function MoveDialog({
   entry,
@@ -677,9 +675,7 @@ export function ScopeDialog({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Item editor                                                        */
-/* ------------------------------------------------------------------ */
+/* Item editor */
 
 const COLOR_LIST: ItemColor[] = ["indigo", "blue", "teal", "green", "amber", "rose", "violet", "gray"];
 const WEEKDAYS: Weekday[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];

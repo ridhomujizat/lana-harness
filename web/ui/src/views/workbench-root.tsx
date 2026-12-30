@@ -385,9 +385,7 @@ export function RootChangesTab({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Files on a root (REQ-WM-040…042)                                    */
-/* ------------------------------------------------------------------ */
+/* Files on a root (REQ-WM-040…042) */
 
 interface TreeNode {
   key: string; // absolute path
@@ -659,9 +657,7 @@ export function RootFilesTab({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Picker and Worktrees on a root (REQ-WM-020, 050)                    */
-/* ------------------------------------------------------------------ */
+/* Picker and Worktrees on a root (REQ-WM-020, 050) */
 
 export function RootPicker({
   root,
@@ -771,10 +767,4 @@ export function RootRepoChooser({ root, summary, onPick }: { root: GitRootInfo; 
       </div>
     </div>
   );
-}
-
-/* The repo of the reported worktree, when it lies in the root. */
-export function reportedIn(root: GitRootInfo | undefined, workDir: string | undefined, worktree: string | undefined): string | undefined {
-  if (!root || !workDir || !worktree) return undefined;
-  return isUnder(worktree, root.path) ? worktree : undefined;
 }

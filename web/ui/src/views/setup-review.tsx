@@ -40,10 +40,8 @@ import {
   presetModels,
   readDraft,
   reconcileModels,
-  summaryFor,
   validAddress,
   writeDraft,
-  writeSummary,
 } from "./setup-draft";
 import type { SetupDraft } from "./setup-draft";
 
@@ -697,7 +695,6 @@ export function ReviewStep() {
       const startedAt = await getDaemonStartedAt();
       setRestartStartedAt(startedAt);
       await saveSetup(setupBody(finalDraft));
-      writeSummary(summaryFor(finalDraft));
       clearDraft();
       setSaving(false);
       setPhase("restarting");

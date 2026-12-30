@@ -595,9 +595,7 @@ export function taskOfSession(tasks: Task[], sessionId: string): Task | null {
   return mine[0] ?? null;
 }
 
-/* ------------------------------------------------------------------ */
-/* Boards                                                              */
-/* ------------------------------------------------------------------ */
+/* Boards */
 
 export const DEFAULT_STAGES: { id: string; name: string }[] = [
   { id: "todo", name: "Todo" },
@@ -690,9 +688,7 @@ export function moveItem<T>(items: T[], from: number, to: number): T[] {
   return next;
 }
 
-/* ------------------------------------------------------------------ */
-/* The graph                                                           */
-/* ------------------------------------------------------------------ */
+/* The graph */
 
 interface Size {
   w: number;
@@ -1007,9 +1003,7 @@ export function neighbour(layout: GraphLayout, id: string, key: string): string 
   return others[0]?.id ?? null;
 }
 
-/* ------------------------------------------------------------------ */
-/* Text                                                                */
-/* ------------------------------------------------------------------ */
+/* Text */
 
 export function timeAgo(at: string, now = Date.now()): string {
   const ms = Date.parse(at);

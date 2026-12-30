@@ -628,9 +628,7 @@ export interface DoneWhenItem {
   extra: Record<string, unknown>;
 }
 
-/* ------------------------------------------------------------------ */
-/* Tolerant readers                                                    */
-/* ------------------------------------------------------------------ */
+/* Tolerant readers */
 
 type Json = Record<string, unknown>;
 
@@ -1505,9 +1503,7 @@ export function normalizeSettings(value: unknown): OrchestrationSettings {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Commands                                                            */
-/* ------------------------------------------------------------------ */
+/* Commands */
 
 export function newCommandId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -1537,9 +1533,7 @@ async function command<T>(method: string, path: string, body: Json, idField = "c
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Routes                                                              */
-/* ------------------------------------------------------------------ */
+/* Routes */
 
 const enc = encodeURIComponent;
 
@@ -1955,9 +1949,7 @@ export async function deleteTrigger(scope: TaskScope, id: string): Promise<void>
   await request<unknown>("DELETE", triggersPath(scope, id));
 }
 
-/* ------------------------------------------------------------------ */
-/* Errors                                                              */
-/* ------------------------------------------------------------------ */
+/* Errors */
 
 /* The daemon (or the linked laptop) has no task service, or the space or
    project is not there for this user. */

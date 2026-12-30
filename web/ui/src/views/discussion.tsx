@@ -38,9 +38,7 @@ function face(faces: Faces, name: string) {
   return { color: gr8rColor(ref ? ref.color : undefined), fg: agentFaceColors(ref ? ref.color : undefined).fg };
 }
 
-/* ------------------------------------------------------------------ */
-/* Team avatar: 2 faces diagonal, 3 in a triangle, 2 + "+N" above 3.   */
-/* ------------------------------------------------------------------ */
+/* Team avatar: 2 faces diagonal, 3 in a triangle, 2 + "+N" above 3. */
 
 export interface TeamAvatarItem {
   name: string;
@@ -82,9 +80,7 @@ export function TeamAvatar({
   );
 }
 
-/* ------------------------------------------------------------------ */
 /* Knowledge tags (spec 47 knowledge-aware discussions and team work)  */
-/* ------------------------------------------------------------------ */
 
 /* "▤ Used N notes": opens the list of the notes a reply used. */
 export function NotesTag({ notes }: { notes: string[] }) {
@@ -153,9 +149,7 @@ function KnowsChip({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* The discussion as a group chat                                      */
-/* ------------------------------------------------------------------ */
+/* The discussion as a group chat */
 
 function Msg({
   name,
@@ -326,9 +320,7 @@ export function DiscussionThread({ log, faces, running, onDirect }: DiscussionTh
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Live bar                                                            */
-/* ------------------------------------------------------------------ */
+/* Live bar */
 
 const FACE_WORDS: Record<FaceState, string> = {
   done: "spoke",
@@ -380,9 +372,7 @@ export function DiscussionBar({ log, faces, onStop, stopping }: DiscussionBarPro
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Summary                                                             */
-/* ------------------------------------------------------------------ */
+/* Summary */
 
 function Points({ title, points, faces }: { title: string; points: DiscussionPoint[]; faces: Faces }) {
   if (points.length === 0) {
@@ -522,9 +512,7 @@ export function SummaryButton({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Member room card                                                    */
-/* ------------------------------------------------------------------ */
+/* Member room card */
 
 export function DiscussionCard({ team, text, at }: { team: string; text: string; at: number }) {
   const { byName } = useRooms();
@@ -559,9 +547,7 @@ export function DiscussionCard({ team, text, at }: { team: string; text: string;
   );
 }
 
-/* ------------------------------------------------------------------ */
 /* What an agent knows and can do (Room settings › Members, New room)  */
-/* ------------------------------------------------------------------ */
 
 const summaryCache = new Map<string, KnowledgeSummary>();
 

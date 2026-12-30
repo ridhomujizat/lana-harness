@@ -223,18 +223,6 @@ export function serverHref(name: string): string {
   return "#/connect/" + encodeURIComponent(name);
 }
 
-export function serverTarget(server: McpServerRow): string {
-  if (serverType(server) === "url") {
-    return server && server.url ? String(server.url) : "";
-  }
-  const command = server && server.command ? String(server.command) : "";
-  const args = server && Array.isArray(server.args) ? server.args : [];
-  return [command]
-    .concat(args.map((arg) => String(arg)))
-    .filter(Boolean)
-    .join(" ");
-}
-
 function parseArgs(text: string): string[] {
   if (!text) {
     return [];

@@ -137,9 +137,7 @@ export function refTitle(ref: KnowledgeRef, label: Label): { title: string; icon
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Tabs                                                               */
-/* ------------------------------------------------------------------ */
+/* Tabs */
 
 export interface TabState {
   /* The route the tabs were last synced with. */
@@ -216,9 +214,7 @@ export function saveTabs({ tabs, active }: TabState): void {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Library and file tree                                              */
-/* ------------------------------------------------------------------ */
+/* Library and file tree */
 
 export interface SourceItem {
   path: string;
@@ -558,9 +554,7 @@ export function recentEntries(entries: NoteEntry[], limit: number): NoteEntry[] 
     .slice(0, limit);
 }
 
-/* ------------------------------------------------------------------ */
-/* Text                                                               */
-/* ------------------------------------------------------------------ */
+/* Text */
 
 export interface OutlineItem {
   level: number;

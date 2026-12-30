@@ -94,14 +94,6 @@ func IsLocalLink(link string) bool {
 	return !strings.Contains(link, "://")
 }
 
-// IsRelative reports whether a link names a path relative to the folder the
-// terminal is in (REQ-WP-001): a plain path with no scheme, no leading slash
-// and no ~.
-func IsRelative(link string) bool {
-	_, ok := RelativePath(link)
-	return ok
-}
-
 // RelativePath returns the path a relative link names, with no base folder
 // joined to it (REQ-WP-001). ok is false for a link that is not a relative
 // path: an empty link, a URL, a file:// URL, an absolute path or a ~ path. It
@@ -249,12 +241,6 @@ var (
 	markdownExts = map[string]bool{"md": true, "markdown": true}
 	imageExts    = map[string]bool{"png": true, "jpg": true, "jpeg": true, "gif": true, "webp": true, "svg": true}
 )
-
-// IsImagePath reports whether a path's extension names an image.
-func IsImagePath(path string) bool {
-	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
-	return imageExts[ext]
-}
 
 // textExts are the extensions of files shown as code (REQ-WP-002).
 var textExts = map[string]bool{

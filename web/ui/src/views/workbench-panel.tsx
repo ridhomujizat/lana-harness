@@ -104,9 +104,7 @@ export function savePanelGrouping(g: PanelGrouping): void {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Scope: this space, or every space                                   */
-/* ------------------------------------------------------------------ */
+/* Scope: this space, or every space */
 
 export type PanelScope = "space" | "all";
 
@@ -128,9 +126,7 @@ export function savePanelScope(s: PanelScope): void {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Spaces per laptop                                                   */
-/* ------------------------------------------------------------------ */
+/* Spaces per laptop */
 
 /* Which laptops' space lists the owner opened or folded, by device id ("" is
    this laptop). */
@@ -223,9 +219,7 @@ function SpaceSection(props: {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Small pieces                                                        */
-/* ------------------------------------------------------------------ */
+/* Small pieces */
 
 function hashColor(text: string): string {
   const colors = ["#B21FB8", "#3B6FD8", "#7652C2", "#2F9E5B", "#D9824B", "#3E9C8F"];
@@ -311,9 +305,7 @@ interface SpaceTag {
   color: string;
 }
 
-/* ------------------------------------------------------------------ */
-/* Needs you card                                                      */
-/* ------------------------------------------------------------------ */
+/* Needs you card */
 
 /* Agents whose screen dialogs the daemon mirrors as a chat. */
 function hasChatDialog(s: WorkbenchSession): boolean {
@@ -361,9 +353,7 @@ export function useLiveDialog(session: WorkbenchSession | undefined): ChatDialog
   return blocked && canChat ? dialog : null;
 }
 
-/* ------------------------------------------------------------------ */
-/* The panel                                                           */
-/* ------------------------------------------------------------------ */
+/* The panel */
 
 function SessionRow({
   session,

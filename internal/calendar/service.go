@@ -151,15 +151,6 @@ func WithLogger(l *slog.Logger) Option {
 	}
 }
 
-// WithTickInterval sets the scheduler period (default 30 s).
-func WithTickInterval(d time.Duration) Option {
-	return func(s *Service) {
-		if d > 0 {
-			s.tickInterval = d
-		}
-	}
-}
-
 // WithLocation sets the calendar time zone used until the owner saves one
 // in the settings (default time.Local).
 func WithLocation(loc *time.Location) Option {

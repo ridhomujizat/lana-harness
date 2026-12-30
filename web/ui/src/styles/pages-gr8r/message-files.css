@@ -143,9 +143,7 @@
 }
 .chat-bubble-more:hover { text-decoration: underline; }
 
-/* ------------------------------------------------------------------ */
-/* Preview                                                            */
-/* ------------------------------------------------------------------ */
+/* Preview */
 
 .modal.file-preview {
   max-width: 760px;
@@ -217,17 +215,13 @@
 .fp-empty p { margin: 0 0 4px; }
 .fp-count { font-size: var(--fs-sm); color: var(--text-3); }
 
-/* ------------------------------------------------------------------ */
-/* Composer cards                                                     */
-/* ------------------------------------------------------------------ */
+/* Composer cards */
 
 .attach-chip { min-height: 52px; padding: 0 6px 0 8px; border-radius: var(--r-xl); background: var(--surface); }
 .attach-chip .ft-tile { width: 34px; height: 34px; }
 .attach-chip-thumb { width: 34px; height: 34px; border-radius: var(--r); }
 
-/* ------------------------------------------------------------------ */
-/* Phones                                                             */
-/* ------------------------------------------------------------------ */
+/* Phones */
 
 @media (max-width: 640px) {
   .chat-user-stack { max-width: 100%; }
@@ -252,9 +246,7 @@
 /* PDF text reads as prose, not code. */
 .fp-pages .fp-source { font-family: inherit; font-size: var(--fs); line-height: 1.6; }
 
-/* ------------------------------------------------------------------ */
-/* Drop target                                                        */
-/* ------------------------------------------------------------------ */
+/* Drop target */
 
 /* The drop overlay covers only the chat panel it belongs to (Chats room,
    session, new session), not the whole app. */
@@ -282,9 +274,7 @@
 .attach-drop-text { color: var(--text); font-size: var(--fs-md); font-weight: 600; }
 .attach-drop-hint { margin: 0; color: var(--text-3); font-size: var(--fs-sm); }
 
-/* ------------------------------------------------------------------ */
-/* Files from an agent (spec 50)                                      */
-/* ------------------------------------------------------------------ */
+/* Files from an agent (spec 50) */
 
 .af { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 528px; margin-top: 8px; }
 .group-files { padding-left: 44px; }

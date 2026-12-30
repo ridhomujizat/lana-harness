@@ -7,9 +7,7 @@ import type {
 import { Ic } from "../icons";
 import { cn, toSize } from "./util";
 
-/* ------------------------------------------------------------------ */
-/* Panel                                                              */
-/* ------------------------------------------------------------------ */
+/* Panel */
 
 export interface PanelProps extends Omit<HTMLAttributes<HTMLElement>, "title"> {
   title?: ReactNode;
@@ -38,9 +36,7 @@ export function Panel({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Stat                                                               */
-/* ------------------------------------------------------------------ */
+/* Stat */
 
 export interface StatProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "value"> {
@@ -89,9 +85,7 @@ export function Stat({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* EmptyState / ErrorState                                            */
-/* ------------------------------------------------------------------ */
+/* EmptyState / ErrorState */
 
 export interface EmptyStateProps
   extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
@@ -165,9 +159,7 @@ export function ErrorState({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Skeleton                                                           */
-/* ------------------------------------------------------------------ */
+/* Skeleton */
 
 export interface SkeletonProps extends HTMLAttributes<HTMLSpanElement> {
   width?: number | string;

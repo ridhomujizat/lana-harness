@@ -1,8 +1,6 @@
 /* gr8r-studio: src/styles/tokens.css */
-/* ============================================================
-   QUIRE — DESIGN TOKENS
-   Light palette on bare :root; dark redefined (not inverted).
-   ============================================================ */
+/* QUIRE — DESIGN TOKENS
+   Light palette on bare :root; dark redefined (not inverted). */
 :root {
   /* surfaces */
   --bg: #fbfaf8;

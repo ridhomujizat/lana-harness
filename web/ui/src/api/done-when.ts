@@ -38,12 +38,6 @@ export function checkLabel(check: DoneInput["check"], requests?: { id?: string; 
   return CHECK_LABELS[check.kind] ?? check.kind;
 }
 
-export function checkTip(check: DoneInput["check"], requests?: { id?: string; kind: string }[]): string | undefined {
-  if (check.kind === "evidence") return checkLabel(check, requests);
-  if (check.kind === "command") return check.command || undefined;
-  return undefined;
-}
-
 export interface DoneItem extends DoneInput {
   id: string;
   status: "open" | "met" | "not_met" | "needs_owner" | "accepted";

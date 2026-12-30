@@ -133,13 +133,6 @@
 .tp-row:hover {
   background: var(--surface-2);
 }
-.tp-row-static {
-  cursor: default;
-  align-items: flex-start;
-}
-.tp-row-static:hover {
-  background: transparent;
-}
 .tp-ico {
   display: inline-grid;
   place-items: center;

@@ -21,9 +21,7 @@ import { RoomListRow, RowFace } from "./room-list-row";
    chats.tsx so the page stays readable: the list toast, the Archived launcher
    and screen, the clear dialog, and the phone row's swipe and bottom sheet. */
 
-/* ---------------------------------------------------------------- */
-/* List toast (REQ-ARC-007, REQ-ARC-008, REQ-ARC-011)               */
-/* ---------------------------------------------------------------- */
+/* List toast (REQ-ARC-007, REQ-ARC-008, REQ-ARC-011) */
 
 export interface ListToastState {
   message: string;
@@ -91,9 +89,7 @@ export function ListToast({
   );
 }
 
-/* ---------------------------------------------------------------- */
-/* Row menu (REQ-ARC-007)                                           */
-/* ---------------------------------------------------------------- */
+/* Row menu (REQ-ARC-007) */
 
 /* The ⋯ menu of a live row: Archive (not for lana), Clear, View profile. */
 /* Spec 100: show an agent or a group in the sidebar, or take it out. */
@@ -144,9 +140,7 @@ export function ChatMenuItems({
   );
 }
 
-/* ---------------------------------------------------------------- */
-/* Archived launcher row (REQ-ARC-007)                              */
-/* ---------------------------------------------------------------- */
+/* Archived launcher row (REQ-ARC-007) */
 
 /* The rule and "Archived" row at the end of the list; opens #/chats/archived. */
 export function ArchivedLauncher({
@@ -186,9 +180,7 @@ export function ArchivedLauncher({
   );
 }
 
-/* ---------------------------------------------------------------- */
-/* Archived screen (REQ-ARC-008)                                    */
-/* ---------------------------------------------------------------- */
+/* Archived screen (REQ-ARC-008) */
 
 export function ArchivedChats({
   rows,
@@ -258,9 +250,7 @@ export function ArchivedChats({
   );
 }
 
-/* ---------------------------------------------------------------- */
-/* Clear dialog (REQ-ARC-010)                                       */
-/* ---------------------------------------------------------------- */
+/* Clear dialog (REQ-ARC-010) */
 
 export function ClearChatDialog({
   label,
@@ -331,9 +321,7 @@ export function ClearChatDialog({
   );
 }
 
-/* ---------------------------------------------------------------- */
-/* Phone: swipe actions and bottom sheet (REQ-ARC-013)              */
-/* ---------------------------------------------------------------- */
+/* Phone: swipe actions and bottom sheet (REQ-ARC-013) */
 
 function useIsPhone(): boolean {
   const [phone, setPhone] = useState(

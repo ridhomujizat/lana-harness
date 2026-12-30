@@ -81,9 +81,7 @@ function usageText(account: AntigravityAccount): string {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Sign-in panel (API-AGY-031)                                         */
-/* ------------------------------------------------------------------ */
+/* Sign-in panel (API-AGY-031) */
 
 export interface AgyFlow {
   name: string;
@@ -217,9 +215,7 @@ export function AgySignInPanel({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Account row                                                         */
-/* ------------------------------------------------------------------ */
+/* Account row */
 
 function LabelForm({
   account,
@@ -442,9 +438,7 @@ export function agyAccountItem(props: AgyRowProps): OrderItem {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Remove dialog                                                       */
-/* ------------------------------------------------------------------ */
+/* Remove dialog */
 
 function RemoveDialog({
   account,
@@ -491,9 +485,7 @@ function RemoveDialog({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Page                                                                */
-/* ------------------------------------------------------------------ */
+/* Page */
 
 export function AntigravityDetail() {
   const emailText = useEmailText();

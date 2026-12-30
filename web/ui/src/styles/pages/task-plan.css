@@ -1,9 +1,7 @@
 /* Spec 99, the Project task graph: large plans, plan changes, step facts and
    the final report. The base of all of it is tasks.css. */
 
-/* ------------------------------------------------------------------ */
-/* Graph                                                               */
-/* ------------------------------------------------------------------ */
+/* Graph */
 .tk-graph-tools.is-start { right: auto; left: 10px; }
 .tk-graph-tools:empty,
 .tk-steps-tools:empty { display: none; }
@@ -42,15 +40,11 @@
 .tk-measured { position: absolute; top: -2px; right: 0; left: 0; height: 3px; border-radius: var(--r-2xs); background: var(--surface-3); overflow: hidden; }
 .tk-measured > i { display: block; height: 100%; border-radius: inherit; background: var(--blue); }
 
-/* ------------------------------------------------------------------ */
-/* Step list                                                           */
-/* ------------------------------------------------------------------ */
+/* Step list */
 .tk-steps-tools { display: flex; gap: 4px; justify-content: flex-end; }
 .tk-steps.is-nested { padding-left: 24px; }
 
-/* ------------------------------------------------------------------ */
-/* Header                                                              */
-/* ------------------------------------------------------------------ */
+/* Header */
 .tk-start small { display: block; color: var(--text-3); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .tk-pause { background: var(--surface-3); }
 .tk-meta-btn,
@@ -72,9 +66,7 @@
 .tk-inline-link { display: inline; color: var(--text); overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: 2px; }
 .tk-followup { min-width: 0; overflow-wrap: anywhere; }
 
-/* ------------------------------------------------------------------ */
-/* Dialogs and menus                                                   */
-/* ------------------------------------------------------------------ */
+/* Dialogs and menus */
 .tk-mi-tall { height: auto; padding-block: 6px; white-space: normal; }
 .tk-mi-tall small { display: block; color: var(--text-3); font-size: var(--fs-2xs); }
 .tk-impact > .tk-impact { width: 100%; }
@@ -91,9 +83,7 @@
 .tk-old-limit b { font-weight: 500; }
 .tk-old-limit span span { color: var(--text-3); font-size: var(--fs-xs); }
 
-/* ------------------------------------------------------------------ */
-/* Decisions                                                           */
-/* ------------------------------------------------------------------ */
+/* Decisions */
 .tk-assign { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .tk-assign > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; font-size: var(--fs-sm); }
 .tk-assign > li + li { border-top: 1px solid var(--divider); }
@@ -101,9 +91,7 @@
 .tk-assign small { margin-left: 6px; color: var(--text-3); font-size: var(--fs-xs); font-weight: 400; }
 .tk-assign > li > :last-child { flex: 1 1 180px; min-width: 0; }
 
-/* ------------------------------------------------------------------ */
-/* Step facts                                                          */
-/* ------------------------------------------------------------------ */
+/* Step facts */
 .tk-steplinks .tk-steplink-state { flex: none; font-size: var(--fs-xs); }
 .tk-recovery { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px; border-radius: var(--r); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-sm); line-height: 1.45; }
 .tk-recovery > .i { flex: none; margin-top: 4px; }
@@ -141,9 +129,7 @@
   .tk-file-links .tk-link-label { display: none; }
 }
 
-/* ------------------------------------------------------------------ */
-/* Final report                                                        */
-/* ------------------------------------------------------------------ */
+/* Final report */
 .tk-report { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-2); font-size: var(--fs-sm); }
 .tk-report p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .tk-report-head { display: flex; align-items: center; gap: 8px; }

@@ -14,9 +14,7 @@ import { Ic } from "../icons";
 import type { IconSize } from "../icons";
 import { cn, initials } from "./util";
 
-/* ------------------------------------------------------------------ */
-/* Button                                                             */
-/* ------------------------------------------------------------------ */
+/* Button */
 
 export type ButtonVariant =
   | "primary"
@@ -95,9 +93,7 @@ export function Button({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* IconButton                                                         */
-/* ------------------------------------------------------------------ */
+/* IconButton */
 
 export type IconButtonSize = "md" | "sm" | "xs";
 
@@ -151,9 +147,7 @@ export function IconButton({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Badge / Lbl / Chip                                                 */
-/* ------------------------------------------------------------------ */
+/* Badge / Lbl / Chip */
 
 export type BadgeTone =
   | "green"
@@ -223,9 +217,7 @@ export function Chip({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Avatar                                                             */
-/* ------------------------------------------------------------------ */
+/* Avatar */
 
 export type AvatarSize = "sm" | "md" | "lg" | "xl";
 
@@ -285,41 +277,7 @@ export function Avatar({
   );
 }
 
-export interface AvatarStackProps extends HTMLAttributes<HTMLSpanElement> {
-  items: Array<{ name?: string | null; color?: string }>;
-  max?: number;
-  size?: AvatarSize;
-}
-
-export function AvatarStack({
-  items,
-  max = 4,
-  size = "sm",
-  className,
-  ...rest
-}: AvatarStackProps) {
-  const shown = items.slice(0, max);
-  const extra = items.length - shown.length;
-  return (
-    <span className={cn("avs", className)} {...rest}>
-      {shown.map((item, index) => (
-        <Avatar key={index} name={item.name} color={item.color} size={size} />
-      ))}
-      {extra > 0 ? (
-        <span
-          className={cn("av", size, "more")}
-          style={{ "--c": "var(--gray)" } as CSSProperties}
-        >
-          +{extra}
-        </span>
-      ) : null}
-    </span>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Seg / Tabs                                                         */
-/* ------------------------------------------------------------------ */
+/* Seg / Tabs */
 
 export interface SegOption {
   value: string;
@@ -411,9 +369,7 @@ export function Tabs({ items, value, onChange, className, ...rest }: TabsProps) 
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Progress / Stackbar                                                */
-/* ------------------------------------------------------------------ */
+/* Progress / Stackbar */
 
 export type ProgressTone = "green" | "amber" | "red";
 
@@ -478,9 +434,7 @@ export function Stackbar({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Toggle / Checkbox / Radio                                          */
-/* ------------------------------------------------------------------ */
+/* Toggle / Checkbox / Radio */
 
 export interface ToggleProps
   extends Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "onChange"> {
@@ -543,9 +497,7 @@ export function Radio({ checked, onChange, className, ...rest }: RadioProps) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Field + Input / Textarea                                           */
-/* ------------------------------------------------------------------ */
+/* Field + Input / Textarea */
 
 export interface FieldContextValue {
   id: string;
@@ -641,9 +593,7 @@ export function Textarea({ invalid, className, id, ...rest }: TextareaProps) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Kbd / SearchInput                                                  */
-/* ------------------------------------------------------------------ */
+/* Kbd / SearchInput */
 
 export function Kbd({ className, children, ...rest }: HTMLAttributes<HTMLElement>) {
   return (

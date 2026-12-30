@@ -114,14 +114,10 @@ export function isAvatarDoc(value: unknown): value is AvatarDoc {
   return (doc.kind === "parts" || doc.kind === "drawn") && isSprite(doc.sprite);
 }
 
-/* ------------------------------------------------------------------ */
-/* Frames                                                             */
-/* ------------------------------------------------------------------ */
+/* Frames */
 
 /* The working cycle: frame index per 180 ms step (spec 62 Definitions). */
 export const FRAME_PATTERN = [0, 1, 0, 3, 0, 1, 2, 3] as const;
-export const FRAME_MS = 180;
-
 interface FrameSpec {
   head: number;
   leftHand: number;
@@ -283,9 +279,7 @@ export function frameRuns(sprite: Sprite, frame: number, key = spriteKey(sprite)
   return runs;
 }
 
-/* ------------------------------------------------------------------ */
-/* Agent colors (spec 43 REQ-AVT-010, kept)                           */
-/* ------------------------------------------------------------------ */
+/* Agent colors (spec 43 REQ-AVT-010, kept) */
 
 /* The six color tokens of an agent and the Gr8r variables they name. */
 export const AGENT_COLOR_TOKENS: Record<string, string> = {

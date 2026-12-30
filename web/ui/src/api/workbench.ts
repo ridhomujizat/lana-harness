@@ -263,10 +263,6 @@ export function setNewSpaceSettings(patch: Partial<NewSpaceSettings>, device?: s
   return request("PUT", devicePath(device, "/v1/workbench/newspace"), patch);
 }
 
-export function resizeWorkbenchSession(id: string, cols: number, rows: number): Promise<unknown> {
-  return request("POST", "/v1/workbench/sessions/" + encodeURIComponent(id) + "/resize", { cols, rows });
-}
-
 export function getWorkbenchLayout(device?: string): Promise<unknown> {
   return request("GET", devicePath(device, "/v1/workbench/layout"));
 }

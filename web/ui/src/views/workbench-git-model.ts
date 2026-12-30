@@ -191,11 +191,6 @@ export function sessionDir(s: { work_dir?: string; cwd?: string; dir: string } |
   return (s?.work_dir || s?.cwd || s?.dir || "").trim();
 }
 
-export interface PaneWorktree {
-  session: string;
-  info: GitInfo;
-}
-
 export interface WorktreeGroup {
   info: GitInfo;
   sessions: string[];
@@ -285,9 +280,7 @@ export function shortAge(iso: string, now = Date.now()): string {
   return Math.round(d / 30) + "mo";
 }
 
-/* ------------------------------------------------------------------ */
-/* Spec 70: a folder of several repos                                  */
-/* ------------------------------------------------------------------ */
+/* Spec 70: a folder of several repos */
 
 /* REQ-WM-007: a repo folder without the "<root>-" prefix. */
 export function repoDisplay(rootName: string, folder: string): string {

@@ -83,15 +83,6 @@ export function putSkill(
   });
 }
 
-export function saveSkill(
-  scope: string,
-  name: string,
-  content: string,
-  expectedVersion: string
-): Promise<PutSkillResponse> {
-  return putSkill(scope, name, content, expectedVersion);
-}
-
 export function deleteSkill(
   scope: string,
   name: string,

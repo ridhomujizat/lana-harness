@@ -23,9 +23,7 @@ export const PRESETS: Array<{ value: UsagePreset; label: string; short: string }
 const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const MAX_DAYS = 400;
 
-/* ------------------------------------------------------------------ */
-/* Dates                                                              */
-/* ------------------------------------------------------------------ */
+/* Dates */
 
 export function dayKey(date: Date): string {
   const y = date.getFullYear();
@@ -93,9 +91,7 @@ function monthGrid(month: Date): Date[] {
   return Array.from({ length: 42 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
 }
 
-/* ------------------------------------------------------------------ */
-/* Picker                                                             */
-/* ------------------------------------------------------------------ */
+/* Picker */
 
 export function RangePicker({
   preset,

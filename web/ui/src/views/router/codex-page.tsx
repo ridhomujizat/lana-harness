@@ -83,9 +83,7 @@ export function codexStatus(status: CodexStatus | null, failed: boolean): { labe
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Sign-in dialog                                                      */
-/* ------------------------------------------------------------------ */
+/* Sign-in dialog */
 
 export interface CodexFlow {
   name: string;
@@ -201,9 +199,7 @@ export function CodexSignInDialog({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Account row                                                         */
-/* ------------------------------------------------------------------ */
+/* Account row */
 
 function LabelForm({
   account,
@@ -388,9 +384,7 @@ export function codexAccountItem(props: CodexRowProps): OrderItem {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Remove dialog                                                       */
-/* ------------------------------------------------------------------ */
+/* Remove dialog */
 
 function RemoveDialog({
   account,
@@ -437,9 +431,7 @@ function RemoveDialog({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Page                                                                */
-/* ------------------------------------------------------------------ */
+/* Page */
 
 export function CodexDetail() {
   const emailText = useEmailText();

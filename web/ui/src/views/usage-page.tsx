@@ -128,9 +128,7 @@ function plural(value: number, word: string): string {
   return value.toLocaleString("en-US") + " " + word + (value === 1 ? "" : "s");
 }
 
-/* ------------------------------------------------------------------ */
-/* Hash query state                                                   */
-/* ------------------------------------------------------------------ */
+/* Hash query state */
 
 interface ViewState {
   range: UsageRange;
@@ -193,9 +191,7 @@ function writeView(view: ViewState) {
   window.history.replaceState(null, "", "#/home" + (suffix ? "?" + suffix : ""));
 }
 
-/* ------------------------------------------------------------------ */
-/* Data                                                               */
-/* ------------------------------------------------------------------ */
+/* Data */
 
 function useUsage(view: ViewState) {
   const [data, setData] = useState<Usage | null>(null);
@@ -251,9 +247,7 @@ function useUsage(view: ViewState) {
   return { data, error, loading, reload: load };
 }
 
-/* ------------------------------------------------------------------ */
-/* Page                                                               */
-/* ------------------------------------------------------------------ */
+/* Page */
 
 export function UsagePage() {
   const [view, setView] = useState<ViewState>(readView);

@@ -2465,7 +2465,6 @@ func TestCountRoomUnread(t *testing.T) {
 	check(at, 0)
 }
 
-// CountRoomUnread skips project sessions.
 func TestCountRoomUnreadSkipsProjectSessions(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openTest(t)

@@ -48,7 +48,6 @@ const homeCss = readFileSync(
 );
 
 const DRAFT_KEY = "lana.setup";
-const SUMMARY_KEY = "lana.setup.summary";
 
 const STATUS: SetupStatus = {
   needed: true,
@@ -388,10 +387,6 @@ describe("Review step", () => {
       agent: { name: "default", template: "assistant", workspace: "~/lana/workspace", permission: "ask" },
     });
     expect(window.sessionStorage.getItem(DRAFT_KEY)).toBeNull();
-    expect(JSON.parse(window.sessionStorage.getItem(SUMMARY_KEY) || "{}").providers).toEqual([
-      "openai",
-      "gemini",
-    ]);
   });
 
   it("loads the chat of the new assistant with a full page load after the restart", async () => {

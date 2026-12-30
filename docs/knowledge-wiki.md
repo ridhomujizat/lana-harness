@@ -2,8 +2,6 @@
 
 Use **Knowledge** in the local owner dashboard to collect sources, read linked pages, and manage what the knowledge agent writes. Lana stores Markdown and builds the index locally. The model configured for the knowledge agent processes the material you submit.
 
-[Reader](../design/export/knowledge-reader.png) · [Source reader](../design/export/knowledge-sources.png) · [Add source](../design/export/knowledge-add-source.png) · [Wiki rules](../design/export/knowledge-rules.png) · [Shared memory](../design/export/knowledge-memory.png) · [Mobile](../design/export/knowledge-sources-mobile.png)
-
 ## Read your notes
 
 The files panel on the left lists everything on this device: **Wiki** by page type, **Agent notes**, **Journal**, **Shared memory** by project and **Sources**. Select a note to read it. The panel on the right shows its outline, nearby notes, the notes that link to it and its original sources.

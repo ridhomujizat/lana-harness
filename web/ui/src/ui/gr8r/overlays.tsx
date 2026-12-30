@@ -19,9 +19,7 @@ import {
   useEscapeGuard,
 } from "./util";
 
-/* ------------------------------------------------------------------ */
-/* Popover (Gr8r .pop.floating + placePop)                            */
-/* ------------------------------------------------------------------ */
+/* Popover (Gr8r .pop.floating + placePop) */
 
 export interface PopoverProps {
   anchorRef: RefObject<HTMLElement | null>;
@@ -167,9 +165,7 @@ export function Popover({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Menu                                                               */
-/* ------------------------------------------------------------------ */
+/* Menu */
 
 export function Menu(props: PopoverProps) {
   return <Popover {...props} role="menu" />;
@@ -224,9 +220,7 @@ export function MenuSeparator() {
   return <div className="msep" role="separator" />;
 }
 
-/* ------------------------------------------------------------------ */
-/* Modal                                                              */
-/* ------------------------------------------------------------------ */
+/* Modal */
 
 export interface ModalProps {
   title: ReactNode;
@@ -352,9 +346,7 @@ export function Modal({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Drawer                                                             */
-/* ------------------------------------------------------------------ */
+/* Drawer */
 
 export interface DrawerProps {
   title: ReactNode;

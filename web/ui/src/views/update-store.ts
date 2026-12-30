@@ -334,7 +334,3 @@ export function resetUpdateStore(): void {
   listeners.clear();
   state = initialState();
 }
-
-export function setUpdateStateForTest(patch: Partial<UpdateViewState>): void {
-  set(patch);
-}

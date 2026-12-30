@@ -309,9 +309,7 @@ export function groupHeaderChip(
   return null;
 }
 
-/* ------------------------------------------------------------------ */
-/* Chips, roster, header badge, handoff divider                        */
-/* ------------------------------------------------------------------ */
+/* Chips, roster, header badge, handoff divider */
 
 function StateIcon({ state }: { state: GroupMemberState }) {
   if (state === "waiting") {
@@ -421,9 +419,7 @@ export function HandoffDivider({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* File send action (project rooms)                                    */
-/* ------------------------------------------------------------------ */
+/* File send action (project rooms) */
 
 export interface ProjectFileActionsProps {
   files: SentFileRef[];
@@ -461,9 +457,7 @@ export function ProjectFileActions({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Group turn renderer                                                 */
-/* ------------------------------------------------------------------ */
+/* Group turn renderer */
 
 function faceLabel(faces: Record<string, FaceRef>, name: string): string {
   const face = faces[name];

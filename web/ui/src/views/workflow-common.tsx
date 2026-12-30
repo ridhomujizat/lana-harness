@@ -3,7 +3,6 @@ import { listAgents } from "../api/agents";
 import type { Agent } from "../api/agents";
 import { openWorkflowStream } from "../api/workflows";
 import type {
-  NodeStatus,
   RunStatus,
   WorkflowChange,
   WorkflowStatus,
@@ -74,16 +73,6 @@ export const RUN_WORDS: Record<RunStatus, string> = {
   succeeded: "Succeeded",
   failed: "Failed",
   cancelled: "Cancelled",
-};
-
-export const NODE_WORDS: Record<NodeStatus, string> = {
-  pending: "Pending",
-  running: "Running",
-  succeeded: "Done",
-  failed: "Failed",
-  skipped: "Skipped",
-  waiting: "Waiting",
-  fallback: "Fallback",
 };
 
 export function ago(ms: number, now = Date.now()): string {

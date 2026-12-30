@@ -1,7 +1,5 @@
 /* gr8r-studio: src/styles/pages/settings.css */
-/* ============================================================
-   SETTINGS
-   ============================================================ */
+/* SETTINGS */
 .set {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
@@ -68,11 +66,6 @@
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border);
 }
-.themecards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
 .tcard {
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
@@ -91,36 +84,6 @@
 .tcard.on {
   border-color: var(--accent-ink);
   box-shadow: var(--ring);
-}
-.tprev {
-  height: 84px;
-  border-radius: var(--r-sm);
-  display: grid;
-  grid-template-columns: 30% 1fr;
-  overflow: hidden;
-  border: 1px solid rgba(128, 128, 128, 0.2);
-}
-.tprev .s {
-  padding: 8px 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.tprev .m {
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.tprev i {
-  display: block;
-  height: 5px;
-  border-radius: var(--r-xs);
-}
-.swatches {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 .sw {
   width: 26px;

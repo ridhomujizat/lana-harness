@@ -70,16 +70,6 @@ export interface SessionContentBlock {
   path?: string;
 }
 
-/* API-WF-005: an assistant message delivered out of band in a chat carries its
-   source (e.g. "workflow") and the source's name (e.g. the workflow name). A
-   normal reply omits both. */
-export interface AssistantMessagePayload extends EventPayload {
-  content?: SessionContentBlock[];
-  source?: string;
-  source_name?: string;
-  stop_reason?: string;
-}
-
 /* API reply: the automation message an owner reply points back to (the seq of
    the assistant/message event, its source and name, and the quoted text). */
 export interface ReplyRef {
@@ -140,11 +130,6 @@ export interface ListSessionsParams {
   agent?: string;
   limit?: number;
   before?: number;
-}
-
-export interface CreateSessionRequest {
-  agent: string;
-  model?: string;
 }
 
 export interface PatchSessionRequest {

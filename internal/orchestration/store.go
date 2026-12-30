@@ -42,12 +42,10 @@ type Store interface {
 	GetCommand(ctx context.Context, scopeKey, commandID string) (CommandRecord, bool, error)
 	SaveCommand(ctx context.Context, rec CommandRecord) error
 
-	// Previews.
 	SavePreview(ctx context.Context, preview Preview) error
 	GetPreview(ctx context.Context, scopeKey, previewID string) (Preview, error)
 	DeletePreview(ctx context.Context, scopeKey, previewID string) error
 
-	// Settings.
 	GetSettings(ctx context.Context, scopeKey string) (ScopeSettings, bool, error)
 	SaveSettings(ctx context.Context, settings ScopeSettings, expectedRevision int, ev *Event, cmd *CommandRecord) error
 

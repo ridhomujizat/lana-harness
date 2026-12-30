@@ -58,14 +58,6 @@
   flex-wrap: wrap;
 }
 
-.mdv-conn-select {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-}
-
 .mdv-help {
   font-size: var(--fs-sm);
   color: var(--text-3);

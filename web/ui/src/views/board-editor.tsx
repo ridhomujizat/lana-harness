@@ -342,9 +342,7 @@ export function BoardEditor({ scope, board: current, tasks = NO_TASKS, onBack, o
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Who can work here                                                   */
-/* ------------------------------------------------------------------ */
+/* Who can work here */
 
 const INHERIT = "";
 const AUTO = "auto";
@@ -734,9 +732,7 @@ function TryAssignment({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Preview and apply                                                   */
-/* ------------------------------------------------------------------ */
+/* Preview and apply */
 
 export function ApplyBoardDialog({
   scope,

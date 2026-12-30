@@ -13,9 +13,7 @@
   color: var(--text);
 }
 
-/* ---------------------------------------------------------------- */
-/* Room list column                                                 */
-/* ---------------------------------------------------------------- */
+/* Room list column */
 
 .rooms-list {
   position: relative;
@@ -414,9 +412,7 @@
   }
 }
 
-/* ---------------------------------------------------------------- */
-/* Room panel                                                       */
-/* ---------------------------------------------------------------- */
+/* Room panel */
 
 .rooms-panel {
   display: flex;
@@ -443,9 +439,7 @@
   max-width: 320px;
 }
 
-/* ---------------------------------------------------------------- */
-/* Room header                                                      */
-/* ---------------------------------------------------------------- */
+/* Room header */
 
 .room-head {
   display: flex;
@@ -521,9 +515,7 @@
   margin: var(--s-2) var(--gutter) 0;
 }
 
-/* ---------------------------------------------------------------- */
-/* Timeline chrome (structure stays in rooms.css)                   */
-/* ---------------------------------------------------------------- */
+/* Timeline chrome (structure stays in rooms.css) */
 
 .room-timeline-scroll {
   flex: 1 1 auto;
@@ -580,9 +572,7 @@
   font-size: var(--fs-md);
 }
 
-/* ---------------------------------------------------------------- */
-/* Group room (message block faces + mention chips)                 */
-/* ---------------------------------------------------------------- */
+/* Group room (message block faces + mention chips) */
 
 .room-group .av {
   margin-top: 2px;
@@ -643,9 +633,7 @@
   background: var(--surface-2);
 }
 
-/* ---------------------------------------------------------------- */
-/* Composer (.cbox)                                                 */
-/* ---------------------------------------------------------------- */
+/* Composer (.cbox) */
 
 .rooms-page .cbox {
   position: relative;
@@ -713,27 +701,7 @@
   align-items: center;
 }
 
-.rooms-page .composer-plus {
-  width: var(--h-md);
-  height: var(--h-md);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--text-2);
-}
-
-.rooms-page .composer-plus:hover {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.rooms-page .composer-plus:disabled {
-  opacity: 0.4;
-}
-
-/* ---------------------------------------------------------------- */
-/* Empty room + loading                                             */
-/* ---------------------------------------------------------------- */
+/* Empty room + loading */
 
 .room-empty {
   display: flex;
@@ -780,9 +748,7 @@
   color: var(--text-inv);
 }
 
-/* ---------------------------------------------------------------- */
-/* Phones: the list and the room are separate screens               */
-/* ---------------------------------------------------------------- */
+/* Phones: the list and the room are separate screens */
 
 .room-back {
   display: none;
@@ -831,9 +797,7 @@
   }
 }
 
-/* ---------------------------------------------------------------- */
 /* Slash command menu and the new session banner (owner 2026-11-11)  */
-/* ---------------------------------------------------------------- */
 
 .slash-menu {
   position: absolute;
@@ -1012,9 +976,7 @@
   color: var(--text);
 }
 
-/* ---------------------------------------------------------------- */
-/* Context meter by the send button (owner 2026-11-12)              */
-/* ---------------------------------------------------------------- */
+/* Context meter by the send button (owner 2026-11-12) */
 
 .ctx-meter {
   position: relative;
@@ -1190,9 +1152,7 @@
   cursor: default;
 }
 
-/* ---------------------------------------------------------------- */
-/* Spec 85: chat archive and clear                                  */
-/* ---------------------------------------------------------------- */
+/* Spec 85: chat archive and clear */
 
 /* Two-line menu items (the room header's Clear and Archive rows). The legacy
    button height and nowrap must be dropped so the sub-line can wrap. */

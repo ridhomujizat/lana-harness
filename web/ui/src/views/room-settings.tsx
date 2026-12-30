@@ -39,9 +39,7 @@ function settingsOf(team: TeamResponse | null): TeamDiscussionSettings {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Members                                                             */
-/* ------------------------------------------------------------------ */
+/* Members */
 
 function MembersTab({
   team,
@@ -157,9 +155,7 @@ function MembersTab({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Memory                                                              */
-/* ------------------------------------------------------------------ */
+/* Memory */
 
 const KIND_TITLES: Record<RoomNoteKind, string> = { decision: "Decisions", fact: "Facts", open: "Open" };
 
@@ -343,9 +339,7 @@ function MemoryTab({ room, label }: { room: string; label: (name: string) => str
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Discussion                                                          */
-/* ------------------------------------------------------------------ */
+/* Discussion */
 
 function DiscussionTab({ team, leadLabel, onSaved }: { team: TeamResponse; leadLabel: string; onSaved: (team: TeamResponse) => void }) {
   const [value, setValue] = useState<TeamDiscussionSettings>(() => settingsOf(team));
@@ -397,9 +391,7 @@ function DiscussionTab({ team, leadLabel, onSaved }: { team: TeamResponse; leadL
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Dialog                                                              */
-/* ------------------------------------------------------------------ */
+/* Dialog */
 
 export function RoomSettings({
   room,
