@@ -204,36 +204,14 @@
   color: var(--text-2);
 }
 
-.cx.is-compact .room-attach .ibtn {
-  border: 1px solid var(--border);
-  background: var(--surface);
-}
-
 .cx.is-compact .room-attach svg {
   width: 16px;
   height: 16px;
 }
 
-.cx.is-compact .cx-bar .gc-commands {
-  width: auto;
-  gap: 8px;
-  padding: 0 12px;
-  font-size: var(--fs-sm);
-  border-radius: var(--r);
-}
-
-.gc-commands kbd {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 19px;
-  box-sizing: border-box;
-  border-radius: var(--r-xs);
-  border: 1px solid var(--border-strong);
-  color: inherit;
-  background: var(--surface-2);
-  font: 500 13px/1 var(--mono);
-}
+/* One look for the whole row: an icon, and a count where there is one. The
+   tooltip has the words (owner, 2026-12-30). */
+.gc-commands > span { font: 500 15px/1 var(--mono); }
 
 .cx.is-compact .cx-bar .gc-commands[aria-expanded="true"],
 .gc-discussion-mode,
@@ -310,8 +288,6 @@
 
 /* Keep the same button positions in narrow rooms and in the floating panel. */
 @container composer (max-width: 336px) {
-  .gc-commands span { display: none; }
-  .cx.is-compact .cx-bar .gc-commands { padding: 0; }
   .cx.is-compact .cx-shell { padding-inline: 8px; }
 }
 
@@ -373,7 +349,7 @@
   min-height: var(--prompt-action);
   padding: 0 8px;
   border: 0;
-  border-radius: var(--r);
+  border-radius: var(--r-full);
   background: transparent;
   color: var(--text-2);
   font: inherit;
@@ -382,37 +358,13 @@
   cursor: pointer;
 }
 
-.cx-tasks-ok { color: var(--green); }
-.cx-tasks-time {
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-  font-weight: 400;
-  white-space: nowrap;
-}
+.cx-tasks > span { font-variant-numeric: tabular-nums; }
+.cx-tasks.is-running { color: var(--text-brand-primary); }
+.cx-tasks.is-failed { color: var(--red); }
 .cx-tasks:hover, .cx-tasks[aria-expanded="true"] { background: var(--surface-2); }
 
-.cx-tasks-count {
-  min-width: 18px;
-  padding: 4px 4px;
-  background: var(--surface-3);
-  color: var(--text-2);
-  border-radius: var(--r-sm);
-  font-size: var(--fs-2xs);
-  line-height: 12px;
-}
-
-@container composer (max-width: 478px) {
-  .cx-tasks-time { display: none; }
-}
-
 @container composer (max-width: 414px) {
-  .cx-tasks-label { display: none; }
   .cx-tasks { gap: 4px; padding-inline: 6px; }
-}
-
-@container composer (max-width: 385px) {
-  .cx-bar:has(.cx-tasks) .gc-commands span { display: none; }
-  .cx.is-compact .cx-bar:has(.cx-tasks) .gc-commands { padding: 0; }
 }
 
 @container composer (max-width: 285px) {

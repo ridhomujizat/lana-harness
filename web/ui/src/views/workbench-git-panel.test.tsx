@@ -243,7 +243,7 @@ describe("Files and Changes toggle", () => {
   it("is a pair of icon buttons named by aria-label", () => {
     const { result } = setup();
     render(<>{result.current.toggleButton}</>);
-    const group = screen.getByRole("group", { name: "Files and changes" });
+    const group = screen.getByRole("group", { name: "Session panel" });
     expect(within(group).getByRole("button", { name: "Files" })).toBeTruthy();
     expect(within(group).getByRole("button", { name: "Changes" })).toBeTruthy();
     expect(group.textContent).toBe("");

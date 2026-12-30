@@ -259,7 +259,7 @@ describe("Round 10 multi-device regressions", () => {
     });
 
     // Open tasks drawer and stop job -> routed to DEVICE_ID
-    fireEvent.click(await screen.findByRole("button", { name: /Background tasks/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Background jobs/ }));
     fireEvent.click(await screen.findByRole("button", { name: /^Stop$/ }));
     await waitFor(() => {
       expect(stopSessionJob).toHaveBeenCalledWith("s_peer", "j1", DEVICE_ID);

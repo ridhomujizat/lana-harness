@@ -26,7 +26,7 @@ function renderComposer(extra: Partial<ComposerProps> = {}) {
     mode: "default",
     model: "",
     effort: "",
-    onSent: vi.fn(),
+    onSend: vi.fn(() => () => {}),
     onError: vi.fn(),
     dropFiles: null,
     dropPaths: null,

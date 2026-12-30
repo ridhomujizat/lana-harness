@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { hasDeviceFeature, useOnlineDevices } from "../api/devices";
 import { LaptopChip } from "../components/laptop-chip";
@@ -93,7 +93,7 @@ import { chime, setSoundEnabled, soundEnabled, unlockAudio } from "./workbench-s
 import { ManageSpacesDialog } from "./workbench-spaces";
 import { SpaceTile } from "./space-tile";
 import { IconPicker } from "./icon-picker";
-import { WbTasksContext, useWorkbenchTasks } from "./workbench-tasks";
+import { tasksCountText, WbTasksContext, WbTasksTabContext, useWorkbenchTasks } from "./workbench-tasks";
 import { ActionMenu, CloseSpaceDialog, RenameDialog, longPress, type DialogState, type MenuTarget } from "./workbench-actions";
 import { Menu, MenuItem, MenuSeparator, Modal } from "../ui/gr8r";
 import { LAYOUT_MOTION_MS, holdLayout, reducedMotion, withViewTransition } from "../app/layout-motion";
@@ -983,8 +983,6 @@ function PhoneMenuExtra({
   onNewTerminal,
   onAccounts,
   onUsage,
-  onTasks,
-  tasksNeedYou,
 }: {
   onDone: () => void;
   paneId?: string;
@@ -993,9 +991,6 @@ function PhoneMenuExtra({
   onAccounts?: () => void;
   /* The usage sheet (owner, 2026-12-15). */
   onUsage?: () => void;
-  /* The tasks sheet of this space (spec 99). */
-  onTasks?: () => void;
-  tasksNeedYou?: number;
 }) {
   const size = usePhoneFont();
   const view = usePaneView(paneId || "", true);
@@ -1023,7 +1018,6 @@ function PhoneMenuExtra({
         : null}
       {item("plus", "New terminal", onNewTerminal)}
       {onAccounts ? item("users", "Accounts", onAccounts) : null}
-      {onTasks ? item("waypoints", "Tasks", onTasks, tasksNeedYou ? <span className="wbg-badge tk-badge-needs">{tasksNeedYou}</span> : undefined) : null}
       {onUsage ? item("gauge", "Usage", onUsage) : null}
       <div className="msep" role="separator" />
       <div className="wbg-font-row">
@@ -1067,30 +1061,34 @@ function useVisualViewport(): { top: number; height: number; keyboard: boolean }
 }
 
 /* Workbench UX r2: the phone's bottom tab bar. Terminals is the Workbench
-   itself (the home list or a pane); the other three open the git sheet on
+   itself (the home list or a pane); the others open the session sheet on
    that tab. */
 type PhoneBarTab = "terminals" | GitTab;
 
 const PHONE_BAR: { id: PhoneBarTab; icon: string; label: string }[] = [
   { id: "terminals", icon: "square-terminal", label: "Terminals" },
-  { id: "changes", icon: "git-compare", label: "Changes" },
+  { id: "tasks", icon: "waypoints", label: "Tasks" },
   { id: "files", icon: "files", label: "Files" },
+  { id: "changes", icon: "git-compare", label: "Changes" },
   { id: "worktrees", icon: "folder-git-2", label: "Worktrees" },
 ];
 
 function PhoneTabBar({ active, changeCount, onSelect }: { active: PhoneBarTab; changeCount: number; onSelect: (tab: PhoneBarTab) => void }) {
+  const tasks = useContext(WbTasksTabContext);
   return (
     <nav className={"wb-tabbar" + (active !== "terminals" ? " is-sheet" : "")} aria-label="Workbench sections">
       {PHONE_BAR.map((it) => {
         const on = it.id === active;
-        const badge = it.id === "changes" && changeCount > 0 ? (changeCount > 99 ? "99+" : String(changeCount)) : "";
+        const count = it.id === "changes" ? changeCount : it.id === "tasks" && tasks ? tasks.needsYou : 0;
+        const badge = count > 0 ? (count > 99 ? "99+" : String(count)) : "";
+        const said = it.id === "tasks" && tasks ? tasksCountText(tasks) : badge && badge + " changed";
         return (
           <button
             key={it.id}
             type="button"
             className={"wb-tabbar-btn" + (on ? " is-on" : "")}
             aria-current={on ? "page" : undefined}
-            aria-label={badge ? it.label + ", " + badge + " changed" : it.label}
+            aria-label={said ? it.label + ", " + said : it.label}
             onClick={() => onSelect(it.id)}
           >
             <span className="wb-tabbar-ic">
@@ -2156,10 +2154,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       })
       .catch((err) => setError(errorMessage(err)));
   };
-  /* Spec 99: the Tasks panel sits in the same place, so one gives way. */
-  const closeTasksRef = useRef<() => void>(() => {});
   const onGitOpenChange = (open: boolean, instant?: boolean) => {
-    if (open) closeTasksRef.current();
     if (phone) return;
     const sidebarShown = panelOpen && panelMotion !== "out";
     if (open && sidebarShown) {
@@ -2385,15 +2380,12 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     hasSession: (id) => Boolean(sessions[id]),
     hasAgent: (id) => Boolean(sessions[id]?.agent),
     openSession: (id) => openSession(id),
-    onOpenChange: (open) => {
-      if (open && git.open) git.close();
-    },
+    panelOpen: git.open,
+    open: git.open && git.tab === "tasks",
+    maximized: git.maximized,
+    onShow: () => git.show("tasks"),
+    onClose: git.close,
   });
-  const tasksShown = tasks.open && !git.open;
-  const closeTasks = tasks.close;
-  useEffect(() => {
-    closeTasksRef.current = closeTasks;
-  }, [closeTasks]);
 
   /* Rename and close (spaces and tabs). */
   const [menu, setMenu] = useState<MenuTarget | null>(null);
@@ -2590,8 +2582,6 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
                 onNewTerminal={() => openTerminalLauncher(menuStore)}
                 onAccounts={() => setAccountsSheet(true)}
                 onUsage={() => setUsageSheet(true)}
-                onTasks={tasks.toggle}
-                tasksNeedYou={tasks.needsYou}
               />
             ) : undefined
           }
@@ -3127,6 +3117,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       <PaneAccessContext.Provider value={paneAccess}>
       <WbGitContext.Provider value={git.context}>
       <WbTasksContext.Provider value={tasks.context}>
+      <WbTasksTabContext.Provider value={tasks.tab}>
         {banner}
         {coreRestart.notice}
         {device ? null : <AgentHookNotice />}
@@ -3159,8 +3150,8 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
         )}
         <RemoteControlBar control={remoteControl} />
         {git.panel}
-        {tasksShown ? tasks.panel : null}
         {tasks.dialog}
+      </WbTasksTabContext.Provider>
       </WbTasksContext.Provider>
       </WbGitContext.Provider>
       </PaneAccessContext.Provider>
@@ -3179,9 +3170,10 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     <PaneAccessContext.Provider value={paneAccess}>
     <WbGitContext.Provider value={git.context}>
     <WbTasksContext.Provider value={tasks.context}>
+      <WbTasksTabContext.Provider value={tasks.tab}>
     <main
       id="main"
-      className={"wb-page" + (git.open || tasksShown ? " wbg-open" : "") + (git.maximized || (tasksShown && tasks.maximized) ? " wbg-maxed" : "")}
+      className={"wb-page" + (git.open ? " wbg-open" : "") + (git.maximized ? " wbg-maxed" : "")}
     >
       {overlays}
       {accountsOverlay}
@@ -3370,17 +3362,19 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
           </button>
           {tabHover ? <TabWorktreeCard tabId={tabHover.id} rect={tabHover.rect} tab={space?.tabs.find((x) => x.id === tabHover.id)} sessions={sessions} /> : null}
           <span className="wb-spacer" />
-          {/* The Changes button hides while the panel is open; the panel has
-              its own close (owner, 2026-11-22). */}
+          {/* The panel buttons hide while the panel is open: it has the same
+              tabs and its own close (owner, 2026-11-22). */}
           {git.open ? null : (
             <>
               <span className="wbg-toggle-sep" />
               {git.toggleButton}
             </>
           )}
-          {tasks.toggleButton}
           <WorkbenchUsageButton />
         </div>
+        {/* The panel belongs to the session: it is under the tabs, beside the
+            panes, and one card with a pane that is alone (owner, 2026-12-30). */}
+        <div className={"wb-stage" + (git.open && !git.maximized && (shownAlone || tabPanes.length === 1) ? " is-joined" : "")}>
         <div className="wb-workspace">
           {offlinePane ? (
             offlinePane
@@ -3449,13 +3443,14 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
             </div>
           ) : null}
         </div>
+        {git.panel}
+        </div>
         <RemoteControlBar control={remoteControl} />
       </section>
-      {git.panel}
-      {tasksShown ? tasks.panel : null}
       {tasks.dialog}
     </main>
-    </WbTasksContext.Provider>
+    </WbTasksTabContext.Provider>
+      </WbTasksContext.Provider>
     </WbGitContext.Provider>
     </PaneAccessContext.Provider>
   );

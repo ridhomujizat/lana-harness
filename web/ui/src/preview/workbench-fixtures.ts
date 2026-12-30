@@ -320,7 +320,15 @@ const chats: Record<string, ChatUpdate> = {
     conversation: conversation("conv-dash-1", DASH),
     reset: true,
     items: codexItems,
-    meta: meta("gpt-5-codex", "medium", 38_000, "0.180.0"),
+    meta: {
+      ...meta("gpt-5-codex", "medium", 38_000, "0.180.0")!,
+      tasks: [
+        { id: "bg-1", kind: "shell", title: "npm test", status: "completed", started: at(-9 * MIN), ended: at(-8 * MIN) },
+        { id: "bg-2", kind: "shell", title: "npm run dev -- --port 4100", status: "running", started: at(-6 * MIN) },
+        { id: "bg-3", kind: "agent", agent_type: "explorer", title: "Find every chart that reads the weekly totals", status: "running", started: at(-2 * MIN) },
+        { id: "bg-4", kind: "agent", agent_type: "reviewer", title: "Check the empty state of the chart", status: "completed", summary: "The empty state is missing on the phone.", started: at(-5 * MIN), ended: at(-3 * MIN) },
+      ],
+    },
     live: { state: "working", status: "Working (42s)", mode: "default", input_empty: true, dialog: null },
   },
   "wb-notes-agy": {

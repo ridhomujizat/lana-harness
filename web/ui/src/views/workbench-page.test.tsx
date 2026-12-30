@@ -60,27 +60,45 @@ vi.mock("./workbench-git-hooks", async (orig) => ({
 }));
 vi.mock("./workbench-git-state", async () => {
   const React = await import("react");
+  const { WbTasksTabContext } = await import("./workbench-tasks");
+  /* The side panel on its Tasks tab, without git. */
+  function Tasks({ onOpen, onClose }: { onOpen?: () => void; onClose?: () => void }) {
+    const tasks = React.useContext(WbTasksTabContext);
+    if (onOpen) return <button type="button" aria-label={"Tasks, " + tasks?.running + " working"} onClick={onOpen} />;
+    return (
+      <aside aria-label="Session panel">
+        {tasks?.content}
+        <button type="button" onClick={onClose}>
+          Close panel
+        </button>
+      </aside>
+    );
+  }
   return {
     WbGitContext: React.createContext(null),
     useWbGit: () => null,
-    useWorkbenchGit: () => ({
-      context: null,
-      toggleButton: null,
-      panel: null,
-      open: false,
-      maximized: false,
-      focusMode: false,
-      setFocusMode: () => {},
-      toggle: () => {},
-      tab: "changes",
-      close: () => {},
-      changeCount: 0,
-      inSpace: [],
-      focused: undefined,
-      openNewWorktree: () => {},
-      openWorktrees: () => {},
-      showPreview: () => {},
-    }),
+    useWorkbenchGit: () => {
+      const [open, setOpen] = React.useState(false);
+      return {
+        context: null,
+        toggleButton: <Tasks onOpen={() => setOpen(true)} />,
+        panel: open ? <Tasks onClose={() => setOpen(false)} /> : null,
+        open,
+        maximized: false,
+        focusMode: false,
+        setFocusMode: () => {},
+        toggle: () => {},
+        show: () => setOpen(true),
+        tab: "tasks",
+        close: () => setOpen(false),
+        changeCount: 0,
+        inSpace: [],
+        focused: undefined,
+        openNewWorktree: () => {},
+        openWorktrees: () => {},
+        showPreview: () => {},
+      };
+    },
   };
 });
 vi.mock("./workbench-accounts", async (orig) => ({
@@ -324,14 +342,14 @@ describe("Workbench tasks (spec 99)", () => {
     expect(tabs()).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Tasks, 1 working" }));
-    const panel = screen.getByRole("complementary", { name: "Tasks" });
+    const panel = screen.getByRole("complementary", { name: "Session panel" });
     fireEvent.click(within(panel).getByRole("button", { name: /Export CSV/ }));
     expect(within(panel).getByRole("group", { name: "Graph of Export CSV" })).toBeTruthy();
     expect(tabs().filter((t) => !panel.contains(t))).toHaveLength(1);
     expect(screen.getByTestId("term")).toBeTruthy();
 
-    fireEvent.click(within(panel).getByRole("button", { name: "Close tasks" }));
-    expect(screen.queryByRole("complementary", { name: "Tasks" })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Close panel" }));
+    expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull();
   });
 });
 

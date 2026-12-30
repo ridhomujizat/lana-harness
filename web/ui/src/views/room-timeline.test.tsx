@@ -855,4 +855,32 @@ describe("Queued messages while a turn is running", () => {
     expect(screen.getByText("raced message")).toBeTruthy();
     expect(screen.getByText("Queued · waiting for dana")).toBeTruthy();
   });
+
+  it("says so when a queued message never reached the session of an idle agent", async () => {
+    let handlers: StreamHandlers | null = null;
+    vi.mocked(openStream).mockImplementation((_id, h) => {
+      handlers = h ?? null;
+      return { close: () => {} };
+    });
+    vi.mocked(roomSegments).mockResolvedValue({ segments: [segment({ session_id: "s_web", status: "running" })], has_more: false });
+    vi.mocked(listEvents).mockResolvedValue({ events: [userText(1, "t1", "hello")], last_seq: 1 });
+    vi.mocked(sendToRoom).mockResolvedValue({ session_id: "s_web", created: false, turn: "queued" });
+    const { container } = render(<RoomView room={room()} project="" />);
+    await screen.findByText("hello");
+    vi.useFakeTimers();
+    try {
+      const input = screen.getByPlaceholderText("Message dana…");
+      fireEvent.change(input, { target: { value: "lost message" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await act(async () => vi.advanceTimersByTimeAsync(20_000));
+      expect(screen.getByText("Queued · waiting for dana")).toBeTruthy();
+      act(() => handlers?.onStatus?.({ turn_running: false }));
+      await act(async () => vi.advanceTimersByTimeAsync(16_000));
+      expect(screen.getByText("Not delivered")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+      expect(container.querySelector(".room-queue-list")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -244,4 +244,19 @@ describe("filterPending", () => {
     ];
     expect(filterPending(pending, afterAll)).toEqual([]);
   });
+
+  it("finds a message in the transcript whatever was typed around its text", () => {
+    const shot = "/Users/me/Screenshot at 17.17.13.png";
+    const sent = (text: string, paths: string[] = [], images: string[] = []) => [{ key: "p", text, images, paths, queued: false, baseUserIds: ["u1"] }];
+    const old = u("u1", "agent T is who?");
+    const left = (p: ReturnType<typeof sent>, text: string) => filterPending(p, [old, u("u2", text)]).length;
+    /* The owner's report of 2026-12-30: a short text with a picture stayed twice. */
+    expect(left(sent("agent T is who?", [shot], ["blob:1"]), "agent T is who? '" + shot + "'")).toBe(0);
+    expect(left(sent("agent T is who?", [shot], ["blob:1"]), "agent T is who? [Image #1]")).toBe(0);
+    expect(left(sent("two\nlines", ["/tmp/a.go"]), "two\nlines /tmp/a.go")).toBe(0);
+    expect(left(sent("it's", ["/tmp/it's.md"]), "it's '/tmp/it'\\''s.md'")).toBe(0);
+    expect(left(sent("", ["/tmp/a.go"]), "/tmp/a.go")).toBe(0);
+    expect(left(sent("", ["/tmp/a.go"]), "something else")).toBe(1);
+    expect(left(sent("agent T is who?", [shot]), "agent Lana is who?")).toBe(1);
+  });
 });

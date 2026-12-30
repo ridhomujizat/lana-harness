@@ -16,11 +16,11 @@ import {
   type ChatMeta,
   type ChatUpdate,
 } from "../api/workbench-chat";
-import { Composer, modelLabel } from "./workbench-chat-composer";
+import { Composer, modelLabel, shellQuote } from "./workbench-chat-composer";
 import { AgentLogo } from "./agent-logo";
 import { createDragHover } from "./drag-hover";
 import { FallbackCard, PermissionCard, PlanCard, QuestionCard, ScreenQuestionCard, type CardActions } from "./workbench-chat-cards";
-import { BackgroundTray, SubagentRow, TasksContext } from "./workbench-chat-tasks";
+import { SubagentRow, TasksContext } from "./workbench-chat-tasks";
 import { CLAUDE_TESTED_VERSION, ackVersion, ackedVersion, isUntestedClaude } from "./workbench-chat-version";
 import { ChatAgentContext, agyModelLabel, chatAgentInfo, codexModelLabel, useChatAgent } from "./workbench-chat-agent";
 import { takeNativeDragPaths, type NativeDrag } from "./workbench-model";
@@ -58,32 +58,43 @@ export interface Pending {
   key: string;
   text: string;
   images: string[];
+  /* Attached files: their paths are typed after the text. */
+  paths?: string[];
   queued: boolean;
+  /* The agent is idle and the message is still not in the transcript. */
+  lost?: boolean;
   /* User/command item ids already present when sent, so repeated, short, or
      image-only queued messages never vanish against older transcript items. */
   baseUserIds?: string[];
 }
 
+/* A message without what the way to the agent adds: the wrapper of a paste,
+   the paths of its files, and the image tags. */
+function bareText(text: string, paths: string[]): string {
+  let out = plainUserText(text);
+  for (const path of paths) {
+    out = out.replace(shellQuote(path), " ").replace(path, " ");
+  }
+  return out.replace(/\[Image #\d+\]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/* The sent messages that are not in the transcript yet. */
 export function filterPending(pending: Pending[], items: ChatItem[]): Pending[] {
   if (!pending.length) return pending;
   const users = items.filter((i) => i.kind === "user" || i.kind === "command");
   const consumed = new Set<string>();
-  return pending.filter((p) => {
+  const left = pending.filter((p) => {
     const base = new Set(p.baseUserIds ?? []);
-    const want = p.text.trim();
-    const imageOnly = !want && p.images.length > 0;
+    const want = bareText(p.text, []);
     for (const u of users) {
       if (base.has(u.id) || consumed.has(u.id)) continue;
-      if (imageOnly) {
-        const hasImg = (u.images?.length ?? 0) > 0 || splitImagePaths(u.text || "").images.length > 0;
-        if (hasImg) {
-          consumed.add(u.id);
-          return false;
-        }
-        continue;
-      }
-      const t = (u.kind === "command" ? (u.name || "") + (u.args ? " " + u.args : "") : plainUserText(u.text || "")).trim();
-      const matched = !!t && !!want && (t === want || (want.length >= 40 && t.startsWith(want.slice(0, 60))));
+      const raw = u.kind === "command" ? (u.name || "") + (u.args ? " " + u.args : "") : u.text || "";
+      const got = bareText(raw, p.paths ?? []);
+      const matched = want
+        ? got === want || (want.length >= 40 && got.startsWith(want.slice(0, 60)))
+        : p.images.length > 0
+          ? (u.images?.length ?? 0) > 0 || splitImagePaths(raw).images.length > 0
+          : !got;
       if (matched) {
         consumed.add(u.id);
         return false;
@@ -91,6 +102,7 @@ export function filterPending(pending: Pending[], items: ChatItem[]): Pending[] 
     }
     return true;
   });
+  return left.length === pending.length ? pending : left;
 }
 
 export type Block =
@@ -869,6 +881,8 @@ const NO_CONN: ChatConn = { available: false, reason: "", agent: "", conversatio
 const RESUME_HOLD_MS = 15_000;
 /* How long the composer waits for the started agent's own input box. */
 const SETTLE_MS = 8_000;
+/* How long an idle agent may take to write a sent message down. */
+const PENDING_GRACE_MS = 15_000;
 
 /* Message shapes while a conversation loads; CSS shows them only when that
    takes a moment. */
@@ -984,6 +998,9 @@ export function ChatPane(props: ChatPaneProps) {
 
   /* A sent message shows until the transcript has a new matching item (REQ-WC-053). */
   const shownPending = useMemo(() => filterPending(pending, items), [pending, items]);
+  /* A message that arrived stays gone, also when the transcript is read again
+     from a later point. */
+  if (shownPending !== pending) setPending(shownPending);
 
   useEffect(() => {
     if (!toast) return;
@@ -1043,6 +1060,17 @@ export function ChatPane(props: ChatPaneProps) {
 
   const working = live?.state === "working" || session?.agent_state === "working";
   const blocked = live?.state === "blocked" || session?.agent_state === "blocked";
+  /* An idle agent has no queue: what is still not in its transcript did not
+     arrive. A slash command may leave no line there at all. */
+  const waiting = !working && !blocked && !starting && shownPending.some((p) => !p.lost);
+  useEffect(() => {
+    if (!waiting) return;
+    const t = window.setTimeout(
+      () => setPending((cur) => cur.filter((p) => !p.text.startsWith("/")).map((p) => ({ ...p, queued: false, lost: true }))),
+      PENDING_GRACE_MS,
+    );
+    return () => window.clearTimeout(t);
+  }, [waiting, shownPending]);
   const dialog = live?.dialog ?? null;
   /* The transcript question still waiting: the newest one, unanswered, with
      no user message after it (an Esc leaves it unanswered for good). */
@@ -1321,10 +1349,12 @@ export function ChatPane(props: ChatPaneProps) {
                   ))}
                 </div>
               ) : null}
-              {p.text ? <UserText text={p.text} className={p.queued ? "is-queued" : "is-sending"} /> : null}
-              {p.queued ? (
+              {p.text || !p.images.length ? (
+                <UserText text={p.text || (p.paths ?? []).map((path) => path.replace(/^.*\//, "")).join(", ")} className={p.queued ? "is-queued" : "is-sending"} />
+              ) : null}
+              {p.queued || p.lost ? (
                 <div className="wbc-queued">
-                  {queuedLabel} · sent when {agent.name} finishes ·{" "}
+                  {p.lost ? "Not in the conversation. Check the terminal" : queuedLabel + " · sent when " + agent.name + " finishes"} ·{" "}
                   <button type="button" className="wbc-link" onClick={() => setPending((cur) => cur.filter((x) => x.key !== p.key))}>
                     Hide
                   </button>
@@ -1361,10 +1391,15 @@ export function ChatPane(props: ChatPaneProps) {
           model={live?.model || meta?.model || ""}
           effort={live?.effort || meta?.effort || ""}
           context={items.length ? meta?.context : undefined}
-          onSent={(text, images) => {
-            stick.current = true;
+          onSend={(text, images, paths) => {
+            /* Taken before the send: the message can be in the transcript
+               before the request is over, and must count as new then. */
             const baseUserIds = items.filter((i) => i.kind === "user" || i.kind === "command").map((i) => i.id);
-            setPending((cur) => [...cur, { key: Date.now() + ":" + cur.length, text, images, queued: !!working, baseUserIds }]);
+            const queued = !!working;
+            return () => {
+              stick.current = true;
+              setPending((cur) => [...cur, { key: Date.now() + ":" + cur.length, text, images, paths, queued, baseUserIds }]);
+            };
           }}
           onError={setToast}
           onOpenFiles={props.onOpenFiles}
@@ -1372,7 +1407,7 @@ export function ChatPane(props: ChatPaneProps) {
           dropPaths={drops ? drops.paths ?? null : null}
           dropDirs={drops ? drops.dirs ?? null : null}
           onDropsTaken={() => setDrops(null)}
-          tray={trayTasks.length ? <BackgroundTray tasks={trayTasks} /> : null}
+          background={trayTasks}
         />
         {!compact ? (
           <div className="wbc-hint">

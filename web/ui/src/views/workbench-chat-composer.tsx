@@ -15,7 +15,9 @@ import {
   type ChatPickerModel,
   type ChatContext,
   type ChatMode,
+  type ChatTask,
 } from "../api/workbench-chat";
+import { useBackgroundTray } from "./workbench-chat-tasks";
 import { CLAUDE_AGENT, pickerModelLabel, sameEffort, samePickerModel, useChatAgent, type ChatModeInfo } from "./workbench-chat-agent";
 import { useWbDevice } from "./workbench-device";
 
@@ -184,6 +186,8 @@ function attachmentMeta(a: Attachment): string {
   return fmtK(a.size) + "B";
 }
 
+const NO_TASKS: ChatTask[] = [];
+
 export interface ComposerProps {
   sessionId: string;
   cwd: string;
@@ -200,7 +204,8 @@ export interface ComposerProps {
   model: string;
   effort: string;
   context?: ChatContext;
-  onSent: (text: string, images: string[]) => void;
+  /* Called before a send; what it returns is called once it went through. */
+  onSend: (text: string, images: string[], paths: string[]) => () => void;
   onError: (message: string) => void;
   onOpenFiles?: () => void;
   dropFiles: File[] | null;
@@ -211,8 +216,8 @@ export interface ComposerProps {
   dropPaths?: string[] | null;
   dropDirs?: string[] | null;
   onDropsTaken: () => void;
-  /* Background shells and subagents, shown inside the shell above the field. */
-  tray?: ReactNode;
+  /* Background shells and subagents, each behind a button in the toolbar. */
+  background?: ChatTask[];
 }
 
 interface MenuEntry {
@@ -509,6 +514,8 @@ export function Composer(props: ComposerProps) {
     }
   }
 
+  const background = props.background ?? NO_TASKS;
+  const tray = useBackgroundTray(background);
   const uploading = attachments.some((a) => !a.path && !a.error);
 
   const send = async () => {
@@ -517,8 +524,9 @@ export function Composer(props: ComposerProps) {
     if ((!body && !paths.length) || disabled || starting || uploading || busy) return;
     setBusy(true);
     try {
+      const sent = props.onSend(body, attachments.filter((a) => a.image && a.url).map((a) => a.url!), paths);
       await chatSay(sessionId, body, paths, undefined, device);
-      props.onSent(body, attachments.filter((a) => a.image && a.url).map((a) => a.url!));
+      sent();
       setText("");
       setTokens([]);
       setAttachments([]);
@@ -788,7 +796,7 @@ export function Composer(props: ComposerProps) {
           {touchInput ? null : <div className="wbc-bigmenu-foot">↑↓ choose · ⇥ or Enter insert · Esc close</div>}
         </div>
       ) : null}
-      {props.tray}
+      {tray.list}
       <div className={"wbc-field" + (disabled ? " is-locked" : "")}>
         {attachments.length ? (
           <div className="wbc-attachments">
@@ -963,6 +971,7 @@ export function Composer(props: ComposerProps) {
             </Pop>
           </Anchor>
         ) : null}
+        {tray.buttons}
         <span className="wb-spacer" />
         {/* Model and context show on the phone too (owner, 2026-11-23); the
             phone label drops the effort to fit the row. */}
@@ -1051,7 +1060,8 @@ export function Composer(props: ComposerProps) {
         <Anchor open={menu === "ctx"} hover={!compact}>
           <button type="button" className={"wbc-tool wbc-ctx" + (menu === "ctx" ? " is-on" : "")} aria-label="Context" onClick={() => setMenu(menu === "ctx" ? null : "ctx")}>
             {ctx && !ctx.window ? null : <Donut pct={pct} />}
-            <span>{ctx ? (ctx.window ? pct + "%" : fmtK(ctx.used)) : "–"}</span>
+            {/* The phone row has no room for the number beside the two counts. */}
+            {compact && background.length ? null : <span>{ctx ? (ctx.window ? pct + "%" : fmtK(ctx.used)) : "–"}</span>}
           </button>
           <Pop className="wbc-pop-right" width={280}>
             <div className="wbc-ctx-head">

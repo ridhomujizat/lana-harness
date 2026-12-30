@@ -1359,10 +1359,10 @@
 /* Workbench panel                                                     */
 /* ------------------------------------------------------------------ */
 
-.wb-tabs > .tk-toggle { margin-left: 6px; }
-.tk-toggle .wbg-badge { background: color-mix(in srgb, var(--blue) 26%, transparent); color: var(--text); }
-.tk-toggle .wbg-badge.tk-badge-needs { background: var(--amber-soft); color: var(--text); }
-.tk-panel-title { margin: 0 0 0 6px; font-size: var(--fs); font-weight: 600; }
+.wbg-badge.tk-badge-live { background: color-mix(in srgb, var(--blue) 26%, transparent); color: var(--text); }
+.wbg-badge.tk-badge-needs { background: var(--amber-soft); color: var(--text); }
+.tk-panel-title { min-width: 0; overflow: hidden; padding-left: 4px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.tk-panel-group { margin: 8px 0 0; color: var(--text-3); font-size: var(--fs-xs); font-weight: 500; }
 
 .tk-panel-back {
   display: inline-flex;
@@ -1411,21 +1411,6 @@
 .tk-row-card-top > b { min-width: 0; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .tk-row-card-line { color: var(--text-2); font-size: var(--fs-xs); line-height: 1.4; overflow-wrap: anywhere; }
 .tk-row-card-foot { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: var(--fs-xs); }
-
-.tk-adopt {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px 16px;
-  border-radius: var(--r-lg);
-  background: var(--surface-2);
-  color: var(--text-2);
-  font-size: var(--fs-sm);
-}
-
-.tk-adopt > span { flex: 1 1 160px; min-width: 0; }
 
 /* ------------------------------------------------------------------ */
 /* Projects: Board (P1), Desktop Table (P2), Phone List (M1)           */

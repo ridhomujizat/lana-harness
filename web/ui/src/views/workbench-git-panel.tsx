@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import type { WorkbenchPreview } from "../api/workbench";
 import { getGitSettings, getGitStatus, listGitWorktrees, putGitSettings, type GitInfo, type GitStatus, type GitWorktree } from "../api/workbench-git";
@@ -12,12 +12,14 @@ import { baseName, shortBranch } from "./workbench-git-model";
 import { RootChangesTab, RootFilesTab, RootPicker, RootRepoChooser } from "./workbench-root";
 import type { GitRootInfo, GitRootSummary } from "../api/workbench-git";
 import { useWbDevice } from "./workbench-device";
+import { TasksBadge, tasksCountText, WbTasksTabContext } from "./workbench-tasks";
 
 /* Spec 66 REQ-WG-062: the panel at the right of the panes, in the spec 61
-   preview slot: Files, Changes and Worktrees for one worktree. */
+   preview slot: what belongs to the focused session. Tasks, then Files,
+   Changes and Worktrees for its worktree. */
 
-export type GitTab = "files" | "changes" | "worktrees";
-export const GIT_TABS = ["files", "changes", "worktrees"] as const;
+export type GitTab = "tasks" | "files" | "changes" | "worktrees";
+export const GIT_TABS = ["tasks", "files", "changes", "worktrees"] as const;
 
 const WIDTH_KEY = "lana.workbench.previewWidth";
 const MIN_WIDTH = 360;
@@ -142,41 +144,13 @@ function EmptyReason({ state }: { state: GitEmptyState }) {
 
 export function GitPanel(props: GitPanelProps) {
   const device = useWbDevice();
-  const { phone, tab, onTab, worktree, status } = props;
+  const { phone, onTab, worktree, status } = props;
+  const tasks = useContext(WbTasksTabContext);
+  const tab = props.tab === "tasks" && !tasks ? "files" : props.tab;
   const [width, setWidth] = useState(readWidth);
-  const asideRef = useRef<HTMLElement | null>(null);
   /* Phone: the sheet's grip drags it to the full height or closes it. */
-  const sheetDrag = useSheetDrag(props.onClose);
-  const setAside = useCallback(
-    (el: HTMLElement | null) => {
-      asideRef.current = el;
-      sheetDrag.attach(el);
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- sheetDrag.attach is stable (useCallback with no deps)
-    []
-  );
+  const { attach, full, gripProps } = useSheetDrag(props.onClose);
 
-  /* In Lana.app the tab strip is the window's title row: it runs on over the
-     panel. The page learns how far through --wbg-panel-space (0 when the
-     panel floats over the terminals or is maximized). */
-  useEffect(() => {
-    const aside = asideRef.current;
-    const page = aside?.closest<HTMLElement>(".wb-page");
-    if (!aside || !page || phone) return;
-    const measure = () => {
-      const floating = getComputedStyle(aside).position === "absolute" || props.maximized;
-      const space = floating ? 0 : Math.round(page.getBoundingClientRect().right - aside.getBoundingClientRect().left);
-      page.style.setProperty("--wbg-panel-space", Math.max(0, space) + "px");
-    };
-    measure();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    ro?.observe(aside);
-    ro?.observe(page);
-    return () => {
-      ro?.disconnect();
-      page.style.removeProperty("--wbg-panel-space");
-    };
-  }, [phone, props.maximized]);
   const [scopeKind, setScopeKind] = useState<ScopeKind>(readScopeKind);
   const [commit, setCommit] = useState<string | null>(null);
   const [changeSel, setChangeSel] = useState<string | null>(null);
@@ -245,7 +219,8 @@ export function GitPanel(props: GitPanelProps) {
 
   let body: ReactNode;
   const out = props.outside;
-  if (out && tab === "files")
+  if (tab === "tasks") body = null;
+  else if (out && tab === "files")
     body = (
       <RootFilesTab
         key={out.dir}
@@ -461,13 +436,13 @@ export function GitPanel(props: GitPanelProps) {
     <>
     {phone ? <div className="wbg-scrim" onClick={props.onClose} aria-hidden="true" /> : null}
     <aside
-      ref={setAside}
-      className={"wbg-panel" + (phone ? " wbg-sheet" : "") + (phone && sheetDrag.full ? " is-full" : "") + (props.maximized ? " is-max" : "") + motion}
+      ref={attach}
+      className={"wbg-panel" + (tab === "tasks" ? " tk-panel" : "") + (phone ? " wbg-sheet" : "") + (phone && full ? " is-full" : "") + (props.maximized ? " is-max" : "") + motion}
       style={style}
-      aria-label="Files and changes"
+      aria-label="Session panel"
     >
       {phone ? (
-        <span className="wbg-grabber sheet-grip" {...sheetDrag.gripProps} />
+        <span className="wbg-grabber sheet-grip" {...gripProps} />
       ) : props.maximized ? null : (
         <div className="wb-preview-resizer" role="separator" aria-orientation="vertical" aria-label="Resize panel" onPointerDown={startResize} />
       )}
@@ -475,15 +450,26 @@ export function GitPanel(props: GitPanelProps) {
         <span className="wbg-seg wbg-tabs" role="tablist" aria-label="Panel">
           {(
             [
+              ...(tasks ? ([["tasks", "Tasks", "waypoints"]] as const) : []),
               ["files", "Files", "files"],
               ["changes", "Changes", "git-compare"],
               ["worktrees", "Worktrees", "folder-git-2"],
             ] as const
           ).map(([k, label, icon]) => (
-            <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "is-on" : ""} onClick={() => onTab(k)}>
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={tab === k}
+              aria-label={label + (k === "changes" && count ? ", " + count + " changed" : k === "tasks" && tasks && tasksCountText(tasks) ? ", " + tasksCountText(tasks) : "")}
+              className={tab === k ? "is-on" : ""}
+              data-tip-compact={label}
+              onClick={() => onTab(k)}
+            >
               <Ic name={icon} size={16} />
               <span className="wbg-seg-label">{label}</span>
               {k === "changes" && count ? <span className="wbg-badge">{count}</span> : null}
+              {k === "tasks" && tasks ? <TasksBadge {...tasks} /> : null}
             </button>
           ))}
         </span>
@@ -500,7 +486,7 @@ export function GitPanel(props: GitPanelProps) {
             <Ic name="focus" size={16} />
           </button>
         ) : null}
-        <button type="button" className="wbg-icon-btn" aria-label="Refresh" data-tip="Refresh" onClick={props.onRefresh}>
+        <button type="button" className="wbg-icon-btn" aria-label="Refresh" data-tip="Refresh" onClick={tab === "tasks" && tasks ? tasks.refresh : props.onRefresh}>
           <Ic name="refresh-cw" size={16} />
         </button>
         {!phone ? (
@@ -518,14 +504,14 @@ export function GitPanel(props: GitPanelProps) {
           <Ic name="x" size={16} />
         </button>
       </header>
-      {branchRow}
-      {props.root && !rv && props.root.narrowed ? (
+      {tab === "tasks" ? tasks?.content : branchRow}
+      {tab !== "tasks" && props.root && !rv && props.root.narrowed ? (
         <button type="button" className="wbr-back" onClick={() => props.root?.onPick(null)}>
           <Ic name="arrow-left" size={14} />
           All repos in {props.root.info.name}
         </button>
       ) : null}
-      <div className="wbg-body">{body}</div>
+      {tab === "tasks" ? null : <div className="wbg-body">{body}</div>}
     </aside>
     </>
   );

@@ -1476,6 +1476,24 @@
   display: inline-flex;
 }
 
+/* A narrow pane shortens the names in the row; nothing leaves the card. */
+.wbc-toolbar > .wbc-anchor,
+.wbc-toolbar .wbc-tool {
+  min-width: 0;
+}
+
+.wbc-toolbar .wbc-tool > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wbc-toolbar .wbc-tool > svg,
+.wbc-toolbar .wbc-tool > kbd,
+.wbc-toolbar > .cx-tasks {
+  flex: none;
+}
+
 .wbc-tool {
   display: inline-flex;
   align-items: center;
@@ -2044,39 +2062,6 @@
   color: var(--wb-term-dim);
 }
 
-.wbc-bg {
-  display: flex;
-  margin-bottom: 6px;
-}
-
-.wbc-bg-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 12px;
-  border: 1px solid var(--wbc-line-strong);
-  border-radius: var(--r-full);
-  background: var(--wbc-card);
-  color: var(--wb-term-dim);
-  font-size: var(--fs-xs);
-  cursor: pointer;
-}
-
-.wbc-bg-chip.is-running {
-  border-color: color-mix(in srgb, #d4704f 40%, transparent);
-  color: var(--wb-term-text);
-}
-
-.wbc-bg-chip.is-running > .i:first-child {
-  color: #d4704f;
-}
-
-.wbc-bg-pop {
-  max-height: 360px;
-  overflow-y: auto;
-}
-
 .wbc-bg-row {
   display: flex;
   align-items: flex-start;
@@ -2132,55 +2117,33 @@
   font-size: var(--fs-2xs);
 }
 
-/* ---- background tray (owner feedback 2026-11-23) ------------------- */
+/* ---- background work (owner, 2026-12-30) --------------------------- */
 
-/* Inside the composer shell, above the field: one card, nothing sticks out. */
-.wbc-tray {
-  margin: -2px 0 6px;
-}
-
-.wbc-tray-head {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  width: 100%;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--r);
-  background: none;
+.wbc-toolbar > .cx-tasks {
+  height: 26px;
+  min-height: 0;
+  border-radius: var(--r-sm);
   color: var(--wb-term-dim);
   font-size: var(--fs-xs);
-  text-align: left;
-  cursor: pointer;
 }
 
-.wbc-tray-head:hover {
+.wbc-toolbar > .cx-tasks:hover,
+.wbc-toolbar > .cx-tasks[aria-expanded="true"] {
   background: var(--wb-btn-hover);
 }
 
-.wbc-tray-title {
+.wbc-toolbar > .cx-tasks:is(.is-running, :hover, [aria-expanded="true"]) {
   color: var(--wb-term-text);
-  font-weight: 500;
 }
 
-.wbc-tray-sub {
-  color: var(--wb-term-dim);
+.wbc-toolbar > .cx-tasks.is-running > .i {
+  color: #d4704f;
 }
 
-.wbc-tray-peek {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--wb-term-dim);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
+/* The open list, above the field and in the page flow. */
 .wbc-tray-list {
-  max-height: min(220px, 28vh);
-  margin-top: 4px;
-  padding: 2px 0;
+  max-height: min(180px, 22vh);
+  margin-bottom: 6px;
   overflow-y: auto;
 }
 

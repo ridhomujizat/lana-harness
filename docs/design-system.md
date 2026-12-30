@@ -139,3 +139,20 @@ Lucide through `Ic`. Decided by the owner on 2026-12-30.
 - Keyboard focus: a 2px `--focus` outline. A field or a card that holds a field uses `--ring`.
 - Touch: at least 44px high at phone width.
 - Empty state: icon, what is missing, and the button that fixes it.
+
+## One session, one panel
+
+- What belongs to a Workbench session is in one side panel: Tasks, Files,
+  Changes and Worktrees are its tabs. They share one width, one open state and
+  one set of header buttons. Do not add a second side panel.
+- The panel is under the tab strip, beside the panes. With one pane shown, the
+  two are one card with a line between them. With split panes the panel is a
+  card of its own and follows the focused pane.
+- The row under the tabs says what the panel is about: the branch for files,
+  the session or the open task for tasks.
+- Subagents and background jobs each have one button in the composer's toolbar:
+  an icon and a count, side by side, in the Workbench and in agent chats. A
+  click shows the list above the field. Do not add rows for them. "Task" means a Lana task; a command that runs behind the chat is a
+  "background job".
+- A sent message shows once. "Queued" ends when the message is in the
+  conversation, or changes to a plain note when the agent is idle without it.

@@ -726,6 +726,18 @@ const toolsEvents = toEvents([
     ),
   },
   {
+    kind: "tool/call",
+    at: world - 40 * MIN + 6_200,
+    turn: "turn-tools-1",
+    payload: { call_id: "call-sub-1", name: "task", input: { agent: "researcher", title: "Find other cookies without a max age", prompt: "Find other cookies without a max age." } },
+  },
+  {
+    kind: "tool/result",
+    at: world - 40 * MIN + 6_800,
+    turn: "turn-tools-1",
+    payload: { call_id: "call-sub-1", status: "success", output: "No other cookie has this problem." },
+  },
+  {
     kind: "turn/end",
     at: world - 40 * MIN + 7_000,
     turn: "turn-tools-1",

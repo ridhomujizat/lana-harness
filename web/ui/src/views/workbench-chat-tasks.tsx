@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { Ic } from "../ui/icons";
 import { Markdown } from "../lib/markdown";
 import { errorMessage } from "../api/client";
 import { getChatAgent, type ChatAgentDetail, type ChatItem, type ChatTask } from "../api/workbench-chat";
+import { TrayButton } from "./composer-tray";
 import { useWbDevice } from "./workbench-device";
 
 /* Spec 71 REQ-WC-061, 062: subagents and background tasks of the pane's
@@ -141,56 +142,60 @@ export function SubagentRow({ item }: { item: ChatItem }) {
   );
 }
 
-/* The background tray (REQ-WC-062, owner feedback 2026-11-23): background
-   shells and subagents in a card docked on top of the composer, in the
-   page flow so nothing is cut off. Collapsed it is one summary row; open it
-   lists the tasks, newest first, and scrolls inside the card. */
-export function BackgroundTray({ tasks }: { tasks: ChatTask[] }) {
-  const running = useMemo(() => tasks.filter((t) => t.status === "running"), [tasks]);
-  const [open, setOpen] = useState<boolean | null>(null);
+/* The background work of the chat (REQ-WC-062): one button for subagents and
+   one for background jobs, side by side in the composer's toolbar, as in an
+   agent chat (owner, 2026-12-30). A click shows that list above the field:
+   running first, then newest. One list shows at a time. */
+const TRAYS = [
+  { id: "agents", icon: "bot", label: "Subagents", has: (t: ChatTask) => t.kind === "agent" },
+  { id: "jobs", icon: "square-terminal", label: "Background jobs", has: (t: ChatTask) => t.kind !== "agent" },
+];
+
+export function useBackgroundTray(tasks: ChatTask[]): { buttons: ReactNode; list: ReactNode } {
+  const running = tasks.some((t) => t.status === "running");
+  const [open, setOpen] = useState("");
+  const listId = useId();
   const [, tick] = useState(0);
-  const expanded = open ?? false;
   useEffect(() => {
-    if (!running.length) return;
+    if (!running || !open) return;
     const t = window.setInterval(() => tick((n) => n + 1), 1000);
     return () => window.clearInterval(t);
-  }, [running.length]);
-  if (!tasks.length) return null;
-  const list = [...tasks].reverse();
-  const done = tasks.length - running.length;
-  const agents = running.filter((t) => t.kind === "agent").length;
-  const shells = running.length - agents;
-  const parts: string[] = [];
-  if (agents) parts.push(agents + (agents === 1 ? " subagent" : " subagents"));
-  if (shells) parts.push(shells + (shells === 1 ? " shell" : " shells"));
-  return (
-    <div className={"wbc-tray" + (expanded ? " is-open" : "")}>
-      <button type="button" className="wbc-tray-head" onClick={() => setOpen(!expanded)} aria-expanded={expanded}>
-        {running.length ? <Ic name="loader-circle" size={14} className="wbc-spin wbc-st-running" /> : <Ic name="layers" size={14} />}
-        <span className="wbc-tray-title">{running.length ? parts.join(" · ") + " running" : "Background"}</span>
-        {done ? <span className="wbc-tray-sub">{done} done</span> : null}
-        {!expanded && running[0] ? <span className="wbc-tray-peek">{running[running.length - 1]!.title}</span> : null}
-        <span className="wb-spacer" />
-        <Ic name={expanded ? "chevron-down" : "chevron-up"} size={14} />
-      </button>
-      {expanded ? (
-        <div className="wbc-tray-list">
-          {list.map((t) => (
-            <div key={t.id} className={"wbc-bg-row" + (t.status === "running" ? "" : " is-done")}>
-              <StatusIcon status={t.status} />
-              <Ic name={t.kind === "agent" ? "bot" : "square-terminal"} size={14} className="wbc-bg-kind" />
-              <span className="wbc-bg-text">
-                <span className="wbc-bg-title">
-                  {t.agent_type ? <em>{t.agent_type}</em> : null}
-                  {t.title}
-                </span>
-                {t.summary ? <span className="wbc-bg-sum">{t.summary}</span> : null}
+  }, [running, open]);
+  const groups = TRAYS.map((tray) => {
+    const mine = tasks.filter(tray.has);
+    return { ...tray, live: mine.filter((t) => t.status === "running").reverse(), over: mine.filter((t) => t.status !== "running").reverse() };
+  }).filter((g) => g.live.length || g.over.length);
+  const shown = groups.find((g) => g.id === open);
+  return {
+    buttons: groups.map((g) => (
+      <TrayButton
+        key={g.id}
+        icon={g.icon}
+        count={g.live.length || g.over.length}
+        tone={g.live.length ? "is-running" : ""}
+        label={g.label}
+        summary={[g.live.length && g.live.length + " running", g.over.length && g.over.length + " finished"].filter(Boolean).join(", ")}
+        open={open === g.id}
+        listId={listId}
+        onClick={() => setOpen(open === g.id ? "" : g.id)}
+      />
+    )),
+    list: shown ? (
+      <div className="wbc-tray-list" id={listId} role="list" aria-label={shown.label}>
+        {shown.live.concat(shown.over).map((t) => (
+          <div key={t.id} role="listitem" className={"wbc-bg-row" + (t.status === "running" ? "" : " is-done")}>
+            <StatusIcon status={t.status} />
+            <span className="wbc-bg-text">
+              <span className="wbc-bg-title">
+                {t.agent_type ? <em>{t.agent_type}</em> : null}
+                {t.title}
               </span>
-              <span className="wbc-bg-time">{t.status === "running" ? elapsed(t.started) : elapsed(t.started, t.ended) || t.status}</span>
-            </div>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
+              {t.summary ? <span className="wbc-bg-sum">{t.summary}</span> : null}
+            </span>
+            <span className="wbc-bg-time">{t.status === "running" ? elapsed(t.started) : elapsed(t.started, t.ended) || t.status}</span>
+          </div>
+        ))}
+      </div>
+    ) : null,
+  };
 }

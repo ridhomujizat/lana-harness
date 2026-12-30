@@ -53,6 +53,7 @@ import { useLiveDeviceName } from "../api/devices";
 import { AgentAvatar } from "./agent-avatar";
 import { JobNoticeLine } from "./job-notice";
 import { ComposerTray } from "./composer-tray";
+import { SubagentTray } from "./composer-subagents";
 import { ApprovalCard } from "./approval";
 import type { ApprovalItem } from "./approval";
 import {
@@ -589,7 +590,14 @@ export interface QueuedMessage {
   afterSeq: number;
   /* True while waiting behind a running turn. */
   queued: boolean;
+  /* The agent is idle and the message is still not in its session. */
+  lost?: boolean;
 }
+
+/* How long an idle agent may take to store a sent message. */
+const QUEUE_GRACE_MS = 15_000;
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 function eventHasUserAttachment(payload: Record<string, unknown>): boolean {
   const content = payload.content;
@@ -665,7 +673,7 @@ export function reconcileQueuedMessages(
       }
       const matched = filesOnly
         ? eventHasUserAttachment(payload)
-        : Boolean(wantText) && userMessageText(payload).trim() === wantText;
+        : Boolean(wantText) && oneLine(userMessageText(payload)) === oneLine(wantText);
       if (matched) {
         consumed.add(eventKey);
         return false;
@@ -1123,7 +1131,7 @@ export function RoomView({
     /* Composer redesign: /tasks opens the background task panel. */
     slashCommands.push({
       name: "tasks",
-      title: "Background tasks",
+      title: "Background jobs",
       description: "View background tasks",
       icon: "square-terminal",
       group: "Work",
@@ -1780,6 +1788,28 @@ export function RoomView({
       setQueuedMessages(visibleQueued);
     }
   }, [visibleQueued, queuedMessages]);
+
+  /* An idle agent has no queue. Read the session again, then say what did not
+     arrive instead of "Queued" for ever. */
+  const queueWaits = !turnRunning && !sending && !offline && visibleQueued.some((item) => !item.lost);
+  useEffect(() => {
+    if (!queueWaits) {
+      return undefined;
+    }
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      const ids = [...new Set(visibleQueued.map((item) => item.sessionId).filter(Boolean))];
+      void loadEvents(ids).then(() => {
+        if (alive) {
+          setQueuedMessages((current) => current.map((item) => ({ ...item, queued: false, lost: true })));
+        }
+      });
+    }, QUEUE_GRACE_MS);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [queueWaits, visibleQueued, loadEvents]);
 
   useLayoutEffect(() => {
     const node = scrollRef.current;
@@ -3547,7 +3577,9 @@ export function RoomView({
                       (activeApproval
                         ? " · answer the permission card first"
                         : " · waiting for " + displayLabel(room))
-                    : "";
+                    : item.lost
+                      ? "Not delivered"
+                      : "";
                   return (
                     <UserBubble
                       key={item.key}
@@ -3557,6 +3589,11 @@ export function RoomView({
                       replyTo={item.replyTo}
                       queued={item.queued}
                       queuedLabel={queuedLabel}
+                      onDismiss={
+                        item.lost
+                          ? () => setQueuedMessages((current) => current.filter((entry) => entry.key !== item.key))
+                          : undefined
+                      }
                     />
                   );
                 })}
@@ -3666,6 +3703,9 @@ export function RoomView({
           <p className="alert info" role="status">{readOnlyReason}</p>
         ) : (
         <div className={"cx is-compact" + (turnRunning ? " is-live" : "") + (variant === "dock" ? " is-dock" : "") + (offline ? " is-disabled" : "")}>
+        {!team ? (
+          <SubagentTray events={currentWebSessionId ? events[currentWebSessionId] : undefined} running={turnRunning} slot={taskSlot} />
+        ) : null}
         {!team ? (
           <ComposerTray
             sessionId={currentWebSessionId || ""}
@@ -3856,8 +3896,7 @@ export function RoomView({
                 else slash.show();
               }}
             >
-              <kbd aria-hidden="true">/</kbd>
-              <span>Commands</span>
+              <span aria-hidden="true">/</span>
             </IconButton>
             {!team && <span className="cx-tasks-slot" ref={setTaskSlot} />}
             <span className="room-composer-spacer"></span>

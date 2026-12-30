@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
@@ -30,7 +31,7 @@ import {
   readAttemptOutput,
 } from "../api/orchestration";
 import { chatSay } from "../api/workbench-chat";
-import { SessionTaskBar, WbTasksContext, useWorkbenchTasks } from "./workbench-tasks";
+import { SessionTaskBar, tasksCountText, WbTasksContext, useWorkbenchTasks } from "./workbench-tasks";
 import type { UseWorkbenchTasksInput } from "./workbench-tasks";
 import { setTaskFolders } from "./workbench-task-folder";
 import { TaskStrip } from "./workbench-task-strip";
@@ -49,7 +50,14 @@ const TASK = normalizeTask({
   progress: { completed: 0, total: 1 },
 });
 
-function Page(props: Partial<UseWorkbenchTasksInput> & { chat?: string }) {
+/* The page's part: one side panel with the Tasks tab. */
+function Page({ onOpenChange, ...props }: Partial<UseWorkbenchTasksInput> & { chat?: string; onOpenChange?: (open: boolean) => void }) {
+  const [open, setOpen] = useState(false);
+  const [maximized, setMaximized] = useState(false);
+  const change = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
   const tasks = useWorkbenchTasks({
     spaceId: "sp",
     phone: false,
@@ -58,15 +66,24 @@ function Page(props: Partial<UseWorkbenchTasksInput> & { chat?: string }) {
     hasSession: () => true,
     hasAgent: () => true,
     openSession: () => {},
-    onOpenChange: () => {},
+    panelOpen: open,
+    open,
+    maximized,
+    onShow: () => change(true),
+    onClose: () => change(false),
     ...props,
   });
   return (
     <WbTasksContext.Provider value={tasks.context}>
-      {tasks.toggleButton}
+      <button type="button" aria-label={["Tasks", tasksCountText(tasks.tab)].filter(Boolean).join(", ")} onClick={() => change(!open)} />
       {props.dir ? <TaskStrip dir={props.dir} /> : null}
       <SessionTaskBar sessionId={props.chat ?? "s1"} />
-      {tasks.panel}
+      {open ? (
+        <aside aria-label="Session panel">
+          <button type="button" onClick={() => setMaximized(!maximized)}>{maximized ? "Restore panel" : "Maximize panel"}</button>
+          {tasks.tab.content}
+        </aside>
+      ) : null}
       {tasks.dialog}
     </WbTasksContext.Provider>
   );
@@ -78,7 +95,7 @@ const openGraph = async () => {
   fireEvent.click(await bar());
   fireEvent.click(await within(panel()).findByRole("button", { name: "View graph" }));
 };
-const panel = () => screen.getByRole("complementary", { name: "Tasks" });
+const panel = () => screen.getByRole("complementary", { name: "Session panel" });
 
 beforeEach(() => {
   for (const fn of [listTasks, listTaskEvents, listChoices, createTask, getOrchestrationSettings, listTriggers]) {
@@ -109,7 +126,7 @@ describe("a terminal in the folder of a project's task", () => {
     expect(vi.mocked(listTasks).mock.calls.at(-1)?.[0]).toEqual({ kind: "project", id: "rutin", device: undefined });
     expect(within(panel()).getByRole("link", { name: "Open in Rutin" }).getAttribute("href")).toBe("#/projects/rutin/tasks?task=task_timer");
     fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
-    expect(screen.queryByRole("complementary", { name: "Tasks" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull();
   });
 
   it("goes back to the tasks of the space, and follows the focused terminal", async () => {
@@ -144,7 +161,7 @@ describe("Workbench tasks", () => {
     expect(within(panel()).getByRole("tab", { name: /Overview/, selected: true })).toBeTruthy();
     const summary = screen.getByRole("button", { name: /Export CSV/, expanded: true });
     fireEvent.click(summary);
-    expect(screen.queryByRole("complementary", { name: "Tasks" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull();
   });
 
   it("opens the task from the bar, with no session tab row, project or board", async () => {
@@ -239,7 +256,7 @@ describe("Workbench tasks", () => {
     const { rerender } = render(<Page />);
     await openGraph();
     vi.mocked(listTasks).mockResolvedValue({ tasks: [], cursor: 0 });
-    rerender(<Page spaceId="other" />);
+    rerender(<Page spaceId="other" focused={undefined} />);
     expect(await within(panel()).findByText("No open tasks in this space")).toBeTruthy();
     expect(within(panel()).queryByRole("group", { name: /Graph of/ })).toBeNull();
   });

@@ -36,7 +36,7 @@ describe("Composer (Codex model picker)", () => {
           mode=""
           model="gpt-6.2-sol"
           effort="extra high"
-          onSent={vi.fn()}
+          onSend={vi.fn(() => () => {})}
           onError={vi.fn()}
           dropFiles={null}
           onDropsTaken={vi.fn()}
@@ -74,7 +74,7 @@ describe("Composer (Codex model picker)", () => {
           mode="default"
           model="gpt-6.2-sol"
           effort="low"
-          onSent={vi.fn()}
+          onSend={vi.fn(() => () => {})}
           onError={vi.fn()}
           dropFiles={null}
           onDropsTaken={vi.fn()}
@@ -120,7 +120,7 @@ describe("Composer (context popover compact action)", () => {
           mode=""
           model=""
           effort=""
-          onSent={vi.fn()}
+          onSend={vi.fn(() => () => {})}
           onError={vi.fn()}
           dropFiles={null}
           onDropsTaken={vi.fn()}
