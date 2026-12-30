@@ -52,7 +52,7 @@ struct MenuContent: View {
                     enabled: model.status.running && model.status.localControl,
                     help: "Opens a one-time link that sets a new dashboard password. A browser that is already signed in goes straight to the dashboard."
                 ) {
-                    model.signIn(next: "#/home")
+                    model.signIn(next: "#/chats")
                 }
             }
             Divider().padding(.horizontal, 10)

@@ -281,7 +281,9 @@ describe("Antigravity page", () => {
         restart_required: false,
         sign_in: SIGN_IN("starting"),
       });
-      vi.mocked(api.getAntigravitySignIn).mockResolvedValue(SIGN_IN("waiting_code", { url: GOOGLE_URL }));
+      /* The page asks for the state on a timer, which a slow machine can reach
+         before the check: each answer changes only when the test goes on. */
+      vi.mocked(api.getAntigravitySignIn).mockResolvedValue(SIGN_IN("starting"));
       vi.mocked(api.sendAntigravitySignInCode).mockResolvedValue(SIGN_IN("running"));
       renderPage();
       fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
@@ -289,6 +291,7 @@ describe("Antigravity page", () => {
       expect(starting.textContent).toContain("Starting Antigravity sign-in…");
       expect(vi.mocked(api.createAntigravityAccount)).toHaveBeenCalledWith();
 
+      vi.mocked(api.getAntigravitySignIn).mockResolvedValue(SIGN_IN("waiting_code", { url: GOOGLE_URL }));
       await act(async () => {
         await vi.advanceTimersByTimeAsync(AGY_SIGN_IN_POLL_MS);
       });
@@ -303,6 +306,7 @@ describe("Antigravity page", () => {
       expect(input.getAttribute("autocomplete")).toBe("off");
       expect(input.tagName).toBe("INPUT");
       fireEvent.change(input, { target: { value: "  4/0AbCdEf  " } });
+      vi.mocked(api.getAntigravitySignIn).mockResolvedValue(SIGN_IN("running"));
       fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
       await waitFor(() => expect(vi.mocked(api.sendAntigravitySignInCode)).toHaveBeenCalledWith("agy-2", "4/0AbCdEf"));
       expect(input.value).toBe("");

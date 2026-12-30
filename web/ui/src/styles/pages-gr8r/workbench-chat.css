@@ -2141,10 +2141,53 @@
   color: #d4704f;
 }
 
-/* The open list, above the field and in the page flow. */
+/* The open list, above the field and in the page flow: its name and counts,
+   then the rows. */
+.wbc-tray {
+  padding-bottom: 6px;
+  animation: wbc-tray-in 0.18s var(--ease);
+}
+
+/* Also when the other list takes its place. */
+@keyframes wbc-tray-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.wbc-tray-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--r-sm);
+  color: var(--wb-term-dim);
+  background: transparent;
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wbc-tray-head:hover {
+  color: var(--wb-term-text);
+  background: var(--wb-btn-hover);
+}
+
+.wbc-tray-head > .i {
+  flex: none;
+}
+
+.wbc-tray-title {
+  color: var(--wb-term-text);
+  font-weight: 500;
+}
+
 .wbc-tray-list {
   max-height: min(180px, 22vh);
-  margin-bottom: 6px;
   overflow-y: auto;
 }
 

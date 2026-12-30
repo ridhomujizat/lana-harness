@@ -1,0 +1,35 @@
+name: CI retry
+
+# GitHub often gives no macOS runner within 15 minutes and then cancels the job
+# before its first step, which fails the CI run. This starts such a job again,
+# up to four attempts in all. A job that ran and failed is never started again,
+# and neither is a run that a newer push replaced (its conclusion is cancelled).
+# GitHub reads this file from the default branch only.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Start jobs that got no runner again
+        run: |
+          retry=$(gh api "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --jq '
+            [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
+            | length > 0 and all(.[]; .conclusion == "cancelled" and (.steps | length) == 0 and (.runner_id // 0) == 0)')
+          echo "only jobs without a runner: $retry"
+          if [ "$retry" = true ]; then gh run rerun "$RUN" --failed; fi

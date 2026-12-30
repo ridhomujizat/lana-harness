@@ -139,6 +139,11 @@
   line-height: var(--line-height-sm);
 }
 
+.presence-label-spin {
+  display: inline-flex;
+  flex: none;
+}
+
 .presence-label-dot {
   flex: 0 0 auto;
   width: 8px;

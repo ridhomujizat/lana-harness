@@ -3,7 +3,7 @@ import { Ic } from "../ui/icons";
 import { Markdown } from "../lib/markdown";
 import { errorMessage } from "../api/client";
 import { getChatAgent, type ChatAgentDetail, type ChatItem, type ChatTask } from "../api/workbench-chat";
-import { TrayButton } from "./composer-tray";
+import { Fold, TrayButton, TrayCounts, useFold } from "./composer-tray";
 import { useWbDevice } from "./workbench-device";
 
 /* Spec 71 REQ-WC-061, 062: subagents and background tasks of the pane's
@@ -144,16 +144,26 @@ export function SubagentRow({ item }: { item: ChatItem }) {
 
 /* The background work of the chat (REQ-WC-062): one button for subagents and
    one for background jobs, side by side in the composer's toolbar, as in an
-   agent chat (owner, 2026-12-30). A click shows that list above the field:
-   running first, then newest. One list shows at a time. */
+   agent chat (owner, 2026-12-30). A click unfolds that list above the field:
+   its name and counts, then running first, then newest. One list shows at a
+   time. */
 const TRAYS = [
   { id: "agents", icon: "bot", label: "Subagents", has: (t: ChatTask) => t.kind === "agent" },
   { id: "jobs", icon: "square-terminal", label: "Background jobs", has: (t: ChatTask) => t.kind !== "agent" },
 ];
 
+/* Claude Code reports a finished command as: Background command "<title>"
+   completed (exit code 0). The row says that with its title and its check. */
+function repeats(t: ChatTask): boolean {
+  return t.status === "completed" && t.summary === 'Background command "' + t.title + '" completed (exit code 0)';
+}
+
 export function useBackgroundTray(tasks: ChatTask[]): { buttons: ReactNode; list: ReactNode } {
   const running = tasks.some((t) => t.status === "running");
   const [open, setOpen] = useState("");
+  /* The list that folds back stays the last one that was open. */
+  const [last, setLast] = useState("");
+  if (open && open !== last) setLast(open);
   const listId = useId();
   const [, tick] = useState(0);
   useEffect(() => {
@@ -163,9 +173,13 @@ export function useBackgroundTray(tasks: ChatTask[]): { buttons: ReactNode; list
   }, [running, open]);
   const groups = TRAYS.map((tray) => {
     const mine = tasks.filter(tray.has);
-    return { ...tray, live: mine.filter((t) => t.status === "running").reverse(), over: mine.filter((t) => t.status !== "running").reverse() };
+    const live = mine.filter((t) => t.status === "running").reverse();
+    const over = mine.filter((t) => t.status !== "running").reverse();
+    const counts = [live.length && live.length + " running", over.length && over.length + " finished"];
+    return { ...tray, live, over, counts: counts.filter((part): part is string => Boolean(part)) };
   }).filter((g) => g.live.length || g.over.length);
-  const shown = groups.find((g) => g.id === open);
+  const shown = groups.find((g) => g.id === (open || last));
+  const mounted = useFold(!!open && !!shown);
   return {
     buttons: groups.map((g) => (
       <TrayButton
@@ -174,28 +188,45 @@ export function useBackgroundTray(tasks: ChatTask[]): { buttons: ReactNode; list
         count={g.live.length || g.over.length}
         tone={g.live.length ? "is-running" : ""}
         label={g.label}
-        summary={[g.live.length && g.live.length + " running", g.over.length && g.over.length + " finished"].filter(Boolean).join(", ")}
+        summary={g.counts.join(", ")}
         open={open === g.id}
         listId={listId}
         onClick={() => setOpen(open === g.id ? "" : g.id)}
       />
     )),
-    list: shown ? (
-      <div className="wbc-tray-list" id={listId} role="list" aria-label={shown.label}>
-        {shown.live.concat(shown.over).map((t) => (
-          <div key={t.id} role="listitem" className={"wbc-bg-row" + (t.status === "running" ? "" : " is-done")}>
-            <StatusIcon status={t.status} />
-            <span className="wbc-bg-text">
-              <span className="wbc-bg-title">
-                {t.agent_type ? <em>{t.agent_type}</em> : null}
-                {t.title}
-              </span>
-              {t.summary ? <span className="wbc-bg-sum">{t.summary}</span> : null}
-            </span>
-            <span className="wbc-bg-time">{t.status === "running" ? elapsed(t.started) : elapsed(t.started, t.ended) || t.status}</span>
+    list: shown && mounted ? (
+      <Fold open={!!open}>
+        <div className="wbc-tray" key={shown.id}>
+          <button
+            type="button"
+            className="wbc-tray-head"
+            aria-expanded
+            aria-controls={listId}
+            aria-label={"Close " + shown.label.toLowerCase()}
+            onClick={() => setOpen("")}
+          >
+            <Ic name={shown.icon} size={16} />
+            <span className="wbc-tray-title">{shown.label}</span>
+            <TrayCounts parts={shown.counts} />
+            <Ic name="chevron-down" size={16} className="cx-tray-chevron" />
+          </button>
+          <div className="wbc-tray-list" id={listId} role="list" aria-label={shown.label}>
+            {shown.live.concat(shown.over).map((t) => (
+              <div key={t.id} role="listitem" className={"wbc-bg-row" + (t.status === "running" ? "" : " is-done")}>
+                <StatusIcon status={t.status} />
+                <span className="wbc-bg-text">
+                  <span className="wbc-bg-title">
+                    {t.agent_type ? <em>{t.agent_type}</em> : null}
+                    {t.title}
+                  </span>
+                  {t.summary && !repeats(t) ? <span className="wbc-bg-sum">{t.summary}</span> : null}
+                </span>
+                <span className="wbc-bg-time">{t.status === "running" ? elapsed(t.started) : elapsed(t.started, t.ended) || t.status}</span>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        </div>
+      </Fold>
     ) : null,
   };
 }

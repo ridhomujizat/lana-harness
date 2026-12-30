@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { SessionEvent } from "../api/sessions";
 import { Ic } from "../ui/icons";
-import { TrayButton } from "./composer-tray";
+import { Fold, TrayButton, TrayCounts, useFold } from "./composer-tray";
 
 /* The subagents of the newest turn of an agent chat. They have their own
    button and list beside the background jobs (owner, 2026-12-30). */
@@ -70,6 +70,7 @@ const LOOK = {
 export function SubagentTray({ events, running, slot }: { events?: SessionEvent[]; running: boolean; slot: HTMLElement | null }) {
   const list = useMemo(() => roomSubagents(events, running), [events, running]);
   const [open, setOpen] = useState(false);
+  const mounted = useFold(open);
   const listId = useId();
   const live = list.filter((item) => item.status === "running").length;
   const [now, setNow] = useState(() => Date.now());
@@ -95,34 +96,37 @@ export function SubagentTray({ events, running, slot }: { events?: SessionEvent[
         />,
         slot
       )}
-      {open ? (
-        <div className="cx-tray is-open">
-          <div className="cx-tray-headrow">
-            <button type="button" className="cx-tray-head" aria-expanded aria-controls={listId} aria-label="Close subagents" onClick={() => setOpen(false)}>
-              <Ic name="bot" size={16} />
-              <span className="cx-tray-title">Subagents</span>
-              <Ic name="chevron-down" size={16} className="cx-tray-chevron" />
-            </button>
-          </div>
-          <div className="cx-tray-list" id={listId} role="list" aria-label="Subagents">
-            {list.map((item) => {
-              const look = LOOK[item.status];
-              return (
-                <div key={item.id} role="listitem" className={"cx-job" + (item.status === "running" ? "" : " is-done")}>
-                  <div className="cx-job-head">
-                    <Ic name={look.icon} size={14} className={"cx-job-ico tone-" + look.tone + (item.status === "running" ? " cx-spin" : "")} />
-                    <div className="cx-job-detail">
-                      <span className="cx-job-name">{item.title}</span>
-                      <span className={"cx-job-meta tone-" + look.tone}>
-                        {[item.agent, look.label, item.status === "stopped" ? "" : age(item.startedAt, item.endedAt || now)].filter(Boolean).join(" · ")}
-                      </span>
+      {mounted ? (
+        <Fold open={open}>
+          <div className="cx-tray is-open">
+            <div className="cx-tray-headrow">
+              <button type="button" className="cx-tray-head" aria-expanded aria-controls={listId} aria-label="Close subagents" onClick={() => setOpen(false)}>
+                <Ic name="bot" size={16} />
+                <span className="cx-tray-title">Subagents</span>
+                <TrayCounts parts={[live && live + " running", list.length - live && list.length - live + " finished"].filter((part): part is string => Boolean(part))} />
+                <Ic name="chevron-down" size={16} className="cx-tray-chevron" />
+              </button>
+            </div>
+            <div className="cx-tray-list" id={listId} role="list" aria-label="Subagents">
+              {list.map((item) => {
+                const look = LOOK[item.status];
+                return (
+                  <div key={item.id} role="listitem" className={"cx-job" + (item.status === "running" ? "" : " is-done")}>
+                    <div className="cx-job-head">
+                      <Ic name={look.icon} size={14} className={"cx-job-ico tone-" + look.tone + (item.status === "running" ? " cx-spin" : "")} />
+                      <div className="cx-job-detail">
+                        <span className="cx-job-name">{item.title}</span>
+                        <span className={"cx-job-meta tone-" + look.tone}>
+                          {[item.agent, look.label, item.status === "stopped" ? "" : age(item.startedAt, item.endedAt || now)].filter(Boolean).join(" · ")}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
-        </div>
+        </Fold>
       ) : null}
     </>
   );

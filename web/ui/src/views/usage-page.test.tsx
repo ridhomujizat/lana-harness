@@ -67,7 +67,7 @@ function makeUsage(overrides: Partial<Usage> = {}): Usage {
 }
 
 beforeEach(() => {
-  window.location.hash = "#/home";
+  window.location.hash = "#/usage";
 });
 
 afterEach(() => {
@@ -107,7 +107,7 @@ describe("usage dashboard (REQ-USG-010)", () => {
     expect(await screen.findByText("Daily tokens")).toBeTruthy();
     expect(screen.getByText("Cache hit rate")).toBeTruthy();
     expect(getUsage).toHaveBeenCalledTimes(1);
-    expect(window.location.hash).toBe("#/home?mode=tokens");
+    expect(window.location.hash).toBe("#/usage?mode=tokens");
   });
 
   it("shows projects in the breakdown", async () => {
@@ -125,11 +125,11 @@ describe("usage dashboard (REQ-USG-010)", () => {
     fireEvent.click(screen.getByRole("button", { name: /All environments/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Workbench/ }));
     await waitFor(() => expect(getUsage).toHaveBeenLastCalledWith("30d", "workbench", "all", NO_DAYS));
-    expect(window.location.hash).toBe("#/home?env=workbench");
+    expect(window.location.hash).toBe("#/usage?env=workbench");
   });
 
   it("restores the range and source from the hash", async () => {
-    window.location.hash = "#/home?range=7d&source=claude";
+    window.location.hash = "#/usage?range=7d&source=claude";
     vi.mocked(getUsage).mockResolvedValue(makeUsage());
     render(<UsagePage />);
     await screen.findByText("$1,302.80");
@@ -137,7 +137,7 @@ describe("usage dashboard (REQ-USG-010)", () => {
   });
 
   it("shows Router proxy calls as their own source (REQ-USG-014)", async () => {
-    window.location.hash = "#/home?source=proxy";
+    window.location.hash = "#/usage?source=proxy";
     const base = makeUsage();
     vi.mocked(getUsage).mockResolvedValue(
       makeUsage({
@@ -154,7 +154,7 @@ describe("usage dashboard (REQ-USG-010)", () => {
   });
 
   it("lists the Codex source with the OpenAI logo (spec 88 REQ-WCX-006)", async () => {
-    window.location.hash = "#/home?source=codex";
+    window.location.hash = "#/usage?source=codex";
     vi.mocked(getUsage).mockResolvedValue(
       makeUsage({
         sources: [
@@ -178,7 +178,7 @@ describe("usage dashboard (REQ-USG-010)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Last 30 days/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Last 7 days" }));
     await waitFor(() => expect(getUsage).toHaveBeenLastCalledWith("7d", "all", "all", NO_DAYS));
-    expect(window.location.hash).toBe("#/home?range=7d");
+    expect(window.location.hash).toBe("#/usage?range=7d");
   });
 
   it("picks a custom range with two calendar clicks (REQ-USG-017)", async () => {
@@ -201,11 +201,11 @@ describe("usage dashboard (REQ-USG-010)", () => {
     await waitFor(() =>
       expect(getUsage).toHaveBeenLastCalledWith("custom", "all", "all", { from: key(1), to: key(1) })
     );
-    expect(window.location.hash).toBe(`#/home?range=custom&from=${key(1)}&to=${key(1)}`);
+    expect(window.location.hash).toBe(`#/usage?range=custom&from=${key(1)}&to=${key(1)}`);
   });
 
   it("restores a custom range from the hash and drops a bad one", async () => {
-    window.location.hash = "#/home?range=custom&from=2026-12-01&to=2026-12-09";
+    window.location.hash = "#/usage?range=custom&from=2026-12-01&to=2026-12-09";
     vi.mocked(getUsage).mockResolvedValue(makeUsage());
     const { unmount } = render(<UsagePage />);
     await screen.findByText("$1,302.80");
@@ -214,7 +214,7 @@ describe("usage dashboard (REQ-USG-010)", () => {
     unmount();
 
     vi.mocked(getUsage).mockClear();
-    window.location.hash = "#/home?range=custom&from=2026-12-09&to=2026-12-01";
+    window.location.hash = "#/usage?range=custom&from=2026-12-09&to=2026-12-01";
     render(<UsagePage />);
     await screen.findByText("$1,302.80");
     expect(getUsage).toHaveBeenCalledWith("30d", "all", "all", NO_DAYS);
@@ -237,7 +237,7 @@ describe("usage dashboard (REQ-USG-010)", () => {
   });
 
   it("shows the Router limits in Limits mode", async () => {
-    window.location.hash = "#/home?mode=limits";
+    window.location.hash = "#/usage?mode=limits";
     render(<UsagePage />);
     expect(await screen.findByText("Router quota stub")).toBeTruthy();
     expect(getUsage).not.toHaveBeenCalled();

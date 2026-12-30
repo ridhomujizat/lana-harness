@@ -8,7 +8,7 @@ DIST ?= dist
 PREFIX ?= $(HOME)/.local
 PLATFORMS := "darwin arm64" "darwin amd64" "linux amd64" "linux arm64"
 
-.PHONY: build install release checksums clean web web-check tag macos-app macos-app-test app install-app app-dev install-app-dev
+.PHONY: build install release checksums clean web web-check macos-app macos-app-test app install-app app-dev install-app-dev
 
 # build writes ./lana for daily use, with the version, commit, and build date.
 build:
@@ -20,28 +20,6 @@ install: build
 	@mkdir -p "$(PREFIX)/bin"
 	install -m 0755 lana "$(PREFIX)/bin/lana"
 	@echo "installed $(PREFIX)/bin/lana"
-
-# tag creates the annotated git tag v$(VERSION) for the current commit. It
-# refuses a dirty tree and a tag that already exists.
-tag:
-	@git diff --quiet HEAD -- . ':!design' || { echo "tag: commit your changes first" >&2; exit 1; }
-	@git rev-parse -q --verify "refs/tags/v$(VERSION)" >/dev/null && { echo "tag: v$(VERSION) exists; bump VERSION" >&2; exit 1; } || true
-	git tag -a "v$(VERSION)" -m "lana $(VERSION)"
-	@echo "tagged v$(VERSION)"
-
-web:
-	cd web/ui && npm ci && npm run build
-
-web-check:
-	@set -e; tmp=$$(mktemp -d); log=$$(mktemp); trap 'rm -rf "$$tmp" "$$log"' EXIT; \
-	if ! (cd web/ui && npx vite build --outDir "$$tmp") >"$$log" 2>&1; then \
-		cat "$$log" >&2; \
-		exit 1; \
-	fi; \
-	if ! diff -rq "$$tmp" web/dist; then \
-		echo "web-check: web/dist is stale; run make web and commit the rebuilt dashboard" >&2; \
-		exit 1; \
-	fi
 
 release: web
 	@mkdir -p $(DIST)

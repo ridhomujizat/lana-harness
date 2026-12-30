@@ -7,6 +7,23 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.7.0-beta.7] - 2026-12-30
+
+### Changed
+
+- Lana opens on Chats, and Home is gone from the menu. An agent that works has a loading icon in the chat list.
+- The open list of subagents or background jobs shows its name and how many run and are finished. It unfolds and folds back
+  with a short animation, and a click on its name closes it.
+
+### Fixed
+
+- The filters of Usage & cost keep you on that page after a reload. They changed the address to Home.
+- Workbench: a chat opens at the newest message. A chat with a diagram stopped above it when you went to its tab.
+
+### Removed
+
+- `make tag`: the Release workflow creates the tag.
+
 ## [0.7.0-beta.6] - 2026-12-30
 
 ### Added

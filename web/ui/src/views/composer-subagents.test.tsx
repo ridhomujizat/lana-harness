@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { SessionEvent } from "../api/sessions";
 import { roomSubagents, SubagentTray } from "./composer-subagents";
 import type { ChatTask } from "../api/workbench-chat";
@@ -69,6 +69,32 @@ describe("background work of a Workbench chat", () => {
     expect(rows.map((row) => row.textContent)).toEqual(["npm run dev", "npm run lintcompleted", "npm testcompleted"]);
     fireEvent.click(jobs);
     expect(screen.queryByRole("list")).toBeNull();
+  });
+
+  it("names the open list, and folds it back from its title", () => {
+    vi.useFakeTimers();
+    try {
+      const summary = 'Background command "npm test" completed (exit code 0)';
+      const { container } = render(
+        <Tray
+          tasks={[
+            { id: "1", kind: "shell", title: "npm test", status: "completed", summary },
+            { id: "2", kind: "shell", title: "npm run dev", status: "running" },
+          ]}
+        />
+      );
+      fireEvent.click(screen.getByRole("button", { name: /^Background jobs/ }));
+      const title = screen.getByRole("button", { name: "Close background jobs" });
+      expect(title.textContent).toBe("Background jobs1 running1 finished");
+      expect(screen.queryByText(summary)).toBeNull();
+      fireEvent.click(title);
+      expect(screen.queryByRole("list")).toBeNull();
+      expect(container.querySelector(".cx-fold.is-closing")).toBeTruthy();
+      act(() => vi.advanceTimersByTime(200));
+      expect(container.querySelector(".cx-fold")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows no button without work", () => {
