@@ -242,9 +242,24 @@ func TestOrchestrationOpenChatPeers(t *testing.T) {
 		{"running peer", func() orchestration.Task { return peer }, true},
 		{"needs_input peer", func() orchestration.Task { p := peer; p.State = orchestration.TaskNeedsInput; return p }, true},
 		{"todo peer", func() orchestration.Task { p := peer; p.State = orchestration.TaskTodo; return p }, false},
-		{"failed peer ended after X", func() orchestration.Task { p := peer; p.State = orchestration.TaskFailed; p.UpdatedAt = x.UpdatedAt.Add(time.Second); return p }, true},
-		{"failed peer ended before X", func() orchestration.Task { p := peer; p.State = orchestration.TaskFailed; p.UpdatedAt = x.UpdatedAt.Add(-time.Second); return p }, false},
-		{"done peer before X", func() orchestration.Task { p := peer; p.State = orchestration.TaskDone; p.UpdatedAt = x.CreatedAt.Add(-time.Minute); return p }, false},
+		{"failed peer ended after X", func() orchestration.Task {
+			p := peer
+			p.State = orchestration.TaskFailed
+			p.UpdatedAt = x.UpdatedAt.Add(time.Second)
+			return p
+		}, true},
+		{"failed peer ended before X", func() orchestration.Task {
+			p := peer
+			p.State = orchestration.TaskFailed
+			p.UpdatedAt = x.UpdatedAt.Add(-time.Second)
+			return p
+		}, false},
+		{"done peer before X", func() orchestration.Task {
+			p := peer
+			p.State = orchestration.TaskDone
+			p.UpdatedAt = x.CreatedAt.Add(-time.Minute)
+			return p
+		}, false},
 		{"peer created after X", func() orchestration.Task { p := peer; p.CreatedAt = x.UpdatedAt.Add(time.Second); return p }, false},
 		{"other session", func() orchestration.Task { p := peer; p.SourceSessionID = "elsewhere"; return p }, false},
 		{"other scope", func() orchestration.Task { p := peer; p.Scope = otherScope; p.ProjectID = "other"; return p }, false},

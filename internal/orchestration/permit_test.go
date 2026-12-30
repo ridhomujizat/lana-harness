@@ -118,6 +118,43 @@ func swapped(step, name string) TaskActionRequest {
 
 var proposedPublish = TaskActionRequest{Action: "edit_plan", Edits: []PlanEdit{{Op: "add_after", NodeID: "copy", Step: &ActivationStep{ID: "publish", Title: "Publish", Goal: "Publish the copy", External: true, Inputs: []StepInput{{Step: "copy", Name: "Copy"}}}}}}
 
+// Lana picks the agent and the laptop of a step when it starts. A proposal from
+// before that still sees the finished step, and does not take it for a changed one.
+func TestProposalFromBeforeAStepStarted(t *testing.T) {
+	hold := make(chan struct{})
+	g := newGraphRun(t, func(r ExecutionRequest, _ int) (ExecutionStatus, error) {
+		if r.NodeID == "research" {
+			<-hold
+		}
+		if r.NodeID == "copy" {
+			return ExecutionStatus{State: "completed", Summary: report(`{"outcome":"done","outputs":[{"name":"Copy","summary":"public copy"}]}`)}, nil
+		}
+		return passed(r)
+	})
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
+	g.ownerChose(t, "worker")
+	copyStep := workStep("copy", "research")
+	copyStep.Assignee, copyStep.ProfileID, copyStep.ExpectedOutputs = "", "", []string{"Copy"}
+	g.start(t, []PlanNode{workStep("research"), copyStep})
+	g.as(t, "lana", proposedPublish)
+	release()
+	g.waitPassed(t, "copy", 1)
+	d := pendingOf(g.as(t, "lana", swapped("copy", "Copy")), planChangeKind)
+	if d == nil || !strings.Contains(d.Reason, `Copy (version 2) of "copy"`) || strings.Contains(d.Reason, "still have to make") {
+		t.Fatalf("the owner reads %+v", d)
+	}
+	// One approval is enough, and the finished step does not run again.
+	v := g.resolve(t, planChangeKind, "approve")
+	if again := pendingOf(v, planChangeKind); again != nil {
+		t.Fatalf("the owner has to approve again: %s", again.Reason)
+	}
+	g.waitPassed(t, "publish", 1)
+	if n := g.count("copy"); n != 1 {
+		t.Fatalf("the copy ran %d times", n)
+	}
+}
+
 // An open proposal follows what happens to the inputs of the step that it adds.
 // What does not matter for them, and a step that just finishes, keep it.
 func TestOpenProposalFollowsItsInputs(t *testing.T) {

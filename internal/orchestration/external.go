@@ -283,6 +283,27 @@ func (t *Task) forbidSwapped(a Artifact) {
 	}
 }
 
+// withChoices fills in the agent and the laptop that a step of an earlier plan
+// did not name and has in the plan now. Lana chose them since then, so they are
+// no change of the step.
+func (plan Plan) withChoices(now Plan) Plan {
+	plan = cloneJSON(plan)
+	for i := range plan.Nodes {
+		n, live := &plan.Nodes[i], findPlanNodeByID(now, plan.Nodes[i].ID)
+		if live.ID == "" {
+			continue
+		}
+		if n.DeviceID == "" {
+			n.DeviceID, n.DeviceAuto = live.DeviceID, live.DeviceAuto
+		}
+		if n.ProfileID == "" || n.ProfileID == live.ProfileID {
+			n.Assignee, n.ProfileID, n.ChoiceID = cmp.Or(n.Assignee, live.Assignee), live.ProfileID, cmp.Or(n.ChoiceID, live.ChoiceID)
+			n.ProviderID, n.ModelID, n.Effort = cmp.Or(n.ProviderID, live.ProviderID), cmp.Or(n.ModelID, live.ModelID), cmp.Or(n.Effort, live.Effort)
+		}
+	}
+	return plan
+}
+
 // asked returns the external steps that a question is about, and the task as its
 // answer would leave it.
 func (t *Task) asked(d Decision) (view *Task, ids []string) {
@@ -372,7 +393,7 @@ func (t *Task) after(c planChange) Task {
 // proposed is the task as the open proposal d would leave it. The other steps
 // went on since then.
 func (t *Task) proposed(d Decision) Task {
-	c := planChange{plan: cloneJSON(*d.Plan)}
+	c := planChange{plan: d.Plan.withChoices(t.Plan)}
 	for i := range c.plan.Nodes {
 		n, live := &c.plan.Nodes[i], findPlanNodeByID(t.Plan, c.plan.Nodes[i].ID)
 		if live.ID == "" {
