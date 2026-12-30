@@ -40,7 +40,7 @@ func (s *Service) resumable(ctx context.Context, t Task, n PlanNode, att Attempt
 			last = a
 		}
 	}
-	if last == nil || last.ConversationID == "" || !last.TaskOwnedWorktree || last.WorktreePath == "" ||
+	if last == nil || last.ErrorCode == CodeNoProgress || last.ConversationID == "" || !last.TaskOwnedWorktree || last.WorktreePath == "" ||
 		last.Executor != att.Executor || last.ProfileID != att.ProfileID || last.ProviderID != att.ProviderID || last.ModelID != att.ModelID ||
 		last.Effort != att.Effort || last.AccountRef != att.AccountRef || cmp.Or(last.DeviceID, "local") != cmp.Or(att.DeviceID, "local") ||
 		last.StepKey != att.StepKey {
@@ -72,6 +72,8 @@ func conversationGone(st ExecutionStatus) bool {
 
 const progressInstructions = `
 Do this step yourself. Start no other agents and send them no messages: Lana gives the other steps to other workers.
+Batch independent reads and searches. Reuse results unless the file or question changed. Wait for running tests instead of polling in a tight loop.
+After edits run focused regression tests for this step and report exact outcomes. Leave duplicate full-suite runs to configured Lana checks on the combined candidate unless explicitly required here. Never skip required checks. If stuck, report the specific blocker and the smallest next check instead of repeating calls.
 When a long part of your work can be counted, print a line such as "lana-progress: 12/40 scenes" now and then. Never guess a number.`
 
 var progressLine = regexp.MustCompile(`(?m)^\s*lana-progress:\s*(\d{1,9})\s*/\s*(\d{1,9})(?:[ \t]+(\S.{0,39}))?\s*$`)
@@ -93,6 +95,7 @@ func readProgress(text string, now time.Time) *StepProgress {
 func (s *Service) showProgress(t *Task) {
 	for i := range t.Attempts {
 		if a := &t.Attempts[i]; a.State == "running" {
+			s.observeAttempt(a)
 			if p, ok := s.progress.Load(a.ID); ok {
 				a.Progress = p.(*StepProgress)
 			}

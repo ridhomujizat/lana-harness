@@ -67,19 +67,21 @@ type ServiceOptions struct {
 // UI routes, agent tools, Workbench MCP activation, automation triggers and
 // linked-device peers all invoke commands through this service.
 type Service struct {
-	evidence  evidenceStore
-	store     Store
-	adapters  *AdapterRegistry
-	catalog   CatalogProvider
-	admission *ResourceAdmission
-	workspace *WorkspaceManager
-	projects  ProjectResolver
-	peers     PeerTransport
-	progress  sync.Map // attempt id -> *StepProgress of a running worker
-	workflows WorkflowBridge
-	knowledge KnowledgeSink
-	remote    *RemoteExecutor
-	paused    func() bool
+	evidence     evidenceStore
+	store        Store
+	adapters     *AdapterRegistry
+	catalog      CatalogProvider
+	admission    *ResourceAdmission
+	workspace    *WorkspaceManager
+	projects     ProjectResolver
+	peers        PeerTransport
+	meters       sync.Map // attempt ID -> *attemptMeter while running
+	reviewDrafts sync.Map // short-lived corrections keyed by attempt, never in task snapshots
+	progress     sync.Map // attempt id -> *StepProgress of a running worker
+	workflows    WorkflowBridge
+	knowledge    KnowledgeSink
+	remote       *RemoteExecutor
+	paused       func() bool
 
 	localDeviceID   string
 	now             func() time.Time
@@ -600,7 +602,10 @@ func (s *Service) PatchSettings(ctx context.Context, scope Scope, actor string, 
 	}
 	if patch.Limits != nil {
 		lim := *patch.Limits
-		if lim.MaxScopeConcurrent < 0 || lim.MaxDeviceConcurrent < 0 || lim.DefaultRetryLimit < 0 || lim.MaxRuntimeSeconds < 0 || lim.MaxTokens < 0 || (lim.MaxCostUSD != nil && *lim.MaxCostUSD < 0) {
+		if lim.ProgressWindow > 10000 {
+			return ScopeSettings{}, codedErr(ErrInvalidInput, "invalid_limits", "the progress window cannot exceed 10000 rounds", nil)
+		}
+		if lim.ProgressWindow < 0 || lim.MaxScopeConcurrent < 0 || lim.MaxDeviceConcurrent < 0 || lim.DefaultRetryLimit < 0 || lim.MaxRuntimeSeconds < 0 || lim.MaxTokens < 0 || (lim.MaxCostUSD != nil && *lim.MaxCostUSD < 0) {
 			return ScopeSettings{}, codedErr(ErrInvalidInput, "invalid_limits", "limits and budgets must be non-negative", nil)
 		}
 		if lim.CPUHighWatermark < 0 || lim.CPUHighWatermark > 1.0 || lim.CPULowWatermark < 0 || lim.CPULowWatermark > 1.0 {
@@ -638,6 +643,9 @@ func (s *Service) PatchSettings(ctx context.Context, scope Scope, actor string, 
 		}
 		if lim.ResumeAvailRAMMB > 0 {
 			cur.Limits.ResumeAvailRAMMB = lim.ResumeAvailRAMMB
+		}
+		if lim.ProgressWindow > 0 {
+			cur.Limits.ProgressWindow = lim.ProgressWindow
 		}
 		if lim.DefaultRetryLimit > 0 {
 			cur.Limits.DefaultRetryLimit = lim.DefaultRetryLimit
@@ -1698,7 +1706,19 @@ func (s *Service) planNodeFromActivationStep(
 		// The owner can place an agent of a stage on a laptop.
 		device = stageLaptop(stages, stageID, role, resolvedProfile)
 	}
-	adoptedCaller = adoptedCaller && device == ""
+	adoptedCaller = adoptedCaller && device == "" && st.Account == ""
+	var account ChoiceAccountInfo
+	if label := strings.TrimSpace(st.Account); label != "" && !strings.EqualFold(label, "auto") {
+		item, ok := canonicalProfileMatch(catalog, resolvedProfile)
+		if !ok || reqChoice == "" || device != "" && device != "local" && device != s.LocalDeviceID() {
+			return PlanNode{}, codedErr(ErrInvalidInput, "account_profile", "choose a local profile for a step account", nil)
+		}
+		account, err = item.stepAccount(label, s.LocalDeviceID())
+		if err != nil {
+			return PlanNode{}, err
+		}
+		device = s.LocalDeviceID()
+	}
 
 	goal := strings.TrimSpace(st.Goal)
 	if goal == "" {
@@ -1738,6 +1758,9 @@ func (s *Service) planNodeFromActivationStep(
 		ExpectedOutputs:      slices.Clone(st.ExpectedOutputs),
 		DependsOn:            deps,
 		AdoptedCallerSession: adoptedCaller,
+		AccountLabel:         account.Label,
+		AccountRef:           account.Ref,
+		Pinned:               account.Ref != "",
 		Checks:               checks,
 		ProviderID:           provider,
 		ModelID:              model,

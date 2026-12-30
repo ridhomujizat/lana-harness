@@ -245,3 +245,22 @@ func (s *Service) ownerRetries(t *Task, d *Decision, actor string) {
 		}
 	}
 }
+
+// Step accounts come from the local catalog. Never accept a path or a
+// credential from a chat, or silently choose a different account.
+func (item ChoiceCatalogItem) stepAccount(label, local string) (ChoiceAccountInfo, error) {
+	var found ChoiceAccountInfo
+	for _, a := range item.Accounts {
+		if a.Label != label || (a.DeviceID != "" && a.DeviceID != local) {
+			continue
+		}
+		if found.Ref != "" || a.Ref == "" || a.Paid || !a.InPool || !a.Available && a.ResetAt == nil {
+			return ChoiceAccountInfo{}, codedErr(ErrIncompatibleChoice, "account_unavailable", "choose a unique, enabled subscription account from accounts", nil)
+		}
+		found = a
+	}
+	if found.Ref == "" {
+		return found, codedErr(ErrIncompatibleChoice, "account_missing", "select a local account label from accounts", nil)
+	}
+	return found, nil
+}

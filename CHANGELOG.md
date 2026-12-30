@@ -7,6 +7,26 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.7.0-beta.8] - 2026-12-31
+
+### Added
+
+- Tasks: an attempt shows what its worker did: tool calls, time in tools and in checks, reads, edits and the last progress.
+- Tasks: Lana notices a worker that repeats the same tool calls without progress. "Repeated tool rounds before warning" in
+  the task settings of a project sets when, 15 by default.
+- Tasks: one step can use another local account, without a change to the other steps.
+
+### Changed
+
+- Tasks: a review uses the result of a check again when nothing it depends on changed, and separate defects are repaired
+  separately.
+
+### Fixed
+
+- Tasks: a worker keeps its work when its account runs out of quota, when the step moves to another account and when a task
+  is resumed.
+- Credentials in the output of a tool are hidden before Lana stores it.
+
 ## [0.7.0-beta.7] - 2026-12-30
 
 ### Changed

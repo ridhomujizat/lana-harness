@@ -44,14 +44,14 @@ func (t Task) handover(n PlanNode) string {
 		}
 	}
 	add(n.ID, "Your own step, an earlier try", 2500)
-	if t.project() && (n.RetryCount > 0 || n.StrategyChanges > 0 || t.RepairPending) {
+	if t.project() && (n.ResumeRef != "" || n.RetryCount > 0 || n.StrategyChanges > 0 || t.RepairPending) {
 		if t.RepairPending {
 			fmt.Fprintf(&b, "\nOriginal objective: %s", shorten(n.Goal, 600))
 		}
 		count := 0
 		for i := len(t.Attempts) - 1; i >= 0 && count < 3; i-- {
 			a := t.Attempts[i]
-			if a.NodeID != n.ID || a.State != "failed" {
+			if a.NodeID != n.ID || a.State != "failed" || a.ErrorCode == CodeQuotaExhausted {
 				continue
 			}
 			fmt.Fprintf(&b, "\nEarlier failure (%s), for context only: %s", a.ErrorCode, shorten(a.Error, 320))

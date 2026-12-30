@@ -896,6 +896,7 @@ func TestRetryNoteClearedByEvidenceWaiverAndOwnerApproval(t *testing.T) {
 		if decIdx < 0 {
 			t.Fatalf("no evidence_missing decision: %+v", current.Decisions)
 		}
+		s.wg.Wait() // the finished attempt still reads the flag
 		s.disableAutoExec = true
 		got, err := s.ResolveDecision(t.Context(), scope, task.ID, "owner", ResolveDecisionRequest{DecisionID: current.Decisions[decIdx].ID, Response: "waive"})
 		if err != nil {

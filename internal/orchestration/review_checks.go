@@ -13,7 +13,7 @@ func (s *Service) checkItems(ctx context.Context, t *Task, node PlanNode, att At
 	ready := true
 	for i := range t.DoneWhen {
 		d := &t.DoneWhen[i]
-		if d.Status == "accepted" || d.Status == "met" && d.CandidateRef == ref {
+		if d.Status == "accepted" || d.Status == "met" && d.CandidateRef == ref && d.Check.CacheKey == "" {
 			continue
 		}
 		switch {
@@ -38,10 +38,10 @@ func (s *Service) checkItems(ctx context.Context, t *Task, node PlanNode, att At
 		if d.Check.runtimeCommand() {
 			res := CheckExecutionResult{ExitCode: -1, Output: "Candidate workspace unavailable"}
 			if dir != "" {
-				res = s.workspace.RunVerificationCommand(ctx, dir, d.Check.Command, checkTimeout)
+				res = s.verify(ctx, t, att.ID, dir, d.Check.Command, d.Check.CacheKey)
 			}
 			rec.Observed = res.Output
-			rec.Details = map[string]any{"exit_code": res.ExitCode}
+			rec.Details = res.details()
 			d.Reason = fmt.Sprintf("exit %d", res.ExitCode)
 			if res.TimedOut {
 				d.Reason = fmt.Sprintf("The check did not end in %d minutes, so Lana stopped it.", int(checkTimeout.Minutes()))
@@ -270,9 +270,9 @@ func (s *Service) reviewGates(ctx context.Context, t *Task, n PlanNode, a Attemp
 		}
 		res := CheckExecutionResult{ExitCode: -1, Output: "Candidate workspace unavailable"}
 		if dir != "" {
-			res = s.workspace.RunVerificationCommand(ctx, dir, g.Command, 2*time.Minute)
+			res = s.verify(ctx, t, a.ID, dir, g.Command, g.CacheKey)
 		}
-		c := CheckRecord{ID: newID("chk"), TaskID: t.ID, NodeID: n.ID, AttemptID: a.ID, GateID: g.ID, Kind: g.Kind, Name: g.Name, Reviewer: "runtime", Status: "passed", CandidateRef: ref, Observed: res.Output, Details: map[string]any{"exit_code": res.ExitCode}, CreatedAt: s.now().UTC()}
+		c := CheckRecord{ID: newID("chk"), TaskID: t.ID, NodeID: n.ID, AttemptID: a.ID, GateID: g.ID, Kind: g.Kind, Name: g.Name, Reviewer: "runtime", Status: "passed", CandidateRef: ref, Observed: res.Output, Details: res.details(), CreatedAt: s.now().UTC()}
 		if !res.Passed {
 			c.Status = "failed"
 			c.Diagnostic = fmt.Sprintf("%s (exit %d): %s", g.Name, res.ExitCode, res.Output)

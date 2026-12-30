@@ -113,7 +113,19 @@ func (s *Service) recoverStep(ctx context.Context, t *Task, n *PlanNode, att *At
 	if later {
 		question += "\n\nThis is a new failure after an earlier strategy change: the step failed again for a different reason. You may give exact commands for the worker to run in the step's own folder."
 	}
-	if !later {
+	if att.ErrorCode == CodeNoProgress && att.Metrics != nil && att.Metrics.Warning != "" && !t.leadAnswers(settings) {
+		if later || n.SideEffectRisk {
+			return false
+		}
+		n.StrategyChanges++
+		n.StrategyCause = cause
+		n.State = NodePending
+		n.Reason = "Restarting a repeated tool loop in a fresh session"
+		n.Recovery = n.Reason + ". Keep the checkpoint, inspect the diff and try a different approach. " + goesOn(*n)
+		*events = append(*events, taskEvent(t.Scope, *t, "step.strategy_changed", "system", map[string]any{"node_id": n.ID, "attempt_id": att.ID, "reason": why, "to": "fresh_session"}, now))
+		return true
+	}
+	if !later && (att.ErrorCode != CodeNoProgress || !t.leadAnswers(settings)) {
 		if other, choice, ok := s.otherWorker(ctx, t, *n, stages); ok {
 			s.changeWorker(t, n, att, other, choice, why, cause, stages, events, now)
 			return true
