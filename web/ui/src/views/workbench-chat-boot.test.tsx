@@ -248,3 +248,37 @@ describe("ChatPane while its agent starts", () => {
     });
   });
 });
+
+describe("ChatPane scroll position", () => {
+  /* jsdom has no layout: the heights are set by hand. */
+  function open() {
+    const { container } = render(
+      <ChatPane sessionId="s1" session={running} active readOnly={false} compact={false} onOpenTerminal={vi.fn()} />,
+    );
+    const el = container.querySelector<HTMLElement>(".wbc-scroll")!;
+    const size = { content: 2000, view: 500 };
+    Object.defineProperty(el, "scrollHeight", { get: () => size.content });
+    Object.defineProperty(el, "clientHeight", { get: () => size.view });
+    push({ reset: true, items: [say], live });
+    return { el, size };
+  }
+
+  it("stays at the bottom when a diagram drawn later moves the view", () => {
+    const { el, size } = open();
+    expect(el.scrollTop).toBe(2000);
+    size.content = 5000;
+    el.scrollTop = 1200;
+    fireEvent.scroll(el);
+    expect(el.scrollTop).toBe(5000);
+  });
+
+  it("stays where the owner scrolled to when more content comes", () => {
+    const { el, size } = open();
+    el.scrollTop = 700;
+    fireEvent.scroll(el);
+    size.content = 5000;
+    fireEvent.scroll(el);
+    push({ items: [{ ...say, id: "later" }] });
+    expect(el.scrollTop).toBe(700);
+  });
+});

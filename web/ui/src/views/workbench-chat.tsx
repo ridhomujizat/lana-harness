@@ -1012,23 +1012,24 @@ export function ChatPane(props: ChatPaneProps) {
   const blocks = useMemo(() => toBlocks(view), [view]);
 
   /* Keep the view pinned to the bottom unless the owner scrolled up. */
-  useLayoutEffect(() => {
+  const pinned = useRef({ content: 0, view: 0 });
+  const pinToBottom = useCallback(() => {
     const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [blocks, shownPending, live?.status, live?.dialog, active]);
+    if (!el || !stick.current) return;
+    el.scrollTop = el.scrollHeight;
+    pinned.current = { content: el.scrollHeight, view: el.clientHeight };
+  }, []);
+  useLayoutEffect(pinToBottom, [pinToBottom, blocks, shownPending, live?.status, live?.dialog, active]);
   /* Images and diagrams grow after they are painted: stay at the bottom. */
   const column = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const col = column.current;
     if (!col || typeof ResizeObserver === "undefined") return;
-    const pin = new ResizeObserver(() => {
-      const el = scroller.current;
-      if (el && stick.current) el.scrollTop = el.scrollHeight;
-    });
+    const pin = new ResizeObserver(pinToBottom);
     pin.observe(col);
     if (scroller.current) pin.observe(scroller.current);
     return () => pin.disconnect();
-  }, []);
+  }, [pinToBottom]);
 
   const loadOlder = async () => {
     const first = items[0];
@@ -1215,6 +1216,14 @@ export function ChatPane(props: ChatPaneProps) {
         ref={scroller}
         onScroll={(e) => {
           const el = e.currentTarget;
+          /* A diagram that is drawn after the first paint changes the height,
+             and the browser then moves the view by itself. That is not the
+             owner scrolling up. */
+          const resized = el.scrollHeight !== pinned.current.content || el.clientHeight !== pinned.current.view;
+          if (stick.current && resized) {
+            pinToBottom();
+            return;
+          }
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
         }}
       >
