@@ -6,6 +6,7 @@ import { taskErrorText, type TaskFeed } from "./task-feed";
 import { AgentMark, useTaskAgentLabel } from "./task-parts";
 import { TaskScopeProvider } from "./task-profiles";
 import { credit, EarlierVersions, isChanges, ProofMedia, ProofViewer, sortProof } from "./task-proof-media";
+import { Section } from "./task-section";
 import "../styles/pages/task-proof.css";
 
 const kinds = {
@@ -215,16 +216,9 @@ function TaskProofContent({ task, feed, mode, node, onView, onHide, onOpenTask }
 
   const onlyWaiting = mode === "chat" && !active.length && !!requests.length;
   const toggleEarlier = (id: string) => setEarlierOpen((prev) => ({ ...prev, [id]: !prev[id] }));
+  const toggleExpanded = onView ?? (() => setExpanded(!expanded));
 
-  return <section className={"task-proof proof-" + mode} aria-label="Proof">
-    {mode !== "panel" && mode !== "decision" && <div className="proof-head">
-      <b>Proof</b>
-      {onlyWaiting && [...new Set(requests.map((r) => r.kind))].map((kind) => <Kind key={kind} kind={kind} />)}
-      {onlyWaiting && <Badge tone="gray">Waiting</Badge>}
-      {mode === "overview" && !!active.length && <small>{active.length} {active.length === 1 ? "item" : "items"}</small>}
-      {mode === "overview" && (!!active.length || !!outdated.length) &&
-        <Button size="sm" variant="ghost" onClick={onView ?? (() => setExpanded(!expanded))}>{expanded ? "Show less" : "View all"}</Button>}
-    </div>}
+  const body = <>
     {mode === "panel" && !!requests.length && <p className="proof-requested">{requestSummary(requests)}</p>}
     {!onlyWaiting && waiting.map((r, i) => <small key={i}>Waiting for: {r.description || kinds[r.kind][0]}</small>)}
     {waived.map((item) =>
@@ -255,11 +249,34 @@ function TaskProofContent({ task, feed, mode, node, onView, onHide, onOpenTask }
       </div>;
     })}
     {mode === "chat" && (!!active.length || onHide) && <Button size="sm" icon={onHide ? "panel-right-close" : "image"}
-      onClick={onHide ?? onView ?? (() => setExpanded(!expanded))}>
+      onClick={onHide ?? toggleExpanded}>
       {onHide ? "Hide proof" : expanded ? "Show less" : "View all proof"}
     </Button>}
     {canAsk && <AskProof task={task} feed={feed} onOpenTask={onOpenTask} />}
     {viewerIndex >= 0 && <ProofViewer {...{ task, scope, labelOf }} media={viewerMedia} index={viewerIndex}
       move={(at) => setCurrent(viewerMedia[at]?.id ?? "")} />}
+  </>;
+
+  if (mode === "overview") {
+    const summary = active.length
+      ? active.length + (active.length === 1 ? " item" : " items")
+      : waiting.length ? waiting.length + " waiting" : "";
+    const actions = (!!active.length || !!outdated.length) ? (
+      <Button size="sm" variant="ghost" onClick={toggleExpanded}>{expanded ? "Show less" : "View all"}</Button>
+    ) : null;
+    return (
+      <Section id="overview.proof" title="Proof" summary={summary} defaultOpen={false} attention={waiting.length > 0} actions={actions}>
+        <div className="task-proof proof-overview">{body}</div>
+      </Section>
+    );
+  }
+
+  return <section className={"task-proof proof-" + mode} aria-label="Proof">
+    {mode !== "panel" && mode !== "decision" && <div className="proof-head">
+      <b>Proof</b>
+      {onlyWaiting && [...new Set(requests.map((r) => r.kind))].map((kind) => <Kind key={kind} kind={kind} />)}
+      {onlyWaiting && <Badge tone="gray">Waiting</Badge>}
+    </div>}
+    {body}
   </section>;
 }

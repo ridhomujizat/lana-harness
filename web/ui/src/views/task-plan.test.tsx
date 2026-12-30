@@ -97,6 +97,7 @@ const AGENTS = [agent("lana-rina", "Rina"), agent("lana-budi", "Budi"), agent("l
 afterEach(() => vi.unstubAllGlobals());
 
 beforeEach(() => {
+  window.localStorage.clear();
   vi.mocked(previewTaskAction).mockReset().mockResolvedValue(impact({ changed: [{ id: "api", title: "API", note: "" }] }));
   vi.mocked(getTask).mockReset().mockImplementation(async () => task());
   vi.mocked(listChoices).mockReset().mockResolvedValue(AGENTS);
@@ -122,7 +123,9 @@ describe("Project task graph", () => {
     expect(inGraph(/Screen/).className).not.toMatch(/is-(before|after)/);
     openStep(/Docs/);
     expect(screen.getByRole("heading", { name: "Docs" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Starts after" }).textContent).toContain("Screen");
+    const before = screen.getByRole("region", { name: "Starts after" });
+    fireEvent.click(within(before).getByRole("button", { name: /^Starts after/ }));
+    expect(before.textContent).toContain("Screen");
   });
 
   it("goes to the running step, and asks which one when several run", () => {
@@ -288,6 +291,7 @@ describe("Plan changes", () => {
     );
     show(task(), "overview");
     const history = within(await screen.findByRole("region", { name: "Plan history" }));
+    fireEvent.click(history.getByRole("button", { name: /^Plan history/ }));
     expect(history.getByText("The schema was late")).toBeTruthy();
     expect(history.queryByRole("button", { name: "Restore version 3" })).toBeNull();
     fireEvent.click(history.getByRole("button", { name: "Restore version 2" }));
@@ -480,9 +484,11 @@ describe("Step facts", () => {
     show({ ...t, allowed_actions: ["restore_artifact"] });
     openStep(/API/);
     expect(screen.getByText("Continued after a restart. 2 files were kept.")).toBeTruthy();
-    expect(screen.getByText("Export API")).toBeTruthy();
+    const agreements = screen.getByRole("region", { name: "Works from these agreements" });
+    fireEvent.click(within(agreements).getByRole("button", { name: /^Works from these agreements/ }));
+    expect(within(agreements).getByRole("list").textContent).toContain("Export API");
     const results = within(screen.getByRole("region", { name: "Results" }));
-    expect(results.getByText(/Version 2 · Reported by the agent, not checked/)).toBeTruthy();
+    expect(results.getByText(/v2 · Reported by the agent, not checked/)).toBeTruthy();
     expect(results.getByRole("link", { name: "Preview notes" }).getAttribute("href")).toMatch(/\/projects\/pm\/tasks\/t1\/artifacts\/a2$/);
     expect(results.queryByRole("button", { name: /^Restore/ })).toBeNull();
     fireEvent.click(results.getByRole("button", { name: "Show 1 earlier version" }));
@@ -528,5 +534,187 @@ describe("Step facts", () => {
     await waitFor(() => expect(vi.mocked(feed.act).mock.calls[0]?.[1]).toMatchObject({ action: "restore_artifact", artifact: { id: "a0" }, preview_id: "p1" }));
     update({ ...t, allowed_actions: [] });
     expect(results.queryByRole("button", { name: /^Restore/ })).toBeNull();
+  });
+
+  it("closes a long goal with its first line, and keeps a short one open", () => {
+    const longGoal = "Ship a careful export\n" + "More detail about the plan. ".repeat(20);
+    const nodes = [
+      step("api", "API", [], "running", { goal: longGoal }),
+      step("ui", "Screen", [], "pending", { goal: "Build the screen" }),
+    ];
+    const view = show(task({ plan: { revision: 3, nodes }, attempts: [] }));
+    openStep(/API/);
+    const goal = () => within(screen.getByRole("region", { name: "Goal" }));
+    expect(goal().getByRole("button", { name: /^Goal/ }).getAttribute("aria-expanded")).toBe("false");
+    expect(goal().getByText("Ship a careful export")).toBeTruthy();
+    fireEvent.click(goal().getByRole("button", { name: /^Goal/ }));
+    expect(goal().getByText(/More detail about the plan/)).toBeTruthy();
+    view.unmount();
+    show(task({ plan: { revision: 3, nodes: [step("ui", "Screen", [], "pending", { goal: "Build the screen" })] }, attempts: [] }));
+    fireEvent.click(screen.getByRole("group", { name: /Graph of/ }).querySelector<HTMLElement>('[data-node="ui"]')!);
+    const short = within(screen.getByRole("region", { name: "Goal" }));
+    expect(short.getByRole("button", { name: /^Goal/ }).getAttribute("aria-expanded")).toBe("true");
+    expect(short.getByText("Build the screen")).toBeTruthy();
+  });
+
+  it("folds step lists with count summaries and opens the attempts on the newest run", () => {
+    const nodes = [
+      step("schema", "Schema", [], "passed"),
+      step("api", "API", ["schema"], "running", {
+        inputs: ["The schema", "The fixtures"],
+        expected_outputs: ["The handler", "The tests"],
+        acceptance_criteria: Array.from({ length: 9 }, (_, i) => "Check " + i),
+        contracts: ["Export API"],
+      }),
+      step("docs", "Docs", ["api"]),
+    ];
+    const attempts = [1, 2, 3, 4, 5].map((sequence) => ({
+      id: "at" + sequence,
+      node_id: "api",
+      sequence,
+      state: sequence === 5 ? "running" : "failed",
+      agent: "lana-rina",
+      error_code: sequence === 5 ? "" : "worker_failed",
+      error: sequence === 5 ? "" : "Run " + sequence + " failed",
+    }));
+    show(task({ plan: { revision: 3, nodes }, attempts }));
+    fireEvent.click(graph().querySelector<HTMLElement>('[data-node="api"]')!);
+    const section = (name: string) => within(screen.getByRole("region", { name }));
+    const expanded = (name: string, pattern: RegExp) =>
+      section(name).getByRole("button", { name: pattern }).getAttribute("aria-expanded");
+    expect(expanded("Starts after", /^Starts after/)).toBe("false");
+    expect(section("Starts after").getByText("Schema")).toBeTruthy();
+    expect(expanded("Used by", /^Used by/)).toBe("false");
+    expect(section("Used by").getByText("Docs")).toBeTruthy();
+    expect(expanded("Inputs", /^Inputs/)).toBe("false");
+    expect(section("Inputs").getByText("2 items")).toBeTruthy();
+    expect(expanded("Expected results", /^Expected results/)).toBe("false");
+    expect(section("Expected results").getByText("2 items")).toBeTruthy();
+    expect(expanded("Works from these agreements", /^Works from these agreements/)).toBe("false");
+    expect(section("Works from these agreements").getByText("Export API")).toBeTruthy();
+    expect(expanded("Done when", /^Done when/)).toBe("false");
+    expect(section("Done when").getByText("9 items")).toBeTruthy();
+    expect(expanded("Attempts", /^Attempts/)).toBe("true");
+    expect(section("Attempts").getByText("5 runs")).toBeTruthy();
+    const runs = section("Attempts").getAllByRole("button", { name: /^Attempt \d/ });
+    expect(runs.map((run) => run.getAttribute("aria-expanded"))).toEqual(["true", "false", "false", "false", "false"]);
+  });
+
+  it("prints the newest error once when the reason already says it, and keeps old runs quiet", () => {
+    const t = task({
+      state: "failed",
+      allowed_actions: [],
+      plan: {
+        revision: 3,
+        nodes: [step("api", "API", [], "failed", { reason: "A result it named was not there. No screen.tsx in the folder" })],
+      },
+      attempts: [
+        { id: "at1", node_id: "api", sequence: 1, state: "failed", agent: "lana-rina", error_code: "timeout", error: "It stopped after 10 minutes" },
+        { id: "at2", node_id: "api", sequence: 2, state: "failed", agent: "lana-rina", error_code: "output_missing", error: "No screen.tsx in the folder" },
+      ],
+    });
+    show(t);
+    openStep(/API/);
+    const view = within(screen.getByRole("region", { name: "Step: API" }));
+    expect(view.getAllByText(/No screen\.tsx in the folder/)).toHaveLength(1);
+    expect(view.queryByRole("alert")).toBeNull();
+    const runs = view.getAllByRole("button", { name: /^Attempt \d/ });
+    fireEvent.click(runs[1]!);
+    const old = runs[1]!.closest("li") as HTMLElement;
+    expect(within(old).getByText(/It took too long/)).toBeTruthy();
+    expect(within(old).queryByRole("alert")).toBeNull();
+    expect(old.querySelector(".tk-error")?.getAttribute("role")).toBeNull();
+  });
+
+  it("skips a heading line in a long goal summary", () => {
+    const longGoal = "GOAL\nBuild the login page\n" + "More detail about the plan. ".repeat(20);
+    const t = task({
+      plan: { revision: 3, nodes: [step("api", "API", [], "running", { goal: longGoal })] },
+      attempts: [],
+    });
+    show(t);
+    openStep(/API/);
+    const goal = within(screen.getByRole("region", { name: "Goal" }));
+    expect(goal.getByRole("button", { name: /^Goal/ }).getAttribute("aria-expanded")).toBe("false");
+    expect(goal.getByText("Build the login page")).toBeTruthy();
+    expect(goal.queryByText("GOAL")).toBeNull();
+  });
+
+  it("shows only the short sentence on the newest attempt when the decision says the same error", () => {
+    const decision = 'Step "API" failed after 4 tries: out-of-scope edits detected: src/secret.ts';
+    const t = task({
+      state: "needs_input",
+      plan: { revision: 3, nodes: [step("api", "API", [], "failed")] },
+      decisions: [
+        {
+          id: "d1",
+          kind: "escalation",
+          action: "resolve_failure",
+          node_id: "api",
+          title: "A step failed again",
+          reason: decision,
+          choices: ["retry", "cancel"],
+          status: "pending",
+        },
+      ],
+      attempts: [
+        {
+          id: "at4",
+          node_id: "api",
+          sequence: 4,
+          state: "failed",
+          agent: "lana-rina",
+          error_code: "out_of_scope",
+          error: "Out-of-scope edits detected: src/secret.ts",
+        },
+      ],
+    });
+    show(t);
+    openStep(/API/);
+    const view = within(screen.getByRole("region", { name: "Step: API" }));
+    expect(view.getAllByText(/out-of-scope edits detected: src\/secret\.ts/)).toHaveLength(1);
+    const attempt = view.getByRole("button", { name: /^Attempt 4/ }).closest("li") as HTMLElement;
+    expect(within(attempt).getByText("It changed files outside this step")).toBeTruthy();
+    expect(within(attempt).queryByText(/out-of-scope edits detected/)).toBeNull();
+    expect(attempt.textContent).not.toContain("src/secret.ts");
+  });
+
+  it("handles a 95,000-character repeated error quickly and shows only the short sentence", () => {
+    const huge = "x".repeat(95_000);
+    const decision = 'Step "API" failed after 4 tries: out-of-scope edits detected: ' + huge;
+    const t = task({
+      state: "needs_input",
+      plan: { revision: 3, nodes: [step("api", "API", [], "failed")] },
+      decisions: [
+        {
+          id: "d1",
+          kind: "escalation",
+          node_id: "api",
+          title: "A step failed again",
+          reason: decision,
+          choices: ["retry", "cancel"],
+          status: "pending",
+        },
+      ],
+      attempts: [
+        {
+          id: "at5",
+          node_id: "api",
+          sequence: 5,
+          state: "failed",
+          agent: "lana-rina",
+          error_code: "out_of_scope",
+          error: "Out-of-scope edits detected: " + huge,
+        },
+      ],
+    });
+    const started = performance.now();
+    show(t);
+    openStep(/API/);
+    expect(performance.now() - started).toBeLessThan(3000);
+    const view = within(screen.getByRole("region", { name: "Step: API" }));
+    const attempt = view.getByRole("button", { name: /^Attempt 5/ }).closest("li") as HTMLElement;
+    expect(within(attempt).getByText("It changed files outside this step")).toBeTruthy();
+    expect(attempt.textContent).not.toContain("x".repeat(200));
   });
 });

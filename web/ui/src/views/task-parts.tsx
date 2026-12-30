@@ -336,9 +336,9 @@ export function AgentMarks({
   );
 }
 
-export function InlineError({ children }: { children: ReactNode }) {
+export function InlineError({ children, quiet = false }: { children: ReactNode; quiet?: boolean }) {
   return (
-    <div className="tk-error" role="alert">
+    <div className="tk-error" {...(quiet ? {} : { role: "alert" })}>
       <Ic name="circle-alert" size={14} />
       {typeof children === "string" ? <DecisionText text={children} {...ERROR_FOLD} /> : <span>{children}</span>}
     </div>
@@ -439,8 +439,11 @@ export function DecisionCard({
   if (isReviewDecision(decision)) return <ReviewDecision task={task} feed={feed} decision={decision} />;
 
   /* A question about one step shows the proof of that step, not what later
-     steps still have to bring. */
-  const proofStep = (task.evidence ?? []).some((item) => item.node_id === decision.node_id) ? decision.node_id : undefined;
+     steps still have to bring. A failed step shows only its own proof, or
+     nothing when it has none. */
+  const failed = decision.kind === "escalation" || decision.action === "resolve_failure";
+  const hasStepProof = (task.evidence ?? []).some((item) => item.node_id === decision.node_id);
+  const proofStep = failed ? decision.node_id : hasStepProof ? decision.node_id : undefined;
   return (
     <section className={cn("tk-decision", plain && "is-plain")} aria-label={"Decision: " + decision.title}>
       <h3>{heading}</h3>
@@ -463,7 +466,7 @@ export function DecisionCard({
           <Textarea rows={3} autoFocus value={text} onChange={(event) => setText(event.target.value)} />
         </Field>
       ) : null}
-      <TaskProof mode="decision" feed={feed} task={task} node={proofStep} />
+      {failed && !hasStepProof ? null : <TaskProof mode="decision" feed={feed} task={task} node={proofStep} />}
       {/* While the owner writes the change, only that answer can be sent. */}
       {asking ? (
         <div className="tk-choices">

@@ -613,4 +613,18 @@ describe("checks", () => {
       ["e", "Review asked for changes", "failed"],
     ]);
   });
+
+  it("keeps the attempt of a check and names execution verification in plain words", () => {
+    const task = normalizeTask({
+      id: "t1",
+      checks: [
+        { id: "a", node_id: "work", attempt_id: "at1", name: "execution_verification", status: "failed", observed: "boom" },
+        { id: "b", node_id: "work", attempt_id: "at2", name: "execution_verification", status: "passed" },
+      ],
+    });
+    expect(task.checks.map((c) => [c.title, c.attempt_id, c.state])).toEqual([
+      ["The run", "at1", "failed"],
+      ["The run", "at2", "passed"],
+    ]);
+  });
 });

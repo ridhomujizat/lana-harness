@@ -403,6 +403,8 @@ describe("Done when", () => {
     expect(screen.queryByText("Done when")).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Steps" }));
     fireEvent.click(screen.getByRole("button", { name: /Export/ }));
+    const done = screen.getByRole("region", { name: "Done when" });
+    fireEvent.click(within(done).getByRole("button", { name: /^Done when/ }));
     expect(screen.getByText("Keep titles")).toBeTruthy();
   });
 });

@@ -448,7 +448,7 @@ export function TaskGraph({
                     <AgentMark name={node.assignee} device={device} size={narrow ? 18 : 22} />
                     <span className="tk-node-title" data-tip-compact={groups ? node.title : undefined}>{node.title}</span>
                   </span>
-                  <span className="tk-node-line tk-clamp-2" data-tip-compact={groups && summary ? briefText(summary) : undefined}>
+                  <span className="tk-node-line" data-tip-compact={groups && summary ? briefText(summary) : undefined}>
                     {progress ? <b>{progressWords(progress)}</b> : null}
                     {progress && node.activity ? " · " + node.activity : progress ? "" : summary || "\u00A0"}
                   </span>

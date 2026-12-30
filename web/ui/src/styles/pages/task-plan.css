@@ -121,13 +121,27 @@
 .tk-claims { margin: 0; padding: 0; list-style: none; }
 .tk-claims > li { display: flex; align-items: center; gap: 10px; padding: 4px 0; font-size: var(--fs-sm); }
 .tk-digest { cursor: default; }
-.tk-rows > .tk-artifact { flex-wrap: wrap; }
-.tk-rows > .tk-artifact > .tk-row-text { flex: 1 1 160px; }
-.tk-file-links { display: flex; flex: none; gap: 2px; }
+.tk-result-groups { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.tk-result-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tk-result-group > .tk-sec-toggle { font-weight: 600; }
+.tk-result-shared { margin: 0 0 2px 21px; color: var(--text-3); font-size: var(--fs-xs); line-height: 1.4; }
+.tk-result-list { min-width: 0; }
+.tk-rows > .tk-artifact { flex-wrap: wrap; align-items: center; gap: 4px 9px; }
+.tk-artifact-main { display: flex; flex: 1 1 100%; align-items: center; gap: 8px; min-width: 0; }
+.tk-artifact-main > .i { flex: none; }
+.tk-artifact-name { flex: 1 1 120px; min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.tk-artifact-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-3); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+.tk-artifact-detail { flex: 1 0 100%; color: var(--text-3); font-size: var(--fs-xs); }
+.tk-file-links { display: flex; flex: none; align-items: center; gap: 2px; }
+.tk-artifact > .tk-fold { flex: 1 0 100%; }
 .tk-artifact > .tk-versions { flex: 1 0 100%; padding-left: 24px; }
 .tk-rows.tk-versions > li { flex-wrap: wrap; }
 .tk-rows.tk-versions > li > .tk-row-text { flex: 1 1 180px; }
 .tk-composer-about { width: 100%; font-size: var(--fs-xs); overflow-wrap: anywhere; }
+
+@media (max-width: 720px) {
+  .tk-file-links .tk-link-label { display: none; }
+}
 
 /* ------------------------------------------------------------------ */
 /* Final report                                                        */

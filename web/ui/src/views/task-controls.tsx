@@ -9,6 +9,7 @@ import { InlineError, StatusGlyph } from "./task-parts";
 import { PRIORITIES, STRATEGIES, finalReport, followUpsOf, pauseText } from "./task-plan-model";
 import { ArtifactList } from "./task-step-facts";
 import { TaskResult } from "./task-result";
+import { Section } from "./task-section";
 import "../styles/pages/task-plan.css";
 
 /* Spec 99, the Project task graph: the controls of a whole Project task. */
@@ -243,8 +244,7 @@ export function FollowUps({ tasks, task, onOpenTask }: { tasks: Task[]; task: Ta
   const next = followUpsOf(tasks, task.id);
   if (!next.length) return null;
   return (
-    <section className="tk-section" aria-label="Follow-ups">
-      <h3>Follow-ups</h3>
+    <Section id="overview.follow_ups" title="Follow-ups" summary={next.length + (next.length === 1 ? " task" : " tasks")} defaultOpen>
       <ul className="tk-rows">
         {next.map((t) => (
           <li key={t.id}>
@@ -258,7 +258,7 @@ export function FollowUps({ tasks, task, onOpenTask }: { tasks: Task[]; task: Ta
           </li>
         ))}
       </ul>
-    </section>
+    </Section>
   );
 }
 

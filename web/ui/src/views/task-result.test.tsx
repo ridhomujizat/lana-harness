@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 vi.mock("./presence", () => ({
   useRooms: () => ({ rows: [], byName: {}, connected: true, loading: false }),
@@ -187,6 +187,7 @@ describe("a result that needs the owner", () => {
   it("asks above the Done when list", () => {
     const listed = { ...waiting({}), done_when: done({ done_when: [{ id: "a", text: "Tests pass", check: { kind: "command", command: "npm test" } }] }).done_when };
     const { container } = render(<TaskDetail feed={feedOf()} task={listed} tab="overview" onTab={vi.fn()} />);
+    fireEvent.click(within(screen.getByRole("region", { name: "Done when" })).getByRole("button", { name: /^Done when/ }));
     const text = container.textContent ?? "";
     expect(text).toContain("Tests pass");
     expect(text.indexOf("Use this result")).toBeLessThan(text.indexOf("Tests pass"));

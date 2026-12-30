@@ -192,6 +192,7 @@ export interface TaskDecision {
   reason: string;
   affects: string;
   kind: string;
+  action: string;
   node_id: string;
   candidate: string;
   uncommitted_files: number;
@@ -236,6 +237,9 @@ export interface TaskCheck {
   title: string;
   state: "passed" | "failed" | "running" | "pending";
   node_id: string;
+  attempt_id: string;
+  /* The check no longer counts because the work changed. */
+  invalidated: boolean;
   detail: string;
   candidate: string;
   reviewer: string;
@@ -892,6 +896,7 @@ function normalizeDecision(value: unknown): TaskDecision {
     affects: str(r.affected_output, r.affects),
     kind: r.action === "review_not_converging" || r.action === "done_when_change" || r.action === "done_when_owner" || r.action === "evidence_missing"
       ? r.action : str(r.kind, r.type, r.action),
+    action: str(r.action),
     done_when: doneItems(r.done_when ?? rec(r.details).done_when),
     open_item_ids: list(r.open_item_ids ?? rec(r.details).open_item_ids).filter((value): value is string => typeof value === "string"),
     node_id: str(r.node_id),
@@ -928,9 +933,17 @@ function normalizeDecision(value: unknown): TaskDecision {
 function normalizeCheck(value: unknown): TaskCheck {
   const r = rec(value);
   const state = str(r.state, r.status, r.result);
+  const name = str(r.name);
+  const title = str(r.title, r.name, r.type, "Check");
+  const invalidated = state === "invalidated";
   return {
     id: str(r.id),
-    title: r.name === "review_feedback" ? "Review asked for changes" : str(r.title, r.name, r.type, "Check"),
+    title:
+      name === "review_feedback"
+        ? "Review asked for changes"
+        : name === "execution_verification" || title === "execution_verification"
+          ? "The run"
+          : title,
     state:
       state === "passed" || state === "pass"
         ? "passed"
@@ -940,10 +953,11 @@ function normalizeCheck(value: unknown): TaskCheck {
             ? "running"
             : "pending",
     node_id: str(r.node_id),
-    detail:
-      state === "invalidated"
-        ? "The work changed after this check, so it must run again."
-        : str(r.detail, r.diagnostic, r.observed, r.message),
+    attempt_id: str(r.attempt_id),
+    invalidated,
+    detail: invalidated
+      ? "The work changed after this check, so it must run again."
+      : str(r.detail, r.diagnostic, r.observed, r.message),
     candidate: str(r.candidate_ref, r.candidate),
     reviewer: str(r.reviewer),
   };
