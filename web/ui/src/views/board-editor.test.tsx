@@ -443,6 +443,19 @@ describe("TaskSettings", () => {
     );
   });
 
+  it("defaults the loop warning locally until the owner edits it", async () => {
+    vi.mocked(getOrchestrationSettings).mockResolvedValue(normalizeSettings(wire));
+    vi.mocked(patchOrchestrationSettings).mockResolvedValue(normalizeSettings({ ...wire, revision: 6 }));
+    render(<TaskSettings scope={SCOPE} onBack={() => {}} />);
+    const input = await screen.findByLabelText("Repeated tool rounds before warning") as HTMLInputElement;
+    expect(input.value).toBe("15");
+    fireEvent.change(input, { target: { value: "8" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(patchOrchestrationSettings).toHaveBeenCalledWith(SCOPE, 5, {
+      limits: { ...wire.limits, progress_window: 8, hard_budget: false },
+    }));
+  });
+
   it("shows the longest run in hours and sends 0.5 as 1800 seconds", async () => {
     const withRun = { ...wire, limits: { ...wire.limits, max_runtime_seconds: 10800 } };
     vi.mocked(getOrchestrationSettings).mockResolvedValue(normalizeSettings(withRun));

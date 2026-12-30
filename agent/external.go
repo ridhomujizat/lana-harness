@@ -19,6 +19,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/llmcall"
 	"github.com/ridhomujizat/lana-harness/internal/models"
+	"github.com/ridhomujizat/lana-harness/internal/secretlike"
 	"github.com/ridhomujizat/lana-harness/internal/spill"
 )
 
@@ -653,6 +654,7 @@ func (x *externalTurn) handle(ev core.RuntimeEvent) {
 // full text is saved under <home>/spill and the log keeps a preview. The
 // runtime keeps the full result in its own context either way.
 func (x *externalTurn) storedOutput(callID, output string) string {
+	output = secretlike.Redact(output)
 	home := x.rn.reg.home
 	if home == "" || utf8.RuneCountInString(output) <= inlineRunes {
 		return output

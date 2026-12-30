@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ridhomujizat/lana-harness/internal/secretlike"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/gitinfo"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/preview"
 )
@@ -958,6 +959,9 @@ func InspectScope(changedFiles, scopePaths []string) (outOfScope []string) {
 
 // CheckExecutionResult holds the outcome of running an independent verification command.
 type CheckExecutionResult struct {
+	durationMS     int64
+	reused         bool
+	cacheID        string
 	evidenceOutput string
 	Passed         bool
 	ExitCode       int
@@ -1361,15 +1365,5 @@ func sanitizeBranchToken(s string) string {
 	return out
 }
 
-// The value ends where a quote does, so that JSON around it stays readable.
-var (
-	secretValue = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|gh[opsur]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{20,}|xox[a-z]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})`)
-	secretField = regexp.MustCompile(`(?i)((?:api_?key|secret|token|password)=\\?["']?|authorization:\s*(?:basic|bearer|lana-peer)\s+)[^\s"'\\,;&]+`)
-)
-
-// RedactSensitive replaces credentials in diagnostics and logs (REQ-OR-14,
-// REQ-OR-20, REQ-OR-34). Only the credential goes: a plan or a review is one
-// long line, and must survive a word such as "task-list".
-func RedactSensitive(text string) string {
-	return secretValue.ReplaceAllString(secretField.ReplaceAllString(text, "${1}[REDACTED]"), "[REDACTED]")
-}
+// RedactSensitive masks credentials before persisting worker diagnostics.
+func RedactSensitive(text string) string { return secretlike.Redact(text) }

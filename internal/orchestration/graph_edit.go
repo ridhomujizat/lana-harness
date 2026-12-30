@@ -426,7 +426,7 @@ func (s *Service) addStep(ctx context.Context, scope Scope, t *Task, actor strin
 		return err
 	}
 	n := plan.Nodes[len(plan.Nodes)-1]
-	if work && st.Agent == "" && st.Profile == "" && model.ID != "" {
+	if work && st.Agent == "" && st.Profile == "" && st.Account == "" && model.ID != "" {
 		n.Assignee, n.ChoiceID, n.ProfileID, n.StageID = model.Assignee, model.ChoiceID, model.ProfileID, model.StageID
 		if st.Model == "" {
 			n.ProviderID, n.ModelID, n.Effort = model.ProviderID, model.ModelID, cmp.Or(st.Effort, model.Effort)
@@ -720,6 +720,31 @@ func workChanges(old, n PlanNode, before, after Plan) []string {
 	return out
 }
 
+// keepReassignedWork preserves the files, never the verdict, of a reassigned
+// step. A revised repair brief may describe the same work in different words.
+func (t *Task) keepReassignedWork(c planChange) {
+	for _, id := range c.redo {
+		i, j := findNodeIndex(t.Plan.Nodes, id), findNodeIndex(c.plan.Nodes, id)
+		if i < 0 || j < 0 || c.recheck[id] {
+			continue
+		}
+		old, n := t.Plan.Nodes[i], &c.plan.Nodes[j]
+		if old.Kind != "work" || old.SideEffectRisk || n.SideEffectRisk {
+			continue
+		}
+		changes := workChanges(old, *n, t.Plan, c.plan)
+		if !slices.Equal(sortedStrings(old.DependsOn), sortedStrings(n.DependsOn)) ||
+			slices.ContainsFunc(changes, func(s string) bool { return s != "agent" && s != "goal" }) ||
+			slices.ContainsFunc(n.DependsOn, func(dep string) bool { return slices.Contains(c.redo, dep) }) || len(c.contracts) > 0 {
+			n.ResumeRef = ""
+			continue
+		}
+		if agentChanged(old, *n) && (old.State == NodePassed || old.ResumeRef != "") {
+			n.ResumeRef = cmp.Or(old.ResumeRef, old.CandidateRef)
+		}
+	}
+}
+
 // quietChanges names what differs without a reason to do the work again.
 func quietChanges(old, n PlanNode) (out []string) {
 	if old.SideEffectRisk != n.SideEffectRisk {
@@ -731,9 +756,17 @@ func quietChanges(old, n PlanNode) (out []string) {
 	return out
 }
 
+func pinnedLabel(n PlanNode) string {
+	if n.AccountAuto {
+		return ""
+	}
+	return n.AccountLabel
+}
+
 func agentChanged(old, n PlanNode) bool {
 	return old.Assignee != n.Assignee || old.ProfileID != n.ProfileID || old.ChoiceID != n.ChoiceID ||
-		old.ProviderID != n.ProviderID || old.ModelID != n.ModelID || old.Effort != n.Effort
+		old.ProviderID != n.ProviderID || old.ModelID != n.ModelID || old.Effort != n.Effort ||
+		pinnedLabel(old) != pinnedLabel(n)
 }
 
 // compare works out what a new plan does to the steps of the task.
@@ -1017,6 +1050,7 @@ func (s *Service) applyPlanChange(task *Task, c planChange, actor, reason string
 	stepsChanged := len(c.changed) > 0 || !slices.EqualFunc(task.Plan.Nodes, c.plan.Nodes, func(a, b PlanNode) bool { return a.ID == b.ID })
 	if project {
 		task.recordPlanChange(c, actor, reason, now)
+		task.keepReassignedWork(c)
 	}
 	task.Plan, task.EvidenceRequests = c.plan, c.requests
 	task.Title = cmp.Or(c.title, task.Title)

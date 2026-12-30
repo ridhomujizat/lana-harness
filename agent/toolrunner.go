@@ -13,6 +13,7 @@ import (
 
 	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/jobs"
+	"github.com/ridhomujizat/lana-harness/internal/secretlike"
 	"github.com/ridhomujizat/lana-harness/internal/spill"
 )
 
@@ -49,6 +50,7 @@ type callState struct {
 // set on out is kept, so a caller can take it before adding text that must not
 // change it (the project context note, REQ-PCX-003).
 func (s *callState) setOutput(out core.ToolOutput) {
+	out.Output = secretlike.Redact(out.Output)
 	if out.Digest == "" {
 		out.Digest = outputDigest(out)
 	}

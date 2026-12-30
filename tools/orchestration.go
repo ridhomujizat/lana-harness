@@ -23,6 +23,7 @@ const orchestrationToolDescription = "Creates, inspects, or updates durable Lana
 	"Use operation 'create' when the owner asks for a Lana task (for example: \"pakai task Lana\", \"pakai Lana task\", \"use a Lana task for this\", or a natural variant or follow-up) or their message starts with \"/task\" (the text after it is the work; when it is empty, take the work from the conversation), use 'status', 'action', or 'settings' for follow-ups on an existing task, and use 'report_evidence' from an orchestration worker step. " +
 	"Do NOT call this tool for a question about the feature, a quotation, documentation, a negation (for example: \"jangan pakai task Lana\" or \"don't create a task\"), or ordinary chat. Talk about work is not a request for a task: stay in chat. For complex work you may suggest a Lana task in one sentence, and create it only after the owner agrees. When the owner wants to discuss first, discuss it and create nothing yet. When they want to see the plan first, use autonomy ask_first. " +
 	"When passing done_when items, keep the owner's own wording verbatim in text. " +
+	"Use operation 'accounts' for local worker account labels. Never read config files to find accounts. To pin one step without changing the board, use action 'edit_plan', edits with op 'edit', node_id and step {profile, model, effort, account}. Use only an account requested by the owner. " +
 	"After 'create' the task's lead splits the work into steps, so put the owner's wishes in brief: the split (parallel branches, who does what), the model or effort of a step, who reviews, and which result waits for the owner's approval before the work goes on. " +
 	"When the owner wants stages or columns on the board, or an agent, model or effort for a stage, use operation 'board' before 'create': the stages do the split, and every new task goes through them. " +
 	"To change the plan of a task, use action 'revise_plan' with steps and remove_steps. " +
@@ -37,7 +38,7 @@ var orchestrationToolSpec = json.RawMessage(`{
   "type": "object",
   "required": ["operation"],
   "properties": {
-    "operation": {"type": "string", "enum": ["create", "status", "action", "settings", "report_evidence", "decide", "board"], "description": "Managed orchestration operation to execute inside the current session's authorized scope"},
+    "operation": {"type": "string", "enum": ["create", "status", "accounts", "action", "settings", "report_evidence", "decide", "board"], "description": "Managed orchestration operation to execute inside the current session's authorized scope"},
     "evidence_requests": {"type":"array","items":{"type":"object","required":["kind","description"],"properties":{"id":{"type":"string"},"kind":{"type":"string","enum":["text","image","video","file","link"]},"description":{"type":"string"},"node_id":{"type":"string"},"required":{"type":"boolean"}}}},
     "evidence": {"type":"array","maxItems":20,"items":{"type":"object","properties":{"path":{"type":"string"},"caption":{"type":"string"},"url":{"type":"string"},"kind":{"type":"string"}}}},
     "task_id": {"type": "string"},
@@ -111,6 +112,7 @@ var orchestrationToolSpec = json.RawMessage(`{
           "profile": {"type": "string", "description": "Worker, such as claude-code, codex or antigravity"},
           "model": {"type": "string"},
           "effort": {"type": "string"},
+          "account": {"type":"string","description":"Local subscription account label from accounts for this step only, or auto to remove its account pin"},
           "laptop": {"type": "string", "description": "Only when the owner asks for a linked laptop"},
           "depends_on": {"type": "array", "items": {"type": "string"}, "description": "All steps that end before this one. To put a new step before the review, also list the review with its new depends_on."},
           "scope_paths": {"type": "array", "items": {"type": "string"}},
@@ -233,7 +235,7 @@ func (t *orchestrationTool) Risk(raw json.RawMessage) core.Risk {
 		Action           string          `json:"action"`
 		TaskID           string          `json:"task_id"`
 	}
-	if json.Unmarshal(raw, &in) == nil && (in.Operation == "status" || in.Operation == "settings" && strings.TrimSpace(in.ChatInstruction) == "" && in.EvidenceRequests == nil && in.Questions == "" && in.Autonomy == "") {
+	if json.Unmarshal(raw, &in) == nil && (in.Operation == "status" || in.Operation == "accounts" || in.Operation == "settings" && strings.TrimSpace(in.ChatInstruction) == "" && in.EvidenceRequests == nil && in.Questions == "" && in.Autonomy == "") {
 		return core.RiskRead
 	}
 	// Nothing runs before the owner approves the plan, and that approval shows
@@ -386,6 +388,23 @@ func (t *orchestrationTool) Call(ctx context.Context, tc core.ToolCtx, raw json.
 
 	var result any
 	switch in.Operation {
+	case "accounts":
+		if !isRootOwnerTurn || scope.Kind != orchestration.ScopeProject {
+			return errorOutput("listing project accounts requires an owner turn")
+		}
+		items, e := t.svc.ListChoices(ctx, scope, "", "")
+		if e != nil {
+			return errorOutput("could not list project accounts")
+		}
+		labels := map[string][]string{}
+		for _, item := range items {
+			for _, a := range item.Accounts {
+				if a.Label != "" && !a.Paid && a.InPool && (a.DeviceID == "" || a.DeviceID == t.svc.LocalDeviceID()) && (a.Available || a.ResetAt != nil) {
+					labels[item.ProfileID] = append(labels[item.ProfileID], a.Label)
+				}
+			}
+		}
+		result = labels
 	case "report_evidence":
 		err = t.svc.ReportNativeEvidence(scope, tc.SessionID, in.TaskID, in.Evidence)
 		result = map[string]int{"reported": len(in.Evidence)}

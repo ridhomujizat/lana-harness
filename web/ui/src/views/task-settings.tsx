@@ -42,6 +42,7 @@ const LIMITS: LimitField[] = [
   { key: "resume_avail_ram_mb", label: "Start again above this free memory (MB)", required: true },
   { key: "default_retry_limit", label: "Retries for a failed step", required: true },
   { key: "max_handoffs", label: "Handovers to another agent", required: true },
+  { key: "progress_window", label: "Repeated tool rounds before warning", required: true, hint: "Default 15. For isolated project work, Lana checks for changes before asking the lead at twice this count or restarting at three times the count without a lead." },
   { key: "max_runtime_seconds", label: "Longest run of one step (hours)", hint: "Lana stops a longer run and keeps its files. Empty means no limit.", hours: true },
   { key: "max_tokens", label: "Token limit for one task" },
   { key: "max_cost_usd", label: "Cost limit for one task (USD)" },
@@ -161,7 +162,9 @@ export function TaskSettings({ scope, onBack }: { scope: TaskScope; onBack: () =
 
   const patch = settingsPatch(saved, draft);
   const dirty = Object.keys(patch).length > 0;
-  const missing = (field: LimitField) => Boolean(field.required) && !draft.limits[field.key];
+  const limitValue = (field: LimitField) =>
+    field.key === "progress_window" && draft.limits[field.key] === undefined ? 15 : draft.limits[field.key];
+  const missing = (field: LimitField) => Boolean(field.required) && !limitValue(field);
   const incomplete = Boolean(patch.limits) && LIMITS.some(missing);
   /* Projects no longer limit tokens. A limit from before can only be cleared. */
   const project = scope.kind === "project";
@@ -248,8 +251,8 @@ export function TaskSettings({ scope, onBack }: { scope: TaskScope; onBack: () =
           <h3>Limits</h3>
           {source("limits")}
           <div className="tk-grid">
-            {LIMITS.filter((field) => !project || field.key !== "max_tokens").map((field) => {
-              const value = draft.limits[field.key];
+            {LIMITS.filter((field) => project ? field.key !== "max_tokens" : field.key !== "progress_window").map((field) => {
+              const value = limitValue(field);
               /* A typed 0 stays visible, or "0.5" could not be typed. */
               const shown =
                 value == null ? "" : field.percent ? Math.round(value * 1000) / 10 : field.hours ? Math.round((value / 3600) * 100) / 100 : value;

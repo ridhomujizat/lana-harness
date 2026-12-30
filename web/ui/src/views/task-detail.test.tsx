@@ -818,7 +818,7 @@ describe("controls", () => {
       attempts: [
         row({ id: "a1", sequence: 1, state: "canceled", started_at: "2026-12-27T03:05:00Z", ended_at: "2026-12-27T03:06:30Z" }),
         row({ id: "a2", sequence: 2, state: "completed", started_at: "2026-12-27T03:07:00Z", ended_at: "2026-12-27T03:13:00Z" }),
-        row({ id: "a3", sequence: 3, state: "running", started_at: "2026-12-27T03:24:00Z" }),
+        row({ id: "a3", sequence: 3, state: "running", started_at: "2026-12-27T03:24:00Z", metrics: { tools: 6, turns: 4, reads: 3, repeated_reads: 2, estimated_model_ms: 71000, warning: "Repeated calls" } }),
       ],
     });
     render(<Detail feed={feedOf([t])} task={t} />);
@@ -826,6 +826,11 @@ describe("controls", () => {
     fireEvent.click(within(screen.getByRole("list", { name: /Steps of/ })).getByRole("button", { name: /Filtered query/ }));
     const [newest, done, stopped] = screen.getAllByRole("button", { name: /^Attempt \d/ });
     const at = (iso: string) => dateTimeOf(iso);
+    const activity = within(screen.getByRole("region", { name: "Run activity" }));
+    expect(activity.getByText("6 in 4 rounds")).toBeTruthy();
+    expect(activity.getByText("3 · 2 repeated")).toBeTruthy();
+    expect(activity.getByText("1 m 11 s")).toBeTruthy();
+    expect(activity.getByRole("status").textContent).toBe("Repeated calls");
     expect(newest!.textContent).toContain("Started " + at("2026-12-27T03:24:00Z"));
     expect(done!.textContent).toContain("Done " + at("2026-12-27T03:13:00Z") + " · took 6 m 00 s");
     expect(stopped!.textContent).toContain("Stopped " + at("2026-12-27T03:06:30Z") + " · took 1 m 30 s");

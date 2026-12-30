@@ -8,6 +8,8 @@ import (
 )
 
 type DoneWhenCheck struct {
+	// CacheKey opts deterministic review commands into reuse. Change it with external dependencies.
+	CacheKey     string `json:"cache_key,omitempty"`
 	Kind         string `json:"kind"`
 	Command      string `json:"command,omitempty"`
 	RequestID    string `json:"request_id,omitempty"`

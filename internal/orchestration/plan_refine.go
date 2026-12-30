@@ -306,6 +306,7 @@ func (t Task) planPrompt(n PlanNode) string {
 
 How far to look before you plan: for a small, clear request a short look is enough. Read more when the work is uncertain, risky or touches many parts, and as deeply as the owner asks.
 Use as few steps as the work needs. Keep related small work in one step. Split only where something depends on it, where a risk or a separate check asks for it, or where parallel work really saves time.
+For a large integration, split independent fixes by file ownership and give each a focused regression check. Make the final integration depend on those results. Keep live verification separate when it needs a different environment.
 Choose how steps relate:
 - Independent work: leave depends_on empty.
 - "depends_on": the step builds on the whole result of an earlier step.

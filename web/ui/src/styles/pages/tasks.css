@@ -1064,6 +1064,8 @@
 .tk-attempt-head:hover > svg { color: var(--text); }
 .tk-attempt-name { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; }
 .tk-attempt-name small { color: var(--text-3); font-size: var(--fs-xs); white-space: normal; }
+.tk-run-metrics { margin-block: 8px 12px; font-variant-numeric: tabular-nums; }
+.tk-run-metrics > p { font-weight: 600; margin-bottom: 6px; }
 .tk-attempt-body { padding: 4px 0 2px 24px; }
 
 /* Activity timeline (D7, WG) */

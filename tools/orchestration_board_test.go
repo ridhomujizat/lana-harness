@@ -129,3 +129,28 @@ func TestOwnerSetsTheStagesOfTheBoardInChat(t *testing.T) {
 		t.Errorf("list %+v", out)
 	}
 }
+
+type stepAccountCatalog struct{ boardCatalog }
+
+func (stepAccountCatalog) AccountsForExecutor(context.Context, string) []orchestration.CatalogAccount {
+	return []orchestration.CatalogAccount{
+		{Executor: "claude-code", Ref: "private-ref", Label: "third", SignedIn: true, Compatible: true, InPool: true},
+		{Executor: "claude-code", Ref: "private-paid", Label: "paid", SignedIn: true, Compatible: true, InPool: true, Paid: true},
+	}
+}
+
+func TestTaskAccountLabels(t *testing.T) {
+	reg := orchestration.NewAdapterRegistry()
+	reg.Register(boardAgent{})
+	svc := orchestration.NewService(orchestration.ServiceOptions{DisableAutoExec: true, Adapters: reg, Catalog: stepAccountCatalog{}, EvidenceHome: t.TempDir()})
+	defer svc.Close()
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat-board"}
+	ws := t.TempDir()
+	tool := NewOrchestrationTool(svc, func(context.Context, string) (orchestration.Scope, string, error) { return scope, ws, nil }, nil)
+	for _, owner := range []bool{true, false} {
+		out, err := tool.Call(t.Context(), core.ToolCtx{OwnerTurn: owner, SessionID: "s"}, json.RawMessage("{\"operation\":\"accounts\"}"))
+		if err != nil || strings.Contains(out.Output, "private") || strings.Contains(out.Output, "paid") || strings.Contains(out.Output, "third") != owner {
+			t.Fatal(err, out.Output)
+		}
+	}
+}
