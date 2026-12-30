@@ -119,8 +119,8 @@ export const ROUTER_ITEMS: NavItem[] = [
 
 const ROUTER_HOME = "#/router/providers";
 
-/* The compact sidebar (theme UX step 4): Home, Chats, Projects, Workflows,
-   Workbench and Calendar stay at the top, and the technical tools sit in the
+/* The compact sidebar (theme UX step 4): Chats, Projects, Workflows, Workbench
+   and Calendar stay at the top, and the technical tools sit in the
    expandable "All tools" group above Settings. Schedules lives in All tools.
    History is the existing Sessions page. Settings lives in the sidebar
    footer. */
@@ -140,7 +140,6 @@ export const ALL_TOOLS_ITEMS: NavItem[] = [
 export const NAV_SECTIONS: NavSection[] = [
   {
     items: [
-      { key: "home", label: "Home", icon: "house", href: "#/home" },
       { key: "chats", label: "Chats", icon: "messages-square", href: "#/chats" },
       { key: "projects", label: "Projects", icon: "folder", href: "#/projects" },
       { key: "workflows", label: "Workflows", icon: "workflow", href: "#/workflows" },
@@ -688,7 +687,7 @@ export function Sidebar({
         <div className="row" style={{ gap: 2 }}>
           <a
             className="ws grow"
-            href="#/home"
+            href="#/chats"
             aria-label="Lana home"
             data-tip={collapsed ? daemonTip : undefined}
             data-tip-pos={collapsed ? "right" : undefined}

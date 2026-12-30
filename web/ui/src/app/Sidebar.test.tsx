@@ -212,19 +212,17 @@ function toolLabels(): string[] {
 }
 
 describe("compact sidebar", () => {
-  it("lists Home, Chats, Projects, Workflows, Workbench and Calendar in the main group", () => {
+  it("lists Chats, Projects, Workflows, Workbench and Calendar in the main group", () => {
     renderSidebar();
     expect(mainLabels()).toEqual([
-      "Home",
       "Chats",
       "Projects",
       "Workflows",
       "Workbench",
       "Calendar",
     ]);
-    expect(
-      screen.getByRole("link", { name: "Home" }).getAttribute("href")
-    ).toBe("#/home");
+    expect(screen.queryByRole("link", { name: "Home" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Lana home" }).getAttribute("href")).toBe("#/chats");
     expect(
       screen.getByRole("link", { name: "Chats" }).getAttribute("href")
     ).toBe("#/chats");
@@ -556,8 +554,8 @@ describe("sidebar collapse and logout", () => {
     fireEvent.click(expand);
     expect(onToggle).toHaveBeenCalledTimes(1);
     expect(
-      screen.getByRole("link", { name: "Home" }).getAttribute("data-tip")
-    ).toBe("Home");
+      screen.getByRole("link", { name: "Projects" }).getAttribute("data-tip")
+    ).toBe("Projects");
   });
 
   it("logs out from the owner row", () => {

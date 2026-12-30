@@ -12,7 +12,7 @@ enum DashboardPage: String, CaseIterable {
         case .chat: return "#/chats"
         case .workflows: return "#/workflows"
         case .calendar: return "#/calendar"
-        case .dashboard: return "#/home"
+        case .dashboard: return "#/usage"
         case .router: return "#/router"
         }
     }

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getDashboard } from "../api/dashboard";
 import type { Dashboard } from "../api/dashboard";
-import { Sidebar } from "../app/Sidebar";
 import { LogsPage } from "./logs";
 
 /* The dashboard reads one endpoint, so the module is mocked and the view is
@@ -405,23 +404,5 @@ describe("agent filter (AC-DSH-008)", () => {
     expect(await screen.findByText(/Daemon logs are not per agent/)).toBeTruthy();
     const daemon = screen.getByRole("tab", { name: "Daemon" });
     expect((daemon as HTMLButtonElement).disabled).toBe(true);
-  });
-});
-
-describe("sidebar (AC-DSH-006)", () => {
-  it("shows Home for the home item", () => {
-    render(
-      <Sidebar
-        route={{ view: "home", section: "home", params: {}, path: "#/logs" }}
-        collapsed={false}
-        onToggle={() => {}}
-        onLogout={() => {}}
-        daemon={{ state: "running", title: "Daemon running", meta: "127.0.0.1" }}
-      />
-    );
-
-    const link = screen.getByRole("link", { name: "Home" });
-    expect(link.getAttribute("href")).toBe("#/home");
-    expect(screen.queryByRole("link", { name: "Dashboard" })).toBeNull();
   });
 });

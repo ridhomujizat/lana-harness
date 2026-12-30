@@ -188,7 +188,7 @@ function writeView(view: ViewState) {
   if (view.mode !== DEFAULT_VIEW.mode) query.set("mode", view.mode);
   if (view.breakdown !== DEFAULT_VIEW.breakdown) query.set("by", view.breakdown);
   const suffix = query.toString();
-  window.history.replaceState(null, "", "#/home" + (suffix ? "?" + suffix : ""));
+  window.history.replaceState(null, "", "#/usage" + (suffix ? "?" + suffix : ""));
 }
 
 /* Data */

@@ -5,6 +5,7 @@ import { listRooms, openRoomsStream, pinRoom } from "../api/rooms";
 import { agentCssColor, isAvatarDoc, isHexColor, isWorkingMood } from "../lib/pixel-avatar";
 import type { AvatarMood } from "../lib/pixel-avatar";
 import { useAgentAvatar } from "../lib/avatar-store";
+import { Ic } from "../ui/icons";
 import { AvatarArt, AvatarImage, useAvatarImage } from "./agent-avatar";
 import { PixelBubble } from "./pixel-sprite";
 import { useSessionDevice } from "./session-device";
@@ -157,11 +158,13 @@ export function PresenceLabel({ presence }: { presence?: Presence | null }) {
   const color = LABEL_COLORS[presence.state] || "var(--text-3)";
   return (
     <span className={"presence-label state-" + presence.state}>
-      <span
-        className="presence-label-dot"
-        style={{ background: color }}
-        aria-hidden="true"
-      />
+      {presence.state === "working" ? (
+        <span className="presence-label-spin" style={{ color }}>
+          <Ic name="loader-circle" size={12} className="spin" />
+        </span>
+      ) : (
+        <span className="presence-label-dot" style={{ background: color }} aria-hidden="true" />
+      )}
       <span className="presence-label-text" style={{ color }}>
         {presence.label}
       </span>
