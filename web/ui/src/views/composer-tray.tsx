@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { errorMessage } from "../api/client";
 import { listSessionJobs, stopSessionJob } from "../api/jobs";
@@ -79,6 +80,40 @@ export function TrayButton(props: {
   );
 }
 
+/* An open tray unfolds above the field and folds back (owner, 2026-12-30). */
+const FOLD_MS = 180;
+
+/* True while the tray is open and while it folds back. */
+export function useFold(open: boolean): boolean {
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+  useEffect(() => {
+    if (open || !mounted) return undefined;
+    const timer = window.setTimeout(() => setMounted(false), FOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, mounted]);
+  return mounted;
+}
+
+export function Fold({ open, children }: { open: boolean; children: ReactNode }) {
+  return (
+    <div className={"cx-fold" + (open ? "" : " is-closing")} inert={!open} aria-hidden={!open || undefined}>
+      <div>{children}</div>
+    </div>
+  );
+}
+
+/* "1 running · 3 finished", beside the title of an open tray. */
+export function TrayCounts({ parts }: { parts: string[] }) {
+  return (
+    <span className="cx-tray-sub">
+      {parts.map((part) => (
+        <span key={part}>{part}</span>
+      ))}
+    </span>
+  );
+}
+
 export interface ComposerTrayProps {
   /* Without a session, /tasks opens an empty list. */
   sessionId: string;
@@ -119,6 +154,7 @@ function SessionJobs({
   const [stopErrors, setStopErrors] = useState<Record<string, string>>({});
   const [loadError, setLoadError] = useState("");
   const open = openProp === undefined ? openState : openProp;
+  const mounted = useFold(open);
 
   function setOpen(next: boolean) {
     if (openProp === undefined) {
@@ -231,14 +267,15 @@ function SessionJobs({
     ? runningCount + (runningCount === 1 ? " background job" : " background jobs") + " running"
     : "Background";
 
-  if (!jobs.length && !open && !loadError) return null;
+  if (!jobs.length && !mounted && !loadError) return null;
 
-  const summary = [
+  const counts = [
     runningCount && runningCount + " running",
     done && done + " completed",
     stopped && stopped + " stopped",
     failed && failed + " failed",
-  ].filter(Boolean).join(", ");
+  ].filter((part): part is string => Boolean(part));
+  const summary = counts.join(", ");
   const toggle = taskSlot && jobs.length ? createPortal(
     <TrayButton
       icon="square-terminal"
@@ -253,8 +290,10 @@ function SessionJobs({
     taskSlot
   ) : null;
 
-  const tray = toggle && !open && !loadError ? null : (
-    <div className={"cx-tray" + (open ? " is-open" : "")}>
+  /* A tray that folds back keeps its list until it is gone. */
+  const listed = toggle ? mounted : open;
+  const body = (
+    <div className={"cx-tray" + (listed ? " is-open" : "")}>
       <div className="cx-tray-headrow">
         <button
           type="button"
@@ -265,26 +304,27 @@ function SessionJobs({
           onClick={() => setOpen(!open)}
         >
           <Ic
-            name={hasRunning && !toggle ? "loader-circle" : "layers"}
+            name={toggle ? "square-terminal" : hasRunning ? "loader-circle" : "layers"}
             size={16}
             className={hasRunning && !toggle ? "cx-spin cx-run" : ""}
           />
-          <span className="cx-tray-title">{open && (toggle || !hasRunning) ? "Background jobs" : title}</span>
-          {!open && longestRunning ? (
+          <span className="cx-tray-title">{listed && (toggle || !hasRunning) ? "Background jobs" : title}</span>
+          {listed && toggle ? <TrayCounts parts={counts} /> : null}
+          {!listed && longestRunning ? (
             <span className="cx-tray-elapsed">
               {runningCount > 1 ? "Longest " : ""}{ageText(longestRunning.started_at)}
             </span>
           ) : null}
-          {!hasRunning && !open ? (
+          {!hasRunning && !listed ? (
             <span className="cx-tray-sub">
               {done > 0 && <span>{done} done</span>}
               {stopped > 0 && <span>{stopped} stopped</span>}
               {failed > 0 && <span className="cx-failed">{failed} failed</span>}
             </span>
           ) : null}
-          <Ic name={open ? "chevron-down" : "chevron-up"} size={16} className="cx-tray-chevron" />
+          <Ic name={listed ? "chevron-down" : "chevron-up"} size={16} className="cx-tray-chevron" />
         </button>
-        {open && runningCount > 1 ? (
+        {listed && runningCount > 1 ? (
           <button
             type="button"
             className="cx-job-btn cx-job-stop"
@@ -301,7 +341,7 @@ function SessionJobs({
           <button type="button" className="cx-job-btn" onClick={() => void load()}>Retry</button>
         </div>
       ) : null}
-      {open ? (
+      {listed ? (
         <div className="cx-tray-list" id={listId} role="list" aria-label="Background jobs">
           {!rows.length && !loadError ? (
             <p className="cx-tasks-empty" role="status">
@@ -370,6 +410,8 @@ function SessionJobs({
       ) : null}
     </div>
   );
+
+  const tray = !toggle ? body : mounted || loadError ? <Fold open={open || Boolean(loadError)}>{body}</Fold> : null;
 
   // Keep the toolbar button mounted so it retains focus when toggled.
   return <>{toggle}{tray}</>;

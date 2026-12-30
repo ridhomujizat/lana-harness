@@ -93,7 +93,8 @@ describe("composer tray", () => {
       fireEvent.click(screen.getByRole("button", { name: "Logs" }));
       expect(screen.getByText("OK")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Close background jobs" }));
-      expect(container.querySelector(".cx-tray")).toBeNull();
+      expect(screen.queryByRole("list")).toBeNull();
+      await waitFor(() => expect(container.querySelector(".cx-tray")).toBeNull());
     } finally {
       slot.remove();
     }

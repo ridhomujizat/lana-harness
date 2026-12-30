@@ -387,6 +387,53 @@
   border-bottom: none;
 }
 
+/* The fold clips its content, so the overlap with the prompt is its own. */
+.cx.is-compact .cx-fold {
+  margin-bottom: -16px;
+}
+
+.cx.is-compact .cx-fold .cx-tray {
+  margin-bottom: 0;
+}
+
+/* An open tray unfolds from the field and folds back into it. */
+.cx-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: cx-fold-in 0.18s var(--ease);
+}
+
+.cx-fold.is-closing {
+  animation: cx-fold-out 0.18s var(--ease) forwards;
+}
+
+.cx-fold > div {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@keyframes cx-fold-in {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+@keyframes cx-fold-out {
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-fold,
+  .cx-fold.is-closing {
+    animation-duration: 1ms;
+  }
+}
+
 .cx-tray-headrow,
 .cx-job-head,
 .cx-tray-error {

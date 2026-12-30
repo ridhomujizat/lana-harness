@@ -12,6 +12,8 @@ but their config keys, events, and tools may still change between betas.
 ### Changed
 
 - Lana opens on Chats, and Home is gone from the menu. An agent that works has a loading icon in the chat list.
+- The open list of subagents or background jobs shows its name and how many run and are finished. It unfolds and folds back
+  with a short animation, and a click on its name closes it.
 
 ### Fixed
 
