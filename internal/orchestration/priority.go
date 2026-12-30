@@ -132,7 +132,7 @@ func (s *Service) yields(ctx context.Context, t Task, now time.Time) string {
 	if !waits {
 		since = now
 	}
-	me := slotClaim{task: t.ID, scope: t.Scope.Key(), urgency: t.urgency(since, now), since: since, steps: 1}
+	me := slotClaim{task: t.ID, scope: t.Scope.Key(), urgency: t.queueUrgency(since, now), since: since, steps: 1}
 	claims := []slotClaim{me}
 	for _, o := range active {
 		if o.ID == t.ID || o.Pause != nil || o.State != TaskQueued && o.State != TaskRunning && o.State != TaskReviewing {
@@ -148,7 +148,7 @@ func (s *Service) yields(ctx context.Context, t Task, now time.Time) string {
 				steps++
 			}
 		}
-		claims = append(claims, slotClaim{task: o.ID, scope: o.Scope.Key(), urgency: o.urgency(since, now), since: since, steps: steps})
+		claims = append(claims, slotClaim{task: o.ID, scope: o.Scope.Key(), urgency: o.queueUrgency(since, now), since: since, steps: steps})
 	}
 	if len(claims) == 1 {
 		return ""
@@ -195,14 +195,15 @@ func (s *Service) admit(ctx context.Context, t *Task, n *PlanNode, lease Admissi
 
 // queueOrder puts the most urgent tasks first and keeps the order otherwise.
 func queueOrder(tasks []Task, now time.Time) []Task {
-	level := func(t Task) int {
+	levels := make(map[string]int, len(tasks))
+	for _, t := range tasks {
 		since, waits := t.waitingSince()
 		if !waits {
 			since = time.Time{}
 		}
-		return t.urgency(since, now)
+		levels[t.ID] = t.queueUrgency(since, now)
 	}
-	slices.SortStableFunc(tasks, func(a, b Task) int { return cmp.Compare(level(b), level(a)) })
+	slices.SortStableFunc(tasks, func(a, b Task) int { return cmp.Compare(levels[b.ID], levels[a.ID]) })
 	return tasks
 }
 
@@ -248,7 +249,17 @@ func readyOrder(p Plan) []int {
 // startOrder is the order in which a dispatch looks at the steps.
 func (t *Task) startOrder() []int {
 	if t.project() {
-		return readyOrder(t.Plan)
+		order := readyOrder(t.Plan)
+		ranks := map[string]int{}
+		for _, d := range t.Decisions {
+			if d.Status == withLead {
+				ranks[answerNodeID(d.ID)] = t.questionRank(d)
+			}
+		}
+		if len(ranks) > 0 {
+			slices.SortStableFunc(order, func(i, j int) int { return cmp.Compare(ranks[t.Plan.Nodes[j].ID], ranks[t.Plan.Nodes[i].ID]) })
+		}
+		return order
 	}
 	order := make([]int, len(t.Plan.Nodes))
 	for i := range order {

@@ -36,10 +36,53 @@ func (n noticeStore) SaveTask(ctx context.Context, task Task, expectedRevision i
 	cursor, saveErr := n.Store.SaveTask(ctx, task, expectedRevision, events, cmd)
 	if saveErr == nil && err == nil && task.SourceSessionID != "" {
 		if notice, ok := taskNotice(old, task); ok {
+			if task.project() && !notice.Asks && !notice.Failed && n.busyChat(ctx, task) {
+				return cursor, saveErr
+			}
 			go n.send(notice)
 		}
 	}
 	return cursor, saveErr
+}
+
+const chatBatchSize = 3
+
+func (n noticeStore) busyChat(ctx context.Context, task Task) bool {
+	if task.CreatedAt.IsZero() {
+		return false
+	}
+	// A persistent store can stop after the first two matches, without
+	// decoding the project history each time a worker completes.
+	if store, ok := n.Store.(interface {
+		HasChatPeers(context.Context, Task, int) (bool, error)
+	}); ok {
+		busy, err := store.HasChatPeers(ctx, task, chatBatchSize-1)
+		return err == nil && busy
+	}
+	peers, _, err := n.ListTasks(ctx, task.Scope.Key())
+	return err == nil && quietInChat(task, Notice{}, peers)
+}
+
+// The task bar carries routine status updates for a batch. Suppress the
+// same notices during replay, but always deliver owner decisions and failures.
+func quietInChat(task Task, notice Notice, peers []Task) bool {
+	if notice.Asks || notice.Failed || !task.project() || task.SourceSessionID == "" || task.CreatedAt.IsZero() {
+		return false
+	}
+	count := 1
+	for _, other := range peers {
+		if other.ID == task.ID || other.SourceSessionID != task.SourceSessionID || other.Scope.Key() != task.Scope.Key() || other.CreatedAt.After(task.UpdatedAt) {
+			continue
+		}
+		if other.State.IsTerminal() && other.UpdatedAt.Before(task.CreatedAt) {
+			continue
+		}
+		count++
+		if count >= chatBatchSize {
+			return true
+		}
+	}
+	return false
 }
 
 const noticeStart = "<task-notification>\nLana task: "
@@ -64,7 +107,7 @@ func (s *Service) missedNotices(ctx context.Context) (missed []Notice) {
 		if !task.project() || task.SourceSessionID == "" || s.now().Sub(task.UpdatedAt) > noticesKept {
 			continue
 		}
-		if _, ok := taskNotice(Task{}, task); !ok {
+		if n, ok := taskNotice(Task{}, task); !ok || quietInChat(task, n, tasks) {
 			continue
 		}
 		texts, ok := s.heard(ctx, task.SourceSessionID, task.ID)

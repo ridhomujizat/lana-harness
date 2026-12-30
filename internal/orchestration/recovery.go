@@ -10,12 +10,12 @@ import (
 )
 
 const (
-	// maxTransportTries is how often a step starts again after a lost connection.
+	// maxTransportTries counts the initial attempt and one connection retry.
 	// The worker did nothing wrong, so these tries are not repairs.
-	maxTransportTries = 3
+	maxTransportTries = 2
 	// maxStrategyChanges is how many times a step may get another worker or
 	// approach, once for each new cause of failure.
-	maxStrategyChanges = 3
+	maxStrategyChanges = 2
 
 	changeStrategy = "change_strategy"
 )
@@ -92,7 +92,7 @@ func (s *Service) recoverStep(ctx context.Context, t *Task, n *PlanNode, att *At
 		}
 		return false
 	}
-	if n.RetryCount < retryLimit && att.ErrorCode != CodeNoProgress && !s.noProgress(t, n.ID) {
+	if n.RetryCount < min(1, retryLimit) && att.ErrorCode != CodeNoProgress && !s.noProgress(t, n.ID) {
 		n.RetryCount++
 		n.State = NodePending
 		n.Reason = "Repairs its last try"

@@ -340,6 +340,7 @@ export interface PlanChange {
 }
 
 export interface Task extends ReviewFields {
+  recovering?: boolean;
   evidence_requests?: EvidenceRequest[];
   evidence?: Evidence[];
   id: string;
@@ -847,6 +848,7 @@ const DECISION_TITLE: Record<string, string> = {
   resume_after_sign_in: "Sign in to continue",
   worker_question: "A step has a question",
   verify_candidate: "Review needs evidence",
+  review_repair: "Review needs a repair plan",
   stage_assignment: "Who does this work?",
   plan_change: "Change the plan?",
   allow_external: "Act outside the project?",
@@ -1044,6 +1046,12 @@ export function normalizeTask(value: unknown): Task {
     key: str(r.key),
     title: str(r.title, "Untitled task"),
     ...reviewFields(r),
+    ...((r.repair_pending === true && r.state !== "reviewing") ||
+      list(r.decisions).some(d => rec(d).status === "with_lead") ||
+      list(rec(r.plan).nodes).map(rec).some(n =>
+        ["pending", "queued", "running", "reviewing"].includes(str(n.state)) &&
+        (num(n.retry_count) > 0 || n.retry_at || n.recovery))
+      ? { recovering: true } : {}),
     brief: str(r.brief),
     state: taskState(r.state),
     reason: str(r.reason),

@@ -194,3 +194,27 @@ func TestOrchestrationOneDefaultBoard(t *testing.T) {
 		t.Fatalf("boards = %+v, %v", boards, err)
 	}
 }
+
+func TestOrchestrationChatPeers(t *testing.T) {
+	s, _ := openTest(t)
+	now := time.Now().UTC()
+	task := orchestration.Task{ID: "a", Revision: 1, CreatedAt: now, UpdatedAt: now, Scope: orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat"}, SourceSessionID: "thread", State: orchestration.TaskRunning}
+	for _, id := range []string{"a", "b", "another", "old", "c"} {
+		peer := task
+		peer.ID = id
+		if id == "another" {
+			peer.SourceSessionID = "elsewhere"
+		}
+		if id == "old" {
+			peer.State = orchestration.TaskDone
+			peer.CreatedAt = now.Add(-time.Hour)
+			peer.UpdatedAt = now.Add(-time.Minute)
+		}
+		if _, err := s.SaveTask(t.Context(), peer, 0, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.HasChatPeers(t.Context(), task, 2); err != nil || ok != (id == "c") {
+			t.Fatal(id, ok, err)
+		}
+	}
+}

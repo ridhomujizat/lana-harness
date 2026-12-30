@@ -179,6 +179,10 @@ func (s *Service) askLead(ctx context.Context, t *Task, decisionID string) bool 
 		Assignee: cmp.Or(lead.ProfileID, t.Coordinator), ChoiceID: lead.ID, ProfileID: lead.ProfileID, DependsOn: []string{}, RetryLimit: 1,
 		Goal: "Answer the question of a worker.", Instructions: t.answerInstructions(*d),
 	}
+	if d.Action == reviewRepair {
+		node.Title = "Plan review fixes"
+		node.Goal = "Diagnose the review findings and give the worker a repair plan."
+	}
 	if d.Action == verifyCandidate {
 		node.Title = "Check review evidence"
 		node.Goal = "Locate proof for the independent reviewer without changing the candidate."
@@ -340,7 +344,7 @@ func (t *Task) takeAnswer(d *Decision, actor, answer string, events *[]Event, no
 	}
 	// Earlier notes stay, the newest is the one that must not be cut off.
 	note := fmt.Sprintf("You asked: %s\n%s answered: %s\nGo on from your earlier work with this answer.", d.Reason, who, RedactSensitive(d.answer()))
-	if d.Action == changeStrategy {
+	if d.Action == changeStrategy || d.Action == reviewRepair {
 		note = fmt.Sprintf("%s changes the approach of this step: %s", who, RedactSensitive(d.answer()))
 	}
 	if n.RetryNote != "" {

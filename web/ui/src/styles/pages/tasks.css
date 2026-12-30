@@ -1261,6 +1261,21 @@
   cursor: pointer;
 }
 .tk-chat-bar > .tk-chat-picker { flex: none; gap: 6px; padding-right: 12px; }
+.tk-chat-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.tk-chat-counts > span { white-space: nowrap; }
+.tk-chat-menu .tk-chat-counts { padding: 8px 12px 10px; border-bottom: 1px solid var(--border); }
+.tk-chat-picker .tk-chat-counts { margin-left: 6px; }
+@container (max-width: 880px) {
+  .tk-chat-picker .tk-chat-counts { display: none; }
+}
 .tk-chat-summary { flex: 1; }
 .tk-chat-picker + .tk-chat-summary { padding-left: 12px; }
 .tk-chat-picker + .tk-chat-summary::before {

@@ -350,6 +350,21 @@ describe("ProjectSessionTask", () => {
     expect(window.location.hash).toBe("#/projects/postmen/tasks?task=t1&view=overview");
   });
 
+  it("counts 20 chat tasks once each, even during lead recovery", async () => {
+    const tasks = Array.from({ length: 20 }, (_, i) => task(String(i), "Job " + i, {
+      source_session_id: "many", state: i < 7 ? "done" : i < 9 ? "needs_input" : "running",
+      repair_pending: i < 10, decisions: i === 10 ? [{ id: "q", status: "with_lead" }] : [],
+      plan: { nodes: [{ id: "a", state: i === 11 ? "queued" : "passed", retry_count: 1 }] },
+    }));
+    vi.mocked(listTasks).mockResolvedValue({ tasks, cursor: 1 });
+    render(<ProjectSessionTask project={PROJECT} sessionId="many" />);
+    const picker = await screen.findByRole("button", { name: /20 tasks in this chat, 2 need you · 3 recovering · 8 running · 7 done/ });
+    fireEvent.click(picker);
+    const menu = within(screen.getByRole("menu"));
+    expect(menu.getAllByText("Recovering")).toHaveLength(3);
+    expect(menu.getAllByRole("menuitemradio")).toHaveLength(13);
+  });
+
   it("prioritizes pending decisions, folds finished tasks and remembers a choice for this chat", async () => {
     const mine = { source_session_id: "multi" };
     const tasks = [
