@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -585,6 +586,7 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 		return ExecutionStatus{}, err
 	}
 	if req.Role == RoleWorker {
+		cmd.Env = append(cmd.Env, "npm_config_cache="+filepath.Join(os.TempDir(), "lana-npm"))
 		cmd.Env = append(cmd.Env, goCaches(ctx, a.id == "codex")...)
 	}
 	if strings.Contains(req.Instructions, knowledgeHeader) {

@@ -535,3 +535,37 @@ func TestGitToolArtifactsRemovalOfTrackedFileIsKept(t *testing.T) {
 		t.Fatalf("IsClean after the snapshot = %v, %v, want clean", clean, err)
 	}
 }
+
+func TestNpmCacheCheckpoint(t *testing.T) {
+	repo := initToolArtifactRepo(t)
+	wm := NewWorkspaceManager(nil)
+	ctx := t.Context()
+	const prefix = "web/ui/.npm-cache/"
+	const tracked = prefix + "_logs/tracked.log"
+	writeToolArtifactFile(t, filepath.Join(repo, tracked), "old")
+	runToolArtifactGit(t, repo, "add", tracked)
+	runToolArtifactGit(t, repo, "commit", "-m", "tracked fixture")
+	writeToolArtifactFile(t, filepath.Join(repo, tracked), "new")
+	cache := []string{prefix + "_cacache/content-v2/a", prefix + "_cacache/index-v5/b", prefix + "_logs/new.log", prefix + "_update-notifier-last-checked"}
+	for _, p := range cache {
+		writeToolArtifactFile(t, filepath.Join(repo, p), "temporary")
+	}
+	const source = "web/ui/src/index.ts"
+	const stray = prefix + "other.ts"
+	for _, p := range []string{source, stray} {
+		writeToolArtifactFile(t, filepath.Join(repo, p), "code")
+	}
+	sha, err := wm.SnapshotTaskWorktree(ctx, repo, "task", "front")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := showToolArtifactCommitFiles(t, repo, sha)
+	slices.Sort(got)
+	if !slices.Equal(got, []string{tracked, stray, source}) {
+		t.Fatalf("snapshot files: %v", got)
+	}
+	diag := scopeDiagnostic(append(cache, stray))
+	if !strings.Contains(diag, stray) || !strings.Contains(diag, "2 npm cache files") || strings.Contains(diag, "content-v2") {
+		t.Fatal(diag)
+	}
+}

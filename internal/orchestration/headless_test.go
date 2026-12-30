@@ -426,3 +426,16 @@ func TestProjectStepGetsNoAPIKeyOfItsTool(t *testing.T) {
 		t.Errorf("codex gets %v", got)
 	}
 }
+
+func TestWorkerNpmCacheOutsideRepository(t *testing.T) {
+	bin, tmp := t.TempDir(), t.TempDir()
+	fakePrintClient(t, bin, "claude", `printf '{"type":"result","subtype":"success","result":"%s"}\n' "$npm_config_cache"`)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("npm_config_cache", ".npm-cache")
+	a := NewCLIAdapter("claude-code", "Claude Code", "claude", fullCaps(false), nil)
+	st, err := a.runHeadlessCLI(t.Context(), ExecutionRequest{Scope: Scope{Kind: ScopeProject}, Role: RoleWorker, Title: "test", Goal: "test", WorktreePath: t.TempDir()})
+	if err != nil || strings.TrimSpace(st.Summary) != filepath.Join(tmp, "lana-npm") {
+		t.Fatalf("cache=%q err=%v", st.Summary, err)
+	}
+}

@@ -552,6 +552,21 @@ func (m *WorkspaceManager) CaptureAdoptedSessionCandidate(ctx context.Context, m
 // deleted or modified, only ignored while untracked (`??`).
 var codingToolArtifactDirs = []string{".commandcode/taste/"}
 
+// npmCachePart recognizes npm's generated files at any package depth.
+// Keep unrelated files under .npm-cache subject to the normal scope check.
+func npmCachePart(rel string) string {
+	prefix, name, ok := strings.Cut("/"+rel, "/.npm-cache/")
+	if !ok {
+		return ""
+	}
+	part, _, _ := strings.Cut(name, "/")
+	switch part {
+	case "_cacache", "_logs", "_update-notifier-last-checked":
+		return strings.TrimPrefix(prefix+"/.npm-cache/"+part, "/")
+	}
+	return ""
+}
+
 func isCodingToolArtifact(rel string) bool {
 	rel = filepath.ToSlash(filepath.Clean(rel))
 	for _, dir := range codingToolArtifactDirs {
@@ -559,7 +574,7 @@ func isCodingToolArtifact(rel string) bool {
 			return true
 		}
 	}
-	return false
+	return npmCachePart(rel) != ""
 }
 
 // codingToolArtifactStatusPaths returns the relative paths of untracked (`??`)
@@ -622,9 +637,22 @@ func (m *WorkspaceManager) codingToolArtifactPathspec(ctx context.Context, dir s
 	if len(paths) == 0 {
 		return nil, nil
 	}
+	// A cache can exceed the OS argument limit. Group its exclusions only
+	// where no tracked change shares the directory.
+	tracked := map[string]bool{}
+	for _, rel := range parseGitStatusZ(stripCodingToolArtifactStatusZ(out)) {
+		tracked[npmCachePart(rel)] = true
+	}
 	spec := []string{"--", "."}
+	seen := map[string]bool{}
 	for _, rel := range paths {
-		spec = append(spec, ":(exclude,literal)"+rel)
+		if part := npmCachePart(rel); part != "" && !tracked[part] {
+			rel = part
+		}
+		if !seen[rel] {
+			spec = append(spec, ":(exclude,literal)"+rel)
+			seen[rel] = true
+		}
 	}
 	return spec, nil
 }

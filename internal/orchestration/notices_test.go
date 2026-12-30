@@ -51,6 +51,9 @@ func TestChatHearsWhatItsTaskNeeds(t *testing.T) {
 	if !strings.Contains(asked.Text, "no network") || !strings.Contains(asked.Text, "retry | reassign | cancel") || !strings.Contains(asked.Text, "not from the owner") {
 		t.Fatal(asked.Text)
 	}
+	if !strings.Contains(asked.Text, "specific fix") || !strings.Contains(asked.Text, "Never dictate reply words") {
+		t.Fatal(asked.Text)
+	}
 	fail = false
 	var id string
 	for _, d := range task.Decisions {

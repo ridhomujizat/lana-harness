@@ -468,3 +468,37 @@ func TestLateAssignmentQuestionHoldsOnlyItsStep(t *testing.T) {
 		t.Fatalf("%s %q", done.State, done.Reason)
 	}
 }
+
+func TestLeadDiagnosesNewBlockerOnce(t *testing.T) {
+	var answers atomic.Int32
+	g := newGraphRun(t, func(r ExecutionRequest, try int) (ExecutionStatus, error) {
+		if try <= 2 {
+			return ExecutionStatus{State: "failed", Error: "turn limit"}, nil
+		}
+		if try == 3 {
+			return ExecutionStatus{State: "failed", Error: "out-of-scope edits detected: web/ui/.npm-cache/_logs/debug.log", Summary: "typecheck blocked"}, nil
+		}
+		if !strings.Contains(r.PriorDiagnostic, "restore only generated files") {
+			t.Errorf("missing lead advice: %s", r.PriorDiagnostic)
+		}
+		return ExecutionStatus{State: "failed", Error: "another turn limit"}, nil
+	})
+	g.adapters.Register(g.adapter("boss", func(r ExecutionRequest, _ int) (ExecutionStatus, error) {
+		advice := "split the work"
+		if answers.Add(1) == 2 {
+			for _, want := range []string{"npm_config_cache", "typecheck blocked", "Step scope:", "out_of_scope"} {
+				if !strings.Contains(r.Instructions, want) {
+					t.Errorf("lead missing %s in %s", want, r.Instructions)
+				}
+			}
+			advice = "restore only generated files"
+		}
+		return ExecutionStatus{State: "completed", Summary: "```lana-answer\n{\"answer\":\"" + advice + "\"}\n```"}, nil
+	}))
+	g.lead = "boss"
+	g.start(t, []PlanNode{workStep("front")})
+	done := g.wait(t, func(v Task) bool { return over(v) || v.State == TaskNeedsInput })
+	if done.State != TaskNeedsInput || answers.Load() != 2 || g.count("front") != 4 {
+		t.Fatalf("state=%s reason=%s answers=%d tries=%d", done.State, done.Reason, answers.Load(), g.count("front"))
+	}
+}

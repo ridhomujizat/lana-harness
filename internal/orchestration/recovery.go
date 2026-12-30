@@ -12,8 +12,8 @@ const (
 	// maxTransportTries is how often a step starts again after a lost connection.
 	// The worker did nothing wrong, so these tries are not repairs.
 	maxTransportTries = 3
-	// maxStrategyChanges is how often a step gets another worker or approach.
-	maxStrategyChanges = 1
+	// maxAutomaticChanges limits normal strategy changes before a new blocker needs the lead.
+	maxAutomaticChanges = 1
 
 	changeStrategy = "change_strategy"
 )
@@ -60,10 +60,44 @@ func (s *Service) noProgress(t *Task, nodeID string) bool {
 	return false
 }
 
+func scopeDiagnostic(files []string) string {
+	var other []string
+	caches := map[string]int{}
+	for _, file := range files {
+		if part := npmCachePart(file); part != "" {
+			caches[part]++
+		} else {
+			other = append(other, file)
+		}
+	}
+	var groups []string
+	for dir, count := range caches {
+		groups = append(groups, fmt.Sprintf("%s (%d npm cache files)", dir, count))
+	}
+	slices.Sort(groups)
+	return "out-of-scope edits detected: " + strings.Join(append(other, groups...), ", ")
+}
+
+// A handoff or a lead answer can uncover a different blocker. Allow one
+// additional diagnosis, never another automatic handoff or an unbounded loop.
+func (t Task) newBlocker(n PlanNode, att Attempt) bool {
+	if n.StrategyChanges != maxAutomaticChanges || att.ErrorCode == "" {
+		return false
+	}
+	for i := len(t.Attempts) - 1; i >= 0; i-- {
+		prev := t.Attempts[i]
+		if prev.NodeID != n.ID || prev.ID == att.ID {
+			continue
+		}
+		return prev.State == "failed" && prev.ErrorCode != "" && prev.ErrorCode != att.ErrorCode
+	}
+	return false
+}
+
 // recoverStep decides how a failed work step of a Project goes on: a lost
 // connection is tried again later, then the same worker repairs once, then the
-// approach changes once, and then the owner decides. The lead never does the
-// work itself. It reports whether the step goes on without the owner.
+// approach changes once. A new blocker may go to the lead once more.
+// The lead only advises the worker.
 func (s *Service) recoverStep(ctx context.Context, t *Task, n *PlanNode, att *Attempt, retryLimit int, settings ScopeSettings, stages []Stage, events *[]Event, now time.Time) bool {
 	diag := att.Error
 	if transportFailure(*att) {
@@ -84,11 +118,12 @@ func (s *Service) recoverStep(ctx context.Context, t *Task, n *PlanNode, att *At
 		n.Recovery = "Repairs the last try. " + goesOn(*n)
 		return true
 	}
-	if n.StrategyChanges >= maxStrategyChanges {
+	diagnose := t.newBlocker(*n, *att)
+	if n.StrategyChanges >= maxAutomaticChanges && !diagnose {
 		return false
 	}
 	why := fmt.Sprintf("%s failed %d times: %s", n.Assignee, t.lastTries(n.ID, func(a Attempt) bool { return a.State == "failed" }), capRunes(diag, 1500))
-	if other, choice, ok := s.otherWorker(ctx, t, *n, stages); ok {
+	if other, choice, ok := s.otherWorker(ctx, t, *n, stages); ok && !diagnose {
 		from := n.Assignee
 		pinned := n.Pinned
 		n.reassign(other.ProfileID, stages)
@@ -104,9 +139,13 @@ func (s *Service) recoverStep(ctx context.Context, t *Task, n *PlanNode, att *At
 	if !t.leadAnswers(settings) {
 		return false
 	}
-	// No other worker may do it. The lead finds another way for the same one.
+	// The lead diagnoses the failure without taking over the work.
+	guidance := "Identify the cause from the failed attempt, give concrete repair steps within scope and a check that proves the fix. Keep working changes. Do not weaken checks or permissions."
+	if att.ErrorCode == CodeOutOfScope && strings.Contains(diag, ".npm-cache/") {
+		guidance += " Check whether npm artifacts came from an earlier checkpoint. Keep source edits, exclude only newly generated cache files from the candidate, preserve project files and use npm_config_cache outside the repository. Verify the diff against the project base."
+	}
 	state, code := att.State, att.ErrorCode
-	s.askQuestion(ctx, t, n, att, stepQuestion{Question: why + "\n\nWhat must the worker do differently? Look for the cause before you answer."}, settings, events, now)
+	s.askQuestion(ctx, t, n, att, stepQuestion{Question: why + "\n\nWhat must the worker do differently? " + guidance}, settings, events, now)
 	att.State, att.ErrorCode = state, code
 	d := &t.Decisions[len(t.Decisions)-1]
 	if d.Status != withLead {

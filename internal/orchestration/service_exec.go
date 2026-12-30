@@ -1052,7 +1052,7 @@ func (s *Service) verifyAndCompleteAttempt(
 					status.accept("Lana left out its files, because it changed " + strings.Join(outOfScope, ", "))
 				} else if len(outOfScope) > 0 {
 					status.State = "failed"
-					status.Error = fmt.Sprintf("out-of-scope edits detected: %s", strings.Join(outOfScope, ", "))
+					status.Error = scopeDiagnostic(outOfScope)
 				}
 			}
 		} else if node.Kind == "review" {
