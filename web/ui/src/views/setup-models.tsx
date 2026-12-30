@@ -431,7 +431,7 @@ function ClaudeCodeCard({
         Claude Code is not installed.{" "}
         <a className="link" href={CLAUDE_CODE_DOCS} target="_blank" rel="noreferrer">
           Get Claude Code
-          <Ic name="arrow-up-right" size={12} />
+          <Ic name="external-link" size={12} />
         </a>
       </span>
     );
@@ -629,7 +629,7 @@ function ProviderCard({
   const rejected = errorKind === "rejected";
   const form = connection ? (
     <div className="setup-pc-ok" role="status">
-      <Ic name="circle-check" size={15} />
+      <Ic name="circle-check" size={16} />
       <span className="grow">
         Connected{connection.latencyMs ? " · answered in " + connection.latencyMs + " ms" : ""}. The key is saved to
         secrets.env as {preset.keyEnv} when you finish.
@@ -648,7 +648,7 @@ function ProviderCard({
             Paste it and Lana tests it. It stays on this machine.{" "}
             <a className="link" href={preset.keysUrl} target="_blank" rel="noreferrer">
               Get a key
-              <Ic name="arrow-up-right" size={12} />
+              <Ic name="external-link" size={12} />
             </a>
           </>
         }
@@ -704,7 +704,7 @@ function ProviderCard({
           <div className="setup-key-error-acts">
             <a className="link setup-billing" href={billingUrl(preset)} target="_blank" rel="noreferrer">
               Open {preset.label} billing
-              <Ic name="arrow-up-right" size={12} />
+              <Ic name="external-link" size={12} />
             </a>
             <Button
               size="sm"
@@ -1020,7 +1020,7 @@ export function ConnectStep() {
                     rel="noreferrer"
                   >
                     Show me how
-                    <Ic name="arrow-up-right" size={12} />
+                    <Ic name="external-link" size={12} />
                   </a>
                   <span className="hint">Opens a short guide</span>
                 </div>
@@ -1145,7 +1145,7 @@ export function ConnectStep() {
       ) : null}
 
       <p className="setup-privacy">
-        <Ic name="lock" size={13} />
+        <Ic name="lock" size={14} />
         <span>Lana sends your messages, the files you share, and its own instructions to the service you pick.</span>
       </p>
 

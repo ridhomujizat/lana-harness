@@ -723,7 +723,7 @@ export function Composer(props: ComposerProps) {
       if (s.start > pos) out.push(text.slice(pos, s.start));
       out.push(
         <span key={s.token.id + ":" + s.start} className="wbc-pill">
-          <Ic name="folder" size={11} className="wbc-pill-ic" />
+          <Ic name="folder" size={12} className="wbc-pill-ic" />
           {text.slice(s.start, s.end)}
         </span>,
       );
@@ -801,7 +801,7 @@ export function Composer(props: ComposerProps) {
                   ) : (
                     <>
                       <span className="wbc-att-ic">
-                        <Ic name="file" size={15} />
+                        <Ic name="file" size={16} />
                       </span>
                       <span className="wbc-att-body">
                         <span className="wbc-att-name">{a.name}</span>
@@ -816,7 +816,7 @@ export function Composer(props: ComposerProps) {
                     </>
                   )}
                   <button type="button" className="wbc-att-x" aria-label={"Remove " + a.name} onClick={() => setAttachments((cur) => cur.filter((x) => x.key !== a.key))}>
-                    <Ic name="x" size={11} />
+                    <Ic name="x" size={12} />
                   </button>
                 </div>
               );
@@ -890,7 +890,7 @@ export function Composer(props: ComposerProps) {
       <div className="wbc-toolbar">
         <Anchor open={menu === "attach"}>
           <button type="button" className={"wbc-tool" + (menu === "attach" ? " is-on" : "")} aria-label="Attach" disabled={disabled} onClick={() => setMenu(menu === "attach" ? null : "attach")}>
-            <Ic name="plus" size={15} />
+            <Ic name="plus" size={16} />
           </button>
           <Pop className="wbc-pop-left" width={260}>
             <PopRow
@@ -1006,7 +1006,7 @@ export function Composer(props: ComposerProps) {
               <div className="wbc-pop-sec">Model</div>
               {!agyModels ? (
                 <div className="wbc-pop-wait">
-                  <Ic name="loader" size={13} className="wbc-spin" /> Reading the models from {agent.name}…
+                  <Ic name="loader-circle" size={14} className="wbc-spin" /> Reading the models from {agent.name}…
                 </div>
               ) : (
                 (() => {

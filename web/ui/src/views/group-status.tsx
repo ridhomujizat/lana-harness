@@ -315,7 +315,7 @@ export function groupHeaderChip(
 
 function StateIcon({ state }: { state: GroupMemberState }) {
   if (state === "waiting") {
-    return <Ic name="clock" size={11} />;
+    return <Ic name="clock" size={12} />;
   }
   if (state === "done") {
     return <Ic name="check" size={12} />;

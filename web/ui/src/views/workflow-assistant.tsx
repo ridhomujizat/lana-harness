@@ -5,7 +5,7 @@ import { errorMessage } from "../api/client";
 import type { Agent } from "../api/agents";
 import type { ChatMessage, LockTool, SendAssistantResponse, Workflow } from "../api/workflows";
 import { Ic } from "../ui/icons";
-import { Button, Select } from "../ui/gr8r";
+import { Badge, Button, Select } from "../ui/gr8r";
 import { AgentFace } from "./workflow-common";
 import { displayLabel, useAgentLabel } from "./agent-label";
 import { TEMPLATES } from "./workflow-templates";
@@ -505,7 +505,7 @@ export function WorkflowAssistant({
               {lockTools.map((tool) => (
                 <div key={tool.tool}>
                   <span>{tool.tool}</span>
-                  <span className={"risk r-" + tool.risk}>{tool.risk}</span>
+                  <Badge tone={tool.risk === "admin" ? "red" : tool.risk === "write" ? "amber" : undefined}>{tool.risk}</Badge>
                 </div>
               ))}
             </div>
@@ -639,7 +639,8 @@ export function WorkflowAssistant({
                 type="button"
                 className="wf-send stop"
                 aria-label="Stop"
-                title="Stop the turn"
+                data-tip="Stop the turn"
+                data-tip-pos="top"
                 disabled={live.cancelling}
                 onClick={() => void live.cancel()}
               >
@@ -650,6 +651,8 @@ export function WorkflowAssistant({
                 type="button"
                 className="wf-send"
                 aria-label="Send"
+                data-tip="Send"
+                data-tip-pos="top"
                 disabled={busy || sending || (!text.trim() && attachmentDraft.items.length === 0)}
                 onClick={() => void send()}
               >

@@ -14,7 +14,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 24px;
+  padding: 16px 24px;
 }
 .brand {
   display: flex;
@@ -57,7 +57,7 @@
 .or {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   color: var(--text-3);
   font-size: var(--fs-xs);
 }
@@ -75,7 +75,7 @@
 }
 .social .btn {
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
 }
 .glyph-g,
 .glyph-m,
@@ -84,11 +84,11 @@
   height: 16px;
   display: inline-grid;
   place-items: center;
-  font-weight: 700;
-  font-size: 13px;
+  font-weight: 600;
+  font-size: var(--fs-sm);
 }
 .link {
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 500;
 }
 .link:hover {
@@ -107,7 +107,7 @@
 .strength i {
   flex: 1;
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--surface-3);
 }
 .strength i.on {
@@ -125,7 +125,7 @@
 .steps i {
   width: 28px;
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--border-strong);
   transition: background 0.2s;
 }
@@ -140,7 +140,7 @@
 .opt {
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
-  padding: 14px 12px;
+  padding: 12px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -155,14 +155,14 @@
   border-color: var(--border-strong);
 }
 .opt.on {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent-ink);
+  box-shadow: var(--ring);
 }
 .opt .i {
   color: var(--text-2);
 }
 .opt.on .i {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .opt b {
   font-weight: 500;
@@ -194,8 +194,8 @@
   background: var(--surface-2);
 }
 .iconpick button.on {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
   background: var(--accent-soft);
 }
 
@@ -209,7 +209,7 @@
   margin: 0 0 12px;
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 8px;
 }
 .ds-sec > h2 span {
   font-size: var(--fs-xs);
@@ -219,7 +219,7 @@
 .ds-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 .ds-tok {
   border: 1px solid var(--border);
@@ -239,12 +239,12 @@
 }
 .ds-tok .n code {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   color: var(--text-3);
 }
 .ds-row {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   align-items: center;
   flex-wrap: wrap;
   padding: 12px;
@@ -268,7 +268,7 @@
   background: color-mix(in srgb, var(--accent) 78%, var(--text)) !important;
 }
 .state-focus {
-  outline: 2px solid var(--accent) !important;
+  outline: 2px solid var(--focus) !important;
   outline-offset: 1px;
 }
 .states-grid {

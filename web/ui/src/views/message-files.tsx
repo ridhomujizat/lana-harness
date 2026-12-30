@@ -753,12 +753,12 @@ export function ImageViewer({
             Open original
           </a>
           <a className="iv-btn iv-btn-text" href={src} download={image.name} aria-label={"Download " + image.name}>
-            <Ic name="download" size={15} />
+            <Ic name="download" size={16} />
             <span className="iv-btn-label">Download</span>
           </a>
           </>}
           <button ref={closeRef} type="button" className="iv-btn iv-close" aria-label="Close" onClick={onClose}>
-            <Ic name="x" size={18} />
+            <Ic name="x" size={20} />
           </button>
         </div>
       </div>
@@ -776,7 +776,7 @@ export function ImageViewer({
             disabled={index === 0}
             onClick={() => onMove(index - 1)}
           >
-            <Ic name="chevron-left" size={22} />
+            <Ic name="chevron-left" size={20} />
           </button>
         ) : null}
         {gallery?.body ?? <ZoomImage
@@ -796,7 +796,7 @@ export function ImageViewer({
             disabled={index >= images.length - 1}
             onClick={() => onMove(index + 1)}
           >
-            <Ic name="chevron-right" size={22} />
+            <Ic name="chevron-right" size={20} />
           </button>
         ) : null}
       </div>

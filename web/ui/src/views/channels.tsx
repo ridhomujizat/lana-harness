@@ -229,7 +229,7 @@ function ErrorAlert({
 }) {
   return (
     <div className="alert danger" role="alert">
-      <Ic name="circle-alert" size={15} />
+      <Ic name="circle-alert" size={16} />
       <div className="grow">
         <p className="chan-alert-msg">{message}</p>
         <DetailsList details={details || []} />
@@ -509,7 +509,7 @@ export function ChannelsPage() {
           />
 
           <ChannelRow
-            tile={<Ic name="terminal" size={20} />}
+            tile={<Ic name="square-terminal" size={20} />}
             title="CLI"
             badge={<Badge>Built in</Badge>}
             meta="lana chat in your terminal"
@@ -1241,14 +1241,10 @@ export function TelegramPage() {
   if (status === "loading") {
     return (
       <main id="main" className="page channels-page channels-detail">
-        <header className="ph">
-          <div>
-            <a className="chan-back" href="#/channels">
-              <Ic name="arrow-left" size={14} />
-              Channels
-            </a>
-          </div>
-        </header>
+        <a className="chan-back" href="#/channels">
+          <Ic name="arrow-left" size={14} />
+          Channels
+        </a>
         <div className="panel chan-loading" aria-busy="true">
           <span className="sr">Loading Telegram…</span>
           <Skeleton width={160} height={14} />
@@ -1263,12 +1259,12 @@ export function TelegramPage() {
   if (status === "error" || !telegram) {
     return (
       <main id="main" className="page channels-page channels-detail">
+        <a className="chan-back" href="#/channels">
+          <Ic name="arrow-left" size={14} />
+          Channels
+        </a>
         <header className="ph">
           <div>
-            <a className="chan-back" href="#/channels">
-              <Ic name="arrow-left" size={14} />
-              Channels
-            </a>
             <h1>Telegram</h1>
           </div>
           <div className="acts">
@@ -1306,12 +1302,12 @@ export function TelegramPage() {
 
   return (
     <main id="main" className="page channels-page channels-detail">
+      <a className="chan-back" href="#/channels">
+        <Ic name="arrow-left" size={14} />
+        Channels
+      </a>
       <header className="ph">
         <div>
-          <a className="chan-back" href="#/channels">
-            <Ic name="arrow-left" size={14} />
-            Channels
-          </a>
           <div className="chan-ph-title">
             <h1>Telegram</h1>
             <Badge tone={state.tone} dot>
@@ -1344,7 +1340,7 @@ export function TelegramPage() {
         <div className="chan-notice" role="status" aria-live="polite">
           {notice ? (
             <div className="alert ok">
-              <Ic name="circle-check" size={15} />
+              <Ic name="circle-check" size={16} />
               <span>{notice}</span>
             </div>
           ) : null}
@@ -1357,7 +1353,7 @@ export function TelegramPage() {
         {connected && !showSteps ? (
           <Panel
             className="chan-connected"
-            title="Connected"
+            title={"Connected to " + (botUsername ? "@" + botUsername : "your bot")}
             actions={
               <Button
                 size="sm"
@@ -1368,9 +1364,6 @@ export function TelegramPage() {
               </Button>
             }
           >
-            <p className="chan-connected-name">
-              Connected to {botUsername ? "@" + botUsername : "your bot"}
-            </p>
             <p className="chan-connected-text" role="status" aria-live="polite">
               {connectedText(botUsername, label(activeAgent))}
             </p>
@@ -1491,7 +1484,7 @@ export function TelegramPage() {
                 </p>
                 <div className="chan-step-actions">
                   <Button
-                    variant="primary"
+                    variant={connected ? "secondary" : "primary"}
                     disabled={!tokenDone || discovering}
                     onClick={findChats}
                   >
@@ -1613,7 +1606,7 @@ export function TelegramPage() {
                 ) : null}
                 {restartFallback ? (
                   <div className="alert warn">
-                    <Ic name="triangle-alert" size={15} />
+                    <Ic name="triangle-alert" size={16} />
                     <span className="grow">Restart lana to finish</span>
                     <Button
                       size="sm"
@@ -1633,24 +1626,26 @@ export function TelegramPage() {
 
         <section className="sblock">
           <h2>Status</h2>
-          <div className="srow">
-            <div>
-              <div className="t">Enabled</div>
-              <div className="d">
-                Saved with this page. A daemon restart applies the change.
+          <div className="panel chan-panel">
+            <div className="srow">
+              <div>
+                <div className="t">Enabled</div>
+                <div className="d">
+                  Saved with this page. A daemon restart applies the change.
+                </div>
+              </div>
+              <div className="row">
+                <span className="chan-switch-label">{enabled ? "On" : "Off"}</span>
+                <Toggle
+                  aria-label="Telegram on"
+                  checked={enabled}
+                  disabled={saving || (zeroChats && !enabled)}
+                  onChange={setEnabled}
+                />
               </div>
             </div>
-            <div className="row">
-              <span className="chan-switch-label">{enabled ? "On" : "Off"}</span>
-              <Toggle
-                aria-label="Telegram on"
-                checked={enabled}
-                disabled={saving || (zeroChats && !enabled)}
-                onChange={setEnabled}
-              />
-            </div>
           </div>
-          <p className={zeroChats ? "hint chan-hint-warn" : "hint"}>
+          <p className={zeroChats ? "hint chan-section-hint chan-hint-warn" : "hint chan-section-hint"}>
             {zeroChats
               ? "Add a chat first before you turn Telegram on."
               : "Telegram polls for new messages while the daemon runs."}
@@ -1662,7 +1657,7 @@ export function TelegramPage() {
           <Panel bodyClassName="chan-advanced-body">
             <details className="chan-advanced" ref={advancedRef}>
               <summary className="chan-advanced-summary">
-                <Ic name="chevron-right" size={15} />
+                <Ic name="chevron-right" size={16} />
                 <span>Token variable and API base</span>
               </summary>
               <div className="chan-advanced-in">

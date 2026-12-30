@@ -10,8 +10,8 @@
   margin-bottom: 8px;
   padding: 16px 12px 12px;
   border: 0;
-  border-radius: var(--radius-lg);
-  background: var(--bg-primary);
+  border-radius: var(--r-lg);
+  background: var(--surface);
   box-shadow: var(--shadow-card);
   animation: riseIn 0.3s var(--ease) both;
 }
@@ -37,24 +37,24 @@
 
 .question-header {
   margin: 0;
-  color: var(--text-tertiary);
-  font-size: 12px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 18px;
 }
 
 .question-title {
   margin: 0;
-  color: var(--text-primary);
-  font-size: var(--font-size-section);
+  color: var(--text);
+  font-size: var(--fs-lg);
   font-weight: 600;
   line-height: var(--line-height-section);
 }
 
 .question-hint {
   margin: 0;
-  color: var(--text-tertiary);
-  font-size: var(--font-size-sm);
+  color: var(--text-3);
+  font-size: var(--fs-sm);
   font-weight: 400;
   line-height: var(--line-height-sm);
 }
@@ -67,8 +67,8 @@
 }
 
 .question-progress {
-  color: var(--text-tertiary);
-  font-size: var(--font-size-xs);
+  color: var(--text-3);
+  font-size: var(--fs-xs);
   font-weight: 500;
   line-height: var(--line-height-sm);
   white-space: nowrap;
@@ -82,8 +82,9 @@
   height: 28px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
   background: transparent;
+  color: var(--text-2);
   cursor: pointer;
   transition:
     background var(--dur),
@@ -92,16 +93,12 @@
 
 .question-icon-button:hover {
   background: var(--surface-2);
+  color: var(--text);
 }
 
 .question-icon-button:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-
-.question-icon {
-  width: 20px;
-  height: 20px;
 }
 
 .question-close {
@@ -126,8 +123,8 @@
   align-items: flex-start;
   gap: 12px;
   padding: 12px;
-  border-radius: var(--radius-lg);
-  background: var(--bg-primary);
+  border-radius: var(--r-lg);
+  background: var(--surface);
   cursor: pointer;
   transition:
     background var(--dur),
@@ -159,7 +156,6 @@
 
 .question-option:has(.question-option-input:checked) {
   background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent-line);
 }
 
 .question-option.is-static {
@@ -167,7 +163,7 @@
 }
 
 .question-options-single .question-option.is-static:hover {
-  background: var(--bg-primary);
+  background: var(--surface);
 }
 
 .question-options-multi .question-option.is-static:hover {
@@ -203,11 +199,11 @@
   justify-content: center;
   width: 28px;
   height: 28px;
-  border: 1px solid var(--border-secondary);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   background: var(--surface-2);
-  color: var(--text-tertiary);
-  font-size: var(--font-size-sm);
+  color: var(--text-3);
+  font-size: var(--fs-sm);
   font-weight: 500;
   line-height: var(--line-height-sm);
   transition:
@@ -217,7 +213,7 @@
 }
 
 .question-option:hover .question-key {
-  background: var(--bg-primary);
+  background: var(--surface);
 }
 
 .question-option-input:checked + .question-key {
@@ -232,8 +228,6 @@
 
 .question-check-icon {
   display: none;
-  width: 12px;
-  height: 10px;
 }
 
 .question-option-input:checked + .question-key .question-number {
@@ -253,15 +247,15 @@
 }
 
 .question-option-label {
-  color: var(--text-primary);
-  font-size: var(--font-size-body);
+  color: var(--text);
+  font-size: var(--fs);
   font-weight: 600;
   line-height: var(--line-height-body);
 }
 
 .question-option-description {
-  color: var(--text-tertiary);
-  font-size: var(--font-size-sm);
+  color: var(--text-3);
+  font-size: var(--fs-sm);
   font-weight: 400;
   line-height: var(--line-height-sm);
 }
@@ -269,8 +263,8 @@
 .question-error {
   margin: 0;
   padding: 0 12px;
-  color: var(--text-error-primary);
-  font-size: var(--font-size-sm);
+  color: var(--red);
+  font-size: var(--fs-sm);
   font-weight: 500;
   line-height: var(--line-height-sm);
 }
@@ -280,7 +274,7 @@
   align-items: center;
   gap: 12px;
   padding: 8px 8px 8px 12px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--r-lg);
   background: var(--surface-2);
 }
 
@@ -301,10 +295,10 @@
   min-width: 0;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
   background: transparent;
-  color: var(--text-placeholder);
-  font-size: var(--font-size-body);
+  color: var(--text-4);
+  font-size: var(--fs);
   line-height: var(--line-height-body);
   text-align: left;
   cursor: pointer;
@@ -322,10 +316,10 @@
   justify-content: center;
   width: 28px;
   height: 28px;
-  border: 1px solid var(--border-secondary);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-3);
 }
 
 .question-else-label {
@@ -335,7 +329,7 @@
 }
 
 .question-else-label.is-filled {
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .question-else-input {
@@ -343,15 +337,15 @@
   min-width: 0;
   padding: 2px 0;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--r-xs);
   background: transparent;
-  color: var(--text-primary);
-  font-size: var(--font-size-body);
+  color: var(--text);
+  font-size: var(--fs);
   line-height: var(--line-height-body);
 }
 
 .question-else-input::placeholder {
-  color: var(--text-placeholder);
+  color: var(--text-4);
 }
 
 /* The input sits in its own box; the caret is the focus cue. */
@@ -378,17 +372,17 @@
   align-items: center;
   gap: 8px;
   margin: 0;
-  padding: 10px 12px;
-  border-radius: var(--radius-lg);
+  padding: 8px 12px;
+  border-radius: var(--r-lg);
   background: var(--surface-2);
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
   font-weight: 500;
   line-height: var(--line-height-sm);
 }
 
 .question-card button:focus-visible {
-  outline: 3px solid var(--focus-ring);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 

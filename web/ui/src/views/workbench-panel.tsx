@@ -181,7 +181,7 @@ function SpaceSection(props: {
   const open = !foldable || (chosen ?? props.openByDefault);
   const heading = (
     <>
-      {props.laptop ? <Ic name="laptop" size={13} className="wbp-remote-ic" /> : null}
+      {props.laptop ? <Ic name="laptop" size={14} className="wbp-remote-ic" /> : null}
       <span className="wbp-trunc">{name}</span>
     </>
   );
@@ -199,7 +199,7 @@ function SpaceSection(props: {
             }}
           >
             {heading}
-            <Ic name="chevron-down" size={13} className="wbp-fold-chev" />
+            <Ic name="chevron-down" size={14} className="wbp-fold-chev" />
             {open ? null : (
               <>
                 {props.blocked ? <i className="wbp-dot" aria-label="Needs you" /> : null}
@@ -284,9 +284,9 @@ function Mosaic({ spaces, size = 22 }: { spaces: WbSpace[]; size?: number }) {
 function StateGlyph({ status }: { status: Status }) {
   const label = status === "blocked" ? "Needs you" : STATUS_LABEL[status];
   let glyph: ReactNode;
-  if (status === "working") glyph = <Ic name="loader-circle" size={15} className="wbp-spin" />;
-  else if (status === "done") glyph = <Ic name="circle-check" size={15} />;
-  else if (status === "exited") glyph = <Ic name="circle-x" size={15} />;
+  if (status === "working") glyph = <Ic name="loader-circle" size={16} className="wbp-spin" />;
+  else if (status === "done") glyph = <Ic name="circle-check" size={16} />;
+  else if (status === "exited") glyph = <Ic name="circle-x" size={16} />;
   else if (status === "blocked") glyph = <i className="wbp-dot" />;
   else glyph = <i className="wbp-ring" />;
   return (
@@ -823,7 +823,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
           data-tip="Space actions"
           onClick={(e) => menuOf(e.currentTarget)}
         >
-          <Ic name="ellipsis" size={15} />
+          <Ic name="ellipsis" size={16} />
         </button>
       </div>
     );
@@ -950,7 +950,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
           ) : offlineRemote ? (
             <LaptopChip name={offlineRemote.deviceName} />
           ) : null}
-          <Ic name="chevrons-up-down" size={15} className="wbp-switcher-chev" />
+          <Ic name="chevrons-up-down" size={16} className="wbp-switcher-chev" />
         </button>
         {scope === "all" ? (
           <button
@@ -963,7 +963,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
             data-tip="Group"
             onClick={() => setGroupMenu((o) => !o)}
           >
-            <Ic name="list-filter" size={15} />
+            <Ic name="list-filter" size={16} />
           </button>
         ) : null}
         </div>
@@ -983,7 +983,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
                 </span>
               }
             >
-              <Mosaic spaces={layout.spaces} size={18} />
+              <Mosaic spaces={layout.spaces} size={16} />
               <span className="wbp-mi-text">
                 <span>All spaces</span>
                 <span className="wbp-mi-sub">Every agent and terminal</span>
@@ -1019,7 +1019,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
                     </span>
                   }
                 >
-                  <SpaceTile space={sp} label={label(sp)} size={18} letterSize={9} className="wbp-tile" device="" />
+                  <SpaceTile space={sp} label={label(sp)} size={16} letterSize={9} className="wbp-tile" device="" />
                   <span className="wbp-mi-text">
                     <span>{label(sp)}</span>
                   </span>
@@ -1058,7 +1058,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
                         </span>
                       }
                     >
-                      <SpaceTile space={sp} label={spName} size={18} letterSize={9} className="wbp-tile" device={dev.deviceId} />
+                      <SpaceTile space={sp} label={spName} size={16} letterSize={9} className="wbp-tile" device={dev.deviceId} />
                       <span className="wbp-mi-text">
                         <span>{spName}</span>
                       </span>
@@ -1079,7 +1079,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
             </MenuItem>
             {props.onManageSpaces ? (
               <MenuItem
-                icon="settings-2"
+                icon="settings"
                 onClick={() => {
                   setMenuOpen(false);
                   props.onManageSpaces?.();
@@ -1210,7 +1210,7 @@ export function WorkbenchPanel(props: WorkbenchPanelProps): JSX.Element {
             data-tip={props.soundOn ? "Sound on" : "Sound off"}
             onClick={props.onToggleSound}
           >
-            <Ic name={props.soundOn ? "bell-ring" : "bell-off"} size={15} />
+            <Ic name={props.soundOn ? "bell-ring" : "bell-off"} size={16} />
           </button>
           {props.onCollapse ? (
             <button type="button" className="wb-icon-btn" aria-label="Hide panel" data-tip="Hide panel" onClick={props.onCollapse}>

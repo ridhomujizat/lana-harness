@@ -237,7 +237,7 @@ function StepIcon({ state }: { state: StepState }) {
           : "circle-dashed";
   return (
     <span className={"remote-step-ic " + state} aria-hidden="true">
-      <Ic name={icon} size={13} />
+      <Ic name={icon} size={14} />
     </span>
   );
 }
@@ -463,7 +463,7 @@ export function SettingsRemotePage() {
                     }
                     aria-hidden="true"
                   >
-                    <Ic name="smartphone" size={18} />
+                    <Ic name="smartphone" size={20} />
                   </span>
                   <div className="settings-row-stack">
                     <div id="remote-state-title" className="settings-daemon-title remote-state">
@@ -562,7 +562,7 @@ export function SettingsRemotePage() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    icon="rotate-cw"
+                    icon="refresh-cw"
                     disabled={busy}
                     onClick={() => void run("Checking…", async () => {
                       await load();
@@ -691,7 +691,7 @@ export function SettingsRemotePage() {
                         className={"remote-device-ic" + (row.remote ? " is-remote" : "")}
                         aria-hidden="true"
                       >
-                        <Ic name={row.remote ? "smartphone" : "laptop"} size={15} />
+                        <Ic name={row.remote ? "smartphone" : "laptop"} size={16} />
                       </span>
                       <div className="grow" role="cell">
                         <div className="t">

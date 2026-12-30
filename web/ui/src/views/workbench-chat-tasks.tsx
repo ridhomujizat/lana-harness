@@ -28,10 +28,10 @@ function elapsed(from?: string, to?: string): string {
 }
 
 function StatusIcon({ status }: { status: string }) {
-  if (status === "running") return <Ic name="loader" size={13} className="wbc-spin wbc-st-running" />;
-  if (status === "completed") return <Ic name="check" size={13} className="wbc-st-done" />;
+  if (status === "running") return <Ic name="loader-circle" size={14} className="wbc-spin wbc-st-running" />;
+  if (status === "completed") return <Ic name="check" size={14} className="wbc-st-done" />;
   if (status === "killed") return <Ic name="square" size={12} className="wbc-st-killed" />;
-  return <Ic name="x" size={13} className="wbc-st-failed" />;
+  return <Ic name="x" size={14} className="wbc-st-failed" />;
 }
 
 /* The steps of a subagent, from its own transcript. */
@@ -49,7 +49,7 @@ function AgentSteps({ detail }: { detail: ChatAgentDetail }) {
           {tools.slice(-40).map((t) => (
             <div key={t.id} className="wbc-agent-step">
               <span className={"wbc-tool-st st-" + (t.status || "running")}>
-                {t.status === "done" ? <Ic name="check" size={12} /> : t.status === "error" ? <Ic name="x" size={12} /> : <Ic name="loader" size={12} />}
+                {t.status === "done" ? <Ic name="check" size={12} /> : t.status === "error" ? <Ic name="x" size={12} /> : <Ic name="loader-circle" size={12} />}
               </span>
               <span className="wbc-verb">{t.summary?.verb || t.name}</span>
               <span className="wbc-target">{t.summary?.target || ""}</span>
@@ -114,7 +114,7 @@ export function SubagentRow({ item }: { item: ChatItem }) {
         <span className="wbc-tool-st">
           <StatusIcon status={status} />
         </span>
-        <Ic name="bot" size={13} className="wbc-agent-ic" />
+        <Ic name="bot" size={14} className="wbc-agent-ic" />
         <span className="wbc-agent-type">{type}</span>
         <span className="wbc-target wbc-agent-title">{title}</span>
         <span className="wb-spacer" />
@@ -166,19 +166,19 @@ export function BackgroundTray({ tasks }: { tasks: ChatTask[] }) {
   return (
     <div className={"wbc-tray" + (expanded ? " is-open" : "")}>
       <button type="button" className="wbc-tray-head" onClick={() => setOpen(!expanded)} aria-expanded={expanded}>
-        {running.length ? <Ic name="loader" size={13} className="wbc-spin wbc-st-running" /> : <Ic name="layers" size={13} />}
+        {running.length ? <Ic name="loader-circle" size={14} className="wbc-spin wbc-st-running" /> : <Ic name="layers" size={14} />}
         <span className="wbc-tray-title">{running.length ? parts.join(" · ") + " running" : "Background"}</span>
         {done ? <span className="wbc-tray-sub">{done} done</span> : null}
         {!expanded && running[0] ? <span className="wbc-tray-peek">{running[running.length - 1]!.title}</span> : null}
         <span className="wb-spacer" />
-        <Ic name={expanded ? "chevron-down" : "chevron-up"} size={13} />
+        <Ic name={expanded ? "chevron-down" : "chevron-up"} size={14} />
       </button>
       {expanded ? (
         <div className="wbc-tray-list">
           {list.map((t) => (
             <div key={t.id} className={"wbc-bg-row" + (t.status === "running" ? "" : " is-done")}>
               <StatusIcon status={t.status} />
-              <Ic name={t.kind === "agent" ? "bot" : "square-terminal"} size={13} className="wbc-bg-kind" />
+              <Ic name={t.kind === "agent" ? "bot" : "square-terminal"} size={14} className="wbc-bg-kind" />
               <span className="wbc-bg-text">
                 <span className="wbc-bg-title">
                   {t.agent_type ? <em>{t.agent_type}</em> : null}

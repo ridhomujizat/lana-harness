@@ -13,7 +13,7 @@
   flex: 0 0 300px;
   height: 100%;
   min-height: 0;
-  padding: 14px 12px;
+  padding: 12px;
   border-right: 1px solid var(--border);
   background: var(--surface);
 }
@@ -32,13 +32,16 @@
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
+  width: 26px;
+  height: 26px;
+  margin-left: -4px;
+  border-radius: var(--r-sm);
   color: var(--text-3);
   text-decoration: none;
 }
 
 .pcv .pcv-back-btn:hover {
+  background: var(--surface-2);
   color: var(--text);
 }
 
@@ -47,7 +50,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs);
   font-weight: 600;
   line-height: 1.3;
   text-overflow: ellipsis;
@@ -61,7 +64,7 @@
   flex: 0 0 auto;
   width: 26px;
   height: 26px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--text-2);
@@ -77,21 +80,22 @@
   display: flex;
   gap: 2px;
   padding: 0;
-  border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 -1px 0 var(--border);
   flex-shrink: 0;
-  overflow: visible;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .pcv .pcv-tab {
   display: inline-flex;
   align-items: center;
-  padding: 7px;
-  margin-bottom: -1px;
+  padding: 8px 6px;
   border-bottom: 2px solid transparent;
   border-radius: 0;
   background: transparent;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -104,14 +108,13 @@
 .pcv .pcv-tab.is-on {
   background: transparent;
   color: var(--text);
-  font-weight: 500;
   border-bottom-color: var(--text);
 }
 
 .pcv .pcv-chats {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -129,10 +132,10 @@
   display: flex;
   align-items: baseline;
   gap: 4px;
-  padding: 4px 2px 0;
-  font-size: 12px;
+  padding: 0 8px 4px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
-  letter-spacing: 0.2px;
+  letter-spacing: 0.06em;
   line-height: 1.4;
   text-transform: uppercase;
 }
@@ -161,7 +164,7 @@
   min-width: 0;
   padding: 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r);
   color: var(--text);
   text-decoration: none;
 }
@@ -171,7 +174,7 @@
 }
 
 .pcv .pcv-chat.is-on {
-  background: var(--surface-3);
+  background: var(--accent-soft);
 }
 
 .pcv .pcv-chat-av {
@@ -207,7 +210,7 @@
 .pcv .pcv-chat-title {
   overflow: hidden;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   line-height: 1.3;
   text-overflow: ellipsis;
@@ -217,7 +220,7 @@
 .pcv .pcv-chat-agent {
   overflow: hidden;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -226,13 +229,13 @@
 .pcv .pcv-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex: 0 0 auto;
-  padding: 2px 7px;
-  border-radius: 5px;
-  font-size: 11px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-xs);
   font-weight: 500;
-  line-height: 1.35;
   white-space: nowrap;
 }
 
@@ -254,7 +257,7 @@
 
 .pcv .pcv-chip.working {
   color: var(--violet);
-  background: var(--violet-soft, color-mix(in srgb, var(--violet) 11%, transparent));
+  background: color-mix(in srgb, var(--violet) 11%, transparent);
 }
 
 .pcv .pcv-chip.working .pcv-chip-dot {
@@ -352,7 +355,7 @@
   }
 
   .pcv .pcv-back:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
 }
@@ -367,6 +370,12 @@
   border-radius: 0;
   background: none;
   box-shadow: none;
+}
+
+.pj-composer-error {
+  margin: 0;
+  color: var(--red);
+  font-size: var(--fs-xs);
 }
 
 .pj-composer .gc-chat-chip .pj-agent-av {

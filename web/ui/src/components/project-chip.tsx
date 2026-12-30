@@ -6,7 +6,7 @@ import "../styles/pages/devices.css";
 export function ProjectChip({ name, href }: { name: string; href?: string }) {
   const body = (
     <>
-      <Ic name="folder" size={11} />
+      <Ic name="folder" size={12} />
       <span data-tip-compact={name}>{name}</span>
     </>
   );

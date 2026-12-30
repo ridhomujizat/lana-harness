@@ -216,7 +216,7 @@ export function ManageSpacesDialog(props: ManageSpacesProps) {
             data-tip={sp.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
             onClick={() => props.onPin(sp.id, !sp.pinned)}
           >
-            <Ic name={sp.pinned ? "pin-off" : "pin"} size={15} />
+            <Ic name={sp.pinned ? "pin-off" : "pin"} size={16} />
           </button>
         )}
         {current ? null : (
@@ -230,7 +230,7 @@ export function ManageSpacesDialog(props: ManageSpacesProps) {
               props.onClose();
             }}
           >
-            <Ic name="arrow-right" size={15} />
+            <Ic name="arrow-right" size={16} />
           </button>
         )}
         <button
@@ -240,7 +240,7 @@ export function ManageSpacesDialog(props: ManageSpacesProps) {
           data-tip="Close space"
           onClick={() => askClose([key])}
         >
-          <Ic name="trash" size={15} />
+          <Ic name="trash-2" size={16} />
         </button>
       </span>
     </li>

@@ -33,7 +33,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 5px 6px;
+  padding: 4px 6px;
   border-radius: var(--r-sm);
   text-align: left;
   transition: background var(--dur);
@@ -44,10 +44,10 @@
 .ws-logo {
   width: 22px;
   height: 22px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   display: grid;
   place-items: center;
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   color: #fff;
   background: var(--c, #3a3934);
@@ -87,7 +87,7 @@ svg.logo {
   display: none;
 }
 .sgroup {
-  margin-top: 14px;
+  margin-top: 16px;
 }
 .sgroup-h {
   display: flex;
@@ -111,14 +111,14 @@ svg.logo {
 .sitem {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   width: 100%;
   height: var(--side-row);
   padding: 0 8px;
   border-radius: var(--r-sm);
   color: var(--text-2);
   font-size: var(--fs);
-  font-weight: 450;
+  font-weight: 400;
   text-align: left;
   transition:
     background var(--dur),
@@ -164,7 +164,7 @@ svg.logo {
 .sitem .ct.dotc {
   min-width: 16px;
   height: 16px;
-  border-radius: 8px;
+  border-radius: var(--r-full);
   background: var(--accent);
   color: var(--on-accent);
   display: grid;
@@ -175,7 +175,7 @@ svg.logo {
 .sitem .pico {
   width: 18px;
   height: 18px;
-  border-radius: 5px;
+  border-radius: var(--r-xs);
   display: grid;
   place-items: center;
   background: color-mix(in srgb, var(--c) 16%, transparent);
@@ -217,14 +217,14 @@ svg.logo {
   right: 6px;
   top: -1px;
   height: 2px;
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--accent);
 }
 .sitem.dragging {
   opacity: 0.4;
 }
 .sub {
-  padding-left: 14px;
+  padding-left: 16px;
   margin-left: 8px;
   border-left: 1px solid var(--border);
   display: none;
@@ -261,13 +261,13 @@ svg.logo {
   display: none !important;
 }
 .collapsed .sgroup {
-  margin-top: 10px;
-  padding-top: 10px;
+  margin-top: 8px;
+  padding-top: 8px;
   border-top: 1px solid var(--border);
 }
 .collapsed .ws {
   justify-content: center;
-  padding: 5px 0;
+  padding: 4px 0;
 }
 
 .main {
@@ -299,7 +299,7 @@ svg.logo {
 }
 /* No padding or hover fill: the first crumb starts exactly on the content gutter; hover is shown with colour only. */
 .crumbs button {
-  padding: 3px 0;
+  padding: 4px 0;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
@@ -315,14 +315,14 @@ svg.logo {
 }
 .crumbs .sep {
   color: var(--text-4);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 .topsearch {
   display: flex;
   align-items: center;
   gap: 8px;
   height: var(--h-sm);
-  padding: 0 6px 0 9px;
+  padding: 0 6px 0 8px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border);
   color: var(--text-3);
@@ -357,18 +357,23 @@ svg.logo {
 .drawer:focus {
   outline: none;
 }
-/* Content pages with a max width sit centred in the main area; full-bleed views use .page.flush. */
+/* Every page starts on the gutter, under the breadcrumb, so the title does not
+   move when the owner changes page. Lists and dashboards take --page-w, forms
+   and detail pages .page-form, text .page-read; full-bleed views .page.flush. */
 .page {
-  max-width: 1160px;
-  margin: 0 auto;
-  padding: 28px var(--gutter) 72px;
+  max-width: var(--page-w);
+  margin: 0;
+  padding: var(--page-top) var(--gutter) var(--page-bottom);
+}
+.page.page-form {
+  max-width: var(--page-w-form);
+}
+.page.page-read {
+  max-width: var(--page-w-read);
 }
 .page.flush > .ph {
   padding: 24px var(--gutter) 12px;
   margin: 0;
-}
-.page.wide {
-  max-width: none;
 }
 .page.flush {
   padding: 0;
@@ -429,7 +434,7 @@ h3.sub {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 14px;
+  padding: 8px 16px;
   background: var(--amber-soft);
   color: var(--text);
   font-size: var(--fs-sm);

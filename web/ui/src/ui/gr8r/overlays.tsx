@@ -202,7 +202,7 @@ export function MenuItem({
       className={cn("mi", danger && "danger", className)}
       {...rest}
     >
-      {icon ? <Ic name={icon} size={15} /> : null}
+      {icon ? <Ic name={icon} size={16} /> : null}
       <span className="trunc">{children}</span>
       {kbd ? (
         <span className="r">

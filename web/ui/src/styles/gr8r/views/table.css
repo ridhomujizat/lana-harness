@@ -18,22 +18,21 @@ table.tbl {
   position: sticky;
   top: 0;
   z-index: 3;
-  background: var(--surface);
+  background: var(--sunken);
   height: 34px;
   text-align: left;
   font-weight: 500;
-  color: var(--text-2);
+  color: var(--text-3);
   font-size: var(--fs-xs);
   border-bottom: 1px solid var(--border);
-  border-right: 1px solid var(--divider);
-  padding: 0 10px;
+  padding: 0 12px;
   white-space: nowrap;
   user-select: none;
 }
 .tbl th .thi {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   cursor: pointer;
   overflow: hidden;
 }
@@ -56,8 +55,7 @@ table.tbl {
 .tbl td {
   height: 36px;
   border-bottom: 1px solid var(--divider);
-  border-right: 1px solid var(--divider);
-  padding: 0 10px;
+  padding: 0 12px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -67,7 +65,7 @@ table.tbl {
   background: var(--surface-2);
 }
 .tbl td.editing {
-  box-shadow: inset 0 0 0 2px var(--accent);
+  box-shadow: inset 0 0 0 2px var(--accent-ink);
   background: var(--surface) !important;
 }
 .tbl td.editing input {
@@ -98,9 +96,9 @@ table.tbl {
 }
 .tbl .depchip {
   font-family: var(--mono);
-  font-size: 11px;
-  padding: 1px 5px;
-  border-radius: 4px;
+  font-size: var(--fs-2xs);
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
   background: var(--surface-3);
   color: var(--text-2);
   margin-right: 4px;

@@ -151,7 +151,7 @@ export function ProviderModelsPanel({ provider, title }: { provider: string; tit
         {list === null && !error ? <div className="home-empty">Loading models…</div> : null}
         {list && list.fetch_error ? (
           <div className="alert warn rt-fetch-error" role="status">
-            <Ic name="triangle-alert" size={15} />
+            <Ic name="triangle-alert" size={16} />
             <p className="grow">
               Could not fetch the provider's model list: {list.fetch_error}. Showing the built-in
               catalog.
@@ -194,7 +194,7 @@ export function ProviderModelsPanel({ provider, title }: { provider: string; tit
                     <td>{model.thinking ? "Yes" : "No"}</td>
                     <td className="is-num num">{priceText(model)}</td>
                     <td>
-                      <Badge tone={model.source === "provider" ? "accent" : "gray"}>
+                      <Badge tone="gray">
                         {SOURCE_LABELS[model.source] || model.source || DASH}
                       </Badge>
                     </td>

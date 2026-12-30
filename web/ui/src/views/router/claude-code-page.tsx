@@ -303,7 +303,7 @@ function accountItem(props: AccountRowProps): OrderItem {
     ),
     rowActions:
       !account.logged_in && !running ? (
-        <Button size="sm" variant="primary" icon="log-in" className="rt-acct-signin" disabled={busy} onClick={props.onSignIn}>
+        <Button size="sm" variant="secondary" icon="log-in" className="rt-acct-signin" disabled={busy} onClick={props.onSignIn}>
           {SIGN_IN_BUTTON}
         </Button>
       ) : null,
@@ -1128,12 +1128,11 @@ export function ClaudeCodeDetail() {
           </div>
         </div>
         <div className="rt-dh-acts">
-          <Button variant="secondary" size="sm" icon="bot" onClick={() => setCreating(true)}>
+          <Button variant="secondary" icon="bot" onClick={() => setCreating(true)}>
             Create agent
           </Button>
           <Button
             variant="primary"
-            size="sm"
             icon="plus"
             loading={adding}
             disabled={!version || adding}

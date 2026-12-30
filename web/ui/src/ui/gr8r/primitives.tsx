@@ -9,7 +9,9 @@ import type {
   Ref,
   TextareaHTMLAttributes,
 } from "react";
+import { useActiveInView } from "../use-active-in-view";
 import { Ic } from "../icons";
+import type { IconSize } from "../icons";
 import { cn, initials } from "./util";
 
 /* ------------------------------------------------------------------ */
@@ -35,7 +37,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   href?: string;
 }
 
-const BUTTON_ICON_SIZE: Record<ButtonSize, number> = { sm: 13, md: 14, lg: 15 };
+const BUTTON_ICON_SIZE: Record<ButtonSize, IconSize> = { sm: 14, md: 14, lg: 16 };
 
 export function Button({
   variant = "secondary",
@@ -110,10 +112,10 @@ export interface IconButtonProps
   label?: string;
 }
 
-const IBUTTON_ICON_SIZE: Record<IconButtonSize, number> = {
+const IBUTTON_ICON_SIZE: Record<IconButtonSize, IconSize> = {
   md: 16,
-  sm: 15,
-  xs: 13,
+  sm: 16,
+  xs: 14,
 };
 
 export function IconButton({
@@ -266,7 +268,7 @@ export function Avatar({
         data-tip="Unassigned"
         {...rest}
       >
-        {children ?? <Ic name="user" size={11} />}
+        {children ?? <Ic name="user" size={12} />}
       </span>
     );
   }
@@ -353,7 +355,7 @@ export function Seg({ options, value, onChange, className, ...rest }: SegProps) 
             onClick={() => onChange(option.value)}
           >
             {typeof option.icon === "string" ? (
-              <Ic name={option.icon} size={13} />
+              <Ic name={option.icon} size={14} />
             ) : (
               option.icon || null
             )}
@@ -383,8 +385,9 @@ export interface TabsProps
 }
 
 export function Tabs({ items, value, onChange, className, ...rest }: TabsProps) {
+  const list = useActiveInView<HTMLDivElement>(".tab.on", value);
   return (
-    <div className={cn("tabs", className)} role="tablist" {...rest}>
+    <div ref={list} className={cn("tabs", className)} role="tablist" {...rest}>
       {items.map((item) => {
         const on = item.value === value;
         return (
@@ -666,7 +669,7 @@ export function SearchInput({
 }: SearchInputProps) {
   return (
     <div className={cn("inwrap", wrapClassName)}>
-      <Ic name="search" size={13} />
+      <Ic name="search" size={14} />
       <input
         className={cn("input", size === "sm" && "search-sm", className)}
         {...rest}

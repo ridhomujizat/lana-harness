@@ -197,7 +197,7 @@ function ErrorAlert({
 }) {
   return (
     <div className="alert danger" role="alert">
-      <Ic name="circle-alert" size={15} />
+      <Ic name="circle-alert" size={16} />
       <div className="grow">
         <p className="mcp-alert-msg">{message}</p>
         <DetailsList details={details || []} />
@@ -1289,11 +1289,7 @@ export function McpDetailPage({ name }: McpDetailPageProps) {
   if (status === "loading") {
     return (
       <main id="main" className="page mcp-detail-page">
-        <div className="ph">
-          <div>
-            <DetailBack />
-          </div>
-        </div>
+        <DetailBack />
         <Panel bodyClassName="mcp-panel-body">
           <div className="mcp-loading" aria-busy="true">
             <span className="sr">Loading MCP server…</span>
@@ -1310,11 +1306,7 @@ export function McpDetailPage({ name }: McpDetailPageProps) {
   if (status === "not-found" || (status === "ready" && !server)) {
     return (
       <main id="main" className="page mcp-detail-page">
-        <div className="ph">
-          <div>
-            <DetailBack />
-          </div>
-        </div>
+        <DetailBack />
         <div className="panel">
           <EmptyState
             icon="server-off"
@@ -1338,9 +1330,9 @@ export function McpDetailPage({ name }: McpDetailPageProps) {
   if (status === "error" || !form || !server) {
     return (
       <main id="main" className="page mcp-detail-page">
+        <DetailBack />
         <div className="ph">
           <div>
-            <DetailBack />
             <h1>{name}</h1>
           </div>
         </div>
@@ -1383,14 +1375,16 @@ export function McpDetailPage({ name }: McpDetailPageProps) {
 
   return (
     <main id="main" className="page mcp-detail-page">
+      <DetailBack />
       <header className="ph">
         <div>
-          <DetailBack />
-          <h1>{server.name}</h1>
+          <div className="mcp-ph-title">
+            <h1>{server.name}</h1>
+            <StatusBadge server={server} />
+          </div>
           <p>{stateSummary(server)}</p>
         </div>
         <div className="acts">
-          <StatusBadge server={server} />
           <Button
             variant="secondary"
             icon="refresh-cw"

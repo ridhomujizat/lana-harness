@@ -223,7 +223,7 @@ export function McpTab({ name }: McpTabProps) {
       <div className="agent-tabs-toolbar">
         <label className="agent-tabs-search">
           <span className="sr-only">Search servers</span>
-          <Ic name="search" size={13} />
+          <Ic name="search" size={14} />
           <input
             type="search"
             placeholder="Search servers"
@@ -235,7 +235,7 @@ export function McpTab({ name }: McpTabProps) {
         <span className="agent-tabs-toolbar-spacer"></span>
         <p className="agent-tabs-summary">{summaryText}</p>
         <a className="btn btn-primary btn-sm" href="#/connect">
-          <Ic name="plus" size={13} />
+          <Ic name="plus" size={14} />
           Add server
         </a>
       </div>
@@ -276,7 +276,7 @@ export function McpTab({ name }: McpTabProps) {
                     <th scope="row" className="agent-mcp-name-cell">
                       <span className="agent-tabs-namecell">
                       <span className="agent-tabs-tile">
-                        <Ic name="plug" size={15} />
+                        <Ic name="plug" size={16} />
                       </span>
                       <span className="agent-mcp-text">
                         <span className="agent-mcp-name">{server.name}</span>
@@ -329,7 +329,7 @@ export function McpTab({ name }: McpTabProps) {
                           "Open " + server.name + " on the MCP page"
                         }
                       >
-                        <Ic name="chevron-right" size={15} />
+                        <Ic name="chevron-right" size={16} />
                       </a>
                     </td>
                   </tr>

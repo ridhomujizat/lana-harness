@@ -4,15 +4,15 @@
   box-sizing: border-box;
   width: 100%;
   margin: 8px 0 0;
-  padding: 12px 14px;
+  padding: 12px 16px;
   max-height: min(46vh, 460px);
   min-height: 96px;
   overflow: auto;
   overscroll-behavior: contain;
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   background: #161616;
   color: #d6d6d6;
-  font: 12px/1.55 var(--font-mono, ui-monospace, monospace);
+  font: 12px/1.55 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

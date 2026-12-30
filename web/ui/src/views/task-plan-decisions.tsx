@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { listChoices, paidAccount } from "../api/orchestration";
 import type { ProfileChoice, StageRole, Task, TaskDecision } from "../api/orchestration";
 import { errorMessage } from "../api/client";
-import { Button, Select, Toggle, cn } from "../ui/gr8r";
+import { Button, Select, Toggle } from "../ui/gr8r";
 import { taskErrorText } from "./task-feed";
 import type { TaskFeed } from "./task-feed";
 import { plainReason } from "./task-model";
@@ -18,14 +18,13 @@ interface Props {
   feed: TaskFeed;
   task: Task;
   decision: TaskDecision;
-  plain?: boolean;
 }
 
 const ROLE: Record<StageRole, string> = { lead: "Lead", worker: "Work", reviewer: "Review" };
 
 /* Every stage without an agent, in one question. Nothing is chosen for the
    owner: an agent works only where the owner put it. */
-export function StageAssignmentDecision({ feed, task, decision, plain }: Props) {
+export function StageAssignmentDecision({ feed, task, decision }: Props) {
   const scope = feed.scope;
   const missing = useMemo(() => decision.missing ?? [], [decision.missing]);
   const roles = Array.from(new Set(missing.map((m) => m.role))).join(",");
@@ -80,7 +79,7 @@ export function StageAssignmentDecision({ feed, task, decision, plain }: Props) 
   };
 
   return (
-    <section className={cn("tk-decision", plain && "is-plain")} aria-label={"Decision: " + decision.title}>
+    <section className="tk-decision" aria-label={"Decision: " + decision.title}>
       <h3>{decision.title}</h3>
       <DecisionText text={decision.reason ? plainReason(decision.reason) : "No agent is set for these stages. The work starts when you choose."} {...ERROR_FOLD} />
       <ul className="tk-assign">
@@ -129,8 +128,8 @@ export function StageAssignmentDecision({ feed, task, decision, plain }: Props) 
           Assign
         </Button>
         {!decision.choices.length || decision.choices.some((c) => c.id === "cancel") ? (
-          <Button size="sm" variant="ghost" loading={sending === "cancel"} disabled={Boolean(sending)} onClick={() => void answer("cancel")}>
-            Cancel the task
+          <Button size="sm" loading={sending === "cancel"} disabled={Boolean(sending)} onClick={() => void answer("cancel")}>
+            Cancel task
           </Button>
         ) : null}
       </div>
@@ -152,7 +151,7 @@ function leadProfile(agents: ProfileChoice[] | undefined, coordinator: string): 
 }
 
 /* The lead wants another plan. It says why, and Lana says what that does. */
-export function PlanChangeDecision({ feed, task, decision, plain }: Props) {
+export function PlanChangeDecision({ feed, task, decision }: Props) {
   const labelOf = useTaskAgentLabel(feed.scope);
   const [sending, setSending] = useState("");
   const [error, setError] = useState("");
@@ -169,7 +168,7 @@ export function PlanChangeDecision({ feed, task, decision, plain }: Props) {
     }
   };
   return (
-    <section className={cn("tk-decision", plain && "is-plain")} aria-label={"Decision: " + decision.title}>
+    <section className="tk-decision" aria-label={"Decision: " + decision.title}>
       <h3>{decision.title}</h3>
       <DecisionText text={decision.reason} />
       {impact ? <PlanImpactView impact={impact} /> : null}
@@ -177,7 +176,7 @@ export function PlanChangeDecision({ feed, task, decision, plain }: Props) {
         {(task.coordinator ? labelOf(task.coordinator) : "The lead") + " proposed this. Nothing changes until you answer."}
       </p>
       <div className="tk-choices">
-        <Button size="sm" variant="primary" icon="check" loading={sending === "approve"} disabled={Boolean(sending)} onClick={() => void answer("approve")}>
+        <Button size="sm" variant="primary" loading={sending === "approve"} disabled={Boolean(sending)} onClick={() => void answer("approve")}>
           Approve change
         </Button>
         <Button size="sm" loading={sending === "reject"} disabled={Boolean(sending)} onClick={() => void answer("reject")}>

@@ -29,7 +29,7 @@ import { useWbDevice, wbKey } from "./workbench-device";
 import type { Starting } from "./workbench-chat-boot";
 import { readChatCache, writeChatCache, type ChatConn } from "./workbench-chat-cache";
 import { chatSupport } from "./workbench-chat-view";
-import { SessionTaskCard } from "./workbench-tasks";
+import { SessionTaskBar } from "./workbench-tasks";
 
 /* Spec 71: the Claude Code chat view of a Workbench pane. It reads the
    daemon's chat stream (the transcript plus a mirror of the screen) and is
@@ -483,7 +483,7 @@ function PlainToolRow({ item: raw }: { item: ChatItem }) {
       <div className="wbc-tool-head">
       <button type="button" className="wbc-tool-line" onClick={() => has && setOpen(!open)} aria-expanded={has ? open : undefined}>
         <span className={"wbc-tool-st st-" + (item.status || "running")}>
-          {item.status === "done" ? <Ic name="check" size={13} /> : item.status === "error" ? <Ic name="x" size={13} /> : <Ic name="loader" size={13} />}
+          {item.status === "done" ? <Ic name="check" size={14} /> : item.status === "error" ? <Ic name="x" size={14} /> : <Ic name="loader-circle" size={14} />}
         </span>
         <span className={"wbc-verb tone-" + (VERB_TONE[verb] ?? "violet")}>{verb}</span>
         <span className="wbc-target">{s?.target || ""}</span>
@@ -493,7 +493,7 @@ function PlainToolRow({ item: raw }: { item: ChatItem }) {
       </button>
       {filePath && openFile ? (
         <button type="button" className="wbc-tool-open" aria-label={"Open " + filePath + " in Files"} data-tip="Open in Files" onClick={() => openFile(filePath)}>
-          <Ic name="file-search" size={13} />
+          <Ic name="file-search" size={14} />
         </button>
       ) : null}
       </div>
@@ -546,7 +546,7 @@ export function ToolGroup({ items }: { items: ChatItem[] }) {
   return (
     <div className="wbc-group">
       <button type="button" className="wbc-group-head" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <Ic name={open ? "chevron-down" : "chevron-right"} size={13} />
+        <Ic name={open ? "chevron-down" : "chevron-right"} size={14} />
         <span className="wbc-group-title">
           {tools.length} {tools.length === 1 ? "step" : "steps"}
         </span>
@@ -571,7 +571,7 @@ function ThinkingRow({ item }: { item: ChatItem }) {
       <div className="wbc-tool-head">
         <button type="button" className="wbc-tool-line" onClick={() => setOpen(!open)} aria-expanded={open}>
           <span className="wbc-tool-st">
-            <Ic name="brain" size={13} />
+            <Ic name="brain" size={14} />
           </span>
           <span className="wbc-verb">Thinking</span>
           <span className="wbc-target">{open ? "" : first}</span>
@@ -751,7 +751,7 @@ function CopyButton({ text, label = "Copy reply" }: { text: string; label?: stri
         });
       }}
     >
-      <Ic name={done ? "check" : "copy"} size={13} />
+      <Ic name={done ? "check" : "copy"} size={14} />
     </button>
   );
 }
@@ -876,12 +876,12 @@ function ChatSkeleton() {
   return (
     <div className="wbc-skel" role="status" aria-label="Loading the conversation">
       <div className="is-user" />
-      <div style={{ width: "92%" }} />
-      <div style={{ width: "78%" }} />
-      <div style={{ width: "46%" }} />
+      <div className="is-long" />
+      <div className="is-mid" />
+      <div className="is-end" />
       <div className="is-user is-short" />
-      <div style={{ width: "86%" }} />
-      <div style={{ width: "58%" }} />
+      <div className="is-long" />
+      <div className="is-end" />
     </div>
   );
 }
@@ -1097,7 +1097,7 @@ export function ChatPane(props: ChatPaneProps) {
       <ChatAgentContext.Provider value={agent}>
       <div className="wbc">
         <div className="wbc-empty">
-          {reason === "waiting" ? <Ic name="loader" size={18} className="wbc-spin" /> : <Ic name="message-square" size={18} />}
+          {reason === "waiting" ? <Ic name="loader-circle" size={20} className="wbc-spin" /> : <Ic name="messages-square" size={20} />}
           <div className="wbc-empty-title">
             {reason === "waiting"
               ? "Waiting for the " + agent.product + " conversation…"
@@ -1181,6 +1181,7 @@ export function ChatPane(props: ChatPaneProps) {
         }
       }}
     >
+      <SessionTaskBar sessionId={sessionId} />
       <div
         className="wbc-scroll"
         ref={scroller}
@@ -1277,7 +1278,7 @@ export function ChatPane(props: ChatPaneProps) {
                 <div key={key} className="wbc-answered">
                   {answerPairs(b.item).map(([q, a], n) => (
                     <div key={n} className="wbc-answered-row">
-                      <Ic name="message-square" size={13} />
+                      <Ic name="message-square" size={14} />
                       <span>{q}</span>
                       {a ? <em>{a}</em> : null}
                     </div>
@@ -1296,18 +1297,17 @@ export function ChatPane(props: ChatPaneProps) {
           })}
           {working && live?.status ? (
             <div className="wbc-status">
-              <Ic name="loader" size={13} className="wbc-spin" />
+              <Ic name="loader-circle" size={14} className="wbc-spin" />
               <span className="wbc-status-text">{live.status.replace(/^[·✢✳✶✻✽*]\s+/, "")}</span>
             </div>
           ) : working ? (
             <div className="wbc-status is-quiet">
-              <Ic name="loader" size={13} className="wbc-spin" />
+              <Ic name="loader-circle" size={14} className="wbc-spin" />
               <span className="wbc-status-text">Working…</span>
             </div>
           ) : null}
           {cardFor()}
           {/* Spec 99: the managed task this conversation started. */}
-          <SessionTaskCard sessionId={sessionId} />
           {shownPending.map((p) => {
             const queuedOnly = shownPending.filter((x) => x.queued);
             const pos = queuedOnly.indexOf(p) + 1;
@@ -1378,7 +1378,7 @@ export function ChatPane(props: ChatPaneProps) {
           <div className="wbc-hint">
             {wantText ? (
               <>
-                <Ic name="loader" size={11} className="wbc-spin" /> {wantText}{" "}
+                <Ic name="loader-circle" size={12} className="wbc-spin" /> {wantText}{" "}
                 <button type="button" className="wbc-link" onClick={props.onOpenTerminal}>
                   Open terminal
                 </button>

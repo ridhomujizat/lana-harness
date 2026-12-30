@@ -207,7 +207,7 @@ function ProviderCard({
           {extra ? <span className="rt-pc-extra mono trunc">{extra}</span> : null}
           <CardTestLine test={test} />
         </span>
-        <Ic name="chevron-right" size={15} className="rt-pc-go" />
+        <Ic name="chevron-right" size={16} className="rt-pc-go" />
       </a>
     </article>
   );

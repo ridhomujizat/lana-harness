@@ -19,7 +19,7 @@
 .mi.cwm-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   min-height: 46px;
   height: auto;
@@ -66,7 +66,7 @@
 .cwm-item-sub {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
   color: var(--text-3);
   font-size: var(--fs-xs);
@@ -79,26 +79,12 @@
   white-space: nowrap;
 }
 
-.cwm-lead {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 6px;
-  border-radius: var(--r-full);
-  background: var(--accent-soft);
-  color: var(--text-brand-primary);
-  font-size: var(--fs-2xs);
-  font-weight: 600;
-  line-height: 1.4;
-}
-
 .mi.cwm-item .ck {
   display: inline-flex;
   flex: none;
   align-items: center;
   margin-left: auto;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .cwm-empty {
@@ -119,7 +105,7 @@
 }
 
 .cpg-avstack > * + * {
-  margin-left: -7px;
+  margin-left: -8px;
 }
 
 .cpg-avstack-more {
@@ -128,7 +114,7 @@
   justify-content: center;
   background: var(--surface-3);
   color: var(--text-2);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   line-height: 1;
 }
@@ -140,7 +126,7 @@
 .cpg-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   margin-top: 4px;
 }
 
@@ -164,7 +150,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 14px;
+  padding: 12px 16px;
 }
 
 .cpg-group-row + .cpg-group-row {
@@ -182,7 +168,7 @@
 .cpg-group-name {
   overflow: hidden;
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -197,7 +183,7 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .cpg-empty {
@@ -223,7 +209,7 @@
 .cpg-dialog-body {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .cpg-dialog-note {
@@ -287,8 +273,8 @@
 .cpg-member-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 8px 12px;
   cursor: pointer;
 }
 
@@ -329,19 +315,6 @@
   white-space: nowrap;
 }
 
-.cpg-lead {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 7px;
-  border-radius: var(--r-full);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: var(--fs-2xs);
-  font-weight: 600;
-}
-
 .cpg-hint {
   margin: 0;
   color: var(--text-3);
@@ -353,7 +326,7 @@
   align-items: flex-start;
   gap: 6px;
   margin: 0;
-  padding: 9px 10px;
+  padding: 8px 12px;
   border-radius: var(--r-sm);
   background: var(--surface-2);
   color: var(--text-2);

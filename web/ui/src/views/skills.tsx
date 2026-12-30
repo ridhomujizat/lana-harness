@@ -342,7 +342,7 @@ function DeleteSkillDialog({
       </p>
       {error ? (
         <div className="alert danger" role="alert">
-          <Ic name="circle-alert" size={15} />
+          <Ic name="circle-alert" size={16} />
           <div className="grow">
             <p className="skills-alert-msg">{error}</p>
             <DetailsList details={details} />
@@ -376,7 +376,7 @@ function SkillRow({ skill, onOpen, onDelete }: SkillRowProps) {
         className={"skills-tile" + (valid ? "" : " is-invalid")}
         aria-hidden="true"
       >
-        <Ic name="file-code-2" size={15} />
+        <Ic name="file-code-2" size={16} />
       </span>
       <span className="skills-row-main">
         <span className="skills-row-title">
@@ -687,34 +687,36 @@ export function SkillsPage() {
               onDelete={() => setDeleteTarget(row)}
             />
           ))}
-          <div className="skills-pagination">
-            <p className="skills-pagination-info">
-              Showing {firstRow}–{lastRow} of {visible.length}
-            </p>
-            <span className="skills-pagination-page">
-              Page {currentPage + 1} of {pageCount}
-            </span>
-            <div className="skills-pager">
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={currentPage === 0}
-                onClick={() => setPageIndex(Math.max(0, currentPage - 1))}
-              >
-                Previous
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={currentPage >= pageCount - 1}
-                onClick={() =>
-                  setPageIndex(Math.min(pageCount - 1, currentPage + 1))
-                }
-              >
-                Next
-              </Button>
+          {pageCount > 1 ? (
+            <div className="skills-pagination">
+              <p className="skills-pagination-info">
+                Showing {firstRow}–{lastRow} of {visible.length}
+              </p>
+              <span className="skills-pagination-page">
+                Page {currentPage + 1} of {pageCount}
+              </span>
+              <div className="skills-pager">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={currentPage === 0}
+                  onClick={() => setPageIndex(Math.max(0, currentPage - 1))}
+                >
+                  Previous
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={currentPage >= pageCount - 1}
+                  onClick={() =>
+                    setPageIndex(Math.min(pageCount - 1, currentPage + 1))
+                  }
+                >
+                  Next
+                </Button>
+              </div>
             </div>
-          </div>
+          ) : null}
         </section>
       ) : null}
 
@@ -1407,14 +1409,10 @@ export function SkillEditorPage({ scope, name, isNew }: SkillEditorPageProps) {
   if (status === "loading") {
     return (
       <main id="main" className="page skills-editor-page">
-        <div className="ph">
-          <div>
-            <a className="skills-back" href="#/skills">
-              <Ic name="arrow-left" size={14} />
-              Skills
-            </a>
-          </div>
-        </div>
+        <a className="skills-back" href="#/skills">
+          <Ic name="arrow-left" size={14} />
+          Skills
+        </a>
         <div className="panel skills-editor-loading" aria-busy="true">
           <span className="sr">Loading skill…</span>
           <Skeleton width={180} height={14} />
@@ -1429,12 +1427,12 @@ export function SkillEditorPage({ scope, name, isNew }: SkillEditorPageProps) {
   if (status === "error") {
     return (
       <main id="main" className="page skills-editor-page">
+        <a className="skills-back" href="#/skills">
+          <Ic name="arrow-left" size={14} />
+          Skills
+        </a>
         <header className="ph">
           <div>
-            <a className="skills-back" href="#/skills">
-              <Ic name="arrow-left" size={14} />
-              Skills
-            </a>
             <h1>{newSkill ? "New skill" : name}</h1>
           </div>
           <div className="acts">
@@ -1474,17 +1472,19 @@ export function SkillEditorPage({ scope, name, isNew }: SkillEditorPageProps) {
 
   return (
     <main id="main" className="page skills-editor-page">
+      <a className="skills-back" href="#/skills">
+        <Ic name="arrow-left" size={14} />
+        Skills
+      </a>
       <header className="ph">
         <div>
-          <a className="skills-back" href="#/skills">
-            <Ic name="arrow-left" size={14} />
-            Skills
-          </a>
-          <h1>{headingName}</h1>
+          <div className="skills-ph-title">
+            <h1>{headingName}</h1>
+            <ScopeBadge scope={skillScope} />
+          </div>
           <p>{subtitle}</p>
         </div>
         <div className="acts">
-          <ScopeBadge scope={skillScope} />
           {!newSkill && !showGlobalAgents && (
             <Button
               variant="secondary"
@@ -1522,7 +1522,7 @@ export function SkillEditorPage({ scope, name, isNew }: SkillEditorPageProps) {
         <div className="skills-feedback">
           {error ? (
             <div className="alert danger" role="alert">
-              <Ic name="circle-alert" size={15} />
+              <Ic name="circle-alert" size={16} />
               <div className="grow">
                 <p className="skills-alert-msg">{error}</p>
                 <DetailsList details={details} />
@@ -1556,7 +1556,7 @@ export function SkillEditorPage({ scope, name, isNew }: SkillEditorPageProps) {
                 name={
                   saveState.tone === "warn" ? "triangle-alert" : "circle-check"
                 }
-                size={15}
+                size={16}
               />
               <span>{saveState.message}</span>
             </div>

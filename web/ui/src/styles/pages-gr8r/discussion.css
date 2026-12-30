@@ -110,8 +110,8 @@
   margin-left: 6px;
 }
 .disc-quote {
-  border-left: 3px solid var(--border-strong);
-  padding: 1px 0 1px 10px;
+  border-left: 1px solid var(--border-strong);
+  padding: 1px 0 1px 12px;
   margin: 2px 0 4px;
   color: var(--text-3);
   font-size: var(--fs-sm);
@@ -151,7 +151,7 @@
   background: var(--border);
 }
 .disc-divider span {
-  padding: 2px 10px;
+  padding: 2px 12px;
   border-radius: var(--r-full);
   background: var(--surface-2);
 }
@@ -170,7 +170,7 @@
   border-bottom: 1px solid color-mix(in srgb, var(--violet) 18%, var(--border));
 }
 .disc-bar-tag {
-  padding: 3px 9px;
+  padding: 2px 8px;
   border-radius: var(--r-full);
   background: var(--violet);
   color: var(--on-accent, #fff);
@@ -291,7 +291,7 @@
   flex-direction: column;
   gap: 6px;
   max-width: 640px;
-  padding: 14px 16px;
+  padding: 12px 16px;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   background: var(--surface);
@@ -392,7 +392,7 @@
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 2px 12px;
-  padding: 10px 14px;
+  padding: 12px 16px;
   border: 1px solid var(--border);
   border-radius: var(--r);
 }
@@ -412,7 +412,7 @@
   grid-row: 1 / span 2;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 .rs-note.is-replaced .rs-note-text {
   color: var(--text-4);
@@ -525,7 +525,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 14px;
+  padding: 12px 16px;
   border-radius: var(--r);
   background: var(--surface-2);
 }
@@ -545,7 +545,7 @@
 .ng-preview {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 .ng-preview-note {
   font-size: var(--fs-xs);
@@ -566,7 +566,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 10px 3px 3px;
+  padding: 2px 12px 2px 4px;
   border: 1px solid var(--border);
   border-radius: var(--r-full);
   font-size: var(--fs-sm);
@@ -622,9 +622,9 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 3px 10px 3px 4px;
+  padding: 2px 12px 2px 4px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   background: var(--surface);
   font-size: var(--fs-sm);
 }
@@ -633,7 +633,7 @@
 }
 .handoff-tool {
   padding: 0 6px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--surface-2);
   color: var(--text-2);
   font-size: var(--fs-2xs);
@@ -642,7 +642,7 @@
 .handoff-notes,
 .knows-n {
   padding: 0 6px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--blue) 10%, var(--surface));
   color: color-mix(in srgb, var(--blue) 70%, var(--text));
   font-size: var(--fs-2xs);
@@ -650,7 +650,7 @@
   font-weight: 600;
 }
 .handoff-state {
-  padding: 0 7px;
+  padding: 0 8px;
   border-radius: var(--r-full);
   background: var(--surface-2);
   color: var(--text-3);
@@ -687,8 +687,8 @@
 }
 .notes-tag {
   border: 0;
-  padding: 0 7px;
-  border-radius: 6px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--blue) 10%, var(--surface));
   color: color-mix(in srgb, var(--blue) 70%, var(--text));
   font: inherit;
@@ -720,7 +720,7 @@
   gap: 6px;
   min-width: 240px;
   max-width: 340px;
-  padding: 12px 14px;
+  padding: 12px 16px;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   background: var(--surface);

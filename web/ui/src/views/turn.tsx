@@ -604,7 +604,7 @@ const CATEGORY_ICONS: Record<string, string> = {
   search: "search",
   write: "pencil",
   send: "send",
-  command: "terminal",
+  command: "square-terminal",
   fetch: "globe",
   delegate: "users",
   other: "wrench",
@@ -625,7 +625,7 @@ function stepStatusIcon(step: TurnStep): { icon: string; tone: string; word: str
     return { icon: "ban", tone: "muted", word: status };
   }
   return stepIsRunning(step)
-    ? { icon: "loader", tone: "run", word: "running" }
+    ? { icon: "loader-circle", tone: "run", word: "running" }
     : { icon: "check", tone: "ok", word: "done" };
 }
 
@@ -717,7 +717,7 @@ function StepRow({ step }: { step: TurnStep }) {
           </code>
         ) : null}
         <span className="tp-status" title={status.word}>
-          <Ic name={status.icon} size={13} className={status.icon === "loader" ? "spin" : ""} />
+          <Ic name={status.icon} size={14} className={status.icon === "loader-circle" ? "spin" : ""} />
         </span>
       </button>
       {open ? (

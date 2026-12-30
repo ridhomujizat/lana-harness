@@ -17,7 +17,6 @@ import type { Device } from "../api/devices";
 import { listChoices, normalizeTask, previewTaskAction } from "../api/orchestration";
 import { dateTimeOf } from "./task-model";
 import type { Impact, ProfileChoice, Task } from "../api/orchestration";
-import { InlineTaskCard } from "./task-card";
 import { TaskDetail } from "./task-detail";
 import type { TaskDetailProps, TaskTab } from "./task-detail";
 import type { TaskFeed } from "./task-feed";
@@ -881,94 +880,6 @@ describe("controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
     expect(screen.queryByRole("menuitem", { name: /Move/ })).toBeNull();
     expect(document.body.textContent).not.toMatch(/project|board/i);
-  });
-});
-
-describe("InlineTaskCard", () => {
-  it("shows what the daemon confirmed and opens the graph", () => {
-    const t = task();
-    const onViewGraph = vi.fn();
-    render(<InlineTaskCard feed={feedOf([t])} task={t} onViewGraph={onViewGraph} />);
-    const card = screen.getByRole("region", { name: "Lana task: Export CSV" });
-    expect(within(card).getByText("task_csv")).toBeTruthy();
-    expect(within(card).getByText("This session")).toBeTruthy();
-    expect(within(card).getByText("0 of 3 steps")).toBeTruthy();
-    fireEvent.click(within(card).getByRole("button", { name: "View graph" }));
-    expect(onViewGraph).toHaveBeenCalledWith("task_csv");
-  });
-
-  it("offers Start work only when the server waits for approval", async () => {
-    const t = task({ state: "todo", allowed_actions: ["start"] });
-    const feed = feedOf([t]);
-    const { rerender } = render(<InlineTaskCard feed={feed} task={t} onViewGraph={() => {}} />);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Start work" }));
-    });
-    expect(feed.act).toHaveBeenCalledWith(t, { action: "start" });
-    rerender(<InlineTaskCard feed={feed} task={task()} onViewGraph={() => {}} />);
-    expect(screen.queryByRole("button", { name: "Start work" })).toBeNull();
-  });
-
-  it("resolves a decision in place", async () => {
-    const t = task({
-      state: "needs_input",
-      decisions: [{ id: "d1", title: "Which separator?", reason: "Excel expects ;", choices: [{ id: "comma", label: "Comma" }, { id: "semi", label: "Semicolon" }] }],
-    });
-    const feed = feedOf([t]);
-    render(<InlineTaskCard feed={feed} task={t} onViewGraph={() => {}} />);
-    expect(screen.getByText("Excel expects ;")).toBeTruthy();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Semicolon" }));
-    });
-    expect(feed.decide).toHaveBeenCalledWith(t, t.decisions[0], "semi", "");
-  });
-
-  it("folds to one line, stays folded, and opens for a new question", () => {
-    const card = (t: Task) => <InlineTaskCard feed={feedOf([t])} task={t} onViewGraph={() => {}} />;
-    const t = task({ id: "task_fold" });
-    const { unmount } = render(card(t));
-    fireEvent.click(screen.getByRole("button", { name: "Collapse this card" }));
-    expect(screen.queryByRole("button", { name: "View graph" })).toBeNull();
-    expect(screen.getByText("Export CSV")).toBeTruthy();
-    expect(screen.getByText("0 of 3 steps")).toBeTruthy();
-    unmount();
-    const again = render(card(t));
-    expect(screen.getByRole("button", { name: "Expand this card" })).toBeTruthy();
-    const asks = task({ id: "task_fold", state: "needs_input", decisions: [{ id: "d9", title: "Which separator?", reason: "Excel expects ;", choices: ["retry"], status: "pending" }] });
-    again.rerender(card(asks));
-    expect(screen.getByText("Excel expects ;")).toBeTruthy();
-    again.rerender(card(t));
-    fireEvent.click(screen.getByRole("button", { name: "Expand this card" }));
-    expect(screen.getByRole("button", { name: "View graph" })).toBeTruthy();
-  });
-
-  it("is one line once the task is over", () => {
-    const onViewGraph = vi.fn();
-    for (const state of ["done", "canceled"] as const) {
-      const t = task({ key: "NL-4", state, changed_files: ["notes.ts"], progress: { completed: 3, total: 3 } });
-      const { unmount } = render(<InlineTaskCard feed={feedOf([t])} task={t} onViewGraph={onViewGraph} />);
-      expect(screen.getByText("NL-4")).toBeTruthy();
-      expect(screen.queryByText("notes.ts")).toBeNull();
-      expect(screen.getAllByRole("button")).toHaveLength(2);
-      fireEvent.click(screen.getByRole("button", { name: "View details" }));
-      expect(onViewGraph).toHaveBeenLastCalledWith(t.id);
-      unmount();
-    }
-  });
-
-  it("stays hidden after ×, also after a reload, until the task changes state", () => {
-    window.localStorage.clear();
-    const running = task({ state: "running" });
-    const card = (t: Task) => <InlineTaskCard feed={feedOf([t])} task={t} onViewGraph={() => {}} />;
-    const { unmount } = render(card(running));
-    fireEvent.click(screen.getByRole("button", { name: "Hide this card" }));
-    expect(screen.queryByRole("region")).toBeNull();
-    unmount();
-    const again = render(card(running));
-    expect(screen.queryByRole("region")).toBeNull();
-    again.rerender(card(task({ state: "needs_input" })));
-    expect(screen.getByRole("region")).toBeTruthy();
-    window.localStorage.clear();
   });
 });
 

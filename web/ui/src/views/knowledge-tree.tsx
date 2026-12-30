@@ -52,7 +52,7 @@ function Row({ node, depth, active, open, onToggle }: {
   }
   const text = (
     <>
-      {node.icon ? <Ic name={node.icon} size={15} /> : null}
+      {node.icon ? <Ic name={node.icon} size={16} /> : null}
       <span className="kn-row-t trunc" data-tip-compact={node.label}>{node.label}</span>
       {node.mark ? (
         <span
@@ -74,7 +74,7 @@ function Row({ node, depth, active, open, onToggle }: {
           href={node.href}
           aria-current={on ? "page" : undefined}
           data-kn-row=""
-          style={{ paddingLeft: indent.paddingLeft + 18 }}
+          style={{ paddingLeft: indent.paddingLeft + 22 }}
         >
           {text}
         </a>
@@ -84,7 +84,7 @@ function Row({ node, depth, active, open, onToggle }: {
   const expanded = open(node.id);
   const children = node.children.slice(0, limit);
   const left = node.children.length - children.length;
-  const chevron = <Ic name={expanded ? "chevron-down" : "chevron-right"} size={13} />;
+  const chevron = <Ic name={expanded ? "chevron-down" : "chevron-right"} size={14} />;
   const top = depth === 0 ? " is-top" : "";
   return (
     <li>

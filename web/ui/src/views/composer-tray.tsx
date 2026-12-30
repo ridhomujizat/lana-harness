@@ -223,7 +223,7 @@ function SessionJobs({
     >
       {hasRunning ? (
         <>
-          <Ic name="loader-circle" className="cx-spin cx-run" size={15} />
+          <Ic name="loader-circle" className="cx-spin cx-run" size={16} />
           <span>{runningCount}<span className="cx-tasks-label"> running</span></span>
           {runningCount === 1 && longestRunning && (
             <span className="cx-tasks-time">· {ageText(longestRunning.started_at)}</span>
@@ -234,7 +234,7 @@ function SessionJobs({
           <Ic
             name={failed ? "circle-alert" : stopped ? "layers" : "circle-check"}
             className={failed ? "cx-failed" : stopped ? "" : "cx-tasks-ok"}
-            size={15}
+            size={16}
           />
           <span className="cx-tasks-label">Tasks</span>
           <span className="cx-tasks-count">{finished.length}</span>
@@ -257,7 +257,7 @@ function SessionJobs({
         >
           <Ic
             name={hasRunning && !toggle ? "loader-circle" : "layers"}
-            size={15}
+            size={16}
             className={hasRunning && !toggle ? "cx-spin cx-run" : ""}
           />
           <span className="cx-tray-title">{open && (toggle || !hasRunning) ? "Background tasks" : title}</span>
@@ -273,7 +273,7 @@ function SessionJobs({
               {failed > 0 && <span className="cx-failed">{failed} failed</span>}
             </span>
           ) : null}
-          <Ic name={open ? "chevron-down" : "chevron-up"} size={15} className="cx-tray-chevron" />
+          <Ic name={open ? "chevron-down" : "chevron-up"} size={16} className="cx-tray-chevron" />
         </button>
         {open && runningCount > 1 ? (
           <button
@@ -313,7 +313,7 @@ function SessionJobs({
                   <div className="cx-job-head">
                     <Ic
                       name={icon.name}
-                      size={13}
+                      size={14}
                       className={"cx-job-ico tone-" + icon.tone + (icon.tone === "running" ? " cx-spin" : "")}
                     />
                     <div className="cx-job-detail">
@@ -328,7 +328,7 @@ function SessionJobs({
                       aria-describedby={commandId}
                       onClick={() => toggleLogs(job.id)}
                     >
-                      Logs <Ic name={logsOpen ? "chevron-up" : "chevron-down"} size={13} />
+                      Logs <Ic name={logsOpen ? "chevron-up" : "chevron-down"} size={14} />
                     </button>
                     {job.status === "running" ? (
                       <button

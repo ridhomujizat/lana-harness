@@ -5,6 +5,7 @@ import { AnnouncerProvider } from "../ui/ui";
 import { TooltipLayer } from "../ui/gr8r/tooltip-layer";
 import { applyTheme, isThemeChoice, saveTheme } from "../app/theme";
 import { mockApi } from "./fixtures";
+import { installMockSockets } from "./mock-socket";
 import { notify, resetFloating } from "../app/floating-agent-store";
 
 /* Dev-only preview harness (web/ui/preview.html). It renders the real App tree
@@ -147,6 +148,7 @@ if (requestedFa !== null) {
 }
 
 installMockApi();
+installMockSockets();
 
 const mount = document.getElementById("app");
 if (mount) {

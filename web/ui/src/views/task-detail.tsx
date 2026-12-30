@@ -25,7 +25,9 @@ import {
   dependenciesOf,
   dayOf,
   eventActor,
+  actorName,
   eventView,
+  isSystemLog,
   activityRows,
   repairing,
   type ActivityRow,
@@ -73,6 +75,8 @@ export interface TaskDetailProps {
   task: Task;
   tab: TaskTab;
   onTab: (tab: TaskTab) => void;
+  /* The host shows the TaskIdLine in its own bar. */
+  idInBar?: boolean;
   /* Maximized: the graph and the activity show side by side. */
   wide?: boolean;
   /* The board's stages. Without them (Workbench) no stage or move shows. */
@@ -102,12 +106,13 @@ export function TaskDetail(props: TaskDetailProps) {
 }
 
 function TaskDetailContent(props: TaskDetailProps) {
-  const { feed, task, tab, onTab, wide, stages } = props;
+  const { feed, task, tab, onTab, idInBar = false, wide, stages } = props;
   const defaultLabelOf = useTaskAgentLabel(feed.scope);
   const labelOf = props.labelOf ?? defaultLabelOf;
   /* The controls of the Project task graph stay out of the Workbench. */
   const project = feed.scope?.kind === "project";
   const groups = useStepGroups(task, stages);
+  const [stepTools, setStepTools] = useState<HTMLElement | null>(null);
   const memory = useGraphMemory();
   const [node, openNode] = useState("");
   const [gone, setGone] = useState("");
@@ -217,7 +222,7 @@ function TaskDetailContent(props: TaskDetailProps) {
     }
   }
   /* A failed step has its own Retry; the task shows one only without it. */
-  if (!failedStep) add("retry", "rotate-cw", () => void act({ action: "retry" }));
+  if (!failedStep) add("retry", "refresh-cw", () => void act({ action: "retry" }));
   if (project && allowed.includes("set_strategy")) add("set_strategy", "users-round", () => setDialog({ kind: "strategy" }));
   if (project && allowed.includes("follow_up")) add("follow_up", "corner-down-right", () => setDialog({ kind: "follow_up" }));
   /* A follow-up does what reopening a finished Project task did. */
@@ -326,7 +331,7 @@ function TaskDetailContent(props: TaskDetailProps) {
       <header className="tk-detail-head">
         <div className="tk-detail-title">
           <div className="tk-detail-heading">
-            {taskKey(task) ? <span className="tk-detail-id tk-mono">{taskKey(task)}</span> : null}
+            {idInBar ? null : <TaskIdLine task={task} />}
             <h2 data-tip-compact={task.title}>{task.title}</h2>
           </div>
           {project && !task.pause && allowed.includes("pause") ? (
@@ -360,7 +365,7 @@ function TaskDetailContent(props: TaskDetailProps) {
         </div>
         <div className="tk-detail-meta">
           <TaskBadge state={task.state} label={task.pause ? (task.pause.state === "paused" ? "Paused" : "Pausing") : undefined} />
-          {stage && !task.pause && stage.name !== taskLook(task.state).label ? <span>{stage.name}</span> : null}
+          {stage && !task.pause && !(stage.id === "need_you" && task.state === "needs_input") && stage.name !== taskLook(task.state).label ? <span>{stage.name}</span> : null}
           {task.coordinator ? (
             <span className="tk-lead-chip">
               <AgentMark name={task.coordinator} device={device} size={18} />
@@ -369,7 +374,6 @@ function TaskDetailContent(props: TaskDetailProps) {
             </span>
           ) : null}
           {project ? <PriorityPicker task={task} busy={busy} act={act} /> : null}
-          {task.updated_at ? <span className="tk-muted">Updated {timeAgo(task.updated_at)}</span> : null}
           {project ? <FollowUpOf tasks={feed.tasks} task={task} onOpenTask={props.onOpenTask} /> : null}
         </div>
         {feed.stale ? (
@@ -412,6 +416,8 @@ function TaskDetailContent(props: TaskDetailProps) {
         {error ? <InlineError>{error}</InlineError> : null}
       </header>
 
+      <SectionGroup>
+      <div className="tk-tabbar">
       <Tabs
         aria-label="Task sections"
         className="tk-tabs"
@@ -425,9 +431,11 @@ function TaskDetailContent(props: TaskDetailProps) {
           ...(hasFiles ? [{ value: "files", label: "Files", count: task.changed_files.length }] : []),
         ]}
       />
+      {shown === "overview" ? <ExpandAllSections /> : null}
+      </div>
 
       {shown === "overview" ? (
-        <div className="tk-scroll">
+        <div className="tk-scroll tk-overview">
           <Overview
             {...props}
             labelOf={labelOf}
@@ -449,7 +457,7 @@ function TaskDetailContent(props: TaskDetailProps) {
             <div className="tk-graph-stage">{graph}</div>
             <div className="tk-scroll tk-graph-side">
               {!nodeView && decision ? (
-                <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={hasFiles ? showFiles : undefined} plain />
+                <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={hasFiles ? showFiles : undefined} />
               ) : null}
               {goneNote}
               {nodeView ?? (
@@ -497,6 +505,7 @@ function TaskDetailContent(props: TaskDetailProps) {
                       ...proof,
                     ]}
                   />
+                  <span ref={setStepTools} className="tk-bar-tools" />
                   <span className="tk-graph-prog">{!showProof && graphView === "done_when" ? roundText(task) : taskProgressText(task)}</span>
                 </div>
                 {showProof ? (
@@ -508,7 +517,7 @@ function TaskDetailContent(props: TaskDetailProps) {
                     {graph}
                     {decision ? (
                       <div className="tk-graph-below">
-                        <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={hasFiles ? showFiles : undefined} plain />
+                        <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={hasFiles ? showFiles : undefined} />
                       </div>
                     ) : summary.title || summary.detail ? (
                       <div className="tk-graph-foot">
@@ -525,10 +534,11 @@ function TaskDetailContent(props: TaskDetailProps) {
                 ) : (
                   <div className="tk-scroll">
                     {decision ? (
-                      <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={hasFiles ? showFiles : undefined} plain />
+                      <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} onFiles={hasFiles ? showFiles : undefined} />
                     ) : null}
                     <StepList
                       task={task}
+                      toolsIn={stepTools}
                       selected={node}
                       onSelect={setNode}
                       labelOf={labelOf}
@@ -544,6 +554,7 @@ function TaskDetailContent(props: TaskDetailProps) {
       ) : (
         <div className="tk-scroll">{activity}</div>
       )}
+      </SectionGroup>
 
       <Composer
         task={task}
@@ -609,6 +620,16 @@ function planChange(message: string, step?: string): Confirm {
     title: "Change the plan?",
     confirmLabel: "Apply new plan",
   };
+}
+
+/* The key and the age of a task. A host with its own bar shows it there. */
+export function TaskIdLine({ task }: { task: Task }) {
+  return (
+    <span className="tk-detail-id">
+      {taskKey(task) ? <span className="tk-mono">{taskKey(task)}</span> : null}
+      {task.updated_at ? <span>Updated {timeAgo(task.updated_at)}</span> : null}
+    </span>
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -726,7 +747,7 @@ function CheckRow({ check, stepTitle = "", earlier = false }: { check: TaskCheck
   const name = check.title === "evidence_missing" ? "Proof" : check.title;
   return (
     <li className="tk-check">
-      <StatusGlyph glyph={look.glyph} size={15} />
+      <StatusGlyph glyph={look.glyph} size={16} />
       <span className="tk-row-text">
         <span className="tk-check-name">
           <b>{name}</b>
@@ -747,7 +768,7 @@ function CheckRow({ check, stepTitle = "", earlier = false }: { check: TaskCheck
 
 /* A Lana agent works in a chat, a coding tool in a Workbench terminal. */
 const sessionLabel = (a: TaskAttempt) => (a.session_kind === "chat" ? "Open chat" : "Go to terminal");
-const sessionIcon = (a: TaskAttempt) => (a.session_kind === "chat" ? "message-square" : "square-terminal");
+const sessionIcon = (a: TaskAttempt) => (a.session_kind === "chat" ? "messages-square" : "square-terminal");
 
 const AUTONOMY_LABEL: Record<string, string> = { ask_first: "Ask first", auto: "Auto", full_auto: "Full auto" };
 
@@ -887,7 +908,7 @@ function Overview({
   ) : null;
 
   return (
-    <SectionGroup>
+    <>
       {report ? (
         <FinalReport
           feed={feed}
@@ -904,8 +925,7 @@ function Overview({
         <TaskResult feed={feed} task={task} onFiles={onFiles} />
       )}
       {reviewing ? null : question}
-      {!!task.done_when?.length && <ExpandAllSections />}
-      {!!task.done_when?.length && <DoneList task={task} feed={feed} labelOf={labelOf} panel />}
+      {!!task.done_when?.length && <DoneList task={task} feed={feed} labelOf={labelOf} />}
       {reviewing ? question : null}
       {task.state === "failed" ? (
         <InlineError>{task.reason ? plainReason(task.reason) : "A step failed and could not recover. Retry it, change the plan, or cancel the task."}</InlineError>
@@ -915,7 +935,6 @@ function Overview({
           Stopping the agents. The task is canceled when every one of them confirms.
         </p>
       ) : null}
-      {!task.done_when?.length ? <ExpandAllSections /> : null}
       <Section id="overview.progress" title="Progress" summary={taskProgressText(task)} defaultOpen>
         {task.progress.total > 0 ? (
           <Progress
@@ -979,7 +998,7 @@ function Overview({
         </Section>
       ) : null}
       {task.brief ? (
-        <Section id="overview.request" title="Request" summary={requestLine} defaultOpen={task.state === "todo"}>
+        <Section id="overview.request" className="tk-previewed" title="Request" summary={requestLine} defaultOpen={task.state === "todo"}>
           <LongText key={task.id} text={task.brief} />
         </Section>
       ) : null}
@@ -1045,7 +1064,7 @@ function Overview({
           onRestore={onRestoreFile}
         />
       )}
-      {groups ? <PlanHistory scope={feed.scope} task={task} onRestore={onRestore} /> : null}
+      {groups ? <PlanHistory scope={feed.scope} task={task} labelOf={labelOf} onRestore={onRestore} /> : null}
       <Section id="overview.advanced" title="Advanced" defaultOpen={false} className="tk-advanced">
         <dl>
           <Fact label="Task ID" value={task.id} mono />
@@ -1060,7 +1079,7 @@ function Overview({
           <Fact label="Source session" value={task.source_session_id} mono />
         </dl>
       </Section>
-    </SectionGroup>
+    </>
   );
 }
 
@@ -1087,7 +1106,7 @@ function Fact({ label, value, mono, midCut }: { label: string; value: string; mo
 
 function BackRow({ onBack }: { onBack: () => void }) {
   return (
-    <Button variant="ghost" size="sm" icon="chevron-left" className="tk-back" onClick={onBack}>
+    <Button variant="ghost" size="sm" icon="arrow-left" className="tk-back" onClick={onBack}>
       All steps
     </Button>
   );
@@ -1154,7 +1173,7 @@ const NODE_ICON: Partial<Record<TaskAction, string>> = {
   take_over: "keyboard",
   give_back: "undo-2",
   stop_attempt: "square",
-  retry: "rotate-cw",
+  retry: "refresh-cw",
   skip: "skip-forward",
 };
 
@@ -1248,9 +1267,13 @@ function NodeDetail({
       {question ? (
         <DecisionCard key={question.id} feed={feed} task={task} decision={question} labelOf={labelOf} />
       ) : reason ? (
-        <div className="tk-note">
-          <DecisionText text={reason} {...ERROR_FOLD} />
-        </div>
+        node.state === "failed" ? (
+          <InlineError quiet>{reason}</InlineError>
+        ) : (
+          <div className="tk-note">
+            <DecisionText text={reason} {...ERROR_FOLD} />
+          </div>
+        )
       ) : null}
       {project && node.recovery !== attempt?.recovery ? <Recovery text={node.recovery} /> : null}
       {attempt || actions.length || project ? (
@@ -1273,7 +1296,7 @@ function NodeDetail({
                 key={action}
                 size="sm"
                 icon={NODE_ICON[action]}
-                variant={action === "stop_attempt" ? "danger-ghost" : "secondary"}
+                variant={action === "stop_attempt" ? "danger-ghost" : action === "retry" && !guiding ? "primary" : "secondary"}
                 className={action === "stop_attempt" ? "tk-stop" : undefined}
                 loading={busy === action}
                 disabled={Boolean(busy)}
@@ -1363,7 +1386,7 @@ function NodeDetail({
               <li key={d.id}>
                 <DecisionText text={d.reason} {...ERROR_FOLD} />
                 <p className="tk-question">
-                  <b>{d.actor}</b>: {d.response}
+                  <b>{labelOf(actorName(d.actor, task))}</b>: {d.response}
                 </p>
               </li>
             ))}
@@ -1477,7 +1500,7 @@ function ActivityText({ title, detail, when, history }: { title: string; detail:
       {long && (
         <button type="button" className="tk-tl-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? "Hide details" : "Show details"}
-          <Ic name={open ? "chevron-up" : "chevron-down"} size={13} />
+          <Ic name={open ? "chevron-up" : "chevron-down"} size={14} />
         </button>
       )}
       {open && (
@@ -1524,19 +1547,20 @@ function Activity({
           {showHeader && group.day ? <p className="tk-timeline-day-label">{group.day}</p> : null}
           <ol className="tk-timeline">
             {group.items.map((event) => {
-              const view = eventView(event, task);
+              const view = eventView(event, task, labelOf);
               const when = clockOf(event.at) || timeAgo(event.at);
               const actor = eventActor(event, task);
               const actorName = labelOf(actor);
-              const sub = view.detail || actorName;
+              const log = isSystemLog(event.type, actor);
+              const sub = view.detail || (log ? "" : actorName);
               const history = event.phases && event.phases.length > 1 ? event.phases.map(phase => {
-                const entry = eventView(phase, task);
+                const entry = eventView(phase, task, labelOf);
                 return [clockOf(phase.at), entry.title, entry.detail].filter(Boolean).join(" · ");
               }).join("\n") : undefined;
               return (
-                <li key={event.id}>
+                <li key={event.id} className={log ? "is-log" : undefined}>
                   <span className="tk-tl-rail">
-                    <AgentMark name={actor} device={device} size={28} />
+                    {log ? <i className="tk-tl-dot" aria-hidden="true" /> : <AgentMark name={actor} device={device} size={28} />}
                   </span>
                   <ActivityText title={view.title} detail={sub} when={when} history={history} />
                 </li>

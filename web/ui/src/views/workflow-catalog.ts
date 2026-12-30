@@ -210,7 +210,7 @@ export const NODE_CATALOG: NodeMeta[] = [
     type: "bash",
     group: "tool",
     label: "Bash",
-    icon: "terminal",
+    icon: "square-terminal",
     tint: "blue",
     ports: ["out"],
     fields: [

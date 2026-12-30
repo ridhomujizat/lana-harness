@@ -190,7 +190,7 @@ function RestoredChip({ session }: { session?: WorkbenchSession }) {
       : "Restored after restart";
   return (
     <span className="wb-restored-chip" data-tip={tip} aria-label={tip}>
-      <Ic name="history" size={11} />
+      <Ic name="history" size={12} />
       <span className="wb-restored-text">Restored</span>
     </span>
   );
@@ -616,7 +616,7 @@ function PaneView({
             aria-haspopup="dialog"
             onClick={(e) => actions.onAccounts(id, e.currentTarget)}
           >
-            <Ic name="users" size={13} />
+            <Ic name="users" size={14} />
             <span className="wb-pane-account-name">{account.name}</span>
             <Ic name="chevron-down" size={12} />
           </button>
@@ -631,7 +631,7 @@ function PaneView({
             aria-haspopup="dialog"
             onClick={(e) => actions.onAccounts(id, e.currentTarget)}
           >
-            <Ic name="play" size={13} />
+            <Ic name="play" size={14} />
             <span className="wb-pane-account-name">Run agent</span>
             <Ic name="chevron-down" size={12} />
           </button>
@@ -650,7 +650,7 @@ function PaneView({
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={() => setPaneView(id, view === "chat" ? "terminal" : "chat")}
               >
-                <Ic name={view === "chat" ? "square-terminal" : "message-square"} size={14} />
+                <Ic name={view === "chat" ? "square-terminal" : "messages-square"} size={14} />
               </button>
               <i className="wb-pane-tools-sep" aria-hidden="true" />
             </>
@@ -708,7 +708,7 @@ function PaneView({
           </div>
         ) : null}
         {session ? (
-          <div className="wb-term-host" style={{ width: "100%", height: "100%" }}>
+          <div className="wb-term-host">
           <TermPane
             key={wbKey(id, device) + ":" + session.pid + ":" + access.mode}
             sessionId={id}
@@ -1011,7 +1011,7 @@ function PhoneMenuExtra({
         run();
       }}
     >
-      <Ic name={icon} size={15} />
+      <Ic name={icon} size={16} />
       <span className="trunc">{label}</span>
       {right ? <span className="r">{right}</span> : null}
     </button>
@@ -1019,7 +1019,7 @@ function PhoneMenuExtra({
   return (
     <>
       {paneId && support === "yes"
-        ? item(view === "chat" ? "square-terminal" : "message-square", view === "chat" ? "Show the terminal" : "Show as chat", () => setPaneView(paneId, view === "chat" ? "terminal" : "chat"))
+        ? item(view === "chat" ? "square-terminal" : "messages-square", view === "chat" ? "Show the terminal" : "Show as chat", () => setPaneView(paneId, view === "chat" ? "terminal" : "chat"))
         : null}
       {item("plus", "New terminal", onNewTerminal)}
       {onAccounts ? item("users", "Accounts", onAccounts) : null}
@@ -1211,7 +1211,7 @@ function PhoneWorkbench(props: PhoneProps) {
             </button>
             <h1>Workbench</h1>
             <button type="button" className="wb-icon-btn wb-icon-btn-lg" aria-label="New terminal" aria-haspopup="dialog" onClick={props.onNewTerminal}>
-              <Ic name="plus" size={18} />
+              <Ic name="plus" size={20} />
             </button>
           </header>
           <div className="wb-phone-panel">{props.panel}</div>
@@ -1263,7 +1263,7 @@ function PhoneWorkbench(props: PhoneProps) {
     <main id="main" className={"wb-page wb-phone wb-phone-space" + (bar ? " has-tabbar" : "")} style={pinned}>
       <header className="wb-phone-top">
         <button type="button" className="wb-back" aria-label="Back" onClick={() => props.setView("home")}>
-          <Ic name="chevron-left" size={22} />
+          <Ic name="arrow-left" size={20} />
         </button>
         <SpaceTile space={space} label={spaceLabel(space, sessions)} size={26} />
         <div className="wb-phone-title" title={spaceLabel(space, sessions) + " · " + summary}>
@@ -1271,7 +1271,7 @@ function PhoneWorkbench(props: PhoneProps) {
           <span className="wb-phone-sub">
             {info ? (
               <span className="wb-phone-branch" title={info.branch + " · " + info.worktree}>
-                <Ic name="git-branch" size={11} />
+                <Ic name="git-branch" size={12} />
                 <span className="wb-phone-sub-text">{info.short}</span>
               </span>
             ) : (
@@ -1289,7 +1289,7 @@ function PhoneWorkbench(props: PhoneProps) {
             launcher; the menu holds the view, new tab, accounts and the
             space (Files and Changes are in the tab bar). */}
         <button type="button" className="wb-icon-btn wb-icon-btn-lg" aria-label="New terminal" aria-haspopup="dialog" onClick={props.onNewTerminal}>
-          <Ic name="plus" size={18} />
+          <Ic name="plus" size={20} />
         </button>
         <button
           type="button"
@@ -1297,7 +1297,7 @@ function PhoneWorkbench(props: PhoneProps) {
           aria-label="Space actions"
           onClick={(e) => props.onMenu({ kind: "space", spaceId: space.id, anchor: e.currentTarget })}
         >
-          <Ic name="ellipsis" size={18} />
+          <Ic name="ellipsis" size={20} />
         </button>
       </header>
       <div className="wb-strip">
@@ -1378,7 +1378,7 @@ function PhoneWorkbench(props: PhoneProps) {
                 />
               </div>
             ) : null}
-            <div className="wb-term-host" style={{ width: "100%", height: "100%" }}>
+            <div className="wb-term-host">
             <TermPane
               key={wbKey(current, device) + ":" + (session?.pid ?? 0) + ":" + access.mode}
               sessionId={current}
@@ -3113,7 +3113,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
   );
 
   const offlinePane = offline ? (
-    <div className="mdv-offline-state" style={{ flex: 1 }}>
+    <div className="mdv-offline-state">
       <strong>{deviceName} went offline</strong>
       <span>The terminals keep running there. They show again when the laptop is back online.</span>
       <button type="button" className="btn" onClick={() => show(undefined)}>
@@ -3219,7 +3219,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
                 <SpaceTile space={space} label={spaceLabel(space, sessions)} size={18} />
                 <span className="wb-tabs-space-name">{spaceLabel(space, sessions)}</span>
                 {device ? <LaptopChip name={deviceName} /> : null}
-                <Ic name="chevron-down" size={13} className="wb-tabs-space-chev" />
+                <Ic name="chevron-down" size={14} className="wb-tabs-space-chev" />
               </button>
             </span>
           ) : null}
@@ -3366,7 +3366,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
             aria-haspopup="dialog"
             onClick={(e) => (e.shiftKey ? void newTerminal() : openTerminalLauncher())}
           >
-            <Ic name="plus" size={15} />
+            <Ic name="plus" size={16} />
           </button>
           {tabHover ? <TabWorktreeCard tabId={tabHover.id} rect={tabHover.rect} tab={space?.tabs.find((x) => x.id === tabHover.id)} sessions={sessions} /> : null}
           <span className="wb-spacer" />
@@ -3425,7 +3425,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
             )
           ) : (
             <div className="wb-empty">
-              <Ic name="terminal" size={28} />
+              <Ic name="square-terminal" size={20} />
               <p>{space ? "No terminals in " + spaceLabel(space, sessions) + " yet." : "No space yet."}</p>
               <button type="button" className="btn btn-primary" onClick={() => openTerminalLauncher()}>
                 New terminal
@@ -3434,7 +3434,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
           )}
           {adoptToast ? (
             <div className="wb-adopt-toast" role="status">
-              <Ic name="terminal" size={15} />
+              <Ic name="square-terminal" size={16} />
               <span>
                 {adoptToast.ids.length === 1
                   ? "1 terminal from the CLI was added to " + adoptToast.label
@@ -3444,7 +3444,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
                 Undo
               </button>
               <button type="button" className="wb-adopt-x" aria-label="Dismiss" onClick={() => setAdoptToast(null)}>
-                <Ic name="x" size={13} />
+                <Ic name="x" size={14} />
               </button>
             </div>
           ) : null}

@@ -33,23 +33,6 @@
     flex-wrap: wrap;
   }
 
-  /* Schedules: when + trigger + run; the header row goes. */
-  .sch-th {
-    display: none;
-  }
-  .sch-tr {
-    grid-template-columns: 84px minmax(0, 1fr) auto;
-    gap: 10px;
-    padding: 10px 12px;
-  }
-  .sch-tr > :nth-child(3),
-  .sch-tr > :nth-child(4) {
-    display: none;
-  }
-  .sch-run {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-  }
-
   /* Workflow editor: the canvas empty state and footer span the stage. */
   .wf-editor .wf-empty {
     left: 12px;

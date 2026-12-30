@@ -92,11 +92,9 @@ export function ExpandAllSections() {
   const group = useContext(GroupContext);
   if (!group) return null;
   return (
-    <div className="tk-sec-bar">
-      <button type="button" className="tk-sec-all" onClick={() => group.setAll(!group.allOpen)}>
-        {group.allOpen ? "Collapse all" : "Expand all"}
-      </button>
-    </div>
+    <button type="button" className="tk-sec-all" onClick={() => group.setAll(!group.allOpen)}>
+      {group.allOpen ? "Collapse all" : "Expand all"}
+    </button>
   );
 }
 
@@ -164,7 +162,7 @@ function ToggleSection({ id, title, summary, defaultOpen = false, attention = fa
       <div className="tk-sec-head">
         <h3>
           <button type="button" className="tk-sec-toggle" aria-expanded={open} aria-controls={bodyId} onClick={toggle}>
-            <Ic name="chevron-right" size={14} className="tk-sec-chev" />
+            <Ic name="chevron-right" size={16} className="tk-sec-chev" />
             <span className="tk-sec-title">{title}</span>
             {summary ? <span className="tk-sec-sum">{summary}</span> : null}
           </button>

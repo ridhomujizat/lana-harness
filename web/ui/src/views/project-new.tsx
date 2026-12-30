@@ -654,7 +654,7 @@ export function NewProjectDialog({
             </div>
           ) : null}
           <p className="pj-lock-line">
-            <Ic name="lock" size={13} />
+            <Ic name="lock" size={14} />
             <span>
               Linking doesn't change this folder. Lana keeps its own data in ~/.lana/projects.
             </span>

@@ -14,6 +14,7 @@ import {
 import type { FailurePolicy, StateEntry, WfNode, Workflow } from "../api/workflows";
 import { Ic } from "../ui/icons";
 import {
+  Badge,
   Button,
   Input,
   Modal,
@@ -383,7 +384,7 @@ export function WorkflowSettings({
                       <td className="mono">{tool.tool}</td>
                       <td>{tool.used_by.join(", ")}</td>
                       <td>
-                        <span className={"risk r-" + tool.risk}>{tool.risk}</span>
+                        <Badge tone={tool.risk === "admin" ? "red" : tool.risk === "write" ? "amber" : undefined}>{tool.risk}</Badge>
                       </td>
                     </tr>
                   ))}

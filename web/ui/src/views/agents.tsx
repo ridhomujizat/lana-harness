@@ -93,22 +93,21 @@ function stateTone(state: string): BadgeTone {
 
 interface CardAction {
   label: string;
-  primary: boolean;
 }
 
 /* The one context button of a card: "Answer" when waiting, "Watch live" when
    working, "Read diagnosis" when there is a problem, "Open room" otherwise. */
 function cardAction(state: string, name: string): CardAction {
   if (state === "waiting") {
-    return { label: "Answer " + name, primary: true };
+    return { label: "Answer " + name };
   }
   if (state === "working") {
-    return { label: "Watch live", primary: false };
+    return { label: "Watch live" };
   }
   if (state === "problem") {
-    return { label: "Read diagnosis", primary: false };
+    return { label: "Read diagnosis" };
   }
-  return { label: "Open room", primary: false };
+  return { label: "Open room" };
 }
 
 function roomState(row: RoomRow | undefined): string {
@@ -519,7 +518,7 @@ function AgentCard({
         <Button
           as="a"
           size="sm"
-          variant={action.primary ? "primary" : "secondary"}
+          variant="secondary"
           href={"#/chats/" + encodeURIComponent(agent.name)}
         >
           {action.label}
@@ -754,7 +753,7 @@ export function AgentsPage() {
             onClick={() => setShowCreate(true)}
           >
             <span className="agent-add-icon" aria-hidden="true">
-              <Ic name="plus" size={18} />
+              <Ic name="plus" size={20} />
             </span>
             <span className="agent-add-title">Hire a new agent</span>
             <span className="agent-add-text">

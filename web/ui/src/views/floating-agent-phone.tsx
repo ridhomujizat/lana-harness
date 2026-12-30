@@ -272,7 +272,7 @@ function Bubble({
       {drag ? (
         <div className={"fa-hide-target" + (overHide(drag.x, drag.y) ? " on" : "")} aria-hidden="true">
           <span className="fa-hide-x">
-            <Ic name="x" size={22} />
+            <Ic name="x" size={20} />
           </span>
           <span className="fa-hide-label">Drag here to hide</span>
         </div>
@@ -336,7 +336,7 @@ function Bubble({
             >
               <span className="fa-fan-label is-dark">All chats</span>
               <span className="fa-orb is-all">
-                <Ic name="message-square" size={20} />
+                <Ic name="messages-square" size={20} />
               </span>
             </button>
           </div>

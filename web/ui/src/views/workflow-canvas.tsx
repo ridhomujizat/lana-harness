@@ -832,7 +832,7 @@ export function WorkflowCanvas({
                 </span>
               ) : (
                 <span className={"wf-ico tint-" + meta.tint}>
-                  <Ic name={meta.icon} size={18} />
+                  <Ic name={meta.icon} size={20} />
                 </span>
               )}
               <span className="wf-node-text">
@@ -911,11 +911,12 @@ export function WorkflowCanvas({
                       type="button"
                       className="wf-edgeacts-del"
                       aria-label={`Delete edge from ${srcName} to ${dstName}`}
+                      data-tip="Delete edge"
                       tabIndex={active ? 0 : -1}
                       onPointerDown={(event) => event.stopPropagation()}
                       onClick={() => removeEdge(geom.key)}
                     >
-                      <Ic name="trash-2" size={13} />
+                      <Ic name="trash-2" size={14} />
                     </button>
                   </div>
                 </div>
@@ -931,11 +932,11 @@ export function WorkflowCanvas({
         className="wf-zoom"
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <button type="button" aria-label="Zoom out" onClick={() => zoomBy(0.85)}>
+        <button type="button" aria-label="Zoom out" data-tip="Zoom out" data-tip-pos="top" onClick={() => zoomBy(0.85)}>
           <Ic name="minus" size={14} />
         </button>
         <span className="num">{Math.round(zoom * 100)}%</span>
-        <button type="button" aria-label="Zoom in" onClick={() => zoomBy(1.15)}>
+        <button type="button" aria-label="Zoom in" data-tip="Zoom in" data-tip-pos="top" onClick={() => zoomBy(1.15)}>
           <Ic name="plus" size={14} />
         </button>
         <button type="button" onClick={fit}>

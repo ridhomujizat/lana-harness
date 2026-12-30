@@ -145,7 +145,7 @@ function ToolsField({
             aria-label={"Remove " + tool}
             onClick={() => onChange(tools.filter((item) => item !== tool))}
           >
-            <Ic name="x" size={11} />
+            <Ic name="x" size={12} />
           </button>
         </span>
       ))}
@@ -492,7 +492,7 @@ export function NodeInspector({
     <div className="wf-insp">
       <header className="wf-insp-h">
         <span className={"wf-ico tint-" + meta.tint}>
-          <Ic name={meta.icon} size={18} />
+          <Ic name={meta.icon} size={20} />
         </span>
         <div className="wf-insp-title">
           <b className="trunc">{node.name || meta.label}</b>
@@ -500,7 +500,7 @@ export function NodeInspector({
             {meta.label} · id {node.id}
           </span>
         </div>
-        <button type="button" className="wf-x" aria-label="Close" onClick={onClose}>
+        <button type="button" className="wf-x" aria-label="Close" data-tip="Close" onClick={onClose}>
           <Ic name="x" size={16} />
         </button>
       </header>

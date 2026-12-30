@@ -330,7 +330,7 @@ export function ToolsTab({ name }: ToolsTabProps) {
       <div className="agent-tabs-toolbar">
         <label className="agent-tabs-search">
           <span className="sr-only">Search tools</span>
-          <Ic name="search" size={13} />
+          <Ic name="search" size={14} />
           <input
             type="search"
             placeholder="Search tools"

@@ -62,7 +62,7 @@ function Toast({ item, onDone }: { item: ToastItem; onDone: (id: number) => void
 
   return (
     <div className={cn("toast", leaving && "out")} role="status">
-      <Ic name={icon.name} size={15} className={icon.className} />
+      <Ic name={icon.name} size={16} className={icon.className} />
       <span className="grow">
         {item.title}
         {item.body ? <span className="toast-body"> {item.body}</span> : null}

@@ -166,17 +166,17 @@ export function WorktreesTab({
             ))}
           </span>
           <small className="mono">
-            <Ic name="git-branch" size={11} /> {w.branch || "detached " + w.head}
+            <Ic name="git-branch" size={12} /> {w.branch || "detached " + w.head}
           </small>
         </span>
         <span className="wbg-wt-age">{w.prunable ? "" : shortAge(w.head_time)}</span>
         {kind !== "prunable" ? (
           <span className="wbg-wt-actions">
             <button type="button" className="wbg-icon-btn" aria-label="Claude Code here" data-tip="Claude Code here" onClick={() => actions.openTab(w.path, "claude")}>
-              <Ic name="square-terminal" size={15} />
+              <Ic name="square-terminal" size={16} />
             </button>
             <button type="button" className="wbg-icon-btn" aria-label="Show in panel" data-tip="Show in panel" onClick={() => actions.show(w.path)}>
-              <Ic name="git-compare" size={15} />
+              <Ic name="git-compare" size={16} />
             </button>
             <button
               type="button"
@@ -187,7 +187,7 @@ export function WorktreesTab({
                 setMenu({ w, anchor: e.currentTarget });
               }}
             >
-              <Ic name="ellipsis" size={15} />
+              <Ic name="ellipsis" size={16} />
             </button>
           </span>
         ) : null}
@@ -308,7 +308,7 @@ export function WorktreesTab({
           {!menu.w.main ? (
             <>
               <MenuSeparator />
-              <MenuItem icon="trash" danger onClick={() => (setDialog({ kind: "remove", w: menu.w }), setMenu(null))}>
+              <MenuItem icon="trash-2" danger onClick={() => (setDialog({ kind: "remove", w: menu.w }), setMenu(null))}>
                 Remove…
               </MenuItem>
             </>
@@ -609,7 +609,7 @@ function CleanupDialog({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="danger" icon="trash" loading={busy} disabled={!on.size} onClick={run}>
+          <Button variant="danger" icon="trash-2" loading={busy} disabled={!on.size} onClick={run}>
             Remove {on.size}
           </Button>
         </>
@@ -733,7 +733,7 @@ function RemoveDialog({
         {risky ? (
           <>
             <div className="wbg-danger-box">
-              <Ic name="triangle-alert" size={18} />
+              <Ic name="triangle-alert" size={20} />
               <div>
                 <b>This throws away work</b>
                 {work.dirty ? <span>{plural(work.dirty, "uncommitted change")}</span> : null}

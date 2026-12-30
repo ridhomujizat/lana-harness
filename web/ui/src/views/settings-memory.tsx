@@ -687,13 +687,13 @@ function AgentMemoryDetail({
     <div className="settings-memory-agent-detail">
       <div className="settings-memory-agent-top">
         <Button size="sm" variant="ghost" onClick={onBack}>
-          <Ic name="chevron-left" size={14} />
+          <Ic name="arrow-left" size={14} />
           <span>All agents</span>
         </Button>
         <div className="settings-memory-agent-heading">
           <h3>{label}</h3>
           <Badge tone="gray">
-            <Ic name="lock" size={11} />
+            <Ic name="lock" size={12} />
             <span>Private to {label}</span>
           </Badge>
         </div>
@@ -890,6 +890,7 @@ function AgentMemoryDetail({
           onClose={() => setConfirmDelete(null)}
           footer={
             <>
+              <span className="sp" />
               <Button
                 variant="ghost"
                 onClick={() => setConfirmDelete(null)}
@@ -921,6 +922,7 @@ function AgentMemoryDetail({
           onClose={() => setPromoteEntry(null)}
           footer={
             <>
+              <span className="sp" />
               <Button
                 variant="ghost"
                 onClick={() => setPromoteEntry(null)}
@@ -1140,14 +1142,14 @@ export function SettingsMemoryPage() {
           className="sblock settings-memory-block"
           aria-labelledby="settings-memory-about-title"
         >
-          <div className="settings-memory-section-head">
+          <div className="settings-card-head">
             <div>
               <h2 id="settings-memory-about-title">About you</h2>
-              <p className="d">Information shared with all your agents.</p>
+              <p>Information shared with all your agents.</p>
             </div>
-            <div className="settings-memory-head-right">
+            <div className="settings-card-head-meta">
               <Badge tone="accent">
-                <Ic name="globe" size={11} />
+                <Ic name="globe" size={12} />
                 <span>Shared across all agents</span>
               </Badge>
               {dirty ? <Badge tone="amber">Unsaved changes</Badge> : null}
@@ -1244,7 +1246,7 @@ export function SettingsMemoryPage() {
                     disabled={saving}
                     onClick={openReview}
                   >
-                    <Ic name="sparkles" size={13} />
+                    <Ic name="sparkles" size={14} />
                     <span>Review memories</span>
                   </Button>
                   {overview?.about_you.legacy_delimiters ? (
@@ -1283,10 +1285,10 @@ export function SettingsMemoryPage() {
           className="sblock settings-memory-block"
           aria-labelledby="settings-memory-agents-title"
         >
-          <div className="settings-memory-section-head">
+          <div className="settings-card-head">
             <div>
               <h2 id="settings-memory-agents-title">Agent memories</h2>
-              <p className="d">
+              <p>
                 What each agent has learned from your conversations.
               </p>
             </div>
@@ -1329,7 +1331,7 @@ export function SettingsMemoryPage() {
                   </span>
                   <Ic
                     name="chevron-right"
-                    size={15}
+                    size={16}
                     className="settings-memory-agent-chevron"
                   />
                 </button>
@@ -1367,6 +1369,7 @@ export function SettingsMemoryPage() {
           onClose={() => setConfirmDiscardForReview(false)}
           footer={
             <>
+              <span className="sp" />
               <Button
                 variant="ghost"
                 onClick={() => setConfirmDiscardForReview(false)}

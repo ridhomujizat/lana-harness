@@ -547,7 +547,7 @@ export function useWorkbenchGit({
         data-tip="Files ⇧⌘E"
         onClick={() => toggle("files")}
       >
-        <Ic name="files" size={15} />
+        <Ic name="files" size={16} />
       </button>
       <button
         type="button"
@@ -557,7 +557,7 @@ export function useWorkbenchGit({
         data-tip={"Changes ⇧⌘G" + (count ? " · " + count + " changed" + (shown ? " · " + shown.branch : "") : "")}
         onClick={() => toggle("changes")}
       >
-        <Ic name="git-compare" size={15} />
+        <Ic name="git-compare" size={16} />
         {count ? <span className="wbg-badge">{count}</span> : null}
       </button>
     </span>

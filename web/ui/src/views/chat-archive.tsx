@@ -133,7 +133,7 @@ export function ChatMenuItems({
       </MenuItem>
       <MenuSeparator />
       <MenuItem
-        icon="user-round"
+        icon="user"
         onClick={() => {
           window.location.hash = "#/agents/" + encodeURIComponent(row.name);
         }}
@@ -217,7 +217,7 @@ export function ArchivedChats({
     <div className="archived-view">
       <header className="rooms-list-head archived-head">
         <a className="ibtn ibtn-sm archived-back" href="#/chats" aria-label="All chats">
-          <Ic name="chevron-left" size={18} />
+          <Ic name="arrow-left" size={16} />
         </a>
         <h1 className="rooms-list-title">Archived</h1>
       </header>
@@ -280,7 +280,7 @@ export function ClearChatDialog({
       title={
         <span className="clear-chat-title">
           <span className="clear-chat-tile" aria-hidden="true">
-            <Ic name="eraser" size={18} />
+            <Ic name="eraser" size={20} />
           </span>
           {"Clear chat with " + label + "?"}
         </span>
@@ -539,7 +539,7 @@ function ChatSheet({
                 onClose();
               }}
             >
-              <Ic name={row.pinned_at ? "pin-off" : "pin"} size={17} />
+              <Ic name={row.pinned_at ? "pin-off" : "pin"} size={16} />
               <span className="chat-sheet-item-text">
                 <span className="chat-sheet-item-title">{row.pinned_at ? "Unpin from sidebar" : "Pin to sidebar"}</span>
                 <span className="chat-sheet-item-sub">{row.pinned_at ? "It stays in Chats" : "Open it from the menu"}</span>
@@ -556,7 +556,7 @@ function ChatSheet({
                 onClose();
               }}
             >
-              <Ic name="archive-restore" size={17} />
+              <Ic name="archive-restore" size={16} />
               <span className="chat-sheet-item-text">
                 <span className="chat-sheet-item-title">Unarchive chat</span>
                 <span className="chat-sheet-item-sub">Show it in Chats again</span>
@@ -572,7 +572,7 @@ function ChatSheet({
                 onClose();
               }}
             >
-              <Ic name="archive" size={17} />
+              <Ic name="archive" size={16} />
               <span className="chat-sheet-item-text">
                 <span className="chat-sheet-item-title">Archive chat</span>
                 <span className="chat-sheet-item-sub">Hide it from Chats</span>
@@ -588,7 +588,7 @@ function ChatSheet({
               onClose();
             }}
           >
-            <Ic name="eraser" size={17} />
+            <Ic name="eraser" size={16} />
             <span className="chat-sheet-item-text">
               <span className="chat-sheet-item-title">Clear chat…</span>
               <span className="chat-sheet-item-sub">Remove every message</span>
@@ -603,7 +603,7 @@ function ChatSheet({
               window.location.hash = "#/agents/" + encodeURIComponent(row.name);
             }}
           >
-            <Ic name="user-round" size={17} />
+            <Ic name="user" size={16} />
             <span className="chat-sheet-item-text">
               <span className="chat-sheet-item-title">View profile</span>
             </span>

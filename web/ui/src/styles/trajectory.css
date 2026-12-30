@@ -7,7 +7,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--bg-primary);
+  background: var(--surface);
 }
 
 /* ---------------------------------- toolbar ------------------------------ */
@@ -21,9 +21,9 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 6px var(--spacing-3xl);
+  padding: 6px var(--s-6);
   border-bottom: 1px solid var(--border);
-  background: var(--bg-primary);
+  background: var(--surface);
 }
 
 .trajectory-toolbar-group {
@@ -34,12 +34,12 @@
 
 .trajectory-button {
   min-height: 24px;
-  padding: 3px 8px;
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
   font-weight: 500;
   line-height: 16px;
   white-space: nowrap;
@@ -55,7 +55,7 @@
 }
 
 .trajectory-button:disabled {
-  color: var(--text-disabled);
+  color: var(--text-4);
   cursor: default;
 }
 
@@ -70,19 +70,19 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  color: var(--text-tertiary);
-  font-size: 11px;
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
   line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
 
 .trajectory-totals strong {
-  color: var(--text-secondary);
+  color: var(--text-2);
   font-weight: 600;
 }
 
 .trajectory-totals-dot {
-  color: var(--text-quaternary);
+  color: var(--text-4);
 }
 
 .trajectory-search {
@@ -97,12 +97,12 @@
   width: 100%;
   max-width: 280px;
   min-height: 24px;
-  padding: 3px 8px;
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-xs);
   line-height: 16px;
   transition:
     border-color var(--dur),
@@ -110,13 +110,13 @@
 }
 
 .trajectory-search-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent-ink);
+  box-shadow: var(--ring);
   outline: none;
 }
 
 .trajectory-search-input::placeholder {
-  color: var(--text-placeholder);
+  color: var(--text-4);
 }
 
 .trajectory-follow {
@@ -128,9 +128,9 @@
 
 .trajectory-overview {
   flex: 0 0 auto;
-  padding: 8px var(--spacing-3xl) 6px;
+  padding: 8px var(--s-6) 6px;
   border-bottom: 1px solid var(--divider);
-  background: var(--bg-primary);
+  background: var(--surface);
 }
 
 .trajectory-overview-head {
@@ -138,8 +138,8 @@
   align-items: center;
   justify-content: space-between;
   margin-bottom: 4px;
-  color: var(--text-tertiary);
-  font-size: 10px;
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   line-height: 12px;
@@ -158,12 +158,12 @@
 }
 
 .trajectory-overview-gap {
-  fill: var(--bg-secondary);
+  fill: var(--sunken);
 }
 
 .trajectory-overview-span {
   cursor: pointer;
-  stroke: var(--bg-primary);
+  stroke: var(--surface);
   stroke-width: 0.5;
   transition:
     stroke var(--dur),
@@ -181,35 +181,35 @@
 }
 
 .trajectory-overview-span.is-tool {
-  fill: var(--fg-success-primary);
+  fill: var(--green);
 }
 
 .trajectory-overview-span.is-approval {
-  fill: var(--fg-warning-primary);
+  fill: var(--amber);
 }
 
 .trajectory-overview-span.is-failed {
-  fill: var(--fg-error-primary);
+  fill: var(--red);
 }
 
 .trajectory-overview-span.is-selected {
-  stroke: var(--text-primary);
+  stroke: var(--text);
   stroke-width: 1;
 }
 
 .trajectory-overview-marker {
-  stroke: var(--text-primary);
+  stroke: var(--text);
   stroke-width: 2;
 }
 
 .trajectory-overview-marker.is-failed {
-  stroke: var(--fg-error-primary);
+  stroke: var(--red);
 }
 
 .trajectory-overview-empty {
   margin: 0;
-  color: var(--text-tertiary);
-  font-size: 12px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
   line-height: 16px;
 }
 
@@ -231,8 +231,8 @@
 .trajectory-table {
   width: 100%;
   border-collapse: collapse;
-  color: var(--text-secondary);
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
   line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
@@ -244,8 +244,8 @@
   padding: 6px 8px;
   border-bottom: 1px solid var(--border);
   background: var(--surface-2);
-  color: var(--text-tertiary);
-  font-size: 10px;
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   line-height: 12px;
@@ -261,7 +261,7 @@
 }
 
 .trajectory-table td {
-  padding: 5px 8px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--divider);
   vertical-align: top;
 }
@@ -276,7 +276,7 @@
 }
 
 .trajectory-table tbody tr.traj-row:focus-visible {
-  outline: 2px solid var(--border-brand);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 
@@ -285,7 +285,7 @@
 }
 
 .trajectory-table tbody tr.traj-row.is-error .traj-content {
-  color: var(--text-error-primary);
+  color: var(--red);
 }
 
 .trajectory-table tbody tr.traj-row.is-subtool td:first-child {
@@ -308,8 +308,8 @@
   padding: 6px 8px;
   border: 0;
   background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 16px;
   text-align: left;
@@ -322,19 +322,19 @@
 }
 
 .trajectory-disclosure:focus-visible {
-  outline: 2px solid var(--border-brand);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 
 .trajectory-disclosure-step {
   padding-left: 24px;
-  color: var(--text-tertiary);
+  color: var(--text-3);
   font-weight: 500;
 }
 
 .trajectory-disclosure-between {
-  color: var(--text-quaternary);
-  font-size: 10px;
+  color: var(--text-4);
+  font-size: var(--fs-2xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -343,35 +343,35 @@
 .trajectory-chevron {
   display: inline-block;
   width: 12px;
-  color: var(--text-quaternary);
-  font-size: 10px;
+  color: var(--text-4);
+  font-size: var(--fs-2xs);
   line-height: 12px;
 }
 
 .trajectory-turn-meta {
   margin-left: auto;
-  color: var(--text-tertiary);
-  font-size: 11px;
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
 .trajectory-turn-error {
-  color: var(--text-error-primary);
+  color: var(--red);
   font-weight: 600;
 }
 
 .trajectory-turn-warn {
-  color: var(--text-warning-primary);
+  color: var(--amber);
   font-weight: 500;
 }
 
 .trajectory-kind {
   display: inline-block;
   min-width: 58px;
-  color: var(--text-secondary);
-  font-size: 10px;
-  font-weight: 700;
+  color: var(--text-2);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
   letter-spacing: 0.05em;
   line-height: 12px;
   text-transform: uppercase;
@@ -383,23 +383,23 @@
 }
 
 .trajectory-kind-context {
-  color: var(--text-tertiary);
+  color: var(--text-3);
 }
 
 .trajectory-kind-user {
-  color: var(--text-secondary);
+  color: var(--text-2);
 }
 
 .trajectory-kind-assistant {
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .trajectory-kind-retry {
-  color: var(--text-warning-primary);
+  color: var(--amber);
 }
 
 .trajectory-kind-tool {
-  color: var(--text-success-primary);
+  color: var(--green);
 }
 
 .trajectory-kind-subtool {
@@ -415,28 +415,28 @@
 }
 
 .trajectory-kind-compacted {
-  color: var(--text-quaternary);
+  color: var(--text-4);
 }
 
 .trajectory-kind-pruned {
-  color: var(--text-warning-primary);
+  color: var(--amber);
 }
 
 .trajectory-kind-memory {
-  color: var(--text-success-primary);
+  color: var(--green);
 }
 
 .trajectory-kind-setting {
-  color: var(--text-tertiary);
+  color: var(--text-3);
 }
 
 .trajectory-kind-other {
-  color: var(--text-disabled);
+  color: var(--text-4);
 }
 
 .trajectory-request {
   display: block;
-  color: var(--text-quaternary);
+  color: var(--text-4);
   font-size: 9px;
   font-weight: 500;
   letter-spacing: 0.02em;
@@ -445,27 +445,27 @@
 }
 
 .traj-content {
-  color: var(--text-secondary);
+  color: var(--text-2);
   overflow-wrap: anywhere;
 }
 
 .trajectory-title {
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .trajectory-subtool .trajectory-title {
-  color: var(--text-secondary);
+  color: var(--text-2);
 }
 
 .trajectory-muted {
-  color: var(--text-quaternary);
+  color: var(--text-4);
 }
 
 .trajectory-status {
   display: inline-block;
   margin-left: 6px;
-  color: var(--text-quaternary);
-  font-size: 10px;
+  color: var(--text-4);
+  font-size: var(--fs-2xs);
   font-weight: 600;
   letter-spacing: 0.03em;
   line-height: 12px;
@@ -474,15 +474,15 @@
 
 .trajectory-status.is-error,
 .trajectory-status.is-failed {
-  color: var(--text-error-primary);
+  color: var(--red);
 }
 
 .trajectory-status.is-running {
-  color: var(--text-warning-primary);
+  color: var(--amber);
 }
 
 .trajectory-status.is-rejected {
-  color: var(--text-error-primary);
+  color: var(--red);
 }
 
 .trajectory-subagent {
@@ -496,11 +496,11 @@
 .trajectory-subagent-toggle {
   min-height: 24px;
   padding: 1px 6px;
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  font-size: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-2xs);
   font-weight: 600;
   line-height: 14px;
   cursor: pointer;
@@ -513,7 +513,7 @@
 
 .trajectory-subagent-link {
   color: var(--text-brand-tertiary);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   font-weight: 500;
   text-decoration: none;
 }
@@ -533,14 +533,14 @@
   min-height: 0;
   overflow: auto;
   border-left: 1px solid var(--divider);
-  background: var(--bg-primary);
+  background: var(--surface);
 }
 
 .trajectory-inspector-head {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 10px var(--spacing-xl);
+  padding: 8px var(--s-4);
   border-bottom: 1px solid var(--divider);
 }
 
@@ -551,8 +551,8 @@
 
 .trajectory-inspector-title {
   margin: 0;
-  color: var(--text-primary);
-  font-size: 13px;
+  color: var(--text);
+  font-size: var(--fs-sm);
   font-weight: 600;
   line-height: 18px;
   overflow-wrap: anywhere;
@@ -560,8 +560,8 @@
 
 .trajectory-inspector-meta {
   margin: 2px 0 0;
-  color: var(--text-tertiary);
-  font-size: 11px;
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
   line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
@@ -570,11 +570,11 @@
   flex: 0 0 auto;
   min-height: 24px;
   padding: 2px 8px;
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  font-size: 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-2xs);
   line-height: 14px;
   cursor: pointer;
   transition: background var(--dur);
@@ -588,7 +588,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
-  padding: 6px var(--spacing-xl);
+  padding: 6px var(--s-4);
   border-bottom: 1px solid var(--divider);
 }
 
@@ -596,10 +596,10 @@
   min-height: 24px;
   padding: 2px 8px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
   background: transparent;
-  color: var(--text-tertiary);
-  font-size: 11px;
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
   font-weight: 500;
   line-height: 14px;
   cursor: pointer;
@@ -616,22 +616,22 @@
 .trajectory-tab[aria-selected="true"] {
   border-color: var(--border);
   background: var(--surface-3);
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .trajectory-panel {
-  padding: var(--spacing-xl);
-  color: var(--text-secondary);
-  font-size: 12px;
+  padding: var(--s-4);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
   line-height: 18px;
   overflow-wrap: anywhere;
 }
 
 .trajectory-panel h3 {
   margin: 16px 0 6px;
-  color: var(--text-primary);
-  font-size: 11px;
-  font-weight: 700;
+  color: var(--text);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
   letter-spacing: 0.04em;
   line-height: 14px;
   text-transform: uppercase;
@@ -646,15 +646,15 @@
 }
 
 .trajectory-panel pre {
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   padding: 8px;
   overflow: auto;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--r);
   background: var(--surface-2);
-  color: var(--text-secondary);
+  color: var(--text-2);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   line-height: 16px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -662,7 +662,7 @@
 
 .trajectory-panel code {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
 }
 
 .trajectory-json-head {
@@ -676,11 +676,11 @@
 .trajectory-copy {
   min-height: 24px;
   padding: 1px 6px;
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  font-size: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-2xs);
   line-height: 14px;
   cursor: pointer;
   transition: background var(--dur);
@@ -708,8 +708,8 @@
 }
 
 .trajectory-usage thead th {
-  color: var(--text-tertiary);
-  font-size: 10px;
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
   font-weight: 600;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -724,25 +724,25 @@
 }
 
 .trajectory-timing dt {
-  color: var(--text-tertiary);
-  font-size: 11px;
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
 }
 
 .trajectory-timing dd {
   margin: 0;
-  color: var(--text-secondary);
+  color: var(--text-2);
 }
 
 .trajectory-section {
   margin: 0 0 8px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--r);
 }
 
 .trajectory-section > summary {
   padding: 6px 8px;
-  color: var(--text-secondary);
-  font-size: 11px;
+  color: var(--text-2);
+  font-size: var(--fs-2xs);
   font-weight: 600;
   line-height: 16px;
   cursor: pointer;
@@ -757,19 +757,19 @@
 }
 
 .trajectory-sep {
-  color: var(--text-quaternary);
+  color: var(--text-4);
 }
 
 .trajectory-empty {
   margin: 0;
-  color: var(--text-tertiary);
-  font-size: 12px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
 }
 
 .trajectory-list {
   margin: 0;
-  padding-left: 18px;
-  color: var(--text-secondary);
+  padding-left: 16px;
+  color: var(--text-2);
 }
 
 .trajectory-list li {
@@ -784,18 +784,18 @@
   gap: 2px;
   padding: 2px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--r);
   background: var(--surface-3);
 }
 
 .chat-tab {
   min-height: 24px;
-  padding: 2px 10px;
+  padding: 2px 12px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
   background: transparent;
-  color: var(--text-tertiary);
-  font-size: 12px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
   font-weight: 500;
   line-height: 16px;
   cursor: pointer;
@@ -806,17 +806,17 @@
 }
 
 .chat-tab:hover {
-  color: var(--text-secondary);
+  color: var(--text-2);
 }
 
 .chat-tab[aria-selected="true"] {
   background: var(--surface);
-  color: var(--text-primary);
+  color: var(--text);
   box-shadow: 0 0 0 1px var(--border);
 }
 
 .chat-tab:focus-visible {
-  outline: 2px solid var(--border-brand);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 
@@ -844,8 +844,8 @@
 @media (max-width: 60rem) {
   .trajectory-toolbar,
   .trajectory-overview {
-    padding-left: var(--spacing-xl);
-    padding-right: var(--spacing-xl);
+    padding-left: var(--s-4);
+    padding-right: var(--s-4);
   }
 
   .trajectory-search-input {

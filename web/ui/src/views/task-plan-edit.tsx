@@ -8,7 +8,7 @@ import { Ic } from "../ui/icons";
 import type { TaskFeed } from "./task-feed";
 import { consumersOf, planOps } from "./task-plan-model";
 import type { PlanOp } from "./task-plan-model";
-import { dependenciesOf, stepOrder, timeAgo } from "./task-model";
+import { actorName, dependenciesOf, stepOrder, timeAgo } from "./task-model";
 import { ImpactDialog, InlineError } from "./task-parts";
 import { Section } from "./task-section";
 import "../styles/pages/task-plan.css";
@@ -18,7 +18,7 @@ import "../styles/pages/task-plan.css";
 
 const OP: Record<PlanOp, { label: string; icon: string; title: (step: string) => string }> = {
   edit: { label: "Edit step", icon: "pencil", title: (s) => "Edit “" + s + "”" },
-  reassign: { label: "Give to another agent", icon: "user-round", title: (s) => "Who does “" + s + "”?" },
+  reassign: { label: "Give to another agent", icon: "user", title: (s) => "Who does “" + s + "”?" },
   set_dependencies: { label: "Change what it waits for", icon: "git-branch", title: (s) => "What does “" + s + "” wait for?" },
   add_before: { label: "Add a step before", icon: "arrow-up-to-line", title: (s) => "Add a step before “" + s + "”" },
   add_after: { label: "Add a step after", icon: "arrow-down-to-line", title: (s) => "Add a step after “" + s + "”" },
@@ -54,7 +54,7 @@ export function StepPlanMenu({ task, node, onPick }: { task: Task; node: TaskNod
   return (
     <>
       <button ref={ref} type="button" className="btn btn-secondary btn-sm" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <Ic name="pencil" size={13} />
+        <Ic name="pencil" size={14} />
         Change step
       </button>
       <Menu anchorRef={ref} open={open} onClose={() => setOpen(false)} className="tk-menu">
@@ -277,7 +277,7 @@ function usePlanHistory(scope: TaskScope | null, task: Task) {
 }
 
 /* Who changed the plan, why and what, with a way back. */
-export function PlanHistory({ scope, task, onRestore }: { scope: TaskScope | null; task: Task; onRestore: (revision: number) => void }) {
+export function PlanHistory({ scope, task, labelOf, onRestore }: { scope: TaskScope | null; task: Task; labelOf: (name: string) => string; onRestore: (revision: number) => void }) {
   const [all, setAll] = useState(false);
   const found = usePlanHistory(scope, task);
   const history = useMemo(() => [...(found?.list ?? [])].sort((a, b) => b.revision - a.revision), [found]);
@@ -308,7 +308,7 @@ export function PlanHistory({ scope, task, onRestore }: { scope: TaskScope | nul
               <b>{change.summary || (change.restored ? "Went back to version " + change.restored : "Changed the plan")}</b>
               {change.reason && change.reason !== change.summary ? <span>{change.reason}</span> : null}
               <span>
-                {["Version " + change.revision + (change.revision === task.plan.revision ? " (now)" : ""), change.actor, timeAgo(change.at)]
+                {["Version " + change.revision + (change.revision === task.plan.revision ? " (now)" : ""), labelOf(actorName(change.actor, task)), timeAgo(change.at)]
                   .filter(Boolean)
                   .join(" · ")}
               </span>

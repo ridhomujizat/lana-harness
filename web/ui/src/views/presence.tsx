@@ -37,8 +37,8 @@ export function agentFaceColors(color?: string): { bg: string; fg: string } {
   if (isHexColor(color)) {
     const hex = color.trim();
     return {
-      bg: "color-mix(in srgb, " + hex + " 16%, var(--bg-primary))",
-      fg: "color-mix(in srgb, " + hex + " 72%, var(--text-primary))",
+      bg: "color-mix(in srgb, " + hex + " 16%, var(--surface))",
+      fg: "color-mix(in srgb, " + hex + " 72%, var(--text))",
     };
   }
   const tone = faceTone(color);
@@ -154,7 +154,7 @@ export function PresenceLabel({ presence }: { presence?: Presence | null }) {
   if (!presence) {
     return null;
   }
-  const color = LABEL_COLORS[presence.state] || "var(--fg-tertiary)";
+  const color = LABEL_COLORS[presence.state] || "var(--text-3)";
   return (
     <span className={"presence-label state-" + presence.state}>
       <span

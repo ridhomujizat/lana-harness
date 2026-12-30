@@ -6,7 +6,7 @@ import { chatSay } from "../api/workbench-chat";
 import { Button, EmptyState, ErrorState, Skeleton } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { useSheetDrag } from "../ui/sheet-drag";
-import { InlineTaskCard } from "./task-card";
+import { ChatTaskBar, tasksOfChat } from "./task-chat-bar";
 import { TaskDetail } from "./task-detail";
 import type { TaskTab } from "./task-detail";
 import { useTaskFeed } from "./task-feed";
@@ -45,7 +45,6 @@ function readWidth(): number {
 export interface WbTasksValue {
   feed: TaskFeed;
   openTaskId: string;
-  proofOpen?: boolean;
   openGraph: (id: string, tab?: TaskTab) => void;
   closeGraph: () => void;
   /* Opens the dialog that turns this conversation into a task. */
@@ -55,24 +54,26 @@ export interface WbTasksValue {
   toggleFolder: (taskId: string) => void;
 }
 
-/* Null outside the Workbench page: the chat then shows no task card. */
+/* Null outside the Workbench page: the chat then shows no task bar. */
 export const WbTasksContext = createContext<WbTasksValue | null>(null);
 
-/* The task of one conversation, at the end of the chat column. */
-export function SessionTaskCard({ sessionId }: { sessionId: string }) {
-  const tasks = useContext(WbTasksContext);
-  const task = tasks ? taskOfSession(tasks.feed.tasks, sessionId) : null;
-  if (!tasks || !task) return null;
+/* The tasks of one conversation, above its messages, as in a project chat.
+   A task opens in the panel beside the terminals. */
+export function SessionTaskBar({ sessionId }: { sessionId: string }) {
+  const context = useContext(WbTasksContext);
+  const all = context?.feed.tasks;
+  const tasks = useMemo(() => (all ? tasksOfChat(all, sessionId) : []), [all, sessionId]);
+  if (!context || !tasks.length) return null;
+  const pref = "lana.chat.task." + JSON.stringify([context.feed.scope?.device, "workbench", sessionId]);
   return (
-    <InlineTaskCard
-      feed={tasks.feed}
-      task={task}
-      graphOpen={tasks.openTaskId === task.id}
-      proofOpen={tasks.openTaskId === task.id && tasks.proofOpen}
-      onViewGraph={tasks.openGraph}
-      onViewProof={(id) => tasks.openGraph(id, "proof")}
-      onViewFiles={(id) => tasks.openGraph(id, "files")}
-      onHideGraph={tasks.closeGraph}
+    <ChatTaskBar
+      key={pref}
+      pref={pref}
+      feed={context.feed}
+      tasks={tasks}
+      openId={context.openTaskId}
+      onOpen={(id) => context.openGraph(id, "overview")}
+      onClose={context.closeGraph}
     />
   );
 }
@@ -192,8 +193,8 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
   );
   const adopt = useCallback((id: string, title: string) => setCreating({ session: { id, title } }), []);
   const context = useMemo<WbTasksValue>(
-    () => ({ feed, openTaskId: open && !detail ? shown : "", proofOpen: tab === "proof", openGraph, closeGraph: close, adopt, folderTaskId, toggleFolder }),
-    [feed, open, detail, shown, tab, openGraph, close, adopt, folderTaskId, toggleFolder]
+    () => ({ feed, openTaskId: open && !detail ? shown : "", openGraph, closeGraph: close, adopt, folderTaskId, toggleFolder }),
+    [feed, open, detail, shown, openGraph, close, adopt, folderTaskId, toggleFolder]
   );
 
   const openTasks = feed.tasks.filter(isOpen);
@@ -218,7 +219,7 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
       data-tip={"Tasks in this space" + (countText ? ": " + countText : "")}
       onClick={toggle}
     >
-      <Ic name="waypoints" size={15} />
+      <Ic name="waypoints" size={16} />
       {needsYou || running ? (
         <span className={"wbg-badge" + (needsYou ? " tk-badge-needs" : "")}>{needsYou || running}</span>
       ) : null}
@@ -282,7 +283,7 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
       onClose={() => setCreating(null)}
       onCreated={(task) => {
         setCreating(null);
-        /* An adopted conversation shows its card in place; the focus stays. */
+        /* An adopted conversation shows its task in its bar; the focus stays. */
         if (!creating.session) openGraph(task.id);
       }}
     />
@@ -402,7 +403,7 @@ function TasksPanelContent(props: TasksPanelProps) {
         <header className="wbg-head">
           {folder || (task && !settings) ? (
             <button type="button" className="tk-panel-back" onClick={() => onShow("")}>
-              <Ic name="chevron-left" size={15} />
+              <Ic name="arrow-left" size={16} />
               {folder && shown !== folder.task_id ? folder.key : "Tasks"}
             </button>
           ) : (
@@ -411,13 +412,13 @@ function TasksPanelContent(props: TasksPanelProps) {
           <span className="wb-spacer" />
           {folder && !feed.scope?.device ? (
             <a className="wbg-icon-btn" href={taskLink(folder)} aria-label={"Open in " + (folder.project || "the project")} data-tip={"Open in " + (folder.project || "the project")}>
-              <Ic name="external-link" size={15} />
+              <Ic name="external-link" size={16} />
             </a>
           ) : null}
           {usable && !folder ? (
             <>
               <button type="button" className="wbg-icon-btn" aria-label="New task" data-tip="New task" onClick={props.onNew}>
-                <Ic name="plus" size={15} />
+                <Ic name="plus" size={16} />
               </button>
               <button
                 type="button"
@@ -427,7 +428,7 @@ function TasksPanelContent(props: TasksPanelProps) {
                 data-tip="Task settings"
                 onClick={() => setSettings((v) => !v)}
               >
-                <Ic name="settings" size={15} />
+                <Ic name="settings" size={16} />
               </button>
             </>
           ) : null}
@@ -439,11 +440,11 @@ function TasksPanelContent(props: TasksPanelProps) {
               data-tip={maximized ? "Restore" : "Maximize"}
               onClick={props.onMaximize}
             >
-              <Ic name={maximized ? "minimize-2" : "maximize-2"} size={15} />
+              <Ic name={maximized ? "minimize-2" : "maximize-2"} size={16} />
             </button>
           ) : null}
           <button type="button" className="wbg-icon-btn" aria-label="Close tasks" data-tip="Close Esc" onClick={onClose}>
-            <Ic name="x" size={15} />
+            <Ic name="x" size={16} />
           </button>
         </header>
         <div className="wbg-body">

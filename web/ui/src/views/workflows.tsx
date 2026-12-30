@@ -145,7 +145,7 @@ function AttentionRow({
       </div>
       <div className="wf-att-acts">
         <Button
-          variant="secondary"
+          variant="ghost"
           loading={busy === "deny"}
           disabled={busy !== ""}
           onClick={() => void act("deny")}
@@ -153,7 +153,7 @@ function AttentionRow({
           Deny
         </Button>
         <Button
-          variant="primary"
+          variant="secondary"
           loading={busy === "approve"}
           disabled={busy !== ""}
           onClick={() => void act("approve")}

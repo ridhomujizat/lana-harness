@@ -4,7 +4,7 @@ import { Ic } from "../ui/icons";
 
 /* The switch for email masking (lib/mask-email): an icon button in the
    Workbench usage popover, a labelled button on the Router pages. */
-export function MaskEmailsToggle({ compact = false }: { compact?: boolean }) {
+export function MaskEmailsToggle({ compact = false, size = "sm" }: { compact?: boolean; size?: "sm" | "md" }) {
   const on = useMaskEmails();
   const tip = on ? "Show emails" : "Hide emails";
   if (compact) {
@@ -17,14 +17,14 @@ export function MaskEmailsToggle({ compact = false }: { compact?: boolean }) {
         data-tip={tip}
         onClick={() => setMaskEmails(!on)}
       >
-        <Ic name={on ? "eye-off" : "eye"} size={15} />
+        <Ic name={on ? "eye-off" : "eye"} size={16} />
       </button>
     );
   }
   return (
     <Button
       variant="secondary"
-      size="sm"
+      size={size}
       className="rt-mask-btn"
       icon={on ? "eye" : "eye-off"}
       aria-label={tip}

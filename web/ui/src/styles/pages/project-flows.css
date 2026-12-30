@@ -5,12 +5,12 @@
 .pf-dialog {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .pf-text {
   margin: 0;
-  color: var(--text-secondary);
+  color: var(--text-2);
   font-size: var(--fs);
   line-height: 1.55;
 }
@@ -18,15 +18,15 @@
 .pf-avatar-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 8px 12px;
   background: var(--surface-2);
-  border: 1px solid var(--border-secondary);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
 }
 
 .pf-avatar-names {
-  color: var(--text-primary);
+  color: var(--text);
   font-size: var(--fs);
   font-weight: 500;
 }
@@ -36,7 +36,7 @@
   align-items: flex-start;
   gap: 6px;
   margin: 0;
-  color: var(--text-tertiary);
+  color: var(--text-3);
   font-size: var(--fs-sm);
   line-height: 1.45;
 }
@@ -44,18 +44,18 @@
 .pf-note .i {
   flex: none;
   margin-top: 2px;
-  color: var(--text-quaternary);
+  color: var(--text-4);
 }
 
 .pf-error {
   margin: 0;
-  color: var(--text-error-primary);
+  color: var(--red);
   font-size: var(--fs-sm);
 }
 
 .pf-foot-note {
   margin-right: auto;
-  color: var(--text-tertiary);
+  color: var(--text-3);
   font-size: var(--fs-sm);
 }
 
@@ -64,11 +64,11 @@
 .pf-file {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 8px 12px;
   background: var(--surface-2);
-  border: 1px solid var(--border-secondary);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
 }
 
 .pf-file-icon {
@@ -78,9 +78,9 @@
   flex: none;
   width: 32px;
   height: 32px;
-  color: var(--text-secondary);
+  color: var(--text-2);
   background: var(--surface-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
 }
 
 .pf-file-text {
@@ -92,7 +92,7 @@
 
 .pf-file-name {
   overflow: hidden;
-  color: var(--text-primary);
+  color: var(--text);
   font-size: var(--fs);
   font-weight: 500;
   text-overflow: ellipsis;
@@ -100,7 +100,7 @@
 }
 
 .pf-file-from {
-  color: var(--text-tertiary);
+  color: var(--text-3);
   font-size: var(--fs-sm);
 }
 
@@ -117,7 +117,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--text-secondary);
+  color: var(--text-2);
   font-size: var(--fs);
   line-height: 1.4;
   cursor: pointer;
@@ -138,7 +138,7 @@
 
 .pf-context {
   min-width: 0;
-  color: var(--text-secondary);
+  color: var(--text-2);
   font-size: var(--fs-sm);
 }
 
@@ -149,12 +149,12 @@
 
 .pf-context pre {
   margin: 8px 0 0;
-  padding: 10px 12px;
+  padding: 8px 12px;
   max-height: 24vh;
   overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  border-left: 2px solid var(--border-brand);
+  border-radius: var(--r);
   background: var(--surface-2);
   font: inherit;
   line-height: 1.55;

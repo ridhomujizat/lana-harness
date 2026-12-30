@@ -114,7 +114,7 @@ function TriggerList({
         const when = whenText(row, now);
         return (
           <div className={"sch-tr" + (row.live ? "" : " off")} role="row" key={row.workflow.id + row.node.id}>
-            <span className="sch-cell">
+            <span className="sch-cell sch-when">
               <b className="num">{when.main}</b>
               <small>{when.sub}</small>
             </span>
@@ -133,7 +133,7 @@ function TriggerList({
                 Guarded by {label(row.workflow.guardian)} · v{row.workflow.version}
               </small>
             </a>
-            <span>
+            <span className="sch-status">
               <WorkflowBadge status={row.workflow.status} />
             </span>
             <span className="sch-acts">
@@ -258,27 +258,36 @@ export function SchedulesPage() {
           <p>Everything that can start a workflow on its own, and what ran lately.</p>
         </div>
         <div className="acts">
-          <Button as="a" href="#/workflows/new" variant="primary" icon="plus" size="sm">
+          <Button as="a" href="#/workflows/new" variant="primary" icon="plus">
             New workflow
           </Button>
         </div>
       </header>
 
-      <div className="home-now sch-summary">
-        <span className="home-now-k">Next</span>
-        {nextUp ? (
-          <a className="home-now-item" href={"#/workflows/" + encodeURIComponent(nextUp.workflow.id)}>
-            <b>{nextUp.workflow.name}</b> · {dayClock(nextUp.next, now)} · {untilText(nextUp.next, now)}
-          </a>
-        ) : (
-          <span className="home-now-item">No schedule will fire</span>
-        )}
-        <span className="home-now-item">
-          <b className="num">{liveRows.length}</b> active triggers
-        </span>
-        <span className="home-now-item">
-          <b className="num">{runsToday}</b> runs today
-        </span>
+      <div className="wf-stats sch-summary">
+        <div className="wf-stat">
+          <span className="k">Next</span>
+          {nextUp ? (
+            <>
+              <a className="v trunc" href={"#/workflows/" + encodeURIComponent(nextUp.workflow.id)}>
+                {nextUp.workflow.name}
+              </a>
+              <span className="d">
+                {dayClock(nextUp.next, now)} · {untilText(nextUp.next, now)}
+              </span>
+            </>
+          ) : (
+            <span className="d">No schedule will fire</span>
+          )}
+        </div>
+        <div className="wf-stat">
+          <span className="k">Active triggers</span>
+          <span className="v num">{liveRows.length}</span>
+        </div>
+        <div className="wf-stat">
+          <span className="k">Runs today</span>
+          <span className="v num">{runsToday}</span>
+        </div>
       </div>
 
       <div className="sch-toolbar">
@@ -317,24 +326,41 @@ export function SchedulesPage() {
       ) : null}
       {runs.length > 0 ? (
         <section className="sch-table" aria-label="Recent runs">
+          <div className="sch-tr sch-th" role="row">
+            <span>When</span>
+            <span>Trigger</span>
+            <span>Workflow</span>
+            <span>Status</span>
+            <span />
+          </div>
           {runs.slice(0, 12).map((run) => (
             <a
-              className="sch-run"
+              className="sch-tr"
               key={run.id}
               href={"#/workflows/" + encodeURIComponent(run.workflow_id) + "/runs/" + run.number}
             >
-              <span>
+              <span className="sch-cell sch-when">
+                <b className="num">{dayClock(run.started_at, now)}</b>
+                <small>{ago(run.started_at, now)}</small>
+              </span>
+              <span className="sch-cell sch-trigger">
+                <span className="trunc">{run.trigger}</span>
+                <small className="trunc">
+                  {run.error || run.summary || duration((run.ended_at || now) - run.started_at)}
+                </small>
+              </span>
+              <span className="sch-cell sch-wf">
+                <span className="trunc">{names.get(run.workflow_id) || run.workflow_id}</span>
+                <small>#{run.number}</small>
+              </span>
+              <span className="sch-status">
                 <Badge tone={RUN_TONES[run.status]} dot>
                   {RUN_WORDS[run.status]}
                 </Badge>
               </span>
-              <span className="trunc">
-                {names.get(run.workflow_id) || run.workflow_id} <span className="muted">#{run.number}</span>
+              <span className="sch-acts wf-chev">
+                <Ic name="chevron-right" size={16} />
               </span>
-              <span className="muted trunc">
-                {run.trigger} · {run.error || run.summary || duration((run.ended_at || now) - run.started_at)}
-              </span>
-              <span className="muted num">{ago(run.started_at, now)}</span>
             </a>
           ))}
         </section>

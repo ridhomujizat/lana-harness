@@ -152,13 +152,15 @@ function CommandRow({ pkgId, command, installed }: { pkgId: string; command: Com
           <b>{command.description}</b>
           <code>{command.tool}</code>
         </span>
-        <span className={"risk r-" + command.risk}>{command.risk}</span>
-        <Ic name={open ? "chevron-up" : "chevron-down"} size={15} />
+        <Badge tone={RISK_TONES[command.risk] || "gray"}>{command.risk}</Badge>
+        <Ic name={open ? "chevron-up" : "chevron-down"} size={16} />
       </button>
       {open ? <TryIt pkgId={pkgId} command={command} disabled={!installed} /> : null}
     </li>
   );
 }
+
+const RISK_TONES: Record<string, "amber" | "red"> = { write: "amber", admin: "red" };
 
 export function ToolDetailPage({ id }: { id: string }) {
   const toast = useToast();
@@ -296,7 +298,7 @@ export function ToolDetailPage({ id }: { id: string }) {
 
       {!installed && !canInstall && !pkg.installing ? (
         <div className="tl-note">
-          <Ic name="info" size={15} />
+          <Ic name="info" size={16} />
           No install method fits this machine
           {pkg.install.find((entry) => entry.reason) ? " (" + pkg.install.find((entry) => entry.reason)!.reason + ")" : ""}. Install{" "}
           <b>{pkg.name}</b> yourself, then press Check again.
@@ -461,6 +463,7 @@ export function ToolDetailPage({ id }: { id: string }) {
           onClose={() => setConfirm("")}
           footer={
             <>
+              <span className="sp" />
               <Button onClick={() => setConfirm("")}>Cancel</Button>
               <Button
                 variant="danger"

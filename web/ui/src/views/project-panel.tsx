@@ -245,7 +245,12 @@ function ProjectPicker({
                   {entry.stats.needs_you > 0 ? " · " + entry.stats.needs_you + " needs you" : ""}
                 </span>
               </span>
-              {!team && entry.lead === agent ? <span className="pj-role lead">Lead</span> : null}
+              {!team && entry.lead === agent ? (
+                <Badge tone="accent">
+                  <Ic name="crown" size={12} />
+                  Lead
+                </Badge>
+              ) : null}
               <Ic name="chevron-right" size={16} />
             </button>
           ))}
@@ -686,7 +691,7 @@ function OpenProjectPanel({
             aria-label="Back to files"
             onClick={() => selectFile(null)}
           >
-            <Ic name="chevron-left" size={16} />
+            <Ic name="arrow-left" size={16} />
           </button>
           <FileIcon name={selectedRel} size={15} className="pj-preview-fileicon" />
           <span className="pj-preview-name" title={selectedRel}>
@@ -973,7 +978,7 @@ function OpenProjectPanel({
         {instructionFileName || (device && fileCurrent && fileCurrent.status === "ready" && fileCurrent.text) ? (
           <div className="pj-instructions-box">
             <div className="pj-instructions-head">
-              <Ic name="file-text" size={15} />
+              <Ic name="file-text" size={16} />
               <span className="pj-instructions-file">
                 {baseName(folder) + "/" + (instructionFileName || "AGENTS.md")}
               </span>
@@ -1076,7 +1081,7 @@ function OpenProjectPanel({
         <div className="pj-files">
           <div className="pj-files-tree">
             {project.folder ? (
-              <div style={{ minHeight: 280, display: "flex", flex: "1 1 auto" }}>
+              <div className="pj-files-remote">
                 <RemoteWorkbenchFiles
                   deviceId={device}
                   deviceName={liveDeviceName || "Remote"}
@@ -1101,7 +1106,7 @@ function OpenProjectPanel({
                 </span>
                 <Ic
                   name={attOpen ? "chevron-down" : "chevron-right"}
-                  size={13}
+                  size={14}
                   className="pj-att-chev"
                 />
               </button>
@@ -1154,7 +1159,7 @@ function OpenProjectPanel({
               </span>
               <Ic
                 name={attOpen ? "chevron-down" : "chevron-right"}
-                size={13}
+                size={14}
                 className="pj-att-chev"
               />
             </button>
@@ -1237,7 +1242,7 @@ function OpenProjectPanel({
                     {device && liveDeviceName ? <LaptopChip name={liveDeviceName} /> : null}
                     <Ic
                       name="chevron-down"
-                      size={13}
+                      size={14}
                       className="pj-head-caret"
                     />
                   </span>
@@ -1273,7 +1278,7 @@ function OpenProjectPanel({
               <div className="pj-facts">
                 {project.folder_info.git && branch ? (
                   <span className="pj-branch" data-tip={branch + " · " + head}>
-                    <Ic name="git-branch" size={13} />
+                    <Ic name="git-branch" size={14} />
                     <span className="mono">
                       {branch + (head ? " · " + head : "")}
                     </span>
@@ -1312,7 +1317,7 @@ function OpenProjectPanel({
                 {
                   value: "chats",
                   label: "Chats",
-                  icon: "message-square",
+                  icon: "messages-square",
                   count: project.stats.chats || undefined,
                 },
                 {

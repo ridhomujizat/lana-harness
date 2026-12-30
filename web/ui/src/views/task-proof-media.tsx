@@ -59,7 +59,7 @@ export function credit(item: Evidence, labelOf: Context["labelOf"]) {
 
 function Download({ url, title }: { url: string; title: string }) {
   return <a className="proof-download" href={url + "?download=1"} download={title}
-    aria-label={"Download " + title} data-tip="Download"><Ic name="download" size={15} /></a>;
+    aria-label={"Download " + title} data-tip="Download"><Ic name="download" size={16} /></a>;
 }
 
 function Thumbnail({ item, url, small = false }: { item: Evidence; url: string; small?: boolean }) {
@@ -67,11 +67,11 @@ function Thumbnail({ item, url, small = false }: { item: Evidence; url: string; 
   if (isChanges(item)) {
     const counts = small ? changesSummary(item.excerpt).split(", ")[1] : "";
     return counts ? <span className="proof-thumb-changes"><Ic name="file-text" size={14} />{counts}</span>
-      : <Ic name="file-text" size={small ? 16 : 18} />;
+      : <Ic name="file-text" size={small ? 16 : 20} />;
   }
   if (item.kind === "text") return <span className="proof-code">{summaryText(item.excerpt ?? "")}</span>;
   if (item.kind === "file") return <FileIcon name={item.title || "File"} size={20} />;
-  if (item.kind === "link") return <Ic name="external-link" size={17} />;
+  if (item.kind === "link") return <Ic name="external-link" size={16} />;
   if (state === "failed") return <span>Unavailable</span>;
   const ready = () => setState("ready");
   const failed = () => setState("failed");
@@ -79,7 +79,7 @@ function Thumbnail({ item, url, small = false }: { item: Evidence; url: string; 
     {state === "loading" && !small && <span className="proof-loading" role="status">Loading…</span>}
     {item.kind === "video" ? <>
       <video src={url} preload="metadata" muted playsInline onLoadedMetadata={ready} onError={failed} />
-      {(state !== "loading" || small) && <span className="proof-play"><Ic name="play" size={15} /></span>}
+      {(state !== "loading" || small) && <span className="proof-play"><Ic name="play" size={16} /></span>}
     </> : <img src={url} loading="lazy" alt="" onLoad={ready} onError={failed} />}
   </>;
 }
@@ -142,7 +142,7 @@ export function ProofMedia({ scope, task, item, labelOf, compact, inlineHeader, 
     const summary = changesSummary(item.excerpt);
     if (!compact) {
       return <button type="button" className="proof-item is-row is-changes" aria-label={"Open " + title} onClick={open}>
-        <span className="proof-tile" aria-hidden="true"><Ic name="file-text" size={18} /></span>
+        <span className="proof-tile" aria-hidden="true"><Ic name="file-text" size={20} /></span>
         <span className="proof-info">
           <span className="proof-title">{title}</span>
           {summary && <small>{summary}</small>}
@@ -180,7 +180,7 @@ export function ProofMedia({ scope, task, item, labelOf, compact, inlineHeader, 
   return <div className={"proof-item" + (row ? " is-row" : "")}>
     {item.kind === "link" ? url ?
       <a className="proof-tile" href={url} target="_blank" rel="noopener noreferrer" aria-label={"Open " + title}>
-        <Ic name="external-link" size={17} />
+        <Ic name="external-link" size={16} />
       </a> : <span>Link unavailable</span>
     : item.kind === "video" && !compact ? <div className="proof-tile"><Player url={url} title={title} /></div>
     : <button type="button" className="proof-tile" aria-label={"Open " + title} onClick={open}>
@@ -196,12 +196,12 @@ export function ProofMedia({ scope, task, item, labelOf, compact, inlineHeader, 
 }
 
 function kindIcon(item: Evidence, title: string) {
-  if (isChanges(item)) return <Ic name="file-text" size={15} />;
+  if (isChanges(item)) return <Ic name="file-text" size={16} />;
   if (item.kind === "file") return <FileIcon name={title} size={15} />;
-  if (item.kind === "image") return <Ic name="image" size={15} />;
-  if (item.kind === "video") return <Ic name="video" size={15} />;
-  if (item.kind === "link") return <Ic name="external-link" size={15} />;
-  return <Ic name="square-terminal" size={15} />;
+  if (item.kind === "image") return <Ic name="image" size={16} />;
+  if (item.kind === "video") return <Ic name="video" size={16} />;
+  if (item.kind === "link") return <Ic name="external-link" size={16} />;
+  return <Ic name="square-terminal" size={16} />;
 }
 
 export function EarlierVersions({ scope, task, items, open, onToggle, onOpen }: {

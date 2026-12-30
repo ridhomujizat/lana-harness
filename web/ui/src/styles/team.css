@@ -16,7 +16,7 @@
 }
 
 .composer-pill.is-team-model:hover {
-  background: var(--bg-secondary);
+  background: var(--sunken);
 }
 
 /* Team rows in the agent picker, the agents list, and the skills dialog keep
@@ -45,15 +45,15 @@
   width: 24px;
   height: 24px;
   border-width: 2px;
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   line-height: 16px;
 }
 
 .team-name {
   min-width: 0;
   overflow: hidden;
-  color: var(--text-secondary);
-  font-size: 14px;
+  color: var(--text-2);
+  font-size: var(--fs);
   font-weight: 600;
   line-height: 20px;
   text-overflow: ellipsis;
@@ -66,8 +66,8 @@
 
 .team-agents {
   flex: 0 0 auto;
-  color: var(--text-tertiary);
-  font-size: 12px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
   line-height: 18px;
   white-space: nowrap;
 }
@@ -76,41 +76,41 @@
 .team-badge-warning {
   border-color: transparent;
   background: var(--amber-soft);
-  color: var(--fg-warning-primary);
+  color: var(--amber);
 }
 
 .team-badge-warning .badge-ui-dot {
-  background: var(--fg-warning-primary);
+  background: var(--amber);
 }
 
 .team-badge-success {
   border-color: transparent;
   background: var(--green-soft);
-  color: var(--fg-success-primary);
+  color: var(--green);
 }
 
 .team-badge-success .badge-ui-dot {
-  background: var(--fg-success-primary);
+  background: var(--green);
 }
 
 .team-badge-error {
   border-color: transparent;
   background: var(--red-soft);
-  color: var(--fg-error-primary);
+  color: var(--red);
 }
 
 .team-badge-error .badge-ui-dot {
-  background: var(--fg-error-primary);
+  background: var(--red);
 }
 
 .team-badge-neutral {
   border-color: transparent;
   background: var(--surface-2);
-  color: var(--text-secondary);
+  color: var(--text-2);
 }
 
 .team-badge-neutral .badge-ui-dot {
-  background: var(--fg-quaternary);
+  background: var(--text-4);
 }
 
 .team-work {
@@ -119,7 +119,7 @@
   min-width: 0;
   overflow: hidden;
   border: 0;
-  border-radius: var(--radius-lg);
+  border-radius: var(--r-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-card);
 }
@@ -128,14 +128,14 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: var(--control-height);
-  padding: 10px 12px;
+  min-height: var(--h-md);
+  padding: 8px 12px;
 }
 
 .team-work-title {
   flex: 0 0 auto;
-  color: var(--text-secondary);
-  font-size: 14px;
+  color: var(--text-2);
+  font-size: var(--fs);
   font-weight: 600;
   line-height: 20px;
 }
@@ -150,11 +150,11 @@
   min-height: 28px;
   padding: 4px 6px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text-brand-secondary);
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--fs);
   font-weight: 600;
   line-height: 20px;
   white-space: nowrap;
@@ -169,7 +169,7 @@
 }
 
 .team-work-toggle:focus-visible {
-  outline: 2px solid var(--border-brand-solid);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -186,9 +186,9 @@
 
 .team-work-empty {
   margin: 0;
-  padding: 10px 0;
-  color: var(--text-tertiary);
-  font-size: var(--font-size-sm);
+  padding: 8px 0;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
   line-height: var(--line-height-sm);
 }
 
@@ -201,7 +201,7 @@
 
 .team-step {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -210,13 +210,13 @@
   flex: 0 0 24px;
   justify-content: center;
   width: 24px;
-  padding-top: 10px;
+  padding-top: 8px;
 }
 
 .team-step-body {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 10px 0;
+  padding: 8px 0;
 }
 
 .team-step-head {
@@ -228,22 +228,22 @@
 }
 
 .team-step-from {
-  color: var(--text-primary);
-  font-size: 14px;
+  color: var(--text);
+  font-size: var(--fs);
   font-weight: 600;
   line-height: 20px;
 }
 
 .team-step-to {
-  color: var(--text-tertiary);
-  font-size: var(--font-size-sm);
+  color: var(--text-3);
+  font-size: var(--fs-sm);
   line-height: var(--line-height-sm);
 }
 
 .team-step-text {
   margin: 6px 0 0;
-  color: var(--text-secondary);
-  font-size: 14px;
+  color: var(--text-2);
+  font-size: var(--fs);
   line-height: 20px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -259,19 +259,18 @@
 .team-tool {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 36px;
-  padding: 6px 10px;
+  padding: 6px 12px;
   border: 0;
-  border-radius: var(--radius-md);
-  background: var(--bg-primary);
-  box-shadow: var(--shadow-sm);
+  border-radius: var(--r);
+  background: var(--surface);
 }
 
 .team-tool-name {
   flex: 0 0 auto;
-  color: var(--text-secondary);
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 18px;
 }
@@ -280,8 +279,8 @@
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: 12px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -294,11 +293,10 @@
 
 .team-answer {
   margin: 0 12px 12px;
-  padding: 10px 12px 12px;
+  padding: 8px 12px 12px;
   border: 0;
-  border-radius: 0 var(--radius-md) var(--radius-md) var(--radius-md);
-  background: var(--bg-primary);
-  box-shadow: var(--shadow-sm);
+  border-radius: 0 var(--r) var(--r) var(--r);
+  background: var(--surface);
 }
 
 .team-answer-head {
@@ -309,16 +307,16 @@
 }
 
 .team-answer-label {
-  color: var(--text-tertiary);
-  font-size: 12px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 18px;
 }
 
 .team-answer-text {
   margin: 0;
-  color: var(--text-primary);
-  font-size: var(--font-size-body);
+  color: var(--text);
+  font-size: var(--fs);
   line-height: var(--line-height-body);
   overflow-wrap: anywhere;
   white-space: pre-wrap;

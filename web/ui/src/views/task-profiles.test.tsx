@@ -21,7 +21,6 @@ import {
 } from "../api/orchestration";
 import type { OrchestrationProfile, Task, TaskScope } from "../api/orchestration";
 import { AgentMark } from "./task-parts";
-import { InlineTaskCard } from "./task-card";
 import { TaskDetail } from "./task-detail";
 import { useTaskFeed } from "./task-feed";
 import {
@@ -58,15 +57,11 @@ function task(id = "t1", title = "Ship", assignee = "luna-high"): Task {
   });
 }
 
-function Harness({ scope, view }: { scope: TaskScope; view: "card" | "graph" }) {
+function Harness({ scope, view = "overview" }: { scope: TaskScope; view?: "overview" | "graph" }) {
   const feed = useTaskFeed(scope);
   const shown = feed.tasks[0];
   if (!shown) return null;
-  return view === "card" ? (
-    <InlineTaskCard feed={feed} task={shown} onViewGraph={() => {}} />
-  ) : (
-    <TaskDetail feed={feed} task={shown} tab="graph" onTab={() => {}} />
-  );
+  return <TaskDetail feed={feed} task={shown} tab={view} onTab={() => {}} />;
 }
 
 beforeEach(() => {
@@ -116,16 +111,16 @@ describe("saved profile lookup", () => {
     });
     render(
       <>
-        <Harness scope={SCOPE} view="card" />
-        <Harness scope={OTHER} view="card" />
+        <div role="group" aria-label="alpha"><Harness scope={SCOPE} /></div>
+        <div role="group" aria-label="beta"><Harness scope={OTHER} /></div>
       </>
     );
-    const alpha = await screen.findByRole("region", { name: "Lana task: Alpha task" });
-    const beta = await screen.findByRole("region", { name: "Lana task: Beta task" });
-    await within(alpha).findByText("GPT-6 Luna High");
-    await within(beta).findByText("Beta Luna");
-    expect(within(alpha).queryByText("Beta Luna")).toBeNull();
-    expect(within(beta).queryByText("GPT-6 Luna High")).toBeNull();
+    const alpha = screen.getByRole("group", { name: "alpha" });
+    const beta = screen.getByRole("group", { name: "beta" });
+    await within(alpha).findAllByText(/GPT-6 Luna High/);
+    await within(beta).findAllByText(/Beta Luna/);
+    expect(within(alpha).queryByText(/Beta Luna/)).toBeNull();
+    expect(within(beta).queryByText(/GPT-6 Luna High/)).toBeNull();
   });
 });
 
@@ -138,12 +133,10 @@ describe("saved profile in a task", () => {
     expect(graph.textContent).not.toContain("luna-high");
   });
 
-  it("shows the profile name and the Codex logo in the card", async () => {
-    render(<Harness scope={SCOPE} view="card" />);
-    const card = await screen.findByRole("region", { name: "Lana task: Ship" });
-    await within(card).findByText("GPT-6 Luna High");
-    expect(card.querySelector('[data-agent="codex"]')).not.toBeNull();
-    expect(card.textContent).not.toContain("luna-high");
+  it("shows the profile name in Overview", async () => {
+    const { container } = render(<Harness scope={SCOPE} />);
+    await screen.findAllByText(/GPT-6 Luna High/);
+    expect(container.textContent).not.toContain("luna-high");
   });
 
   it("shows the agent avatar for a native Lana profile", () => {
@@ -166,10 +159,9 @@ describe("failed settings request", () => {
     vi.mocked(getOrchestrationSettings).mockRejectedValue(
       new ApiError(500, "internal_error", "No settings")
     );
-    render(<Harness scope={SCOPE} view="card" />);
-    const card = await screen.findByRole("region", { name: "Lana task: Ship" });
-    expect(within(card).getByText("Write code")).toBeTruthy();
-    expect(within(card).getByText("luna-high")).toBeTruthy();
-    expect(card.querySelector('[data-agent="codex"]')).toBeNull();
+    const { container } = render(<Harness scope={SCOPE} />);
+    expect((await screen.findAllByText(/Write code/)).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/luna-high/).length).toBeGreaterThan(0);
+    expect(container.querySelector('[data-agent="codex"]')).toBeNull();
   });
 });

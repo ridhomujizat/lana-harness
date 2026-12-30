@@ -7,7 +7,7 @@ import {
   type ProjectGroup,
 } from "../api/projects";
 import { agentCssColor } from "../lib/pixel-avatar";
-import { cn, MenuItem, MenuSeparator, Popover } from "../ui/gr8r";
+import { Badge, cn, MenuItem, MenuSeparator, Popover } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { AgentAvatar } from "./agent-avatar";
 import { MemberStack, projectAgentNames } from "./project-groups";
@@ -133,10 +133,10 @@ export function ChatWithMenu({
                 <span className="cwm-item-name">{label}</span>
                 {isLead ? (
                   <span className="cwm-item-sub">
-                    <span className="cwm-lead">
-                      <Ic name="crown" size={11} />
+                    <Badge tone="accent">
+                      <Ic name="crown" size={12} />
                       Lead
-                    </span>
+                    </Badge>
                   </span>
                 ) : sub ? (
                   <span className="cwm-item-sub">

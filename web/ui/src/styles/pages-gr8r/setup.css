@@ -8,7 +8,7 @@
 /* ------------------------------------------------------------------ */
 
 .auth > .auth-foot {
-  padding: 18px;
+  padding: 16px;
 }
 
 .auth-card > .auth-foot {
@@ -82,7 +82,7 @@
 
 .auth-tip {
   margin: 0;
-  padding: 10px 12px;
+  padding: 8px 12px;
   color: var(--text-3);
   font-size: var(--fs-sm);
 }
@@ -108,7 +108,7 @@
   min-height: 0;
   align-items: stretch;
   justify-content: flex-start;
-  padding: 14px 12px;
+  padding: 12px;
   color: var(--text);
   font-size: var(--fs-sm);
   font-weight: 400;
@@ -150,13 +150,13 @@
 .setup-pgrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .setup-choices {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -165,7 +165,7 @@
   align-items: flex-start;
   gap: 12px;
   min-width: 0;
-  padding: 14px;
+  padding: 16px;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   background: var(--surface);
@@ -224,7 +224,7 @@
 .setup-how {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-size: var(--fs-sm);
 }
 
@@ -234,7 +234,7 @@
   gap: 12px;
   min-width: 0;
   padding: 16px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: var(--r-lg);
   background: var(--surface-2);
 }
@@ -242,7 +242,7 @@
 .setup-chosen {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -251,15 +251,14 @@
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-  padding: 14px;
+  padding: 16px;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   background: var(--surface);
 }
 
 .setup-acct.is-selected {
-  border: 1.5px solid var(--violet);
-  background: color-mix(in srgb, var(--violet) 4%, var(--surface));
+  border-color: var(--accent-ink);
 }
 
 .setup-acct-head {
@@ -281,7 +280,7 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -303,7 +302,7 @@
 .setup-acct-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 10px;
+  gap: 2px 8px;
   min-width: 0;
   color: var(--text-2);
   font-size: var(--fs-sm);
@@ -332,7 +331,7 @@
   padding: 2px 2px;
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: var(--fs-sm);
   font-weight: 500;
   line-height: 1.35;
@@ -380,7 +379,7 @@
   padding: 6px 2px;
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: var(--fs-sm);
   font-weight: 500;
   line-height: 1.35;
@@ -411,9 +410,9 @@
 .setup-svc-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 8px 12px;
 }
 
 .setup-svc-text {
@@ -473,7 +472,7 @@
   width: 100%;
   min-height: 64px;
   min-width: 0;
-  padding: 12px 12px 12px 14px;
+  padding: 12px 16px;
   border: 0;
   border-radius: var(--r-lg);
   background: transparent;
@@ -534,7 +533,7 @@
   flex-direction: column;
   gap: var(--s-3);
   min-width: 0;
-  padding: 0 14px 14px;
+  padding: 0 16px 12px;
 }
 
 .setup-svc-body {
@@ -585,7 +584,7 @@
 .setup-keyflow {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -603,7 +602,7 @@
   height: auto;
   min-height: 30px;
   max-width: 100%;
-  padding: 5px 9px;
+  padding: 4px 8px;
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   background: var(--surface);
@@ -622,7 +621,7 @@
 }
 
 .auth .setup-provider-pick.is-on {
-  border-color: var(--accent);
+  border-color: var(--accent-ink);
   background: var(--accent-soft);
   color: var(--text);
 }
@@ -637,7 +636,7 @@
   padding: 6px 2px;
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 500;
   white-space: normal;
   text-align: left;
@@ -658,7 +657,7 @@
   align-items: flex-start;
   gap: 8px;
   min-width: 0;
-  padding: 10px;
+  padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--r);
   background: var(--surface-2);
@@ -720,7 +719,7 @@
 
 .setup-signin-details summary {
   width: fit-content;
-  color: var(--accent);
+  color: var(--accent-ink);
   cursor: pointer;
 }
 
@@ -853,10 +852,9 @@
 .setup-note {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 8px 12px;
   border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
   border-radius: var(--r);
   background: var(--sunken);
 }
@@ -887,13 +885,13 @@
 .setup-logos {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: 4px 8px;
 }
 
 .setup-logo-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .setup-ready-note {
@@ -952,7 +950,7 @@
   width: 32px;
   height: 32px;
   border: 3px solid var(--border-strong);
-  border-top-color: var(--accent);
+  border-top-color: var(--accent-ink);
   border-radius: 50%;
   animation: spin 900ms linear infinite;
 }
@@ -976,7 +974,7 @@
   display: flex;
   align-items: center;
   gap: var(--s-3);
-  padding: 12px 14px;
+  padding: 12px 16px;
 }
 
 .ready-row + .ready-row {
@@ -991,7 +989,7 @@
   height: 28px;
   border-radius: var(--r-sm);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .ready-t {
@@ -1037,7 +1035,7 @@
   }
 
   .setup-choice {
-    gap: 10px;
+    gap: 8px;
     padding: 12px;
   }
 
@@ -1051,7 +1049,7 @@
   }
 
   .setup-choice-acts .link {
-    padding: 10px 2px;
+    padding: 8px 2px;
   }
 
   .setup-provider-picks {
@@ -1061,7 +1059,7 @@
   .auth .setup-provider-pick {
     flex: 1 1 auto;
     justify-content: center;
-    padding: 8px 10px;
+    padding: 8px 12px;
   }
 
   .setup-svc-row {
@@ -1098,14 +1096,14 @@
   }
 
   .setup-keyflow .link {
-    padding: 10px 2px;
+    padding: 8px 2px;
   }
 
   .auth .setup-change,
   .auth .setup-diff-toggle,
   .auth .setup-more {
     align-items: center;
-    padding: 10px 2px;
+    padding: 8px 2px;
   }
 
   .setup-continue-reason {
@@ -1130,8 +1128,8 @@
   }
 
   .setup-actions .btn {
-    padding-top: 10px;
-    padding-bottom: 10px;
+    padding-top: 8px;
+    padding-bottom: 8px;
     white-space: normal;
   }
 
@@ -1158,7 +1156,7 @@
 @media (prefers-reduced-motion: reduce) {
   .auth-spinner {
     animation: none;
-    border-color: var(--accent);
+    border-color: var(--accent-ink);
   }
 
   .setup-signin.is-running .setup-signin-ic .i {
@@ -1181,7 +1179,7 @@
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: start;
   gap: var(--s-3);
-  padding: 14px 16px;
+  padding: 12px 16px;
 }
 
 .review-row + .review-row {
@@ -1240,7 +1238,7 @@
   height: auto;
   min-height: 0;
   padding: 0;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: var(--fs-sm);
   font-weight: 500;
   text-decoration: underline;

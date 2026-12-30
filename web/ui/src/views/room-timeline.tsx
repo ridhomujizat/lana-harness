@@ -3204,7 +3204,7 @@ export function RoomView({
       {variant === "dock" ? null : (
       <header className={"room-head" + (team ? " is-team" : "")}>
         <a className="ibtn ibtn-sm room-back" href="#/chats" aria-label="All chats">
-          <Ic name="chevron-left" size={18} />
+          <Ic name="arrow-left" size={20} />
         </a>
         {team ? (
           <TeamAvatar
@@ -3291,7 +3291,7 @@ export function RoomView({
                 </MenuItem>
               ) : (
                 <MenuItem
-                  icon="user-round"
+                  icon="user"
                   disabled={offline}
                   onClick={() => {
                     if (offline) return;
@@ -3314,7 +3314,7 @@ export function RoomView({
               </MenuItem>
             ) : (
               <MenuItem
-                icon="user-round"
+                icon="user"
                 onClick={() => {
                   setMenuOpen(false);
                   window.location.hash = "#/agents/" + encodeURIComponent(room.name);
@@ -3479,13 +3479,13 @@ export function RoomView({
 
       {loadError ? (
         <div className="alert danger room-notices" role="alert">
-          <Ic name="triangle-alert" size={15} />
+          <Ic name="triangle-alert" size={16} />
           <div>{loadError}</div>
         </div>
       ) : null}
       {streamState === "reconnecting" ? (
         <div className="alert warn room-notices" role="status">
-          <Ic name="wifi-off" size={15} />
+          <Ic name="wifi-off" size={16} />
           <div>The live stream is reconnecting.</div>
         </div>
       ) : null}
@@ -3571,11 +3571,11 @@ export function RoomView({
           className={"room-compact is-" + compactStatus.phase}
           role={compactStatus.phase === "error" ? "alert" : "status"}
         >
-          <Ic name={compacting ? "minimize-2" : compactStatus.phase === "done" ? "check" : "triangle-alert"} size={15} />
+          <Ic name={compacting ? "minimize-2" : compactStatus.phase === "done" ? "check" : "triangle-alert"} size={16} />
           <span>{compactStatus.message}</span>
           {!compacting ? (
             <IconButton label="Dismiss compact status" onClick={() => setCompact(null)}>
-              <Ic name="x" size={13} />
+              <Ic name="x" size={14} />
             </IconButton>
           ) : null}
         </div>
@@ -3583,13 +3583,13 @@ export function RoomView({
       <div className="room-composer">
         {commandReply ? (
           <div className="alert info" role="status">
-            <Ic name="workflow" size={15} />
+            <Ic name="workflow" size={16} />
             <div>{commandReply}</div>
           </div>
         ) : null}
         {actionError ? (
           <div className="alert danger" role="alert">
-            <Ic name="triangle-alert" size={15} />
+            <Ic name="triangle-alert" size={16} />
             <div>
               {actionError}
               <ErrorDetails details={actionDetails} />
@@ -3641,7 +3641,7 @@ export function RoomView({
         ) : null}
         {!offline && focusUnavailable ? (
           <div className="alert warn room-focus-unavailable" role="status">
-            <Ic name="triangle-alert" size={15} />
+            <Ic name="triangle-alert" size={16} />
             <div>
               {olderError
                 ? "Could not load this topic: " + olderError
@@ -3790,7 +3790,7 @@ export function RoomView({
                       )
                     }
                   >
-                    <Ic name="x" size={11} />
+                    <Ic name="x" size={12} />
                   </button>
                 </span>
               ))}
@@ -3875,7 +3875,7 @@ export function RoomView({
                   type="button"
                   className="cx-send-btn is-stop"
                   aria-label="Stop the running turn"
-                  title="Stop · Esc"
+                  data-tip="Stop · Esc"
                   disabled={cancelling}
                   onClick={() => void stopTurn()}
                 >
@@ -3886,12 +3886,12 @@ export function RoomView({
                   type="button"
                   className="cx-send-btn"
                   aria-label={slash.open ? "Run command" : "Send message"}
-                  title={compacting ? "Wait for compaction to finish" : slash.open ? "Run command" : "Send message"}
+                  data-tip={compacting ? "Wait for compaction to finish" : slash.open ? "Run command" : "Send message"}
                   onMouseDown={(event) => { if (slash.open) event.preventDefault(); }}
                   disabled={offline || focusResolving || focusUnavailable || sending || uploading || compacting || (!draft.trim() && attachmentDraft.items.length === 0 && !slash.open)}
                   onClick={() => void sendMessage()}
                 >
-                  <Ic name={slash.open ? "corner-down-left" : "arrow-up"} size={19} />
+                  <Ic name={slash.open ? "corner-down-left" : "arrow-up"} size={20} />
                 </button>
               )}
             </span>
@@ -4141,7 +4141,7 @@ function RemoteAgentProfileModal({
   return (
     <Modal
       title={
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+        <span className="remote-profile-title">
           <span>{displayLabel(room)}</span>
           <LaptopChip name={laptopName} />
         </span>
@@ -4149,9 +4149,9 @@ function RemoteAgentProfileModal({
       subtitle={overview?.title || room.title || "Remote agent"}
       onClose={onClose}
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div className="remote-profile">
         <div className="alert info" role="note">
-          <Ic name="info" size={15} />
+          <Ic name="info" size={16} />
           <div>Edit on {laptopName}.</div>
         </div>
         {loading ? (
@@ -4160,14 +4160,14 @@ function RemoteAgentProfileModal({
           <p className="alert danger" role="alert">{error}</p>
         ) : overview ? (
           <>
-            {overview.persona_line ? <p style={{ margin: 0 }}>{overview.persona_line}</p> : null}
+            {overview.persona_line ? <p>{overview.persona_line}</p> : null}
             {overview.job ? (
               <div>
-                <div className="muted" style={{ fontSize: 12 }}>Role</div>
+                <div className="remote-profile-label">Role</div>
                 <div>{overview.job}</div>
               </div>
             ) : null}
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <div className="remote-profile-badges">
               {overview.presence?.label ? <Badge>{overview.presence.label}</Badge> : null}
               {overview.week ? <Badge tone="gray">{overview.week.turns} turns this week</Badge> : null}
               {overview.memory ? <Badge tone="gray">{overview.memory.total} memories</Badge> : null}
@@ -4177,7 +4177,7 @@ function RemoteAgentProfileModal({
             </div>
             {overview.looks_after?.teams?.length ? (
               <div>
-                <div className="muted" style={{ fontSize: 12 }}>Teams</div>
+                <div className="remote-profile-label">Teams</div>
                 <div>{overview.looks_after.teams.join(", ")}</div>
               </div>
             ) : null}

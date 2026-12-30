@@ -12,7 +12,7 @@ export function TaskStrip({ dir, onFocus }: { dir: string; onFocus?: () => void 
   const open = tasks?.folderTaskId === folder.task_id;
   return (
     <div className="wb-task-strip" role="note" aria-label={"Task " + folder.key + (folder.project ? " in " + folder.project : "")}>
-      {folder.taken_over ? <span className="wb-task-held">You took over</span> : <Ic name="waypoints" size={13} />}
+      {folder.taken_over ? <span className="wb-task-held">You took over</span> : <Ic name="waypoints" size={14} />}
       {folder.project ? <span className="wb-task-project">{folder.project}</span> : null}
       <span className="wb-task-key">{folder.key}</span>
       <b data-tip-compact={folder.title}>{folder.title}</b>

@@ -164,7 +164,7 @@ export function BoardEditor({ scope, board: current, tasks = NO_TASKS, onBack, o
   return (
     <div className="tk-editor">
       <header className="tk-page-head">
-        <Button size="sm" variant="ghost" icon="chevron-left" onClick={() => (dirty ? setLeaving(true) : onBack())}>
+        <Button size="sm" variant="ghost" icon="arrow-left" onClick={() => (dirty ? setLeaving(true) : onBack())}>
           Board
         </Button>
         <h2>Board settings</h2>
@@ -240,7 +240,7 @@ export function BoardEditor({ scope, board: current, tasks = NO_TASKS, onBack, o
               value={adding}
               onChange={(event) => setAdding(event.target.value)}
             />
-            <Button type="submit" size="sm" disabled={!adding.trim()}>
+            <Button type="submit" disabled={!adding.trim()}>
               Add
             </Button>
           </form>
@@ -530,7 +530,7 @@ export function PolicyEditor({
                         </Badge>
                       ) : null}
                       <span className="tk-choice-acct">{acctLabel}</span>
-                      <Ic name={expanded ? "chevron-down" : "chevron-right"} size={15} className="tk-muted" />
+                      <Ic name={expanded ? "chevron-down" : "chevron-right"} size={16} className="tk-muted" />
                     </button>
                     <IconButton
                       size="sm"

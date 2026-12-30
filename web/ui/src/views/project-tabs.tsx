@@ -341,7 +341,7 @@ export function ProjectInstructionsTab({
 
       <div className="pt-file-box">
         <div className="pt-file-head">
-          <Ic name="file-text" size={15} />
+          <Ic name="file-text" size={16} />
           <span className="pt-file-name">
             {folderName}/{fileName}
           </span>
@@ -376,11 +376,6 @@ export function ProjectInstructionsTab({
                       : cur
                   )
                 }
-                style={{
-                  fontFamily: "var(--mono)",
-                  fontSize: 13,
-                  lineHeight: 1.65,
-                }}
               />
               {saveError ? (
                 <p className="pt-error" role="alert">
@@ -418,17 +413,7 @@ export function ProjectInstructionsTab({
             ) : !file.exists ? (
               <p className="pt-file-empty-line">No {fileName} in this folder yet.</p>
             ) : (
-              <pre
-                className="pt-file-text"
-                style={{
-                  fontFamily: "var(--mono)",
-                  fontSize: 13,
-                  lineHeight: 1.65,
-                  whiteSpace: "pre-wrap",
-                }}
-              >
-                {file.text}
-              </pre>
+              <pre className="pt-file-text">{file.text}</pre>
             )}
           </div>
         )}
@@ -547,12 +532,12 @@ function AgentRow({
         <div className="pt-agent-title">
           <span className="pt-agent-name">{label}</span>
           {isLead ? (
-            <span className="pt-role pt-role-lead">
-              <Ic name="crown" size={11} />
+            <Badge tone="accent">
+              <Ic name="crown" size={12} />
               Lead
-            </span>
+            </Badge>
           ) : (
-            <span className="pt-role">Member</span>
+            <Badge>Member</Badge>
           )}
         </div>
         {chat ? (
@@ -584,7 +569,7 @@ function AgentRow({
           data-tip="More"
           onClick={() => setMenuOpen((open) => !open)}
         >
-          <Ic name="ellipsis" size={15} />
+          <Ic name="ellipsis" size={16} />
         </button>
         <Menu anchorRef={anchorRef} align="end" open={menuOpen} onClose={() => setMenuOpen(false)}>
           {!isLead ? (
@@ -599,7 +584,7 @@ function AgentRow({
             </MenuItem>
           ) : null}
           <MenuItem
-            icon="message-circle"
+            icon="messages-square"
             onClick={() => {
               setMenuOpen(false);
               window.location.hash = chatHref(project.id, name);
@@ -822,15 +807,14 @@ export function ProjectAgentsTab({
   return (
     <div className="pt-tab pt-agents">
       <div className="pt-head-row">
-        <h2>Agents</h2>
-        <span className="pt-spacer" />
+        <div>
+          <h2>Agents</h2>
+          <p className="pt-agents-hint">The lead answers new chats by default.</p>
+        </div>
         <Button size="sm" icon="user-plus" onClick={openAdd}>
           Add agent
         </Button>
       </div>
-      <p className="pt-agents-hint">
-        The lead answers new chats by default.
-      </p>
       <ul className="pt-agent-list">
         {agentNames.map((name) => {
           const info = byName.get(name);
@@ -851,15 +835,16 @@ export function ProjectAgentsTab({
       </ul>
       <section className="cpg-section" aria-labelledby="pt-group-chats-title">
         <div className="pt-head-row">
-          <h2 id="pt-group-chats-title">Group chats</h2>
-          <span className="pt-spacer" />
+          <div>
+            <h2 id="pt-group-chats-title">Group chats</h2>
+            <p className="pt-agents-hint">
+              Use @ to ask one agent. Otherwise, everyone in the group receives your message.
+            </p>
+          </div>
           <Button size="sm" icon="users" onClick={() => setGroupOpen(true)}>
             New group chat
           </Button>
         </div>
-        <p className="pt-agents-hint">
-          Use @ to ask one agent. Otherwise, everyone in the group receives your message.
-        </p>
         <GroupList
           key={groupVersion}
           project={project}

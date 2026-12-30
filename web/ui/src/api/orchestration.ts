@@ -862,7 +862,7 @@ const CHOICE_LABEL: Record<string, string> = {
   continue: "Continue",
   wait: "Wait",
   sign_in: "I signed in",
-  cancel: "Cancel the task",
+  cancel: "Cancel task",
   close: "Close the task",
   revise_plan: "Change the plan",
   accept: "Accept as it is",

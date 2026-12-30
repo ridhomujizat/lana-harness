@@ -720,7 +720,7 @@ export function App() {
             aria-label="Open navigation"
             onClick={() => setMnav(true)}
           >
-            <Ic name="menu" size={17} />
+            <Ic name="menu" size={16} />
           </button>
           {topbarToggle(shell, collapsed) ? (
             <button
@@ -732,7 +732,7 @@ export function App() {
               title="Expand sidebar"
               onClick={toggleSidebar}
             >
-              <Ic name="panel-left" size={15} />
+              <Ic name="panel-left" size={16} />
             </button>
           ) : null}
           <nav className="crumbs trunc" aria-label="Breadcrumb">

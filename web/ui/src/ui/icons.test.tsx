@@ -9,7 +9,7 @@ describe("Ic", () => {
     expect(svg).not.toBeNull();
     expect(svg?.getAttribute("width")).toBe("16");
     expect(svg?.getAttribute("height")).toBe("16");
-    expect(svg?.getAttribute("stroke-width")).toBe("1.8");
+    expect(svg?.getAttribute("stroke-width")).toBe("2.25");
   });
 
   it("honours the requested size", () => {

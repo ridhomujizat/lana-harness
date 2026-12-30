@@ -194,7 +194,7 @@ export function AgentSetupForm({
             <legend className="label">Working style</legend>
             {AGENT_TEMPLATES.map(({ value, icon, label, description }) => (
               <label key={value} className="agent-role">
-                <Ic name={icon} size={17} />
+                <Ic name={icon} size={16} />
                 <span>
                   <span className="label">{label}</span>
                   <span className="hint">

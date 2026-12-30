@@ -436,7 +436,7 @@ export function KnowledgePage({ params = {} }: { params?: Record<string, string>
             aria-label="Open navigation"
             onClick={() => window.dispatchEvent(new Event("lana:open-nav"))}
           >
-            <Ic name="menu" size={18} />
+            <Ic name="menu" size={20} />
           </button>
         ) : null}
         <h1>Knowledge</h1>
@@ -486,7 +486,7 @@ export function KnowledgePage({ params = {} }: { params?: Record<string, string>
               className={"kn-row is-place" + (ref.kind === item.kind ? " on" : "")}
               aria-current={ref.kind === item.kind ? "page" : undefined}
             >
-              <Ic name={item.icon} size={15} />
+              <Ic name={item.icon} size={16} />
               <span className="kn-row-t">{item.label}</span>
               {item.count ? <span className="kn-count is-amber" aria-label={item.count + " waiting"}>{item.count}</span> : null}
             </a>
@@ -495,7 +495,7 @@ export function KnowledgePage({ params = {} }: { params?: Record<string, string>
       ) : null}
       {feedback ? (
         <div className={"alert kn-feedback " + feedback.tone} role="status" aria-live="polite">
-          <Ic name={feedback.tone === "warn" ? "triangle-alert" : "circle-check"} size={15} />
+          <Ic name={feedback.tone === "warn" ? "triangle-alert" : "circle-check"} size={16} />
           <span className="grow">{feedback.message}</span>
           <IconButton icon="x" size="xs" label="Dismiss" onClick={() => setFeedback(null)} />
         </div>
@@ -548,7 +548,7 @@ export function KnowledgePage({ params = {} }: { params?: Record<string, string>
                           <span className="trunc" data-tip-compact={title}>{title}</span>
                         </a>
                         <button type="button" aria-label={"Close " + title} onClick={() => close(item)}>
-                          <Ic name="x" size={13} />
+                          <Ic name="x" size={14} />
                         </button>
                       </span>
                     );

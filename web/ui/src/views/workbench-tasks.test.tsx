@@ -30,7 +30,7 @@ import {
   readAttemptOutput,
 } from "../api/orchestration";
 import { chatSay } from "../api/workbench-chat";
-import { SessionTaskCard, WbTasksContext, useWorkbenchTasks } from "./workbench-tasks";
+import { SessionTaskBar, WbTasksContext, useWorkbenchTasks } from "./workbench-tasks";
 import type { UseWorkbenchTasksInput } from "./workbench-tasks";
 import { setTaskFolders } from "./workbench-task-folder";
 import { TaskStrip } from "./workbench-task-strip";
@@ -65,13 +65,19 @@ function Page(props: Partial<UseWorkbenchTasksInput> & { chat?: string }) {
     <WbTasksContext.Provider value={tasks.context}>
       {tasks.toggleButton}
       {props.dir ? <TaskStrip dir={props.dir} /> : null}
-      <SessionTaskCard sessionId={props.chat ?? "s1"} />
+      <SessionTaskBar sessionId={props.chat ?? "s1"} />
       {tasks.panel}
       {tasks.dialog}
     </WbTasksContext.Provider>
   );
 }
 
+/* The bar above the chat, then the graph of the task in the panel. */
+const bar = () => screen.findByRole("button", { name: /Export CSV/ });
+const openGraph = async () => {
+  fireEvent.click(await bar());
+  fireEvent.click(await within(panel()).findByRole("button", { name: "View graph" }));
+};
 const panel = () => screen.getByRole("complementary", { name: "Tasks" });
 
 beforeEach(() => {
@@ -122,20 +128,29 @@ describe("a terminal in the folder of a project's task", () => {
 describe("Workbench tasks", () => {
   it("asks for the tasks of the space, never for a project", async () => {
     render(<Page />);
-    await screen.findByRole("region", { name: "Lana task: Export CSV" });
+    await bar();
     expect(vi.mocked(listTasks).mock.calls[0]?.[0]).toEqual({ kind: "workbench", spaceId: "sp", device: undefined });
   });
 
-  it("shows the card only in the conversation that started the task", async () => {
+  it("shows the bar only in the conversation that started the task", async () => {
     render(<Page chat="s2" />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Tasks, 1 working" })).toBeTruthy());
-    expect(screen.queryByRole("region", { name: /Lana task/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Export CSV/ })).toBeNull();
   });
 
-  it("opens the graph from the card, with no session tab row, project or board", async () => {
+  it("opens and closes the task from the bar, as in a project chat", async () => {
+    render(<Page />);
+    fireEvent.click(await bar());
+    expect(within(panel()).getByRole("tab", { name: /Overview/, selected: true })).toBeTruthy();
+    const summary = screen.getByRole("button", { name: /Export CSV/, expanded: true });
+    fireEvent.click(summary);
+    expect(screen.queryByRole("complementary", { name: "Tasks" })).toBeNull();
+  });
+
+  it("opens the task from the bar, with no session tab row, project or board", async () => {
     const onOpenChange = vi.fn();
     render(<Page onOpenChange={onOpenChange} />);
-    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
+    await openGraph();
     expect(onOpenChange).toHaveBeenLastCalledWith(true);
     expect(within(panel()).getByRole("group", { name: "Graph of Export CSV" })).toBeTruthy();
     expect(within(panel()).queryByRole("tab", { name: /Chat|Terminal|Changes/ })).toBeNull();
@@ -144,7 +159,7 @@ describe("Workbench tasks", () => {
 
   it("shows the graph and the activity together when maximized", async () => {
     render(<Page />);
-    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
+    await openGraph();
     fireEvent.click(within(panel()).getByRole("button", { name: "Maximize panel" }));
     expect(within(panel()).getByRole("group", { name: /Graph of/ })).toBeTruthy();
     expect(within(panel()).getByRole("region", { name: "Activity" })).toBeTruthy();
@@ -155,7 +170,7 @@ describe("Workbench tasks", () => {
   it("opens a worker's own session from its step", async () => {
     const openSession = vi.fn();
     render(<Page openSession={openSession} />);
-    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
+    await openGraph();
     const graph = within(panel()).getByRole("group", { name: /Graph of/ });
     fireEvent.click(within(graph).getByRole("button", { name: /Filtered query/ }));
     fireEvent.click(within(panel()).getByRole("button", { name: "Go to terminal" }));
@@ -165,7 +180,7 @@ describe("Workbench tasks", () => {
   it("shows a background worker's terminal in its step", async () => {
     vi.mocked(readAttemptOutput).mockResolvedValue({ available: true, text: "$ go test\n  ok\n", next: 15, running: true });
     render(<Page hasSession={() => false} />);
-    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
+    await openGraph();
     const graph = within(panel()).getByRole("group", { name: /Graph of/ });
     fireEvent.click(within(graph).getByRole("button", { name: /Filtered query/ }));
     expect(readAttemptOutput).not.toHaveBeenCalled();
@@ -222,7 +237,7 @@ describe("Workbench tasks", () => {
 
   it("goes back to the list in another space", async () => {
     const { rerender } = render(<Page />);
-    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
+    await openGraph();
     vi.mocked(listTasks).mockResolvedValue({ tasks: [], cursor: 0 });
     rerender(<Page spaceId="other" />);
     expect(await within(panel()).findByText("No open tasks in this space")).toBeTruthy();
@@ -233,7 +248,7 @@ describe("Workbench tasks", () => {
     vi.mocked(chatSay).mockReset().mockRejectedValueOnce(new Error("busy")).mockResolvedValue(undefined);
     vi.mocked(listTasks).mockResolvedValue({ tasks: [{ ...TASK, key: "SC-1", allowed_actions: ["revise_plan"] }], cursor: 1 });
     render(<Page device="studio" />);
-    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
+    await openGraph();
     const box = within(panel()).getByRole("textbox", { name: "Change to the plan" }) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "Skip the review" } });
     const send = within(panel()).getByRole("button", { name: "Send message" });
@@ -251,7 +266,7 @@ describe("Workbench tasks", () => {
   it("previews a plan change when no agent runs in the leader's session", async () => {
     vi.mocked(listTasks).mockResolvedValue({ tasks: [{ ...TASK, allowed_actions: ["revise_plan"] }], cursor: 1 });
     render(<Page hasAgent={() => false} />);
-    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
+    await openGraph();
     expect(within(panel()).getByRole("button", { name: "Preview the change" })).toBeTruthy();
   });
 });

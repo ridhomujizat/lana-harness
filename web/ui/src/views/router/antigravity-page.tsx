@@ -148,7 +148,7 @@ export function AgySignInPanel({
           <b>Sign in with Google</b>
           {flow.url ? (
             <a className="btn btn-primary btn-sm rt-agy-open" href={flow.url} target="_blank" rel="noopener noreferrer">
-              <Ic name="external-link" size={13} />
+              <Ic name="external-link" size={14} />
               Open Google sign-in
             </a>
           ) : null}
@@ -343,7 +343,7 @@ export function agyAccountItem(props: AgyRowProps): OrderItem {
     ),
     rowActions:
       !account.builtin && !account.signed_in && !active ? (
-        <Button size="sm" variant="primary" icon="log-in" disabled={busy || !props.canSignIn} onClick={props.onSignIn}>
+        <Button size="sm" variant="secondary" icon="log-in" disabled={busy || !props.canSignIn} onClick={props.onSignIn}>
           Sign in
         </Button>
       ) : null,
@@ -885,7 +885,6 @@ export function AntigravityDetail() {
         <div className="rt-dh-acts">
           <Button
             variant="primary"
-            size="sm"
             icon="plus"
             loading={adding}
             disabled={adding || !usable}
@@ -903,7 +902,7 @@ export function AntigravityDetail() {
 
       {status && !usable ? (
         <div className="rt-agy-install" role="note" aria-label="Install the Antigravity CLI">
-          <Ic name="download" size={18} />
+          <Ic name="download" size={20} />
           <div>
             <b>Install the Antigravity CLI</b>
             <p className="hint">

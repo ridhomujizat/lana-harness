@@ -707,8 +707,8 @@ function ApiProviderDetail({ id }: { id: string }) {
         </div>
         <div className="rt-dh-acts">
           {preset ? (
-            <a className="btn btn-ghost btn-sm" href={preset.keysUrl} target="_blank" rel="noreferrer">
-              <Ic name="external-link" size={13} />
+            <a className="btn btn-ghost" href={preset.keysUrl} target="_blank" rel="noreferrer">
+              <Ic name="external-link" size={14} />
               Get an API key
             </a>
           ) : null}

@@ -466,7 +466,7 @@ export function SettingsGeneralPage({
                 }
                 aria-hidden="true"
               >
-                <Ic name={daemon ? "cpu" : state === "error" ? "triangle-alert" : "activity"} size={18} />
+                <Ic name={daemon ? "cpu" : state === "error" ? "triangle-alert" : "activity"} size={20} />
               </span>
               <div className="settings-row-stack">
                 <div id="settings-daemon-title" className="settings-daemon-title">
@@ -487,7 +487,7 @@ export function SettingsGeneralPage({
             <div className="settings-daemon-control">
               <Button
                 variant="secondary"
-                icon="rotate-cw"
+                icon="refresh-cw"
                 disabled={busy || !daemon || !daemon.restart_supported}
                 onClick={() => setShowRestart(true)}
               >
@@ -515,7 +515,7 @@ export function SettingsGeneralPage({
           ) : null}
           {daemon && !daemon.restart_supported ? (
             <p className="settings-warning-bar">
-              <Ic name="triangle-alert" size={13} />
+              <Ic name="triangle-alert" size={14} />
               Restarting from the browser is not supported on this platform.
             </p>
           ) : null}
@@ -547,11 +547,11 @@ export function SettingsGeneralPage({
                   <ThemePreview choice={choice} />
                   <span className="settings-tcard-meta">
                     <span className="settings-tcard-label">
-                      <Ic name={themeIcon(choice)} size={13} />
+                      <Ic name={themeIcon(choice)} size={14} />
                       {themeLabel(choice)}
                     </span>
                     <span className="settings-tcard-check" aria-hidden="true">
-                      <Ic name="check" size={10} />
+                      <Ic name="check" size={12} />
                     </span>
                   </span>
                 </button>

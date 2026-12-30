@@ -260,7 +260,7 @@ export function WorkbenchUsagePanel() {
           onClick={() => void refresh()}
           disabled={refreshing}
         >
-          <Ic name={refreshing ? "loader-circle" : "refresh-cw"} size={15} className={refreshing ? "spin" : ""} />
+          <Ic name={refreshing ? "loader-circle" : "refresh-cw"} size={16} className={refreshing ? "spin" : ""} />
         </button>
       </div>
 
@@ -355,7 +355,7 @@ export function WorkbenchUsageButton() {
         data-tip="Usage limits and tokens"
         onClick={() => setOpen((o) => !o)}
       >
-        <Ic name="gauge" size={15} />
+        <Ic name="gauge" size={16} />
       </button>
       {open ? (
         <Popover anchorRef={ref} open onClose={() => setOpen(false)} role="dialog" className="wbu-pop" width={440}>

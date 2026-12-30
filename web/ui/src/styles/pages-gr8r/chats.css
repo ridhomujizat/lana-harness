@@ -83,10 +83,11 @@
 }
 
 .rooms-row {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px;
+  gap: 8px;
+  padding: 12px 8px;
   border-radius: var(--r-sm);
   color: inherit;
   text-decoration: none;
@@ -98,12 +99,9 @@
   background: var(--surface-2);
 }
 
-.rooms-row.on {
-  background: var(--surface-3);
-}
-
+.rooms-row.on,
 .rooms-row.on:hover {
-  background: var(--surface-3);
+  background: var(--accent-soft);
 }
 
 .rooms-row-body {
@@ -142,7 +140,7 @@
   gap: 4px;
   height: auto;
   min-height: 0;
-  padding: 3px 6px;
+  padding: 2px 6px;
   border: 0;
   border-radius: var(--r-sm);
   background: none;
@@ -249,6 +247,18 @@
   flex: 0 0 auto;
 }
 
+/* The unread count sits under the time, at the end of the status line, so the
+   time stays in one place with and without it. */
+.rooms-row > .rooms-row-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 12px;
+}
+
+.rooms-row:has(> .rooms-row-badge) .rooms-row-line {
+  padding-right: 40px;
+}
+
 /* The face dot carries the presence state, matching the tints of the timeline. */
 .rooms-page .av.state-waiting::after {
   background: var(--amber);
@@ -271,14 +281,14 @@
   display: flex;
   flex-direction: column;
   gap: var(--s-1);
-  padding: 0 10px;
+  padding: 0 8px;
 }
 
 .rooms-skeleton-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 0;
+  gap: 8px;
+  padding: 8px 0;
 }
 
 .rooms-skeleton-lines {
@@ -293,15 +303,15 @@
 .rooms-history-wrap {
   flex: 0 0 auto;
   margin-top: auto;
-  padding-top: var(--s-2);
+  padding: var(--s-2) var(--s-2) 0;
 }
 
 .rooms-history {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 48px;
-  padding: 10px;
+  padding: 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-lg);
   background: var(--surface);
@@ -361,7 +371,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
+  gap: 8px;
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
@@ -371,7 +381,7 @@
 .rooms-load-error-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .rooms-load-error-icon {
@@ -524,8 +534,8 @@
 .room-timeline {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px var(--gutter) var(--s-6);
+  gap: 16px;
+  padding: 16px var(--gutter) var(--s-6);
 }
 
 .room-divider,
@@ -550,7 +560,7 @@
 }
 
 .room-summary-link {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .room-learned {
@@ -562,7 +572,7 @@
 }
 
 .room-live {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .room-empty-title {
@@ -584,10 +594,10 @@
 }
 
 .group-lead-pill {
-  padding: 1px 7px;
+  padding: 1px 8px;
   border-radius: var(--r-full);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: var(--fs-2xs);
   font-weight: 600;
 }
@@ -665,10 +675,10 @@
 .room-newtopic {
   flex-shrink: 0;
   align-self: center;
-  padding: 2px 10px;
+  padding: 2px 12px;
   border-radius: var(--r-full);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: var(--fs-2xs);
   white-space: nowrap;
 }
@@ -747,7 +757,7 @@
 .rooms-row-badge.badge {
   min-width: 18px;
   height: 18px;
-  padding: 0 5px;
+  padding: 0 6px;
   justify-content: center;
   border-radius: var(--r-full);
   font-size: var(--fs-2xs);
@@ -858,13 +868,13 @@
   flex: none;
   align-items: center;
   justify-content: flex-start;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   height: auto;
   min-height: 48px;
   padding: 8px;
   border: none;
-  border-radius: var(--r-md, 8px);
+  border-radius: var(--r);
   background: transparent;
   color: var(--text);
   font: inherit;
@@ -884,7 +894,7 @@
   width: 32px;
   height: 32px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--r-md, 8px);
+  border-radius: var(--r);
   background: var(--surface);
   color: var(--text-2);
 }
@@ -892,7 +902,7 @@
 .slash-option.is-active .slash-option-icon {
   border-color: var(--accent-line);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .slash-option-text {
@@ -912,7 +922,7 @@
 
 .slash-option-name {
   color: var(--text-3);
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--mono);
   font-size: var(--fs-xs);
   font-weight: 400;
 }
@@ -927,7 +937,7 @@
 
 .slash-menu-foot {
   display: flex;
-  gap: 14px;
+  gap: 16px;
   margin-top: 4px;
   padding: 6px 8px 2px;
   border-top: 1px solid var(--border-strong);
@@ -938,7 +948,7 @@
 .slash-menu-foot kbd {
   padding: 0 4px;
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--surface);
   font-family: inherit;
   font-size: inherit;
@@ -948,34 +958,34 @@
   display: flex;
   align-items: center;
   align-self: flex-start;
-  gap: 7px;
+  gap: 8px;
   max-width: 100%;
   min-width: 0;
   height: 26px;
   padding: 0 4px 0 8px;
   border: 1px solid var(--accent-line);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--accent-soft);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .new-session-banner .new-session-icon {
   flex: none;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .new-session-banner .new-session-title {
   flex: none;
   margin: 0;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 1;
 }
 
 .new-session-banner .new-session-sub {
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   overflow: hidden;
   color: var(--text-3);
   text-overflow: ellipsis;
@@ -991,7 +1001,7 @@
   min-height: 0;
   padding: 0;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   background: none;
   color: var(--text-3);
   cursor: pointer;
@@ -1044,11 +1054,11 @@
 }
 
 .ctx-ring.warn .ctx-ring-fill {
-  stroke: var(--amber, #d4a020);
+  stroke: var(--amber);
 }
 
 .ctx-ring.danger .ctx-ring-fill {
-  stroke: var(--red, #d64545);
+  stroke: var(--red);
 }
 
 .ctx-pop {
@@ -1057,7 +1067,7 @@
   bottom: calc(100% + 10px);
   z-index: 45;
   width: 300px;
-  padding: 12px 14px;
+  padding: 12px 16px;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-lg);
   background: var(--surface-2);
@@ -1086,24 +1096,24 @@
 .ctx-bar {
   position: relative;
   height: 6px;
-  margin: 10px 0 8px;
-  border-radius: 999px;
+  margin: 8px 0 8px;
+  border-radius: var(--r-full);
   background: var(--surface-3);
 }
 
 .ctx-bar-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: var(--text-2);
 }
 
 .ctx-bar-fill.warn {
-  background: var(--amber, #d4a020);
+  background: var(--amber);
 }
 
 .ctx-bar-fill.danger {
-  background: var(--red, #d64545);
+  background: var(--red);
 }
 
 .ctx-bar-mark {
@@ -1122,7 +1132,7 @@
 }
 
 .ctx-breakdown {
-  margin: 8px 0 10px;
+  margin: 8px 0 8px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
@@ -1144,7 +1154,7 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   font-size: var(--fs-xs);
 }
 
@@ -1163,7 +1173,7 @@
   width: 100%;
   height: 32px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--r-md, 8px);
+  border-radius: var(--r);
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -1216,10 +1226,10 @@
   flex: 0 0 auto;
   align-items: center;
   gap: var(--s-2);
-  margin: 0 var(--gutter) var(--s-2);
+  margin: var(--s-3) var(--gutter) 0;
   padding: 8px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--r-md, 8px);
+  border-radius: var(--r);
   background: var(--surface-2);
   color: var(--text-2);
   font-size: var(--fs-sm);
@@ -1256,6 +1266,34 @@
   white-space: nowrap;
 }
 
+/* The read-only profile of an agent on a linked laptop. */
+.remote-profile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.remote-profile > p {
+  margin: 0;
+}
+
+.remote-profile-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.remote-profile-label {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
+.remote-profile-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
 /* REQ-ARC-007: the rule and the Archived row that end the list. */
 .archived-block {
   margin-top: var(--s-2);
@@ -1264,15 +1302,15 @@
 .archived-rule {
   display: block;
   height: 1px;
-  margin: 0 10px var(--s-1);
+  margin: 0 8px var(--s-1);
   background: var(--divider);
 }
 
 .archived-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px;
+  gap: 8px;
+  padding: 12px 8px;
   border-radius: var(--r-sm);
   color: inherit;
   text-decoration: none;
@@ -1290,6 +1328,8 @@
   place-items: center;
   width: 40px;
   height: 40px;
+  /* As wide as the 44px faces above, so the names line up. */
+  margin: 0 2px;
   border-radius: 50%;
   background: var(--surface-3);
   color: var(--text-2);
@@ -1320,6 +1360,7 @@
 
 .archived-back {
   flex: 0 0 auto;
+  margin-left: -6px;
 }
 
 /* REQ-ARC-007/008/011: the list-column toast with Undo. It uses the Gr8r popover
@@ -1333,8 +1374,8 @@
   display: flex;
   align-items: center;
   gap: var(--s-2);
-  padding: 8px 10px;
-  border-radius: var(--r-md, 8px);
+  padding: 8px 12px;
+  border-radius: var(--r);
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow-pop);
@@ -1368,7 +1409,7 @@
   gap: 4px;
   height: auto;
   min-height: 0;
-  padding: 3px 8px;
+  padding: 2px 8px;
   border: 0;
   border-radius: var(--r-sm);
   background: var(--surface-2);
@@ -1387,7 +1428,7 @@
 .clear-chat-title {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .clear-chat-tile {
@@ -1396,7 +1437,7 @@
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: var(--r-md, 8px);
+  border-radius: var(--r);
   background: var(--red-soft);
   color: var(--red);
 }
@@ -1409,9 +1450,9 @@
 }
 
 .clear-chat-stays {
-  padding: 10px 12px;
+  padding: 8px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--r-md, 8px);
+  border-radius: var(--r);
   background: var(--surface-2);
 }
 
@@ -1452,10 +1493,10 @@
   align-items: center;
   gap: 8px;
   margin: 0;
-  padding: 8px 10px;
-  border-radius: var(--r-md, 8px);
+  padding: 8px 12px;
+  border-radius: var(--r);
   background: var(--amber-soft);
-  color: var(--text-warning-primary, var(--amber));
+  color: var(--amber);
   font-size: var(--fs-sm);
 }
 
@@ -1465,10 +1506,10 @@
 
 /* REQ-ARC-013: the phone row's swipe actions and bottom sheet. */
 @media (max-width: 760px) {
+  /* Square: rounded corners let the swipe actions behind show through. */
   .phone-row {
     position: relative;
     overflow: hidden;
-    border-radius: var(--r-sm);
   }
 
   .phone-row-track {
@@ -1537,7 +1578,7 @@
   flex-direction: column;
   max-height: 82vh;
   padding: 0 var(--s-3) calc(var(--s-4) + var(--safe-bottom, 0px));
-  border-radius: 14px 14px 0 0;
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
   background: var(--surface);
   box-shadow: var(--shadow-pop);
   overflow: hidden;
@@ -1553,7 +1594,7 @@
   width: 40px;
   height: 5px;
   margin: 8px 0 4px;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   background-color: var(--border-strong);
 }
 
@@ -1600,7 +1641,7 @@
   min-height: 48px;
   padding: 8px;
   border: 0;
-  border-radius: var(--r-md, 8px);
+  border-radius: var(--r);
   background: none;
   color: var(--text);
   font: inherit;

@@ -287,7 +287,7 @@ export function EntryDrawer({
         <>
           <span className="pillbtn cdr-kind" style={{ "--c": entryColor(entry) } as CSSProperties}>
             <span className="pdot" />
-            <Ic name={entryIcon(entry)} size={13} />
+            <Ic name={entryIcon(entry)} size={14} />
             {sourceWord(entry)}
           </span>
           <span className="sp" />
@@ -302,7 +302,7 @@ export function EntryDrawer({
           />
           {moreItems.length > 0 ? (
             <span ref={moreRef} className="cal-new">
-              <IconButton icon="ellipsis" size="sm" label="More" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)} />
+              <IconButton icon="ellipsis" size="sm" label="More" tip="More" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)} />
             </span>
           ) : null}
           <Menu anchorRef={moreRef} open={moreOpen} onClose={() => setMoreOpen(false)} width={210}>
@@ -313,7 +313,7 @@ export function EntryDrawer({
     >
       {firing && firing.status === "missed" ? (
         <div className="alert danger cdr-alert">
-          <Ic name="triangle-alert" size={15} />
+          <Ic name="triangle-alert" size={16} />
           <span>
             Missed: lana was off at {clockLong(firing.at)}, so it did not run.{" "}
             <button type="button" className="link" onClick={actions.onRun}>
@@ -328,7 +328,7 @@ export function EntryDrawer({
       ) : null}
       {firing && firing.status === "failed" ? (
         <div className="alert danger cdr-alert">
-          <Ic name="circle-x" size={15} />
+          <Ic name="circle-x" size={16} />
           <span>
             Failed{firing.error ? ": " + firing.error : ""}.{" "}
             <button type="button" className="link" onClick={actions.onRun}>
@@ -339,7 +339,7 @@ export function EntryDrawer({
       ) : null}
       {entry.kind === "task" && done ? (
         <div className="alert ok cdr-alert">
-          <Ic name="circle-check" size={15} />
+          <Ic name="circle-check" size={16} />
           <span>
             Completed.{" "}
             <button type="button" className="link" onClick={() => actions.onComplete(false)}>
@@ -350,7 +350,7 @@ export function EntryDrawer({
       ) : null}
       {entry.moved ? (
         <div className="alert info cdr-alert">
-          <Ic name="move" size={15} />
+          <Ic name="move" size={16} />
           <span>
             Moved from {clockLong(entry.occurrence)}. {slot ? "The workflow's schedule is unchanged." : "The rest of the series is unchanged."}
           </span>
@@ -358,7 +358,7 @@ export function EntryDrawer({
       ) : null}
       {entry.status === "skipped" ? (
         <div className="alert info cdr-alert">
-          <Ic name="skip-forward" size={15} />
+          <Ic name="skip-forward" size={16} />
           <span>
             Skipped this time.{" "}
             <button type="button" className="link" onClick={actions.onReset}>
@@ -382,7 +382,7 @@ export function EntryDrawer({
               {prop(
                 "user-plus",
                 "Added by",
-                <span className="row" style={{ gap: 6 }}>
+                <span className="row cdr-inline">
                   {entry.created_by.startsWith("agent:") ? <AgentFace name={by} /> : null}
                   {by === "you" ? "You" : byName}
                 </span>
@@ -421,7 +421,7 @@ export function EntryDrawer({
               "user",
               "For",
               assignee ? (
-                <span className="row" style={{ gap: 6 }}>
+                <span className="row cdr-inline">
                   <AgentFace name={assignee} />
                   {label(assignee)}
                 </span>
@@ -434,7 +434,7 @@ export function EntryDrawer({
           ? prop(
               "user-plus",
               "Added by",
-              <span className="row" style={{ gap: 6 }}>
+              <span className="row cdr-inline">
                 {entry.created_by.startsWith("agent:") ? <AgentFace name={by} /> : null}
                 {by === "you" ? "You" : byName}
               </span>
@@ -464,7 +464,7 @@ export function EntryDrawer({
               "Workflow",
               <button type="button" className="pillbtn" onClick={openWorkflow}>
                 {entry.workflow.name}
-                <Ic name="arrow-up-right" size={12} />
+                <Ic name="arrow-right" size={12} />
               </button>
             )
           : null}
@@ -510,7 +510,7 @@ export function EntryDrawer({
           {detail.firings.map((one) => (
             <div className="act-line" key={one.at}>
               <span className="ico">
-                <Ic name={one.status === "done" ? "circle-check" : one.status === "running" ? "loader" : "circle-dot"} size={13} />
+                <Ic name={one.status === "done" ? "circle-check" : one.status === "running" ? "loader-circle" : "circle-dot"} size={14} />
               </span>
               <span className="grow">
                 <Badge tone={FIRING_TONES[one.status] || "gray"}>{one.status}</Badge> {one.error ? <span className="muted">{one.error}</span> : null}
@@ -538,7 +538,7 @@ export function EntryDrawer({
             return (
               <div className="act-line" key={index}>
                 <span className="ico">
-                  {line.by.startsWith("agent:") ? <AgentFace name={lineBy} /> : <Ic name="user" size={13} />}
+                  {line.by.startsWith("agent:") ? <AgentFace name={lineBy} /> : <Ic name="user" size={14} />}
                 </span>
                 <span className="grow">
                   <b>{lineBy === "you" ? "You" : lineName}</b> {line.summary.toLowerCase()}
@@ -670,7 +670,7 @@ export function ScopeDialog({
         </>
       }
     >
-      <p className="muted" style={{ margin: 0 }}>
+      <p className="muted cal-note">
         Move only this occurrence, or shift the whole series by the same amount?
       </p>
     </Modal>

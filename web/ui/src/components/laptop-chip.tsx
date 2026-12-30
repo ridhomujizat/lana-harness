@@ -5,7 +5,7 @@ import "../styles/pages/devices.css";
 export function LaptopChip({ name }: { name: string }) {
   return (
     <span className="mdv-laptop-chip">
-      <Ic name="laptop" size={11} />
+      <Ic name="laptop" size={12} />
       <span data-tip-compact={name}>{name}</span>
     </span>
   );

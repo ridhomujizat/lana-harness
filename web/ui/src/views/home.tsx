@@ -425,7 +425,8 @@ export function HomePage() {
                         className="hm-review"
                         aria-label="Review →"
                       >
-                        <span className="hm-review-text">Review →</span>
+                        <span className="hm-review-text">Review</span>
+                        <Ic name="arrow-right" size={14} className="hm-review-text" />
                         <Ic name="chevron-right" size={16} className="hm-review-chev" />
                       </Button>
                     </div>
@@ -468,6 +469,7 @@ export function HomePage() {
                 </Badge>
                 <a className="hm-all-results" href="#/chats">
                   All results
+                  <Ic name="arrow-right" size={14} />
                 </a>
               </div>
               <ul className="hm-results">
@@ -476,7 +478,7 @@ export function HomePage() {
                     <a className="hm-result-card" href={item.href}>
                       <span className={"hm-result-icon " + item.kind}>
                         <Ic
-                          name={item.kind === "file" ? "file-text" : "message-square"}
+                          name={item.kind === "file" ? "file-text" : "messages-square"}
                           size={16}
                         />
                       </span>
@@ -497,10 +499,11 @@ export function HomePage() {
 
           {monthCost !== null ? (
             <div className="hm-usage">
-              <Ic name="chart-column" size={15} />
-              <span>This month: about {money(monthCost)} in API use (estimate).</span>
+              <Ic name="chart-column" size={16} />
+              <span className="hm-usage-text">This month: about {money(monthCost)} in API use (estimate).</span>
               <a className="hm-usage-link" href="#/usage">
                 Usage &amp; cost
+                <Ic name="arrow-right" size={14} />
               </a>
             </div>
           ) : null}

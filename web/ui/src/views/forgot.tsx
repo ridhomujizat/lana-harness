@@ -201,7 +201,7 @@ export function ForgotPage({ onLoggedIn }: ForgotPageProps) {
           />
           {error ? (
             <div className="alert danger" role="alert">
-              <Ic name="circle-alert" size={15} />
+              <Ic name="circle-alert" size={16} />
               <span>{error}</span>
             </div>
           ) : null}
@@ -243,7 +243,7 @@ export function ForgotPage({ onLoggedIn }: ForgotPageProps) {
 
       {error ? (
         <div className="alert danger" role="alert">
-          <Ic name="circle-alert" size={15} />
+          <Ic name="circle-alert" size={16} />
           <span>{error}</span>
         </div>
       ) : null}

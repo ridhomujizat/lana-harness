@@ -119,7 +119,7 @@ const proofWords = (text: string) =>
   text.replace(/^missing evidence:/i, "Missing proof:").replace(/(^Missing proof:|[;,]) (?:text|image|video|file|link): /g, "$1 ").replace(/ \(evr_\w+\)/g, "");
 
 export function plainReason(reason: string): string {
-  let text = proofWords(reason.trim());
+  let text = proofWords(reason.trim()).replace(/ failed 1 times:/, " failed:");
   const known = REASONS.find(([rule]) => rule.test(text));
   if (known) text = text.replace(known[0], known[1]);
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -421,22 +421,6 @@ export function upNext(task: Task, labelOf: LabelOf = asIs): { agent: string; te
   if (!next) return null;
   const who = next.assignee ? labelOf(next.assignee) : "An agent";
   return { agent: next.assignee, text: who + (isReview(next) ? " will check the work" : " will work on " + next.title) };
-}
-
-/* "2 working, 1 waiting": the steps that are not finished, by what they do. */
-export function stepCounts(task: Task): string {
-  const count = (states: NodeState[]) => task.plan.nodes.filter((n) => states.includes(n.state)).length;
-  const parts: [number, string][] = [
-    [count(["needs_input"]), "needs you"],
-    [count(["failed"]), "failed"],
-    [count(["running", "reviewing"]), "working"],
-    [count(["pending", "queued"]), "waiting"],
-  ];
-  const text = parts
-    .filter(([n]) => n > 0)
-    .map(([n, word]) => n + " " + word)
-    .join(", ");
-  return text || taskProgressText(task);
 }
 
 /* A task ID is long; its end is enough to tell two tasks apart. */
@@ -1160,6 +1144,7 @@ const EVENT_TEXT: Record<string, string> = {
   "task.cleanup_partial": "Removed some of the temporary files",
   "artifact.restored": "Restored an earlier version",
   "attempt.fallback": "Went on with another account",
+  "attempt.restarted_after_crash": "Started a step again after Lana restarted",
   "attempt.recovered": "Continued a step from its last safe result",
   "step.strategy_changed": "Tries a step in another way",
   "stage.assigned": "Chose who does the work",
@@ -1183,9 +1168,21 @@ export interface EventLike {
   attempt_id?: string;
 }
 
+const ANSWER_TEXT: Record<string, string> = {
+  "resource.queued": "Put a question in the queue",
+  "attempt.started": "Started to read a question",
+  "attempt.completed": "Finished reading a question",
+  "attempt.failed": "Could not answer a question",
+  "attempt.restarted_after_crash": "Read a question again after Lana restarted",
+};
+
+function attemptNode(event: EventLike, task: Task): string {
+  return task.attempts.find((a) => a.id && a.id === event.attempt_id)?.node_id ?? "";
+}
+
 /* The step an event is about. Some events name only the attempt. */
 export function eventNode(event: EventLike, task: Task): TaskNode | undefined {
-  const id = event.node_id || task.attempts.find((a) => a.id && a.id === event.attempt_id)?.node_id;
+  const id = event.node_id || attemptNode(event, task);
   return id ? task.plan.nodes.find((n) => n.id === id) : undefined;
 }
 
@@ -1194,7 +1191,18 @@ export function eventNode(event: EventLike, task: Task): TaskNode | undefined {
 export function eventActor(event: EventLike & { actor: string }, task: Task): string {
   const ran = /^attempt\.(started|completed|failed)$/.test(event.type);
   const agent = ran ? task.attempts.find((a) => a.id && a.id === event.attempt_id)?.agent : "";
-  return agent || event.actor || "Lana";
+  return agent || actorName(event.actor, task) || "Lana";
+}
+
+/* The lead has a name and a face: those of the coordinator. */
+export function actorName(actor: string, task: Task): string {
+  return (actor === "The lead" && task.coordinator) || actor;
+}
+
+/* What Lana writes down by itself is a log line. A question to the owner and
+   the end of the task are news. */
+export function isSystemLog(type: string, actor: string): boolean {
+  return actor === "Lana" && !/^(decision\.requested|budget\.exhausted|task\.completed)$/.test(type);
 }
 
 /* The events worth a line. A step waits in the queue once, however often the
@@ -1258,11 +1266,16 @@ export function activityRows(events: TaskEvent[], task: Task): ActivityRow[] {
 }
 
 /* The same words with the step named, and the reason on its own line. */
-export function eventView(event: EventLike, task: Task): { title: string; detail: string } {
+export function eventView(event: EventLike, task: Task, labelOf: LabelOf = asIs): { title: string; detail: string } {
   const node = eventNode(event, task);
-  const text = eventText({ type: event.type, message: summaryText(event.message) });
+  /* The lead reads a question in a run of its own, which is no step of the plan. */
+  const answering = !node && !event.message && (event.node_id || attemptNode(event, task)).startsWith("answer_") ? ANSWER_TEXT[event.type] : "";
+  const text = answering || eventText({ type: event.type, message: summaryText(event.message) });
+  const who = node?.assignee;
+  const said = summaryText(event.detail ?? "").replace(/\s*What must the worker do differently\?[\s\S]*$/, "");
+  const detail = said ? plainReason(said) : "";
   return {
     title: node && !event.message ? text.replace(/\ba (running )?step\b/i, () => node.title) : text,
-    detail: event.detail ? plainReason(summaryText(event.detail)) : "",
+    detail: who && said.startsWith(who + " failed ") ? labelOf(who) + detail.slice(who.length) : detail,
   };
 }

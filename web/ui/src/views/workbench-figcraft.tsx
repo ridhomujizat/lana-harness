@@ -546,15 +546,15 @@ export function FigcraftView({
         aria-pressed={full}
         onClick={() => setFull(!full)}
       >
-        <Ic name={full ? "minimize-2" : "maximize-2"} size={15} />
+        <Ic name={full ? "minimize-2" : "maximize-2"} size={16} />
       </button>
       <span className="fv-menu-wrap">
         <button type="button" className="wbg-icon-btn" aria-label="More" data-tip="More" onClick={() => setMenu(menu === "more" ? "" : "more")}>
-          <Ic name="ellipsis" size={15} />
+          <Ic name="ellipsis" size={16} />
         </button>
         {menu === "more" ? (
           <div className="wbg-menu fv-more-menu" role="menu">
-            <MenuItem icon="rotate-cw" label="Refresh" onClick={() => (setMenu(""), void fetchInfo(true))} />
+            <MenuItem icon="refresh-cw" label="Refresh" onClick={() => (setMenu(""), void fetchInfo(true))} />
             {/* The FigCraft app and its settings belong to the laptop itself. */}
             {device ? null : <MenuItem
               icon="external-link"
@@ -574,7 +574,7 @@ export function FigcraftView({
               hint="Show unsaved edits of an app started with --control"
               onClick={() => (setMenu(""), toggleLive())}
             />
-            <MenuItem icon="terminal" label="figcraft-cli path…" hint={info?.cli ? `${info.cli.version} · ${info.cli.path}` : undefined} onClick={() => (setMenu(""), setCliPath())} />
+            <MenuItem icon="square-terminal" label="figcraft-cli path…" hint={info?.cli ? `${info.cli.version} · ${info.cli.path}` : undefined} onClick={() => (setMenu(""), setCliPath())} />
             </>}
           </div>
         ) : null}
@@ -587,7 +587,7 @@ export function FigcraftView({
       <div className="wbg-viewer fv" ref={rootRef}>
         {header}
         <div className="fv-state">
-          <Ic name="circle-alert" size={30} className="fv-state-icon" />
+          <Ic name="circle-alert" size={20} className="fv-state-icon" />
           <b>{failure.kind === "missing" ? "figcraft-cli not found" : "Could not read the file"}</b>
           <span>
             {failure.kind === "missing"
@@ -615,7 +615,7 @@ export function FigcraftView({
       <button type="button" className="fv-page-btn" onClick={() => setMenu(menu === "pages" ? "" : "pages")} disabled={!page}>
         <span className="fv-page-name">{page?.name ?? "Loading…"}</span>
         {page ? <small>{pageIndex}/{realPages.length}</small> : null}
-        <Ic name="chevron-down" size={13} />
+        <Ic name="chevron-down" size={14} />
       </button>
       {menu === "pages" ? (
         <div className="wbg-menu fv-pages-menu" role="menu">
@@ -686,7 +686,7 @@ export function FigcraftView({
           key={l.id}
           type="button"
           className={"fv-row fv-layer" + (selected?.id === l.id ? " is-on" : "") + (l.visible ? "" : " is-hidden")}
-          style={{ paddingLeft: 6 + depth * 14 }}
+          style={{ paddingLeft: 8 + depth * 14 }}
           onClick={() => selectLayer(l, "if-hidden")}
           onDoubleClick={() => selectLayer(l, "always")}
           title={l.name}
@@ -714,7 +714,7 @@ export function FigcraftView({
           ) : (
             <span className="fv-chev" />
           )}
-          <Ic name={layerIcon(l.type)} size={13} className="fv-type" />
+          <Ic name={layerIcon(l.type)} size={14} className="fv-type" />
           <span className="fv-row-name">{l.name}</span>
         </button>
       );
@@ -752,7 +752,7 @@ export function FigcraftView({
               Pages <small>{realPages.length}</small>
             </button>
             <button type="button" className={sheetTab === "layers" ? "is-on" : ""} onClick={() => setSheetTab("layers")}>
-              <Ic name="layers" size={13} /> Layers
+              <Ic name="layers" size={14} /> Layers
             </button>
           </span>
           <span className="wb-spacer" />
@@ -876,20 +876,20 @@ export function FigcraftView({
           {content}
           {!render && page ? (
             <div className="fv-loading">
-              <Ic name="loader-circle" size={22} className="fv-spin" />
+              <Ic name="loader-circle" size={20} className="fv-spin" />
               <span>Rendering {page.name}…</span>
             </div>
           ) : null}
           {!info && !failure ? (
             <div className="fv-loading">
-              <Ic name="loader-circle" size={22} className="fv-spin" />
+              <Ic name="loader-circle" size={20} className="fv-spin" />
               <span>Reading {baseName(path)}…</span>
             </div>
           ) : null}
           {page && !page.size.width ? <div className="fv-loading">This page is empty.</div> : null}
           {toast ? (
             <div className="fv-toast" role="status">
-              <Ic name="rotate-cw" size={13} />
+              <Ic name="refresh-cw" size={14} />
               {toast}
             </div>
           ) : null}
@@ -917,7 +917,7 @@ export function FigcraftView({
       <div className="wbg-viewer fv fv-placeholder">
         {header}
         <div className="fv-state">
-          <Ic name="maximize-2" size={26} className="fv-state-icon" />
+          <Ic name="maximize-2" size={20} className="fv-state-icon" />
           <span>Shown full screen.</span>
         </div>
       </div>
@@ -931,7 +931,7 @@ export function FigcraftView({
 function MenuItem({ icon, label, hint, onClick }: { icon: string; label: string; hint?: string; onClick: () => void }) {
   return (
     <button type="button" role="menuitem" className="wbg-menu-item" onClick={onClick}>
-      <Ic name={icon} size={15} />
+      <Ic name={icon} size={16} />
       <span className="wbg-menu-text">
         <b>{label}</b>
         {hint ? <small>{hint}</small> : null}

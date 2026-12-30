@@ -668,6 +668,16 @@ export function ProjectsPage() {
       </header>
 
       <div className="pj-toolbar">
+        <SearchInput
+          wrapClassName="pj-search"
+          aria-label="Search projects"
+          placeholder="Search projects"
+          autoComplete="off"
+          spellCheck={false}
+          kbd={null}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
         <Seg
           className="pj-filter"
           aria-label="Project filters"
@@ -681,28 +691,18 @@ export function ProjectsPage() {
           onChange={(value) => setFilter(value as ProjectFilter)}
         />
         <span className="pj-toolbar-spacer" aria-hidden="true" />
-        <SearchInput
-          wrapClassName="pj-search"
-          aria-label="Search projects"
-          placeholder="Search projects"
-          autoComplete="off"
-          spellCheck={false}
-          kbd={null}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
         <div className="pj-sort">
           <button
             ref={sortRef}
             type="button"
-            className="btn btn-secondary btn-sm pj-sort-btn"
+            className="btn btn-secondary"
             aria-haspopup="menu"
             aria-expanded={sortOpen}
             data-tip="Sort projects"
             onClick={() => setSortOpen((open) => !open)}
           >
             <span>{sort === "recent" ? "Recent" : "Name"}</span>
-            <Ic name="chevron-down" size={13} />
+            <Ic name="chevron-down" size={14} />
           </button>
           <Menu
             anchorRef={sortRef}
@@ -762,7 +762,7 @@ export function ProjectsPage() {
           {Array.from({ length: 6 }).map((_, index) => (
             <div key={index} className="pj-card pj-skeleton">
               <div className="pj-card-head">
-                <Skeleton width={34} height={34} radius={10} />
+                <Skeleton width={34} height={34} radius={8} />
                 <div className="pj-card-id">
                   <Skeleton width="55%" height={14} />
                 </div>
@@ -776,7 +776,7 @@ export function ProjectsPage() {
       ) : null}
 
       {ready && !loadingView && !errorText && filter !== "archived" && active.length === 0 ? (
-        <div className="panel pj-empty">
+        <div className="panel">
           <EmptyState
             icon="folder"
             title="Start your first project"
@@ -865,7 +865,7 @@ export function ProjectsPage() {
       ) : null}
 
       {filter !== "archived" && liveRemoteProjects.length > 0 ? (
-        <section style={{ marginTop: 20 }}>
+        <section className="pj-remote">
           <div className="projects-grid">
             {liveRemoteProjects
               .filter((p) => {
@@ -880,29 +880,20 @@ export function ProjectsPage() {
                 <article
                   key={`${project.device}:${project.id}`}
                   className="pj-card"
-                  style={{ cursor: "pointer" }}
                   onClick={() => setOpenRemoteProject(project)}
                 >
                   <div className="pj-card-head">
                     <ProjectIcon icon={project.icon} color={project.color} size={34} />
                     <div className="pj-card-id">
-                      <strong>{project.name}</strong>
-                      {project.deviceName ? (
-                        <div style={{ marginTop: 2 }}>
-                          <LaptopChip name={project.deviceName} />
-                        </div>
-                      ) : null}
+                      <strong className="pj-card-name">{project.name}</strong>
+                      {project.deviceName ? <LaptopChip name={project.deviceName} /> : null}
                     </div>
                   </div>
                   {project.description ? (
-                    <p style={{ margin: 0, fontSize: 12.5, color: "var(--text-muted)" }}>
-                      {project.description}
-                    </p>
+                    <p className="pj-card-desc">{project.description}</p>
                   ) : null}
                   {project.folder ? (
-                    <code style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                      {project.folder}
-                    </code>
+                    <code className="pj-card-folder">{project.folder}</code>
                   ) : null}
                 </article>
               ))}
@@ -913,7 +904,7 @@ export function ProjectsPage() {
       {activeOpenRemote && activeOpenRemote.device ? (
         <Modal
           title={
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <span className="pj-remote-title">
               <span>{activeOpenRemote.name}</span>
               {activeOpenRemote.deviceName ? (
                 <LaptopChip name={activeOpenRemote.deviceName} />
@@ -923,11 +914,11 @@ export function ProjectsPage() {
           size="lg"
           onClose={() => setOpenRemoteProject(null)}
         >
-          <p style={{ marginTop: 0, fontSize: 12.5, color: "var(--text-muted)" }}>
+          <p className="pj-remote-note">
             Read-only view from {activeOpenRemote.deviceName || "linked laptop"}.
           </p>
           {activeOpenRemote.folder ? (
-            <div style={{ height: 320, display: "flex", border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", marginBottom: 12 }}>
+            <div className="pj-remote-files">
               <RemoteWorkbenchFiles
                 deviceId={activeOpenRemote.device}
                 deviceName={activeOpenRemote.deviceName || "Remote"}
@@ -939,9 +930,9 @@ export function ProjectsPage() {
             </div>
           ) : null}
           {remoteFiles.length > 0 ? (
-            <div style={{ marginBottom: 12 }}>
-              <strong style={{ fontSize: 12.5 }}>Attachments</strong>
-              <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 12.5 }}>
+            <div className="pj-remote-part">
+              <strong>Attachments</strong>
+              <ul>
                 {remoteFiles.map((f) => (
                   <li key={f.path}>
                     <a
@@ -957,9 +948,9 @@ export function ProjectsPage() {
             </div>
           ) : null}
           {remoteInstr ? (
-            <div>
-              <strong style={{ fontSize: 12.5 }}>Instructions</strong>
-              <pre style={{ margin: "6px 0 0", padding: 10, maxHeight: 180, overflow: "auto", fontSize: 11.5, background: "var(--surface-2)", borderRadius: 8 }}>
+            <div className="pj-remote-part">
+              <strong>Instructions</strong>
+              <pre>
                 {remoteInstr}
               </pre>
             </div>

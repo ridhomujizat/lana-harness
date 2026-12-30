@@ -134,11 +134,11 @@ function Steps({ current }: { current: UpdateJobState }) {
           >
             <span className="upd-step-ic">
               {done ? (
-                <Ic name="check" size={13} />
+                <Ic name="check" size={14} />
               ) : active ? (
-                <Ic name="loader-circle" size={13} className="upd-spin" />
+                <Ic name="loader-circle" size={14} className="upd-spin" />
               ) : (
-                <Ic name="circle" size={9} />
+                <Ic name="circle" size={12} />
               )}
             </span>
             <span className="upd-step-t">{step.label}</span>
@@ -270,7 +270,7 @@ function CardShell({
     >
       <div className="upd-h">
         <span className={"upd-ic " + tone}>
-          <Ic name={icon} size={15} />
+          <Ic name={icon} size={16} />
         </span>
         <div className="upd-ht">
           <h2 id={titleId} className="upd-title">
@@ -460,7 +460,7 @@ function ProgressCard({ job, view }: { job: UpdateJob; view: UpdateViewState }) 
 function RestartingCard({ version }: { version: string }) {
   return (
     <CardShell
-      icon="rotate-cw"
+      icon="refresh-cw"
       tone="accent"
       title={version ? "Restarting into lana " + version : "Restarting lana"}
       busy

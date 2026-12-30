@@ -343,7 +343,7 @@ export function GitPanel(props: GitPanelProps) {
         <button type="button" className={"wbg-picker" + (picker ? " is-open" : "")} onClick={() => setPicker((p) => !p)} title={props.root.info.path}>
           <Ic name="folders" size={14} />
           <span className="wbg-picker-label">All repos · {props.root.info.name}</span>
-          <Ic name="chevron-down" size={13} />
+          <Ic name="chevron-down" size={14} />
         </button>
         {picker ? (
           <RootPicker
@@ -370,7 +370,7 @@ export function GitPanel(props: GitPanelProps) {
             <span className="wbg-picker-repo">{baseName(worktree.worktree)} · </span>
             {worktree.branch}
           </span>
-          <Ic name="chevron-down" size={13} />
+          <Ic name="chevron-down" size={14} />
         </button>
         {picker ? (
           <RootPicker
@@ -394,7 +394,7 @@ export function GitPanel(props: GitPanelProps) {
         <button type="button" className={"wbg-picker" + (picker ? " is-open" : "")} onClick={() => setPicker((p) => !p)} title={worktree.worktree}>
           <Ic name="git-branch" size={14} />
           <span className="wbg-picker-label">{worktree.branch}</span>
-          <Ic name="chevron-down" size={13} />
+          <Ic name="chevron-down" size={14} />
         </button>
         {picker ? (
           <WorktreePicker
@@ -481,7 +481,7 @@ export function GitPanel(props: GitPanelProps) {
             ] as const
           ).map(([k, label, icon]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "is-on" : ""} onClick={() => onTab(k)}>
-              <Ic name={icon} size={15} />
+              <Ic name={icon} size={16} />
               <span className="wbg-seg-label">{label}</span>
               {k === "changes" && count ? <span className="wbg-badge">{count}</span> : null}
             </button>
@@ -497,11 +497,11 @@ export function GitPanel(props: GitPanelProps) {
             data-tip={props.focusMode ? "Showing the focused pane only" : "Show only the focused pane"}
             onClick={() => props.onFocusMode?.(!props.focusMode)}
           >
-            <Ic name="focus" size={15} />
+            <Ic name="focus" size={16} />
           </button>
         ) : null}
         <button type="button" className="wbg-icon-btn" aria-label="Refresh" data-tip="Refresh" onClick={props.onRefresh}>
-          <Ic name="rotate-cw" size={15} />
+          <Ic name="refresh-cw" size={16} />
         </button>
         {!phone ? (
           <button
@@ -511,17 +511,17 @@ export function GitPanel(props: GitPanelProps) {
             data-tip={props.maximized ? "Restore" : "Maximize"}
             onClick={props.onMaximize}
           >
-            <Ic name={props.maximized ? "minimize-2" : "maximize-2"} size={15} />
+            <Ic name={props.maximized ? "minimize-2" : "maximize-2"} size={16} />
           </button>
         ) : null}
         <button type="button" className="wbg-icon-btn" aria-label="Close panel" data-tip="Close Esc" onClick={props.onClose}>
-          <Ic name="x" size={15} />
+          <Ic name="x" size={16} />
         </button>
       </header>
       {branchRow}
       {props.root && !rv && props.root.narrowed ? (
         <button type="button" className="wbr-back" onClick={() => props.root?.onPick(null)}>
-          <Ic name="chevron-left" size={14} />
+          <Ic name="arrow-left" size={14} />
           All repos in {props.root.info.name}
         </button>
       ) : null}
@@ -605,7 +605,7 @@ function WorktreePicker({
               <small>{w.uses}</small>
             </span>
             <span className="wbg-menu-count wbg-amber">{counts[w.info.worktree] || ""}</span>
-            {w.info.worktree === current.worktree ? <Ic name="check" size={13} /> : null}
+            {w.info.worktree === current.worktree ? <Ic name="check" size={14} /> : null}
           </button>
         ))}
       <div className="wbg-section">Other worktrees{others ? " · " + rest.length : ""}</div>
@@ -769,7 +769,7 @@ function BaseMenu({
             <span className="wbg-menu-text">
               <b className="mono">{b}</b>
             </span>
-            {b === base ? <Ic name="check" size={13} /> : null}
+            {b === base ? <Ic name="check" size={14} /> : null}
           </button>
         ))}
         {q && !options.includes(q) ? (

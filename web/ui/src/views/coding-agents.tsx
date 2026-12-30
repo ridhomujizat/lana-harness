@@ -70,7 +70,7 @@ function AgentRow({ agent, allowed, busy, onChange }: {
             </Button>
           ) : null}
           <Button
-            variant={agent.state === "installed" ? "secondary" : "primary"}
+            variant="secondary"
             size="sm"
             disabled={busy}
             aria-label={action + " in " + name}

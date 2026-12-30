@@ -55,12 +55,12 @@ function FileLinks({ scope, task, item }: { scope: TaskScope | null; task: Task;
     <span className="tk-file-links">
       {canPreview(item) ? (
         <a className="btn btn-ghost btn-sm" href={url} target="_blank" rel="noreferrer" aria-label={"Preview " + name}>
-          <Ic name="eye" size={13} />
+          <Ic name="eye" size={14} />
           <span className="tk-link-label">Preview</span>
         </a>
       ) : null}
       <a className="btn btn-ghost btn-sm" href={artifactURL(scope, task.id, item, true)} download aria-label={"Download " + name}>
-        <Ic name="download" size={13} />
+        <Ic name="download" size={14} />
         <span className="tk-link-label">Download</span>
       </a>
     </span>
@@ -106,7 +106,7 @@ function ArtifactRow({
   return (
     <li className="tk-artifact">
       <span className="tk-artifact-main">
-        <Ic name={item.kind === "contract" ? "handshake" : item.kind === "code" ? "git-commit-horizontal" : "file-text"} size={15} />
+        <Ic name={item.kind === "contract" ? "handshake" : item.kind === "code" ? "git-commit-horizontal" : "file-text"} size={16} />
         <span className="tk-artifact-name" data-tip-compact={name}>
           {item.title}
         </span>

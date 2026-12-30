@@ -434,7 +434,7 @@ function Group({
         {/* The Router page is this laptop's; a linked one manages its own. */}
         {device ? null : (
           <a className="wb-acc-manage" href={manageHref} onClick={onClose} aria-label={"Manage " + title + " in Router"}>
-            Manage <Ic name="arrow-up-right" size={13} />
+            Manage <Ic name="arrow-right" size={14} />
           </a>
         )}
       </div>
@@ -639,7 +639,7 @@ export function AccountsPanel({
     : undefined;
   const restartButton = restartWorkbench ? (
     <button type="button" className="wb-acc-act" onClick={restartWorkbench}>
-      <Ic name="refresh-cw" size={13} /> Restart Workbench
+      <Ic name="refresh-cw" size={14} /> Restart Workbench
     </button>
   ) : null;
   /* Run here: the focused pane is a shell at its prompt, so the account's
@@ -670,7 +670,7 @@ export function AccountsPanel({
           title={"Start " + t.label + " in this terminal"}
           onClick={() => runIn(t)}
         >
-          <Ic name="play" size={13} /> {switching === keyOf(t) ? "Starting…" : "Run here"}
+          <Ic name="play" size={14} /> {switching === keyOf(t) ? "Starting…" : "Run here"}
         </button>
       );
     }
@@ -683,7 +683,7 @@ export function AccountsPanel({
         title={blocked || "Continue this pane's conversation on " + t.label}
         onClick={() => askSwitch(t)}
       >
-        <Ic name="arrow-left-right" size={13} /> {switching === keyOf(t) ? "Switching…" : "Switch here"}
+        <Ic name="arrow-left-right" size={14} /> {switching === keyOf(t) ? "Switching…" : "Switch here"}
       </button>
     );
   };
@@ -713,7 +713,7 @@ export function AccountsPanel({
               {restartButton}
               {t.line ? (
                 <button type="button" className="wb-acc-act" onClick={() => openNewTab(t)}>
-                  <Ic name="square-terminal" size={13} /> Open in a new tab
+                  <Ic name="square-terminal" size={14} /> Open in a new tab
                 </button>
               ) : null}
             </div>
@@ -731,7 +731,7 @@ export function AccountsPanel({
           <b>Accounts</b>
           <span className="wb-spacer" />
           <button type="button" className="wb-icon-btn" aria-label="Refresh" data-tip="Refresh" onClick={refresh} disabled={loading}>
-            <Ic name={loading ? "loader-circle" : "refresh-cw"} size={15} className={loading ? "spin" : ""} />
+            <Ic name={loading ? "loader-circle" : "refresh-cw"} size={16} className={loading ? "spin" : ""} />
           </button>
         </div>
         <div className="wb-acc-search">
@@ -764,7 +764,7 @@ export function AccountsPanel({
                 searchRef.current?.focus({ preventScroll: true });
               }}
             >
-              <Ic name="x" size={13} />
+              <Ic name="x" size={14} />
             </button>
           ) : null}
         </div>
@@ -841,7 +841,7 @@ export function AccountsPanel({
                               onClose();
                             }}
                           >
-                            <Ic name="log-in" size={13} /> Sign in
+                            <Ic name="log-in" size={14} /> Sign in
                           </button>
                         ) : null}
                         <button
@@ -852,12 +852,12 @@ export function AccountsPanel({
                             onClose();
                           }}
                         >
-                          <Ic name="square-terminal" size={13} /> New tab
+                          <Ic name="square-terminal" size={14} /> New tab
                         </button>
                         {switchButton(target, switchBlocked(focused, a))}
                         {canSetDefault && !isDefault ? (
                           <button type="button" className="wb-acc-act is-quiet" disabled={busy === a.name} onClick={() => makeDefault(a)}>
-                            <Ic name="check" size={13} /> Use for new terminals
+                            <Ic name="check" size={14} /> Use for new terminals
                           </button>
                         ) : null}
                       </div>
@@ -936,7 +936,7 @@ export function AccountsPanel({
                       <div className="wb-acc-actions">
                         {!a.signed_in ? (
                           <a className="wb-acc-act is-main" href={AGY_MANAGE_HREF} onClick={onClose}>
-                            <Ic name="log-in" size={13} /> Sign in in Router
+                            <Ic name="log-in" size={14} /> Sign in in Router
                           </a>
                         ) : null}
                         <button
@@ -945,7 +945,7 @@ export function AccountsPanel({
                           disabled={!line}
                           onClick={() => openNewTab(target)}
                         >
-                          <Ic name="square-terminal" size={13} /> New tab
+                          <Ic name="square-terminal" size={14} /> New tab
                         </button>
                         {switchButton(target, line ? agySwitchBlocked(focused, a) : SWITCH_NO_AGY_CONVERSATION)}
                       </div>
@@ -1012,11 +1012,11 @@ export function AccountsPanel({
                       <div className="wb-acc-actions">
                         {!a.signed_in ? (
                           <a className="wb-acc-act is-main" href={CODEX_MANAGE_HREF} onClick={onClose}>
-                            <Ic name="log-in" size={13} /> Sign in on the Router page
+                            <Ic name="log-in" size={14} /> Sign in on the Router page
                           </a>
                         ) : null}
                         <button type="button" className="wb-acc-act" disabled={!line} onClick={() => openNewTab(target)}>
-                          <Ic name="square-terminal" size={13} /> New tab
+                          <Ic name="square-terminal" size={14} /> New tab
                         </button>
                         {switchButton(target, line ? codexSwitchBlocked(focused, a) : SWITCH_NO_CODEX_CONVERSATION)}
                       </div>
@@ -1127,9 +1127,9 @@ function AgentHookLink({ onClose }: { onClose: () => void }) {
   return (
     <div className="wb-acc-hook">
       <a className="wb-acc-hook-link" href={AGENT_HOOK_SETTINGS_HREF} title={AGENT_HOOK_TITLE} onClick={onClose}>
-        <Ic name="plug" size={13} />
+        <Ic name="plug" size={14} />
         <span>{agentHookSummary(state)}</span>
-        <Ic name="arrow-up-right" size={13} />
+        <Ic name="arrow-right" size={14} />
       </a>
     </div>
   );

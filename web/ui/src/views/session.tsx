@@ -1005,7 +1005,7 @@ function Composer({
               type="button"
               className="cx-send-btn is-stop"
               aria-label="Stop the running turn"
-              title="Stop the running turn"
+              data-tip="Stop the running turn"
               disabled={cancelling}
               onClick={onStop}
             >
@@ -1016,7 +1016,7 @@ function Composer({
               type="button"
               className="cx-send-btn"
               aria-label="Send message"
-              title="Send message"
+              data-tip="Send message"
               disabled={
                 readOnly ||
                 questionOpen ||

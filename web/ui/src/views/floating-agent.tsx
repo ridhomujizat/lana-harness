@@ -321,7 +321,7 @@ function TuckedTab({ rows, colors, current }: { rows: RoomRow[]; colors: Record<
       type="button"
       className="fa-tuck"
       aria-label={"Show the floating agent, " + label}
-      title={label}
+      data-tip={label}
       onClick={() => setTucked(false)}
     >
       <span className="fa-tuck-face">
@@ -405,7 +405,7 @@ function Pill({
                   type="button"
                   className="fa-mini"
                   aria-label={"Open the chat with " + displayLabel(row) + (needsYou(row) ? ", needs you" : "")}
-                  title={displayLabel(row)}
+                  data-tip={displayLabel(row)}
                   onClick={() => openRoom(rk)}
                 >
                   <Face row={row} colors={colors} size={30} />
@@ -421,7 +421,7 @@ function Pill({
             type="button"
             className="fa-round"
             aria-label="Tuck the floating agent into the edge"
-            title="Tuck into the edge"
+            data-tip="Tuck into the edge"
             onClick={() => setTucked(true)}
           >
             <Ic name="chevron-right" size={16} />
@@ -431,7 +431,7 @@ function Pill({
             type="button"
             className="fa-round"
             aria-label={open ? "Close the panel" : "Open the panel"}
-            title={open ? "Close" : "Open"}
+            data-tip={open ? "Close" : "Open"}
             onClick={toggle}
           >
             <Ic name={open ? "chevron-down" : "chevron-up"} size={16} />
@@ -474,7 +474,7 @@ function NotifCard({ row, kind, colors }: { row: RoomRow; kind: "waiting" | "rep
           type="button"
           className="fa-round fa-round-sm"
           aria-label="Shrink the notification"
-          title="Shrink"
+          data-tip="Shrink"
           onClick={() => clearNotif()}
         >
           <Ic name="minus" size={14} />

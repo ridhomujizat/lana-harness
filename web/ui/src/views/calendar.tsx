@@ -456,11 +456,10 @@ export function CalendarPage({ params }: { params: Record<string, string> }) {
           <p>Your plans, your agents&apos; plans and every workflow run in one place.</p>
         </div>
         <div className="acts">
-          <IconButton icon="settings" size="sm" label="Calendar settings" tip="Settings" disabled={fallback} onClick={() => setSettingsOpen(true)} />
+          <IconButton icon="settings" label="Calendar settings" tip="Settings" disabled={fallback} onClick={() => setSettingsOpen(true)} />
           <span ref={newRef} className="cal-new">
           <Button
             variant="primary"
-            size="sm"
             icon="plus"
             iconRight="chevron-down"
             aria-haspopup="menu"
@@ -490,7 +489,7 @@ export function CalendarPage({ params }: { params: Record<string, string> }) {
 
       {fallback ? (
         <div className="cal-banner info" role="status">
-          <Ic name="info" size={15} />
+          <Ic name="info" size={16} />
           <span className="grow">
             The calendar service is not running in this daemon yet. Showing workflow schedules and runs only.
           </span>
@@ -498,7 +497,7 @@ export function CalendarPage({ params }: { params: Record<string, string> }) {
       ) : null}
       {data && data.missed > 0 ? (
         <div className="cal-banner warn" role="status">
-          <Ic name="triangle-alert" size={15} />
+          <Ic name="triangle-alert" size={16} />
           <span className="grow">
             {data.missed === 1 ? "1 action was" : data.missed + " actions were"} missed while lana was off. They did not run.
           </span>
@@ -509,7 +508,7 @@ export function CalendarPage({ params }: { params: Record<string, string> }) {
       ) : null}
       {data && data.google === "needs_reauth" ? (
         <div className="cal-banner warn" role="status">
-          <Ic name="calendar" size={15} />
+          <Ic name="calendar" size={16} />
           <span className="grow">Google Calendar needs you to sign in again. Your lana items are safe.</span>
           <a className="btn btn-secondary btn-sm" href="#/connect/app/google">
             Open Connect
@@ -542,9 +541,9 @@ export function CalendarPage({ params }: { params: Record<string, string> }) {
         <Button size="sm" onClick={() => go(view, today)}>
           Today
         </Button>
-        <div className="row" style={{ gap: 0 }}>
-          <IconButton icon="chevron-left" size="sm" label="Previous" onClick={() => go(view, stepAnchor(view, anchor, -1))} />
-          <IconButton icon="chevron-right" size="sm" label="Next" onClick={() => go(view, stepAnchor(view, anchor, 1))} />
+        <div className="cal-nav">
+          <IconButton icon="chevron-left" size="sm" tip="Previous" onClick={() => go(view, stepAnchor(view, anchor, -1))} />
+          <IconButton icon="chevron-right" size="sm" tip="Next" onClick={() => go(view, stepAnchor(view, anchor, 1))} />
         </div>
         <h2 className="cal-label" aria-live="polite">
           {label}
@@ -766,7 +765,7 @@ export function CalendarPage({ params }: { params: Record<string, string> }) {
             </>
           }
         >
-          <p className="muted" style={{ margin: 0 }}>
+          <p className="muted cal-note">
             This cannot be undone.
           </p>
         </Modal>

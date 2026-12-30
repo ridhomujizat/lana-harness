@@ -68,8 +68,8 @@ textarea,
   outline: none;
 }
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
   border-radius: var(--r-xs);
 }
 .mono {
@@ -119,10 +119,10 @@ textarea,
 kbd,
 .kbd {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   min-width: 18px;
   height: 18px;
-  padding: 0 5px;
+  padding: 0 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -139,7 +139,7 @@ kbd,
 }
 ::-webkit-scrollbar-thumb {
   background: var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   border: 3px solid transparent;
   background-clip: padding-box;
 }

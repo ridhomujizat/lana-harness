@@ -80,15 +80,23 @@ export function PairingDialog() {
     <Modal
       title={`${request.from_name} wants to link`}
       onClose={handleDecline}
+      footer={
+        <>
+          <span className="sp" />
+          <Button variant="secondary" disabled={busy} onClick={handleDecline}>
+            Don&apos;t link
+          </Button>
+        </>
+      }
     >
-      <div className="mdv-row-meta" style={{ marginBottom: 6 }}>
+      <div className="mdv-row-meta">
         <Badge tone="gray">
           {request.from_lan ? "Local network (LAN)" : "Tailscale"}
         </Badge>
         {request.from_host ? <span>{request.from_host}</span> : null}
         {request.from_login ? <span>· {request.from_login}</span> : null}
       </div>
-      <p className="mdv-help" style={{ marginTop: 8 }}>
+      <p className="mdv-help">
         Type this code on {request.from_name} to pair the two laptops. After
         pairing, shared memory syncs by itself. Terminals, chats and tools wait
         until you click Connect.
@@ -106,11 +114,6 @@ export function PairingDialog() {
       ) : null}
       <div className="mdv-pair-expiry">
         Expires in {formatRemaining(request.expires_at, now)}
-      </div>
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-        <Button variant="secondary" disabled={busy} onClick={handleDecline}>
-          Don&apos;t link
-        </Button>
       </div>
     </Modal>
   );

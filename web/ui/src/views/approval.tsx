@@ -1023,7 +1023,7 @@ export function ApprovalCard({
             <div className="approval-value approval-effect-warning">
               <Ic
                 name="triangle-alert"
-                size={15}
+                size={16}
                 className="approval-effect-ic"
               />
               <span>{UNKNOWN_EFFECT_TEXT}</span>

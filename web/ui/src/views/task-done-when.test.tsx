@@ -3,7 +3,6 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { ApiError } from "../api/client";
 import { normalizeTask, type Task } from "../api/orchestration";
-import { InlineTaskCard } from "./task-card";
 import { TaskDetail } from "./task-detail";
 import { validList, type Draft } from "./task-done-editor";
 import type { TaskFeed } from "./task-feed";
@@ -44,8 +43,8 @@ function fake(): TaskFeed {
     act: vi.fn(async t => t), decide: vi.fn(async t => t),
   };
 }
-function card(task: Task, feed = fake()) {
-  return <InlineTaskCard task={task} feed={feed} onViewGraph={vi.fn()} />;
+function overview(task: Task, feed = fake()) {
+  return <TaskDetail task={task} tab="overview" onTab={vi.fn()} feed={feed} />;
 }
 function panel(task: Task, feed = fake()) {
   return <TaskDetail task={task} tab="graph" onTab={vi.fn()} feed={feed} />;
@@ -141,7 +140,7 @@ describe("Done when", () => {
       }],
       evidence_requests: [{ id: "evr_1", kind: "video", description: "Export dialog", required: true, source: "owner" }],
     });
-    render(card(task, feed));
+    render(overview(task, feed));
     fireEvent.click(button("Edit list"));
     expect(screen.getByRole("combobox", { name: "Proof kind for result 1" }).textContent).toContain("Video");
     expect(screen.queryByRole("textbox", { name: "Proof request ID 1" })).toBeNull();
@@ -161,12 +160,12 @@ describe("Done when", () => {
     expect(screen.getByText("Optional command. Without one, the reviewer checks it.")).toBeTruthy();
   });
 
-  it("shows only the list on the chat card, and why a result is not met", () => {
+  it("says why a result is not met", () => {
     const list = items.map((i, n) => ({ ...i, status: n ? "open" as const : "not_met" as const, reason: n ? "waiting" : "Exit 1" }));
-    render(card(snapshot({ state: "running", done_when: list, evidence_requests: [{ id: "evr_1", kind: "image", description: "The app", node_id: "w", required: true }] }), fake()));
+    render(overview(snapshot({ state: "running", done_when: list, evidence_requests: [{ id: "evr_1", kind: "image", description: "The app", node_id: "w", required: true }] }), fake()));
     for (const item of list) expect(screen.getByText(item.text)).toBeTruthy();
     expect(screen.getByText("Exit 1", { exact: false })).toBeTruthy();
-    for (const noise of ["From you", "Default", "waiting", "Proof", "Waiting", "Test"]) expect(screen.queryByText(noise)).toBeNull();
+    for (const noise of ["From you", "Default"]) expect(screen.queryByText(noise)).toBeNull();
   });
 
   it("shows the cause first and opens only the findings and proof of the selected result", async () => {
@@ -186,7 +185,7 @@ describe("Done when", () => {
         { id: "evd_other", kind: "text", title: "Unrelated report", status: "valid", excerpt: "Other work" },
       ],
     });
-    render(card(task));
+    render(overview(task));
     expect(screen.getByText("1 needs work · 1 awaiting your input · 1 pending")).toBeTruthy();
     const toggle = screen.getByRole("button", { name: /Exclude archives/ });
     expect(toggle.textContent).toContain("The terminal was simulated.");
@@ -205,15 +204,14 @@ describe("Done when", () => {
     expect(row.queryByText("Terminal capture")).toBeNull();
   });
 
-  it("edits a draft with provenance and approves the plan in chat", async () => {
+  it("edits a draft with provenance and approves the plan", async () => {
     const feed = fake();
     const task = snapshot({
       state: "needs_input", done_when: items.map(i => ({ ...i, status: "open", reason: "" })),
       decisions: [{ id: "d", action: "approve_plan", choices: ["approve", "cancel"] }],
     });
-    render(card(task, feed));
+    render(overview(task, feed));
     for (const text of ["From you", "Drafted by Claude Code", "Default"]) expect(screen.getByText(text)).toBeTruthy();
-    expect(button("View graph")).toBeTruthy();
     fireEvent.click(button("Edit list"));
     enter("Test command 1", "go test ./csv");
     fireEvent.click(button("Save list"));
@@ -222,8 +220,8 @@ describe("Done when", () => {
       expect.objectContaining({ id: "dw_2", source: "agent" }), expect.objectContaining({ id: "dw_3" }),
     ] });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(button("Start work"));
-    expect(feed.decide).toHaveBeenCalledWith(task, task.decisions[0], "approve");
+    fireEvent.click(button("Approve"));
+    expect(feed.decide).toHaveBeenCalledWith(task, task.decisions[0], "approve", "");
   });
 
   it("orders open results, shows the round and open bugs, and expands notes by keyboard", async () => {
@@ -327,7 +325,7 @@ describe("Done when", () => {
         ],
       }],
     });
-    render(card(task, feed));
+    render(overview(task, feed));
     const section = screen.getByRole("region", { name: "Change the Done when list?" });
     expect(within(section).getByText("Added")).toBeTruthy();
     expect(within(section).getByText("Only filtered rows")).toBeTruthy();
@@ -352,7 +350,7 @@ describe("Done when", () => {
       ] }],
     });
     const feed = fake();
-    render(card(task, feed));
+    render(overview(task, feed));
     const section = screen.getByRole("region", { name: "Add 2 items to Done when?" });
     expect(within(section).getByText("WhatsApp logo")).toBeTruthy();
     expect(within(section).getByText("Real account name")).toBeTruthy();
@@ -371,14 +369,15 @@ describe("Done when", () => {
         done_when: [{ id: "dw_1", text: "Screens match", source: "agent", check: { kind: "evidence", evidence_kind: "image" }, status: "open" }],
       }],
     });
-    render(card(task, fake()));
+    render(overview(task, fake()));
     const section = screen.getByRole("region", { name: "Change the Done when list?" });
     expect(within(section).getByText("Review")).toBeTruthy();
     expect(within(section).getByText("Proof: Picture")).toBeTruthy();
   });
 
   it("keeps accepted results distinct from met results", () => {
-    render(card(snapshot({ state: "running", done_when: [items[0], { ...items[1], status: "accepted" }] })));
+    render(overview(snapshot({ state: "running", done_when: [items[0], { ...items[1], status: "accepted" }] })));
+    fireEvent.click(screen.getByRole("button", { name: /^Done when/ }));
     expect(screen.getByText("1 of 2 met")).toBeTruthy();
     const accepted = screen.getByText("Exclude archives");
     expect(within(accepted).getByText("Accepted by you")).toBeTruthy();
@@ -401,7 +400,7 @@ describe("Done when", () => {
   }
 
   it("lists the open results and offers confirm, try again and cancel", () => {
-    render(card(ownerTask()));
+    render(overview(ownerTask()));
     const section = screen.getByRole("region", { name: "Confirm these results" });
     expect(within(section).getByText("Confirm these results")).toBeTruthy();
     expect(within(section).getByText("Exclude archives")).toBeTruthy();
@@ -415,7 +414,7 @@ describe("Done when", () => {
   });
 
   it("shows only the choices the server offers for done_when_owner", () => {
-    render(card(ownerTask(["approve"])));
+    render(overview(ownerTask(["approve"])));
     const section = screen.getByRole("region", { name: "Confirm these results" });
     expect(within(section).getByRole("button", { name: "Confirm" })).toBeTruthy();
     expect(within(section).queryByRole("button", { name: "Try again" })).toBeNull();
@@ -426,16 +425,16 @@ describe("Done when", () => {
     "resolves done_when_owner with %s", (label, id) => {
       const feed = fake();
       const task = ownerTask();
-      render(card(task, feed));
+      render(overview(task, feed));
       const section = screen.getByRole("region", { name: "Confirm these results" });
       fireEvent.click(within(section).getByRole("button", { name: label }));
       expect(feed.decide).toHaveBeenCalledWith(task, task.decisions[0], id);
     }
   );
 
-  it("omits the tab and card section for old tasks and keeps step criteria", () => {
+  it("omits the tab and the section for old tasks and keeps step criteria", () => {
     const legacy = snapshot({ done_when: undefined, allowed_actions: [] });
-    render(<>{card(legacy)}{panel(legacy)}</>);
+    render(panel(legacy));
     expect(screen.queryByText("Done when")).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Steps" }));
     fireEvent.click(screen.getByRole("button", { name: /Export/ }));

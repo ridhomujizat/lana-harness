@@ -25,7 +25,7 @@
   width: 100%;
   max-width: 560px;
   background: var(--surface);
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   box-shadow: var(--shadow-pop);
   display: flex;
   flex-direction: column;
@@ -44,7 +44,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 14px 16px 0;
+  padding: 12px 16px 0;
 }
 .modal-h h2 {
   font-size: var(--fs-md);
@@ -55,18 +55,18 @@
   margin-left: auto;
 }
 .modal-b {
-  padding: 14px 16px;
+  padding: 12px 16px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 .modal-f {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 12px 16px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--divider);
 }
 .modal-f .sp {
   flex: 1;
@@ -123,7 +123,7 @@
   transform: translateX(50%);
   top: 24px;
   bottom: 24px;
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   border: 1px solid var(--border);
 }
 .drawer.full.enter {
@@ -156,10 +156,12 @@
   align-items: center;
   gap: 4px;
   height: 46px;
-  padding: 0 10px 0 16px;
+  padding: 0 12px 0 16px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
+/* A header that places its own spacer keeps its buttons beside the close button. */
+.drawer-h > .sp ~ .sp { display: none; }
 .drawer-b {
   flex: 1;
   overflow-y: auto;
@@ -191,7 +193,7 @@
   box-shadow: 0 0 0 1px var(--border-strong);
 }
 .dsec {
-  margin-top: 26px;
+  margin-top: 24px;
 }
 .dsec-h {
   display: flex;
@@ -236,7 +238,7 @@
   opacity: 1;
 }
 .rte-body {
-  padding: 8px 10px;
+  padding: 8px 12px;
   min-height: 64px;
   outline: none;
   font-size: var(--fs);
@@ -256,12 +258,12 @@
 }
 .rte-body h4 {
   font-size: var(--fs-md);
-  margin: 10px 0 4px;
+  margin: 8px 0 4px;
 }
 .subt {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   min-height: 32px;
   padding: 0 6px;
   border-radius: var(--r-sm);
@@ -289,7 +291,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 4px 0;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 .subt .s:hover {
   text-decoration: underline;
@@ -317,11 +319,11 @@
 }
 .attc .fprev .art {
   inset: 10px 14px;
-  padding: 7px;
+  padding: 8px;
   gap: 4px;
 }
 .attc .fi {
-  padding: 7px 9px;
+  padding: 6px 8px;
 }
 .attc .x {
   position: absolute;
@@ -336,8 +338,8 @@
 }
 .cmt {
   display: flex;
-  gap: 10px;
-  padding: 10px 0;
+  gap: 8px;
+  padding: 8px 0;
 }
 .cmt .body {
   flex: 1;
@@ -358,17 +360,17 @@
 }
 .cmt .txt {
   font-size: var(--fs);
-  margin-top: 3px;
+  margin-top: 4px;
   line-height: 1.55;
   white-space: pre-wrap;
   word-wrap: break-word;
 }
 .mention {
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 500;
   background: var(--accent-soft);
-  padding: 0 3px;
-  border-radius: 4px;
+  padding: 0 4px;
+  border-radius: var(--r-xs);
 }
 .reacts {
   display: flex;
@@ -381,8 +383,8 @@
   align-items: center;
   gap: 4px;
   height: 22px;
-  padding: 0 7px;
-  border-radius: 11px;
+  padding: 0 8px;
+  border-radius: var(--r-full);
   border: 1px solid var(--border);
   font-size: var(--fs-xs);
   background: var(--surface);
@@ -400,7 +402,7 @@
 .cbox {
   border: 1px solid var(--border-strong);
   border-radius: var(--r);
-  padding: 8px 10px;
+  padding: 8px 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -410,8 +412,8 @@
   background: var(--surface);
 }
 .cbox:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent-ink);
+  box-shadow: var(--ring);
 }
 .cbox textarea {
   border: 0;
@@ -425,11 +427,11 @@
 }
 .act-line {
   display: flex;
-  gap: 9px;
+  gap: 8px;
   align-items: center;
   font-size: var(--fs-sm);
   color: var(--text-2);
-  padding: 5px 0;
+  padding: 4px 0;
 }
 .act-line b {
   color: var(--text);
@@ -502,7 +504,7 @@
 .mi {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   width: 100%;
   min-height: 30px;
   padding: 0 8px;
@@ -531,7 +533,7 @@
 }
 .mi .ck {
   margin-left: auto;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .mi.danger {
   color: var(--red);
@@ -639,7 +641,7 @@
   transform: translateX(-50%);
   width: min(640px, calc(100vw - 32px));
   background: var(--surface);
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   box-shadow: var(--shadow-pop);
   z-index: 90;
   display: flex;
@@ -650,8 +652,8 @@
 .pal-in {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 14px;
+  gap: 8px;
+  padding: 0 16px;
   height: 50px;
   border-bottom: 1px solid var(--border);
 }
@@ -672,14 +674,14 @@
 }
 .pal-scope button {
   height: 24px;
-  padding: 0 9px;
-  border-radius: 12px;
+  padding: 0 8px;
+  border-radius: var(--r-full);
   font-size: var(--fs-xs);
   color: var(--text-2);
   border: 1px solid var(--border);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 .pal-scope button.on {
   background: var(--text);
@@ -697,7 +699,7 @@
   letter-spacing: 0.06em;
   font-weight: 600;
   color: var(--text-3);
-  padding: 10px 10px 4px;
+  padding: 8px 12px 4px;
 }
 .pal-sec + .pi {
   margin-top: 0;
@@ -713,9 +715,9 @@
 .pi {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   height: 38px;
-  padding: 0 10px;
+  padding: 0 12px;
   border-radius: var(--r-sm);
   width: 100%;
   text-align: left;
@@ -746,13 +748,13 @@
 }
 .pi mark {
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 .pal-f {
   display: flex;
-  gap: 14px;
-  padding: 8px 14px;
+  gap: 16px;
+  padding: 8px 16px;
   border-top: 1px solid var(--border);
   font-size: var(--fs-xs);
   color: var(--text-3);
@@ -760,7 +762,7 @@
 }
 .pal-f span {
   display: inline-flex;
-  gap: 5px;
+  gap: 6px;
   align-items: center;
 }
 
@@ -780,7 +782,7 @@
   animation-timing-function: var(--spring) !important;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 40px;
   padding: 8px 8px 8px 12px;
   border-radius: var(--r);
@@ -803,8 +805,8 @@
 .toast .ta {
   color: var(--text-inv);
   font-weight: 600;
-  padding: 3px 8px;
-  border-radius: 5px;
+  padding: 2px 8px;
+  border-radius: var(--r-xs);
   opacity: 0.9;
 }
 .toast .ta:hover {

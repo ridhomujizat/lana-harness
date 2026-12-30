@@ -25,7 +25,7 @@ export function RecoveryCard({
   return (
     <div className="recovery">
       <span className="recovery-ic" aria-hidden="true">
-        <Ic name={icon} size={18} />
+        <Ic name={icon} size={20} />
       </span>
       <h1>{title}</h1>
       <p className="recovery-sub">{body}</p>

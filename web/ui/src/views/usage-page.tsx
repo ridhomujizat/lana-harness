@@ -269,12 +269,17 @@ export function UsagePage() {
 
   return (
     <main id="main" className="page home-page usage-page">
+      <header className="ph">
+        <div>
+          <h1>Usage &amp; cost</h1>
+          <p>What agents and coding tools used, and what it cost.</p>
+        </div>
+      </header>
       <div className="usage-bar">
         <nav className="usage-crumb" aria-label="Usage filters">
           {!limits ? (
             <>
               <EnvMenu value={view.env} data={data} onChange={(env) => update({ env })} />
-              <span className="usage-crumb-sep">/</span>
               <SourceMenu value={view.source} data={data} onChange={(source) => update({ source })} />
             </>
           ) : (
@@ -295,8 +300,7 @@ export function UsagePage() {
           {!limits ? (
             <IconButton
               icon="refresh-cw"
-              aria-label="Refresh"
-              title="Refresh"
+              tip="Refresh"
               className={loading ? "usage-spinning" : undefined}
               onClick={() => void reload()}
             />
@@ -339,7 +343,7 @@ function EnvMenu({ value, data, onChange }: { value: UsageEnv; data: Usage | nul
       <button
         ref={ref}
         type="button"
-        className="usage-crumb-btn"
+        className="btn btn-secondary btn-sm"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
@@ -395,7 +399,7 @@ function SourceMenu({ value, data, onChange }: { value: UsageSource; data: Usage
       <button
         ref={ref}
         type="button"
-        className="usage-crumb-btn"
+        className="btn btn-secondary btn-sm"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}

@@ -140,7 +140,7 @@ export function NoteBar({
     return (
       <div className="kn-bar">
         <a className="kn-back" href={back.href} aria-label={"Back to " + back.label}>
-          <Ic name="arrow-left" size={18} />
+          <Ic name="arrow-left" size={20} />
           <span className="trunc">{back.label}</span>
         </a>
         <span className="kn-bar-acts">{phoneActions}</span>
@@ -154,7 +154,7 @@ export function NoteBar({
       <nav className="kn-crumbs" aria-label="Location">
         {crumbs.map((crumb, index) => (
           <Fragment key={index}>
-            {index > 0 ? <Ic name="chevron-right" size={13} /> : null}
+            {index > 0 ? <Ic name="chevron-right" size={14} /> : null}
             {crumb.href ? (
               <a href={crumb.href} className="trunc">{crumb.label}</a>
             ) : (
@@ -182,7 +182,7 @@ export function PhoneBar({ actions }: { actions: PhoneAction[] }) {
       {actions.map((action) => {
         const inner = (
           <>
-            <Ic name={action.icon} size={19} />
+            <Ic name={action.icon} size={20} />
             <span className="trunc">{action.label}</span>
           </>
         );

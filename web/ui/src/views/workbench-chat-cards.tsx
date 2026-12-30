@@ -28,7 +28,7 @@ export function pickKeys(dialog: ChatDialog | null | undefined, index: number, a
 function OpenTerminal({ onClick }: { onClick: () => void }) {
   return (
     <button type="button" className="wbc-link" onClick={onClick}>
-      Open terminal <Ic name="external-link" size={13} />
+      Open terminal <Ic name="external-link" size={14} />
     </button>
   );
 }
@@ -65,7 +65,7 @@ export function PermissionCard({ dialog, pending, actions }: { dialog: ChatDialo
   return (
     <div className="wbc-card wbc-card-amber" role="group" aria-label={agent.name + " needs permission"}>
       <div className="wbc-card-head">
-        <Ic name="triangle-alert" size={15} />
+        <Ic name="triangle-alert" size={16} />
         <div>
           <div className="wbc-card-title">{pending ? agent.name + " wants to use " + (pending.name || "a tool") : dialog.title || agent.name + " needs you"}</div>
           {pending ? <div className="wbc-card-sub">{verb}</div> : null}
@@ -93,7 +93,7 @@ export function FallbackCard({ actions }: { actions: CardActions }) {
   return (
     <div className="wbc-card wbc-card-amber">
       <div className="wbc-card-head">
-        <Ic name="triangle-alert" size={15} />
+        <Ic name="triangle-alert" size={16} />
         <div>
           <div className="wbc-card-title">{agent.name} is waiting for an answer in the terminal</div>
           <div className="wbc-card-text">This dialog can't be read from the screen. Answer it in the terminal.</div>
@@ -142,7 +142,7 @@ export function QuestionCard({ item, dialog, actions }: { item: ChatItem; dialog
   return (
     <div className="wbc-card wbc-card-ask" role="group" aria-label={agent.name + " asks"}>
       <div className="wbc-card-head">
-        <Ic name="message-square" size={15} />
+        <Ic name="message-square" size={16} />
         <div className="wbc-card-title">{agent.name} asks</div>
         <span className="wb-spacer" />
         {questions.length > 1 ? (
@@ -176,7 +176,7 @@ export function QuestionCard({ item, dialog, actions }: { item: ChatItem; dialog
           return (
             <button key={i} type="button" className={"wbc-q-option" + (on ? " is-on" : "")} disabled={actions.disabled} onClick={() => choose(i)}>
               <span className={q.multi_select ? "wbc-check" : "wbc-radio"} aria-hidden="true">
-                {on ? (q.multi_select ? <Ic name="check" size={11} /> : <i />) : null}
+                {on ? (q.multi_select ? <Ic name="check" size={12} /> : <i />) : null}
               </span>
               <span className="wbc-q-body">
                 <span className="wbc-q-label">
@@ -255,7 +255,7 @@ export function PlanCard({ item, dialog, actions }: { item: ChatItem; dialog?: C
         <span className="wb-spacer" />
         {long ? (
           <button type="button" className="wbc-link" onClick={() => setOpen(!open)}>
-            {open ? "Collapse" : "Open full"} <Ic name={open ? "chevron-up" : "chevron-down"} size={13} />
+            {open ? "Collapse" : "Open full"} <Ic name={open ? "chevron-up" : "chevron-down"} size={14} />
           </button>
         ) : null}
       </div>
@@ -362,7 +362,7 @@ export function ScreenQuestionCard({ dialog, actions }: { dialog: ChatDialog; ac
   return (
     <div className="wbc-card wbc-card-ask" role="group" aria-label={agent.name + " asks"}>
       <div className="wbc-card-head">
-        <Ic name="message-square" size={15} />
+        <Ic name="message-square" size={16} />
         <div className="wbc-card-title">{agent.name} asks</div>
         <span className="wb-spacer" />
         {tabs.length ? (
@@ -424,7 +424,7 @@ export function ScreenQuestionCard({ dialog, actions }: { dialog: ChatDialog; ac
               onDoubleClick={() => !multi && actions.keys(["enter"])}
             >
               <span className={multi ? "wbc-check" : "wbc-radio"} aria-hidden="true">
-                {on ? multi ? <Ic name="check" size={11} /> : <i /> : null}
+                {on ? multi ? <Ic name="check" size={12} /> : <i /> : null}
               </span>
               <span className="wbc-q-body">
                 <span className="wbc-q-label">
@@ -478,7 +478,7 @@ export function ScreenQuestionCard({ dialog, actions }: { dialog: ChatDialog; ac
           </button>
           {activeTab > 0 ? (
             <button type="button" className="wbc-btn" disabled={actions.disabled} onClick={() => actions.keys(["left"])}>
-              <Ic name="chevron-left" size={13} />
+              <Ic name="chevron-left" size={14} />
               Prev
             </button>
           ) : null}

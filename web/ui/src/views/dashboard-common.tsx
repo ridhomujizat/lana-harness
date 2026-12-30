@@ -251,6 +251,7 @@ export function DashboardFilters({ state }: { state: DashboardState }) {
         </label>
         <Select
           id="home-agent-select"
+          size="sm"
           placeholder="All agents"
           options={[
             { value: "", label: "All agents" },

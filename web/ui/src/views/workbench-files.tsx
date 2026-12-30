@@ -229,7 +229,7 @@ export function FilesTab({
     const kids = tree[dir];
     if (kids === "loading" || kids === undefined) {
       rows.push(
-        <div key={dir + ":loading"} className="wbg-tree-note" style={{ paddingLeft: 12 + depth * 14 }}>
+        <div key={dir + ":loading"} className="wbg-tree-note" style={{ paddingLeft: 26 + depth * 14 }}>
           Loading…
         </div>
       );
@@ -237,7 +237,7 @@ export function FilesTab({
     }
     if (!Array.isArray(kids)) {
       rows.push(
-        <div key={dir + ":err"} className="wbg-tree-note" style={{ paddingLeft: 12 + depth * 14 }}>
+        <div key={dir + ":err"} className="wbg-tree-note" style={{ paddingLeft: 26 + depth * 14 }}>
           {kids.error}
         </div>
       );
@@ -258,7 +258,7 @@ export function FilesTab({
             onClick={() => toggle(join(dir, e.name))}
           >
             <Ic name={isOpen ? "chevron-down" : "chevron-right"} size={12} className="wbg-chev" />
-            <FolderIcon name={e.name} open={isOpen} size={15} />
+            <FolderIcon name={e.name} open={isOpen} size={14} />
             <span className="wbg-tree-name">{label}</span>
             {changedDirs.has(join(dir, e.name)) ? <span className="wbg-dot" /> : null}
           </button>
@@ -272,10 +272,10 @@ export function FilesTab({
             key={path}
             type="button"
             className={"wbg-tree-row" + (path === selected ? " is-on" : "") + (e.ignored ? " is-ignored" : "") + (st ? " wbg-tone-" + st : "")}
-            style={{ paddingLeft: 22 + depth * 14 }}
+            style={{ paddingLeft: 26 + depth * 14 }}
             onClick={() => onSelect(path)}
           >
-            <FileIcon name={e.name} size={15} />
+            <FileIcon name={e.name} size={14} />
             <span className="wbg-tree-name">{e.name}</span>
             <StatusLetter status={st} />
           </button>
@@ -308,7 +308,7 @@ export function FilesTab({
         {hits
           ? hits.map((p) => (
               <button key={p} type="button" className={"wbg-tree-row wbg-hit" + (p === selected ? " is-on" : "")} onClick={() => onSelect(p)}>
-                <FileIcon name={p} size={15} />
+                <FileIcon name={p} size={14} />
                 <span className="wbg-tree-name">{baseName(p)}</span>
                 <small>{dirName(p)}</small>
               </button>
@@ -337,7 +337,7 @@ export function FilesTab({
       <div className="wbg-phone-diff">
         <div className="wbg-phone-diff-head">
           <button type="button" className="wbg-back" onClick={() => onSelect(null)}>
-            <Ic name="chevron-left" size={20} /> Files
+            <Ic name="arrow-left" size={20} /> Files
           </button>
         </div>
         {viewer}
@@ -425,7 +425,7 @@ export function FileView({ worktree, path, line, change, plain }: { worktree: st
   return (
     <div className="wbg-viewer">
       <header className="wbg-viewer-head">
-        <FileIcon name={path} size={15} />
+        <FileIcon name={path} size={14} />
         <b className="wbg-viewer-name" title={path}>
           {baseName(path)}
         </b>
@@ -512,7 +512,7 @@ export function ExternalView({ data }: { data: WorkbenchPreview }) {
   return (
     <div className="wbg-viewer">
       <header className="wbg-viewer-head">
-        <FileIcon name={data.name} size={15} />
+        <FileIcon name={data.name} size={14} />
         <b className="wbg-viewer-name" title={data.path}>
           {data.name}
         </b>

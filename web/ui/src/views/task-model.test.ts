@@ -13,6 +13,7 @@ import {
   eventActor,
   eventText,
   eventView,
+  isSystemLog,
   timelineEvents,
   isPlanApproval,
   layoutGraph,
@@ -444,6 +445,22 @@ describe("open questions", () => {
 });
 
 describe("activity of a step", () => {
+  it("shows the lead as the coordinator, and Lana's own notes as log lines", () => {
+    const t = task({ coordinator: "dev-lana" });
+    const at = (type: string, actor: string, extra = {}) => ({ type, actor, message: "", node_id: "", ...extra });
+    expect(eventActor(at("question.answered", "The lead"), t)).toBe("dev-lana");
+    expect(isSystemLog("resource.queued", "Lana")).toBe(true);
+    expect(isSystemLog("decision.requested", "Lana")).toBe(false);
+    expect(isSystemLog("attempt.started", "dev-lana")).toBe(false);
+    expect(eventView(at("attempt.started", "Lana", { node_id: "answer_dec_1" }), t).title).toBe("Started to read a question");
+  });
+
+  it("keeps the instructions for the lead out of a question", () => {
+    const t = task({ plan: { nodes: [node("a", [], "failed", { assignee: "command-code" })] } });
+    const asked = { type: "question.asked", message: "", node_id: "a", detail: "command-code failed 1 times: Terminated.\n\nWhat must the worker do differently? Identify the cause." };
+    expect(eventView(asked, t, () => "Command Code").detail).toBe("Command Code failed: Terminated.");
+  });
+
   const event = (type: string, node_id: string, more = {}) => ({ type, node_id, message: "", actor: "Lana", ...more });
 
   it("shows one line for a wait in the queue, and a new one for a later wait", () => {

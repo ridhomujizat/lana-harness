@@ -1604,8 +1604,9 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
           <div className="agent-header-actions">
             <Button
               as="a"
-              variant="primary"
-              icon="message-circle"
+              variant="secondary"
+              className="agent-header-chat"
+              icon="messages-square"
               href={"#/chats/" + encodeURIComponent(agent.name)}
             >
               <span className="trunc">{"Chat with " + displayLabel(agent)}</span>
@@ -2024,7 +2025,7 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
                     <div className="agent-ctl">
                       <a className="agent-cc-link" href={CLAUDE_CODE_HREF}>
                         {"Allow scheduled runs on " + claudeAccount}
-                        <Ic name="arrow-up-right" size={12} />
+                        <Ic name="arrow-right" size={12} />
                       </a>
                     </div>
                   </div>
@@ -2039,7 +2040,7 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
                   </div>
                   <div className="agent-ctl">
                     <div className="agent-legacy-banner" role="status">
-                      <Ic name="triangle-alert" size={15} />
+                      <Ic name="triangle-alert" size={16} />
                       <span className="grow">
                         {"Legacy model — switch to " + legacyReplacement}
                       </span>

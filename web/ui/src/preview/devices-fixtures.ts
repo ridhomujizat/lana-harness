@@ -70,3 +70,31 @@ export const fixtureDevicesState: DevicesState = {
   },
   peers: [fixtureOnlinePeer],
 };
+
+/* The devices of the preview app: one laptop over Tailscale, one on the local
+   network. */
+export function previewDevices(online: boolean): DevicesState {
+  const minutesAgo = (count: number) => new Date(Date.now() - count * 60_000).toISOString();
+  return {
+    ...fixtureDevicesState,
+    self: {
+      ...fixtureDevicesState.self,
+      name: "Studio laptop",
+      host: "studio-laptop.example.ts.net",
+      version: "0.9.4",
+    },
+    tailscale: { running: true, login: "owner@example.com", serving: true },
+    peers: [
+      {
+        ...(online ? fixtureOnlinePeer : fixtureOfflinePeer),
+        id: "d_example_linux",
+        name: "Linux laptop",
+        host: "linux-laptop.example.ts.net",
+        version: "0.9.4",
+        latency_ms: online ? 18 : undefined,
+        last_seen: minutesAgo(online ? 0 : 42),
+      },
+      { ...fixtureLANPeer, id: "d_example_home", last_seen: minutesAgo(60 * 26) },
+    ],
+  };
+}

@@ -342,7 +342,7 @@ export function ModelPickerPanel({
               inputRef.current?.focus({ preventScroll: true });
             }}
           >
-            <Ic name="x" size={13} />
+            <Ic name="x" size={14} />
           </button>
         ) : null}
       </div>
@@ -407,7 +407,7 @@ export function ModelPickerPanel({
                 }
                 onClick={() => toggle(section.group)}
               >
-                <Ic name={expanded ? "chevron-down" : "chevron-right"} size={13} />
+                <Ic name={expanded ? "chevron-down" : "chevron-right"} size={14} />
                 {section.icon ? <span className="select-icon">{section.icon}</span> : null}
                 <span className="trunc grow">{section.group}</span>
                 <span className="mp-count num">{count}</span>
@@ -488,7 +488,7 @@ export function ModelPicker({
           {label}
           {group ? <span className="mp-trigger-group">{group}</span> : null}
         </span>
-        <Ic name="chevron-down" size={size === "sm" ? 13 : 14} />
+        <Ic name="chevron-down" size={14} />
       </button>
       <Popover anchorRef={btnRef} open={open && !disabled} onClose={() => setOpen(false)} role="dialog" className="mp-pop">
         <ModelPickerPanel id={popId} options={options} value={value} onPick={pick} onEscape={() => setOpen(false)} />
