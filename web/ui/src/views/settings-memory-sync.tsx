@@ -13,7 +13,7 @@ import type {
 import { Badge, Button, Skeleton, Toggle } from "../ui/gr8r";
 import type { BadgeProps } from "../ui/gr8r";
 import { noteHref, projectHref } from "./knowledge-shared";
-import { Alert, SettingsPanel } from "./settings-pages";
+import { Alert } from "./settings-pages";
 
 /* Spec 97 REQ-MSY-020 to 023: the switches and the state of shared memory sync.
    Settings › Devices mounts it only while a laptop is linked. */
@@ -175,17 +175,16 @@ export function MemorySyncPanel() {
   const projects = data?.projects || [];
   const canSync = Boolean(data?.enabled && projects.some((project) => project.sync));
   return (
-    <SettingsPanel
-      active="devices"
-      title="Shared memory"
-      description={
-        <>
-          Notes that your coding agents and Lana share in a project. Linked laptops keep them the same by themselves, also
-          while they are not connected above. Connect Claude Code, Codex and Antigravity in{" "}
-          <a href="#/settings/hooks">Settings › Hooks</a>.
-        </>
-      }
-      actions={
+    <section className="sblock" aria-labelledby="mdv-memory-title">
+      <div className="settings-card-head">
+        <div>
+          <h2 id="mdv-memory-title">Shared memory</h2>
+          <p>
+            Notes that your coding agents and Lana share in a project. Linked laptops keep them the same by themselves,
+            also while they are not connected above. Connect Claude Code, Codex and Antigravity in{" "}
+            <a href="#/settings/hooks">Settings › Hooks</a>.
+          </p>
+        </div>
         <Button
           variant="secondary"
           size="sm"
@@ -195,8 +194,7 @@ export function MemorySyncPanel() {
         >
           Sync now
         </Button>
-      }
-    >
+      </div>
       {error ? <Alert tone="danger" message={error} /> : null}
       {data ? (
         <div className="mdv-list">
@@ -237,8 +235,10 @@ export function MemorySyncPanel() {
           )}
         </div>
       ) : error ? null : (
-        <Skeleton height={96} />
+        <div className="settings-card-body">
+          <Skeleton height={96} />
+        </div>
       )}
-    </SettingsPanel>
+    </section>
   );
 }

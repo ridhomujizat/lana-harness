@@ -51,6 +51,34 @@ function jobDetails(job: BackgroundJob): string {
   return job.status === "killed" ? "" : "Exit code " + job.exit_code;
 }
 
+/* The composer's button of one tray: an icon and a count. The tooltip and
+   the open tray hold the words (owner, 2026-12-30). */
+export function TrayButton(props: {
+  icon: string;
+  count: number;
+  tone: "is-running" | "is-failed" | "";
+  label: string;
+  summary: string;
+  open: boolean;
+  listId: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={"cx-tasks " + props.tone}
+      aria-expanded={props.open}
+      aria-controls={props.open ? props.listId : undefined}
+      aria-label={props.label + ", " + props.summary}
+      data-tip={props.label + " · " + props.summary}
+      onClick={props.onClick}
+    >
+      <Ic name={props.icon} size={16} />
+      <span>{props.count}</span>
+    </button>
+  );
+}
+
 export interface ComposerTrayProps {
   /* Without a session, /tasks opens an empty list. */
   sessionId: string;
@@ -200,7 +228,7 @@ function SessionJobs({
 
   const longestRunning = rows[runningCount - 1];
   const title = hasRunning
-    ? runningCount + (runningCount === 1 ? " background task" : " background tasks") + " running"
+    ? runningCount + (runningCount === 1 ? " background job" : " background jobs") + " running"
     : "Background";
 
   if (!jobs.length && !open && !loadError) return null;
@@ -212,35 +240,16 @@ function SessionJobs({
     failed && failed + " failed",
   ].filter(Boolean).join(", ");
   const toggle = taskSlot && jobs.length ? createPortal(
-    <button
-      type="button"
-      className="cx-tasks"
-      aria-expanded={open}
-      aria-controls={open ? listId : undefined}
-      aria-label={"Background tasks, " + summary}
-      title={"Background tasks · " + summary}
+    <TrayButton
+      icon="square-terminal"
+      count={runningCount || finished.length}
+      tone={hasRunning ? "is-running" : failed ? "is-failed" : ""}
+      label="Background jobs"
+      summary={summary}
+      open={open}
+      listId={listId}
       onClick={() => setOpen(!open)}
-    >
-      {hasRunning ? (
-        <>
-          <Ic name="loader-circle" className="cx-spin cx-run" size={15} />
-          <span>{runningCount}<span className="cx-tasks-label"> running</span></span>
-          {runningCount === 1 && longestRunning && (
-            <span className="cx-tasks-time">· {ageText(longestRunning.started_at)}</span>
-          )}
-        </>
-      ) : (
-        <>
-          <Ic
-            name={failed ? "circle-alert" : stopped ? "layers" : "circle-check"}
-            className={failed ? "cx-failed" : stopped ? "" : "cx-tasks-ok"}
-            size={15}
-          />
-          <span className="cx-tasks-label">Tasks</span>
-          <span className="cx-tasks-count">{finished.length}</span>
-        </>
-      )}
-    </button>,
+    />,
     taskSlot
   ) : null;
 
@@ -252,15 +261,15 @@ function SessionJobs({
           className="cx-tray-head"
           aria-expanded={open}
           aria-controls={open ? listId : undefined}
-          aria-label={open ? "Close background tasks" : title}
+          aria-label={open ? "Close background jobs" : title}
           onClick={() => setOpen(!open)}
         >
           <Ic
             name={hasRunning && !toggle ? "loader-circle" : "layers"}
-            size={15}
+            size={16}
             className={hasRunning && !toggle ? "cx-spin cx-run" : ""}
           />
-          <span className="cx-tray-title">{open && (toggle || !hasRunning) ? "Background tasks" : title}</span>
+          <span className="cx-tray-title">{open && (toggle || !hasRunning) ? "Background jobs" : title}</span>
           {!open && longestRunning ? (
             <span className="cx-tray-elapsed">
               {runningCount > 1 ? "Longest " : ""}{ageText(longestRunning.started_at)}
@@ -273,7 +282,7 @@ function SessionJobs({
               {failed > 0 && <span className="cx-failed">{failed} failed</span>}
             </span>
           ) : null}
-          <Ic name={open ? "chevron-down" : "chevron-up"} size={15} className="cx-tray-chevron" />
+          <Ic name={open ? "chevron-down" : "chevron-up"} size={16} className="cx-tray-chevron" />
         </button>
         {open && runningCount > 1 ? (
           <button
@@ -293,10 +302,10 @@ function SessionJobs({
         </div>
       ) : null}
       {open ? (
-        <div className="cx-tray-list" id={listId} role="list" aria-label="Background tasks">
+        <div className="cx-tray-list" id={listId} role="list" aria-label="Background jobs">
           {!rows.length && !loadError ? (
             <p className="cx-tasks-empty" role="status">
-              {loading ? "Loading tasks…" : "No background tasks in this session."}
+              {loading ? "Loading tasks…" : "No background jobs in this session."}
             </p>
           ) : null}
           {rows.map((job, index) => {
@@ -313,7 +322,7 @@ function SessionJobs({
                   <div className="cx-job-head">
                     <Ic
                       name={icon.name}
-                      size={13}
+                      size={14}
                       className={"cx-job-ico tone-" + icon.tone + (icon.tone === "running" ? " cx-spin" : "")}
                     />
                     <div className="cx-job-detail">
@@ -328,7 +337,7 @@ function SessionJobs({
                       aria-describedby={commandId}
                       onClick={() => toggleLogs(job.id)}
                     >
-                      Logs <Ic name={logsOpen ? "chevron-up" : "chevron-down"} size={13} />
+                      Logs <Ic name={logsOpen ? "chevron-up" : "chevron-down"} size={14} />
                     </button>
                     {job.status === "running" ? (
                       <button

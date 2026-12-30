@@ -36,7 +36,7 @@ describe("Composer (Codex model picker)", () => {
           mode=""
           model="gpt-6.2-sol"
           effort="extra high"
-          onSent={vi.fn()}
+          onSend={vi.fn(() => () => {})}
           onError={vi.fn()}
           dropFiles={null}
           onDropsTaken={vi.fn()}
@@ -74,7 +74,7 @@ describe("Composer (Codex model picker)", () => {
           mode="default"
           model="gpt-6.2-sol"
           effort="low"
-          onSent={vi.fn()}
+          onSend={vi.fn(() => () => {})}
           onError={vi.fn()}
           dropFiles={null}
           onDropsTaken={vi.fn()}
@@ -82,16 +82,16 @@ describe("Composer (Codex model picker)", () => {
       </ChatAgentContext.Provider>,
     );
 
-    const modeBtn = screen.getByRole("button", { name: /⏸ ask/ });
+    const modeBtn = screen.getByRole("button", { name: /^ask/ });
     fireEvent.click(modeBtn);
-    expect(screen.getByText("⏸ Plan mode")).toBeTruthy();
-    expect(screen.getByText("⏵⏵ Approve for me")).toBeTruthy();
-    expect(screen.getByText("⏸ Read only")).toBeTruthy();
-    expect(screen.getByText("⏵⏵ Full access")).toBeTruthy();
+    expect(screen.getByText("Plan mode")).toBeTruthy();
+    expect(screen.getByText("Approve for me")).toBeTruthy();
+    expect(screen.getByText("Read only")).toBeTruthy();
+    expect(screen.getByText("Full access")).toBeTruthy();
 
-    fireEvent.click(screen.getByText("⏵⏵ Approve for me"));
+    fireEvent.click(screen.getByText("Approve for me"));
     expect(chat.chatMode).toHaveBeenCalledWith("s1", "auto", undefined);
-    expect(screen.getByRole("button", { name: /⏵⏵ auto/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^auto/ })).toBeTruthy();
   });
 });
 
@@ -120,7 +120,7 @@ describe("Composer (context popover compact action)", () => {
           mode=""
           model=""
           effort=""
-          onSent={vi.fn()}
+          onSend={vi.fn(() => () => {})}
           onError={vi.fn()}
           dropFiles={null}
           onDropsTaken={vi.fn()}

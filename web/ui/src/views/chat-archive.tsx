@@ -21,9 +21,7 @@ import { RoomListRow, RowFace } from "./room-list-row";
    chats.tsx so the page stays readable: the list toast, the Archived launcher
    and screen, the clear dialog, and the phone row's swipe and bottom sheet. */
 
-/* ---------------------------------------------------------------- */
-/* List toast (REQ-ARC-007, REQ-ARC-008, REQ-ARC-011)               */
-/* ---------------------------------------------------------------- */
+/* List toast (REQ-ARC-007, REQ-ARC-008, REQ-ARC-011) */
 
 export interface ListToastState {
   message: string;
@@ -91,9 +89,7 @@ export function ListToast({
   );
 }
 
-/* ---------------------------------------------------------------- */
-/* Row menu (REQ-ARC-007)                                           */
-/* ---------------------------------------------------------------- */
+/* Row menu (REQ-ARC-007) */
 
 /* The ⋯ menu of a live row: Archive (not for lana), Clear, View profile. */
 /* Spec 100: show an agent or a group in the sidebar, or take it out. */
@@ -133,7 +129,7 @@ export function ChatMenuItems({
       </MenuItem>
       <MenuSeparator />
       <MenuItem
-        icon="user-round"
+        icon="user"
         onClick={() => {
           window.location.hash = "#/agents/" + encodeURIComponent(row.name);
         }}
@@ -144,9 +140,7 @@ export function ChatMenuItems({
   );
 }
 
-/* ---------------------------------------------------------------- */
-/* Archived launcher row (REQ-ARC-007)                              */
-/* ---------------------------------------------------------------- */
+/* Archived launcher row (REQ-ARC-007) */
 
 /* The rule and "Archived" row at the end of the list; opens #/chats/archived. */
 export function ArchivedLauncher({
@@ -186,9 +180,7 @@ export function ArchivedLauncher({
   );
 }
 
-/* ---------------------------------------------------------------- */
-/* Archived screen (REQ-ARC-008)                                    */
-/* ---------------------------------------------------------------- */
+/* Archived screen (REQ-ARC-008) */
 
 export function ArchivedChats({
   rows,
@@ -217,7 +209,7 @@ export function ArchivedChats({
     <div className="archived-view">
       <header className="rooms-list-head archived-head">
         <a className="ibtn ibtn-sm archived-back" href="#/chats" aria-label="All chats">
-          <Ic name="chevron-left" size={18} />
+          <Ic name="arrow-left" size={16} />
         </a>
         <h1 className="rooms-list-title">Archived</h1>
       </header>
@@ -258,9 +250,7 @@ export function ArchivedChats({
   );
 }
 
-/* ---------------------------------------------------------------- */
-/* Clear dialog (REQ-ARC-010)                                       */
-/* ---------------------------------------------------------------- */
+/* Clear dialog (REQ-ARC-010) */
 
 export function ClearChatDialog({
   label,
@@ -280,7 +270,7 @@ export function ClearChatDialog({
       title={
         <span className="clear-chat-title">
           <span className="clear-chat-tile" aria-hidden="true">
-            <Ic name="eraser" size={18} />
+            <Ic name="eraser" size={20} />
           </span>
           {"Clear chat with " + label + "?"}
         </span>
@@ -331,9 +321,7 @@ export function ClearChatDialog({
   );
 }
 
-/* ---------------------------------------------------------------- */
-/* Phone: swipe actions and bottom sheet (REQ-ARC-013)              */
-/* ---------------------------------------------------------------- */
+/* Phone: swipe actions and bottom sheet (REQ-ARC-013) */
 
 function useIsPhone(): boolean {
   const [phone, setPhone] = useState(
@@ -539,7 +527,7 @@ function ChatSheet({
                 onClose();
               }}
             >
-              <Ic name={row.pinned_at ? "pin-off" : "pin"} size={17} />
+              <Ic name={row.pinned_at ? "pin-off" : "pin"} size={16} />
               <span className="chat-sheet-item-text">
                 <span className="chat-sheet-item-title">{row.pinned_at ? "Unpin from sidebar" : "Pin to sidebar"}</span>
                 <span className="chat-sheet-item-sub">{row.pinned_at ? "It stays in Chats" : "Open it from the menu"}</span>
@@ -556,7 +544,7 @@ function ChatSheet({
                 onClose();
               }}
             >
-              <Ic name="archive-restore" size={17} />
+              <Ic name="archive-restore" size={16} />
               <span className="chat-sheet-item-text">
                 <span className="chat-sheet-item-title">Unarchive chat</span>
                 <span className="chat-sheet-item-sub">Show it in Chats again</span>
@@ -572,7 +560,7 @@ function ChatSheet({
                 onClose();
               }}
             >
-              <Ic name="archive" size={17} />
+              <Ic name="archive" size={16} />
               <span className="chat-sheet-item-text">
                 <span className="chat-sheet-item-title">Archive chat</span>
                 <span className="chat-sheet-item-sub">Hide it from Chats</span>
@@ -588,7 +576,7 @@ function ChatSheet({
               onClose();
             }}
           >
-            <Ic name="eraser" size={17} />
+            <Ic name="eraser" size={16} />
             <span className="chat-sheet-item-text">
               <span className="chat-sheet-item-title">Clear chat…</span>
               <span className="chat-sheet-item-sub">Remove every message</span>
@@ -603,7 +591,7 @@ function ChatSheet({
               window.location.hash = "#/agents/" + encodeURIComponent(row.name);
             }}
           >
-            <Ic name="user-round" size={17} />
+            <Ic name="user" size={16} />
             <span className="chat-sheet-item-text">
               <span className="chat-sheet-item-title">View profile</span>
             </span>

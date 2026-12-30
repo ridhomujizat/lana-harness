@@ -4,6 +4,17 @@ import { mockWorkflows } from "./workflow-fixtures";
 import { mockProjects } from "./projects-fixtures";
 import { mockUpdate } from "./update-fixtures";
 import { mockCalendar } from "./calendar-fixtures";
+import { previewDevices } from "./devices-fixtures";
+import { mockRouter, providersFixture } from "./router-fixtures";
+import {
+  mockCodingAgents,
+  mockGoogle,
+  mockMemory,
+  mockRemote,
+  sessionUsageFixture,
+} from "./settings-fixtures";
+import { mockTasks } from "./tasks-fixtures";
+import { mockWorkbench } from "./workbench-fixtures";
 import { AVATAR_CATALOG, mockAvatar, previewAvatar } from "./avatar-fixtures";
 import type {
   Agent,
@@ -75,7 +86,6 @@ import type {
 } from "../api/sessions";
 import type {
   GetConfigResponse,
-  ListProvidersResponse,
   ProviderSaveResponse,
   ProviderTestResponse,
   PutConfigResponse,
@@ -206,31 +216,6 @@ const setupTestFixture: ProviderTestResponse = {
 };
 
 const setupSaveFixture: SetupSaveResponse = { restart: "draining", pid: 9182 };
-
-const claudeAgentFixture = {
-  configured_agents: [],
-  binary: "/usr/local/bin/claude",
-  version: "2.1.319",
-  version_ok: true,
-  logged_in: true,
-  auth_method: "oauth",
-  error: "",
-  running: 0,
-  queued: 0,
-  max_concurrent: 2,
-  accounts: [
-    {
-      name: "claude-code",
-      builtin: true,
-      binary: "/usr/local/bin/claude",
-      version: "2.1.319",
-      logged_in: true,
-      email: "owner@example.com",
-      plan: "max",
-      login_command: "claude",
-    },
-  ],
-};
 
 /* ------------------------------------------------------------------- agents */
 
@@ -739,6 +724,18 @@ const toolsEvents = toEvents([
     payload: assistantText(
       "Found it — the session cookie sets `MaxAge: 0`, so the browser drops it\nright after login. Set an explicit max age and the failing test passes."
     ),
+  },
+  {
+    kind: "tool/call",
+    at: world - 40 * MIN + 6_200,
+    turn: "turn-tools-1",
+    payload: { call_id: "call-sub-1", name: "task", input: { agent: "researcher", title: "Find other cookies without a max age", prompt: "Find other cookies without a max age." } },
+  },
+  {
+    kind: "tool/result",
+    at: world - 40 * MIN + 6_800,
+    turn: "turn-tools-1",
+    payload: { call_id: "call-sub-1", status: "success", output: "No other cookie has this problem." },
   },
   {
     kind: "turn/end",
@@ -1733,29 +1730,6 @@ const secretWriteFixture: SecretWriteResponse = {
   restart_required: false,
 };
 
-export const providersFixture: ListProvidersResponse = {
-  version: CONFIG_VERSION,
-  restart_required: false,
-  providers: [
-    {
-      name: "openai",
-      kind: "openai_compat",
-      base_url: "https://api.openai.com/v1",
-      api_key_env: "OPENAI_API_KEY",
-      key_state: "set",
-      used_by: ["lana", "default"],
-    },
-    {
-      name: "anthropic",
-      kind: "openai_compat",
-      base_url: "https://api.anthropic.com/v1",
-      api_key_env: "ANTHROPIC_API_KEY",
-      key_state: "set",
-      used_by: ["researcher"],
-    },
-  ],
-};
-
 const providerSaveFixture: ProviderSaveResponse = {
   name: "openai",
   version: "sha256:d4e5f6a1b2c3",
@@ -2019,6 +1993,32 @@ function unknownRoute(method: string, path: string): MockResult {
   return { status: 200, body: {} };
 }
 
+/* Routes /v1/devices*. The linked laptop is offline, so the app looks as it
+   does on one laptop. ?device=online, or a start on Settings › Devices, brings
+   it online; its own data then comes from here too. */
+const deviceOnline =
+  new URLSearchParams(window.location.search).get("device") === "online" ||
+  window.location.hash.startsWith("#/settings/devices");
+
+function mockDevices(m: string, parts: string[], url: URL, body?: unknown): MockResult {
+  const state = previewDevices(deviceOnline);
+  const id = parts[2] || "";
+  if (!id) return { status: 200, body: state };
+  if (id === "self") return { status: 200, body: state.self };
+  if (id === "settings") return { status: 200, body: { ...state.settings, ...(body as object) } };
+  if (id === "pairing") return parts[3] ? { status: 204 } : { status: 200, body: { requests: [] } };
+  if (id === "lan-pairing") return { status: 200, body: { active: Boolean((body as { enabled?: boolean } | undefined)?.enabled) } };
+  if (parts[3] === "api") {
+    const route = parts.slice(4).join("/");
+    if (route === "rooms") return { status: 200, body: { rooms: [] } };
+    if (route === "workbench/sessions") return { status: 200, body: { sessions: [] } };
+    if (route === "workbench/layout") return { status: 200, body: {} };
+    return mockApi(m, new URL("/v1/" + route + url.search, url), body);
+  }
+  if (m === "DELETE") return { status: 204 };
+  return { status: 200, body: state.peers.find((peer) => peer.id === id) || state.peers[0] };
+}
+
 export function mockApi(method: string, url: URL, body?: unknown): MockResult {
   const m = method.toUpperCase();
   const parts = url.pathname.split("/").filter(Boolean);
@@ -2031,27 +2031,25 @@ export function mockApi(method: string, url: URL, body?: unknown): MockResult {
   }
 
   switch (at(1)) {
-    case "workbench":
-      if (at(2) === "folders" && !at(3) && isGet) {
-        const home = "/Users/preview";
-        const path = (url.searchParams.get("path") || "~").replace(/^~/, home);
-        const children = path === home ? ["Documents", "Downloads", "Projects"]
-          : path === home + "/Projects" ? ["Dashboard", "Website"] : [];
-        return { status: 200, body: {
-          path,
-          display: path.replace(home, "~"),
-          parent: path === home ? "" : path.slice(0, path.lastIndexOf("/")),
-          entries: children.map((name) => ({ name, path: path + "/" + name, git: false })),
-        } };
-      }
+    case "workbench": {
+      /* A Workbench space has the same task routes as a project. */
+      const reply =
+        at(2) === "spaces"
+          ? mockTasks(m, { kind: "workbench", id: at(3) }, parts.slice(4), url)
+          : mockWorkbench(m, parts, url, body);
+      if (reply) return reply;
       break;
+    }
     case "router":
-      /* The Claude Code card of the setup wizard: the built-in account,
-         signed in. */
-      if (at(2) === "claude-agent") {
-        return { status: 200, body: claudeAgentFixture };
-      }
-      break;
+      return mockRouter(m, parts, url);
+    case "devices":
+      return mockDevices(m, parts, url, body);
+    case "google":
+      return mockGoogle(m, parts);
+    case "coding-agents":
+      return mockCodingAgents();
+    case "memory":
+      return mockMemory(m, parts);
     case "workflows":
       return mockWorkflows(m, parts);
     case "projects":
@@ -2104,6 +2102,7 @@ export function mockApi(method: string, url: URL, body?: unknown): MockResult {
       return { status: 200, body: putConfigFixture };
     }
     case "web":
+      if (at(2) === "remote") return mockRemote(parts);
       return { status: 200, body: webSaveFixture };
     case "providers": {
       if (at(2) === "test") return { status: 200, body: setupTestFixture };
@@ -2289,6 +2288,7 @@ export function mockApi(method: string, url: URL, body?: unknown): MockResult {
       if (at(3) === "events") {
         return { status: 200, body: eventsById[id] || eventsResponse([]) };
       }
+      if (at(3) === "usage") return { status: 200, body: sessionUsageFixture };
       if (at(3) === "jobs") {
         if (at(4)) return { status: 200, body: jobsFixture[0] as BackgroundJob };
         return { status: 200, body: jobsFixture };

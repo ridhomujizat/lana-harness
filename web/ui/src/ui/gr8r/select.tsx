@@ -268,7 +268,7 @@ export function Select({
       >
         {selected && selected.icon ? <span className="select-icon">{selected.icon}</span> : null}
         <span className="trunc grow">{label}</span>
-        <Ic name="chevron-down" size={size === "sm" ? 13 : 14} />
+        <Ic name="chevron-down" size={14} />
       </button>
       {open && host
         ? createPortal(

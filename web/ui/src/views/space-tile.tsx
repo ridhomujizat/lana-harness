@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { iconImageUrl } from "../api/icons";
 import { PROJECT_ICONS } from "../api/projects";
-import { Ic } from "../ui/icons";
+import { Ic, iconSizeFor } from "../ui/icons";
 import { useWbDevice } from "./workbench-device";
 import type { WbSpace } from "./workbench-model";
 
@@ -40,7 +40,7 @@ export function SpaceTile({
   const letter = label === "~" ? "~" : label.replace(/^[^\p{L}\p{N}]+/u, "")[0]?.toUpperCase() || "?";
   return (
     <span className={base} style={{ ...box, background: space.color, ...(letterSize ? { fontSize: letterSize } : {}) }}>
-      {space.icon && PROJECT_ICONS.includes(space.icon) ? <Ic name={space.icon} size={Math.round(size * 0.6)} /> : letter}
+      {space.icon && PROJECT_ICONS.includes(space.icon) ? <Ic name={space.icon} size={iconSizeFor(size * 0.6)} /> : letter}
     </span>
   );
 }

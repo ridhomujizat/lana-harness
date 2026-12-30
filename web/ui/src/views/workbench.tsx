@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { hasDeviceFeature, useOnlineDevices } from "../api/devices";
 import { LaptopChip } from "../components/laptop-chip";
@@ -24,7 +24,6 @@ import {
   activeTab as pickTab,
   addSpace,
   addTab,
-  age,
   closeTab,
   focusPane,
   agentFinished,
@@ -77,7 +76,7 @@ import { markAgentStarting, startingAgent, usePaneChat, useStartingAgent, useSta
 import { WbDeviceContext, useWbDevice, wbKey } from "./workbench-device";
 import { WorkbenchHub, storeState, type Sessions, type SessionChange, type WorkbenchStore } from "./workbench-store";
 import { parentDir } from "./workbench-git-hooks";
-import { WbGitContext, useWbGit, useWorkbenchGit } from "./workbench-git-state";
+import { PanelButtons, WbGitContext, WbPanelButtonsContext, useWbGit, useWorkbenchGit } from "./workbench-git-state";
 import { baseName, isUnder, repoDisplay } from "./workbench-git-model";
 import { ProgramTile, TabTiles, programKey } from "./workbench-tile";
 import { WorkbenchUsageButton, WorkbenchUsagePanel } from "./workbench-usage";
@@ -93,7 +92,7 @@ import { chime, setSoundEnabled, soundEnabled, unlockAudio } from "./workbench-s
 import { ManageSpacesDialog } from "./workbench-spaces";
 import { SpaceTile } from "./space-tile";
 import { IconPicker } from "./icon-picker";
-import { WbTasksContext, useWorkbenchTasks } from "./workbench-tasks";
+import { tasksCountText, WbTasksContext, WbTasksTabContext, useWorkbenchTasks } from "./workbench-tasks";
 import { ActionMenu, CloseSpaceDialog, RenameDialog, longPress, type DialogState, type MenuTarget } from "./workbench-actions";
 import { Menu, MenuItem, MenuSeparator, Modal } from "../ui/gr8r";
 import { LAYOUT_MOTION_MS, holdLayout, reducedMotion, withViewTransition } from "../app/layout-motion";
@@ -142,9 +141,7 @@ function deepLinkQuery(key: string): string {
   return new URLSearchParams(hash.slice(index + 1)).get(key) || "";
 }
 
-/* ------------------------------------------------------------------ */
-/* Small pieces                                                        */
-/* ------------------------------------------------------------------ */
+/* Small pieces */
 
 function hashColor(text: string): string {
   const colors = ["#B21FB8", "#3B6FD8", "#7652C2", "#2F9E5B", "#D9824B", "#3E9C8F"];
@@ -176,22 +173,6 @@ function LanaChip({ session, compact }: { session?: WorkbenchSession; compact?: 
         {agent[0]?.toUpperCase()}
       </span>
       {compact ? null : <span>{task ? agent + " · " + task : agent}</span>}
-    </span>
-  );
-}
-
-/* Spec 60 REQ-WR-041: the session came back after a restart. */
-function RestoredChip({ session }: { session?: WorkbenchSession }) {
-  if (!session?.restored || session.state === "exited") return null;
-  const tip = session.resume_pending && session.resumed_agent
-    ? "Restored after restart · " + session.resumed_agent + " resumes when you open this pane"
-    : session.resumed_agent
-      ? "Restored after restart · resumed " + session.resumed_agent
-      : "Restored after restart";
-  return (
-    <span className="wb-restored-chip" data-tip={tip} aria-label={tip}>
-      <Ic name="history" size={11} />
-      <span className="wb-restored-text">Restored</span>
     </span>
   );
 }
@@ -289,9 +270,7 @@ function tabTip(tab: WbTab, sessions: Sessions): string {
   return lines.join("\n");
 }
 
-/* ------------------------------------------------------------------ */
-/* Desktop panes                                                       */
-/* ------------------------------------------------------------------ */
+/* Desktop panes */
 
 interface PaneActions {
   onFocus: (id: string) => void;
@@ -311,7 +290,6 @@ interface PaneActions {
   accountOf: (session: WorkbenchSession | undefined) => PaneAccount | null;
   onAccounts: (id: string, anchor: HTMLElement) => void;
   /* When the pane started working, if this page saw it start. */
-  workingSince: (id: string) => number | undefined;
 }
 
 /* The account chip of a pane: the account's short name ("Account" when it
@@ -322,14 +300,17 @@ interface PaneAccount {
 }
 
 /* One state pill: "Working · 4m", "Needs you", "Done", "Idle", "Exited 1". */
-function paneStateText(status: Status, session: WorkbenchSession | undefined, since: number | undefined): string {
-  if (status === "blocked") return "Needs you";
-  if (status === "exited") return "Exited" + (session?.exit_code ? " " + session.exit_code : "");
-  if (status === "working") {
-    const took = since ? age(new Date(since).toISOString()) : "";
-    return took ? "Working · " + took : "Working";
-  }
-  return STATUS_LABEL[status];
+/* A pane says its state only when the owner must know it: it waits for an
+   answer or it ended. The tab and the list show the rest (owner, 2026-12-30). */
+function PaneState({ status, session, phone }: { status: Status; session?: WorkbenchSession; phone?: boolean }) {
+  if (status !== "blocked" && status !== "exited") return null;
+  const text = status === "blocked" ? "Needs you" : "Exited" + (session?.exit_code ? " " + session.exit_code : "");
+  return (
+    <span className={"wb-pane-state wb-pane-state-" + status + (phone ? " wb-phone-state" : "")} data-tip-compact={text}>
+      <StatusDot status={status} quiet />
+      {text}
+    </span>
+  );
 }
 
 /* Spec 66 REQ-WG-078: drag a pane by its header icon onto another pane of the
@@ -587,12 +568,8 @@ function PaneView({
             <span>shared with {git.describe(shared[0] ?? "")}</span>
           </button>
         ) : null}
-        <span className={"wb-pane-state wb-pane-state-" + status} data-tip-compact={paneStateText(status, session, actions.workingSince(id))}>
-          <StatusDot status={status} quiet />
-          {paneStateText(status, session, actions.workingSince(id))}
-        </span>
+        <PaneState status={status} session={session} />
         <LanaChip session={session} />
-        <RestoredChip session={session} />
         {cycle ? (
           <span className="wbg-cycle" onMouseDown={(e) => e.stopPropagation()}>
             <button type="button" aria-label="Previous pane" data-tip="Previous pane" onClick={() => cycle.go(-1)}>
@@ -616,7 +593,7 @@ function PaneView({
             aria-haspopup="dialog"
             onClick={(e) => actions.onAccounts(id, e.currentTarget)}
           >
-            <Ic name="users" size={13} />
+            <Ic name="users" size={14} />
             <span className="wb-pane-account-name">{account.name}</span>
             <Ic name="chevron-down" size={12} />
           </button>
@@ -631,12 +608,15 @@ function PaneView({
             aria-haspopup="dialog"
             onClick={(e) => actions.onAccounts(id, e.currentTarget)}
           >
-            <Ic name="play" size={13} />
+            <Ic name="play" size={14} />
             <span className="wb-pane-account-name">Run agent</span>
             <Ic name="chevron-down" size={12} />
           </button>
         ) : null}
         <span className="wb-pane-tools">
+          {/* The panel is the session's, so its buttons are on the terminal
+              it follows (owner, 2026-12-30). */}
+          {focused ? <PanelButtons /> : null}
           {/* Terminal ⇄ Chat (spec 71) leads the pane tools, set off from
               them by a rule (owner, 2026-11-23: it floated mid-header). */}
           {support !== "none" ? (
@@ -650,7 +630,7 @@ function PaneView({
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={() => setPaneView(id, view === "chat" ? "terminal" : "chat")}
               >
-                <Ic name={view === "chat" ? "square-terminal" : "message-square"} size={14} />
+                <Ic name={view === "chat" ? "square-terminal" : "messages-square"} size={14} />
               </button>
               <i className="wb-pane-tools-sep" aria-hidden="true" />
             </>
@@ -708,7 +688,7 @@ function PaneView({
           </div>
         ) : null}
         {session ? (
-          <div className="wb-term-host" style={{ width: "100%", height: "100%" }}>
+          <div className="wb-term-host">
           <TermPane
             key={wbKey(id, device) + ":" + session.pid + ":" + access.mode}
             sessionId={id}
@@ -904,9 +884,7 @@ function SplitView({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Phone                                                               */
-/* ------------------------------------------------------------------ */
+/* Phone */
 
 interface PhoneProps {
   onMenu: (target: MenuTarget) => void;
@@ -933,7 +911,6 @@ interface PhoneProps {
   onTerminals: () => void;
   changeCount: number;
   /* When the shown pane started working, for its state pill. */
-  workingSince: (id: string) => number | undefined;
 }
 
 const PHONE_FONT_KEY = "lana.workbench.phoneFont";
@@ -983,8 +960,6 @@ function PhoneMenuExtra({
   onNewTerminal,
   onAccounts,
   onUsage,
-  onTasks,
-  tasksNeedYou,
 }: {
   onDone: () => void;
   paneId?: string;
@@ -993,9 +968,6 @@ function PhoneMenuExtra({
   onAccounts?: () => void;
   /* The usage sheet (owner, 2026-12-15). */
   onUsage?: () => void;
-  /* The tasks sheet of this space (spec 99). */
-  onTasks?: () => void;
-  tasksNeedYou?: number;
 }) {
   const size = usePhoneFont();
   const view = usePaneView(paneId || "", true);
@@ -1011,7 +983,7 @@ function PhoneMenuExtra({
         run();
       }}
     >
-      <Ic name={icon} size={15} />
+      <Ic name={icon} size={16} />
       <span className="trunc">{label}</span>
       {right ? <span className="r">{right}</span> : null}
     </button>
@@ -1019,11 +991,10 @@ function PhoneMenuExtra({
   return (
     <>
       {paneId && support === "yes"
-        ? item(view === "chat" ? "square-terminal" : "message-square", view === "chat" ? "Show the terminal" : "Show as chat", () => setPaneView(paneId, view === "chat" ? "terminal" : "chat"))
+        ? item(view === "chat" ? "square-terminal" : "messages-square", view === "chat" ? "Show the terminal" : "Show as chat", () => setPaneView(paneId, view === "chat" ? "terminal" : "chat"))
         : null}
       {item("plus", "New terminal", onNewTerminal)}
       {onAccounts ? item("users", "Accounts", onAccounts) : null}
-      {onTasks ? item("waypoints", "Tasks", onTasks, tasksNeedYou ? <span className="wbg-badge tk-badge-needs">{tasksNeedYou}</span> : undefined) : null}
       {onUsage ? item("gauge", "Usage", onUsage) : null}
       <div className="msep" role="separator" />
       <div className="wbg-font-row">
@@ -1067,30 +1038,34 @@ function useVisualViewport(): { top: number; height: number; keyboard: boolean }
 }
 
 /* Workbench UX r2: the phone's bottom tab bar. Terminals is the Workbench
-   itself (the home list or a pane); the other three open the git sheet on
+   itself (the home list or a pane); the others open the session sheet on
    that tab. */
 type PhoneBarTab = "terminals" | GitTab;
 
 const PHONE_BAR: { id: PhoneBarTab; icon: string; label: string }[] = [
   { id: "terminals", icon: "square-terminal", label: "Terminals" },
-  { id: "changes", icon: "git-compare", label: "Changes" },
+  { id: "tasks", icon: "waypoints", label: "Tasks" },
   { id: "files", icon: "files", label: "Files" },
+  { id: "changes", icon: "git-compare", label: "Changes" },
   { id: "worktrees", icon: "folder-git-2", label: "Worktrees" },
 ];
 
 function PhoneTabBar({ active, changeCount, onSelect }: { active: PhoneBarTab; changeCount: number; onSelect: (tab: PhoneBarTab) => void }) {
+  const tasks = useContext(WbTasksTabContext);
   return (
     <nav className={"wb-tabbar" + (active !== "terminals" ? " is-sheet" : "")} aria-label="Workbench sections">
       {PHONE_BAR.map((it) => {
         const on = it.id === active;
-        const badge = it.id === "changes" && changeCount > 0 ? (changeCount > 99 ? "99+" : String(changeCount)) : "";
+        const count = it.id === "changes" ? changeCount : it.id === "tasks" && tasks ? tasks.needsYou : 0;
+        const badge = count > 0 ? (count > 99 ? "99+" : String(count)) : "";
+        const said = it.id === "tasks" && tasks ? tasksCountText(tasks) : badge && badge + " changed";
         return (
           <button
             key={it.id}
             type="button"
             className={"wb-tabbar-btn" + (on ? " is-on" : "")}
             aria-current={on ? "page" : undefined}
-            aria-label={badge ? it.label + ", " + badge + " changed" : it.label}
+            aria-label={said ? it.label + ", " + said : it.label}
             onClick={() => onSelect(it.id)}
           >
             <span className="wb-tabbar-ic">
@@ -1211,7 +1186,7 @@ function PhoneWorkbench(props: PhoneProps) {
             </button>
             <h1>Workbench</h1>
             <button type="button" className="wb-icon-btn wb-icon-btn-lg" aria-label="New terminal" aria-haspopup="dialog" onClick={props.onNewTerminal}>
-              <Ic name="plus" size={18} />
+              <Ic name="plus" size={20} />
             </button>
           </header>
           <div className="wb-phone-panel">{props.panel}</div>
@@ -1263,7 +1238,7 @@ function PhoneWorkbench(props: PhoneProps) {
     <main id="main" className={"wb-page wb-phone wb-phone-space" + (bar ? " has-tabbar" : "")} style={pinned}>
       <header className="wb-phone-top">
         <button type="button" className="wb-back" aria-label="Back" onClick={() => props.setView("home")}>
-          <Ic name="chevron-left" size={22} />
+          <Ic name="arrow-left" size={20} />
         </button>
         <SpaceTile space={space} label={spaceLabel(space, sessions)} size={26} />
         <div className="wb-phone-title" title={spaceLabel(space, sessions) + " · " + summary}>
@@ -1271,17 +1246,14 @@ function PhoneWorkbench(props: PhoneProps) {
           <span className="wb-phone-sub">
             {info ? (
               <span className="wb-phone-branch" title={info.branch + " · " + info.worktree}>
-                <Ic name="git-branch" size={11} />
+                <Ic name="git-branch" size={12} />
                 <span className="wb-phone-sub-text">{info.short}</span>
               </span>
             ) : (
               <span className="wb-phone-sub-text">{spaceLabel(space, sessions)}</span>
             )}
             {session && current ? (
-              <span className={"wb-pane-state wb-phone-state wb-pane-state-" + status}>
-                <StatusDot status={status} />
-                {paneStateText(status, session, props.workingSince(current))}
-              </span>
+              <PaneState status={status} session={session} phone />
             ) : null}
           </span>
         </div>
@@ -1289,7 +1261,7 @@ function PhoneWorkbench(props: PhoneProps) {
             launcher; the menu holds the view, new tab, accounts and the
             space (Files and Changes are in the tab bar). */}
         <button type="button" className="wb-icon-btn wb-icon-btn-lg" aria-label="New terminal" aria-haspopup="dialog" onClick={props.onNewTerminal}>
-          <Ic name="plus" size={18} />
+          <Ic name="plus" size={20} />
         </button>
         <button
           type="button"
@@ -1297,7 +1269,7 @@ function PhoneWorkbench(props: PhoneProps) {
           aria-label="Space actions"
           onClick={(e) => props.onMenu({ kind: "space", spaceId: space.id, anchor: e.currentTarget })}
         >
-          <Ic name="ellipsis" size={18} />
+          <Ic name="ellipsis" size={20} />
         </button>
       </header>
       <div className="wb-strip">
@@ -1378,7 +1350,7 @@ function PhoneWorkbench(props: PhoneProps) {
                 />
               </div>
             ) : null}
-            <div className="wb-term-host" style={{ width: "100%", height: "100%" }}>
+            <div className="wb-term-host">
             <TermPane
               key={wbKey(current, device) + ":" + (session?.pid ?? 0) + ":" + access.mode}
               sessionId={current}
@@ -1518,9 +1490,7 @@ function PhoneWorkbench(props: PhoneProps) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Page                                                                */
-/* ------------------------------------------------------------------ */
+/* Page */
 
 const PANEL_KEY = "lana.workbench.panel";
 const PANEL_WIDTH_KEY = "lana.workbench.panelWidth";
@@ -2156,10 +2126,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       })
       .catch((err) => setError(errorMessage(err)));
   };
-  /* Spec 99: the Tasks panel sits in the same place, so one gives way. */
-  const closeTasksRef = useRef<() => void>(() => {});
   const onGitOpenChange = (open: boolean, instant?: boolean) => {
-    if (open) closeTasksRef.current();
     if (phone) return;
     const sidebarShown = panelOpen && panelMotion !== "out";
     if (open && sidebarShown) {
@@ -2290,7 +2257,6 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       actions.onFocus(id);
       setAccountsAnchor((prev) => (prev === anchor ? null : anchor));
     },
-    workingSince: (id) => store.workingSince.get(id),
   };
 
   /* Spec 77: the Accounts popup reads the Router's Claude Code and
@@ -2385,15 +2351,12 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     hasSession: (id) => Boolean(sessions[id]),
     hasAgent: (id) => Boolean(sessions[id]?.agent),
     openSession: (id) => openSession(id),
-    onOpenChange: (open) => {
-      if (open && git.open) git.close();
-    },
+    panelOpen: git.open,
+    open: git.open && git.tab === "tasks",
+    maximized: git.maximized,
+    onShow: () => git.show("tasks"),
+    onClose: git.close,
   });
-  const tasksShown = tasks.open && !git.open;
-  const closeTasks = tasks.close;
-  useEffect(() => {
-    closeTasksRef.current = closeTasks;
-  }, [closeTasks]);
 
   /* Rename and close (spaces and tabs). */
   const [menu, setMenu] = useState<MenuTarget | null>(null);
@@ -2590,8 +2553,6 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
                 onNewTerminal={() => openTerminalLauncher(menuStore)}
                 onAccounts={() => setAccountsSheet(true)}
                 onUsage={() => setUsageSheet(true)}
-                onTasks={tasks.toggle}
-                tasksNeedYou={tasks.needsYou}
               />
             ) : undefined
           }
@@ -3113,7 +3074,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
   );
 
   const offlinePane = offline ? (
-    <div className="mdv-offline-state" style={{ flex: 1 }}>
+    <div className="mdv-offline-state">
       <strong>{deviceName} went offline</strong>
       <span>The terminals keep running there. They show again when the laptop is back online.</span>
       <button type="button" className="btn" onClick={() => show(undefined)}>
@@ -3127,6 +3088,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       <PaneAccessContext.Provider value={paneAccess}>
       <WbGitContext.Provider value={git.context}>
       <WbTasksContext.Provider value={tasks.context}>
+      <WbTasksTabContext.Provider value={tasks.tab}>
         {banner}
         {coreRestart.notice}
         {device ? null : <AgentHookNotice />}
@@ -3154,13 +3116,12 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
           onGitTab={(t) => git.toggle(t)}
           onTerminals={git.close}
           changeCount={git.changeCount}
-          workingSince={actions.workingSince}
         />
         )}
         <RemoteControlBar control={remoteControl} />
         {git.panel}
-        {tasksShown ? tasks.panel : null}
         {tasks.dialog}
+      </WbTasksTabContext.Provider>
       </WbTasksContext.Provider>
       </WbGitContext.Provider>
       </PaneAccessContext.Provider>
@@ -3179,9 +3140,13 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     <PaneAccessContext.Provider value={paneAccess}>
     <WbGitContext.Provider value={git.context}>
     <WbTasksContext.Provider value={tasks.context}>
+      <WbTasksTabContext.Provider value={tasks.tab}>
+      {/* Hidden while the panel is open: it has the same tabs and its own
+          close (owner, 2026-11-22). */}
+      <WbPanelButtonsContext.Provider value={git.open ? null : git.toggleButton}>
     <main
       id="main"
-      className={"wb-page" + (git.open || tasksShown ? " wbg-open" : "") + (git.maximized || (tasksShown && tasks.maximized) ? " wbg-maxed" : "")}
+      className={"wb-page" + (git.open ? " wbg-open" : "") + (git.maximized ? " wbg-maxed" : "")}
     >
       {overlays}
       {accountsOverlay}
@@ -3219,7 +3184,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
                 <SpaceTile space={space} label={spaceLabel(space, sessions)} size={18} />
                 <span className="wb-tabs-space-name">{spaceLabel(space, sessions)}</span>
                 {device ? <LaptopChip name={deviceName} /> : null}
-                <Ic name="chevron-down" size={13} className="wb-tabs-space-chev" />
+                <Ic name="chevron-down" size={14} className="wb-tabs-space-chev" />
               </button>
             </span>
           ) : null}
@@ -3366,21 +3331,15 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
             aria-haspopup="dialog"
             onClick={(e) => (e.shiftKey ? void newTerminal() : openTerminalLauncher())}
           >
-            <Ic name="plus" size={15} />
+            <Ic name="plus" size={16} />
           </button>
           {tabHover ? <TabWorktreeCard tabId={tabHover.id} rect={tabHover.rect} tab={space?.tabs.find((x) => x.id === tabHover.id)} sessions={sessions} /> : null}
           <span className="wb-spacer" />
-          {/* The Changes button hides while the panel is open; the panel has
-              its own close (owner, 2026-11-22). */}
-          {git.open ? null : (
-            <>
-              <span className="wbg-toggle-sep" />
-              {git.toggleButton}
-            </>
-          )}
-          {tasks.toggleButton}
           <WorkbenchUsageButton />
         </div>
+        {/* The panel belongs to the session: it is under the tabs, beside the
+            panes, and one card with a pane that is alone (owner, 2026-12-30). */}
+        <div className={"wb-stage" + (git.open && !git.maximized && (shownAlone || tabPanes.length === 1) ? " is-joined" : "")}>
         <div className="wb-workspace">
           {offlinePane ? (
             offlinePane
@@ -3425,7 +3384,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
             )
           ) : (
             <div className="wb-empty">
-              <Ic name="terminal" size={28} />
+              <Ic name="square-terminal" size={20} />
               <p>{space ? "No terminals in " + spaceLabel(space, sessions) + " yet." : "No space yet."}</p>
               <button type="button" className="btn btn-primary" onClick={() => openTerminalLauncher()}>
                 New terminal
@@ -3434,7 +3393,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
           )}
           {adoptToast ? (
             <div className="wb-adopt-toast" role="status">
-              <Ic name="terminal" size={15} />
+              <Ic name="square-terminal" size={16} />
               <span>
                 {adoptToast.ids.length === 1
                   ? "1 terminal from the CLI was added to " + adoptToast.label
@@ -3444,18 +3403,20 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
                 Undo
               </button>
               <button type="button" className="wb-adopt-x" aria-label="Dismiss" onClick={() => setAdoptToast(null)}>
-                <Ic name="x" size={13} />
+                <Ic name="x" size={14} />
               </button>
             </div>
           ) : null}
         </div>
+        {git.panel}
+        </div>
         <RemoteControlBar control={remoteControl} />
       </section>
-      {git.panel}
-      {tasksShown ? tasks.panel : null}
       {tasks.dialog}
     </main>
-    </WbTasksContext.Provider>
+    </WbPanelButtonsContext.Provider>
+    </WbTasksTabContext.Provider>
+      </WbTasksContext.Provider>
     </WbGitContext.Provider>
     </PaneAccessContext.Provider>
   );

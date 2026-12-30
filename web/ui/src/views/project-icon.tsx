@@ -3,7 +3,7 @@ import { useState } from "react";
 import { iconImageUrl } from "../api/icons";
 import { PROJECT_COLORS, PROJECT_ICONS } from "../api/projects";
 import type { ProjectColor } from "../api/projects";
-import { Ic } from "../ui/icons";
+import { Ic, iconSizeFor } from "../ui/icons";
 
 export interface ProjectIconProps {
   icon?: string;
@@ -33,10 +33,6 @@ export function ProjectIcon({
       data-icon={show ? "image" : name}
       aria-hidden="true"
       style={{
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        flex: "none",
         width: size,
         height: size,
         borderRadius: size / 4.5,
@@ -49,11 +45,10 @@ export function ProjectIcon({
           src={picture}
           alt=""
           draggable={false}
-          style={{ width: "100%", height: "100%", borderRadius: "inherit", objectFit: "contain" }}
           onError={() => setFailed(picture)}
         />
       ) : (
-        <Ic name={name} size={size * 0.5} />
+        <Ic name={name} size={iconSizeFor(size * 0.6)} />
       )}
     </span>
   );

@@ -19,6 +19,7 @@ import type { DaemonInfo } from "../api/daemon";
 import type { AuditEntry } from "../api/audit";
 import { ErrorDetails } from "../ui/ui";
 import { agoLabel } from "./agent-common";
+import { useActiveInView } from "../ui/use-active-in-view";
 import { Ic } from "../ui/icons";
 import {
   Badge,
@@ -46,7 +47,7 @@ const SETTINGS_NAV_GROUPS = [
     items: [
       { key: "general", label: "General", icon: "sliders-horizontal" },
       { key: "memory", label: "Memory", icon: "brain" },
-      { key: "workbench", label: "Workbench", icon: "terminal" },
+      { key: "workbench", label: "Workbench", icon: "square-terminal" },
       { key: "remote", label: "Remote access", icon: "smartphone" },
       { key: "devices", label: "Devices", icon: "laptop" },
     ],
@@ -151,7 +152,7 @@ export function Alert({
       role={tone === "danger" ? "alert" : undefined}
       aria-live={tone === "danger" ? undefined : "polite"}
     >
-      <Ic name={icon} size={15} />
+      <Ic name={icon} size={16} />
       <div className="grow">
         {message ? <p className="settings-alert-msg">{message}</p> : null}
         <ErrorDetails details={details} />
@@ -198,6 +199,7 @@ export interface SettingsTabsProps {
 /* The Gr8r settings rail: Lana's sections as `.sitem` rows, the active one
    carrying `.on` and aria-current. Arrow keys move focus down the list. */
 export function SettingsTabs({ active }: SettingsTabsProps) {
+  const nav = useActiveInView<HTMLElement>(".sitem.on", active);
   function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (
       event.key !== "ArrowDown" &&
@@ -232,7 +234,7 @@ export function SettingsTabs({ active }: SettingsTabsProps) {
   }
 
   return (
-    <nav className="set-nav" aria-label="Settings" onKeyDown={handleKeyDown}>
+    <nav ref={nav} className="set-nav" aria-label="Settings" onKeyDown={handleKeyDown}>
       <div className="settings-nav-head">
         <div className="settings-nav-title">Settings</div>
         <p className="settings-nav-sub">Daemon and security</p>
@@ -248,7 +250,7 @@ export function SettingsTabs({ active }: SettingsTabsProps) {
               href={"#/settings/" + tab.key}
               aria-current={active === tab.key ? "page" : undefined}
             >
-              <Ic name={tab.icon} size={15} />
+              <Ic name={tab.icon} size={16} />
               <span>{tab.label}</span>
             </a>
           ))}
@@ -335,7 +337,7 @@ export function SettingsRestartBanner({
   const saved = savedAgoLabel();
   return (
     <div className="alert warn settings-restart-banner">
-      <Ic name="triangle-alert" size={15} />
+      <Ic name="triangle-alert" size={16} />
       <p className="settings-restart-text">
         {saved ? "Saved " + saved + ". " : "Saved. "}Restart the daemon for the
         saved changes to take effect.
@@ -343,7 +345,7 @@ export function SettingsRestartBanner({
       <Button
         variant="secondary"
         size="sm"
-        icon="rotate-cw"
+        icon="refresh-cw"
         onClick={() => setOpen(true)}
       >
         Restart daemon
@@ -716,7 +718,6 @@ export function SettingsSecretsPage() {
         actions={
           <Button
             variant="primary"
-            size="sm"
             icon="plus"
             disabled={!data || state === "loading"}
             onClick={() => setDialog({ secret: null })}
@@ -731,7 +732,7 @@ export function SettingsSecretsPage() {
         />
 
         <div className="settings-write-note">
-          <Ic name="lock" size={15} />
+          <Ic name="lock" size={16} />
           <p>
             Values are write-only. After you save one, nobody can read it here
             again — you can replace or remove it.
@@ -818,7 +819,7 @@ export function SettingsSecretsPage() {
                             className={"settings-secret-ic" + (isSet ? " is-set" : "")}
                             aria-hidden="true"
                           >
-                            <Ic name={isSet ? "lock" : "key-round"} size={13} />
+                            <Ic name={isSet ? "lock" : "key-round"} size={14} />
                           </span>
                           <code className="mono">{secret.name}</code>
                         </span>
@@ -1081,7 +1082,7 @@ export function SettingsConfigPage() {
         <StatusLine text={message} />
         {missing ? (
           <div className="alert warn">
-            <Ic name="triangle-alert" size={15} />
+            <Ic name="triangle-alert" size={16} />
             <span>
               config.toml is missing. Run <code className="mono">lana init</code>{" "}
               to create it; the web view does not create the file.
@@ -1092,7 +1093,7 @@ export function SettingsConfigPage() {
         <form className="settings-config-form" onSubmit={save}>
           <div className="settings-config-head">
             <div className="settings-config-file">
-              <Ic name="file-code" size={15} />
+              <Ic name="file-code" size={16} />
               <p className="settings-config-path" title={path}>
                 <code className="mono">{path}</code>
               </p>
@@ -1371,6 +1372,29 @@ export function SettingsAuditPage() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
+          {state === "ready" && kinds.length > 1 ? (
+            <div className="seg" role="group" aria-label="Filter by event kind">
+              <button
+                type="button"
+                className={kindFilter === "all" ? "on" : undefined}
+                aria-pressed={kindFilter === "all"}
+                onClick={() => setKindFilter("all")}
+              >
+                All
+              </button>
+              {kinds.map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  className={kindFilter === kind ? "on" : undefined}
+                  aria-pressed={kindFilter === kind}
+                  onClick={() => setKindFilter(kind)}
+                >
+                  {kind}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <span className="settings-toolbar-spacer" />
           {state === "ready" ? (
             <span className="settings-count-pill">
@@ -1380,30 +1404,6 @@ export function SettingsAuditPage() {
             </span>
           ) : null}
         </div>
-
-        {state === "ready" && kinds.length > 1 ? (
-          <div className="settings-filter-pills" role="group" aria-label="Filter by event kind">
-            <button
-              type="button"
-              className={"settings-filter-pill" + (kindFilter === "all" ? " on" : "")}
-              aria-pressed={kindFilter === "all"}
-              onClick={() => setKindFilter("all")}
-            >
-              All
-            </button>
-            {kinds.map((kind) => (
-              <button
-                key={kind}
-                type="button"
-                className={"settings-filter-pill" + (kindFilter === kind ? " on" : "")}
-                aria-pressed={kindFilter === kind}
-                onClick={() => setKindFilter(kind)}
-              >
-                {kind}
-              </button>
-            ))}
-          </div>
-        ) : null}
 
         <StatusLine text={message} />
         <Alert tone="danger" message={error} details={details} />

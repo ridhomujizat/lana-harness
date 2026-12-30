@@ -604,7 +604,7 @@ const CATEGORY_ICONS: Record<string, string> = {
   search: "search",
   write: "pencil",
   send: "send",
-  command: "terminal",
+  command: "square-terminal",
   fetch: "globe",
   delegate: "users",
   other: "wrench",
@@ -625,7 +625,7 @@ function stepStatusIcon(step: TurnStep): { icon: string; tone: string; word: str
     return { icon: "ban", tone: "muted", word: status };
   }
   return stepIsRunning(step)
-    ? { icon: "loader", tone: "run", word: "running" }
+    ? { icon: "loader-circle", tone: "run", word: "running" }
     : { icon: "check", tone: "ok", word: "done" };
 }
 
@@ -717,7 +717,7 @@ function StepRow({ step }: { step: TurnStep }) {
           </code>
         ) : null}
         <span className="tp-status" title={status.word}>
-          <Ic name={status.icon} size={13} className={status.icon === "loader" ? "spin" : ""} />
+          <Ic name={status.icon} size={14} className={status.icon === "loader-circle" ? "spin" : ""} />
         </span>
       </button>
       {open ? (
@@ -1542,6 +1542,8 @@ export interface UserBubbleProps {
   queued?: boolean;
   /* Footer text shown under a queued (or sending) owner bubble. */
   queuedLabel?: string;
+  /* Hides a message that was not delivered. */
+  onDismiss?: () => void;
 }
 
 /* The quote line of an owner reply: "↪ workflow Daily brief: first line". */
@@ -1595,6 +1597,7 @@ export function UserBubble({
   at = 0,
   queued = false,
   queuedLabel = "",
+  onDismiss,
 }: UserBubbleProps) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -1635,6 +1638,11 @@ export function UserBubble({
           <div className="chat-user-foot is-queued" role="status">
             <Ic name="clock" size={12} aria-hidden="true" />
             <span>{queuedLabel}</span>
+            {onDismiss ? (
+              <Button size="sm" variant="ghost" onClick={onDismiss}>
+                Hide
+              </Button>
+            ) : null}
           </div>
         ) : shownText && at ? (
           <div className="chat-user-foot">

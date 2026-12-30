@@ -93,10 +93,6 @@ function points(value: unknown): DiscussionPoint[] {
   return out;
 }
 
-export function isDiscussionKind(kind: string): boolean {
-  return kind === "discussion/started" || kind === "discussion/message" || kind === "discussion/ended";
-}
-
 /* Applies one discussion event to the turn's log and returns the log. */
 export function applyDiscussionEvent(
   log: DiscussionLog | null,

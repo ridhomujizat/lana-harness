@@ -16,7 +16,6 @@ type dropsRetentionAnswer struct {
 	KeepDays int `json:"keep_days"`
 }
 
-// decodeDropsRetention decodes a 200 drops retention answer.
 func decodeDropsRetention(t *testing.T, rr *httptest.ResponseRecorder) dropsRetentionAnswer {
 	t.Helper()
 	if rr.Code != http.StatusOK {

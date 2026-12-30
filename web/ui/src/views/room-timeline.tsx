@@ -53,6 +53,7 @@ import { useLiveDeviceName } from "../api/devices";
 import { AgentAvatar } from "./agent-avatar";
 import { JobNoticeLine } from "./job-notice";
 import { ComposerTray } from "./composer-tray";
+import { SubagentTray } from "./composer-subagents";
 import { ApprovalCard } from "./approval";
 import type { ApprovalItem } from "./approval";
 import {
@@ -589,7 +590,14 @@ export interface QueuedMessage {
   afterSeq: number;
   /* True while waiting behind a running turn. */
   queued: boolean;
+  /* The agent is idle and the message is still not in its session. */
+  lost?: boolean;
 }
+
+/* How long an idle agent may take to store a sent message. */
+const QUEUE_GRACE_MS = 15_000;
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 function eventHasUserAttachment(payload: Record<string, unknown>): boolean {
   const content = payload.content;
@@ -665,7 +673,7 @@ export function reconcileQueuedMessages(
       }
       const matched = filesOnly
         ? eventHasUserAttachment(payload)
-        : Boolean(wantText) && userMessageText(payload).trim() === wantText;
+        : Boolean(wantText) && oneLine(userMessageText(payload)) === oneLine(wantText);
       if (matched) {
         consumed.add(eventKey);
         return false;
@@ -1123,7 +1131,7 @@ export function RoomView({
     /* Composer redesign: /tasks opens the background task panel. */
     slashCommands.push({
       name: "tasks",
-      title: "Background tasks",
+      title: "Background jobs",
       description: "View background tasks",
       icon: "square-terminal",
       group: "Work",
@@ -1780,6 +1788,28 @@ export function RoomView({
       setQueuedMessages(visibleQueued);
     }
   }, [visibleQueued, queuedMessages]);
+
+  /* An idle agent has no queue. Read the session again, then say what did not
+     arrive instead of "Queued" for ever. */
+  const queueWaits = !turnRunning && !sending && !offline && visibleQueued.some((item) => !item.lost);
+  useEffect(() => {
+    if (!queueWaits) {
+      return undefined;
+    }
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      const ids = [...new Set(visibleQueued.map((item) => item.sessionId).filter(Boolean))];
+      void loadEvents(ids).then(() => {
+        if (alive) {
+          setQueuedMessages((current) => current.map((item) => ({ ...item, queued: false, lost: true })));
+        }
+      });
+    }, QUEUE_GRACE_MS);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [queueWaits, visibleQueued, loadEvents]);
 
   useLayoutEffect(() => {
     const node = scrollRef.current;
@@ -3204,7 +3234,7 @@ export function RoomView({
       {variant === "dock" ? null : (
       <header className={"room-head" + (team ? " is-team" : "")}>
         <a className="ibtn ibtn-sm room-back" href="#/chats" aria-label="All chats">
-          <Ic name="chevron-left" size={18} />
+          <Ic name="arrow-left" size={20} />
         </a>
         {team ? (
           <TeamAvatar
@@ -3291,7 +3321,7 @@ export function RoomView({
                 </MenuItem>
               ) : (
                 <MenuItem
-                  icon="user-round"
+                  icon="user"
                   disabled={offline}
                   onClick={() => {
                     if (offline) return;
@@ -3314,7 +3344,7 @@ export function RoomView({
               </MenuItem>
             ) : (
               <MenuItem
-                icon="user-round"
+                icon="user"
                 onClick={() => {
                   setMenuOpen(false);
                   window.location.hash = "#/agents/" + encodeURIComponent(room.name);
@@ -3479,13 +3509,13 @@ export function RoomView({
 
       {loadError ? (
         <div className="alert danger room-notices" role="alert">
-          <Ic name="triangle-alert" size={15} />
+          <Ic name="triangle-alert" size={16} />
           <div>{loadError}</div>
         </div>
       ) : null}
       {streamState === "reconnecting" ? (
         <div className="alert warn room-notices" role="status">
-          <Ic name="wifi-off" size={15} />
+          <Ic name="wifi-off" size={16} />
           <div>The live stream is reconnecting.</div>
         </div>
       ) : null}
@@ -3547,7 +3577,9 @@ export function RoomView({
                       (activeApproval
                         ? " · answer the permission card first"
                         : " · waiting for " + displayLabel(room))
-                    : "";
+                    : item.lost
+                      ? "Not delivered"
+                      : "";
                   return (
                     <UserBubble
                       key={item.key}
@@ -3557,6 +3589,11 @@ export function RoomView({
                       replyTo={item.replyTo}
                       queued={item.queued}
                       queuedLabel={queuedLabel}
+                      onDismiss={
+                        item.lost
+                          ? () => setQueuedMessages((current) => current.filter((entry) => entry.key !== item.key))
+                          : undefined
+                      }
                     />
                   );
                 })}
@@ -3571,11 +3608,11 @@ export function RoomView({
           className={"room-compact is-" + compactStatus.phase}
           role={compactStatus.phase === "error" ? "alert" : "status"}
         >
-          <Ic name={compacting ? "minimize-2" : compactStatus.phase === "done" ? "check" : "triangle-alert"} size={15} />
+          <Ic name={compacting ? "minimize-2" : compactStatus.phase === "done" ? "check" : "triangle-alert"} size={16} />
           <span>{compactStatus.message}</span>
           {!compacting ? (
             <IconButton label="Dismiss compact status" onClick={() => setCompact(null)}>
-              <Ic name="x" size={13} />
+              <Ic name="x" size={14} />
             </IconButton>
           ) : null}
         </div>
@@ -3583,13 +3620,13 @@ export function RoomView({
       <div className="room-composer">
         {commandReply ? (
           <div className="alert info" role="status">
-            <Ic name="workflow" size={15} />
+            <Ic name="workflow" size={16} />
             <div>{commandReply}</div>
           </div>
         ) : null}
         {actionError ? (
           <div className="alert danger" role="alert">
-            <Ic name="triangle-alert" size={15} />
+            <Ic name="triangle-alert" size={16} />
             <div>
               {actionError}
               <ErrorDetails details={actionDetails} />
@@ -3641,7 +3678,7 @@ export function RoomView({
         ) : null}
         {!offline && focusUnavailable ? (
           <div className="alert warn room-focus-unavailable" role="status">
-            <Ic name="triangle-alert" size={15} />
+            <Ic name="triangle-alert" size={16} />
             <div>
               {olderError
                 ? "Could not load this topic: " + olderError
@@ -3666,6 +3703,9 @@ export function RoomView({
           <p className="alert info" role="status">{readOnlyReason}</p>
         ) : (
         <div className={"cx is-compact" + (turnRunning ? " is-live" : "") + (variant === "dock" ? " is-dock" : "") + (offline ? " is-disabled" : "")}>
+        {!team ? (
+          <SubagentTray events={currentWebSessionId ? events[currentWebSessionId] : undefined} running={turnRunning} slot={taskSlot} />
+        ) : null}
         {!team ? (
           <ComposerTray
             sessionId={currentWebSessionId || ""}
@@ -3790,7 +3830,7 @@ export function RoomView({
                       )
                     }
                   >
-                    <Ic name="x" size={11} />
+                    <Ic name="x" size={12} />
                   </button>
                 </span>
               ))}
@@ -3856,8 +3896,7 @@ export function RoomView({
                 else slash.show();
               }}
             >
-              <kbd aria-hidden="true">/</kbd>
-              <span>Commands</span>
+              <span aria-hidden="true">/</span>
             </IconButton>
             {!team && <span className="cx-tasks-slot" ref={setTaskSlot} />}
             <span className="room-composer-spacer"></span>
@@ -3875,7 +3914,7 @@ export function RoomView({
                   type="button"
                   className="cx-send-btn is-stop"
                   aria-label="Stop the running turn"
-                  title="Stop · Esc"
+                  data-tip="Stop · Esc"
                   disabled={cancelling}
                   onClick={() => void stopTurn()}
                 >
@@ -3886,12 +3925,12 @@ export function RoomView({
                   type="button"
                   className="cx-send-btn"
                   aria-label={slash.open ? "Run command" : "Send message"}
-                  title={compacting ? "Wait for compaction to finish" : slash.open ? "Run command" : "Send message"}
+                  data-tip={compacting ? "Wait for compaction to finish" : slash.open ? "Run command" : "Send message"}
                   onMouseDown={(event) => { if (slash.open) event.preventDefault(); }}
                   disabled={offline || focusResolving || focusUnavailable || sending || uploading || compacting || (!draft.trim() && attachmentDraft.items.length === 0 && !slash.open)}
                   onClick={() => void sendMessage()}
                 >
-                  <Ic name={slash.open ? "corner-down-left" : "arrow-up"} size={19} />
+                  <Ic name={slash.open ? "corner-down-left" : "arrow-up"} size={20} />
                 </button>
               )}
             </span>
@@ -4141,7 +4180,7 @@ function RemoteAgentProfileModal({
   return (
     <Modal
       title={
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+        <span className="remote-profile-title">
           <span>{displayLabel(room)}</span>
           <LaptopChip name={laptopName} />
         </span>
@@ -4149,9 +4188,9 @@ function RemoteAgentProfileModal({
       subtitle={overview?.title || room.title || "Remote agent"}
       onClose={onClose}
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div className="remote-profile">
         <div className="alert info" role="note">
-          <Ic name="info" size={15} />
+          <Ic name="info" size={16} />
           <div>Edit on {laptopName}.</div>
         </div>
         {loading ? (
@@ -4160,14 +4199,14 @@ function RemoteAgentProfileModal({
           <p className="alert danger" role="alert">{error}</p>
         ) : overview ? (
           <>
-            {overview.persona_line ? <p style={{ margin: 0 }}>{overview.persona_line}</p> : null}
+            {overview.persona_line ? <p>{overview.persona_line}</p> : null}
             {overview.job ? (
               <div>
-                <div className="muted" style={{ fontSize: 12 }}>Role</div>
+                <div className="remote-profile-label">Role</div>
                 <div>{overview.job}</div>
               </div>
             ) : null}
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <div className="remote-profile-badges">
               {overview.presence?.label ? <Badge>{overview.presence.label}</Badge> : null}
               {overview.week ? <Badge tone="gray">{overview.week.turns} turns this week</Badge> : null}
               {overview.memory ? <Badge tone="gray">{overview.memory.total} memories</Badge> : null}
@@ -4177,7 +4216,7 @@ function RemoteAgentProfileModal({
             </div>
             {overview.looks_after?.teams?.length ? (
               <div>
-                <div className="muted" style={{ fontSize: 12 }}>Teams</div>
+                <div className="remote-profile-label">Teams</div>
                 <div>{overview.looks_after.teams.join(", ")}</div>
               </div>
             ) : null}

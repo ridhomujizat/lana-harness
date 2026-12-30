@@ -9,6 +9,12 @@ Delegate all code writing to the `dsh-coder` subagent. It runs the implementer t
 - Give `dsh-coder` one scoped task per call, with the target files and the acceptance criteria.
 - If you are the implementer (dsh or Command Code) running a task from `dsh-implement`, this section does not apply to you. Write the code yourself.
 
+## Web UI: design system
+
+- `docs/design-system.md` is the authority for spacing, borders, radius, page layout, type and icons. Read it before you change `web/ui`.
+- Use the tokens and the shared components in `web/ui/src/ui/gr8r`. `web/ui/src/styles/design-scale.test.ts` fails on a value off the scale; fix the value, do not widen the test.
+- Ask the owner before you change the type scale, the font weights, or the icon set.
+
 ## Web UI: tooltips and popovers
 
 Tooltips that spill out of their box are a recurring bug: they add scrollbars to scrolling lists and dialogs, and they get cut off at the window edge.

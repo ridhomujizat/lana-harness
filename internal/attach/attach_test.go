@@ -34,7 +34,6 @@ func wsDir(t *testing.T) string {
 	return ws
 }
 
-// writeFile writes data to <ws>/<rel>.
 func writeFile(t *testing.T, ws, rel string, data []byte) string {
 	t.Helper()
 	abs := filepath.Join(ws, filepath.FromSlash(rel))

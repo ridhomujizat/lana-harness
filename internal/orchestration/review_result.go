@@ -229,7 +229,23 @@ func (t Task) assignment(n PlanNode) string {
 	return asPrompt(map[string]any{"node_id": n.ID, "depends_on": n.DependsOn, "goal": n.Goal, "reason": n.AssignmentReason, "scope_paths": n.ScopePaths, "done_when": items, "checks": n.Checks})
 }
 
+// Restrict repair context to the selected worker. Independent branches
+// keep their own assignments, inputs and acceptance criteria.
+func (t Task) repairingStep(id string) bool {
+	if !t.RepairPending {
+		return false
+	}
+	for i := len(t.Checks) - 1; i >= 0; i-- {
+		if c := t.Checks[i]; c.Name == "review_feedback" {
+			return c.NodeID == id
+		}
+	}
+	return true // older snapshots without a feedback record
+}
+
 func (t Task) workerPrompt(n *PlanNode) {
+	repairInProgress := t.RepairPending
+	t.RepairPending = t.repairingStep(n.ID)
 	if n.Kind == planNodeKind {
 		n.Instructions += t.planPrompt(*n)
 	}
@@ -252,7 +268,8 @@ func (t Task) workerPrompt(n *PlanNode) {
 			recovery = "\n\n" + n.Recovery
 		}
 	}
-	n.Instructions += inputs + recovery + t.handover(*n)
+	handoff := inputs + recovery + t.handover(*n)
+	n.Instructions += handoff
 	if len(t.DoneWhen) == 0 {
 		if t.project() {
 			n.Instructions += report
@@ -264,7 +281,7 @@ func (t Task) workerPrompt(n *PlanNode) {
 	own.Goal = "" // The prompt starts with it.
 	if t.RepairPending {
 		n.Goal = "Repair only the listed blockers and unmet items."
-		n.Instructions = n.Goal + inputs + t.handover(*n)
+		n.Instructions = n.Goal + handoff
 		n.AcceptanceCriteria = nil
 		for _, d := range t.DoneWhen {
 			if d.Status == "not_met" {
@@ -272,7 +289,7 @@ func (t Task) workerPrompt(n *PlanNode) {
 			}
 		}
 	}
-	if open := t.blockers(); !t.RepairPending && len(open) > 0 {
+	if open := t.blockers(); !repairInProgress && len(open) > 0 {
 		n.Instructions += "\nOpen review findings, repair those in this step's files: " + asPrompt(open)
 	}
 	n.Instructions += "\nAssignment: " + t.assignment(own) + report + askInstructions

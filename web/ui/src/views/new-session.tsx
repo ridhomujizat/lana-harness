@@ -511,7 +511,7 @@ function AgentPicker({
               href="#/agents"
               onClick={handleCreateAgent}
             >
-              <Ic name="plus" size={13} />
+              <Ic name="plus" size={14} />
               <span>Create agent</span>
             </a>
             <span className="agent-picker-hint">↑↓ to move · Enter to pick</span>
@@ -823,7 +823,7 @@ export function NewSessionPage() {
 
           {error ? (
             <div className="alert danger new-session-error" role="alert">
-              <Ic name="triangle-alert" size={15} />
+              <Ic name="triangle-alert" size={16} />
               <div>
                 <p className="new-session-error-message">{error}</p>
                 <ErrorDetails details={details} />

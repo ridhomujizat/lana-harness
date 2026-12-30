@@ -16,9 +16,7 @@ import "../styles/pages/task-plan.css";
 
 type Act = (input: ActionInput) => Promise<boolean>;
 
-/* ------------------------------------------------------------------ */
-/* Pause and priority                                                  */
-/* ------------------------------------------------------------------ */
+/* Pause and priority */
 
 export function PauseStrip({ task, busy, act }: { task: Task; busy: string; act: Act }) {
   if (!task.pause) return null;
@@ -82,9 +80,7 @@ export function PriorityPicker({ task, busy, act }: { task: Task; busy: string; 
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Strategy                                                            */
-/* ------------------------------------------------------------------ */
+/* Strategy */
 
 export interface StrategyDraft {
   strategy: TaskStrategy;
@@ -177,9 +173,7 @@ export function StrategyDialog({ feed, task, onClose }: { feed: TaskFeed; task: 
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Follow-ups                                                          */
-/* ------------------------------------------------------------------ */
+/* Follow-ups */
 
 export function FollowUpDialog({ feed, task, onClose, onOpenTask }: { feed: TaskFeed; task: Task; onClose: () => void; onOpenTask?: (id: string) => void }) {
   const [text, setText] = useState("");
@@ -262,9 +256,7 @@ export function FollowUps({ tasks, task, onOpenTask }: { tasks: Task[]; task: Ta
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* The final report                                                    */
-/* ------------------------------------------------------------------ */
+/* The final report */
 
 /* The results that are files, which the report offers itself. */
 export function reportFiles(task: Task) {

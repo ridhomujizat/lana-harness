@@ -93,7 +93,7 @@ function SkillBlock({ item }: { item: ReviewItem }) {
       </pre>
       {long ? (
         <button type="button" className="review-toggle" onClick={() => setFull((v) => !v)}>
-          <Ic name={full ? "chevron-up" : "chevron-down"} size={13} />
+          <Ic name={full ? "chevron-up" : "chevron-down"} size={14} />
           {full ? "Show less" : "Open full"}
         </button>
       ) : null}
@@ -120,7 +120,7 @@ function ReviewCard({
         {cross ? (
           <span className="kr-route">
             <AgentName name={item.from} label={label(item.from)} />
-            <Ic name="arrow-right" size={13} />
+            <Ic name="arrow-right" size={14} />
             <AgentName name={item.agent} label={label(item.agent)} />
           </span>
         ) : (
@@ -248,29 +248,29 @@ export function ReviewTab({ onChanged }: { onChanged?: () => void }) {
         Agents ask before they change another agent&apos;s knowledge or add a skill. Nothing
         changes until you approve.
       </p>
-      <div className="kg-chips" role="group" aria-label="Review filter">
+      <div className="seg" role="group" aria-label="Review filter">
         {filters.map((item) => (
           <button
             key={item.key}
             type="button"
-            className={"kg-chip" + (filter === item.key ? " on" : "")}
+            className={filter === item.key ? "on" : undefined}
             aria-pressed={filter === item.key}
             onClick={() => setFilter(item.key)}
           >
             <span>{item.label}</span>
-            {item.count !== undefined ? <span className="kg-chip-n">{item.count}</span> : null}
+            {item.count !== undefined ? <span className="cnt">{item.count}</span> : null}
           </button>
         ))}
       </div>
       {error ? (
         <div className="alert danger" role="alert">
-          <Ic name="circle-alert" size={15} />
+          <Ic name="circle-alert" size={16} />
           <span className="grow">{error}</span>
         </div>
       ) : null}
       {notice ? (
         <div className="alert ok" role="status" aria-live="polite">
-          <Ic name="circle-check" size={15} />
+          <Ic name="circle-check" size={16} />
           <span className="grow">{notice}</span>
         </div>
       ) : null}

@@ -31,7 +31,9 @@ export function isPhone(): boolean {
 
 const COLORS: Record<string, string> = {
   gray: "var(--gray)",
-  indigo: "var(--accent)",
+  /* Mixed with the text colour: the accent alone is too dark for a dot or an
+     icon in dark mode. */
+  indigo: "color-mix(in srgb, var(--accent) 60%, var(--text))",
   blue: "var(--blue)",
   teal: "var(--teal)",
   green: "var(--green)",
@@ -76,7 +78,7 @@ const RUN_ICON: Record<string, string> = {
   succeeded: "circle-check",
   failed: "circle-x",
   cancelled: "circle-slash",
-  running: "loader",
+  running: "loader-circle",
   queued: "clock",
   waiting: "circle-pause",
 };
@@ -187,7 +189,7 @@ export function EntryChip({ entry, onOpen, fallback, showTime = true }: EntryHan
       title={entryLabel(entry)}
       data-key={entry.key}
     >
-      <Ic name={entryIcon(entry)} size={11} />
+      <Ic name={entryIcon(entry)} size={12} />
       {showTime && isTimed(entry) ? <span className="num faint cev-t">{clockText(entry.start)}</span> : null}
       <span className="trunc">{entry.title}</span>
       {entry.habit && entry.habit.streak > 0 ? <span className="cev-streak num">🔥{entry.habit.streak}</span> : null}
@@ -268,7 +270,7 @@ export function EntryCard({ entry, onOpen, fallback, compact, label }: EntryHand
             <span className="trunc">{entry.title}</span>
           </span>
           <span className="m">
-            <Ic name={entryIcon(entry)} size={11} />
+            <Ic name={entryIcon(entry)} size={12} />
             <span className="num">{entryWhen(entry)}</span>
             <span className="trunc grow">{entrySub(entry, label)}</span>
             {entry.habit && entry.habit.streak > 0 ? <span className="num">🔥{entry.habit.streak}</span> : null}
@@ -390,9 +392,10 @@ export function MonthView({
                 type="button"
                 className="ibtn ibtn-xs add"
                 aria-label={"Add on " + dayTitle(day)}
+                data-tip="Add"
                 onClick={() => handlers.onAdd(day)}
               >
-                <Ic name="plus" size={13} />
+                <Ic name="plus" size={14} />
               </button>
               {shown.map((entry) => (
                 <EntryChip key={entry.key} entry={entry} onOpen={handlers.onOpen} fallback={handlers.fallback} />
@@ -412,8 +415,8 @@ export function MonthView({
         {sameDay(picked, today) ? "Today · " : ""}
         {dayTitle(picked)}
         <span className="sp" />
-        <button type="button" className="ibtn ibtn-xs" aria-label={"Add on " + dayTitle(picked)} onClick={() => handlers.onAdd(picked)}>
-          <Ic name="plus" size={13} />
+        <button type="button" className="ibtn ibtn-xs" aria-label={"Add on " + dayTitle(picked)} data-tip="Add" onClick={() => handlers.onAdd(picked)}>
+          <Ic name="plus" size={14} />
         </button>
       </h3>
       {pickedList.length === 0 ? <p className="muted cag-empty">Nothing on this day.</p> : null}
@@ -453,9 +456,10 @@ export function WeekView({
                 type="button"
                 className="ibtn ibtn-xs"
                 aria-label={"Add on " + dayTitle(day)}
+                data-tip="Add"
                 onClick={() => handlers.onAdd(day)}
               >
-                <Ic name="plus" size={13} />
+                <Ic name="plus" size={14} />
               </button>
             </div>
             <div className="wcol-b" {...dropProps(day, handlers.onDrop)}>

@@ -274,6 +274,10 @@ func (t *Transcript) ImageBytes(ref string) (string, []byte, bool) {
 	if json.Unmarshal(bytes.TrimRight(line, "\r\n"), &ln) != nil {
 		return "", nil, false
 	}
+	content := ln.Message.Content
+	if len(content) == 0 {
+		content = ln.Attachment.Prompt
+	}
 	var blocks []struct {
 		Type   string `json:"type"`
 		Source struct {
@@ -282,7 +286,7 @@ func (t *Transcript) ImageBytes(ref string) (string, []byte, bool) {
 			Data      string `json:"data"`
 		} `json:"source"`
 	}
-	if json.Unmarshal(ln.Message.Content, &blocks) != nil || block >= len(blocks) {
+	if json.Unmarshal(content, &blocks) != nil || block >= len(blocks) {
 		return "", nil, false
 	}
 	blk := blocks[block]
@@ -317,6 +321,30 @@ type rawLine struct {
 	Operation     string          `json:"operation"`
 	Content       json.RawMessage `json:"content"`
 	ToolUseResult toolUseResult   `json:"toolUseResult"`
+
+	// A message the owner sent while the agent worked is an attachment of the
+	// running turn, not a user line.
+	Attachment queuedPrompt `json:"attachment"`
+	midTurn    bool
+}
+
+// queuedPrompt is the part of a queued_command attachment the reader uses.
+type queuedPrompt struct {
+	Type        string          `json:"type"`
+	Prompt      json.RawMessage `json:"prompt"`
+	CommandMode string          `json:"commandMode"`
+	IsMeta      bool            `json:"isMeta"`
+	Origin      struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+}
+
+// byOwner reports whether the owner typed the prompt; the queue also carries
+// task notifications and the messages of other agents.
+func (q queuedPrompt) byOwner() bool {
+	return q.Type == "queued_command" && !q.IsMeta &&
+		(q.CommandMode == "" || q.CommandMode == "prompt") &&
+		(q.Origin.Kind == "" || q.Origin.Kind == "human")
 }
 
 // toolUseResult is the per-tool metadata Claude Code attaches to a result line.
@@ -401,6 +429,12 @@ func (t *Transcript) processLine(raw []byte, start int64) {
 		}
 	case "queue-operation":
 		t.processQueueOperation(ln)
+	case "attachment":
+		if (ln.IsSidechain && !t.includeSidechain) || ln.IsMeta || !ln.Attachment.byOwner() {
+			return
+		}
+		ln.Message.Content, ln.midTurn = ln.Attachment.Prompt, true
+		t.processUser(ln, start)
 	}
 }
 
@@ -450,7 +484,7 @@ func (t *Transcript) processUserString(ln rawLine, start int64, s string) {
 		if name != "" && !strings.HasPrefix(name, "/") {
 			name = "/" + name
 		}
-		t.addUserItem(Item{ID: id, Kind: "command", At: ln.Timestamp, Name: name, Args: strings.TrimSpace(args)}, true)
+		t.addUserItem(Item{ID: id, Kind: "command", At: ln.Timestamp, Name: name, Args: strings.TrimSpace(args)}, !ln.midTurn)
 		return
 	}
 	if out, ok := extractTag(s, "local-command-stdout"); ok {
@@ -467,7 +501,7 @@ func (t *Transcript) processUserString(ln rawLine, start int64, s string) {
 	if isAgentMessage(s) {
 		return
 	}
-	t.addUserItem(Item{ID: id, Kind: "user", At: ln.Timestamp, Text: s}, true)
+	t.addUserItem(Item{ID: id, Kind: "user", At: ln.Timestamp, Text: s}, !ln.midTurn)
 }
 
 // processUserArray maps a user line whose content is an array of blocks: text
@@ -523,7 +557,7 @@ func (t *Transcript) processUserArray(ln rawLine, start int64, content json.RawM
 		}
 	}
 	if text != "" || len(images) > 0 {
-		t.addUserItem(Item{ID: id, Kind: "user", At: ln.Timestamp, Text: text, Images: images}, true)
+		t.addUserItem(Item{ID: id, Kind: "user", At: ln.Timestamp, Text: text, Images: images}, !ln.midTurn)
 	}
 }
 

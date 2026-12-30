@@ -468,7 +468,6 @@ func (e *InvalidItemError) Error() string {
 	return "calendar: invalid item: " + strings.Join(parts, "; ")
 }
 
-// Code returns "invalid_item".
 func (e *InvalidItemError) Code() string { return "invalid_item" }
 
 // ErrorCode returns the contract code of err, or "" when it has none.

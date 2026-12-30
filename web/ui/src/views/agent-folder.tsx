@@ -29,7 +29,7 @@ export function AgentFolder({ value, defaultFolder = "", coding, disabled, onCha
         )}
       </div>
       <div className="agent-folder-choice">
-        <Ic name="folder" size={17} />
+        <Ic name="folder" size={16} />
         <span>
           <span className="label">{custom ? value : defaultFolder || "Automatic"}</span>
           <span className="hint">

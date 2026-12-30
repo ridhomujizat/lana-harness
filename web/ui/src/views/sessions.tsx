@@ -89,17 +89,6 @@ interface Preview {
   more: boolean;
 }
 
-function Icon({ name }: { name: string }) {
-  return (
-    <img
-      className="icon-20"
-      src={"/assets/icons/" + name + ".svg"}
-      alt=""
-      aria-hidden="true"
-    />
-  );
-}
-
 function emptyFilters(): Filters {
   return { channel: "", statuses: [], agent: "" };
 }
@@ -119,7 +108,7 @@ function copyFilters(filters: Filters | null | undefined): Filters {
 
 /* The channel chip colour, using Gr8r tokens. */
 const CHANNEL_COLORS: Record<string, string> = {
-  web: "var(--accent)",
+  web: "var(--accent-ink)",
   cli: "var(--teal)",
   telegram: "var(--blue)",
   library: "var(--gray)",
@@ -460,7 +449,7 @@ function SessionsEmptyPane() {
   return (
     <main id="main" className="sessions-empty-pane">
       <div className="sessions-empty-icon">
-        <Icon name="sessions" />
+        <Ic name="messages-square" size={20} />
       </div>
       <h2>Pick a session</h2>
       <p>Choose a session from the list to read it, or start a new one.</p>
@@ -488,7 +477,7 @@ export function SessionsWorkspace({
       <div className="sessions-chat-pane">
         {/* Phones show the list and the session as separate screens. */}
         <a className="sessions-back" href="#/sessions">
-          <Ic name="chevron-left" size={16} />
+          <Ic name="arrow-left" size={16} />
           Sessions
         </a>
         {newSession ? (

@@ -187,13 +187,13 @@ export function PageView({ path, device, version }: { path: string; device?: str
           back={files}
           actions={
             ask ? (
-              <Button variant="secondary" size="sm" icon="message-circle" as="a" href={ask.href}>{ask.label}</Button>
+              <Button variant="secondary" size="sm" icon="messages-square" as="a" href={ask.href}>{ask.label}</Button>
             ) : null
           }
           phoneActions={
             doc ? (
               <button type="button" className="ibtn" aria-label="On this page" onClick={() => setSheet("outline")}>
-                <Ic name="list" size={18} />
+                <Ic name="list" size={20} />
               </button>
             ) : null
           }
@@ -273,7 +273,7 @@ export function PageView({ path, device, version }: { path: string; device?: str
               { icon: "folder", label: "Files", href: files.href },
               { icon: "link", label: "Links · " + incoming.length, onClick: () => setSheet("links") },
               ...(device ? [] : [{ icon: "share-2", label: "Graph", href: graphHref }]),
-              ...(ask ? [{ icon: "message-circle", ...ask }] : []),
+              ...(ask ? [{ icon: "messages-square", ...ask }] : []),
             ]}
           />
         ) : null}

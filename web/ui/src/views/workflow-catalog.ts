@@ -210,7 +210,7 @@ export const NODE_CATALOG: NodeMeta[] = [
     type: "bash",
     group: "tool",
     label: "Bash",
-    icon: "terminal",
+    icon: "square-terminal",
     tint: "blue",
     ports: ["out"],
     fields: [
@@ -563,14 +563,6 @@ export function nodeSubtitle(
     default:
       return meta.label;
   }
-}
-
-/* The trigger shown in the list and run headers: the first enabled trigger. */
-export function primaryTrigger(graph: Graph): WfNode | undefined {
-  return (
-    graph.nodes.find((node) => isTrigger(node.type) && node.params.enabled !== false) ||
-    graph.nodes.find((node) => isTrigger(node.type))
-  );
 }
 
 /* A node id that is unique in the graph, from its label. */

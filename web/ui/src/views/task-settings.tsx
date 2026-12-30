@@ -493,7 +493,7 @@ function ProfileEditor({
 function BackHead({ onBack }: { onBack: () => void }) {
   return (
     <header className="tk-page-head">
-      <Button size="sm" variant="ghost" icon="chevron-left" onClick={onBack}>
+      <Button size="sm" variant="ghost" icon="arrow-left" onClick={onBack}>
         Tasks
       </Button>
       <h2>Task settings</h2>

@@ -297,7 +297,7 @@ export function RulesTab({ name }: RulesTabProps) {
               disabled={saving}
               onClick={() => addRule(section.kind)}
             >
-              <Ic name="plus" size={13} />
+              <Ic name="plus" size={14} />
               {section.add}
             </button>
           </div>

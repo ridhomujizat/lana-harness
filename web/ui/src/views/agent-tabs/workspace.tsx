@@ -486,7 +486,7 @@ export function WorkspaceTab({ name }: WorkspaceTabProps) {
                 <li key={item.kind} className="agent-desk-item">
                   <Ic
                     name={meta.icon}
-                    size={15}
+                    size={16}
                     className="agent-desk-item-icon"
                   />
                   <span className="agent-desk-item-label">{meta.label}</span>

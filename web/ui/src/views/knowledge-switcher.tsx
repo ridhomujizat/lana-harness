@@ -151,7 +151,7 @@ export function QuickSwitcher({ initial, onOpen, onClose }: {
     }}>
       <div className="kn-switch" role="dialog" aria-modal="true" aria-label="Find a note" onKeyDown={onKeyDown}>
         <div className="kn-switch-in">
-          <Ic name="search" size={17} />
+          <Ic name="search" size={16} />
           <input
             ref={inputRef}
             type="text"

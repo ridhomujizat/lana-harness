@@ -761,7 +761,7 @@ describe("sidebar All tools flyout (collapsed rail)", () => {
       const icon = item.children[0];
       expect(icon?.tagName.toLowerCase()).toBe("svg");
       expect(icon?.getAttribute("aria-hidden")).toBe("true");
-      expect(icon?.getAttribute("width")).toBe("15");
+      expect(icon?.getAttribute("width")).toBe("16");
       const label = item.children[1];
       expect(label?.classList.contains("trunc")).toBe(true);
       expect((label?.textContent || "").length).toBeGreaterThan(0);

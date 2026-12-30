@@ -264,9 +264,7 @@ export async function loadAgentTab(name: string): Promise<AgentTabData> {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Pixel avatars (spec 62)                                            */
-/* ------------------------------------------------------------------ */
+/* Pixel avatars (spec 62) */
 
 export type AvatarMode = "random" | "render" | "ai_parts" | "ai_draw";
 

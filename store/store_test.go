@@ -501,6 +501,132 @@ func TestLeaseDeadReplaced(t *testing.T) {
 	_ = release()
 }
 
+func TestLeasePIDReused(t *testing.T) {
+	s, _ := openTest(t)
+	info := createSession(t, s)
+	oldAlive := pidAlive
+	oldStart := processStartTime
+	acquired := int64(1_000_000)
+	pidAlive = func(int) bool { return true }
+	processStartTime = func(int) (time.Time, bool) {
+		return time.UnixMilli(acquired + 60_000), true
+	}
+	defer func() {
+		pidAlive = oldAlive
+		processStartTime = oldStart
+	}()
+	if _, err := s.db.Exec("INSERT INTO session_leases (session_id, pid, host, acquired_at) VALUES (?, 999999, ?, ?)", info.ID, currentHost(), acquired); err != nil {
+		t.Fatal(err)
+	}
+	if _, held, err := s.LeaseHolder(context.Background(), info.ID); err != nil || held {
+		t.Fatalf("holder before lease: held=%v err=%v", held, err)
+	}
+	release, err := s.TryLease(context.Background(), info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = release()
+}
+
+func TestLeaseStartBeforeAcquiredHeld(t *testing.T) {
+	s, _ := openTest(t)
+	info := createSession(t, s)
+	oldAlive := pidAlive
+	oldStart := processStartTime
+	acquired := int64(1_700_000_000_000)
+	pidAlive = func(int) bool { return true }
+	processStartTime = func(int) (time.Time, bool) {
+		return time.UnixMilli(acquired - 60_000), true
+	}
+	defer func() {
+		pidAlive = oldAlive
+		processStartTime = oldStart
+	}()
+	if _, err := s.db.Exec("INSERT INTO session_leases (session_id, pid, host, acquired_at) VALUES (?, 999999, ?, ?)", info.ID, currentHost(), acquired); err != nil {
+		t.Fatal(err)
+	}
+	if _, held, err := s.LeaseHolder(context.Background(), info.ID); err != nil || !held {
+		t.Fatalf("holder: held=%v err=%v", held, err)
+	}
+	_, err := s.TryLease(context.Background(), info.ID)
+	var heldErr *core.LeaseHeldError
+	if !errors.As(err, &heldErr) {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestLeaseStartTolerance(t *testing.T) {
+	cases := []struct {
+		name  string
+		start func(int64) (time.Time, bool)
+	}{
+		{"within tolerance", func(acquired int64) (time.Time, bool) {
+			return time.UnixMilli(acquired + 5_000), true
+		}},
+		{"unknown", func(int64) (time.Time, bool) {
+			return time.Time{}, false
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := openTest(t)
+			info := createSession(t, s)
+			oldAlive := pidAlive
+			oldStart := processStartTime
+			acquired := int64(1_700_000_000_000)
+			pidAlive = func(int) bool { return true }
+			processStartTime = func(int) (time.Time, bool) { return tc.start(acquired) }
+			defer func() {
+				pidAlive = oldAlive
+				processStartTime = oldStart
+			}()
+			if _, err := s.db.Exec("INSERT INTO session_leases (session_id, pid, host, acquired_at) VALUES (?, 999999, ?, ?)", info.ID, currentHost(), acquired); err != nil {
+				t.Fatal(err)
+			}
+			if _, held, err := s.LeaseHolder(context.Background(), info.ID); err != nil || !held {
+				t.Fatalf("holder: held=%v err=%v", held, err)
+			}
+			_, err := s.TryLease(context.Background(), info.ID)
+			var heldErr *core.LeaseHeldError
+			if !errors.As(err, &heldErr) {
+				t.Fatalf("err=%v", err)
+			}
+		})
+	}
+}
+
+func TestLeaseSelfPIDStale(t *testing.T) {
+	s, _ := openTest(t)
+	info := createSession(t, s)
+	if _, err := s.db.Exec("INSERT INTO session_leases (session_id, pid, host, acquired_at) VALUES (?, ?, ?, 1)", info.ID, os.Getpid(), currentHost()); err != nil {
+		t.Fatal(err)
+	}
+	release, err := s.TryLease(context.Background(), info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = release() }()
+	_, err = s.TryLease(context.Background(), info.ID)
+	var heldErr *core.LeaseHeldError
+	if !errors.As(err, &heldErr) {
+		t.Fatalf("second lease err=%v", err)
+	}
+}
+
+func TestReadProcessStartReal(t *testing.T) {
+	now := time.Now()
+	start, ok := readProcessStart(os.Getpid())
+	if !ok {
+		t.Fatal("process start time unknown")
+	}
+	if start.After(now) {
+		t.Fatalf("start %v is after now %v", start, now)
+	}
+	if now.Sub(start) >= time.Hour {
+		t.Fatalf("start %v is more than an hour before now %v", start, now)
+	}
+}
+
 func TestResumeRepairOrphanCall(t *testing.T) {
 	s, _ := openTest(t)
 	info := createSession(t, s)
@@ -2339,7 +2465,6 @@ func TestCountRoomUnread(t *testing.T) {
 	check(at, 0)
 }
 
-// CountRoomUnread skips project sessions.
 func TestCountRoomUnreadSkipsProjectSessions(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openTest(t)

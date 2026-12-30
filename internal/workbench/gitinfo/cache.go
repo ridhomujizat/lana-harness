@@ -51,7 +51,6 @@ func (c *listCache) get(key string, now time.Time) ([]string, bool) {
 	return entry.values, true
 }
 
-// put caches values for key at now.
 func (c *listCache) put(key string, values []string, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

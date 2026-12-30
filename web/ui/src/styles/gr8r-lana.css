@@ -109,7 +109,7 @@
 
 /* lana: breadcrumb links share the Gr8r crumb-button styling. */
 .crumbs a {
-  padding: 3px 0;
+  padding: 4px 0;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
@@ -213,7 +213,7 @@
 
 .stree-sub {
   list-style: none;
-  margin: 2px 0 4px 15px;
+  margin: 2px 0 4px 16px;
   padding: 0 0 0 8px;
   border-left: 1px solid var(--border);
 }
@@ -325,7 +325,7 @@
   flex: 1;
   align-items: center;
   justify-content: flex-start;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
   height: 100%;
   padding: 0;
@@ -430,7 +430,7 @@
 }
 
 .side-pin:hover .sitem .trunc {
-  margin-right: 14px;
+  margin-right: 16px;
 }
 
 .collapsed .side-unpin {
@@ -496,7 +496,7 @@
 .icon-picker {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .icon-picker-row {
@@ -509,8 +509,8 @@
 .icon-picker-now {
   width: 30px;
   height: 30px;
-  border-radius: 7px;
-  box-shadow: 0 0 0 2px var(--accent);
+  border-radius: var(--r-sm);
+  box-shadow: 0 0 0 2px var(--accent-ink);
   object-fit: contain;
 }
 
@@ -540,7 +540,7 @@
   }
 
   .shell.collapsed .side .sgroup {
-    margin-top: 14px;
+    margin-top: 16px;
     padding-top: 0;
     border-top: 0;
   }
@@ -554,7 +554,7 @@
 
   .shell.collapsed .side .ws {
     justify-content: flex-start;
-    padding: 5px 6px;
+    padding: 4px 6px;
   }
 }
 
@@ -566,7 +566,7 @@
   .shell .side .sitem.stree-item {
     height: auto;
     min-height: 44px;
-    padding: 13px 12px;
+    padding: 12px 12px;
   }
 
   .shell .side .sitem .ct {
@@ -617,11 +617,6 @@
 /* A bot node of the workflow canvas shows the agent's avatar as its icon. */
 .wf-ico.wf-ico-agent {
   background: transparent;
-}
-.setup-agent-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 
 /* Spec 52: the Lana.app window has no title bar. html[data-shell="macos-app"]
@@ -696,7 +691,7 @@ html[data-shell="macos-app"] .topbar {
 html[data-shell="macos-app"] .main > .content {
   margin: 0 8px 8px 0;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   background: var(--surface);
   /* A real border: an outer box-shadow ring sat under the topbar (z-index 5)
      and lost its top edge. */
@@ -760,7 +755,7 @@ html[data-shell="macos-app"] .wb-page:not(.wb-phone)::before {
   left: 0;
   z-index: 0;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   background: var(--wb-bg);
   pointer-events: none;
 }
@@ -792,7 +787,7 @@ html[data-shell="macos-app"] .shell.collapsed .wb-page:not(.wb-phone):not(:has(>
    "show panel" button (both panel-left) when the rail is collapsed. */
 html[data-shell="macos-app"] .shell.collapsed .wb-page:not(.wb-phone) .wb-panel-toggle {
   position: relative;
-  margin-left: 10px;
+  margin-left: 8px;
 }
 
 html[data-shell="macos-app"] .shell.collapsed .wb-page:not(.wb-phone) .wb-panel-toggle::before {
@@ -987,7 +982,7 @@ html.kb-open {
     width: 36px;
     height: 34px;
     margin: 4px auto;
-    border-radius: 9px;
+    border-radius: var(--r);
   }
 }
 
@@ -1023,7 +1018,7 @@ html.kb-open {
   .shell.collapsed .side-bot .row > .av {
     width: 28px;
     height: 28px;
-    font-size: 11px;
+    font-size: var(--fs-2xs);
   }
 }
 
@@ -1037,13 +1032,13 @@ html.kb-open {
 .side-bot .row {
   height: var(--side-row);
   padding: 0 8px 0 4px;
-  gap: 5px;
+  gap: 6px;
 }
 
 .side-bot .row > .av {
   width: 24px;
   height: 24px;
-  font-size: 10px;
+  font-size: var(--fs-2xs);
 }
 
 /* Lana.app, narrow window: the phone Workbench has no topbar, so its own

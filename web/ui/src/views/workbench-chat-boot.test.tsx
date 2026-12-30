@@ -212,4 +212,39 @@ describe("ChatPane while its agent starts", () => {
     render(<ChatPane {...props({ session: session(), starting: { agent: "claude", resume: false } })} />);
     expect(screen.queryByText("old question")).toBeNull();
   });
+
+  describe("sent messages", () => {
+    const send = async (text: string) => {
+      fireEvent.change(field(), { target: { value: text } });
+      await act(async () => void fireEvent.keyDown(field(), { key: "Enter" }));
+    };
+
+    it("shows a message once when the transcript has it before the send is over", async () => {
+      render(<ChatPane {...props({})} />);
+      push({ reset: true, items: [say], live });
+      vi.mocked(chatApi.chatSay).mockImplementationOnce(async () => {
+        push({ items: [{ id: "u2", kind: "user", text: "next one" } as chatApi.ChatItem] });
+      });
+      await send("next one");
+      expect(screen.getAllByText("next one")).toHaveLength(1);
+      /* A transcript read again from a later point does not bring it back. */
+      push({ reset: true, items: [say], live });
+      expect(screen.queryByText("next one")).toBeNull();
+    });
+
+    it("ends Queued when the agent is idle and never got the message", async () => {
+      render(<ChatPane {...props({})} />);
+      push({ reset: true, items: [say], live: { ...live, state: "working" } });
+      await send("later");
+      expect(screen.getByText(/Queued · sent when/)).toBeTruthy();
+      act(() => void vi.advanceTimersByTime(60_000));
+      expect(screen.getByText(/Queued · sent when/)).toBeTruthy();
+      push({ live });
+      act(() => void vi.advanceTimersByTime(16_000));
+      expect(screen.queryByText(/Queued/)).toBeNull();
+      expect(screen.getByText(/Not in the conversation/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+      expect(screen.queryByText("later")).toBeNull();
+    });
+  });
 });

@@ -326,7 +326,7 @@ export function ChatsPage({
                 <div className="rooms-load-error" role="alert">
                   <div className="rooms-load-error-head">
                     <span className="rooms-load-error-icon" aria-hidden="true">
-                      <Ic name="circle-alert" size={18} />
+                      <Ic name="circle-alert" size={20} />
                     </span>
                     <span className="rooms-load-error-title">Couldn't load chats</span>
                   </div>
@@ -340,7 +340,7 @@ export function ChatsPage({
               ) : rows.length === 0 ? (
                 <EmptyState
                   size="sm"
-                  icon="message-square"
+                  icon="messages-square"
                   title="No chats yet"
                   text="Create an agent to start a chat."
                   action={
@@ -410,7 +410,7 @@ export function ChatsPage({
               <div className="rooms-history-wrap">
                 <a className="rooms-history" href="#/sessions">
                   <span className="rooms-history-icon" aria-hidden="true">
-                    <Ic name="archive" size={18} />
+                    <Ic name="history" size={20} />
                   </span>
                   <span className="rooms-history-text">
                     <span className="rooms-history-title">History</span>
@@ -448,7 +448,7 @@ export function ChatsPage({
         ) : rows.length === 0 && !loading && !error ? (
           <div className="rooms-placeholder">
             <EmptyState
-              icon="message-square"
+              icon="messages-square"
               title="No chats yet"
               text="Create an agent to start a chat."
               action={

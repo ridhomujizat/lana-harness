@@ -65,10 +65,6 @@ if (LOGOS.openai) {
   LOGOS.codex = LOGOS.openai;
 }
 
-export function hasLogo(logo: string | undefined | null): boolean {
-  return Boolean(logo && LOGOS[logo]);
-}
-
 const MONOGRAM_TONES = ["violet", "blue", "teal", "green", "amber", "rose", "orange"];
 
 function toneFor(name: string): string {

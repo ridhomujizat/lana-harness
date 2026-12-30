@@ -142,11 +142,6 @@ export interface PutConfigResponse {
   restart_required: boolean;
 }
 
-export interface SaveWebRequest {
-  addr: string;
-  expected_version: string;
-}
-
 export interface SaveWebResponse {
   addr: string;
   url: string;

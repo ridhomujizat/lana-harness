@@ -43,17 +43,6 @@ func NormalizeForDedup(s string) string {
 	return strings.ToLower(strings.TrimSpace(out))
 }
 
-// IsDuplicateEntry reports whether candidate is an exact or near-exact
-// duplicate of existing using lightweight deterministic normalization.
-func IsDuplicateEntry(existing, candidate string) bool {
-	a := NormalizeForDedup(existing)
-	b := NormalizeForDedup(candidate)
-	if a == "" || b == "" {
-		return false
-	}
-	return a == b
-}
-
 // HasDuplicateEntry reports whether entries already contain an exact or
 // near-exact equivalent of candidate.
 func HasDuplicateEntry(entries []string, candidate string) bool {

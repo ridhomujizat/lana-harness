@@ -1,5 +1,5 @@
 /* eslint-disable react-hooks/set-state-in-effect -- loads on mount like the other settings pages. */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ApiError, errorMessage } from "../api/client";
 import {
@@ -26,7 +26,10 @@ import type {
 import {
   Badge,
   Button,
+  IconButton,
   Input,
+  Menu,
+  MenuItem,
   Modal,
   Skeleton,
   Toggle,
@@ -52,6 +55,41 @@ function peerAddress(peer: Device): string {
   return peer.connection === "lan" ? peer.lan_addr || "" : peer.host || "";
 }
 
+function PeerMenu({
+  name,
+  onEdit,
+  onUnlink,
+}: {
+  name: string;
+  onEdit: () => void;
+  onUnlink: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const pick = (action: () => void) => () => {
+    setOpen(false);
+    action();
+  };
+  return (
+    <span className="settings-rowmenu" ref={anchorRef}>
+      <IconButton
+        icon="ellipsis"
+        label={`More actions for ${name}`}
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      />
+      <Menu anchorRef={anchorRef} open={open} onClose={() => setOpen(false)}>
+        <MenuItem icon="pencil" onClick={pick(onEdit)}>
+          Edit address
+        </MenuItem>
+        <MenuItem icon="x" danger onClick={pick(onUnlink)}>
+          Unlink
+        </MenuItem>
+      </Menu>
+    </span>
+  );
+}
+
 /* Settings › Devices — manual pairing & explicit Connect/Disconnect. */
 export function SettingsDevicesPage() {
   const [state, setState] = useState<DevicesState | null>(null);
@@ -63,9 +101,8 @@ export function SettingsDevicesPage() {
   const [lanBusy, setLanBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
-  // Per-peer Connect / Disconnect in-flight state and overflow menu
+  // Per-peer Connect / Disconnect in-flight state
   const [busyPeerId, setBusyPeerId] = useState<string | null>(null);
-  const [menuPeerId, setMenuPeerId] = useState<string | null>(null);
 
   // Manual Add laptop modal
   const [addOpen, setAddOpen] = useState(false);
@@ -187,13 +224,6 @@ export function SettingsDevicesPage() {
     const t = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(t);
   }, [lanPairingActive]);
-
-  useEffect(() => {
-    if (!menuPeerId) return;
-    const close = () => setMenuPeerId(null);
-    window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
-  }, [menuPeerId]);
 
   const openAddModal = () => {
     setAddConn("tailscale");
@@ -355,7 +385,6 @@ export function SettingsDevicesPage() {
   };
 
   const openEditAddress = (peer: Device) => {
-    setMenuPeerId(null);
     setEditTarget(peer);
     setEditAddr(peerAddress(peer));
     setEditError(null);
@@ -462,23 +491,29 @@ export function SettingsDevicesPage() {
   return (
     <main id="main" className="page settings-page">
       <SettingsTabs active="devices" />
-      <div className="mdv-page">
-        <div>
-          <h1 style={{ margin: 0, fontSize: 20 }}>Devices</h1>
-          <p className="mdv-help" style={{ marginTop: 4 }}>
+      <SettingsPanel
+        active="devices"
+        title="Devices"
+        description={
+          <>
             Add laptops by Tailscale or LAN address. Shared memory syncs with
             every linked laptop by itself. Click Connect to use a laptop&apos;s
             terminals, chats and tools.
-          </p>
-        </div>
-
+          </>
+        }
+      >
         {error ? <Alert tone="danger" message={error} /> : null}
 
         {loading || !state ? (
           <Skeleton height={140} />
         ) : (
           <>
-            <SettingsPanel active="devices" title="This laptop">
+            <section className="sblock" aria-labelledby="mdv-self-title">
+              <div className="settings-card-head">
+                <div>
+                  <h2 id="mdv-self-title">This laptop</h2>
+                </div>
+              </div>
               <div className="mdv-list">
                 <div className="mdv-row">
                   <div className="mdv-row-main">
@@ -566,13 +601,21 @@ export function SettingsDevicesPage() {
                   </div>
                 )}
               </div>
-            </SettingsPanel>
+            </section>
 
-            <SettingsPanel
-              active="devices"
-              title="Linked laptops"
-              description="Paired laptops are remembered here. Connect one to use its terminals, chats and tools."
-            >
+            <section className="sblock" aria-labelledby="mdv-linked-title">
+              <div className="settings-card-head">
+                <div>
+                  <h2 id="mdv-linked-title">Linked laptops</h2>
+                  <p>
+                    Paired laptops are remembered here. Connect one to use its
+                    terminals, chats and tools.
+                  </p>
+                </div>
+                <Button variant="primary" size="sm" onClick={openAddModal}>
+                  + Add laptop
+                </Button>
+              </div>
               <div className="mdv-list">
                 {state.peers.length === 0 ? (
                   <div className="mdv-row">
@@ -589,7 +632,6 @@ export function SettingsDevicesPage() {
                     const hasMissing =
                       Array.isArray(peer.missing) && peer.missing.length > 0;
                     const addr = peerAddress(peer);
-                    const menuOpen = menuPeerId === peer.id;
                     return (
                       <div key={peer.id} className="mdv-row">
                         <div className="mdv-row-main">
@@ -651,7 +693,7 @@ export function SettingsDevicesPage() {
                             </Button>
                           ) : (
                             <Button
-                              variant="primary"
+                              variant="secondary"
                               disabled={isBusy}
                               onClick={() => void handleConnect(peer)}
                             >
@@ -659,80 +701,50 @@ export function SettingsDevicesPage() {
                             </Button>
                           )}
 
-                          <div
-                            className="mdv-menu-wrap"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <Button
-                              variant="secondary"
-                              aria-label={`More actions for ${peer.name}`}
-                              aria-expanded={menuOpen}
-                              onClick={() =>
-                                setMenuPeerId(menuOpen ? null : peer.id)
-                              }
-                            >
-                              •••
-                            </Button>
-                            {menuOpen ? (
-                              <div className="mdv-menu" role="menu">
-                                <button
-                                  type="button"
-                                  className="mdv-menu-item"
-                                  role="menuitem"
-                                  onClick={() => openEditAddress(peer)}
-                                >
-                                  Edit address
-                                </button>
-                                <button
-                                  type="button"
-                                  className="mdv-menu-item mdv-menu-item-danger"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setMenuPeerId(null);
-                                    setUnlinkTarget(peer);
-                                  }}
-                                >
-                                  Unlink
-                                </button>
-                              </div>
-                            ) : null}
-                          </div>
+                          <PeerMenu
+                            name={peer.name}
+                            onEdit={() => openEditAddress(peer)}
+                            onUnlink={() => setUnlinkTarget(peer)}
+                          />
                         </div>
                       </div>
                     );
                   })
                 )}
               </div>
-
-              <div className="mdv-footer-actions">
-                <Button variant="primary" onClick={openAddModal}>
-                  + Add laptop
-                </Button>
-              </div>
-            </SettingsPanel>
+            </section>
 
             {state.peers.length > 0 ? <MemorySyncPanel /> : null}
 
-            <SettingsPanel
-              active="devices"
-              title="Knowledge and agent memory"
-              description="Each laptop keeps its own. Only shared memory is copied."
-            >
-              <p className="mdv-help">
+            <section className="sblock" aria-labelledby="mdv-knowledge-title">
+              <div className="settings-card-head">
+                <div>
+                  <h2 id="mdv-knowledge-title">Knowledge and agent memory</h2>
+                  <p>
+                    Each laptop keeps its own. Only shared memory is copied.
+                  </p>
+                </div>
+              </div>
+              <p className="mdv-help settings-card-body">
                 While a linked laptop is connected, its knowledge shows in
                 Knowledge with a laptop label, and agents here can read it.
                 Pages stay on the laptop they belong to. Agent memory stays with
                 the agent.
               </p>
-            </SettingsPanel>
+            </section>
 
-            <SettingsPanel
-              active="devices"
-              title="Tools on linked laptops"
-              description="Agents on this laptop can run the terminal, files and MCP servers of a connected laptop."
-            >
-              <div className="mdv-toggles">
-                <div className="mdv-toggle-row">
+            <section className="sblock" aria-labelledby="mdv-tools-title">
+              <div className="settings-card-head">
+                <div>
+                  <h2 id="mdv-tools-title">Tools on linked laptops</h2>
+                  <p>
+                    Agents on this laptop can run the terminal, files and MCP
+                    servers of a connected laptop.
+                  </p>
+                </div>
+              </div>
+              <div className="mdv-list">
+                <div className="mdv-row mdv-toggle-row">
                   <div className="mdv-toggle-text">
                     <strong>Let agents use linked laptops</strong>
                     <span>
@@ -747,7 +759,7 @@ export function SettingsDevicesPage() {
                     onChange={(v) => void handleToggle("use_linked", v)}
                   />
                 </div>
-                <div className="mdv-toggle-row">
+                <div className="mdv-row mdv-toggle-row">
                   <div className="mdv-toggle-text">
                     <strong>
                       Let linked laptops&apos; agents use this laptop
@@ -765,15 +777,43 @@ export function SettingsDevicesPage() {
                   />
                 </div>
               </div>
-            </SettingsPanel>
+            </section>
           </>
         )}
-      </div>
+      </SettingsPanel>
 
       {/* Manual Add laptop modal */}
       {addOpen ? (
-        <Modal title="Add laptop" onClose={() => setAddOpen(false)}>
-          <form onSubmit={handleStartAdd}>
+        <Modal
+          title="Add laptop"
+          onClose={() => setAddOpen(false)}
+          footer={
+            <>
+              <span className="sp" />
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={addBusy}
+                onClick={() => setAddOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                form="mdv-add-form"
+                variant="primary"
+                disabled={addBusy || !addAddr.trim()}
+              >
+                {addBusy ? "Checking…" : "Continue"}
+              </Button>
+            </>
+          }
+        >
+          <form
+            id="mdv-add-form"
+            className="settings-dialog-form"
+            onSubmit={handleStartAdd}
+          >
             <div className="mdv-field-group">
               <span className="mdv-field-label">Connection</span>
               <div className="mdv-radio-group" role="radiogroup" aria-label="Connection">
@@ -806,7 +846,7 @@ export function SettingsDevicesPage() {
               </div>
             </div>
 
-            <div className="mdv-field-group" style={{ marginTop: 14 }}>
+            <div className="mdv-field-group">
               <label className="mdv-field-label" htmlFor="mdv-add-address">
                 Address
               </label>
@@ -823,13 +863,13 @@ export function SettingsDevicesPage() {
                 autoFocus
               />
               {addConn === "lan" ? (
-                <p className="mdv-help" style={{ marginTop: 6 }}>
+                <p className="mdv-help">
                   On the other laptop, open <strong>Settings → Devices</strong>{" "}
                   and click <strong>Allow LAN pairing</strong> first (active for
                   5 minutes).
                 </p>
               ) : (
-                <p className="mdv-help" style={{ marginTop: 6 }}>
+                <p className="mdv-help">
                   Both laptops must be signed into the same Tailscale account
                   with Lana running.
                 </p>
@@ -837,35 +877,9 @@ export function SettingsDevicesPage() {
             </div>
 
             {addError ? (
-              <div style={{ marginTop: 10 }}>
-                <Alert tone="danger" message={addError} />
-              </div>
+              <Alert tone="danger" message={addError} />
             ) : null}
 
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-                marginTop: 16,
-              }}
-            >
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={addBusy}
-                onClick={() => setAddOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={addBusy || !addAddr.trim()}
-              >
-                {addBusy ? "Checking…" : "Continue"}
-              </Button>
-            </div>
           </form>
         </Modal>
       ) : null}
@@ -875,9 +889,33 @@ export function SettingsDevicesPage() {
         <Modal
           title={`Enter the code from ${pairReq.peerName}`}
           onClose={() => void handleCancelPair()}
+          footer={
+            <>
+              <span className="sp" />
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void handleCancelPair()}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                form="mdv-code-form"
+                variant="primary"
+                disabled={pairBusy}
+              >
+                Link laptops
+              </Button>
+            </>
+          }
         >
-          <form onSubmit={handleSubmitCode}>
-            <div className="mdv-row-meta" style={{ marginBottom: 8 }}>
+          <form
+            id="mdv-code-form"
+            className="settings-dialog-form"
+            onSubmit={handleSubmitCode}
+          >
+            <div className="mdv-row-meta">
               <Badge tone="gray">{connectionLabel(pairReq.connection)}</Badge>
               <span>{pairReq.address}</span>
             </div>
@@ -889,7 +927,6 @@ export function SettingsDevicesPage() {
               <div
                 className="mdv-fingerprint-box"
                 data-testid="pair-peer-fingerprint"
-                style={{ marginTop: 12 }}
               >
                 <span className="mdv-fingerprint-label">
                   Verify this certificate fingerprint matches on {pairReq.peerName}
@@ -897,44 +934,21 @@ export function SettingsDevicesPage() {
                 <code>{formatFingerprint(pairReq.certSha256)}</code>
               </div>
             ) : null}
-            <div style={{ marginTop: 14 }}>
-              <Input
-                className="mdv-code-input"
-                aria-label="6-digit pairing code"
-                inputMode="numeric"
-                maxLength={7}
-                placeholder="000000"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-              />
-            </div>
+            <Input
+              className="mdv-code-input"
+              aria-label="6-digit pairing code"
+              inputMode="numeric"
+              maxLength={7}
+              placeholder="000000"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+            />
             {pairError ? (
-              <div style={{ marginTop: 10 }}>
-                <Alert tone="danger" message={pairError} />
-              </div>
+              <Alert tone="danger" message={pairError} />
             ) : null}
-            <p className="mdv-help" style={{ marginTop: 10 }}>
+            <p className="mdv-help">
               The code expires in 5 minutes. 5 wrong tries cancel the request.
             </p>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-                marginTop: 16,
-              }}
-            >
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => void handleCancelPair()}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" disabled={pairBusy}>
-                Link laptops
-              </Button>
-            </div>
           </form>
         </Modal>
       ) : null}
@@ -944,9 +958,34 @@ export function SettingsDevicesPage() {
         <Modal
           title={`Edit address for ${editTarget.name}`}
           onClose={() => setEditTarget(null)}
+          footer={
+            <>
+              <span className="sp" />
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={editBusy}
+                onClick={() => setEditTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                form="mdv-edit-form"
+                variant="primary"
+                disabled={editBusy || !editAddr.trim()}
+              >
+                {editBusy ? "Saving…" : "Save"}
+              </Button>
+            </>
+          }
         >
-          <form onSubmit={handleSaveAddress}>
-            <div className="mdv-row-meta" style={{ marginBottom: 10 }}>
+          <form
+            id="mdv-edit-form"
+            className="settings-dialog-form"
+            onSubmit={handleSaveAddress}
+          >
+            <div className="mdv-row-meta">
               <Badge tone="gray">{connectionLabel(editTarget.connection)}</Badge>
             </div>
             <div className="mdv-field-group">
@@ -965,48 +1004,50 @@ export function SettingsDevicesPage() {
                 onChange={(e) => setEditAddr(e.target.value)}
                 autoFocus
               />
-              <p className="mdv-help" style={{ marginTop: 6 }}>
+              <p className="mdv-help">
                 Saving a new address disconnects this laptop until you click
                 Connect again.
               </p>
             </div>
             {editError ? (
-              <div style={{ marginTop: 10 }}>
-                <Alert tone="danger" message={editError} />
-              </div>
+              <Alert tone="danger" message={editError} />
             ) : null}
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-                marginTop: 16,
-              }}
-            >
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={editBusy}
-                onClick={() => setEditTarget(null)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={editBusy || !editAddr.trim()}
-              >
-                {editBusy ? "Saving…" : "Save"}
-              </Button>
-            </div>
           </form>
         </Modal>
       ) : null}
 
       {/* Rename this device modal */}
       {renameOpen ? (
-        <Modal title="Rename this device" onClose={() => setRenameOpen(false)}>
-          <form onSubmit={handleSaveRenameSelf}>
+        <Modal
+          title="Rename this device"
+          onClose={() => setRenameOpen(false)}
+          footer={
+            <>
+              <span className="sp" />
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={renameBusy}
+                onClick={() => setRenameOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                form="mdv-rename-form"
+                variant="primary"
+                disabled={renameBusy || !renameValue.trim()}
+              >
+                {renameBusy ? "Saving…" : "Save"}
+              </Button>
+            </>
+          }
+        >
+          <form
+            id="mdv-rename-form"
+            className="settings-dialog-form"
+            onSubmit={handleSaveRenameSelf}
+          >
             <div className="mdv-field-group">
               <label className="mdv-field-label" htmlFor="mdv-self-name">
                 Device name
@@ -1019,39 +1060,13 @@ export function SettingsDevicesPage() {
                 onChange={(e) => setRenameValue(e.target.value)}
                 autoFocus
               />
-              <p className="mdv-help" style={{ marginTop: 6 }}>
+              <p className="mdv-help">
                 Linked laptops show this name when referencing this device.
               </p>
             </div>
             {renameError ? (
-              <div style={{ marginTop: 10 }}>
-                <Alert tone="danger" message={renameError} />
-              </div>
+              <Alert tone="danger" message={renameError} />
             ) : null}
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-                marginTop: 16,
-              }}
-            >
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={renameBusy}
-                onClick={() => setRenameOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={renameBusy || !renameValue.trim()}
-              >
-                {renameBusy ? "Saving…" : "Save"}
-              </Button>
-            </div>
           </form>
         </Modal>
       ) : null}
@@ -1061,31 +1076,27 @@ export function SettingsDevicesPage() {
         <Modal
           title={`Unlink ${unlinkTarget.name}?`}
           onClose={() => setUnlinkTarget(null)}
+          footer={
+            <>
+              <span className="sp" />
+              <Button variant="secondary" onClick={() => setUnlinkTarget(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                disabled={unlinkBusy}
+                onClick={() => void confirmUnlink()}
+              >
+                Unlink
+              </Button>
+            </>
+          }
         >
           <p className="mdv-help">
             This removes the link immediately. Its agents, terminals and
             knowledge will be hidden here, and its secret will be refused on
             both laptops.
           </p>
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "flex-end",
-              gap: 8,
-              marginTop: 16,
-            }}
-          >
-            <Button variant="secondary" onClick={() => setUnlinkTarget(null)}>
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              disabled={unlinkBusy}
-              onClick={() => void confirmUnlink()}
-            >
-              Unlink
-            </Button>
-          </div>
         </Modal>
       ) : null}
     </main>

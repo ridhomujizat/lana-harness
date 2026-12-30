@@ -1,7 +1,5 @@
 /* gr8r-studio: src/styles/pages/auth.css */
-/* ============================================================
-   AUTH / ONBOARDING
-   ============================================================ */
+/* AUTH / ONBOARDING */
 .auth {
   min-height: 100%;
   height: 100%;
@@ -14,7 +12,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 24px;
+  padding: 16px 24px;
 }
 .brand {
   display: flex;
@@ -57,7 +55,7 @@
 .or {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   color: var(--text-3);
   font-size: var(--fs-xs);
 }
@@ -75,7 +73,7 @@
 }
 .social .btn {
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
 }
 .glyph-g,
 .glyph-m,
@@ -84,11 +82,11 @@
   height: 16px;
   display: inline-grid;
   place-items: center;
-  font-weight: 700;
-  font-size: 13px;
+  font-weight: 600;
+  font-size: var(--fs-sm);
 }
 .link {
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 500;
 }
 .link:hover {
@@ -107,7 +105,7 @@
 .strength i {
   flex: 1;
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--surface-3);
 }
 .strength i.on {
@@ -125,7 +123,7 @@
 .steps i {
   width: 28px;
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--border-strong);
   transition: background 0.2s;
 }
@@ -140,7 +138,7 @@
 .opt {
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
-  padding: 14px 12px;
+  padding: 12px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -155,14 +153,14 @@
   border-color: var(--border-strong);
 }
 .opt.on {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent-ink);
+  box-shadow: var(--ring);
 }
 .opt .i {
   color: var(--text-2);
 }
 .opt.on .i {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .opt b {
   font-weight: 500;
@@ -172,92 +170,8 @@
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
-.tmpls {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-.iconpick {
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 4px;
-}
-.iconpick button {
-  height: 32px;
-  border-radius: var(--r-sm);
-  display: grid;
-  place-items: center;
-  color: var(--text-2);
-  border: 1px solid transparent;
-}
-.iconpick button:hover {
-  background: var(--surface-2);
-}
-.iconpick button.on {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-soft);
-}
 
 /* design system page */
-.ds-sec {
-  margin-top: 36px;
-}
-.ds-sec > h2 {
-  font-size: var(--fs-md);
-  font-weight: 600;
-  margin: 0 0 12px;
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-.ds-sec > h2 span {
-  font-size: var(--fs-xs);
-  color: var(--text-3);
-  font-weight: 400;
-}
-.ds-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 10px;
-}
-.ds-tok {
-  border: 1px solid var(--border);
-  border-radius: var(--r);
-  overflow: hidden;
-  font-size: var(--fs-xs);
-}
-.ds-tok .c {
-  height: 44px;
-  background: var(--c);
-  border-bottom: 1px solid var(--border);
-}
-.ds-tok .n {
-  padding: 6px 8px;
-  display: flex;
-  flex-direction: column;
-}
-.ds-tok .n code {
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--text-3);
-}
-.ds-row {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  flex-wrap: wrap;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--r);
-  margin-bottom: 8px;
-}
-.ds-row .lab {
-  width: 90px;
-  font-size: var(--fs-xs);
-  color: var(--text-3);
-  flex-shrink: 0;
-}
 .state-hover {
   background: var(--surface-2) !important;
 }
@@ -268,25 +182,6 @@
   background: color-mix(in srgb, var(--accent) 78%, var(--text)) !important;
 }
 .state-focus {
-  outline: 2px solid var(--accent) !important;
+  outline: 2px solid var(--focus) !important;
   outline-offset: 1px;
-}
-.states-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 12px;
-}
-.states-grid .panel {
-  overflow: hidden;
-}
-.states-grid .cap {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  font-size: var(--fs-xs);
-  color: var(--text-2);
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--sunken);
 }

@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { NodeState, StepProgress, Task, TaskNode, TaskState } from "../api/orchestration";
@@ -495,7 +496,7 @@ export function TaskGraph({
                     {progress ? <Measured progress={progress} /> : null}
                     <span className="tk-node-who" data-tip-compact={stepAgent(node)}>{stepAgent(node)}</span>
                     {sentBack ? (
-                      <span className="tk-status tone-amber"><Ic name="undo-2" size={13} />Sent back</span>
+                      <span className="tk-status tone-amber"><Ic name="undo-2" size={14} />Sent back</span>
                     ) : fixing && state === "running" ? (
                       <span className="tk-status tone-blue"><StatusGlyph glyph="pie" size={13} />Fixing</span>
                     ) : groups && state === "passed" ? <TaskBadge state="done" /> : <NodeStatus state={state} />}
@@ -581,7 +582,8 @@ function GroupCard({
 /* The same plan as a list: the coordinator first, then every step in order.
    A step is named by its title and state. Its agent and the steps it waits for
    are the description, so no button carries the name of another step. */
-export function StepList({ task, selected = "", onSelect, labelOf: labelOfProp, device, groups }: TaskGraphProps) {
+/* toolsIn: a place in the toolbar of the host, so the tools need no row of their own. */
+export function StepList({ task, selected = "", onSelect, labelOf: labelOfProp, device, groups, toolsIn }: TaskGraphProps & { toolsIn?: HTMLElement | null }) {
   const fallbackLabelOf = useTaskAgentLabel();
   const labelOf = labelOfProp ?? fallbackLabelOf;
   const stepAgent = useStepAgent(labelOf);
@@ -651,21 +653,22 @@ export function StepList({ task, selected = "", onSelect, labelOf: labelOfProp, 
   const home = new Map(groups?.list.flatMap((g) => g.nodes.map((n) => [n.id, g] as const)));
   const drawn = new Set<string>();
   const place = new Map(steps.map((n, i) => [n.id, i]));
+  const tools = groups ? (
+    <div className="tk-steps-tools" role="group" aria-label="Steps">
+      <FocusActive
+        task={task}
+        agentOf={stepAgent}
+        onFocus={(id) => {
+          groups.reveal(id);
+          setGoal({ id });
+        }}
+      />
+      <GroupMenu task={task} groups={groups} />
+    </div>
+  ) : null;
   return (
     <>
-      {groups ? (
-        <div className="tk-steps-tools" role="group" aria-label="Steps">
-          <FocusActive
-            task={task}
-            agentOf={stepAgent}
-            onFocus={(id) => {
-              groups.reveal(id);
-              setGoal({ id });
-            }}
-          />
-          <GroupMenu task={task} groups={groups} />
-        </div>
-      ) : null}
+      {toolsIn ? createPortal(tools, toolsIn) : tools}
       <ol ref={listRef} className="tk-steps" aria-label={"Steps of " + task.title}>
         <li>
           <button

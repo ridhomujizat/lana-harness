@@ -10,8 +10,8 @@
 .cal-banner {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin: 0 var(--gutter) 10px;
+  gap: 8px;
+  margin: 0 var(--gutter) 8px;
   padding: 8px 12px;
   border-radius: var(--r);
   border: 1px solid var(--border);
@@ -28,7 +28,7 @@
   color: var(--amber);
 }
 .cal-banner.info .i {
-  color: var(--accent);
+  color: var(--text-2);
 }
 
 .cal-habits {
@@ -36,7 +36,7 @@
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  padding: 0 var(--gutter) 10px;
+  padding: 0 var(--gutter) 8px;
 }
 .cal-habits-k {
   font-size: var(--fs-xs);
@@ -48,9 +48,9 @@
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 12px;
   border-radius: var(--r-full);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   background: var(--surface);
   font-size: var(--fs-sm);
   color: var(--text-2);
@@ -60,7 +60,7 @@
     border-color var(--dur);
 }
 .cal-habit:hover {
-  border-color: var(--border-strong);
+  background: var(--surface-2);
 }
 .cal-habit.on {
   background: var(--green-soft);
@@ -87,7 +87,7 @@
   flex: 1;
 }
 .cal-label {
-  font-size: 15px;
+  font-size: var(--fs-md);
   font-weight: 600;
   margin: 0 4px;
   letter-spacing: -0.01em;
@@ -98,9 +98,12 @@
   padding: 0 6px;
   border-radius: var(--r-full);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--text);
   font-size: var(--fs-2xs);
   line-height: 18px;
+}
+.cal-nav {
+  display: flex;
 }
 .cal-new {
   display: inline-flex;
@@ -127,6 +130,31 @@
 }
 
 /* ---------- gr8r calendar (ported) ---------- */
+/* The grid lines run to the page edges, but the first and the last day keep
+   the page gutter, so the cards line up with the title and the New button.
+   Both outer columns are wider by that extra room: every day has one width. */
+@media (min-width: 761px) {
+  .cal-h,
+  .cal-g,
+  .week {
+    --cal-in: 8px;
+    --cal-extra: calc(var(--gutter) - var(--cal-in));
+    --cal-day: calc((100% - 2 * var(--cal-extra)) / 7);
+    --cal-cols: calc(var(--cal-day) + var(--cal-extra)) repeat(5, minmax(0, 1fr)) calc(var(--cal-day) + var(--cal-extra));
+  }
+  .cal-h div:first-child,
+  .cday:nth-child(7n + 1),
+  .wcol:first-child > * {
+    padding-left: var(--gutter);
+  }
+  .cday:nth-child(7n),
+  .wcol:last-child > * {
+    padding-right: var(--gutter);
+  }
+  .cday:nth-child(7n) .add {
+    right: var(--gutter);
+  }
+}
 .cal {
   display: flex;
   flex-direction: column;
@@ -135,28 +163,28 @@
 }
 .cal-h {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: var(--cal-cols, repeat(7, minmax(0, 1fr)));
   border-bottom: 1px solid var(--border);
 }
 .cal-h div {
-  padding: 8px 10px;
+  padding: 8px;
   font-size: var(--fs-xs);
   color: var(--text-3);
   font-weight: 500;
 }
 .cal-g {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: var(--cal-cols, repeat(7, minmax(0, 1fr)));
   grid-auto-rows: minmax(112px, 1fr);
   flex: 1;
 }
 .cday {
   border-right: 1px solid var(--divider);
   border-bottom: 1px solid var(--divider);
-  padding: 6px;
+  padding: 6px 8px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
   transition: background var(--dur);
   position: relative;
@@ -208,10 +236,10 @@
 .cev {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 22px;
   padding: 0 6px;
-  border-radius: 5px;
+  border-radius: var(--r-xs);
   font-size: var(--fs-xs);
   background: color-mix(in srgb, var(--c) 11%, var(--surface));
   color: var(--text);
@@ -251,10 +279,10 @@
   font-size: 7.5px;
 }
 .cev-t {
-  font-size: 11px;
+  font-size: var(--fs-2xs);
 }
 .cev-streak {
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   color: var(--text-2);
 }
 .cmore {
@@ -271,7 +299,7 @@
 }
 .week {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: var(--cal-cols, repeat(7, minmax(0, 1fr)));
   flex: 1;
   min-height: 0;
 }
@@ -285,10 +313,10 @@
   border-right: 0;
 }
 .wcol-h {
-  padding: 10px;
+  padding: 12px 8px;
   border-bottom: 1px solid var(--border);
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
 }
 .wcol-h .sp {
@@ -301,10 +329,13 @@
   letter-spacing: -0.02em;
 }
 .wcol-h.today .n {
-  color: var(--accent);
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 .wcol-d {
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 .wcol-b {
   padding: 8px;
@@ -321,9 +352,9 @@
 .wcol-all {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   padding-bottom: 6px;
-  border-bottom: 1px dashed var(--divider);
+  border-bottom: 1px solid var(--divider);
 }
 .wcol-empty {
   font-size: var(--fs-2xs);
@@ -332,14 +363,14 @@
 }
 .wcard {
   border-radius: var(--r-sm);
-  padding: 7px 8px;
+  padding: 6px 8px;
   border: 1px solid var(--border);
   background: var(--surface);
   font-size: var(--fs-sm);
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   text-align: left;
   width: 100%;
   min-width: 0;
@@ -350,7 +381,7 @@
 }
 .wcard .t {
   display: flex;
-  gap: 7px;
+  gap: 8px;
   align-items: baseline;
   font-weight: 500;
   line-height: 1.3;
@@ -405,12 +436,12 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  padding: 1px 7px;
+  padding: 1px 8px;
   gap: 0;
 }
 .wcard.compact .t {
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   width: 100%;
 }
 .wcard.compact .t .pdot {
@@ -535,14 +566,14 @@
 .cday-slot .wcard {
   height: 100%;
   overflow: hidden;
-  padding: 3px 7px;
+  padding: 2px 8px;
   gap: 1px;
   box-shadow: var(--shadow-sm);
 }
 /* A one-line card at the 22px minimum slot: the row padding is trimmed so the
    line (dot, title, time) stays centred and is not clipped. */
 .cday-slot .wcard.compact {
-  padding: 1px 7px;
+  padding: 1px 8px;
   gap: 0;
 }
 .cday-slot .wcard.compact .t {
@@ -551,14 +582,14 @@
 /* The opened (and the keyboard-focused) card rings inside its own box, so the
    ring can never cover a neighbour in the stacked day layout. */
 .cday-slot .wcard.sel {
-  box-shadow: var(--shadow-sm), inset 0 0 0 2px var(--c, var(--accent));
+  box-shadow: var(--shadow-sm), inset 0 0 0 2px var(--c, var(--accent-ink));
 }
 .cday-slot .wcard:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 .cday-all-b .cev.sel {
-  box-shadow: inset 0 0 0 2px var(--c, var(--accent));
+  box-shadow: inset 0 0 0 2px var(--c, var(--accent-ink));
 }
 
 /* ---------- agenda ---------- */
@@ -566,7 +597,7 @@
   padding: 8px var(--gutter) 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 .cag-day {
   display: flex;
@@ -584,7 +615,7 @@
   border-bottom: 1px solid var(--divider);
 }
 .cag-h.today {
-  color: var(--accent);
+  color: var(--text);
 }
 .cag-day.missed .cag-h {
   color: var(--red);
@@ -592,7 +623,7 @@
 .cag-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 36px;
   padding: 4px 8px;
   border-radius: var(--r-sm);
@@ -628,73 +659,6 @@
   padding: 24px 0;
 }
 
-/* ---------- popover ---------- */
-.cpop {
-  padding: 0;
-}
-.cpop-h {
-  display: flex;
-  gap: 10px;
-  padding: 12px 12px 8px;
-  align-items: flex-start;
-}
-.cpop-ico {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--r-sm);
-  display: grid;
-  place-items: center;
-  background: color-mix(in srgb, var(--c) 14%, var(--surface));
-  color: var(--c);
-  flex-shrink: 0;
-}
-.cpop-t {
-  font-weight: 600;
-  font-size: var(--fs-md);
-  line-height: 1.3;
-  word-break: break-word;
-}
-.cpop-t.done {
-  text-decoration: line-through;
-  color: var(--text-3);
-}
-.cpop-w {
-  font-size: var(--fs-xs);
-  color: var(--text-2);
-  margin-top: 2px;
-}
-.cpop-b {
-  padding: 0 12px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.cpop-tags {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-.cpop-line {
-  margin: 0;
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  font-size: var(--fs-sm);
-  min-width: 0;
-}
-.cpop-line > .i {
-  color: var(--text-3);
-  flex-shrink: 0;
-}
-.cpop-line .av {
-  --sz: 16px;
-  font-size: 7.5px;
-}
-.cpop-acts {
-  border-top: 1px solid var(--divider);
-  padding: 4px;
-}
-
 /* ---------- item editor ---------- */
 .cform .modal-b {
   display: flex;
@@ -706,7 +670,7 @@
 }
 .cform-row {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   align-items: flex-start;
   flex-wrap: wrap;
 }
@@ -719,10 +683,9 @@
   gap: 8px;
 }
 .cform-action {
-  padding: 10px;
+  padding: 12px;
   border-radius: var(--r);
   background: var(--sunken);
-  border: 1px solid var(--divider);
 }
 .cform-err {
   color: var(--red);
@@ -743,7 +706,7 @@
   width: 34px;
   height: 30px;
   border-radius: var(--r-sm);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   background: var(--surface);
   font-size: var(--fs-xs);
   color: var(--text-2);
@@ -778,8 +741,8 @@
 .cset-sec {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 0;
+  gap: 8px;
+  padding: 16px 0;
   border-bottom: 1px solid var(--divider);
 }
 .cset-sec:last-child {
@@ -792,12 +755,14 @@
 .cset-line {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+}
+.cal-note {
+  margin: 0;
 }
 .cset-time {
   width: 110px;
 }
-/* ---------- phones ---------- */
 .cal-mday {
   display: none;
 }
@@ -820,7 +785,7 @@
   }
   .cal-banner {
     font-size: var(--fs-xs);
-    padding: 6px 10px;
+    padding: 6px 12px;
     gap: 8px;
   }
   .cal-habits {
@@ -866,7 +831,7 @@
     grid-auto-rows: minmax(64px, auto);
   }
   .cday {
-    padding: 4px 3px;
+    padding: 4px 4px;
     gap: 2px;
     cursor: pointer;
   }
@@ -884,7 +849,7 @@
     min-height: 6px;
     padding: 0;
     border: 0;
-    border-radius: 3px;
+    border-radius: var(--r-xs);
     background: var(--c);
     pointer-events: none;
   }
@@ -895,14 +860,14 @@
     opacity: 0.35;
   }
   .cal-g .cmore {
-    font-size: 10px;
+    font-size: var(--fs-2xs);
     padding: 0;
     text-align: center;
     pointer-events: none;
   }
   .cal-mday {
     display: block;
-    padding: 10px var(--gutter) 24px;
+    padding: 8px var(--gutter) 24px;
   }
   .cal-mday .cag-h .sp {
     flex: 1;
@@ -948,14 +913,14 @@
     padding: 8px var(--gutter);
     position: sticky;
     top: 0;
-    background: var(--bg);
+    background: var(--sunken);
     z-index: 1;
   }
   .wcol-h .n {
     font-size: var(--fs-lg);
   }
   .wcol-b {
-    padding: 6px var(--gutter) 10px;
+    padding: 6px var(--gutter) 8px;
     overflow: visible;
   }
   .wcol-empty {
@@ -986,7 +951,7 @@
     width: 100%;
   }
   .cdr-bar {
-    padding: 10px 16px calc(10px + var(--safe-bottom));
+    padding: 12px 16px calc(10px + var(--safe-bottom));
   }
   .cdr-kind {
     max-width: 50vw;
@@ -1011,7 +976,7 @@
   color: var(--text-2);
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   height: 30px;
   margin: 0;
 }
@@ -1030,8 +995,11 @@
 .drawer.full .cdr-kv {
   grid-template-columns: 112px minmax(0, 1fr) 112px minmax(0, 1fr);
 }
+.cdr-inline {
+  gap: 6px;
+}
 .cdr-kind {
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 .cdr-kind .pdot {
   background: var(--c);
@@ -1069,7 +1037,7 @@
   resize: vertical;
 }
 .cdr-hint {
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   font-size: var(--fs-sm);
 }
 .cdr-open {
@@ -1077,25 +1045,28 @@
   font-size: var(--fs-xs);
 }
 .cdr .act-line time {
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 .cal-body .sel {
   box-shadow:
     0 0 0 2px var(--surface),
-    0 0 0 3.5px var(--c, var(--accent));
+    0 0 0 3.5px var(--c, var(--accent-ink));
 }
 .cdr button.link,
 .cdr a.link {
   background: none;
   border: 0;
   padding: 0;
-  color: var(--accent);
+  color: var(--text);
   font: inherit;
   font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
   cursor: pointer;
 }
 .cdr .link:hover {
-  text-decoration: underline;
+  text-decoration-color: currentColor;
 }
 .cdr textarea.ttl-edit {
   field-sizing: content;
@@ -1132,10 +1103,10 @@
   font-size: var(--fs-xs);
 }
 .cdr-action {
-  margin-top: 10px;
+  margin-top: 8px;
 }
 .cdr-series {
-  margin-top: 10px;
+  margin-top: 8px;
 }
 .cdr-notes-ro {
   margin: 0;
@@ -1149,20 +1120,19 @@
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 10px 24px;
+  padding: 12px 24px;
   display: flex;
   align-items: center;
   gap: 8px;
   background: var(--surface);
   border-top: 1px solid var(--border);
-  box-shadow: 0 -8px 24px -18px rgba(0, 0, 0, 0.35);
   font-size: var(--fs-sm);
   z-index: 3;
   animation: riseIn 0.2s var(--ease) both;
 }
 .drawer.full .cdr-bar {
-  padding: 10px 48px;
-  border-radius: 0 0 12px 12px;
+  padding: 12px 48px;
+  border-radius: 0 0 var(--r-xl) var(--r-xl);
 }
 .cdr:has(.cdr-bar) .drawer-b {
   padding-bottom: 80px;

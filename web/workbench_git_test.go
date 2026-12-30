@@ -234,7 +234,6 @@ func TestWorkbenchGitDiffTreeSearch(t *testing.T) {
 	gitRun(t, repo, "commit", "-m", "add a")
 	gitWriteFile(t, filepath.Join(repo, "a.txt"), []byte("one\nTWO\n"))
 
-	// Diff.
 	target := gitTarget("/v1/workbench/git/diff", map[string]string{"worktree": repo, "path": "a.txt", "scope": "uncommitted"})
 	rr := gitGet(s, cookie, target)
 	if rr.Code != http.StatusOK {
@@ -248,7 +247,6 @@ func TestWorkbenchGitDiffTreeSearch(t *testing.T) {
 		t.Fatalf("diff = %+v", diff)
 	}
 
-	// Tree.
 	target = gitTarget("/v1/workbench/git/tree", map[string]string{"worktree": repo})
 	rr = gitGet(s, cookie, target)
 	if rr.Code != http.StatusOK {
@@ -271,7 +269,6 @@ func TestWorkbenchGitDiffTreeSearch(t *testing.T) {
 		t.Fatalf("tree = %+v", tree.Entries)
 	}
 
-	// Search.
 	target = gitTarget("/v1/workbench/git/search", map[string]string{"worktree": repo, "q": "a.txt"})
 	rr = gitGet(s, cookie, target)
 	if rr.Code != http.StatusOK {

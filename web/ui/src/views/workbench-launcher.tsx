@@ -1119,7 +1119,7 @@ function LauncherDialog({
       return (
         <div key={row.key} {...rowProps(row)}>
           <span className={"wbl-tile wbl-tile-" + row.program}>
-            {row.program === "shell" ? <Ic name={p.icon} size={15} /> : <AgentLogo agent={row.program} size={17} />}
+            {row.program === "shell" ? <Ic name={p.icon} size={16} /> : <AgentLogo agent={row.program} size={17} />}
           </span>
           <span className="wbl-text">
             <span className="wbl-label">{p.label}</span>
@@ -1169,7 +1169,7 @@ function LauncherDialog({
       return (
         <div key={row.key} {...rowProps(row)}>
           <span className="wbl-tile wbl-tile-folder" style={f.color ? { color: f.color } : undefined}>
-            <Ic name="folder-git-2" size={15} />
+            <Ic name="folder-git-2" size={16} />
           </span>
           <span className="wbl-text">
             <span className="wbl-label">{f.label}</span>
@@ -1193,7 +1193,7 @@ function LauncherDialog({
           onClick={entry ? () => openBrowse(row.path) : props.onClick}
         >
           <span className="wbl-tile wbl-tile-folder" style={f.color ? { color: f.color } : undefined}>
-            {f.git ? <Ic name="folder-git-2" size={15} /> : <Ic name="folder" size={15} />}
+            {f.git ? <Ic name="folder-git-2" size={16} /> : <Ic name="folder" size={16} />}
           </span>
           <span className="wbl-text">
             <span className="wbl-label">{typed ? f.label + "/" : f.label}</span>
@@ -1238,13 +1238,13 @@ function LauncherDialog({
         <div key={row.key} {...rowProps(row)}>
           <span className={"wbl-tile" + (row.kind === "browse-use" || row.kind === "path-use" ? " wbl-tile-use" : "")}>
             {row.kind === "browse-use" || row.kind === "path-use" ? (
-              <Ic name="check" size={15} />
+              <Ic name="check" size={16} />
             ) : row.kind === "browse-up" ? (
-              <Ic name="corner-left-up" size={15} />
+              <Ic name="corner-left-up" size={16} />
             ) : row.kind === "browse" ? (
-              <Ic name="folder-search" size={15} />
+              <Ic name="folder-search" size={16} />
             ) : (
-              <Ic name="text-cursor-input" size={15} />
+              <Ic name="text-cursor-input" size={16} />
             )}
           </span>
           <span className="wbl-text">
@@ -1260,7 +1260,7 @@ function LauncherDialog({
       return (
         <div key={row.key} {...rowProps(row)}>
           <span className="wbl-tile">
-            <Ic name={all ? "folder-git-2" : "plus"} size={15} />
+            <Ic name={all ? "folder-git-2" : "plus"} size={16} />
           </span>
           <span className="wbl-text">
             <span className="wbl-label">{all ? "All worktrees…" : "New worktree…"}</span>
@@ -1278,7 +1278,7 @@ function LauncherDialog({
     return (
       <div key={row.key} {...rowProps(row)}>
         <span className="wbl-tile">
-          {shownAgent(s) ? <AgentLogo agent={shownAgent(s)} size={17} /> : <Ic name="terminal" size={15} />}
+          {shownAgent(s) ? <AgentLogo agent={shownAgent(s)} size={17} /> : <Ic name="square-terminal" size={16} />}
         </span>
         <span className="wbl-text">
           <span className="wbl-label">{sessionTitle(s)}</span>
@@ -1320,7 +1320,7 @@ function LauncherDialog({
             aria-expanded={deviceMenuOpen}
             onClick={() => setDeviceMenuOpen((o) => !o)}
           >
-            <Ic name="laptop" size={13} />
+            <Ic name="laptop" size={14} />
             <span className="wbl-chip-label">{"on " + targetName}</span>
             <Ic name="chevron-down" size={12} />
           </button>
@@ -1335,8 +1335,8 @@ function LauncherDialog({
             data-tip="Target device"
             onClick={() => setDeviceMenuOpen((o) => !o)}
           >
-            <Ic name="laptop" size={13} />
-            <Ic name="chevron-down" size={11} />
+            <Ic name="laptop" size={14} />
+            <Ic name="chevron-down" size={12} />
           </button>
         )}
         {deviceMenuOpen ? (
@@ -1377,16 +1377,16 @@ function LauncherDialog({
   const crumbs = browse ? browse.display.split("/").filter(Boolean) : [];
   const header = fixedFolder && !space ? (
     <>
-      <Ic name="terminal" size={16} className="wbl-input-ic" />
+      <Ic name="square-terminal" size={16} className="wbl-input-ic" />
       <span className="wbl-in is-fixed">{"Start in " + folderLabel}</span>
     </>
   ) : !space ? (
     <>
-      <Ic name="terminal" size={16} className="wbl-input-ic" />
+      <Ic name="square-terminal" size={16} className="wbl-input-ic" />
       <span className="wbl-in">New terminal in</span>
       <button type="button" className="wbl-folder-chip" onClick={focusFolders} aria-label={"Folder: " + folderLabel}>
         <span style={folder?.color ? { color: folder.color } : undefined}>
-          <Ic name="folder-git-2" size={13} />
+          <Ic name="folder-git-2" size={14} />
         </span>
         <span className="wbl-chip-label">{folderLabel}</span>
         <Ic name="chevron-down" size={12} />
@@ -1400,7 +1400,7 @@ function LauncherDialog({
       <span className="wbl-crumbs" aria-label={"Folder: " + (browse?.display ?? "~")}>
         {crumbs.map((c, i) => (
           <span key={i} className={"wbl-crumb" + (i === crumbs.length - 1 ? " is-last" : "")}>
-            {i ? <Ic name="chevron-right" size={11} /> : null}
+            {i ? <Ic name="chevron-right" size={12} /> : null}
             {c}
           </span>
         ))}
@@ -1418,7 +1418,7 @@ function LauncherDialog({
         aria-label={"Folder: " + folderLabel}
         aria-expanded={view === "folders"}
       >
-        <Ic name="folder-git-2" size={13} />
+        <Ic name="folder-git-2" size={14} />
         <span className="wbl-chip-label">{folderLabel}</span>
         <Ic name={view === "folders" ? "chevron-up" : "chevron-down"} size={12} />
       </button>
@@ -1543,7 +1543,7 @@ function LauncherDialog({
             pathNow?.list && pathUpDisplay ? (
               <div className="wbl-group-h">
                 <button type="button" className="wbl-group-back" aria-label={"Up to " + pathUpDisplay} onClick={goUpPath}>
-                  <Ic name="chevron-left" size={12} />
+                  <Ic name="arrow-left" size={12} />
                   {pathTitle}
                 </button>
               </div>

@@ -87,7 +87,7 @@ export function IconPicker({ value, onPick, device, label = "Icons", clearLabel 
             aria-pressed={name === value}
             onClick={() => onPick(name)}
           >
-            <Ic name={name} size={17} />
+            <Ic name={name} size={16} />
           </button>
         ))}
       </div>

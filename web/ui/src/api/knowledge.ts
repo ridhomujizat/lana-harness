@@ -169,13 +169,6 @@ export function getKnowledgePages(
   );
 }
 
-export function getKnowledgePage(path: string, device?: string): Promise<KnowledgePageDoc> {
-  return request<KnowledgePageDoc>(
-    "GET",
-    devicePath(device, "/v1/knowledge/page?path=" + encodeURIComponent(path))
-  );
-}
-
 /* Spec 46 API-DKN-006: a pending proposal to an agent domain, or a skill an
    agent proposed. owner_turn is false when the item did not come from a turn
    the owner started; those wait for the owner (REQ-DKN-032). */

@@ -23,7 +23,7 @@
   gap: 6px;
   flex: none;
   margin: 0;
-  padding: 8px 10px;
+  padding: 8px 12px;
   color: var(--text-3);
 }
 .mp-search input {
@@ -83,7 +83,7 @@
 .mp-count {
   font-weight: 500;
   letter-spacing: 0;
-  color: var(--text-4, var(--text-3));
+  color: var(--text-4);
 }
 .mi.mp-opt {
   min-height: 34px;
@@ -131,7 +131,7 @@
 }
 .mp-panel .tag {
   flex: none;
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: var(--r-sm);
   background: var(--surface-2);
   color: var(--text-3);
@@ -140,7 +140,7 @@
 }
 .mp-empty {
   margin: 0;
-  padding: 10px 12px;
+  padding: 8px 12px;
   color: var(--text-3);
   font-size: var(--fs-xs);
 }
@@ -196,11 +196,11 @@
     max-height: none;
   }
   .pop .mp-search {
-    padding: 10px 12px;
+    padding: 8px 12px;
   }
   .mp-search input {
     min-height: 32px;
-    font-size: 16px;
+    font-size: var(--fs-lg);
   }
   .mp-clear {
     width: 40px;

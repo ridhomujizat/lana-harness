@@ -1,8 +1,7 @@
 import { AgentFiles } from "./message-files";
-import { Fragment, useCallback, useMemo, useState } from "react";
+import { Fragment, useMemo } from "react";
 import { DiscussionThread, NotesTag, SummaryButton } from "./discussion";
 import { displayLabel } from "./agent-label";
-import type { Dispatch, KeyboardEvent as ReactKeyboardEvent, SetStateAction } from "react";
 import type { RoomRow } from "../api/rooms";
 import type { SessionEvent } from "../api/sessions";
 import { Markdown } from "../lib/markdown";
@@ -591,118 +590,6 @@ export function RoomGroup({ turn, room, faces, sessionId = "", onDirect, onMemor
       ) : null}
     </div>
   );
-}
-
-export interface MentionListProps {
-  names: string[];
-  active: number;
-  onPick: (name: string) => void;
-}
-
-export function MentionList({ names, active, onPick }: MentionListProps) {
-  return (
-    <div className="room-mention-list" role="listbox" aria-label="Mention an agent">
-      {names.map((name, index) => (
-        <button
-          key={name}
-          type="button"
-          role="option"
-          aria-selected={index === active}
-          tabIndex={-1}
-          className={"room-mention-option" + (index === active ? " is-active" : "")}
-          onMouseDown={(event) => {
-            event.preventDefault();
-            onPick(name);
-          }}
-        >
-          {"@" + name}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-export interface Mentions {
-  open: boolean;
-  matches: string[];
-  index: number;
-  insert: (name: string) => void;
-  reset: () => void;
-  onKeyDown: (event: ReactKeyboardEvent<HTMLTextAreaElement>) => boolean;
-}
-
-/* REQ-ROOM-008: typing "@" at the start of the draft opens the member listbox
-   and the arrow keys, Enter and Escape pick or close it. A pick replaces an
-   existing leading mention. */
-export function useMentions(
-  draft: string,
-  setDraft: Dispatch<SetStateAction<string>>,
-  names: string[]
-): Mentions {
-  const [index, setIndex] = useState(0);
-  const [dismissed, setDismissed] = useState(false);
-  const match = /^@(\S*)$/.exec(draft);
-  const prefix = match ? match[1] || "" : null;
-  const matches = useMemo(
-    () =>
-      prefix === null
-        ? []
-        : names.filter((name) =>
-            name.toLowerCase().startsWith(prefix.toLowerCase())
-          ),
-    [names, prefix]
-  );
-  const open = matches.length > 0 && !dismissed;
-  const active = matches.length > 0 ? Math.min(index, matches.length - 1) : 0;
-
-  const insert = useCallback(
-    (name: string) => {
-      setDraft((current) => "@" + name + " " + current.replace(/^@\S*\s?/, ""));
-      setDismissed(true);
-      setIndex(0);
-    },
-    [setDraft]
-  );
-
-  const reset = useCallback(() => {
-    setDismissed(false);
-    setIndex(0);
-  }, []);
-
-  const onKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-      if (!open) {
-        return false;
-      }
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        setIndex((current) => (current + 1) % matches.length);
-        return true;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        setIndex((current) => (current - 1 + matches.length) % matches.length);
-        return true;
-      }
-      if (event.key === "Enter") {
-        event.preventDefault();
-        const pick = matches[active] || matches[0];
-        if (pick) {
-          insert(pick);
-        }
-        return true;
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setDismissed(true);
-        return true;
-      }
-      return false;
-    },
-    [open, matches, active, insert]
-  );
-
-  return { open, matches, index: active, insert, reset, onKeyDown };
 }
 
 /* Group rooms: the agent's own turn that made a reply, built from its

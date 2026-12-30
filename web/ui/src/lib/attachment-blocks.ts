@@ -112,9 +112,7 @@ export function isAttachmentBlock(block: unknown): boolean {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Labels                                                             */
-/* ------------------------------------------------------------------ */
+/* Labels */
 
 export type FileFamily = "doc" | "pdf" | "data" | "image" | "code" | "other";
 

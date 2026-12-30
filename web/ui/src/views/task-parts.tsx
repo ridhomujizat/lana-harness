@@ -10,7 +10,7 @@ import { isStale, previewTaskAction, scopeKey, unclearQuestion } from "../api/or
 import type { ActionInput, Impact, PlanImpact, Task, TaskDecision, TaskNode, TaskScope } from "../api/orchestration";
 import { useOnlineDevices } from "../api/devices";
 import { Button, Field, Modal, Skeleton, Textarea, cn } from "../ui/gr8r";
-import { Ic, LanaMark } from "../ui/icons";
+import { Ic, LanaMark, iconSizeFor } from "../ui/icons";
 import { AgentAvatar } from "./agent-avatar";
 import { useAgentLabel } from "./agent-label";
 import { AgentLogo, hasAgentLogo } from "./agent-logo";
@@ -52,16 +52,14 @@ export function useTaskAgentLabel(scope?: TaskScope | null): (name: string) => s
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Circular status glyphs (FigCraft 99C)                               */
-/* ------------------------------------------------------------------ */
+/* Circular status glyphs (FigCraft 99C) */
 
 const GLYPH_TONE: Record<Glyph, string> = {
   empty: "st-todo",
   dashed: "gray",
   half: "st-progress",
   pie: "st-review",
-  alert: "red",
+  alert: "amber",
   check: "st-done",
   cross: "red",
   stop: "gray",
@@ -150,9 +148,7 @@ export function StageGlyph({
   return <StatusGlyph glyph={stageGlyph(stageKind(stage))} size={size} className={className} />;
 }
 
-/* ------------------------------------------------------------------ */
-/* Agent logos and avatars                                             */
-/* ------------------------------------------------------------------ */
+/* Agent logos and avatars */
 
 const TOOL_LOGO: [RegExp, string][] = [
   [/^claude/, "claude"],
@@ -190,30 +186,24 @@ function OmpTile({ size }: { size: number }) {
   const dot = Math.max(2, Math.round(size * 0.18));
   return (
     <span
+      className="tk-omp"
       style={{
-        position: "relative",
-        display: "inline-grid",
-        placeItems: "center",
         width: size,
         height: size,
         borderRadius: Math.round(size * 0.28),
         background: spec.bg,
         color: spec.fg,
         fontSize: Math.round(size * 0.5),
-        fontWeight: 600,
-        lineHeight: 1,
       }}
     >
       {spec.text}
       {spec.accent ? (
         <i
           style={{
-            position: "absolute",
             right: Math.max(1, Math.round(size * 0.12)),
             bottom: Math.max(1, Math.round(size * 0.12)),
             width: dot,
             height: dot,
-            borderRadius: 999,
             background: spec.accent,
           }}
         />
@@ -231,17 +221,14 @@ export function AgentMark({ name, device, size = 20 }: { name: string; device?: 
   if (!clean) {
     return (
       <span className="tk-agent is-empty" style={box} aria-hidden="true">
-        <Ic name="user" size={Math.max(11, Math.round(size * 0.56))} />
+        <Ic name="user" size={iconSizeFor(size * 0.6)} />
       </span>
     );
   }
   if (clean === "You") {
     return (
       <span className="tk-agent is-user" style={box} aria-hidden="true">
-        <span
-          className="av"
-          style={{ "--sz": size + "px", background: "var(--surface-3)", color: "var(--text-2)" } as CSSProperties}
-        >
+        <span className="av" style={{ "--sz": size + "px" } as CSSProperties}>
           OW
         </span>
       </span>
@@ -257,7 +244,7 @@ export function AgentMark({ name, device, size = 20 }: { name: string; device?: 
   if (clean === "Schedule" || clean === "Linked laptop") {
     return (
       <span className="tk-agent is-system" style={box} aria-hidden="true">
-        <Ic name={clean === "Schedule" ? "clock" : "laptop"} size={Math.max(12, Math.round(size * 0.58))} />
+        <Ic name={clean === "Schedule" ? "clock" : "laptop"} size={iconSizeFor(size * 0.6)} />
       </span>
     );
   }
@@ -366,9 +353,7 @@ export function MidCut({ value, className }: { value: string; className?: string
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* A decision only the owner can make                                  */
-/* ------------------------------------------------------------------ */
+/* A decision only the owner can make */
 
 const APPROVAL: TaskDecision["choices"] = [
   { id: "approve", label: "Approve", detail: "" },
@@ -381,7 +366,6 @@ export function DecisionCard({
   decision,
   labelOf,
   onFiles,
-  plain = false,
 }: {
   feed: TaskFeed;
   task: Task;
@@ -389,8 +373,7 @@ export function DecisionCard({
   labelOf?: (name: string) => string;
   /* Shows the files of the task. */
   onFiles?: () => void;
-  /* Plain under the graph (W7): no tinted box around the question. */
-  plain?: boolean;
+  /* Inside a card of the conversation: no second box around the question. */
 }) {
   const fallbackLabelOf = useTaskAgentLabel(feed.scope);
   const label = labelOf ?? fallbackLabelOf;
@@ -433,9 +416,9 @@ export function DecisionCard({
   };
 
   if (decision.kind === "quota") return <QuotaDecision task={task} feed={feed} decision={decision} />;
-  if (decision.kind === "worker_question") return <QuestionCard task={task} feed={feed} decision={decision} plain={plain} />;
-  if (decision.kind === "stage_assignment") return <StageAssignmentDecision task={task} feed={feed} decision={decision} plain={plain} />;
-  if (decision.kind === "plan_change") return <PlanChangeDecision task={task} feed={feed} decision={decision} plain={plain} />;
+  if (decision.kind === "worker_question") return <QuestionCard task={task} feed={feed} decision={decision} />;
+  if (decision.kind === "stage_assignment") return <StageAssignmentDecision task={task} feed={feed} decision={decision} />;
+  if (decision.kind === "plan_change") return <PlanChangeDecision task={task} feed={feed} decision={decision} />;
   if (isReviewDecision(decision)) return <ReviewDecision task={task} feed={feed} decision={decision} />;
 
   /* A question about one step shows the proof of that step, not what later
@@ -445,7 +428,7 @@ export function DecisionCard({
   const hasStepProof = (task.evidence ?? []).some((item) => item.node_id === decision.node_id);
   const proofStep = failed ? decision.node_id : hasStepProof ? decision.node_id : undefined;
   return (
-    <section className={cn("tk-decision", plain && "is-plain")} aria-label={"Decision: " + decision.title}>
+    <section className="tk-decision" aria-label={"Decision: " + decision.title}>
       <h3>{heading}</h3>
       {reason ? planApproval ? <p className="tk-decision-body">{reason}</p> : <DecisionText text={reason} {...ERROR_FOLD} /> : null}
       <DecisionText text={exact} />
@@ -485,7 +468,6 @@ export function DecisionCard({
               key={choice.id}
               size="sm"
               variant={index === 0 ? "primary" : "secondary"}
-              icon={index === 0 && !asksText ? "check" : undefined}
               className="tk-choice"
               loading={sending === choice.id}
               disabled={Boolean(sending)}
@@ -518,7 +500,7 @@ export function DecisionCard({
 
 /* A worker asks for a decision. A proposed answer goes out with one click, and
    the owner can always write another one. */
-function QuestionCard({ feed, task, decision, plain }: { feed: TaskFeed; task: Task; decision: TaskDecision; plain: boolean }) {
+function QuestionCard({ feed, task, decision }: { feed: TaskFeed; task: Task; decision: TaskDecision }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState("");
   const [error, setError] = useState("");
@@ -537,7 +519,7 @@ function QuestionCard({ feed, task, decision, plain }: { feed: TaskFeed; task: T
   };
   const own = decision.choices.length > 0;
   return (
-    <section className={cn("tk-decision", plain && "is-plain")} aria-label={"Decision: " + decision.title}>
+    <section className="tk-decision" aria-label={"Decision: " + decision.title}>
       <h3>{decision.title}</h3>
       {step ? <p className="tk-decision-quiet">{step.title}</p> : null}
       <DecisionText text={decision.reason} {...ERROR_FOLD} />
@@ -567,9 +549,7 @@ function QuestionCard({ feed, task, decision, plain }: { feed: TaskFeed; task: T
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Preview, then apply                                                 */
-/* ------------------------------------------------------------------ */
+/* Preview, then apply */
 
 function isClean(impact: Impact, taskId: string): boolean {
   return (
@@ -783,7 +763,7 @@ export function ImpactDialog({
       footer={
         <>
           {onBack ? (
-            <Button variant="ghost" icon="chevron-left" disabled={applying} onClick={onBack}>
+            <Button variant="ghost" icon="arrow-left" disabled={applying} onClick={onBack}>
               Back
             </Button>
           ) : null}

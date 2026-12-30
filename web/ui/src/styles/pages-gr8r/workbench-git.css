@@ -1,46 +1,7 @@
 /* Spec 66: Workbench files, git changes and worktrees. Design: FigCraft pages
    "Workbench · Files & Changes" and "Workbench · Worktrees". */
 
-/* ------------------------------------------------------------------ */
-/* Changes button in the tab strip (REQ-WG-060)                        */
-/* ------------------------------------------------------------------ */
-
-.wbg-toggle-sep {
-  width: 1px;
-  height: 16px;
-  margin: 0 2px 0 6px;
-  background: var(--border);
-}
-
-.wbg-toggle {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-3);
-  cursor: pointer;
-}
-
-.wbg-toggle:hover {
-  background: var(--wb-btn-hover);
-  color: var(--text);
-}
-
-.wbg-toggle.is-on {
-  border-color: transparent;
-  background: var(--surface-3);
-  color: var(--text);
-}
-
-.wbg-toggle-lg {
-  height: 32px;
-  padding: 0 9px;
-}
+/* Changes button in the tab strip (REQ-WG-060) */
 
 .wbg-badge {
   display: inline-grid;
@@ -48,17 +9,15 @@
   height: 16px;
   padding: 0 4px;
   place-items: center;
-  border-radius: 5px;
+  border-radius: var(--r-xs);
   background: color-mix(in srgb, var(--violet) 32%, transparent);
   color: color-mix(in srgb, var(--violet) 30%, var(--text));
-  font-size: 10.5px;
-  font-weight: 650;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
   line-height: 1;
 }
 
-/* ------------------------------------------------------------------ */
-/* Panel (REQ-WG-062)                                                  */
-/* ------------------------------------------------------------------ */
+/* Panel (REQ-WG-062) */
 
 .wbg-panel {
   position: relative;
@@ -67,20 +26,19 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  /* The same gaps as the panes (.wb-workspace padding). */
-  margin: 8px 10px 10px 0;
+  /* The same gaps as the panes (.wb-workspace padding), beside them. */
+  margin: 8px 12px 12px 0;
   overflow: hidden;
   border: 1px solid var(--wb-pane-border);
-  border-radius: 14px;
+  border-radius: var(--r-xl);
   background: var(--wb-pane-bg-focused);
   box-shadow: var(--wb-card-shadow);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .wbg-panel .mono,
-.wbg-dialog .mono,
-.wbg-plus-menu .mono {
+.wbg-dialog .mono {
   font-family: var(--mono);
   font-size: 0.94em;
 }
@@ -123,14 +81,14 @@
 }
 
 /* Maximize: the panel takes the whole workspace (like pane zoom). */
-.wb-page.wbg-maxed > .wb-main,
+.wb-page.wbg-maxed .wb-stage > .wb-workspace,
 .wb-page.wbg-maxed > .wb-panel {
   display: none;
 }
 
 .wbg-panel.is-max {
   flex: 1 1 auto;
-  margin-left: 8px;
+  margin-left: 12px;
 }
 
 .wbg-head {
@@ -139,8 +97,8 @@
   align-items: center;
   gap: 4px;
   height: 46px;
-  padding: 0 8px 0 10px;
-  border-bottom: 1px solid var(--border-strong);
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--wb-term-line);
 }
 
 .wbg-body {
@@ -159,9 +117,9 @@
   display: inline-flex;
   flex: none;
   gap: 2px;
-  padding: 3px;
+  padding: 4px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--r);
   background: var(--surface-2);
 }
 
@@ -170,13 +128,13 @@
   align-items: center;
   gap: 6px;
   height: 24px;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-xs);
   background: transparent;
   color: var(--text-3);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -187,28 +145,34 @@
 
 .wbg-seg > button.is-on {
   background: var(--surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-sm);
   color: var(--text);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .wbg-seg > button small {
   color: var(--text-4);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
 }
 
 .wbg-seg-sm > button {
   height: 20px;
   padding: 0 8px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-seg > button.is-on .wbg-badge {
   background: color-mix(in srgb, var(--violet) 40%, transparent);
 }
 
-/* The tab labels stay down to a narrow panel (Workbench UX r2). */
+/* A narrow panel names the open tab only; the others keep their icon. */
+@container wbg-panel (max-width: 600px) {
+  .wbg-panel > .wbg-head > .wbg-tabs > button:not(.is-on) > .wbg-seg-label {
+    display: none;
+  }
+}
+
 @container wbg-panel (max-width: 400px) {
   .wbg-seg-label {
     display: none;
@@ -226,7 +190,7 @@
   height: 28px;
   place-items: center;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text-3);
   cursor: pointer;
@@ -251,16 +215,16 @@
 .wbg-picker {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   max-width: 280px;
   height: 28px;
-  padding: 0 8px 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  padding: 0 8px 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 
@@ -290,9 +254,9 @@
 }
 
 .wbg-wt-dot-lg {
-  width: 11px;
-  height: 11px;
-  margin: 0 3px;
+  width: 12px;
+  height: 12px;
+  margin: 0 2px;
 }
 
 /* Menus drawn by the panel itself. */
@@ -302,11 +266,10 @@
   display: flex;
   flex-direction: column;
   min-width: 300px;
-  padding: 6px;
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  padding: 4px;
+  border-radius: var(--r-lg);
   background: var(--surface);
-  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-pop);
 }
 
 .wbg-picker-menu {
@@ -332,12 +295,12 @@
 .wbg-menu-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   min-height: 34px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text);
   font: inherit;
@@ -370,21 +333,15 @@
 .wbg-menu-text small {
   overflow: hidden;
   color: var(--text-4);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.wbg-menu-check {
-  display: inline-grid;
-  width: 14px;
-  place-items: center;
 }
 
 .wbg-menu-count {
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-amber {
@@ -398,17 +355,8 @@
 
 .wbg-menu-sep {
   height: 1px;
-  margin: 6px -6px;
-  background: var(--border);
-}
-
-.wbg-menu-label {
-  padding: 6px 10px 2px;
-  color: var(--text-4);
-  font-size: 11px;
-  font-weight: 550;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  margin: 4px -4px;
+  background: var(--divider);
 }
 
 .wbg-switch {
@@ -416,7 +364,7 @@
   flex: none;
   width: 30px;
   height: 18px;
-  border-radius: 9px;
+  border-radius: var(--r-full);
   background: var(--surface-3);
 }
 
@@ -447,8 +395,8 @@
   gap: 6px;
   padding: 12px 8px 6px;
   color: var(--text-4);
-  font-size: 11px;
-  font-weight: 550;
+  font-size: var(--fs-2xs);
+  font-weight: 500;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -464,35 +412,47 @@
   align-items: center;
   gap: 8px;
   height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
   background: var(--surface-2);
   color: var(--text-4);
 }
 
-.wbg-filter input {
+.wbg-filter:focus-within {
+  border-color: var(--accent-ink);
+  box-shadow: var(--ring);
+}
+
+/* The box draws the edge and the focus, not the input inside it (the app's
+   input rules in app.css give every input its own). */
+.wbg-filter input,
+.wbg-filter input:hover,
+.wbg-filter input:focus {
   flex: 1 1 auto;
   min-width: 0;
+  height: 100%;
+  padding: 0;
   border: 0;
   outline: 0;
   background: transparent;
+  box-shadow: none;
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .wbg-filter kbd {
   color: var(--text-4);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
 }
 
 .wbg-note {
   margin: 0;
-  padding: 16px;
+  padding: 12px;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .wbg-empty {
@@ -510,18 +470,18 @@
   height: 44px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   background: var(--surface-2);
 }
 
 .wbg-empty b {
   color: var(--text);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .wbg-empty span {
   max-width: 340px;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   line-height: 1.45;
 }
 
@@ -529,15 +489,16 @@
   justify-content: center;
 }
 
-/* ------------------------------------------------------------------ */
-/* List column + viewer (REQ-WG-064..068)                              */
-/* ------------------------------------------------------------------ */
+/* List column + viewer (REQ-WG-064..068) */
 
 .wbg-split {
   display: flex;
   min-height: 0;
 }
 
+/* Every list of the panel: 4px of room around the row's own fill and 8px
+   inside it, so the content starts 12px from the edge, under the header, the
+   branch and the filter. Spaces, files, changes and worktrees share it. */
 .wbg-list {
   display: flex;
   flex: none;
@@ -545,15 +506,15 @@
   gap: 8px;
   width: 268px;
   min-height: 0;
-  padding: 10px 6px 0 10px;
-  border-right: 1px solid var(--border);
+  padding: 8px 12px 0;
+  border-right: 1px solid var(--wb-term-line);
 }
 
 .wbg-rows {
   flex: 1 1 auto;
   min-height: 0;
-  margin: 0 -6px 0 -4px;
-  padding: 0 4px 12px;
+  margin: 0 -8px;
+  padding: 0 0 12px;
   overflow: auto;
 }
 
@@ -565,11 +526,11 @@
   height: 24px;
   padding-right: 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text-2);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -581,7 +542,7 @@
 .wbg-tree-row.is-on {
   background: color-mix(in srgb, var(--violet) 16%, transparent);
   color: var(--text);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .wbg-tree-row .i {
@@ -615,6 +576,11 @@
   color: var(--red);
 }
 
+/* A repository's dot takes the width of a file icon. */
+.wbg-tree-row > .wbg-wt-dot {
+  margin: 0 calc((14px - 8px) / 2);
+}
+
 .wbg-tree-name {
   flex: 1 1 auto;
   min-width: 0;
@@ -626,7 +592,7 @@
 .wbg-hit small {
   overflow: hidden;
   color: var(--text-4);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -641,17 +607,17 @@
 }
 
 .wbg-tree-note {
-  padding: 4px 10px;
+  padding: 4px 8px;
   color: var(--text-4);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-st {
   flex: none;
   width: 14px;
   font-family: var(--mono);
-  font-size: 11.5px;
-  font-weight: 650;
+  font-size: var(--fs-xs);
+  font-weight: 600;
   text-align: center;
 }
 
@@ -676,7 +642,7 @@
   flex: none;
   gap: 6px;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
 }
 
 .wbg-add {
@@ -691,9 +657,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 4px;
+  padding: 0;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 /* A ⌘+clicked folder outside git: its path, cut at the start of the line. */
@@ -715,13 +681,13 @@
   gap: 8px;
   width: 100%;
   height: 28px;
-  padding: 0 6px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text-2);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -737,7 +703,7 @@
 .wbg-commit code {
   color: color-mix(in srgb, var(--violet) 55%, var(--text));
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-commit-msg {
@@ -754,7 +720,7 @@
   min-height: 42px;
   padding: 4px 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r);
   background: transparent;
   color: var(--text);
   font: inherit;
@@ -779,7 +745,7 @@
 
 .wbg-change-name {
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -792,7 +758,7 @@
 .wbg-change-text small {
   overflow: hidden;
   color: var(--text-4);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -800,7 +766,7 @@
 .wbg-bin {
   color: var(--text-4);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
 }
 
 .wbg-row-chev {
@@ -824,8 +790,8 @@
   align-items: center;
   gap: 8px;
   height: 40px;
-  padding: 0 8px 0 14px;
-  border-bottom: 1px solid var(--border);
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--wb-term-line);
   white-space: nowrap;
 }
 
@@ -835,14 +801,14 @@
 }
 
 .wbg-viewer-name {
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .wbg-viewer-dir {
   min-width: 0;
   overflow: hidden;
   color: var(--text-4);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   text-overflow: ellipsis;
 }
 
@@ -859,10 +825,27 @@
   align-items: center;
   gap: 8px;
   height: 30px;
-  padding: 0 8px 0 14px;
-  border-top: 1px solid var(--border);
+  padding: 0 8px 0 12px;
+  border-top: 1px solid var(--wb-term-line);
   color: var(--text-4);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
+}
+
+/* One line: the file's facts give way, the counts and the buttons stay. */
+.wbg-viewer-foot > span {
+  flex: none;
+  white-space: nowrap;
+}
+
+.wbg-viewer-foot > span:first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wbg-viewer-foot > .wb-spacer {
+  flex: 1 1 0;
 }
 
 .wbg-foot-dim {
@@ -883,7 +866,7 @@
   border-collapse: collapse;
   color: var(--wb-term-text);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 19px;
 }
 
@@ -945,7 +928,7 @@ tr.wbg-spacer {
   padding: 0 8px 0 4px !important;
   overflow: hidden;
   color: var(--wb-term-dim);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   text-align: right;
   user-select: none;
   white-space: nowrap;
@@ -977,13 +960,13 @@ tr.wbg-spacer {
 }
 
 .wbg-hunk td {
-  padding: 2px 14px !important;
+  padding: 2px 12px !important;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   background: color-mix(in srgb, var(--violet) 12%, transparent);
   color: color-mix(in srgb, var(--violet) 65%, var(--text));
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-diff-split .wbg-half {
@@ -999,7 +982,7 @@ tr.wbg-spacer {
 }
 
 .wbg-code-view .wbg-code {
-  padding-left: 10px !important;
+  padding-left: 12px !important;
 }
 
 .wbg-g-add {
@@ -1059,16 +1042,14 @@ tr.is-target td {
   color: #1d7a8a;
 }
 
-/* ------------------------------------------------------------------ */
-/* Worktrees tab (REQ-WG-080, 081)                                     */
-/* ------------------------------------------------------------------ */
+/* Worktrees tab (REQ-WG-080, 081) */
 
 .wbg-wt {
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-height: 0;
-  padding: 10px 10px 0;
+  padding: 8px 12px 0;
 }
 
 .wbg-wt-bar {
@@ -1085,16 +1066,31 @@ tr.is-target td {
   margin-left: auto;
 }
 
+/* A narrow panel: the filter and the button keep the first row. */
+@container wbg-panel (max-width: 560px) {
+  .wbg-wt-bar {
+    flex-wrap: wrap;
+  }
+
+  .wbg-wt-bar .wbg-filter {
+    flex-basis: 160px;
+  }
+
+  .wbg-wt-bar .wbg-seg {
+    order: 1;
+  }
+}
+
 .wbg-banner {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 40px;
-  padding: 5px 6px 5px 12px;
+  padding: 4px 6px 4px 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--r);
   background: var(--surface-2);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .wbg-banner > span {
@@ -1121,17 +1117,17 @@ tr.is-target td {
 }
 
 .wbg-wt-list {
-  margin: 0 -10px;
-  padding: 0 6px 16px;
+  margin: 0 -12px;
+  padding: 0 4px 16px;
 }
 
 .wbg-wt-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 46px;
   padding: 4px 8px;
-  border-radius: 8px;
+  border-radius: var(--r);
 }
 
 .wbg-wt-row:hover {
@@ -1141,6 +1137,12 @@ tr.is-target td {
 .wbg-wt-row > .i {
   flex: none;
   color: var(--text-3);
+}
+
+/* The dot, the folder and the checkbox share one 16px column. */
+.wbg-wt-row > .check {
+  width: 16px;
+  height: 16px;
 }
 
 .wbg-wt-row.is-dim {
@@ -1163,7 +1165,7 @@ tr.is-target td {
 }
 
 .wbg-wt-line b {
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .wbg-wt-text small {
@@ -1172,7 +1174,7 @@ tr.is-target td {
   gap: 4px;
   overflow: hidden;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1181,10 +1183,10 @@ tr.is-target td {
   display: inline-flex;
   align-items: center;
   height: 18px;
-  padding: 0 7px;
-  border-radius: 9px;
-  font-size: 11px;
-  font-weight: 550;
+  padding: 0 8px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -1221,7 +1223,7 @@ tr.is-target td {
 .wbg-wt-age {
   flex: none;
   color: var(--text-4);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-wt-actions {
@@ -1246,7 +1248,7 @@ tr.is-target td {
   background: transparent;
   color: var(--violet);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   letter-spacing: 0;
   text-transform: none;
@@ -1259,13 +1261,11 @@ tr.is-target td {
 }
 
 .wbg-more {
-  margin: 4px 0 0 38px;
-  font-size: 12px;
+  margin: 4px 0 0 calc(8px + 16px + 8px);
+  font-size: var(--fs-xs);
 }
 
-/* ------------------------------------------------------------------ */
-/* Dialogs (REQ-WG-082..085)                                           */
-/* ------------------------------------------------------------------ */
+/* Dialogs (REQ-WG-082..085) */
 
 .wbg-dialog {
   width: min(600px, calc(100vw - 32px));
@@ -1274,7 +1274,7 @@ tr.is-target td {
 .wbg-form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .wbg-form > .wbg-seg {
@@ -1289,21 +1289,21 @@ tr.is-target td {
 
 .wbg-field > span:first-child {
   color: var(--text-2);
-  font-size: 12px;
-  font-weight: 550;
+  font-size: var(--fs-xs);
+  font-weight: 500;
 }
 
 .wbg-field small,
 .wbg-check small {
   color: var(--text-4);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-row2 {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .wbg-row2 > .wbg-field {
@@ -1314,20 +1314,20 @@ tr.is-target td {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 
 .wbg-cmd {
   margin: 0;
-  padding: 10px 12px;
+  padding: 8px 12px;
   overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--r);
   background: var(--surface-2);
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   line-height: 1.6;
   white-space: pre;
 }
@@ -1335,13 +1335,13 @@ tr.is-target td {
 .wbg-error {
   margin: 0;
   color: var(--red);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .wbg-warn {
   margin: 0;
   color: var(--amber);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-style: normal;
 }
 
@@ -1355,16 +1355,16 @@ tr.is-target td {
   max-height: 360px;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
 }
 
 .wbg-table-head,
 .wbg-table-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--border);
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--divider);
 }
 
 .wbg-table-head {
@@ -1373,7 +1373,7 @@ tr.is-target td {
   z-index: 1;
   background: var(--surface);
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-table-row:last-child {
@@ -1389,7 +1389,7 @@ tr.is-target td {
 }
 
 .wbg-table .wbg-more {
-  margin: 8px 14px;
+  margin: 8px 16px;
 }
 
 .wbg-move-to {
@@ -1402,9 +1402,9 @@ tr.is-target td {
 .wbg-danger-box {
   display: flex;
   gap: 12px;
-  padding: 12px 14px;
+  padding: 12px 16px;
   border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   background: color-mix(in srgb, var(--amber) 10%, transparent);
   color: var(--amber);
 }
@@ -1412,8 +1412,8 @@ tr.is-target td {
 .wbg-danger-box > div {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  font-size: 12.5px;
+  gap: 4px;
+  font-size: var(--fs-sm);
 }
 
 .wbg-danger-box b {
@@ -1424,9 +1424,7 @@ tr.is-target td {
   color: var(--text-4);
 }
 
-/* ------------------------------------------------------------------ */
-/* Worktree per session (REQ-WG-071..076)                              */
-/* ------------------------------------------------------------------ */
+/* Worktree per session (REQ-WG-071..076) */
 
 .wbg-pane-chip {
   display: inline-flex;
@@ -1437,10 +1435,10 @@ tr.is-target td {
   height: 20px;
   padding: 0 8px;
   border: 1px solid var(--wb-term-line);
-  border-radius: 10px;
+  border-radius: var(--r-full);
   color: var(--wb-term-text);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-pane-chip-label {
@@ -1452,16 +1450,16 @@ tr.is-target td {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 20px;
   padding: 0 8px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--r-full);
   background: color-mix(in srgb, var(--amber) 18%, transparent);
   color: var(--amber);
   font: inherit;
-  font-size: 11.5px;
-  font-weight: 550;
+  font-size: var(--fs-xs);
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -1486,22 +1484,6 @@ tr.is-target td {
   }
 }
 
-.wbg-space-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.wbg-dots {
-  display: inline-flex;
-  gap: 2px;
-}
-
-.wbg-dots .wbg-wt-dot {
-  width: 7px;
-  height: 7px;
-}
-
 .wbg-tab-card {
   position: fixed;
   z-index: 60;
@@ -1509,18 +1491,17 @@ tr.is-target td {
   flex-direction: column;
   gap: 8px;
   min-width: 280px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  padding: 8px 12px;
+  border-radius: var(--r-lg);
   background: var(--surface);
-  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-pop);
   pointer-events: none;
 }
 
 .wbg-tab-card-head {
   color: var(--text-3);
-  font-size: 12px;
-  font-weight: 550;
+  font-size: var(--fs-xs);
+  font-weight: 500;
 }
 
 .wbg-tab-card-row {
@@ -1528,80 +1509,41 @@ tr.is-target td {
   grid-template-columns: 10px 140px 1fr;
   align-items: baseline;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-tab-card-items {
   display: flex;
   flex-direction: column;
   color: var(--text-3);
-  font-size: 11.5px;
-}
-
-/* "+" and "⌄": two buttons side by side with a thin divider. */
-.wbg-plus-group {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-}
-
-.wbg-plus-group > .wb-tab-new {
-  flex: none;
-}
-
-.wbg-plus-group > .wbg-plus-more {
-  position: relative;
-  width: 22px;
-  margin-left: 3px;
-}
-
-.wbg-plus-group > .wbg-plus-more::before {
-  position: absolute;
-  top: 50%;
-  left: -2px;
-  width: 1px;
-  height: 14px;
-  background: var(--border);
-  content: "";
-  transform: translateY(-50%);
-}
-
-.wbg-plus-group > .wbg-plus-more.is-open {
-  background: var(--surface-3);
-  color: var(--text);
-}
-
-.wbg-plus-menu {
-  min-width: 300px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-font-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 8px 8px 12px;
-  font-size: 13.5px;
+  padding: 6px 8px;
+  font-size: var(--fs);
 }
 
 .wbg-font-row .wb-font b {
   min-width: 22px;
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   text-align: center;
 }
 
-/* ------------------------------------------------------------------ */
-/* Phone sheet (REQ-WG-091)                                            */
-/* ------------------------------------------------------------------ */
+/* Phone sheet (REQ-WG-091) */
 
 .wbg-panel.wbg-sheet {
   position: fixed;
   inset: 96px 0 0;
   z-index: 50;
   margin: 0;
-  border-radius: 18px 18px 0 0;
+  border-radius: var(--r-2xl) var(--r-2xl) 0 0;
   box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.5);
   animation: wbgSheetIn 240ms var(--ease-drawer);
 }
@@ -1617,7 +1559,7 @@ tr.is-target td {
   width: 40px;
   height: 4px;
   margin: 8px auto 0;
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--surface-3);
 }
 
@@ -1628,8 +1570,11 @@ tr.is-target td {
 .wbg-sheet .wbg-list {
   width: auto;
   flex: 1 1 auto;
-  padding-right: 10px;
   border-right: 0;
+}
+
+.wbg-sheet .wbg-tree > .wbg-tree-row {
+  height: 44px;
 }
 
 .wbg-sheet .wbg-change {
@@ -1637,7 +1582,7 @@ tr.is-target td {
 }
 
 .wbg-sheet .wbg-change-name {
-  font-size: 14px;
+  font-size: var(--fs);
 }
 
 .wbg-phone-diff {
@@ -1653,7 +1598,7 @@ tr.is-target td {
   gap: 4px;
   height: 44px;
   padding: 0 8px 0 4px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--wb-term-line);
 }
 
 .wbg-back {
@@ -1664,31 +1609,18 @@ tr.is-target td {
   background: transparent;
   color: var(--violet);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs);
   cursor: pointer;
 }
 
 .wbg-pos {
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-sheet .wbg-layout-seg {
   display: none;
-}
-
-/* With the panel open the browser's tab strip is narrow: Accounts and
-   Attached shrink to icons. In Lana.app the strip runs over the panel and
-   has the room, so they stay (owner, 2026-11-22). */
-html:not([data-shell="macos-app"]) .wb-page.wbg-open .wb-attached,
-html:not([data-shell="macos-app"]) .wb-page.wbg-open .wb-acc-btn > span:last-child {
-  display: none;
-}
-
-.wb-tabs > .wbg-toggle,
-.wb-tabs > .wbg-toggle-sep {
-  flex: none;
 }
 
 .wbg-viewer-empty {
@@ -1710,7 +1642,7 @@ html:not([data-shell="macos-app"]) .wb-page.wbg-open .wb-acc-btn > span:last-chi
 
 .wbg-more-inline {
   align-self: flex-start;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 /* Phone sheet: solid card over a scrim, labels shown, picker on its own row. */
@@ -1737,16 +1669,27 @@ html:not([data-shell="macos-app"]) .wb-page.wbg-open .wb-acc-btn > span:last-chi
   flex-wrap: wrap;
   height: auto;
   row-gap: 8px;
-  padding: 8px 10px 10px;
+  padding: 8px 12px 8px;
 }
 
 .wbg-sheet .wbg-seg-label {
   display: inline;
 }
 
+/* The tabs, refresh and close stay on one row. */
+.wbg-sheet .wbg-head > .wbg-tabs > button {
+  padding: 0 8px;
+}
+
+@container wbg-panel (max-width: 380px) {
+  .wbg-sheet .wbg-head > .wbg-tabs > button > .i {
+    display: none;
+  }
+}
+
 .wbg-sheet .wbg-branch-row {
   height: 44px;
-  padding: 0 12px;
+  padding: 0 12px 0 6px;
 }
 
 .wbg-sheet .wbg-branch-row .wbg-picker-menu {
@@ -1765,25 +1708,10 @@ html:not([data-shell="macos-app"]) .wb-page.wbg-open .wb-acc-btn > span:last-chi
   min-width: 0;
 }
 
-.wbg-space-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--text-4);
-  font-size: var(--fs-xs);
-  font-weight: 400;
-}
-
 .wbg-space-line-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.wb-space-btn > .wb-space-name {
-  flex: 1 1 auto;
-  min-width: 0;
 }
 
 /* Viewer header: a long name ellipsises, the toggles stay. */
@@ -1890,10 +1818,12 @@ tr.is-target > .wbg-ln {
 /* A hunk header stays readable when the diff scrolls sideways. */
 .wbg-hunk-text {
   position: sticky;
-  left: 14px;
+  left: 12px;
 }
 
 .wbg-hunk td {
+  /* Not hidden: that makes the cell the scroller the text sticks to. */
+  overflow: clip;
   text-overflow: clip;
 }
 
@@ -1919,21 +1849,60 @@ tr.is-target > .wbg-ln {
   min-width: 380px;
 }
 
+.wb-stage {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wb-stage > .wb-workspace {
+  flex-basis: 0;
+  min-width: 380px;
+}
+
+/* One pane and its panel are one session, so they are one card: one frame
+   with a line between the two (owner, 2026-12-30). Split panes keep the gap:
+   the panel follows the focused one. */
+@container wb-page (min-width: 1181px) {
+  .wb-stage.is-joined > .wb-workspace {
+    padding-right: 0;
+  }
+
+  .wb-stage.is-joined > .wb-workspace > .wb-pane {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+    border-right: 0;
+  }
+
+  .wb-stage.is-joined > .wbg-panel {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    border-color: var(--wb-pane-border-focused);
+    border-left-color: var(--wb-pane-border);
+  }
+
+  .wb-stage.is-joined .wbg-head {
+    height: 40px;
+    min-height: 40px;
+  }
+}
+
 /* A width saved on a wider window never pushes the panel past the page
    edge (and its header buttons out of sight): side by side, the terminals
    give way down to their 380 px first, then the panel narrows. */
-.wb-page:not(.wb-phone) > .wbg-panel:not(.is-max) {
+.wb-stage > .wbg-panel:not(.is-max) {
   flex-shrink: 1;
 }
 
 @container wb-page (max-width: 1180px) {
   .wbg-panel:not(.wbg-sheet):not(.is-max) {
     position: absolute;
-    /* Below the tab strip, so its Changes button stays reachable, with the
-       panes' gaps. */
-    top: 54px;
-    right: 10px;
-    bottom: 10px;
+    /* Over the panes, with their gaps. */
+    top: 8px;
+    right: 12px;
+    bottom: 12px;
     z-index: 30;
     width: min(var(--wbg-w, 640px), calc(100% - 48px)) !important;
     flex-basis: auto !important;
@@ -1969,27 +1938,8 @@ tr.is-target > .wbg-ln {
   }
 }
 
-.wbg-space-meta {
-  flex: none;
-}
-
-/* In Lana.app the tab strip sits in the window chrome above the card, so an
-   overlaid panel starts at the card's top gap. */
-@container wb-page (max-width: 1180px) {
-  html[data-shell="macos-app"] .wbg-panel:not(.wbg-sheet):not(.is-max) {
-    top: 8px;
-  }
-}
-
-/* One divider weight inside the panel: the list column and the viewer header
-   use the same line as the panel header. */
-.wbg-list {
-  border-right-color: var(--border-strong);
-}
-
 .wbg-viewer-head,
 .wbg-viewer-foot {
-  border-color: var(--border-strong);
   background: var(--wb-pane-bg-focused);
 }
 
@@ -2004,15 +1954,28 @@ tr.is-target > .wbg-ln {
   min-width: 0;
 }
 
+/* A narrow panel: the tree beside it already shows the status and the counts,
+   so the name gets their room. */
+@container wbg-panel (max-width: 560px) {
+  .wbg-split .wbg-viewer-head {
+    gap: 4px;
+  }
+
+  .wbg-split .wbg-viewer-head > .wbg-st,
+  .wbg-split .wbg-viewer-head > .wbg-counts,
+  .wbg-split .wbg-viewer-head > .wbg-viewer-dir,
+  .wbg-split .wbg-viewer-foot > .wbg-foot-dim {
+    display: none;
+  }
+}
+
 /* The branch badge: ⎇ and the branch name. */
 .wbg-pane-chip > .i {
   flex: none;
   color: var(--wb-term-dim);
 }
 
-/* ------------------------------------------------------------------ */
-/* Draggable pane sizes                                                */
-/* ------------------------------------------------------------------ */
+/* Draggable pane sizes */
 
 /* The handle takes the place of the gap between panes. */
 .wb-split {
@@ -2042,7 +2005,7 @@ tr.is-target > .wbg-ln {
 /* A thin line shows on hover and while dragging. */
 .wb-split-handle::after {
   position: absolute;
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: transparent;
   content: "";
   transition: background var(--dur, 160ms);
@@ -2089,10 +2052,10 @@ body.wb-resizing-col * {
   margin-left: auto;
   padding: 2px;
   border: 1px solid var(--wb-term-line);
-  border-radius: 8px;
+  border-radius: var(--r);
   color: var(--wb-term-dim);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-cycle > span {
@@ -2106,8 +2069,9 @@ body.wb-resizing-col * {
   height: 22px;
   place-items: center;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
+  box-shadow: none;
   color: var(--wb-term-dim);
   cursor: pointer;
 }
@@ -2126,9 +2090,7 @@ body.wb-resizing-col * {
   color: var(--text);
 }
 
-/* ------------------------------------------------------------------ */
-/* View Transitions for panel, focus mode and zoom                     */
-/* ------------------------------------------------------------------ */
+/* View Transitions for panel, focus mode and zoom */
 
 .wbg-panel:not(.wbg-sheet) {
   view-transition-name: wbg-panel;
@@ -2221,7 +2183,7 @@ body.wb-resizing-col * {
 
 ::view-transition-group(*.wbpane) {
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--r-xl);
   animation-duration: 260ms;
   animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -2236,7 +2198,7 @@ body.wb-resizing-col * {
 ::view-transition-new(*.wbpane) {
   width: 100%;
   height: 100%;
-  border-radius: 14px;
+  border-radius: var(--r-xl);
   background: var(--surface);
   object-fit: none;
   object-position: left top;
@@ -2334,7 +2296,7 @@ body.wb-resizing-col * {
 
   .wb-pane-head > .wbg-pane-chip {
     min-width: 0;
-    padding: 0 5px;
+    padding: 0 6px;
   }
 }
 
@@ -2380,8 +2342,8 @@ body.wb-resizing-col * {
 }
 
 /* Many panes side by side (owner, 2026-12-16): the header gives its room to
-   the folder and the branch. Under 680 px the state is its bare dot, Restored
-   a round icon and the account a quiet icon button like the pane tools; each
+   the folder and the branch. Under 680 px the state is its bare dot and the
+   account a quiet icon button like the pane tools; each
    keeps its text in the tooltip. Under 420 px the account loses its chevron. */
 .wb-pane-head > .wb-pane-account {
   flex: 0 1 auto;
@@ -2396,15 +2358,6 @@ body.wb-resizing-col * {
     font-size: 0;
   }
 
-  .wb-pane-head > .wb-restored-chip {
-    display: inline-grid;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    padding: 0;
-  }
-
-  .wb-pane-head > .wb-restored-chip > .wb-restored-text,
   .wb-pane-head > .wb-pane-account > .wb-pane-account-name {
     display: none;
   }
@@ -2412,9 +2365,9 @@ body.wb-resizing-col * {
   .wb-pane-head > .wb-pane-account {
     gap: 2px;
     height: 24px;
-    padding: 0 4px 0 5px;
+    padding: 0 4px 0 6px;
     border-color: transparent;
-    border-radius: 6px;
+    border-radius: var(--r-sm);
   }
 
   .wb-pane-head > .wb-pane-title {
@@ -2456,7 +2409,7 @@ body.wb-resizing-col * {
 ::view-transition-new(wbg-panel) {
   width: 100%;
   height: 100%;
-  border-radius: 14px;
+  border-radius: var(--r-xl);
   background: var(--surface);
   object-fit: none;
   object-position: left top;
@@ -2464,7 +2417,7 @@ body.wb-resizing-col * {
 
 ::view-transition-group(wbg-panel) {
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--r-xl);
   animation-duration: 260ms;
   animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -2496,28 +2449,6 @@ body.wb-resizing-col * {
   z-index: 10;
 }
 
-/* Lana.app: the tab strip (the window's title row) runs on over the open
-   panel instead of stopping at the terminals (owner, 2026-11-22). */
-html[data-shell="macos-app"] .wb-page.wbg-open:not(.wb-phone) > .wb-main > .wb-tabs {
-  position: relative;
-  z-index: 2;
-  margin-right: calc(-1 * var(--wbg-panel-space, 0px));
-}
-
-/* The "⌄" menu: the label is read in full, the branch chip gives way. */
-.wbg-plus-menu .mi > .trunc {
-  flex: none;
-}
-
-.wbg-plus-menu .mi > .r {
-  min-width: 0;
-  overflow: hidden;
-}
-
-.wbg-plus-menu .mi > .r .wbg-pane-chip {
-  max-width: 160px;
-}
-
 /* Spec 66 REQ-WG-078: the pane's header icon is its drag handle. On hover the
    tile gives way to a grip; dragging shows where the pane will land. */
 .wb-pane-grip {
@@ -2525,7 +2456,7 @@ html[data-shell="macos-app"] .wb-page.wbg-open:not(.wb-phone) > .wb-main > .wb-t
   display: inline-grid;
   flex: none;
   place-items: center;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   cursor: grab;
   touch-action: none;
 }
@@ -2583,12 +2514,12 @@ body.wb-pane-dragging iframe {
 }
 
 .wb-drop-hint {
-  padding: 5px 12px;
-  border-radius: 999px;
+  padding: 4px 12px;
+  border-radius: var(--r-full);
   background: var(--accent, #5b7be0);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
-  color: #fff;
-  font-size: 12.5px;
+  color: var(--on-accent);
+  font-size: var(--fs-sm);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -2603,7 +2534,7 @@ body.wb-pane-dragging iframe {
   z-index: 60;
   box-sizing: border-box;
   border: 2px solid var(--accent, #5b7be0);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   background: color-mix(in srgb, var(--accent, #5b7be0) 16%, transparent);
   pointer-events: none;
   transition: left 90ms ease, top 90ms ease, width 90ms ease, height 90ms ease;
@@ -2618,13 +2549,13 @@ body.wb-pane-dragging iframe {
   top: 0;
   left: 0;
   z-index: 61;
-  padding: 4px 10px;
+  padding: 4px 12px;
   border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface-2, var(--surface));
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
   color: var(--text);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   white-space: nowrap;
   pointer-events: none;
@@ -2644,7 +2575,7 @@ body.wb-pane-dragging iframe {
 /* The bar's own `background` shorthand resets the clip: repeat it here so
    the padding (the touch target) stays transparent. */
 .wbg-grabber.sheet-grip {
-  margin: -2px auto -10px;
+  margin: -2px auto -8px;
   background-clip: content-box;
 }
 
@@ -2656,9 +2587,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   top: 44px;
 }
 
-/* ------------------------------------------------------------------ */
-/* Spec 69: reported worktree; spec 70: a folder of several repos      */
-/* ------------------------------------------------------------------ */
+/* Spec 69: reported worktree; spec 70: a folder of several repos */
 
 .wbg-pane-chip-root {
   flex: none;
@@ -2685,11 +2614,11 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   text-overflow: ellipsis;
   height: 22px;
   margin-right: 6px;
-  padding: 0 9px;
-  border-radius: 11px;
+  padding: 0 8px;
+  border-radius: var(--r-full);
   background: color-mix(in srgb, var(--violet) 18%, transparent);
   color: color-mix(in srgb, var(--violet) 55%, var(--text));
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   line-height: 22px;
   white-space: nowrap;
   animation: wbr-fade 2.5s ease forwards;
@@ -2707,12 +2636,12 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   height: 30px;
   padding: 0 12px;
   border: 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--wb-term-line);
   background: transparent;
   color: color-mix(in srgb, var(--violet) 55%, var(--text));
   font: inherit;
-  font-size: 12px;
-  font-weight: 550;
+  font-size: var(--fs-xs);
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
 }
@@ -2740,16 +2669,16 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 7px;
+  gap: 8px;
   width: 100%;
   min-width: 0;
-  padding: 0 6px 0 2px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -2773,13 +2702,13 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   flex: none;
   max-width: 60%;
   overflow: hidden;
-  font-weight: 550;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .wbr-clean-repo .wbr-name {
-  font-weight: 450;
+  font-weight: 400;
 }
 
 .wbr-branch {
@@ -2787,7 +2716,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   min-width: 0;
   overflow: hidden;
   color: var(--text-4);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2796,13 +2725,13 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 18px;
   padding: 0 8px;
-  border-radius: 9px;
+  border-radius: var(--r-full);
   background: color-mix(in srgb, var(--violet) 20%, transparent);
   color: color-mix(in srgb, var(--violet) 55%, var(--text));
-  font-size: 11px;
+  font-size: var(--fs-2xs);
 }
 
 .wbr-here i {
@@ -2826,23 +2755,24 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   flex: none;
   margin-left: auto;
   color: var(--amber);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
+/* A repo's files start under its dot (chevron 14px + gap 8px). */
 .wbr-file {
-  padding-left: 22px;
+  padding-left: calc(8px + 14px + 8px);
 }
 
 .wbr-more {
   display: flex;
   align-items: center;
   width: 100%;
-  padding: 0 0 0 46px;
+  padding: 0 0 0 calc(30px + 14px + 8px);
   border: 0;
   background: transparent;
   color: var(--text-4);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   text-align: left;
   cursor: pointer;
 }
@@ -2853,19 +2783,19 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
 
 .wbr-clean {
   margin-top: 4px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--wb-term-line);
   border-radius: 0;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .wbr-clean-repo {
-  padding-left: 22px;
+  padding-left: calc(8px + 14px + 8px);
 }
 
 .wbr-indent {
   flex: none;
-  width: 13px;
+  width: 12px;
 }
 
 .wbr-tree-branch {
@@ -2873,7 +2803,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   max-width: 40%;
   overflow: hidden;
   color: var(--text-4);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2881,7 +2811,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
 .wbr-tree-st {
   flex: none;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
 }
 
 .wbr-chooser {
@@ -2919,10 +2849,10 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   align-items: center;
   gap: 6px;
   max-width: 100%;
-  padding: 4px 6px;
-  border-radius: 6px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   text-decoration: none;
 }
 
@@ -2949,10 +2879,10 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  margin: var(--s-2);
-  padding: 10px 12px;
+  margin: var(--s-2) var(--s-3) 0;
+  padding: 8px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--r-md, 8px);
+  border-radius: var(--r);
   background: var(--surface-2);
   color: var(--text);
 }
@@ -2974,7 +2904,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
 
 .wb-hook-notice-body small {
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   line-height: 1.45;
 }
 
@@ -3012,10 +2942,10 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: var(--s-2) var(--s-2) 0;
-  padding: 5px 6px 5px 10px;
+  margin: var(--s-2) var(--s-3) 0;
+  padding: 4px 6px 4px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--r-md, 8px);
+  border-radius: var(--r);
   background: var(--amber-soft);
   color: var(--text);
   font-size: var(--fs-sm);
@@ -3053,9 +2983,8 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  margin: 0 0 6px;
-  padding: 6px 8px;
-  border-radius: var(--r-md, 8px);
+  padding: 6px 12px 6px 16px;
+  border-bottom: 1px solid var(--divider);
   background: var(--amber-soft);
 }
 
@@ -3063,9 +2992,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   color: var(--text-2);
 }
 
-/* ------------------------------------------------------------------ */
-/* Workbench UX r2: labelled toggle, branch row, Changes stacked        */
-/* ------------------------------------------------------------------ */
+/* Workbench UX r2: labelled toggle, branch row, Changes stacked */
 
 /* Tab strip: "Files | Changes N", each half opens the panel on its tab. */
 .wbg-toggle-pair {
@@ -3073,41 +3000,18 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   flex: none;
   align-items: center;
   gap: 2px;
-  height: 28px;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: transparent;
 }
 
-.wb-tabs > .wbg-toggle-pair {
-  flex: none;
-}
-
-.wbg-toggle-seg {
+/* In the pane header they look like the other pane tools; a count makes the
+   button wider. */
+.wb-pane-tools .wbg-toggle-seg {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 7px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-3);
-  font: inherit;
-  font-size: 12.5px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.wbg-toggle-seg:hover {
-  background: var(--wb-btn-hover);
-  color: var(--text);
-}
-
-.wbg-toggle-seg.is-on {
-  background: var(--surface-3);
-  color: var(--text);
+  justify-content: center;
+  gap: 4px;
+  width: auto;
+  min-width: 24px;
+  padding: 0 4px;
 }
 
 .wbg-toggle-seg > .i {
@@ -3121,7 +3025,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
 
 .wbg-head > .wbg-tabs > button {
   height: 26px;
-  padding: 0 10px;
+  padding: 0 12px;
 }
 
 .wbg-head > .wbg-tabs > button.is-on {
@@ -3138,9 +3042,9 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   gap: 6px;
   min-width: 0;
   height: 38px;
-  padding: 0 10px 0 6px;
-  border-bottom: 1px solid var(--border-strong);
-  font-size: 12.5px;
+  padding: 0 12px 0 6px;
+  border-bottom: 1px solid var(--wb-term-line);
+  font-size: var(--fs-sm);
 }
 
 .wbg-branch-row .wbg-picker {
@@ -3148,11 +3052,11 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   height: 28px;
   padding: 0 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text);
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   justify-content: flex-start;
 }
@@ -3174,7 +3078,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
 .wbg-vs {
   flex: none;
   color: var(--text-4);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-base-wrap {
@@ -3190,12 +3094,12 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   max-width: 180px;
   height: 22px;
   padding: 0 6px 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text-2);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 
@@ -3234,16 +3138,16 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
   height: 22px;
   padding: 0 8px;
   border: 0;
-  border-radius: 11px;
+  border-radius: var(--r-full);
   background: color-mix(in srgb, var(--violet) 16%, transparent);
   color: color-mix(in srgb, var(--violet) 55%, var(--text));
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
 
@@ -3291,8 +3195,8 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
-  padding: 8px 10px;
+  gap: 6px 8px;
+  padding: 8px 12px;
 }
 
 .wbg-changes-bar > .wbg-seg {
@@ -3312,16 +3216,16 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
 
 .wbg-changes-none {
   color: var(--text-4);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .wbg-changes-list {
   flex: 0 1 auto;
   max-height: 40%;
   min-height: 0;
-  padding: 0 6px 6px;
+  padding: 0 4px 6px;
   overflow: auto;
-  border-bottom: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--wb-term-line);
   scrollbar-color: var(--surface-3) transparent;
 }
 
@@ -3331,8 +3235,8 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
 
 .wbg-changes-list .wbg-change {
   min-height: 28px;
-  padding: 3px 8px;
-  border-radius: 6px;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
 }
 
 /* One line: dim folder, bright name. */
@@ -3346,7 +3250,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   min-width: 0;
   overflow: hidden;
   color: var(--text-4);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3355,7 +3259,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   flex: 0 1 auto;
   min-width: 0;
   color: var(--text);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .wbg-changes-list .wbg-change-name.is-deleted {
@@ -3387,7 +3291,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
 }
 
 .wbg-sheet .wbg-changes-list .wbg-change-dir {
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 /* Diff footer: the file position and the [ ] hint. */
@@ -3406,7 +3310,7 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
 .wbg-kbd-hint {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   white-space: nowrap;
 }
 
@@ -3414,21 +3318,118 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   display: inline-grid;
   min-width: 16px;
   height: 16px;
-  padding: 0 3px;
+  padding: 0 4px;
   place-items: center;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
 }
 
 .wbg-kbd-hint kbd + kbd {
-  margin-right: 3px;
+  margin-right: 4px;
 }
 
 @container wbg-panel (max-width: 440px) {
   .wbg-kbd-hint {
     display: none;
+  }
+}
+
+/* Files and Changes of a linked laptop (workbench-remote-files.tsx): */
+/* the rows, header and viewer above, in a plain column. */
+
+.wbg-remote {
+  display: flex;
+  flex-direction: column;
+  width: 340px;
+  max-width: 45%;
+  min-height: 0;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+
+.wbg-remote.is-full {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  border-left: 0;
+}
+
+.wbg-remote-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.wbg-remote > .wbg-error {
+  padding: 8px 12px;
+}
+
+.wbg-remote-list {
+  flex: 1 1 auto;
+  max-height: none;
+  min-height: 0;
+  padding: 4px 4px 12px;
+  overflow: auto;
+  border-bottom: 0;
+}
+
+.wbg-remote-list > .wbg-tree-row {
+  padding-left: 8px;
+}
+
+.wbg-remote-path {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 8px 0 0;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
+.wbg-remote-doc {
+  margin: 0;
+  padding: 12px;
+}
+
+.wbg-remote-doc.is-image {
+  text-align: center;
+}
+
+.wbg-remote-doc.is-image > img {
+  max-width: 100%;
+  height: auto;
+}
+
+.wbg-remote-doc.is-code {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  white-space: pre;
+}
+
+/* A page is written for white paper, in the dark theme too. */
+.wbg-frame.is-paper {
+  background: #fff;
+}
+
+@media (max-width: 640px) {
+  .wbg-remote-list > .wbg-tree-row,
+  .wbg-remote-list > .wbg-change {
+    height: auto;
+    min-height: 44px;
+  }
+
+  .wbg-remote .wbg-icon-btn {
+    width: 44px;
+    height: 44px;
   }
 }

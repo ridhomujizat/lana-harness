@@ -5,7 +5,7 @@ import { Button, Field, Select } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { taskErrorText, type TaskFeed } from "./task-feed";
 import { clockOf, dateTimeOf } from "./task-model";
-import { InlineError, StatusGlyph } from "./task-parts";
+import { InlineError } from "./task-parts";
 
 /* When the quota is back: the clock, with the date when it is not today. */
 function resumeText(at: string): string {
@@ -53,7 +53,7 @@ export function QuotaDecision({ feed, task, decision }: { feed: TaskFeed; task: 
 
   return (
     <section className="tk-decision tk-quota" aria-label={"Decision: " + decision.title}>
-      <h3><StatusGlyph glyph="alert" size={15} />{decision.title}</h3>
+      <h3>{decision.title}</h3>
       {node ? <p>Stopped at the step <b>{node.title}</b>.</p> : null}
       <p className="tk-quota-when">
         <Ic name="clock" size={14} />

@@ -162,7 +162,7 @@ export function TaskFiles({ feed, task }: { feed: TaskFeed; task: Task }) {
       <div className="pj-preview tk-file">
         <header className="pj-preview-head">
           <button type="button" className="pj-preview-back" aria-label="All files" onClick={() => setSelected("")}>
-            <Ic name="chevron-left" size={16} />
+            <Ic name="arrow-left" size={16} />
           </button>
           <FileIcon name={file} size={15} className="pj-preview-fileicon" />
           <span className="pj-preview-name" data-tip-compact={file}>{file}</span>

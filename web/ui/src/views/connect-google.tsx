@@ -147,7 +147,7 @@ export function GoogleAccounts() {
           <p>Gmail, Drive, Docs, Sheets and Calendar with one sign-in. Every agent can use every account here.</p>
         </div>
         <div className="acts">
-          {accounts?.length ? <MaskEmailsToggle /> : null}
+          {accounts?.length ? <MaskEmailsToggle size="md" /> : null}
           <Button variant="primary" icon="plus" disabled={remote || !accounts} onClick={() => setAdding(true)}>
             Add account
           </Button>
@@ -215,7 +215,7 @@ export function GoogleAccounts() {
                         }}
                       />
                       <Button
-                        variant={account.state === "linked" ? "secondary" : "primary"}
+                        variant="secondary"
                         disabled={locked}
                         onClick={() => void signIn(account.alias)}
                       >
@@ -231,7 +231,7 @@ export function GoogleAccounts() {
                     {url ? (
                       <div className="gacc-open">
                         <a className="btn btn-primary btn-sm" href={url} target="_blank" rel="noopener noreferrer">
-                          <Ic name="external-link" size={13} />
+                          <Ic name="external-link" size={14} />
                           Open Google sign-in
                         </a>
                         <span className="mdv-help">Use a browser on this laptop. The link works for 10 minutes.</span>
@@ -268,6 +268,7 @@ export function GoogleAccounts() {
           onClose={() => setAutoTarget("")}
           footer={
             <>
+              <span className="sp" />
               <Button variant="secondary" onClick={() => setAutoTarget("")}>
                 Cancel
               </Button>
@@ -291,6 +292,7 @@ export function GoogleAccounts() {
           onClose={() => setRemoveTarget("")}
           footer={
             <>
+              <span className="sp" />
               <Button variant="secondary" onClick={() => setRemoveTarget("")}>
                 Cancel
               </Button>
@@ -357,7 +359,7 @@ function AddAccount({
               Create Client, then download the JSON file.
             </p>
             <a className="btn btn-secondary btn-sm" href={GOOGLE_SETUP_URL} target="_blank" rel="noopener noreferrer">
-              <Ic name="external-link" size={13} />
+              <Ic name="external-link" size={14} />
               Open Google setup
             </a>
           </li>

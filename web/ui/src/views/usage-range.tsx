@@ -23,9 +23,7 @@ export const PRESETS: Array<{ value: UsagePreset; label: string; short: string }
 const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const MAX_DAYS = 400;
 
-/* ------------------------------------------------------------------ */
-/* Dates                                                              */
-/* ------------------------------------------------------------------ */
+/* Dates */
 
 export function dayKey(date: Date): string {
   const y = date.getFullYear();
@@ -93,9 +91,7 @@ function monthGrid(month: Date): Date[] {
   return Array.from({ length: 42 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
 }
 
-/* ------------------------------------------------------------------ */
-/* Picker                                                             */
-/* ------------------------------------------------------------------ */
+/* Picker */
 
 export function RangePicker({
   preset,
@@ -124,9 +120,9 @@ export function RangePicker({
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <Ic name="calendar" size={13} />
+        <Ic name="calendar" size={14} />
         <span className="usage-range-label">{label}</span>
-        <Ic name="chevron-down" size={13} />
+        <Ic name="chevron-down" size={14} />
       </button>
       <Popover anchorRef={ref} open={open} onClose={() => setOpen(false)} role="dialog" className="usage-range-pop">
         <RangePanel
@@ -210,7 +206,7 @@ function RangePanel({
             aria-label="Previous month"
             onClick={() => setMonth(addMonths(month, -1))}
           >
-            <Ic name="chevron-left" size={15} />
+            <Ic name="chevron-left" size={16} />
           </button>
           <span className="usage-cal-title" aria-live="polite">
             {title}
@@ -222,7 +218,7 @@ function RangePanel({
             disabled={atLatest}
             onClick={() => setMonth(addMonths(month, 1))}
           >
-            <Ic name="chevron-right" size={15} />
+            <Ic name="chevron-right" size={16} />
           </button>
         </div>
         <div className="usage-cal-grid" role="grid" aria-label={title} onMouseLeave={() => setHover(null)}>

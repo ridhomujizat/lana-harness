@@ -29,7 +29,7 @@ import type {
 import { listPackages } from "../api/toolbox";
 import type { CommandView } from "../api/toolbox";
 import { Ic } from "../ui/icons";
-import { Button, Modal, Seg, Textarea, useToast } from "../ui/gr8r";
+import { Badge, Button, Modal, Seg, Textarea, useToast } from "../ui/gr8r";
 import { WorkflowAssistant } from "./workflow-assistant";
 import { WorkflowCanvas, addNodeBelow } from "./workflow-canvas";
 import type { NodeBadge, NodeTone } from "./workflow-canvas";
@@ -119,7 +119,7 @@ function Palette({
                   onClick={() => onAdd(meta.type)}
                   title="Click to add below the selected node, or drag onto the canvas"
                 >
-                  <Ic name={meta.icon} size={15} />
+                  <Ic name={meta.icon} size={16} />
                   <span>{meta.label}</span>
                 </button>
               ))}
@@ -136,7 +136,7 @@ function Palette({
               onClick={() => onAddCommand(command)}
               title={command.description}
             >
-              <Ic name="package" size={15} />
+              <Ic name="package" size={16} />
               <span className="mono">{command.tool}</span>
             </button>
           ))}
@@ -690,7 +690,7 @@ export function WorkflowEditor({
             empty={
               <div className="wf-empty-card">
                 <span className="wf-ico">
-                  <Ic name="workflow" size={18} />
+                  <Ic name="workflow" size={20} />
                 </span>
                 <b>Canvas masih kosong</b>
                 <p>Ceritakan ke {label(guardian) || "guardian"} di panel chat, atau tarik node dari palet. Node baru muncul di sini.</p>
@@ -707,7 +707,7 @@ export function WorkflowEditor({
                   .join(" · ")}
                 {issues.length > 3 ? " · +" + (issues.length - 3) + " more" : ""}
               </span>
-              <button type="button" className="wf-x" aria-label="Dismiss" onClick={() => setIssues([])}>
+              <button type="button" className="wf-x" aria-label="Dismiss" data-tip="Dismiss" onClick={() => setIssues([])}>
                 <Ic name="x" size={14} />
               </button>
             </div>
@@ -811,7 +811,7 @@ export function WorkflowEditor({
                   <td className="mono">{tool.tool}</td>
                   <td>{tool.used_by.join(", ")}</td>
                   <td>
-                    <span className={"risk r-" + tool.risk}>{tool.risk}</span>
+                    <Badge tone={tool.risk === "admin" ? "red" : tool.risk === "write" ? "amber" : undefined}>{tool.risk}</Badge>
                   </td>
                 </tr>
               ))}

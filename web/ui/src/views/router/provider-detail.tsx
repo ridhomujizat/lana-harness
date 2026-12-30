@@ -51,9 +51,7 @@ function BackLink() {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Usage strip                                                         */
-/* ------------------------------------------------------------------ */
+/* Usage strip */
 
 function sumRows(rows: UsageProviderRow[]) {
   const total = {
@@ -149,9 +147,7 @@ export function UsageStrip({ names }: { names: string[] }) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Quota                                                               */
-/* ------------------------------------------------------------------ */
+/* Quota */
 
 function useLimits(names: string[]): { limits: LimitSnapshot[] | null; error: string } {
   const [limits, setLimits] = useState<LimitSnapshot[] | null>(null);
@@ -179,9 +175,7 @@ function useLimits(names: string[]): { limits: LimitSnapshot[] | null; error: st
   return { limits, error };
 }
 
-/* ------------------------------------------------------------------ */
-/* Keys (spec 75 REQ-PAF-005/006)                                      */
-/* ------------------------------------------------------------------ */
+/* Keys (spec 75 REQ-PAF-005/006) */
 
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -321,9 +315,7 @@ export function KeysPanel({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* API key provider                                                    */
-/* ------------------------------------------------------------------ */
+/* API key provider */
 
 type RowTest = { busy: boolean; ok?: boolean; text?: string };
 
@@ -707,8 +699,8 @@ function ApiProviderDetail({ id }: { id: string }) {
         </div>
         <div className="rt-dh-acts">
           {preset ? (
-            <a className="btn btn-ghost btn-sm" href={preset.keysUrl} target="_blank" rel="noreferrer">
-              <Ic name="external-link" size={13} />
+            <a className="btn btn-ghost" href={preset.keysUrl} target="_blank" rel="noreferrer">
+              <Ic name="external-link" size={14} />
               Get an API key
             </a>
           ) : null}

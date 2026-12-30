@@ -1,31 +1,35 @@
 /* Workbench UX r2: the panel (space switcher, grouped terminal list). */
 
-/* The tones, light first; the dark block below brightens them. */
-.wbp {
+/* The tones, light first; the dark block below brightens them. The Manage
+   spaces dialog is drawn outside the panel and uses them too. */
+.wbp,
+.wbs-modal {
   --wbp-amber: #b7791f;
   --wbp-green: #2f9e5b;
   --wbp-blue: #3b6fd8;
   --wbp-hover: color-mix(in srgb, var(--text) 5%, transparent);
   --wbp-active: color-mix(in srgb, var(--text) 8%, transparent);
   --wbp-fill: color-mix(in srgb, var(--text) 3.5%, transparent);
-  --wbp-line: var(--border);
+  --wbp-line: var(--wb-term-line);
+}
 
+.wbp {
   display: flex;
   flex-direction: column;
   gap: 0;
   min-width: 0;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
-:root[data-theme="dark"] .wbp {
+:root[data-theme="dark"] .wbp,
+:root[data-theme="dark"] .wbs-modal {
   --wbp-amber: #e7a94b;
   --wbp-green: #5bc08a;
   --wbp-blue: #7fa7f5;
   --wbp-hover: rgba(255, 255, 255, 0.045);
   --wbp-active: rgba(255, 255, 255, 0.075);
   --wbp-fill: rgba(255, 255, 255, 0.035);
-  --wbp-line: rgba(255, 255, 255, 0.08);
 }
 
 .wbp-trunc {
@@ -35,28 +39,26 @@
   white-space: nowrap;
 }
 
-/* ---------------------------------------------------------------- */
-/* Switcher and find field                                          */
-/* ---------------------------------------------------------------- */
+/* Switcher and find field */
 
 .wbp-top {
   display: flex;
   flex: none;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 10px 6px;
+  padding: 12px 8px 6px;
 }
 
 .wbp-switcher {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   height: auto;
   min-height: 34px;
   padding: 4px 8px;
-  border: 1px solid var(--wbp-line);
-  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
   background: var(--wbp-fill);
   color: var(--text);
   font: inherit;
@@ -71,13 +73,13 @@
 }
 
 .wbp-switcher:focus-visible {
-  outline: 2px solid var(--accent-line, var(--accent));
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 
 .wbp-tile {
   flex: none;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 
 .wbp-tile-empty {
@@ -96,17 +98,8 @@
 
 .wbp-switcher-name {
   overflow: hidden;
-  font-size: 13.5px;
+  font-size: var(--fs);
   font-weight: 600;
-  line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wbp-switcher-sub {
-  overflow: hidden;
-  color: var(--text-3);
-  font-size: 11.5px;
   line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -126,25 +119,26 @@
 }
 
 .wbp-mosaic i {
-  border-radius: 2.5px;
-  background: var(--surface-3, var(--surface-2));
+  border-radius: var(--r-xs);
+  background: var(--surface-3);
 }
 
 .wbp-find {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   height: 32px;
-  padding: 0 8px 0 10px;
-  border: 1px solid var(--wbp-line);
-  border-radius: 8px;
+  padding: 0 8px 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
   background: transparent;
   color: var(--text-3);
   cursor: text;
 }
 
 .wbp-find:focus-within {
-  border-color: var(--border-strong);
+  border-color: var(--accent-ink);
+  box-shadow: var(--ring);
   background: var(--wbp-fill);
 }
 
@@ -158,7 +152,7 @@
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .wbp-find input::placeholder {
@@ -171,18 +165,16 @@
 
 .wbp-kbd {
   flex: none;
-  padding: 1px 5px;
+  padding: 1px 6px;
   border: 1px solid var(--wbp-line);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   color: var(--text-4);
   font-family: var(--font);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   line-height: 1.4;
 }
 
-/* ---------------------------------------------------------------- */
-/* Menu                                                             */
-/* ---------------------------------------------------------------- */
+/* Menu */
 
 .wbp-menu .wbp-mi {
   min-height: 36px;
@@ -191,7 +183,7 @@
 .wbp-menu .wbp-mi .trunc {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -209,18 +201,18 @@
 
 .wbp-mi-sub {
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .wbp-mi-r {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
 .wbp-mi-n {
   color: var(--text-3);
-  font-size: var(--fs-xs, 12px);
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -230,16 +222,14 @@
   color: var(--text);
 }
 
-/* ---------------------------------------------------------------- */
-/* List                                                             */
-/* ---------------------------------------------------------------- */
+/* List */
 
 .wbp-list {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  padding: 4px 8px 10px;
+  padding: 4px 8px 8px;
   overflow-y: auto;
 }
 
@@ -259,9 +249,9 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px 5px;
+  padding: 4px 8px 4px;
   color: var(--text-4);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -273,22 +263,22 @@
 }
 
 .wbp-empty {
-  margin: 10px 8px;
+  margin: 8px 8px;
   color: var(--text-4);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   line-height: 1.45;
 }
 
 .wbp-row {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   width: 100%;
   height: auto;
-  min-height: 34px;
+  min-height: 32px;
   padding: 4px 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r);
   background: transparent;
   color: var(--text);
   font: inherit;
@@ -308,7 +298,7 @@
 }
 
 .wbp-row:focus-visible {
-  outline: 2px solid var(--accent-line, var(--accent));
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 
@@ -329,7 +319,7 @@
   height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text-3);
   cursor: pointer;
@@ -343,7 +333,7 @@
 
 .wbp-row-x:focus-visible {
   display: grid;
-  outline: 2px solid var(--accent-line, var(--accent));
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 
@@ -392,7 +382,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   line-height: 1.25;
 }
@@ -402,7 +392,7 @@
   align-items: center;
   min-width: 0;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   line-height: 1.25;
 }
 
@@ -428,15 +418,7 @@
   flex: none;
   width: 7px;
   height: 7px;
-  border-radius: 2px;
-}
-
-.wbp-age {
-  flex: none;
-  margin-left: auto;
-  color: var(--text-4);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
+  border-radius: var(--r-2xs);
 }
 
 .wbp-lana-av {
@@ -499,9 +481,7 @@
   }
 }
 
-/* ---------------------------------------------------------------- */
-/* Other spaces                                                     */
-/* ---------------------------------------------------------------- */
+/* Other spaces */
 
 .wbp-others {
   flex: none;
@@ -532,7 +512,7 @@
   margin-left: auto;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text-3);
   cursor: pointer;
@@ -546,16 +526,16 @@
 .wbp-space-row {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   width: 100%;
   height: 32px;
   padding: 0 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r);
   background: transparent;
   color: var(--text-2);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 400;
   text-align: left;
   cursor: pointer;
@@ -626,7 +606,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--text-4);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -644,7 +624,7 @@
 
 .wbp-remote-empty {
   padding: 4px 8px 6px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--text-4);
 }
 
@@ -652,7 +632,7 @@
   flex: none;
   margin-left: auto;
   color: var(--text-4);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -680,14 +660,14 @@
 
 .wbp-space-more {
   position: absolute;
-  top: 4px;
+  top: calc(50% - 12px);
   right: 4px;
   display: inline-grid;
   place-items: center;
   width: 24px;
   height: 24px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--wbp-hover);
   color: var(--text-2);
   cursor: pointer;
@@ -717,24 +697,22 @@
     background: transparent;
   }
   .wbp-space-item .wbp-space-n {
-    margin-right: 26px;
+    margin-right: 24px;
   }
 }
 
-/* ---------------------------------------------------------------- */
-/* Footer                                                           */
-/* ---------------------------------------------------------------- */
+/* Footer */
 
 .wbp-foot {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
-  padding: 6px 8px 6px 14px;
+  padding: 6px 8px 6px 16px;
   border-top: 1px solid var(--wbp-line);
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .wbp-core-dot {
@@ -775,7 +753,7 @@
 /* All spaces: a heading per space, like the old Agents list grouped by
    space (owner, 2026-12-10). */
 .wbp-group {
-  padding-top: 10px;
+  padding-top: 8px;
 }
 
 /* The space's name as plain text above its terminals, like the old Agents
@@ -783,11 +761,11 @@
 .wbp-group-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-height: 24px;
   padding: 2px 8px;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 500;
 }
 
@@ -813,8 +791,8 @@
   width: 34px;
   height: 34px;
   padding: 0;
-  border: 1px solid var(--wbp-line);
-  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
   background: transparent;
   color: var(--text-3);
   cursor: pointer;
@@ -827,9 +805,9 @@
 }
 
 .wbp-menu-label {
-  padding: 6px 10px 4px;
+  padding: 6px 8px 4px;
   color: var(--text-4);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -844,7 +822,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 4px 8px;
+  padding: 0 0 8px;
   border-bottom: 1px solid var(--wbp-line);
 }
 
@@ -853,7 +831,7 @@
   align-items: center;
   gap: 8px;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 
@@ -864,14 +842,14 @@
   background: none;
   color: var(--accent, var(--text-2));
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 
 .wbs-list {
   max-height: min(52vh, 460px);
-  margin: 0;
-  padding: 4px 0 0;
+  margin: -8px -8px 0;
+  padding: 0;
   overflow-y: auto;
   list-style: none;
 }
@@ -883,11 +861,11 @@
   top: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 4px 6px;
+  gap: 8px;
+  padding: 8px 8px 6px;
   background: var(--surface);
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .wbs-group-name {
@@ -902,15 +880,15 @@
   flex: none;
   margin-left: auto;
   color: var(--text-4);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .wbs-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 4px;
-  border-radius: 8px;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--r);
 }
 
 .wbs-row:hover,
@@ -922,7 +900,7 @@
   flex: none;
   padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: none;
   cursor: pointer;
 }
@@ -932,10 +910,10 @@
   place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   color: #fff;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--fs-xs);
+  font-weight: 600;
 }
 
 .wbs-main {
@@ -948,14 +926,15 @@
 
 .wbs-name {
   width: 100%;
+  height: 24px;
   padding: 2px 6px;
-  margin-left: -6px;
+  margin-left: calc(-6px - 1px);
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 500;
 }
 
@@ -969,7 +948,7 @@
 }
 
 .wbs-name:focus {
-  border-color: var(--border-strong, var(--wbp-line));
+  border-color: var(--accent-ink);
   outline: none;
 }
 
@@ -980,7 +959,7 @@
 .wbs-meta {
   overflow: hidden;
   color: var(--text-4);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -993,11 +972,11 @@
 
 .wbs-current {
   flex: none;
-  padding: 1px 7px;
-  border-radius: 999px;
+  padding: 1px 8px;
+  border-radius: var(--r-full);
   background: var(--wbp-active);
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
 }
 
 .wbs-actions {
@@ -1007,13 +986,13 @@
 }
 
 .wbs-close:hover {
-  color: #e5675a;
+  color: var(--red);
 }
 
 .wbs-foot-note {
   margin-right: auto;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .wbs-confirm p {
@@ -1026,7 +1005,7 @@
 .wbp-row-name {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   line-height: 1.25;
 }
@@ -1036,7 +1015,7 @@
   max-width: 40%;
   overflow: hidden;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   white-space: nowrap;
   text-overflow: ellipsis;
 }

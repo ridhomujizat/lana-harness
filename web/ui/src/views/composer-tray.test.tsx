@@ -73,7 +73,7 @@ describe("composer tray", () => {
 
   it("opens an empty panel before the first message without querying jobs", () => {
     render(<ComposerTray sessionId="" open />);
-    expect(screen.getByText(/No background tasks/)).toBeTruthy();
+    expect(screen.getByText(/No background jobs/)).toBeTruthy();
     expect(listSessionJobs).not.toHaveBeenCalled();
   });
 
@@ -83,7 +83,7 @@ describe("composer tray", () => {
     try {
       vi.mocked(listSessionJobs).mockResolvedValue([makeJob({ status: "exited", tail: "OK" })]);
       const { container } = render(<ComposerTray sessionId="s1" taskSlot={slot} />);
-      const button = await screen.findByRole("button", { name: "Background tasks, 1 completed" });
+      const button = await screen.findByRole("button", { name: "Background jobs, 1 completed" });
       expect(slot.contains(button)).toBe(true);
       expect(container.querySelector(".cx-tray")).toBeNull();
       button.focus();
@@ -92,7 +92,7 @@ describe("composer tray", () => {
       expect(button.getAttribute("aria-expanded")).toBe("true");
       fireEvent.click(screen.getByRole("button", { name: "Logs" }));
       expect(screen.getByText("OK")).toBeTruthy();
-      fireEvent.click(screen.getByRole("button", { name: "Close background tasks" }));
+      fireEvent.click(screen.getByRole("button", { name: "Close background jobs" }));
       expect(container.querySelector(".cx-tray")).toBeNull();
     } finally {
       slot.remove();
@@ -105,10 +105,9 @@ describe("composer tray", () => {
     try {
       vi.mocked(listSessionJobs).mockResolvedValue([makeJob({ started_at: Date.now() - 60000 })]);
       const { container } = render(<ComposerTray sessionId="s1" taskSlot={slot} />);
-      const button = await screen.findByRole("button", { name: "Background tasks, 1 running" });
+      const button = await screen.findByRole("button", { name: "Background jobs, 1 running" });
       expect(slot.contains(button)).toBe(true);
-      expect(button.textContent).toContain("1 running");
-      expect(button.textContent).toContain("1m");
+      expect(button.textContent).toBe("1");
       expect(container.querySelector(".cx-tray")).toBeNull();
       expect(screen.queryByText("sleep 30")).toBeNull();
       fireEvent.click(button);
@@ -126,9 +125,9 @@ describe("composer tray", () => {
     ]);
 
     const { container } = render(<ComposerTray sessionId="s1" />);
-    expect(await screen.findByText("2 background tasks running")).toBeTruthy();
+    expect(await screen.findByText("2 background jobs running")).toBeTruthy();
     expect(container.querySelector(".cx-run")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "2 background tasks running" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "2 background jobs running" })).toBeTruthy();
   });
 
   it("lists the running job first, then ended jobs newest first", async () => {
@@ -140,7 +139,7 @@ describe("composer tray", () => {
     ]);
 
     const { container } = render(<ComposerTray sessionId="s1" />);
-    const button = await screen.findByRole("button", { name: "1 background task running" });
+    const button = await screen.findByRole("button", { name: "1 background job running" });
     expect(screen.getByText("1m")).toBeTruthy();
     expect(screen.queryByText("cmd-run")).toBeNull();
     fireEvent.click(button);
@@ -159,7 +158,7 @@ describe("composer tray", () => {
     ]);
 
     render(<ComposerTray sessionId="s1" />);
-    fireEvent.click(await screen.findByRole("button", { name: "1 background task running" }));
+    fireEvent.click(await screen.findByRole("button", { name: "1 background job running" }));
     const toggle = await screen.findByRole("button", { name: "Logs" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
 
@@ -195,7 +194,7 @@ describe("composer tray", () => {
     );
 
     render(<ComposerTray sessionId="s1" />);
-    fireEvent.click(await screen.findByRole("button", { name: "2 background tasks running" }));
+    fireEvent.click(await screen.findByRole("button", { name: "2 background jobs running" }));
     const stops = await screen.findAllByRole("button", { name: "Stop" });
     const firstStop = stops[0];
     expect(firstStop).toBeTruthy();
@@ -227,7 +226,7 @@ describe("composer tray", () => {
     );
 
     render(<ComposerTray sessionId="s1" />);
-    fireEvent.click(await screen.findByRole("button", { name: "1 background task running" }));
+    fireEvent.click(await screen.findByRole("button", { name: "1 background job running" }));
     fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
 
     const alert = await screen.findByRole("alert");
@@ -298,7 +297,7 @@ describe("composer tray", () => {
 
     render(<ComposerTray sessionId="s1" open onOpenChange={onOpenChange} />);
     expect(await screen.findByText(/^Stopped/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Close background tasks" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close background jobs" }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });

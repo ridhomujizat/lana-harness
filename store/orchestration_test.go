@@ -194,3 +194,94 @@ func TestOrchestrationOneDefaultBoard(t *testing.T) {
 		t.Fatalf("boards = %+v, %v", boards, err)
 	}
 }
+
+func TestOrchestrationChatPeers(t *testing.T) {
+	s, _ := openTest(t)
+	now := time.Now().UTC()
+	task := orchestration.Task{ID: "a", Revision: 1, CreatedAt: now, UpdatedAt: now, Scope: orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat"}, SourceSessionID: "thread", State: orchestration.TaskRunning}
+	for _, id := range []string{"a", "b", "another", "old", "c"} {
+		peer := task
+		peer.ID = id
+		if id == "another" {
+			peer.SourceSessionID = "elsewhere"
+		}
+		if id == "old" {
+			peer.State = orchestration.TaskDone
+			peer.CreatedAt = now.Add(-time.Hour)
+			peer.UpdatedAt = now.Add(-time.Minute)
+		}
+		if _, err := s.SaveTask(t.Context(), peer, 0, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.HasChatPeers(t.Context(), task, 2); err != nil || ok != (id == "c") {
+			t.Fatal(id, ok, err)
+		}
+	}
+}
+
+func TestOrchestrationOpenChatPeers(t *testing.T) {
+	ctx := context.Background()
+	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	scope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "chat"}
+	otherScope := orchestration.Scope{Kind: orchestration.ScopeProject, ProjectID: "other"}
+	x := orchestration.Task{
+		ID: "x", Key: "X-1", Title: "Main", Revision: 1,
+		Scope: scope, ProjectID: "chat", SourceSessionID: "thread",
+		State: orchestration.TaskDone, CreatedAt: base.Add(-time.Minute), UpdatedAt: base.Add(10 * time.Minute),
+	}
+	peer := orchestration.Task{
+		ID: "p", Key: "P-1", Title: "Peer", Revision: 1,
+		Scope: scope, ProjectID: "chat", SourceSessionID: "thread",
+		State: orchestration.TaskRunning, CreatedAt: base.Add(-time.Minute), UpdatedAt: base.Add(5 * time.Minute),
+	}
+	cases := []struct {
+		name string
+		peer func() orchestration.Task
+		want bool
+	}{
+		{"running peer", func() orchestration.Task { return peer }, true},
+		{"needs_input peer", func() orchestration.Task { p := peer; p.State = orchestration.TaskNeedsInput; return p }, true},
+		{"todo peer", func() orchestration.Task { p := peer; p.State = orchestration.TaskTodo; return p }, false},
+		{"failed peer ended after X", func() orchestration.Task {
+			p := peer
+			p.State = orchestration.TaskFailed
+			p.UpdatedAt = x.UpdatedAt.Add(time.Second)
+			return p
+		}, true},
+		{"failed peer ended before X", func() orchestration.Task {
+			p := peer
+			p.State = orchestration.TaskFailed
+			p.UpdatedAt = x.UpdatedAt.Add(-time.Second)
+			return p
+		}, false},
+		{"done peer before X", func() orchestration.Task {
+			p := peer
+			p.State = orchestration.TaskDone
+			p.UpdatedAt = x.CreatedAt.Add(-time.Minute)
+			return p
+		}, false},
+		{"peer created after X", func() orchestration.Task { p := peer; p.CreatedAt = x.UpdatedAt.Add(time.Second); return p }, false},
+		{"other session", func() orchestration.Task { p := peer; p.SourceSessionID = "elsewhere"; return p }, false},
+		{"other scope", func() orchestration.Task { p := peer; p.Scope = otherScope; p.ProjectID = "other"; return p }, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := openTest(t)
+			if _, err := s.SaveTask(ctx, x, 0, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			p := tc.peer()
+			if _, err := s.SaveTask(ctx, p, 0, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.HasOpenChatPeers(ctx, x)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := orchestration.OpenChatPeer(x, p)
+			if got != want || got != tc.want {
+				t.Fatalf("HasOpenChatPeers = %v, want %v, Go rule %v", got, tc.want, want)
+			}
+		})
+	}
+}

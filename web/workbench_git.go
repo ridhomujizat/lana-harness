@@ -149,7 +149,6 @@ func (c *workbenchGitStatusCache) get(key string, now time.Time) ([]byte, string
 	return entry.body, entry.etag, true
 }
 
-// put caches a body and ETag for key at now.
 func (c *workbenchGitStatusCache) put(key string, body []byte, etag string, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

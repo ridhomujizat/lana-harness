@@ -1,12 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { listBoards, scopeKey } from "../api/orchestration";
 import type { Board, Task, TaskAttempt, TaskScope } from "../api/orchestration";
 import { chatSay } from "../api/workbench-chat";
 import { Button, EmptyState, ErrorState, Skeleton } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
-import { useSheetDrag } from "../ui/sheet-drag";
-import { InlineTaskCard } from "./task-card";
+import { ChatTaskBar, tasksOfChat } from "./task-chat-bar";
 import { TaskDetail } from "./task-detail";
 import type { TaskTab } from "./task-detail";
 import { useTaskFeed } from "./task-feed";
@@ -27,25 +26,9 @@ import "../styles/pages/tasks.css";
    folder of a project's task: the panel then shows that task as the project
    does (owner, 2026-12-26). */
 
-const WIDTH_KEY = "lana.workbench.tasksWidth";
-const MIN_WIDTH = 360;
-const DEFAULT_WIDTH = 480;
-
-function readWidth(): number {
-  const room = typeof window === "undefined" ? 1280 : window.innerWidth;
-  const fallback = Math.max(MIN_WIDTH, Math.min(DEFAULT_WIDTH, Math.round(room * 0.42)));
-  try {
-    const value = Number(window.localStorage.getItem(WIDTH_KEY));
-    return Number.isFinite(value) && value >= MIN_WIDTH ? value : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
 export interface WbTasksValue {
   feed: TaskFeed;
   openTaskId: string;
-  proofOpen?: boolean;
   openGraph: (id: string, tab?: TaskTab) => void;
   closeGraph: () => void;
   /* Opens the dialog that turns this conversation into a task. */
@@ -55,24 +38,48 @@ export interface WbTasksValue {
   toggleFolder: (taskId: string) => void;
 }
 
-/* Null outside the Workbench page: the chat then shows no task card. */
+/* Null outside the Workbench page: the chat then shows no task bar. */
 export const WbTasksContext = createContext<WbTasksValue | null>(null);
 
-/* The task of one conversation, at the end of the chat column. */
-export function SessionTaskCard({ sessionId }: { sessionId: string }) {
-  const tasks = useContext(WbTasksContext);
-  const task = tasks ? taskOfSession(tasks.feed.tasks, sessionId) : null;
-  if (!tasks || !task) return null;
+/* The Tasks tab of the side panel, which also holds Files, Changes and
+   Worktrees: one session, one panel (owner, 2026-12-30). */
+export interface WbTasksTabValue {
+  content: ReactNode;
+  refresh: () => void;
+  /* Open tasks that wait for the owner. */
+  needsYou: number;
+  running: number;
+}
+
+export const WbTasksTabContext = createContext<WbTasksTabValue | null>(null);
+
+/* "2 need you" or "1 working", for the names of the Tasks buttons. */
+export function tasksCountText({ needsYou, running }: { needsYou: number; running: number }): string {
+  if (needsYou) return needsYou + (needsYou === 1 ? " needs you" : " need you");
+  return running ? running + " working" : "";
+}
+
+export function TasksBadge({ needsYou, running }: { needsYou: number; running: number }) {
+  return needsYou || running ? <span className={"wbg-badge " + (needsYou ? "tk-badge-needs" : "tk-badge-live")}>{needsYou || running}</span> : null;
+}
+
+/* The tasks of one conversation, above its messages, as in a project chat.
+   A task opens in the panel beside the terminals. */
+export function SessionTaskBar({ sessionId }: { sessionId: string }) {
+  const context = useContext(WbTasksContext);
+  const all = context?.feed.tasks;
+  const tasks = useMemo(() => (all ? tasksOfChat(all, sessionId) : []), [all, sessionId]);
+  if (!context || !tasks.length) return null;
+  const pref = "lana.chat.task." + JSON.stringify([context.feed.scope?.device, "workbench", sessionId]);
   return (
-    <InlineTaskCard
-      feed={tasks.feed}
-      task={task}
-      graphOpen={tasks.openTaskId === task.id}
-      proofOpen={tasks.openTaskId === task.id && tasks.proofOpen}
-      onViewGraph={tasks.openGraph}
-      onViewProof={(id) => tasks.openGraph(id, "proof")}
-      onViewFiles={(id) => tasks.openGraph(id, "files")}
-      onHideGraph={tasks.closeGraph}
+    <ChatTaskBar
+      key={pref}
+      pref={pref}
+      feed={context.feed}
+      tasks={tasks}
+      openId={context.openTaskId}
+      onOpen={(id) => context.openGraph(id, "overview")}
+      onClose={context.closeGraph}
     />
   );
 }
@@ -97,33 +104,28 @@ export interface UseWorkbenchTasksInput {
   /* A coding agent runs in it now, so it can take a message. */
   hasAgent: (id: string) => boolean;
   openSession: (id: string) => void;
-  /* The panel shares its place with Files and Changes: one shows at a time. */
-  onOpenChange: (open: boolean) => void;
+  /* The side panel is open, on any tab. */
+  panelOpen: boolean;
+  /* It is open on Tasks. */
+  open: boolean;
+  maximized: boolean;
+  onShow: () => void;
+  onClose: () => void;
 }
 
 export interface UseWorkbenchTasks {
-  open: boolean;
-  maximized: boolean;
-  /* Open tasks that wait for the owner. */
-  needsYou: number;
-  running: number;
-  panel: ReactNode;
+  tab: WbTasksTabValue;
   dialog: ReactNode;
-  toggleButton: ReactNode;
-  toggle: () => void;
-  close: () => void;
   context: WbTasksValue;
 }
 
 export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTasks {
-  const { spaceId, device, phone, focused } = input;
+  const { spaceId, device, phone, focused, open, maximized } = input;
   const scope = useMemo<TaskScope | null>(
     () => (spaceId ? { kind: "workbench", spaceId, device } : null),
     [spaceId, device]
   );
   const feed = useTaskFeed(scope);
-  const [open, setOpen] = useState(false);
-  const [maximized, setMaximized] = useState(false);
   const [shown, setShown] = useState("");
   const [tab, setTab] = useState<TaskTab>("graph");
   /* The task of the focused terminal's folder shows first; "Tasks" goes from
@@ -148,6 +150,12 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
     setCreating(null);
     setList(false);
   }
+  /* A panel that opens again starts at the task of the focused folder. */
+  const [wasOpen, setWasOpen] = useState(input.panelOpen);
+  if (wasOpen !== input.panelOpen) {
+    setWasOpen(input.panelOpen);
+    if (!input.panelOpen) setList(false);
+  }
   const folderTask = folder?.task_id ?? "";
   const [lastFolderTask, setLastFolderTask] = useState(folderTask);
   if (lastFolderTask !== folderTask) {
@@ -160,23 +168,15 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
     latest.current = input;
   });
 
-  const show = useCallback((next: boolean) => {
-    setOpen(next);
-    if (!next) setMaximized(false);
-    latest.current.onOpenChange(next);
-  }, []);
-  const close = useCallback(() => {
-    setOpen(false);
-    setMaximized(false);
-    latest.current.onOpenChange(false);
-  }, []);
+  const show = useCallback(() => latest.current.onShow(), []);
+  const close = useCallback(() => latest.current.onClose(), []);
 
   const openGraph = useCallback(
     (id: string, view: TaskTab = "graph") => {
       setShown(id);
       setTab(view);
       setList(true);
-      show(true);
+      show();
     },
     [show]
   );
@@ -186,55 +186,27 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
       if (id === folderTaskId) return close();
       setList(false);
       setChild("");
-      show(true);
+      show();
     },
     [folderTaskId, close, show]
   );
   const adopt = useCallback((id: string, title: string) => setCreating({ session: { id, title } }), []);
   const context = useMemo<WbTasksValue>(
-    () => ({ feed, openTaskId: open && !detail ? shown : "", proofOpen: tab === "proof", openGraph, closeGraph: close, adopt, folderTaskId, toggleFolder }),
-    [feed, open, detail, shown, tab, openGraph, close, adopt, folderTaskId, toggleFolder]
+    () => ({ feed, openTaskId: open && !detail ? shown : "", openGraph, closeGraph: close, adopt, folderTaskId, toggleFolder }),
+    [feed, open, detail, shown, openGraph, close, adopt, folderTaskId, toggleFolder]
   );
 
   const openTasks = feed.tasks.filter(isOpen);
   const needsYou = openTasks.filter((t) => t.state === "needs_input" || t.state === "failed").length;
   const running = openTasks.filter((t) => taskLook(t.state).live).length;
-  const toggle = () => {
-    if (!open) setList(false);
-    show(!open);
-  };
-
-  const countText = needsYou
-    ? needsYou + (needsYou === 1 ? " needs you" : " need you")
-    : running
-      ? running + " working"
-      : "";
-  const toggleButton = (
-    <button
-      type="button"
-      className={"wbg-toggle tk-toggle" + (open ? " is-on" : "")}
-      aria-label={"Tasks" + (countText ? ", " + countText : "")}
-      aria-pressed={open}
-      data-tip={"Tasks in this space" + (countText ? ": " + countText : "")}
-      onClick={toggle}
-    >
-      <Ic name="waypoints" size={15} />
-      {needsYou || running ? (
-        <span className={"wbg-badge" + (needsYou ? " tk-badge-needs" : "")}>{needsYou || running}</span>
-      ) : null}
-    </button>
-  );
 
   const adoptable = focused && focused.agent && !taskOfSession(openTasks, focused.id) ? focused : null;
-  const panel = detail ? (
+  const content = detail ? (
     <TasksPanel
       feed={projectFeed}
       folder={detail}
       deviceName={input.deviceName}
-      phone={phone}
       maximized={maximized}
-      onMaximize={() => setMaximized((m) => !m)}
-      onClose={close}
       shown={child || detail.task_id}
       onShow={(id) => {
         if (id) setChild(id === detail.task_id ? "" : id);
@@ -255,10 +227,8 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
     <TasksPanel
       feed={feed}
       deviceName={input.deviceName}
-      phone={phone}
+      session={focused?.agent ? focused : undefined}
       maximized={maximized}
-      onMaximize={() => setMaximized((m) => !m)}
-      onClose={close}
       shown={shown}
       onShow={setShown}
       tab={tab}
@@ -282,13 +252,13 @@ export function useWorkbenchTasks(input: UseWorkbenchTasksInput): UseWorkbenchTa
       onClose={() => setCreating(null)}
       onCreated={(task) => {
         setCreating(null);
-        /* An adopted conversation shows its card in place; the focus stays. */
+        /* An adopted conversation shows its task in its bar; the focus stays. */
         if (!creating.session) openGraph(task.id);
       }}
     />
   ) : null;
 
-  return { open, maximized: open && maximized, needsYou, running, panel, dialog, toggleButton, toggle, close, context };
+  return { tab: { content, refresh: detail ? projectFeed.refresh : feed.refresh, needsYou, running }, dialog, context };
 }
 
 interface TasksPanelProps {
@@ -296,10 +266,9 @@ interface TasksPanelProps {
   /* Set: the panel shows this task of a project, not the space's tasks. */
   folder?: TaskFolder;
   deviceName?: string;
-  phone: boolean;
+  /* The agent session in focus: its own tasks come first. */
+  session?: FocusedSession;
   maximized: boolean;
-  onMaximize: () => void;
-  onClose: () => void;
   shown: string;
   onShow: (id: string) => void;
   tab: TaskTab;
@@ -321,10 +290,8 @@ function TasksPanel(props: TasksPanelProps) {
 }
 
 function TasksPanelContent(props: TasksPanelProps) {
-  const { feed, folder, phone, maximized, shown, onShow, onClose } = props;
+  const { feed, folder, maximized, shown, onShow } = props;
   const labelOf = useTaskAgentLabel(feed.scope);
-  const { attach, full, gripProps } = useSheetDrag(onClose);
-  const [width, setWidth] = useState(readWidth);
   /* Where the list was scrolled to, for the way back from a task. */
   const listTop = useRef(0);
   const readTop = useCallback(() => listTop.current, []);
@@ -336,145 +303,71 @@ function TasksPanelContent(props: TasksPanelProps) {
   const task = shown ? taskById(feed.tasks, shown) : undefined;
   const usable = feed.status === "ready";
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      if (target?.classList.contains("xterm-helper-textarea")) return;
-      if (target?.closest("input, textarea, [role='dialog'], .pop")) return;
-      onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const from = event.clientX;
-    const start = width;
-    let latest = start;
-    const move = (e: PointerEvent) => {
-      latest = Math.min(Math.round(window.innerWidth * 0.9), Math.max(MIN_WIDTH, start + from - e.clientX));
-      setWidth(latest);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      document.body.classList.remove("wb-resizing");
-      try {
-        window.localStorage.setItem(WIDTH_KEY, String(Math.round(latest)));
-      } catch {
-        /* Storage is optional. */
-      }
-    };
-    document.body.classList.add("wb-resizing");
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
-  const style =
-    phone || maximized
-      ? undefined
-      : ({ width, flexBasis: width, ["--wbg-w" as string]: width + "px" } as CSSProperties);
-
   return (
     <>
-      {phone ? <div className="wbg-scrim" onClick={onClose} aria-hidden="true" /> : null}
-      <aside
-        ref={attach}
-        className={
-          "wbg-panel tk-panel" + (phone ? " wbg-sheet" : "") + (phone && full ? " is-full" : "") + (maximized ? " is-max" : "")
-        }
-        style={style}
-        aria-label="Tasks"
-      >
-        {phone ? (
-          <span className="wbg-grabber sheet-grip" {...gripProps} />
-        ) : maximized ? null : (
-          <div
-            className="wb-preview-resizer"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize panel"
-            onPointerDown={startResize}
-          />
+      <div className="wbg-branch-row tk-panel-row">
+        {folder || (task && !settings) ? (
+          <button type="button" className="tk-panel-back" onClick={() => onShow("")}>
+            <Ic name="arrow-left" size={16} />
+            {folder && shown !== folder.task_id ? folder.key : "Tasks"}
+          </button>
+        ) : (
+          <b className="tk-panel-title" data-tip-compact={props.session?.title}>
+            {props.session?.title || "Tasks in this space"}
+          </b>
         )}
-        <header className="wbg-head">
-          {folder || (task && !settings) ? (
-            <button type="button" className="tk-panel-back" onClick={() => onShow("")}>
-              <Ic name="chevron-left" size={15} />
-              {folder && shown !== folder.task_id ? folder.key : "Tasks"}
+        <span className="wb-spacer" />
+        {folder && !feed.scope?.device ? (
+          <a className="wbg-icon-btn" href={taskLink(folder)} aria-label={"Open in " + (folder.project || "the project")} data-tip={"Open in " + (folder.project || "the project")}>
+            <Ic name="external-link" size={16} />
+          </a>
+        ) : null}
+        {usable && !folder ? (
+          <>
+            <button type="button" className="wbg-icon-btn" aria-label="New task" data-tip="New task" onClick={props.onNew}>
+              <Ic name="plus" size={16} />
             </button>
-          ) : (
-            <h2 className="tk-panel-title">Tasks</h2>
-          )}
-          <span className="wb-spacer" />
-          {folder && !feed.scope?.device ? (
-            <a className="wbg-icon-btn" href={taskLink(folder)} aria-label={"Open in " + (folder.project || "the project")} data-tip={"Open in " + (folder.project || "the project")}>
-              <Ic name="external-link" size={15} />
-            </a>
-          ) : null}
-          {usable && !folder ? (
-            <>
-              <button type="button" className="wbg-icon-btn" aria-label="New task" data-tip="New task" onClick={props.onNew}>
-                <Ic name="plus" size={15} />
-              </button>
-              <button
-                type="button"
-                className="wbg-icon-btn"
-                aria-label="Task settings"
-                aria-pressed={settings}
-                data-tip="Task settings"
-                onClick={() => setSettings((v) => !v)}
-              >
-                <Ic name="settings" size={15} />
-              </button>
-            </>
-          ) : null}
-          {!phone ? (
             <button
               type="button"
               className="wbg-icon-btn"
-              aria-label={maximized ? "Restore panel" : "Maximize panel"}
-              data-tip={maximized ? "Restore" : "Maximize"}
-              onClick={props.onMaximize}
+              aria-label="Task settings"
+              aria-pressed={settings}
+              data-tip="Task settings"
+              onClick={() => setSettings((v) => !v)}
             >
-              <Ic name={maximized ? "minimize-2" : "maximize-2"} size={15} />
+              <Ic name="settings" size={16} />
             </button>
-          ) : null}
-          <button type="button" className="wbg-icon-btn" aria-label="Close tasks" data-tip="Close Esc" onClick={onClose}>
-            <Ic name="x" size={15} />
-          </button>
-        </header>
-        <div className="wbg-body">
-          {settings && feed.scope ? (
-            /* Another space has its own settings: no draft goes with it. */
-            <TaskSettings key={scopeKey(feed.scope)} scope={feed.scope} onBack={() => setSettings(false)} />
-          ) : folder && task ? (
-            <ProjectTaskDetail {...props} task={task} labelOf={labelOf} />
-          ) : folder && usable ? (
-            <EmptyState size="sm" level={3} icon="waypoints" title="Task not found" text="It was removed from the project." />
-          ) : task ? (
-            <TaskDetail
-              key={task.id}
-              feed={feed}
-              task={task}
-              tab={props.tab}
-              onTab={props.onTab}
-              wide={maximized}
-              labelOf={labelOf}
-              onOpenTask={onShow}
-              onOpenSession={props.onOpenSession}
-              canOpenSession={props.canOpenSession}
-              onAskLeader={
-                props.canAsk(task.source_session_id) ? (message) => props.onAsk(task.source_session_id, message) : undefined
-              }
-            />
-          ) : (
-            <TaskSpaceList {...props} labelOf={labelOf} readTop={readTop} onTop={saveTop} />
-          )}
-        </div>
-      </aside>
+          </>
+        ) : null}
+      </div>
+      <div className="wbg-body">
+        {settings && feed.scope ? (
+          /* Another space has its own settings: no draft goes with it. */
+          <TaskSettings key={scopeKey(feed.scope)} scope={feed.scope} onBack={() => setSettings(false)} />
+        ) : folder && task ? (
+          <ProjectTaskDetail {...props} task={task} labelOf={labelOf} />
+        ) : folder && usable ? (
+          <EmptyState size="sm" level={3} icon="waypoints" title="Task not found" text="It was removed from the project." />
+        ) : task ? (
+          <TaskDetail
+            key={task.id}
+            feed={feed}
+            task={task}
+            tab={props.tab}
+            onTab={props.onTab}
+            wide={maximized}
+            labelOf={labelOf}
+            onOpenTask={onShow}
+            onOpenSession={props.onOpenSession}
+            canOpenSession={props.canOpenSession}
+            onAskLeader={
+              props.canAsk(task.source_session_id) ? (message) => props.onAsk(task.source_session_id, message) : undefined
+            }
+          />
+        ) : (
+          <TaskSpaceList {...props} labelOf={labelOf} readTop={readTop} onTop={saveTop} />
+        )}
+      </div>
     </>
   );
 }
@@ -515,6 +408,7 @@ function ProjectTaskDetail({ feed, task, labelOf, ...props }: TasksPanelProps & 
 function TaskSpaceList({
   feed,
   deviceName,
+  session,
   onShow,
   onNew,
   onAdopt,
@@ -569,8 +463,10 @@ function TaskSpaceList({
   }
 
   const top = topTasks(feed.tasks);
-  const open = top.filter(isOpen);
-  const done = top.filter((t) => !isOpen(t));
+  const mine = session ? tasksOfChat(top, session.id) : [];
+  const others = top.filter((t) => !mine.includes(t));
+  const open = others.filter(isOpen);
+  const done = others.filter((t) => !isOpen(t));
   const row = (task: (typeof top)[number]) => {
     const line = currentLine(task, labelOf);
     return (
@@ -598,17 +494,26 @@ function TaskSpaceList({
           Connection lost. This is the last known state.
         </p>
       ) : null}
-      {onAdopt ? (
-        <div className="tk-adopt">
-          <span>The focused session is not a task yet.</span>
-          <Button size="sm" onClick={onAdopt}>
-            Make this a task
-          </Button>
-        </div>
+      {mine.length ? <ul className="tk-list">{mine.map(row)}</ul> : null}
+      {session && !mine.length ? (
+        <EmptyState
+          size="sm"
+          level={3}
+          icon="waypoints"
+          title="No task in this session yet"
+          text="A task splits the work into steps and checks the result."
+          action={
+            onAdopt ? (
+              <Button size="sm" variant="primary" onClick={onAdopt}>
+                Make this a task
+              </Button>
+            ) : null
+          }
+        />
       ) : null}
-      {open.length ? (
-        <ul className="tk-list">{open.map(row)}</ul>
-      ) : (
+      {session && others.length ? <h3 className="tk-panel-group">Other tasks in this space</h3> : null}
+      {open.length ? <ul className="tk-list">{open.map(row)}</ul> : null}
+      {!session && !open.length ? (
         <EmptyState
           size="sm"
           level={3}
@@ -621,7 +526,7 @@ function TaskSpaceList({
             </Button>
           }
         />
-      )}
+      ) : null}
       {done.length ? (
         <>
           <Button

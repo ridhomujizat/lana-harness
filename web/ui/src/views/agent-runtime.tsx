@@ -74,7 +74,7 @@ export function ClaudeCodeNote({ account }: { account: string }) {
         {CLAUDE_CODE_NOTE}{" "}
         <a href={CLAUDE_CODE_HREF}>
           Account {account}
-          <Ic name="arrow-up-right" size={12} />
+          <Ic name="arrow-right" size={12} />
         </a>
       </p>
     </div>

@@ -196,6 +196,9 @@ export function detailText(detail: unknown): string {
   if (head && message) {
     return head + ": " + message;
   }
+  if (!head && !message && typeof record.pid === "number") {
+    return "Process ID: " + String(record.pid) + ".";
+  }
   return head || message || "Invalid value.";
 }
 
@@ -228,16 +231,6 @@ export function ErrorNotice({
       <ErrorDetails details={details} />
     </div>
   );
-}
-
-export function Notice({
-  tone = "info",
-  children,
-}: {
-  tone?: string;
-  children?: ReactNode;
-}) {
-  return <p className={"notice notice-" + tone}>{children}</p>;
 }
 
 export function Loading({ label = "Loading." }: { label?: string }) {

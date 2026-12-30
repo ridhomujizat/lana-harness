@@ -16,7 +16,6 @@ vi.mock("../api/workbench-git", async (orig) => ({
 import { normalizeTask } from "../api/orchestration";
 import { openDesktopFile } from "../api/workbench";
 import { readPlainFile } from "../api/workbench-git";
-import { InlineTaskCard } from "./task-card";
 import { TaskDetail } from "./task-detail";
 import type { TaskFeed } from "./task-feed";
 import { DecisionCard } from "./task-parts";
@@ -68,9 +67,9 @@ describe("a finished task", () => {
     await waitFor(() => expect(feed.act).toHaveBeenCalledWith(task, { action: "undo_result" }));
   });
 
-  it("offers a result that is not in the project yet, also in the chat card", async () => {
+  it("offers a result that is not in the project yet", async () => {
     const feed = feedOf();
-    render(<InlineTaskCard feed={feed} task={done()} onViewGraph={vi.fn()} />);
+    render(<TaskDetail feed={feed} task={done()} tab="overview" onTab={vi.fn()} />);
     expect(screen.getByText("Result is ready")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     expect(openDesktopFile).toHaveBeenCalledWith("/p/.lana/app/t1/index.html", "open");
@@ -79,7 +78,7 @@ describe("a finished task", () => {
   });
 
   it("shows no result block when nothing changed", () => {
-    render(<InlineTaskCard feed={feedOf()} task={done({ changed_files: [], allowed_actions: ["reopen"] })} onViewGraph={vi.fn()} />);
+    render(<TaskDetail feed={feedOf()} task={done({ changed_files: [], allowed_actions: ["reopen"] })} tab="overview" onTab={vi.fn()} />);
     expect(screen.queryByRole("region", { name: "Result" })).toBeNull();
   });
 
@@ -158,7 +157,7 @@ describe("a result that needs the owner", () => {
 
     const branch = { remote: "origin", branch: "lana/td-2-dashboard", candidate_ref: "abc" };
     const pushed = done({ pushed: [{ ...branch, url: "https://github.com/me/app/pull/7", pull_request: true }] });
-    const view = render(<InlineTaskCard feed={feed} task={pushed} onViewGraph={vi.fn()} />);
+    const view = render(<TaskDetail feed={feed} task={pushed} tab="overview" onTab={vi.fn()} />);
     expect(screen.getByText("Result is pushed")).toBeTruthy();
     expect(screen.getByText(/Pushed to origin\/lana\/td-2-dashboard/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Pull request" }).getAttribute("href")).toBe("https://github.com/me/app/pull/7");
@@ -166,7 +165,7 @@ describe("a result that needs the owner", () => {
     view.unmount();
 
     const later = done({ allowed_actions: ["reopen", "use_result", "push_result"], pushed: [{ ...branch, candidate_ref: "old", url: "javascript:alert(1)" }] });
-    render(<InlineTaskCard feed={feed} task={later} onViewGraph={vi.fn()} />);
+    render(<TaskDetail feed={feed} task={later} tab="overview" onTab={vi.fn()} />);
     expect(screen.getByText(/An earlier result is pushed to/)).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Push" }));
@@ -238,9 +237,9 @@ describe("what leaves the project", () => {
   });
   const named = "Ask first policy requires plan approval before dispatching workers. These steps act outside the project, and your approval allows them: \"Release\": ";
 
-  it("stands above the button of the chat card", () => {
-    const { container } = render(<InlineTaskCard feed={feedOf()} task={plan(named + "publish to destination B")} onViewGraph={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Start work" })).toBeTruthy();
+  it("stands above the button that approves", () => {
+    const { container } = render(<TaskDetail feed={feedOf()} task={plan(named + "publish to destination B")} tab="overview" onTab={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
     expect(container.textContent).toContain("your approval allows them: \"Release\": publish to destination B");
     expect(container.textContent).not.toContain("Ask first policy");
   });

@@ -15,6 +15,7 @@ import type {
   ProjectStats,
 } from "../api/projects";
 import type { MockResult } from "./fixtures";
+import { mockTasks } from "./tasks-fixtures";
 
 /* Spec 94: stateful preview fixtures for the Projects pages and the agent
    Desk. Every route of api-contract §4 answers from module state, so creating,
@@ -390,6 +391,22 @@ function expandFolder(folder: string): string {
 function isProjectColor(value: unknown): value is ProjectColor {
   return typeof value === "string" && value in PROJECT_COLORS;
 }
+
+/* The AGENTS.md of a project folder. */
+const PREVIEW_START = Date.now();
+const INSTRUCTIONS_TEXT = [
+  "# Rules for this project",
+  "",
+  "- Write every public text in simple English.",
+  "- Run `npm test` before you report a task as done.",
+  "- Keep the old send route until March.",
+  "",
+  "## Folders",
+  "",
+  "- `src/` holds the API and the pages.",
+  "- `docs/` holds one page per route.",
+  "",
+].join("\n");
 
 function normalizeInstructions(value: unknown): ProjectInstructions {
   if (!value || typeof value !== "object") {
@@ -797,6 +814,11 @@ export function mockProjects(
     return failure(405, "method_not_allowed", "Method not allowed.");
   }
 
+  const tasks = mockTasks(m, { kind: "project", id }, parts.slice(3), url);
+  if (tasks) {
+    return tasks;
+  }
+
   if (at(3) === "groups") {
     if (m === "GET" && parts.length === 4) {
       return { status: 200, body: { groups: project.groups.map((key) => groups.get(key)) } };
@@ -840,6 +862,21 @@ export function mockProjects(
 
   if (at(3) === "chats" && at(4) === "link" && m === "POST") {
     return linkResponse(project, body);
+  }
+
+  if (at(3) === "instructions" && parts.length === 4) {
+    const input = (body || {}) as { file?: string; text?: string };
+    const text = m === "PUT" ? input.text || "" : INSTRUCTIONS_TEXT;
+    return {
+      status: 200,
+      body: {
+        file: input.file || "AGENTS.md",
+        exists: true,
+        text,
+        size: text.length,
+        mod_time: PREVIEW_START - 3_600_000,
+      },
+    };
   }
 
   if (at(3) === "attachments") {

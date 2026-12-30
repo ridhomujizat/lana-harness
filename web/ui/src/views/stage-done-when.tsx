@@ -1,5 +1,4 @@
 import { useEffect, useRef } from "react";
-import type { CSSProperties } from "react";
 import { PROOF_KIND_OPTIONS, type ProofKind } from "../api/done-when";
 import type { DoneWhenItem, DoneWhenKind } from "../api/orchestration";
 import { Button, Field, IconButton, Input, Select } from "../ui/gr8r";
@@ -13,7 +12,7 @@ export const DONE_WHEN_MAX = 20;
 export const DONE_WHEN_TEXT_MAX = 500;
 
 const CHECKS: { value: DoneWhenKind; label: string; icon: string }[] = [
-  { value: "command", label: "Test", icon: "terminal" },
+  { value: "command", label: "Test", icon: "square-terminal" },
   { value: "evidence", label: "Proof", icon: "image" },
   { value: "review", label: "Review", icon: "eye" },
   { value: "owner", label: "You", icon: "user-check" },
@@ -33,17 +32,6 @@ function requestIdOf(item: DoneWhenItem): string {
   const id = (check as { request_id?: unknown }).request_id;
   return typeof id === "string" ? id : "";
 }
-
-const ROW: CSSProperties = {
-  display: "flex",
-  flexWrap: "wrap",
-  alignItems: "center",
-  gap: 6,
-  padding: "4px 6px 4px 12px",
-  border: "1px solid var(--border)",
-  borderRadius: "var(--r-sm)",
-  background: "var(--surface)",
-};
 
 export interface StageDoneWhenProps {
   items: DoneWhenItem[];
@@ -96,15 +84,15 @@ export function StageDoneWhen({
       <h3>{label}</h3>
       {hint ? <p>{hint}</p> : null}
       {items.length ? (
-        <ol className="tk-choices-list" style={{ border: 0, gap: 6 }}>
+        <ol className="tk-want-list">
           {items.map((item, index) => {
             const n = index + 1;
             const check = CHECKS.find((c) => c.value === item.kind) ?? CHECKS[2]!;
             const tooLong = item.text.length > DONE_WHEN_TEXT_MAX;
             return (
-              <li key={item.id} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                <div style={ROW}>
-                  <Ic name="circle-dashed" size={15} className="tk-muted" />
+              <li key={item.id}>
+                <div className="tk-want-row">
+                  <Ic name="circle-dashed" size={16} className="tk-muted" />
                   <Input
                     aria-label={"Result " + n}
                     aria-invalid={tooLong || undefined}
@@ -113,9 +101,8 @@ export function StageDoneWhen({
                     maxLength={tooLong ? undefined : DONE_WHEN_TEXT_MAX}
                     value={item.text}
                     onChange={(event) => edit(item.id, { text: event.target.value.slice(0, Math.max(DONE_WHEN_TEXT_MAX, item.text.length)) })}
-                    style={{ flex: "1 1 200px", minWidth: 0, border: 0, background: "transparent", boxShadow: "none" }}
                   />
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 2, marginLeft: "auto" }}>
+                  <span className="tk-want-acts">
                     <Select
                       size="sm"
                       aria-label={"Check for result " + n}
@@ -185,7 +172,7 @@ export function StageDoneWhen({
         data-dw-focus="add"
         disabled={full}
         onClick={add}
-        style={{ alignSelf: "flex-start" }}
+        className="tk-want-add"
       >
         {items.length ? "Add another result you expect" : "Add a result you expect"}
       </Button>

@@ -108,9 +108,9 @@ function entryTitle(entry: KnowledgeActivityEntry, label: (name: string) => stri
 }
 
 function entryColor(entry: KnowledgeActivityEntry, colors: ScopeColors): string {
-  if (entry.kind === "error") return "#E5484D";
+  if (entry.kind === "error") return "var(--red)";
   if (entry.actor) return colors(entry.actor);
-  return "#8A867E";
+  return "var(--gray)";
 }
 
 function TimelineEntry({
@@ -171,7 +171,7 @@ function ReportDrawer({ onClose }: { onClose: () => void }) {
     <Drawer title="Lint report" onClose={onClose} className="knowledge-viewer">
       {error ? (
         <div className="alert danger" role="alert">
-          <Ic name="circle-alert" size={15} />
+          <Ic name="circle-alert" size={16} />
           <span className="grow">{error}</span>
         </div>
       ) : report === undefined ? (
@@ -372,12 +372,12 @@ export function ActivityTab({
 
   return (
     <div className="kg-tab ka-tab">
-      <div className="kg-chips" role="group" aria-label="Activity filter">
+      <div className="seg" role="group" aria-label="Activity filter">
         {FILTERS.map((item) => (
           <button
             key={item.key || "all"}
             type="button"
-            className={"kg-chip" + (filter === item.key ? " on" : "")}
+            className={filter === item.key ? "on" : undefined}
             aria-pressed={filter === item.key}
             onClick={() => setFilter(item.key)}
           >
@@ -387,7 +387,7 @@ export function ActivityTab({
       </div>
       {error ? (
         <div className="alert danger" role="alert">
-          <Ic name="circle-alert" size={15} />
+          <Ic name="circle-alert" size={16} />
           <span className="grow">{error}</span>
         </div>
       ) : null}
@@ -396,7 +396,7 @@ export function ActivityTab({
           <section className="ka-run" aria-label="Last nightly run">
             <div className="ka-run-h">
               <span className="ka-run-title">
-                <ScopeDot color={run?.error ? "#E5484D" : "#2E9D6A"} />
+                <ScopeDot color={run?.error ? "var(--red)" : "var(--green)"} />
                 {run ? "Last nightly run · " + fullTime(run.at) : "No nightly run yet"}
               </span>
               {nextAt ? <span className="ka-run-next">Next: {fullTime(nextAt)}</span> : null}
@@ -453,7 +453,7 @@ export function ActivityTab({
       </div>
       <details className="ka-details">
         <summary>
-          <Ic name="settings-2" size={14} /> Storage, sources and consolidation
+          <Ic name="settings" size={14} /> Storage, sources and consolidation
           {status.sources_failed && status.sources_failed.length ? (
             <Badge tone="red">{status.sources_failed.length} failed</Badge>
           ) : null}

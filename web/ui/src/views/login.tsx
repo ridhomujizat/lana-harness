@@ -178,7 +178,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
       {remote ? (
         <div className="auth-remote" aria-label="Signing in over Tailscale">
           <span className="auth-remote-ic" aria-hidden="true">
-            <Ic name="globe" size={15} />
+            <Ic name="globe" size={16} />
           </span>
           <span className="grow">
             <span className="t">
@@ -226,7 +226,7 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
 
       {remote ? (
         <p className="auth-remote-note">
-          <Ic name="lock" size={13} />
+          <Ic name="lock" size={14} />
           Only devices in your tailnet can open this page. Terminals open in
           view only until you unlock control.
         </p>

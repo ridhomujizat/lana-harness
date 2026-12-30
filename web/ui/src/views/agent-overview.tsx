@@ -241,7 +241,7 @@ function KnowledgeCard({
           {recent.map((page) => (
             <li key={page.path}>
               <a href={href}>
-                <Ic name="file-text" size={13} />
+                <Ic name="file-text" size={14} />
                 <span className="trunc grow">{page.title}</span>
                 <span className="ov-knows-date">{page.updated}</span>
               </a>
@@ -440,7 +440,7 @@ export function AgentOverview({
           <div className="ov-hero-body">
             <div className="ov-hero-name-row">
               <h1 className="ov-hero-name">{viewName}</h1>
-              {data.title ? <Badge tone="accent">{data.title}</Badge> : null}
+              {data.title ? <Badge>{data.title}</Badge> : null}
               {data.presence ? (
                 <Badge tone={presenceTone(presenceState)} dot>
                   {data.presence.label}
@@ -456,6 +456,7 @@ export function AgentOverview({
             <Button
               as="a"
               variant="primary"
+              icon="messages-square"
               href={"#/chats/" + encodeURIComponent(data.name)}
             >
               {"Chat with " + viewName}
@@ -646,7 +647,7 @@ export function AgentOverview({
                       <ChannelLogo channel={entry.channel} size={28} />
                     ) : (
                       <span className="ov-look-icon" aria-hidden="true">
-                        <Ic name="radio-tower" size={15} />
+                        <Ic name="radio-tower" size={16} />
                       </span>
                     )}
                     <span className="ov-look-body">
@@ -660,7 +661,7 @@ export function AgentOverview({
                 {teams.map((team, index) => (
                   <li key={"t" + index} className="ov-look-row">
                     <span className="ov-look-icon" aria-hidden="true">
-                      <Ic name="users" size={15} />
+                      <Ic name="users" size={16} />
                     </span>
                     <span className="ov-look-body">
                       <span className="ov-look-name">{team}</span>
@@ -755,6 +756,7 @@ function TeamOverview({
             <Button
               as="a"
               variant="primary"
+              icon="messages-square"
               href={"#/chats/" + encodeURIComponent(data.name)}
             >
               {"Chat with " + teamName}

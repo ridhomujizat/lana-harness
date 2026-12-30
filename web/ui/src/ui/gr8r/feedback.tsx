@@ -7,9 +7,7 @@ import type {
 import { Ic } from "../icons";
 import { cn, toSize } from "./util";
 
-/* ------------------------------------------------------------------ */
-/* Panel                                                              */
-/* ------------------------------------------------------------------ */
+/* Panel */
 
 export interface PanelProps extends Omit<HTMLAttributes<HTMLElement>, "title"> {
   title?: ReactNode;
@@ -38,9 +36,7 @@ export function Panel({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Stat                                                               */
-/* ------------------------------------------------------------------ */
+/* Stat */
 
 export interface StatProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "value"> {
@@ -51,6 +47,8 @@ export interface StatProps
   tone?: "up" | "bad";
 }
 
+/* A number that opens something is a button; one that only informs is not, so
+   it takes no focus and shows no hover. */
 export function Stat({
   label,
   value,
@@ -61,8 +59,8 @@ export function Stat({
   type,
   ...rest
 }: StatProps) {
-  return (
-    <button type={type ?? "button"} className={cn("stat", className)} {...rest}>
+  const inner = (
+    <>
       <span className="k">
         {icon ? <Ic name={icon} size={14} /> : null}
         {label}
@@ -71,13 +69,23 @@ export function Stat({
       {detail !== undefined ? (
         <span className={cn("d", tone)}>{detail}</span>
       ) : null}
+    </>
+  );
+  if (!rest.onClick) {
+    return (
+      <div className={cn("stat", className)} {...(rest as HTMLAttributes<HTMLDivElement>)}>
+        {inner}
+      </div>
+    );
+  }
+  return (
+    <button type={type ?? "button"} className={cn("stat", className)} {...rest}>
+      {inner}
     </button>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* EmptyState / ErrorState                                            */
-/* ------------------------------------------------------------------ */
+/* EmptyState / ErrorState */
 
 export interface EmptyStateProps
   extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
@@ -151,9 +159,7 @@ export function ErrorState({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Skeleton                                                           */
-/* ------------------------------------------------------------------ */
+/* Skeleton */
 
 export interface SkeletonProps extends HTMLAttributes<HTMLSpanElement> {
   width?: number | string;

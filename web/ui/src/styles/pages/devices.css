@@ -1,16 +1,14 @@
 /* Multi-device settings, pairing dialogs, and offline toast (spec 95). */
 
-.mdv-page {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
 .mdv-list {
   display: flex;
   flex-direction: column;
+}
+
+/* The Google accounts stand on a page of their own, not in a settings card. */
+.connect-page .mdv-list {
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg, 10px);
+  border-radius: var(--r-lg);
   background: var(--surface);
 }
 
@@ -19,12 +17,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 14px 16px;
+  padding: 12px 16px;
   flex-wrap: wrap;
 }
 
 .mdv-row + .mdv-row {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--divider);
 }
 
 .mdv-row-main {
@@ -39,14 +37,14 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: var(--fs);
   font-weight: 600;
   color: var(--text);
 }
 
 .mdv-row-meta {
-  font-size: 12.5px;
-  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  color: var(--text-3);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -60,49 +58,27 @@
   flex-wrap: wrap;
 }
 
-.mdv-conn-select {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--text-muted);
-}
-
 .mdv-help {
-  font-size: 12.5px;
-  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  color: var(--text-3);
   margin: 0;
   line-height: 1.5;
 }
 
 .mdv-older-banner {
   margin-top: 8px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md, 8px);
-  border: 1px solid var(--warning-border, var(--border));
-  background: var(--warning-bg, var(--surface-2));
-  font-size: 12.5px;
+  padding: 8px 12px;
+  border-radius: var(--r);
+  background: var(--amber-soft);
+  font-size: var(--fs-sm);
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
 .mdv-older-banner code {
-  font-family: var(--font-mono, monospace);
-  font-size: 12px;
-}
-
-.mdv-toggles {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.mdv-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
 }
 
 .mdv-toggle-text {
@@ -112,18 +88,19 @@
 }
 
 .mdv-toggle-text strong {
-  font-size: 13.5px;
+  font-size: var(--fs);
   font-weight: 500;
   color: var(--text);
 }
 
 .mdv-toggle-text span {
-  font-size: 12.5px;
-  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  color: var(--text-3);
 }
 
 /* Shared memory sync (spec 97): one line per project while all is well. */
-.mdv-sync-all {
+.mdv-sync-all,
+.mdv-toggle-row {
   flex-wrap: nowrap;
 }
 
@@ -144,17 +121,17 @@
   grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) auto;
   align-items: start;
   gap: 4px 16px;
-  padding: 10px 16px;
-  border-top: 1px solid var(--border);
+  padding: 12px 16px;
+  border-top: 1px solid var(--divider);
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   line-height: 20px;
 }
 
 .mdv-sync-name {
   overflow-wrap: anywhere;
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs);
   font-weight: 500;
   text-decoration: none;
 }
@@ -182,7 +159,7 @@
 }
 
 .mdv-sync-state p > .badge {
-  margin-right: 5px;
+  margin-right: 6px;
 }
 
 .mdv-sync-list.is-off .toggle {
@@ -192,7 +169,7 @@
 .mdv-sync-devices {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 18px;
+  gap: 4px 16px;
 }
 
 .mdv-sync-devices li {
@@ -219,12 +196,6 @@
 }
 
 /* Manual add form, overflow menu & fingerprint verification */
-.mdv-footer-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 12px;
-}
-
 .mdv-field-group {
   display: flex;
   flex-direction: column;
@@ -232,7 +203,7 @@
 }
 
 .mdv-field-label {
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text);
 }
@@ -247,48 +218,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13.5px;
+  font-size: var(--fs);
   color: var(--text);
   cursor: pointer;
-}
-
-.mdv-menu-wrap {
-  position: relative;
-}
-
-.mdv-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  min-width: 144px;
-  z-index: 40;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md, 8px);
-  background: var(--surface);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-}
-
-.mdv-menu-item {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  padding: 7px 10px;
-  border-radius: var(--radius-sm, 6px);
-  font-size: 13px;
-  color: var(--text);
-  cursor: pointer;
-}
-
-.mdv-menu-item:hover {
-  background: var(--surface-2);
-}
-
-.mdv-menu-item-danger {
-  color: var(--danger, #dc2626);
 }
 
 .mdv-lan-window {
@@ -300,21 +232,20 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12.5px;
-  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  color: var(--text-3);
   margin-top: 6px;
 }
 
 .mdv-lan-details code {
-  font-family: var(--font-mono, monospace);
-  font-size: 12.5px;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
   color: var(--text);
 }
 
 .mdv-fingerprint-box {
-  margin-top: 8px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md, 8px);
+  padding: 8px 12px;
+  border-radius: var(--r);
   border: 1px solid var(--border);
   background: var(--surface);
   display: flex;
@@ -323,14 +254,14 @@
 }
 
 .mdv-fingerprint-label {
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--text-3);
 }
 
 .mdv-fingerprint-box code {
-  font-family: var(--font-mono, monospace);
-  font-size: 12px;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
   line-height: 1.5;
   color: var(--text);
   word-break: break-word;
@@ -338,13 +269,13 @@
 
 /* Pairing code display & input (MD·3) */
 .mdv-pair-code {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--mono);
   font-size: 32px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.14em;
   text-align: center;
-  padding: 14px 16px;
-  border-radius: var(--radius-md, 8px);
+  padding: 12px 16px;
+  border-radius: var(--r);
   border: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--text);
@@ -352,15 +283,14 @@
 }
 
 .mdv-pair-expiry {
-  font-size: 12.5px;
-  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  color: var(--text-3);
   text-align: center;
-  margin-bottom: 12px;
 }
 
 .mdv-code-input {
-  font-family: var(--font-mono, monospace);
-  font-size: 22px;
+  font-family: var(--mono);
+  font-size: var(--fs-2xl);
   letter-spacing: 0.25em;
   text-align: center;
 }
@@ -383,11 +313,10 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 14px;
-  border-radius: var(--radius-lg, 10px);
-  border: 1px solid var(--border);
+  padding: 12px 16px;
+  border-radius: var(--r-lg);
   background: var(--surface);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+  box-shadow: var(--shadow-pop);
 }
 
 .mdv-toast-body {
@@ -412,14 +341,14 @@
 }
 
 .mdv-toast-body strong {
-  font-size: 13.5px;
+  font-size: var(--fs);
   font-weight: 600;
   color: var(--text);
 }
 
 .mdv-toast-body span {
-  font-size: 12.5px;
-  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  color: var(--text-3);
   line-height: 1.4;
 }
 
@@ -435,10 +364,10 @@
   max-width: 160px;
   padding: 0 6px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-xs);
   background: color-mix(in srgb, var(--text) 8%, transparent);
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 500;
   line-height: 1;
   text-decoration: none;
@@ -468,10 +397,10 @@
   gap: 8px;
   padding: 28px 20px;
   text-align: center;
-  color: var(--text-muted);
+  color: var(--text-3);
 }
 
 .mdv-offline-state strong {
-  font-size: 14px;
+  font-size: var(--fs);
   color: var(--text);
 }

@@ -265,14 +265,6 @@ export interface ChatMessage {
   turn_id?: string;
 }
 
-export interface VersionInfo {
-  version: number;
-  author: string;
-  summary: string;
-  created_at: number;
-  node_count?: number;
-}
-
 /* Read-side normalization. Older servers sent nil Go slices as JSON null
    (a new workflow had "edges": null), and versions stored before that fix
    still can. Every list a view iterates is made an array here, once, so the
@@ -416,12 +408,6 @@ export function updateWorkflow(
 
 export function deleteWorkflow(id: string): Promise<void> {
   return request<void>("DELETE", wf(id));
-}
-
-export function listVersions(id: string): Promise<{ versions: VersionInfo[] }> {
-  return request<{ versions: VersionInfo[] }>("GET", wf(id) + "/versions").then(
-    (res) => ({ versions: list(res.versions) })
-  );
 }
 
 export function restoreVersion(id: string, version: number): Promise<Workflow> {

@@ -1,8 +1,6 @@
 /* Gr8r-style rules for the skills pages (gr8r layer). Use Gr8r tokens and classes. */
 
-/* ------------------------------------------------------------------ */
-/* List toolbar                                                        */
-/* ------------------------------------------------------------------ */
+/* List toolbar */
 
 .skills-toolbar {
   display: flex;
@@ -27,9 +25,7 @@
   white-space: nowrap;
 }
 
-/* ------------------------------------------------------------------ */
-/* List rows                                                           */
-/* ------------------------------------------------------------------ */
+/* List rows */
 
 .skills-list {
   overflow: hidden;
@@ -44,9 +40,10 @@
 }
 
 .skills-list-head {
-  height: 32px;
-  padding: 0 14px;
+  height: 34px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--border);
+  background: var(--sunken);
   color: var(--text-3);
   font-size: var(--fs-xs);
   font-weight: 500;
@@ -65,7 +62,7 @@
 }
 
 .skills-row {
-  padding: 0 14px;
+  padding: 0 16px;
 }
 
 .skills-row-skeleton {
@@ -151,17 +148,15 @@
   color: var(--red);
 }
 
-/* ------------------------------------------------------------------ */
-/* Pagination                                                          */
-/* ------------------------------------------------------------------ */
+/* Pagination */
 
 .skills-pagination {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-3);
-  padding: 10px 14px;
-  border-top: 1px solid var(--border);
+  padding: 12px 16px;
+  border-top: 1px solid var(--divider);
 }
 
 .skills-pagination-info,
@@ -191,7 +186,7 @@
     flex-wrap: wrap;
     gap: var(--s-2);
     min-height: 0;
-    padding: 10px 14px;
+    padding: 12px 16px;
   }
 
   .skills-row-main {
@@ -203,22 +198,27 @@
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Editor header + feedback                                            */
-/* ------------------------------------------------------------------ */
+/* Editor header + feedback */
 
 .page.skills-editor-page {
-  max-width: 900px;
+  max-width: var(--page-w-form);
 }
 
 .skills-back {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 6px;
+  margin-bottom: 12px;
   color: var(--text-3);
   font-size: var(--fs-sm);
   transition: color var(--dur);
+}
+
+.skills-ph-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
 }
 
 .skills-back:hover {
@@ -267,17 +267,34 @@
   color: var(--red);
 }
 
-/* ------------------------------------------------------------------ */
-/* Editor body (Gr8r settings blocks)                                  */
-/* ------------------------------------------------------------------ */
+/* Editor body (Gr8r settings blocks) */
 
 .skills-form {
   display: flex;
   flex-direction: column;
 }
 
+.skills-form .skills-block {
+  margin-top: var(--s-6);
+}
+
 .skills-form .skills-block:first-child {
   margin-top: 0;
+}
+
+/* The field or panel below a heading has its own edge: no line in between. */
+.skills-form .skills-block > h2 {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.skills-form .skills-block > .srow:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.skills-form .skills-block > .srow:first-child {
+  padding-top: 0;
 }
 
 .skills-block-h {
@@ -346,7 +363,7 @@
 }
 
 .skills-agents-panel {
-  margin: var(--s-2) 0;
+  margin: 0 0 var(--s-2);
   overflow: hidden;
 }
 
@@ -396,12 +413,12 @@
   justify-content: flex-start;
   gap: var(--s-3);
   min-height: 46px;
-  padding: 0 14px;
+  padding: 0 16px;
   border: 0;
   border-top: 1px solid var(--divider);
   border-radius: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: var(--fs-sm);
   font-weight: 500;
   text-align: left;
@@ -466,9 +483,7 @@
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Add-agents dialog                                                   */
-/* ------------------------------------------------------------------ */
+/* Add-agents dialog */
 
 .skills-dialog-subtitle {
   margin: 0;
@@ -492,7 +507,7 @@
   display: flex;
   align-items: center;
   gap: var(--s-3);
-  padding: 8px 10px;
+  padding: 8px 12px;
   border-radius: var(--r-sm);
   cursor: pointer;
   transition: background var(--dur);

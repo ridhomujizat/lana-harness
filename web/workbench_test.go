@@ -446,7 +446,6 @@ func TestWorkbenchListCreateKillRestart(t *testing.T) {
 		t.Fatalf("create dir = %q, want empty", fake.created[1].Dir)
 	}
 
-	// Restart.
 	rr = workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/restart", "", cookie, csrf)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("restart status = %d, body = %q", rr.Code, rr.Body.String())

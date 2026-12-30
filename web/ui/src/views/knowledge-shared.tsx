@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import type { KnowledgeScopeStat } from "../api/knowledge";
+
+
 
 /* Spec 48: helpers shared by the Knowledge tabs. One colour per scope, used
    the same on every tab (graph dots, chips, list rows, timeline). */
@@ -40,10 +40,6 @@ export function makeScopeColors(scopes: string[]): ScopeColors {
     }
     return AGENT_COLORS[hash % AGENT_COLORS.length] ?? SHARED_COLOR;
   };
-}
-
-export function scopeNames(scopes: KnowledgeScopeStat[]): string[] {
-  return scopes.map((item) => item.scope);
 }
 
 export function scopeLabel(scope: string, label: (name: string) => string): string {
@@ -246,8 +242,4 @@ export function displayTitle(
   label: (name: string) => string
 ): string {
   return journalTitle(path, label) || title;
-}
-
-export function Note({ children }: { children: ReactNode }) {
-  return <p className="knowledge-note">{children}</p>;
 }

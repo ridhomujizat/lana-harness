@@ -1,7 +1,5 @@
 /* gr8r-studio: src/styles/motion.css */
-/* ============================================================
-   MOTION: one-shot flow animations (gated to the render they belong to)
-   ============================================================ */
+/* MOTION: one-shot flow animations (gated to the render they belong to) */
 @keyframes riseIn {
   from {
     opacity: 0;
@@ -117,67 +115,8 @@
 .fx-route .bar {
   animation: riseIn 0.4s var(--ease) both;
 }
-.pbody {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.pbody.fx-tab > * {
-  animation: riseIn 0.26s var(--ease) both;
-}
-.pbody.fx-tab .kcard {
-  animation: riseIn 0.32s var(--ease) both;
-}
-.pbody.fx-tab .bcol:nth-child(2) .kcard {
-  animation-delay: 0.03s;
-}
-.pbody.fx-tab .bcol:nth-child(3) .kcard {
-  animation-delay: 0.06s;
-}
-.pbody.fx-tab .bcol:nth-child(n + 4) .kcard {
-  animation-delay: 0.09s;
-}
 /* task completed */
-.trow.fx-done,
-.mini.fx-done {
-  animation: doneWash 1s var(--ease) both;
-}
-.kcard.fx-done {
-  animation: doneRing 1s var(--ease) both;
-}
-.fx-done .check,
-.fx-done .done-ic {
-  animation: popCheck 0.42s var(--spring) both;
-}
-.fx-done .tt,
-.fx-done .title {
-  text-decoration: none !important;
-  background: linear-gradient(currentColor, currentColor) 0 58%/0 1.5px no-repeat;
-  animation: strike 0.38s 0.1s var(--ease) forwards;
-}
 /* dropped, created */
-.kcard.fx-moved {
-  animation: land 0.5s var(--spring) both;
-}
-.cev.fx-moved,
-.wcard.fx-moved {
-  animation: popCheck 0.4s var(--spring) both;
-}
-.trow.fx-added,
-.mini.fx-added {
-  animation:
-    riseIn 0.3s var(--ease) both,
-    addWash 1.4s var(--ease) both;
-}
-.kcard.fx-added {
-  animation:
-    riseIn 0.3s var(--ease) both,
-    addRing 1.4s var(--ease) both;
-}
-.subt.fx-added {
-  animation: riseIn 0.28s var(--ease) both;
-}
 /* auth + onboarding */
 .auth-card.fx-auth > * {
   animation: riseIn 0.42s var(--ease) both;
@@ -204,30 +143,6 @@
 .onb.fx-step .steps i.cur {
   animation: growX 0.45s var(--ease) both;
 }
-.onb.fx-step .ready-row {
-  animation: riseIn 0.4s var(--ease) both;
-}
-.onb.fx-step .ready-row:nth-child(2) {
-  animation-delay: 0.12s;
-}
-.onb.fx-step .ready-row:nth-child(3) {
-  animation-delay: 0.24s;
-}
-.onb.fx-step .ready-row .ok {
-  animation: popCheck 0.42s var(--spring) both;
-}
-.onb.fx-step .ready-row:nth-child(1) .ok {
-  animation-delay: 0.18s;
-}
-.onb.fx-step .ready-row:nth-child(2) .ok {
-  animation-delay: 0.3s;
-}
-.onb.fx-step .ready-row:nth-child(3) .ok {
-  animation-delay: 0.42s;
-}
-.onb.fx-step .ready-badge {
-  animation: popCheck 0.5s 0.05s var(--spring) both;
-}
 /* tactile micro-feedback */
 .check:active {
   transform: scale(0.88);
@@ -250,14 +165,6 @@
 .pcard:hover {
   transform: translateY(-2px);
 }
-.kcard {
-  transition:
-    box-shadow var(--dur),
-    transform 0.18s var(--ease);
-}
-.kcard:hover {
-  transform: translateY(-1px);
-}
 .stat .v {
   font-variant-numeric: tabular-nums;
 }
@@ -266,18 +173,9 @@
   .fx-route > .fullstate,
   .fx-route .grid2 > * > *,
   .fx-route .bar,
-  .pbody.fx-tab > *,
-  .pbody.fx-tab .kcard,
   .auth-card.fx-auth > *,
   .onb.fx-step > *,
-  .drawer.enter .drawer-b > *,
-  .kcard.fx-moved,
-  .cev.fx-moved,
-  .wcard.fx-moved,
-  .fx-done .check,
-  .onb.fx-step .ready-row,
-  .onb.fx-step .ready-row .ok,
-  .onb.fx-step .ready-badge {
+  .drawer.enter .drawer-b > * {
     animation: fadeOnly 0.12s both !important;
   }
   .fx-route .prog > i,
@@ -285,31 +183,21 @@
   .onb.fx-step .steps i.cur {
     animation: none !important;
   }
-  .fx-done .tt,
-  .fx-done .title {
-    animation: none;
-    background: none;
-    text-decoration: line-through !important;
-  }
   .pcard:hover,
-  .kcard:hover,
   .check:active {
     transform: none;
   }
 }
 :root[data-motion='reduce'] .fx-route > .page > *,
-:root[data-motion='reduce'] .pbody.fx-tab > *,
 :root[data-motion='reduce'] .auth-card.fx-auth > *,
 :root[data-motion='reduce'] .onb.fx-step > *,
-:root[data-motion='reduce'] .drawer.enter .drawer-b > *,
-:root[data-motion='reduce'] .kcard.fx-moved {
+:root[data-motion='reduce'] .drawer.enter .drawer-b > * {
   animation: fadeOnly 0.12s both !important;
 }
 :root[data-motion='reduce'] .fx-route .prog > i,
 :root[data-motion='reduce'] .fx-route .stackbar i {
   animation: none !important;
 }
-:root[data-motion='reduce'] .pcard:hover,
-:root[data-motion='reduce'] .kcard:hover {
+:root[data-motion='reduce'] .pcard:hover {
   transform: none;
 }

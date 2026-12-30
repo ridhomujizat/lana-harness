@@ -134,6 +134,7 @@ export function CalendarSync({
           onClose={() => setMoving(false)}
           footer={
             <>
+              <span className="sp" />
               <Button variant="secondary" onClick={() => setMoving(false)}>
                 Cancel
               </Button>

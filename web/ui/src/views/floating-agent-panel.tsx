@@ -206,11 +206,11 @@ export function ChatList({
       <header className="fa-head">
         <h2 className="fa-list-title">Chats</h2>
         <span className="sp" />
-        <a className="ibtn ibtn-sm" href="#/chats" aria-label="Open the Chats page" title="Open the Chats page">
-          <Ic name="square-arrow-out-up-right" size={15} />
+        <a className="ibtn ibtn-sm" href="#/chats" aria-label="Open the Chats page" data-tip="Open the Chats page">
+          <Ic name="maximize-2" size={16} />
         </a>
-        <button type="button" className="ibtn ibtn-sm" aria-label="Close" title="Close" onClick={onClose}>
-          <Ic name="minus" size={15} />
+        <button type="button" className="ibtn ibtn-sm" aria-label="Close" data-tip="Close" onClick={onClose}>
+          <Ic name="minus" size={16} />
         </button>
       </header>
       <div className="fa-list-tools">
@@ -300,10 +300,10 @@ export function ChatRoom({
           type="button"
           className="fa-back"
           aria-label={pending > 0 ? "All chats, " + pending + " need you or have news" : "All chats"}
-          title="All chats"
+          data-tip="All chats"
           onClick={() => showList()}
         >
-          <Ic name="chevron-left" size={18} />
+          <Ic name="arrow-left" size={20} />
           {pending > 0 ? <span className="fa-back-count">{pending}</span> : null}
         </button>
         <Face row={row} colors={colors} size={34} />
@@ -324,12 +324,12 @@ export function ChatRoom({
           className="ibtn ibtn-sm"
           href={"#/chats/" + encodeURIComponent(rk)}
           aria-label={"Open the full chat with " + label}
-          title="Open full chat"
+          data-tip="Open full chat"
         >
-          <Ic name="square-arrow-out-up-right" size={15} />
+          <Ic name="maximize-2" size={16} />
         </a>
-        <button type="button" className="ibtn ibtn-sm" aria-label="Close" title="Close" onClick={onClose}>
-          <Ic name="minus" size={15} />
+        <button type="button" className="ibtn ibtn-sm" aria-label="Close" data-tip="Close" onClick={onClose}>
+          <Ic name="minus" size={16} />
         </button>
       </header>
       {asking ? (

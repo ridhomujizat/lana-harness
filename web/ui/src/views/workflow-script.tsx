@@ -519,7 +519,7 @@ export function ConvertBanner({
       <Button size="sm" variant="primary" onClick={onConvert}>
         Convert
       </Button>
-      <button type="button" className="wf-x" aria-label="Dismiss suggestion" onClick={onDismiss}>
+      <button type="button" className="wf-x" aria-label="Dismiss suggestion" data-tip="Dismiss" onClick={onDismiss}>
         <Ic name="x" size={14} />
       </button>
     </div>
@@ -566,9 +566,9 @@ function ConvertWaiting() {
             <Skeleton width={`${w * 100}%`} height={10} />
           </div>
         ))}
-        <Skeleton width={56} height={11} style={{ marginTop: 6 }} />
+        <Skeleton width={56} height={11} className="wf-convert-sk-2" />
         <Skeleton width="84%" height={10} />
-        <Skeleton width={72} height={11} style={{ marginTop: 6 }} />
+        <Skeleton width={72} height={11} className="wf-convert-sk-2" />
         <div className="wf-convert-sk-code">
           {[0.46, 0.78, 0.64, 0.88, 0.52, 0.7, 0.34].map((w, i) => (
             <Skeleton key={i} width={`${w * 100}%`} height={9} />

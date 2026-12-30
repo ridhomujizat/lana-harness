@@ -4,7 +4,6 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { normalizeBoard, normalizeSettings, normalizeTask, type EvidenceRequest, type Task } from "../api/orchestration";
 import { ProofField, proofTab, TaskProof } from "./task-proof";
 import { TaskDetail, type TaskTab } from "./task-detail";
-import { InlineTaskCard } from "./task-card";
 import type { TaskFeed } from "./task-feed";
 import { NewTaskDialog } from "./task-new";
 import { BoardEditor } from "./board-editor";
@@ -69,19 +68,7 @@ it("starts collapsed and supports multiple descriptions of the same kind", () =>
   expect(screen.getByText("Screenshot")).toBeTruthy();
 });
 
-it("shows requested kinds in chat until a result arrives, omits outdated items, and prioritizes image/video", () => {
-  const view = vi.fn();
-  const card = (t: Task) => <InlineTaskCard task={t} feed={feed(t)} onViewGraph={vi.fn()} onViewProof={view} />;
-  const { rerender } = render(card(normalizeTask({ ...base, state: "running", evidence_requests: requests })));
-  expect(screen.getByText("Screenshot")).toBeTruthy();
-  expect(screen.getByText("Waiting")).toBeTruthy();
-  rerender(card({ ...task, state: "running" }));
-  expect(screen.getByText("Filter dialog")).toBeTruthy();
-  expect(screen.getByText("61 passed")).toBeTruthy();
-  expect(screen.getByText("notes.csv")).toBeTruthy();
-  expect(screen.queryByText("Export flow")).toBeNull();
-  expect(screen.queryByText("Pull request")).toBeNull();
-
+it("shows images and videos first in Overview and leaves out outdated proof", () => {
   const mixed = normalizeTask({
     ...base,
     evidence: [
@@ -94,26 +81,12 @@ it("shows requested kinds in chat until a result arrives, omits outdated items, 
       { ...shot, id: "old", kind: "image", title: "Old shot", status: "outdated" },
     ],
   });
-  rerender(card({ ...mixed, state: "running" }));
-  const titles = [...document.querySelectorAll(".proof-chat .proof-title")].map((el) => el.textContent);
-  expect(titles).toEqual(["Result shot", "Demo video", "Test log"]);
-  expect(screen.queryByText("Old shot")).toBeNull();
-  expect(screen.queryByText("Changes")).toBeNull();
-
   const overview = render(<TaskProof mode="overview" task={mixed} feed={feed(mixed)} />);
   expect(within(overview.container).getByText("5 items")).toBeTruthy();
   fireEvent.click(within(overview.container).getByRole("button", { name: /^Proof/ }));
   const overviewTitles = [...overview.container.querySelectorAll(".proof-title")].map((el) => el.textContent);
   expect(overviewTitles).toEqual(["Result shot", "Demo video", "Test log"]);
   expect(within(overview.container).queryByText("Old shot")).toBeNull();
-  overview.unmount();
-
-  fireEvent.click(button("View all proof"));
-  expect(view).toHaveBeenCalledWith("csv");
-  const hide = vi.fn();
-  rerender(<InlineTaskCard task={task} feed={feed()} onViewGraph={vi.fn()} graphOpen proofOpen onHideGraph={hide} />);
-  fireEvent.click(button("Hide proof"));
-  expect(hide).toHaveBeenCalledOnce();
 });
 
 it("opens grouped proof from Overview with agent headings, excludes outdated from counts, and plays or seeks inline", () => {

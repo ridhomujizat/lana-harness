@@ -69,8 +69,8 @@ export function CalendarSettingsDrawer({ onClose, onChanged }: { onClose: () => 
       onClose={onClose}
       className="csettings"
       header={
-        <span className="row" style={{ gap: 8 }}>
-          <Ic name="settings" size={15} />
+        <span className="row">
+          <Ic name="settings" size={16} />
           <b>Calendar settings</b>
         </span>
       }
@@ -131,7 +131,7 @@ export function CalendarSettingsDrawer({ onClose, onChanged }: { onClose: () => 
         <section className="cset-sec">
           <h3 className="cset-h">Subscribe (ICS)</h3>
           <p className="muted">Read-only feed for Apple or Google Calendar. Anyone with the link can read it.</p>
-          <div className="row" style={{ gap: 6 }}>
+          <div className="row cdr-inline">
             <Input readOnly value={settings.ics.url} className="mono grow" aria-label="ICS feed URL" onFocus={(event) => event.target.select()} />
             <Button
               size="sm"
@@ -152,7 +152,7 @@ export function CalendarSettingsDrawer({ onClose, onChanged }: { onClose: () => 
 
       {google ? (
         <section className="cset-sec">
-          <div className="row" style={{ gap: 8 }}>
+          <div className="row">
             <h3 className="cset-h grow">Google Calendar</h3>
             <Badge tone={SYNC_WORDS[google.state][1]}>{SYNC_WORDS[google.state][0]}</Badge>
           </div>
@@ -162,7 +162,7 @@ export function CalendarSettingsDrawer({ onClose, onChanged }: { onClose: () => 
               : "Synced both ways with " + (google.alias || "Google") + (google.last_sync ? ", last " + ago(google.last_sync) : "") + "."}
           </p>
           {google.error ? <p className="cform-err">{google.error}</p> : null}
-          <div className="row" style={{ gap: 6 }}>
+          <div className="row cdr-inline">
             <a className="btn btn-secondary btn-sm" href="#/connect/app/google">
               {google.state === "off" ? "Open Connect" : "Manage in Connect"}
             </a>

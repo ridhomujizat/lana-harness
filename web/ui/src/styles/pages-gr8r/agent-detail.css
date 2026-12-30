@@ -3,16 +3,12 @@
    sub-tabs (Persona, Tools, Skills, MCP, Rules, Workspace) keep their legacy
    markup, so a few rules here align it with the same look. */
 
-/* ------------------------------------------------------------------ */
-/* Page + header                                                       */
-/* ------------------------------------------------------------------ */
+/* Page + header */
 
 .page.agent-detail-page {
   display: flex;
   flex-direction: column;
   gap: var(--s-4);
-  max-width: 1160px;
-  padding: 28px var(--gutter) 72px;
 }
 
 /* The header is a Gr8r `.ph`; keep the Gr8r gutter and drop the legacy
@@ -57,7 +53,7 @@
   max-width: min(100%, 300px);
 }
 
-.agent-header-actions .btn-primary {
+.agent-header-chat {
   min-width: 0;
 }
 
@@ -89,7 +85,7 @@
     --h: 40px;
   }
 
-  .agent-header-actions .btn-primary {
+  .agent-header-chat {
     flex: 1;
   }
 
@@ -103,9 +99,7 @@
   gap: var(--s-2);
 }
 
-/* ------------------------------------------------------------------ */
-/* Tabs                                                                */
-/* ------------------------------------------------------------------ */
+/* Tabs */
 
 .agent-detail-tabbar {
   min-width: 0;
@@ -117,18 +111,16 @@
 
 .agent-tab-panel:focus-visible {
   border-radius: var(--r-sm);
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 4px;
 }
 
-/* ------------------------------------------------------------------ */
-/* General tab: Gr8r settings rows                                    */
-/* ------------------------------------------------------------------ */
+/* General tab: Gr8r settings rows */
 
 .agent-general-form {
   display: flex;
   flex-direction: column;
-  max-width: 840px;
+  max-width: var(--page-w-form);
 }
 
 .agent-general-form .sblock:first-child {
@@ -200,7 +192,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px 5px 6px;
+  padding: 4px 12px 4px 6px;
   border: 1px solid var(--border);
   border-radius: var(--r-full);
   color: var(--text-2);
@@ -217,8 +209,8 @@
 }
 
 .agent-swatch.is-on {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent-ink);
+  box-shadow: var(--ring);
 }
 
 .agent-swatch .radio {
@@ -270,7 +262,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-2);
-  padding: 8px 10px;
+  padding: 8px 12px;
   border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent);
   border-radius: var(--r-sm);
   background: var(--amber-soft);
@@ -322,10 +314,10 @@
 .agent-permission-tile {
   position: relative;
   display: flex;
-  flex: 1 1 200px;
+  flex: 1 1 160px;
   align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   background: var(--surface);
@@ -340,8 +332,8 @@
 }
 
 .agent-permission-tile.is-selected {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent-ink);
+  box-shadow: var(--ring);
 }
 
 .agent-permission-tile .radio {
@@ -411,9 +403,7 @@
   gap: var(--s-3);
 }
 
-/* ------------------------------------------------------------------ */
-/* Overview tab                                                        */
-/* ------------------------------------------------------------------ */
+/* Overview tab */
 
 .ov-page {
   display: flex;
@@ -498,8 +488,9 @@
 .ov-step {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 34px;
+  margin: 0 -8px;
   padding: 4px 8px;
   border-radius: var(--r-sm);
   color: var(--text-2);
@@ -548,7 +539,7 @@
 }
 
 .ov-step-ring {
-  border: 2px solid var(--accent);
+  border: 2px solid var(--accent-ink);
 }
 
 .ov-step-dot {
@@ -642,7 +633,7 @@
 .ov-bar {
   flex: 1 1 0;
   min-height: 6px;
-  border-radius: 4px 4px 0 0;
+  border-radius: var(--r-xs) var(--r-xs) 0 0;
   background: var(--surface-3);
 }
 
@@ -654,10 +645,17 @@
    the panels.css layout, then lay the four tiles out two by two. */
 .ov-stats {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+  /* Part of the panel, not a card in it: edge to edge with a divider on top. */
+  margin: 0 -16px -12px;
+  border: 0;
+  border-top: 1px solid var(--divider);
+  border-radius: 0;
 }
 
 .ov-page .stat {
   background: none;
+  cursor: default;
   color: inherit;
   font-weight: inherit;
   align-items: stretch;
@@ -692,7 +690,7 @@
 .ov-look-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .ov-look-icon {
@@ -738,7 +736,7 @@
 .ov-member {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .ov-member-body {
@@ -767,9 +765,7 @@
   width: 100%;
 }
 
-/* ------------------------------------------------------------------ */
-/* Responsive                                                          */
-/* ------------------------------------------------------------------ */
+/* Responsive */
 
 @media (max-width: 760px) {
   .agent-srow-text {
@@ -808,12 +804,6 @@
   }
 }
 
-/* Overview: the hero sits above the tab bar, like the page header on the
-   other tabs. */
-.ov-page > .agent-detail-tabbar {
-  margin: var(--s-4) 0;
-}
-
 /* Memory chips: one line each, sans, ellipsis (were monospace and wrapping
    over each other). */
 .ov-chips .chip {
@@ -839,19 +829,22 @@
 }
 
 .ov-stats .stat:nth-child(even) {
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--divider);
 }
 
 .ov-stats .stat:nth-child(n + 3) {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--divider);
 }
 
-/* ---------------------------------------------------------------- */
-/* Agent instructions and editable memory entries                   */
-/* ---------------------------------------------------------------- */
+/* A quiet panel action: its label ends on the same edge as the rows. */
+.ov-page .panel-h .btn-ghost {
+  margin-right: -8px;
+}
+
+/* Agent instructions and editable memory entries */
 
 .agent-advanced {
-  margin-top: var(--s-5);
+  margin: var(--s-5) 0;
 }
 
 .agent-advanced > summary {
@@ -862,12 +855,12 @@
 }
 
 .agent-advanced > summary:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 4px;
 }
 
 .agent-learning {
-  max-width: 760px;
+  max-width: var(--page-w-form);
 }
 
 .agent-learning-section {
@@ -875,11 +868,15 @@
   flex-direction: column;
   gap: var(--s-2);
   padding: var(--s-5) 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--divider);
 }
 
 .agent-learning-section:first-child {
   padding-top: 0;
+}
+
+.agent-learning-section:last-child {
+  border-bottom: 0;
 }
 
 .agent-learning-head,
@@ -892,14 +889,6 @@
 
 .agent-learning-head {
   justify-content: space-between;
-}
-
-@media (max-width: 760px) {
-  .agent-learning-head,
-  .agent-learning-row {
-    flex-direction: row-reverse;
-    justify-content: flex-end;
-  }
 }
 
 .agent-learning-head h2 {
@@ -917,7 +906,7 @@
 }
 
 .agent-learning-section li::marker {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .agent-learning-section li,
@@ -943,10 +932,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------------------------------------------------------------- */
-/* Shared agent tabs (Tools, Skills, MCP, Rules, Workspace)          */
-/* Gr8r toolbar, search, perm-t table, toggles and tiles.            */
-/* ---------------------------------------------------------------- */
+/* Shared agent tabs (Tools, Skills, MCP, Rules, Workspace) */
+/* Gr8r toolbar, search, perm-t table, toggles and tiles. */
 
 .agent-tabs-pane {
   display: flex;
@@ -976,7 +963,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  width: 280px;
+  width: 300px;
   max-width: 100%;
   margin: 0;
 }
@@ -992,7 +979,7 @@
   width: 100%;
   height: var(--h-md);
   margin: 0;
-  padding: 0 10px 0 30px;
+  padding: 0 12px 0 30px;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-sm);
   background: var(--surface);
@@ -1003,8 +990,8 @@
 
 .agent-tabs-search input:focus {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent-ink);
+  box-shadow: var(--ring);
 }
 
 .agent-tabs-table-wrap {
@@ -1020,7 +1007,7 @@
 
 .agent-tabs-table.perm-t th,
 .agent-tabs-table.perm-t td {
-  padding: 10px 14px;
+  padding: 12px 16px;
   vertical-align: middle;
   text-align: left;
   background: none;
@@ -1066,7 +1053,7 @@
 .agent-tabs-namecell {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -1192,8 +1179,20 @@
   color: var(--text-3);
 }
 
-.agent-tabs-group-action {
+.agent-tabs-table.perm-t .agent-tabs-group-action {
   text-align: right;
+}
+
+.agent-tabs-group-action .btn {
+  margin-right: -8px;
+}
+
+.agent-tabs-always-on {
+  vertical-align: middle;
+}
+
+.agent-tabs-switch-cell .agent-switch {
+  vertical-align: middle;
 }
 
 .agent-tabs-table.perm-t tbody tr.agent-tabs-group-row > *,
@@ -1204,12 +1203,44 @@
 
 .agent-rules-add.btn {
   align-self: flex-start;
-  margin-top: 2px;
+  margin-left: -8px;
 }
 
-/* ------------------------------------------------------------------ */
-/* Avatar dialog (spec 43, pixel avatars since spec 62)               */
-/* ------------------------------------------------------------------ */
+/* The save bar under the last section already draws the line. */
+.agent-rules-form,
+.agent-workspace-form {
+  max-width: var(--page-w-form);
+}
+
+.agent-form-section {
+  border-bottom-color: var(--divider);
+}
+
+.agent-form-section:first-of-type {
+  padding-top: 0;
+}
+
+.agent-form-section:last-of-type {
+  border-bottom: 0;
+}
+
+/* Phone: the count and the add button share the row under the search field. */
+@media (max-width: 40rem) {
+  .agent-tabs-search {
+    width: 100%;
+  }
+
+  .agent-tabs-toolbar-spacer {
+    display: none;
+  }
+
+  .agent-tabs-summary {
+    width: auto;
+    margin-right: auto;
+  }
+}
+
+/* Avatar dialog (spec 43, pixel avatars since spec 62) */
 
 /* Two columns: the preview stays in view on the left (sticky inside the
    scrolling modal body) while the parts, colors, and AI controls scroll on
@@ -1217,7 +1248,7 @@
 .avatar-dialog-layout {
   display: grid;
   grid-template-columns: 196px minmax(0, 1fr);
-  gap: var(--s-5, 20px);
+  gap: var(--s-5);
   align-items: start;
 }
 
@@ -1226,7 +1257,7 @@
   top: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--s-3, 12px);
+  gap: var(--s-3);
   min-width: 0;
   z-index: 1;
 }
@@ -1243,7 +1274,7 @@
 .avatar-dialog-main {
   display: flex;
   flex-direction: column;
-  gap: var(--s-4, 16px);
+  gap: var(--s-4);
   min-width: 0;
 }
 
@@ -1266,7 +1297,7 @@
 
 .avatar-dialog-top {
   display: flex;
-  gap: var(--s-4, 16px);
+  gap: var(--s-4);
   align-items: flex-start;
 }
 
@@ -1277,9 +1308,9 @@
   place-items: end center;
   width: 176px;
   height: 196px;
-  padding-bottom: 10px;
+  padding-bottom: 8px;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--r-2xl);
   background:
     linear-gradient(
       to bottom,
@@ -1313,7 +1344,7 @@
 .avatar-dialog-ai {
   display: flex;
   flex-direction: column;
-  gap: var(--s-2, 8px);
+  gap: var(--s-2);
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -1329,7 +1360,7 @@
 .avatar-dialog-part-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 10px 12px;
+  gap: 8px 12px;
 }
 
 .avatar-dialog-part {
@@ -1396,7 +1427,7 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: var(--s-2, 8px);
+  gap: var(--s-2);
   min-width: 0;
 }
 
@@ -1435,7 +1466,7 @@
   height: 46px;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   background: var(--surface-2);
   cursor: pointer;
 }
@@ -1445,20 +1476,20 @@
 }
 
 .avatar-dialog-thumb.is-on {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent-ink);
+  box-shadow: var(--ring);
 }
 
 .avatar-dialog-thumb:focus-visible,
 .avatar-swatch:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
 .avatar-dialog-colors {
   display: flex;
   flex-direction: column;
-  gap: var(--s-2, 8px);
+  gap: var(--s-2);
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -1490,7 +1521,7 @@
 .avatar-swatch.is-on {
   box-shadow:
     0 0 0 2px var(--surface),
-    0 0 0 4px var(--accent);
+    0 0 0 4px var(--accent-ink);
 }
 
 .avatar-dialog-custom {
@@ -1510,7 +1541,7 @@
   height: 30px;
   padding: 2px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--r);
   background: var(--surface);
   cursor: pointer;
 }
@@ -1528,13 +1559,13 @@
 .agent-avatar-edit {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: var(--s-3, 12px);
+  gap: var(--s-3);
   align-items: center;
 }
 
 .agent-avatar-edit .av {
   --sz: 56px;
-  font-size: 22px;
+  font-size: var(--fs-2xl);
 }
 
 @media (max-width: 760px) {
@@ -1570,7 +1601,7 @@
   border-radius: 50%;
   background: var(--surface);
   color: var(--text-2);
-  box-shadow: var(--shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.08));
+  box-shadow: var(--shadow-sm);
 }
 
 .avatar-edit-wrap .avatar-edit-badge:hover {
@@ -1600,7 +1631,7 @@
 }
 
 .ov-knows-new {
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 500;
 }
 
@@ -1644,7 +1675,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: 6px 8px;
   min-width: 0;
 }
 

@@ -8,8 +8,6 @@
      (Gemini, Grok, Groq, …, and the native presets' own hosts);
    - any other openai_compat entry is a custom "compatible" provider. */
 
-export type PresetSection = "api" | "compat";
-
 export interface ProviderPreset {
   /* The card id, the route segment, and the default connection name. */
   id: string;

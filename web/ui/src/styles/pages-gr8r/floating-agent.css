@@ -4,7 +4,7 @@
    draggable bubble, a stack of heads and a sheet. */
 
 .fa {
-  --fa-shadow: 0 16px 40px -8px rgba(28, 25, 20, 0.28), 0 2px 6px rgba(28, 25, 20, 0.08);
+  --fa-shadow: var(--shadow-pop);
   position: fixed;
   right: 24px;
   bottom: 24px;
@@ -12,7 +12,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 10px;
+  gap: 8px;
   pointer-events: none;
 }
 
@@ -106,12 +106,12 @@
   min-width: 18px;
   height: 18px;
   place-items: center;
-  padding: 0 5px;
+  padding: 0 6px;
   border: 2px solid var(--surface);
-  border-radius: 9px;
+  border-radius: var(--r-full);
   background: var(--red);
   color: #fff;
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   line-height: 1;
 }
@@ -127,8 +127,7 @@
   flex-direction: column;
   width: max-content;
   max-width: min(400px, calc(100vw - 48px));
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r, 8px);
+  border-radius: var(--r);
   background: var(--fa-bg, var(--surface));
   box-shadow: var(--fa-shadow);
   overflow: hidden;
@@ -137,18 +136,17 @@
 
 .fa-pill.has-card {
   width: 372px;
-  border-radius: var(--r, 8px);
+  border-radius: var(--r);
   animation: fa-grow 0.22s var(--ease, ease-out);
 }
 
 .fa.is-edge .fa-pill {
-  border-right: 0;
-  border-radius: var(--r, 8px) 0 0 var(--r, 8px);
+  border-radius: var(--r) 0 0 var(--r);
   animation: fa-slide 0.22s var(--ease, ease-out);
 }
 
 .fa.is-edge .fa-pill.has-card {
-  border-radius: var(--r, 8px) 0 0 var(--r, 8px);
+  border-radius: var(--r) 0 0 var(--r);
 }
 
 @keyframes fa-grow {
@@ -167,7 +165,7 @@
 .fa-pill-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 8px;
 }
 
@@ -175,7 +173,7 @@
   display: flex;
   flex: 1 1 auto;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   padding: 0 4px 0 0;
   border: 0;
@@ -194,7 +192,7 @@
 .fa-name {
   overflow: hidden;
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs);
   font-weight: 600;
   line-height: 18px;
   text-overflow: ellipsis;
@@ -204,12 +202,12 @@
 .fa-sub {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   overflow: hidden;
   min-width: 0;
   max-width: 180px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 16px;
   white-space: nowrap;
 }
@@ -264,7 +262,7 @@
   place-items: center;
   margin-left: auto;
   border: 0;
-  border-radius: var(--r-sm, 6px);
+  border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--text-2);
   cursor: pointer;
@@ -283,14 +281,14 @@
 /* --------------------------------------------------- notification card */
 
 .fa-card {
-  padding: 14px 14px 12px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--divider);
 }
 
 .fa-card-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .fa-card-head .fa-round {
@@ -300,7 +298,7 @@
 
 .fa-card-kind {
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 16px;
 }
 
@@ -311,39 +309,43 @@
 .fa-card-text {
   display: -webkit-box;
   overflow: hidden;
-  margin: 10px 0 0 40px;
+  margin: 8px 0 0 40px;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 18px;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
 
 .fa-card-text.is-mono {
-  padding: 6px 10px;
+  padding: 6px 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--r);
   background: var(--surface-2);
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 12px;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
 }
 
 .fa-card-actions {
   display: flex;
   gap: 6px;
-  margin: 10px 0 0 40px;
+  margin: 8px 0 0 40px;
 }
 
 /* -------------------------------------------------- tucked (Workbench) */
 
+/* At rest the handle is 28px wide, so it stays inside the 24px page gutter
+   and does not cover the controls at the right end of a page. The badge, the
+   small face and the chevron stand on top of each other. */
 .fa-tuck {
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding: 8px 10px 8px 8px;
-  border: 1px solid var(--border-strong);
-  border-right: 0;
-  border-radius: var(--r, 8px) 0 0 var(--r, 8px);
+  width: 28px;
+  padding: 8px 0 6px;
+  border: 0;
+  border-radius: var(--r) 0 0 var(--r);
   background: var(--fa-bg, var(--surface));
   box-shadow: var(--fa-shadow);
   color: var(--text-2);
@@ -352,12 +354,26 @@
 }
 
 .fa-tuck:hover {
+  background: var(--surface-2);
   color: var(--text);
 }
 
 .fa-tuck-face {
-  position: relative;
-  display: inline-flex;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The 38px face at 20px; its layout box shrinks with it. */
+.fa-tuck-face > .fa-face {
+  margin: -8px;
+  transform: scale(0.53);
+}
+
+.fa-tuck-face > .fa-badge {
+  position: static;
+  border: 0;
 }
 
 /* ---------------------------------------------------------------- panel */
@@ -367,8 +383,7 @@
   width: 408px;
   height: min(660px, calc(100dvh - 24px - 74px - 24px));
   flex-direction: column;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-lg, 10px);
+  border-radius: var(--r-lg);
   background: var(--surface);
   box-shadow: var(--fa-shadow);
   overflow: hidden;
@@ -406,7 +421,7 @@
 .fa-room .fa-head .fa-who-text {
   flex: 0 1 auto;
   min-width: 0;
-  row-gap: 3px;
+  row-gap: 4px;
 }
 
 .fa-room .fa-head .fa-name {
@@ -463,7 +478,7 @@
 .fa-list-title {
   margin: 0;
   color: var(--text);
-  font-size: 16px;
+  font-size: var(--fs-lg);
   font-weight: 600;
 }
 
@@ -474,7 +489,7 @@
   height: 32px;
   padding: 0 6px 0 2px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r);
   background: transparent;
   color: var(--text-2);
   cursor: pointer;
@@ -487,11 +502,11 @@
 
 .fa-back-count {
   min-width: 18px;
-  padding: 1px 5px;
-  border-radius: 9px;
+  padding: 1px 6px;
+  border-radius: var(--r);
   background: var(--surface-3);
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   text-align: center;
 }
@@ -500,7 +515,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px 6px;
+  padding: 12px 12px 4px;
 }
 
 .fa-filters {
@@ -510,7 +525,7 @@
 .fa-list-body {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 4px 6px 8px;
+  padding: 4px 4px 8px;
   overflow-y: auto;
 }
 
@@ -528,7 +543,7 @@
 }
 
 .fa-list-body .rooms-row.on {
-  background: var(--surface-3);
+  background: var(--accent-soft);
 }
 
 .fa-strip {
@@ -536,13 +551,13 @@
   flex-shrink: 0;
   align-items: center;
   gap: 8px;
-  padding: 7px 12px;
+  padding: 8px 12px;
   border: 0;
   border-bottom: 1px solid color-mix(in srgb, var(--amber) 30%, var(--divider));
   background: color-mix(in srgb, var(--amber) 10%, var(--surface));
   color: var(--amber-text, var(--text));
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   text-align: left;
   text-decoration: none;
   cursor: pointer;
@@ -577,12 +592,12 @@
 
 .room-view.is-dock .room-timeline {
   gap: 12px;
-  padding: 12px 12px 14px;
+  padding: 12px;
 }
 
 .room-view.is-dock .room-composer {
   gap: 6px;
-  padding: 8px 10px 10px;
+  padding: 8px 12px;
 }
 
 /* The page bubble is up to 460px, wider than the panel. A fixed cap (not a
@@ -633,7 +648,7 @@
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: var(--r-lg, 10px);
+  border-radius: var(--r-lg);
   background: var(--surface);
   box-shadow: 0 6px 18px rgba(28, 25, 20, 0.2);
   color: var(--text);
@@ -681,12 +696,12 @@
   min-width: 20px;
   height: 20px;
   place-items: center;
-  padding: 0 5px;
+  padding: 0 6px;
   border: 2px solid var(--surface);
-  border-radius: 10px;
+  border-radius: var(--r-full);
   background: var(--acc-l, #1a1831);
   color: #fff;
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
 }
 
@@ -694,11 +709,11 @@
   position: absolute;
   top: 50%;
   padding: 6px 12px;
-  border-radius: var(--r, 8px);
+  border-radius: var(--r);
   background: var(--acc-l, #1a1831);
   box-shadow: var(--fa-shadow, 0 8px 24px rgba(0, 0, 0, 0.2));
   color: #fff;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   white-space: nowrap;
   transform: translateY(-50%);
@@ -768,12 +783,12 @@
 }
 
 .fa-hide-label {
-  padding: 4px 10px;
-  border-radius: 10px;
+  padding: 4px 12px;
+  border-radius: var(--r-lg);
   background: var(--text);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
   color: var(--surface);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
 }
 
@@ -832,8 +847,8 @@
 .fa-fan-label {
   display: flex;
   flex-direction: column;
-  padding: 7px 12px;
-  border-radius: var(--r, 8px);
+  padding: 8px 12px;
+  border-radius: var(--r);
   background: var(--surface);
   box-shadow: 0 8px 24px rgba(28, 25, 20, 0.18);
   text-align: left;
@@ -842,14 +857,14 @@
 .fa-fan-label.is-dark {
   background: var(--acc-l, #1a1831);
   color: #fff;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 500;
 }
 
 .fa-orb.is-all {
   width: 46px;
   height: 46px;
-  margin: 0 7px;
+  margin: 0 8px;
   background: var(--acc-l, #1a1831);
   color: #fff;
 }
@@ -880,7 +895,7 @@
   display: flex;
   flex-direction: column;
   padding-bottom: var(--safe-bottom, 0px);
-  border-radius: var(--r-lg, 10px) var(--r-lg, 10px) 0 0;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
   background: var(--surface);
   box-shadow: var(--fa-shadow, 0 -8px 24px rgba(0, 0, 0, 0.2));
   overflow: hidden;
@@ -914,8 +929,8 @@ html.kb-open .fa-sheet {
   align-self: center;
   width: 40px;
   height: 5px;
-  margin: -4px 0 -10px;
-  border-radius: 3px;
+  margin: -4px 0 -8px;
+  border-radius: var(--r-xs);
   background-color: var(--border-strong);
 }
 

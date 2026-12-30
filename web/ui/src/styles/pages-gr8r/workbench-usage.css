@@ -9,12 +9,12 @@
   height: 28px;
   margin-left: 6px;
   padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text-3);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -52,14 +52,14 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 14px 10px;
+  padding: 12px 16px 12px;
   color: var(--text-2);
   white-space: nowrap;
 }
 
 .wbu-head b {
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs);
   font-weight: 600;
 }
 
@@ -68,18 +68,18 @@
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
 }
 
 .wbu-range-seg {
   height: 22px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   background: transparent;
   color: var(--text-3);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 
@@ -95,15 +95,15 @@
 .wbu-sec {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px 14px;
+  gap: 8px;
+  padding: 12px 16px 12px;
   border-top: 1px solid var(--divider);
 }
 
 .wbu-h {
   margin: 0;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 600;
 }
 
@@ -113,19 +113,19 @@
   align-items: baseline;
   gap: 4px 6px;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .wbu-total b {
   color: var(--text);
-  font-size: 20px;
+  font-size: var(--fs-xl);
   font-weight: 600;
 }
 
 .wbu-total-sub {
   flex-basis: 100%;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .wbu-chart {
@@ -134,7 +134,7 @@
 }
 
 .wbu-chart .usage-chart-h {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--text-3);
   font-weight: 500;
 }
@@ -142,11 +142,11 @@
 .wbu-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: 4px 16px;
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--text-2);
 }
 
@@ -170,7 +170,7 @@
 .wbu-limits {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .wbu-acc {
@@ -185,7 +185,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .wbu-acc-top b {
@@ -197,17 +197,17 @@
 .wbu-acc-sub {
   min-width: 0;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .wbu-note {
   margin: 0;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .wbu-error {
   margin: 0;
   color: var(--red);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }

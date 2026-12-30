@@ -146,9 +146,7 @@ function chatTimeLabel(value: number): string {
   return agoLabel(ms);
 }
 
-/* ------------------------------------------------------------------ */
-/* Icon & color popover content                                       */
-/* ------------------------------------------------------------------ */
+/* Icon & color popover content */
 
 export interface IconColorPopoverProps {
   icon: string;
@@ -180,9 +178,7 @@ export function IconColorPopover({ icon, color, onChange }: IconColorPopoverProp
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Earlier chats picker                                               */
-/* ------------------------------------------------------------------ */
+/* Earlier chats picker */
 
 function ChooseChatsDialog({
   chats,
@@ -262,9 +258,7 @@ function ChooseChatsDialog({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* New project dialog                                                 */
-/* ------------------------------------------------------------------ */
+/* New project dialog */
 
 export interface NewProjectDialogProps {
   open: boolean;
@@ -654,7 +648,7 @@ export function NewProjectDialog({
             </div>
           ) : null}
           <p className="pj-lock-line">
-            <Ic name="lock" size={13} />
+            <Ic name="lock" size={14} />
             <span>
               Linking doesn't change this folder. Lana keeps its own data in ~/.lana/projects.
             </span>

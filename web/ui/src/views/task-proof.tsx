@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { PROOF_KINDS, type Evidence, type EvidenceKind, type EvidenceRequest, type Task } from "../api/orchestration";
-import { Badge, Button, Input, Select, Toggle } from "../ui/gr8r";
+import { Button, Input, Select, Toggle } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { taskErrorText, type TaskFeed } from "./task-feed";
 import { AgentMark, useTaskAgentLabel } from "./task-parts";
@@ -37,7 +37,7 @@ function requestSummary(requests: EvidenceRequest[]): string {
 }
 
 function Kind({ kind }: { kind: EvidenceKind }) {
-  return <span className="proof-kind"><Ic name={kinds[kind][1]} size={13} />{kinds[kind][0]}</span>;
+  return <span className="proof-kind"><Ic name={kinds[kind][1]} size={14} />{kinds[kind][0]}</span>;
 }
 
 interface FieldProps {
@@ -62,7 +62,7 @@ export function ProofField({ value = [], onChange, defaults, task }: FieldProps)
         <span>{label}</span>
         <button type="button" aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)}>
           {selected.length ? selected.map((kind) => <Kind key={kind} kind={kind} />) : "Optional"}
-          <Ic name={open ? "chevron-up" : "chevron-down"} size={13} />
+          <Ic name={open ? "chevron-up" : "chevron-down"} size={14} />
         </button>
       </div>
       {open && <div className="proof-options" role="group" aria-label="Proof you want">
@@ -142,10 +142,9 @@ export function proofTab(task: Task) {
 interface ProofProps {
   task: Task;
   feed: TaskFeed;
-  mode: "panel" | "overview" | "step" | "chat" | "decision";
+  mode: "panel" | "overview" | "step" | "decision";
   node?: string;
   onView?: () => void;
-  onHide?: () => void;
   onOpenTask?: (id: string) => void;
 }
 
@@ -157,7 +156,7 @@ export function TaskProof(props: ProofProps) {
   );
 }
 
-function TaskProofContent({ task, feed, mode, node, onView, onHide, onOpenTask }: ProofProps) {
+function TaskProofContent({ task, feed, mode, node, onView, onOpenTask }: ProofProps) {
   const labelOf = useTaskAgentLabel(feed.scope);
   const [current, setCurrent] = useState("");
   const [expanded, setExpanded] = useState(false);
@@ -180,11 +179,9 @@ function TaskProofContent({ task, feed, mode, node, onView, onHide, onOpenTask }
   const waived = items.filter((item) => item.status === "waived");
   const media = [...active, ...outdated];
   const canAsk = (mode === "panel" || mode === "overview") && task.allowed_actions.includes("request_evidence");
-  const compact = mode === "chat" || mode === "overview";
   const scope = feed.scope;
   if (!scope || (!items.length && !requests.length && !canAsk)) return null;
-  if (mode === "chat" && !active.length && !requests.length && !waived.length && !onHide) return null;
-  const preview = compact && !expanded;
+  const preview = mode === "overview" && !expanded;
   const orderedPreview = sortProof(active);
   const visible = preview ? orderedPreview.slice(0, 3) : media;
 
@@ -214,13 +211,12 @@ function TaskProofContent({ task, feed, mode, node, onView, onHide, onOpenTask }
   const viewerMedia = currentIdx >= 0 ? viewerCurrent : viewerOutdated;
   const viewerIndex = currentIdx >= 0 ? currentIdx : outdatedIdx;
 
-  const onlyWaiting = mode === "chat" && !active.length && !!requests.length;
   const toggleEarlier = (id: string) => setEarlierOpen((prev) => ({ ...prev, [id]: !prev[id] }));
   const toggleExpanded = onView ?? (() => setExpanded(!expanded));
 
   const body = <>
     {mode === "panel" && !!requests.length && <p className="proof-requested">{requestSummary(requests)}</p>}
-    {!onlyWaiting && waiting.map((r, i) => <small key={i}>Waiting for: {r.description || kinds[r.kind][0]}</small>)}
+    {waiting.map((r, i) => <small key={i}>Waiting for: {r.description || kinds[r.kind][0]}</small>)}
     {waived.map((item) =>
       <small key={item.id}>{item.title || requests.find((r) => r.id === item.request_id)?.description || kinds[item.kind][0]} · Continued without it</small>)}
     {grouped.map(({ id, step, current: stepCurrent, outdated: stepOutdated }) => {
@@ -240,18 +236,11 @@ function TaskProofContent({ task, feed, mode, node, onView, onHide, onOpenTask }
             <ProofMedia key={item.id} {...{ scope, task, item, labelOf }} compact={preview}
               inlineHeader={item === singleText} stepAssignee={showHead ? step?.assignee : undefined}
               open={() => setCurrent(item.id)} />)}
-          {mode === "chat" && preview && orderedPreview.length > visible.length &&
-            <button type="button" className="proof-tile proof-extra" aria-label="More proof"
-              onClick={onView ?? (() => setCurrent(orderedPreview[visible.length]!.id))}>+{orderedPreview.length - visible.length}</button>}
         </div>}
         {!!stepOutdated.length && <EarlierVersions scope={scope} task={task} items={stepOutdated}
           open={Boolean(earlierOpen[id])} onToggle={() => toggleEarlier(id)} onOpen={setCurrent} />}
       </div>;
     })}
-    {mode === "chat" && (!!active.length || onHide) && <Button size="sm" icon={onHide ? "panel-right-close" : "image"}
-      onClick={onHide ?? toggleExpanded}>
-      {onHide ? "Hide proof" : expanded ? "Show less" : "View all proof"}
-    </Button>}
     {canAsk && <AskProof task={task} feed={feed} onOpenTask={onOpenTask} />}
     {viewerIndex >= 0 && <ProofViewer {...{ task, scope, labelOf }} media={viewerMedia} index={viewerIndex}
       move={(at) => setCurrent(viewerMedia[at]?.id ?? "")} />}
@@ -274,8 +263,6 @@ function TaskProofContent({ task, feed, mode, node, onView, onHide, onOpenTask }
   return <section className={"task-proof proof-" + mode} aria-label="Proof">
     {mode !== "panel" && mode !== "decision" && <div className="proof-head">
       <b>Proof</b>
-      {onlyWaiting && [...new Set(requests.map((r) => r.kind))].map((kind) => <Kind key={kind} kind={kind} />)}
-      {onlyWaiting && <Badge tone="gray">Waiting</Badge>}
     </div>}
     {body}
   </section>;

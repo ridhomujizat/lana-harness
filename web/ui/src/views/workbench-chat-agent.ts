@@ -9,6 +9,8 @@ export type ChatAgentId = "claude" | "agy" | "codex";
 
 export interface ChatModeInfo {
   id: ChatMode;
+  /* Drawn as SVG: older Android fonts have no ⏸ and ⏵ (owner, 2026-12-30). */
+  icon: "pause" | "fast-forward";
   label: string;
   short: string;
   desc: string;
@@ -31,19 +33,19 @@ export interface ChatAgentInfo {
 }
 
 const CLAUDE_MODES: ChatModeInfo[] = [
-  { id: "default", label: "⏸ Manual", short: "⏸ manual", desc: "Ask before edits and commands", tone: "" },
-  { id: "acceptEdits", label: "⏵⏵ Accept edits", short: "⏵⏵ accept edits", desc: "Edit files without asking, still ask for commands", tone: "amber" },
-  { id: "plan", label: "⏸ Plan mode", short: "⏸ plan mode", desc: "Plan first, never changes files", tone: "blue" },
-  { id: "auto", label: "⏵⏵ Auto mode", short: "⏵⏵ auto mode", desc: "Claude decides, risky actions are still checked", tone: "green" },
-  { id: "bypassPermissions", label: "⏵⏵ Bypass permissions", short: "⏵⏵ bypass", desc: "Never asks (only when enabled)", tone: "red" },
+  { id: "default", icon: "pause", label: "Manual", short: "manual", desc: "Ask before edits and commands", tone: "" },
+  { id: "acceptEdits", icon: "fast-forward", label: "Accept edits", short: "accept edits", desc: "Edit files without asking, still ask for commands", tone: "amber" },
+  { id: "plan", icon: "pause", label: "Plan mode", short: "plan mode", desc: "Plan first, never changes files", tone: "blue" },
+  { id: "auto", icon: "fast-forward", label: "Auto mode", short: "auto mode", desc: "Claude decides, risky actions are still checked", tone: "green" },
+  { id: "bypassPermissions", icon: "fast-forward", label: "Bypass permissions", short: "bypass", desc: "Never asks (only when enabled)", tone: "red" },
 ];
 
 /* agy's Shift+Tab modes; its footer shows no mode name in default. */
 const AGY_MODES: ChatModeInfo[] = [
-  { id: "default", label: "⏸ Default", short: "⏸ default", desc: "Ask before edits and commands", tone: "" },
-  { id: "acceptEdits", label: "⏵⏵ Accept edits", short: "⏵⏵ accept edits", desc: "File edits auto-approved, commands still ask", tone: "amber" },
-  { id: "plan", label: "⏸ Plan mode", short: "⏸ plan mode", desc: "Research and plan only", tone: "blue" },
-  { id: "auto", label: "⏵⏵ Auto mode", short: "⏵⏵ auto mode", desc: "Edits and safe commands auto-approved", tone: "green" },
+  { id: "default", icon: "pause", label: "Default", short: "default", desc: "Ask before edits and commands", tone: "" },
+  { id: "acceptEdits", icon: "fast-forward", label: "Accept edits", short: "accept edits", desc: "File edits auto-approved, commands still ask", tone: "amber" },
+  { id: "plan", icon: "pause", label: "Plan mode", short: "plan mode", desc: "Research and plan only", tone: "blue" },
+  { id: "auto", icon: "fast-forward", label: "Auto mode", short: "auto mode", desc: "Edits and safe commands auto-approved", tone: "green" },
 ];
 
 export const CLAUDE_AGENT: ChatAgentInfo = {
@@ -68,11 +70,11 @@ export const AGY_AGENT: ChatAgentInfo = {
    presets run through /permissions (Ask for approval, Approve for me, Read
    Only, Full Access). */
 const CODEX_MODES: ChatModeInfo[] = [
-  { id: "default", label: "⏸ Ask for approval", short: "⏸ ask", desc: "Read and edit workspace files; ask for outside edits or internet", tone: "" },
-  { id: "plan", label: "⏸ Plan mode", short: "⏸ plan mode", desc: "Plan first, never changes files", tone: "blue" },
-  { id: "auto", label: "⏵⏵ Approve for me", short: "⏵⏵ auto", desc: "Only ask for actions detected as potentially unsafe", tone: "green" },
-  { id: "readOnly", label: "⏸ Read only", short: "⏸ read only", desc: "Read workspace files, ask before edits or internet access", tone: "amber" },
-  { id: "bypassPermissions", label: "⏵⏵ Full access", short: "⏵⏵ full access", desc: "Edit outside workspace and access internet without approval", tone: "red" },
+  { id: "default", icon: "pause", label: "Ask for approval", short: "ask", desc: "Read and edit workspace files; ask for outside edits or internet", tone: "" },
+  { id: "plan", icon: "pause", label: "Plan mode", short: "plan mode", desc: "Plan first, never changes files", tone: "blue" },
+  { id: "auto", icon: "fast-forward", label: "Approve for me", short: "auto", desc: "Only ask for actions detected as potentially unsafe", tone: "green" },
+  { id: "readOnly", icon: "pause", label: "Read only", short: "read only", desc: "Read workspace files, ask before edits or internet access", tone: "amber" },
+  { id: "bypassPermissions", icon: "fast-forward", label: "Full access", short: "full access", desc: "Edit outside workspace and access internet without approval", tone: "red" },
 ];
 
 export const CODEX_AGENT: ChatAgentInfo = {

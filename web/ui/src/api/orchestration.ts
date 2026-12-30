@@ -340,6 +340,7 @@ export interface PlanChange {
 }
 
 export interface Task extends ReviewFields {
+  recovering?: boolean;
   evidence_requests?: EvidenceRequest[];
   evidence?: Evidence[];
   id: string;
@@ -627,9 +628,7 @@ export interface DoneWhenItem {
   extra: Record<string, unknown>;
 }
 
-/* ------------------------------------------------------------------ */
-/* Tolerant readers                                                    */
-/* ------------------------------------------------------------------ */
+/* Tolerant readers */
 
 type Json = Record<string, unknown>;
 
@@ -847,6 +846,7 @@ const DECISION_TITLE: Record<string, string> = {
   resume_after_sign_in: "Sign in to continue",
   worker_question: "A step has a question",
   verify_candidate: "Review needs evidence",
+  review_repair: "Review needs a repair plan",
   stage_assignment: "Who does this work?",
   plan_change: "Change the plan?",
   allow_external: "Act outside the project?",
@@ -860,7 +860,7 @@ const CHOICE_LABEL: Record<string, string> = {
   continue: "Continue",
   wait: "Wait",
   sign_in: "I signed in",
-  cancel: "Cancel the task",
+  cancel: "Cancel task",
   close: "Close the task",
   revise_plan: "Change the plan",
   accept: "Accept as it is",
@@ -1044,6 +1044,12 @@ export function normalizeTask(value: unknown): Task {
     key: str(r.key),
     title: str(r.title, "Untitled task"),
     ...reviewFields(r),
+    ...((r.repair_pending === true && r.state !== "reviewing") ||
+      list(r.decisions).some(d => rec(d).status === "with_lead") ||
+      list(rec(r.plan).nodes).map(rec).some(n =>
+        ["pending", "queued", "running", "reviewing"].includes(str(n.state)) &&
+        (num(n.retry_count) > 0 || n.retry_at || n.recovery))
+      ? { recovering: true } : {}),
     brief: str(r.brief),
     state: taskState(r.state),
     reason: str(r.reason),
@@ -1497,9 +1503,7 @@ export function normalizeSettings(value: unknown): OrchestrationSettings {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Commands                                                            */
-/* ------------------------------------------------------------------ */
+/* Commands */
 
 export function newCommandId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -1529,9 +1533,7 @@ async function command<T>(method: string, path: string, body: Json, idField = "c
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Routes                                                              */
-/* ------------------------------------------------------------------ */
+/* Routes */
 
 const enc = encodeURIComponent;
 
@@ -1947,9 +1949,7 @@ export async function deleteTrigger(scope: TaskScope, id: string): Promise<void>
   await request<unknown>("DELETE", triggersPath(scope, id));
 }
 
-/* ------------------------------------------------------------------ */
-/* Errors                                                              */
-/* ------------------------------------------------------------------ */
+/* Errors */
 
 /* The daemon (or the linked laptop) has no task service, or the space or
    project is not there for this user. */

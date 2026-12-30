@@ -8,10 +8,10 @@ import { InlineError } from "./task-parts";
 import "../styles/pages/task-done-when.css";
 
 export const checks = [
-  { value: "command", label: "Test", icon: <Ic name="terminal" size={13} /> },
-  { value: "evidence", label: "Proof", icon: <Ic name="image" size={13} /> },
-  { value: "review", label: "Review", icon: <Ic name="eye" size={13} /> },
-  { value: "owner", label: "You", icon: <Ic name="user" size={13} /> },
+  { value: "command", label: "Test", icon: <Ic name="square-terminal" size={14} /> },
+  { value: "evidence", label: "Proof", icon: <Ic name="image" size={14} /> },
+  { value: "review", label: "Review", icon: <Ic name="eye" size={14} /> },
+  { value: "owner", label: "You", icon: <Ic name="user" size={14} /> },
 ];
 
 export interface Draft extends DoneInput { key: string }

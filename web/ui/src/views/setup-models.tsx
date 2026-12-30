@@ -1,15 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { ClipboardEvent, FormEvent, ReactNode } from "react";
 import { errorMessage } from "../api/client";
-import { getSetup, testProvider } from "../api/setup";
+import { testProvider } from "../api/setup";
 import type { SetupModel, SetupTestProviderResponse } from "../api/setup";
 import * as routerApi from "../api/router";
 import type { ClaudeAccount, ClaudeAgentStatus, ClaudeSignIn } from "../api/router";
 import { useAnnounce } from "../ui/ui";
 import { Ic } from "../ui/icons";
 import { Badge, Button, Field, IconButton, Input, cn } from "../ui/gr8r";
-import type { SelectOption } from "../ui/gr8r";
-import { ModelPicker as ModelSelect } from "./model-picker";
 import type { ModelOption } from "./model-picker";
 import { useClaudeAccounts } from "./router/claude-code";
 import { SIGN_IN_HELP, SIGN_IN_POLL_MS } from "./router/claude-code-page";
@@ -23,14 +21,9 @@ import { SetupShell, StepHeading, go } from "./setup-shell";
 import {
   CLAUDE_CODE_MODELS,
   MORE_PRESETS,
-  addressModel,
-  addressProvider,
-  isClaudeAddress,
   presetModels,
   readDraft,
-  reconcileModels,
   updateDraft,
-  validAddress,
 } from "./setup-draft";
 import type { SetupClaudeAccount, SetupConnection, SetupDraft } from "./setup-draft";
 
@@ -46,13 +39,9 @@ export const CLAUDE_CODE_DOCS = "https://docs.claude.com/en/docs/claude-code/ove
 export const BACKGROUND_NOTE =
   "Background tasks (session titles, memory, and knowledge) never run on Claude Code. They use an API model.";
 
-export const ROUTER_NOTE = "Change it later in Router → Providers or in the agent's settings.";
-
 const CUSTOM_PREFIX = "custom:";
 
-/* ------------------------------------------------------------------ */
-/* Labels                                                              */
-/* ------------------------------------------------------------------ */
+/* Labels */
 
 /* The family label and logo of a provider name of this wizard. */
 export function providerFace(name: string): { label: string; logo: string } {
@@ -61,20 +50,6 @@ export function providerFace(name: string): { label: string; logo: string } {
   }
   const preset = presetById(name);
   return preset ? { label: preset.label, logo: preset.logo } : { label: name, logo: "" };
-}
-
-/* "OpenAI · gpt-5-mini" with its logo. */
-export function AddressLabel({ address }: { address: string }) {
-  const provider = addressProvider(address);
-  const face = providerFace(provider);
-  return (
-    <span className="setup-addr">
-      <ProviderLogo logo={face.logo} name={face.label} size={16} />
-      <span className="trunc">
-        {face.label} · <span className="mono">{addressModel(address)}</span>
-      </span>
-    </span>
-  );
 }
 
 function providerFailure(result: SetupTestProviderResponse | null): string {
@@ -97,9 +72,7 @@ function isHttpUrl(value: string): boolean {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Claude Code card                                                    */
-/* ------------------------------------------------------------------ */
+/* Claude Code card */
 
 /* The built-in account (~/.claude): the setup signs in only that one. */
 function builtinAccount(accounts: ClaudeAccount[]): ClaudeAccount | undefined {
@@ -431,7 +404,7 @@ function ClaudeCodeCard({
         Claude Code is not installed.{" "}
         <a className="link" href={CLAUDE_CODE_DOCS} target="_blank" rel="noreferrer">
           Get Claude Code
-          <Ic name="arrow-up-right" size={12} />
+          <Ic name="external-link" size={12} />
         </a>
       </span>
     );
@@ -472,9 +445,7 @@ function ClaudeCodeCard({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* API key card                                                        */
-/* ------------------------------------------------------------------ */
+/* API key card */
 
 type KeyErrorKind = "" | "rejected" | "no-models" | "failed";
 
@@ -629,7 +600,7 @@ function ProviderCard({
   const rejected = errorKind === "rejected";
   const form = connection ? (
     <div className="setup-pc-ok" role="status">
-      <Ic name="circle-check" size={15} />
+      <Ic name="circle-check" size={16} />
       <span className="grow">
         Connected{connection.latencyMs ? " · answered in " + connection.latencyMs + " ms" : ""}. The key is saved to
         secrets.env as {preset.keyEnv} when you finish.
@@ -648,7 +619,7 @@ function ProviderCard({
             Paste it and Lana tests it. It stays on this machine.{" "}
             <a className="link" href={preset.keysUrl} target="_blank" rel="noreferrer">
               Get a key
-              <Ic name="arrow-up-right" size={12} />
+              <Ic name="external-link" size={12} />
             </a>
           </>
         }
@@ -704,7 +675,7 @@ function ProviderCard({
           <div className="setup-key-error-acts">
             <a className="link setup-billing" href={billingUrl(preset)} target="_blank" rel="noreferrer">
               Open {preset.label} billing
-              <Ic name="arrow-up-right" size={12} />
+              <Ic name="external-link" size={12} />
             </a>
             <Button
               size="sm"
@@ -805,9 +776,7 @@ function ProviderCard({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Step: Connect an AI service                                         */
-/* ------------------------------------------------------------------ */
+/* Step: Connect an AI service */
 
 const KEY_PRESET_IDS = ["openai", "anthropic", "openrouter", "gemini", "deepseek", "xai"];
 
@@ -1020,7 +989,7 @@ export function ConnectStep() {
                     rel="noreferrer"
                   >
                     Show me how
-                    <Ic name="arrow-up-right" size={12} />
+                    <Ic name="external-link" size={12} />
                   </a>
                   <span className="hint">Opens a short guide</span>
                 </div>
@@ -1145,7 +1114,7 @@ export function ConnectStep() {
       ) : null}
 
       <p className="setup-privacy">
-        <Ic name="lock" size={13} />
+        <Ic name="lock" size={14} />
         <span>Lana sends your messages, the files you share, and its own instructions to the service you pick.</span>
       </p>
 
@@ -1171,9 +1140,7 @@ export function ConnectStep() {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Step: Pick a model                                                  */
-/* ------------------------------------------------------------------ */
+/* Step: Pick a model */
 
 interface Catalog {
   models: Record<string, SetupModel[]> | null;
@@ -1214,203 +1181,3 @@ export function modelOptions(
   return out;
 }
 
-/* The picker value of an address: the option itself, else the provider's
-   "Other model ID…" entry. */
-function pickerValue(address: string, options: SelectOption[]): string {
-  if (!address) {
-    return "";
-  }
-  if (options.some((option) => option.value === address)) {
-    return address;
-  }
-  const provider = addressProvider(address);
-  return provider ? CUSTOM_PREFIX + provider : "";
-}
-
-interface ModelPickerProps {
-  id: string;
-  label: string;
-  hint: ReactNode;
-  value: string;
-  options: ModelOption[];
-  placeholder: string;
-  error?: string;
-  onChange: (address: string) => void;
-}
-
-/* A searchable, grouped model picker with a model ID field for "Other model ID…". */
-function ModelPicker({ id, label, hint, value, options, placeholder, error, onChange }: ModelPickerProps) {
-  const selected = pickerValue(value, options);
-  const custom = selected.startsWith(CUSTOM_PREFIX);
-  const provider = custom ? selected.slice(CUSTOM_PREFIX.length) : "";
-  return (
-    <div className="auth-group">
-      <Field label={label} htmlFor={id} hint={custom ? undefined : hint} error={custom ? undefined : error}>
-        <ModelSelect
-          id={id}
-          options={options}
-          value={selected}
-          placeholder={placeholder}
-          onChange={(next) => onChange(next.startsWith(CUSTOM_PREFIX) ? next.slice(CUSTOM_PREFIX.length) + "/" : next)}
-        />
-      </Field>
-      {custom ? (
-        <Field
-          label={"Model ID on " + providerFace(provider).label}
-          htmlFor={id + "-custom"}
-          hint={hint}
-          error={error}
-        >
-          <Input
-            id={id + "-custom"}
-            spellCheck={false}
-            autoComplete="off"
-            value={addressModel(value)}
-            onChange={(event) => onChange(provider + "/" + event.target.value)}
-          />
-        </Field>
-      ) : null}
-    </div>
-  );
-}
-
-const NO_FALLBACK = "";
-
-export function ModelStep() {
-  const [draft, setDraft] = useState<SetupDraft>(() => {
-    const current = readDraft();
-    return updateDraft(reconcileModels(current));
-  });
-  const [catalog, setCatalog] = useState<Catalog>({ models: null, claude: [] });
-  const [tried, setTried] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    getSetup()
-      .then((status) => {
-        if (alive && status) {
-          setCatalog({
-            models: status.models || null,
-            claude: Array.isArray(status.claude_code_models) ? status.claude_code_models : [],
-          });
-        }
-      })
-      .catch(() => {
-        /* The picker falls back to the built-in lists. */
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const mainProvider = addressProvider(draft.model);
-  const mainOptions = useMemo(() => modelOptions(draft, catalog, () => true), [draft, catalog]);
-  const fallbackOptions = useMemo(
-    () =>
-      [{ value: NO_FALLBACK, label: "No fallback" } as ModelOption].concat(
-        modelOptions(draft, catalog, (provider) => provider !== mainProvider)
-      ),
-    [draft, catalog, mainProvider]
-  );
-  const backgroundOptions = useMemo(
-    () => modelOptions(draft, catalog, (provider) => provider !== CLAUDE_CODE_ID),
-    [draft, catalog]
-  );
-  const claudeMain = isClaudeAddress(draft.model);
-  const apiConnected = draft.connections.length > 0;
-
-  function change(next: Partial<SetupDraft>) {
-    const merged = { ...readDraft(), ...next };
-    /* A new main model drops a fallback on the same provider and gives a
-       Claude Code main model its background model. */
-    setDraft(updateDraft({ ...next, ...reconcileModels(merged) }));
-  }
-
-  const mainError = tried && !validAddress(draft.model) ? "Pick a model or enter its ID." : "";
-  const fallbackError =
-    tried && draft.fallback && !validAddress(draft.fallback) ? "Enter the model ID or pick No fallback." : "";
-  const backgroundError =
-    tried && claudeMain && apiConnected && !validAddress(draft.background) ? "Pick a model or enter its ID." : "";
-
-  function continueNext() {
-    setTried(true);
-    if (!validAddress(draft.model) || (draft.fallback && !validAddress(draft.fallback))) {
-      return;
-    }
-    if (claudeMain && apiConnected && !validAddress(draft.background)) {
-      return;
-    }
-    go("agent");
-  }
-
-  return (
-    <SetupShell step="model" size="wide">
-      <StepHeading title="Pick a model">
-        Your first agent uses this model. {ROUTER_NOTE}
-      </StepHeading>
-
-      <div className="auth-form">
-        <ModelPicker
-          id="setup-main-model"
-          label="Main model"
-          hint="Every turn of the agent starts on this model."
-          value={draft.model}
-          options={mainOptions}
-          placeholder="Pick a model"
-          error={mainError}
-          onChange={(model) => change({ model })}
-        />
-
-        {claudeMain ? (
-          <div className="setup-note" role="note">
-            <ProviderLogo logo="claude" name="Claude Code" size={18} />
-            <p>
-              Runs in Claude Code with your Claude plan. {BACKGROUND_NOTE}{" "}
-              {apiConnected
-                ? "Pick the one they use below."
-                : "Connect an API key to run them; until then they are skipped."}
-            </p>
-          </div>
-        ) : null}
-
-        {fallbackOptions.length > 1 ? (
-          <ModelPicker
-            id="setup-fallback-model"
-            label="Fallback when it fails"
-            hint="Optional. When the main model fails or hits a limit, the Router tries this one. lana saves the pair as the combo default."
-            value={draft.fallback}
-            options={fallbackOptions}
-            placeholder="No fallback"
-            error={fallbackError}
-            onChange={(fallback) => change({ fallback })}
-          />
-        ) : (
-          <p className="hint">Connect a second provider to add a fallback model.</p>
-        )}
-
-        {claudeMain && apiConnected ? (
-          <ModelPicker
-            id="setup-background-model"
-            label="Background model"
-            hint="Titles, memory, and knowledge run on this model. A cheap, fast one is enough."
-            value={draft.background}
-            options={backgroundOptions}
-            placeholder="Pick a model"
-            error={backgroundError}
-            onChange={(background) => change({ background })}
-          />
-        ) : null}
-      </div>
-
-      <div className="auth-actions">
-        <Button variant="ghost" onClick={() => go("connect")}>
-          Back
-        </Button>
-        <span className="sp"></span>
-        <Button variant="primary" size="lg" iconRight="arrow-right" onClick={continueNext}>
-          Continue
-        </Button>
-      </div>
-    </SetupShell>
-  );
-}

@@ -881,3 +881,35 @@ func (s *Store) ListRemoteReceipts(ctx context.Context) ([]orchestration.RemoteA
 	}
 	return out, rows.Err()
 }
+
+// HasChatPeers checks for overlapping tasks from the same project chat.
+func (s *Store) HasChatPeers(ctx context.Context, task orchestration.Task, minimum int) (bool, error) {
+	if err := s.assertOpen(); err != nil {
+		return false, err
+	}
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM (
+  SELECT 1 FROM orchestration_tasks
+  WHERE scope_key=? AND task_id<>? AND created_at<=?
+   AND (state NOT IN ('done','canceled') OR updated_at>=?)
+   AND json_extract(data_json,'$.source_session_id')=?
+  LIMIT ?)`, task.Scope.Key(), task.ID, task.UpdatedAt.UnixMilli(), task.CreatedAt.UnixMilli(), task.SourceSessionID, minimum).Scan(&count)
+	return count >= minimum, err
+}
+
+// HasOpenChatPeers reports whether an overlapping peer in the same project chat
+// is still open and holds back the closing notice.
+func (s *Store) HasOpenChatPeers(ctx context.Context, task orchestration.Task) (bool, error) {
+	if err := s.assertOpen(); err != nil {
+		return false, err
+	}
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM (
+  SELECT 1 FROM orchestration_tasks
+  WHERE scope_key=? AND task_id<>? AND created_at<=?
+   AND json_extract(data_json,'$.source_session_id')=?
+   AND state<>'todo'
+   AND (state NOT IN ('done','canceled','failed') OR updated_at>?)
+  LIMIT 1)`, task.Scope.Key(), task.ID, task.UpdatedAt.UnixMilli(), task.SourceSessionID, task.UpdatedAt.UnixMilli()).Scan(&count)
+	return count > 0, err
+}

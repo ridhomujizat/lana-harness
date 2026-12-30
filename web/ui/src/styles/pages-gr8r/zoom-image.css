@@ -43,9 +43,9 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 3px;
+  padding: 4px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
   transform: translateX(-50%);
@@ -82,11 +82,11 @@
   padding: 0 6px;
   place-items: center;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text-3);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 .zi-btn:hover {
@@ -107,7 +107,7 @@
 .zi-sep {
   width: 1px;
   height: 16px;
-  margin: 0 3px;
+  margin: 0 4px;
   background: var(--border);
 }
 

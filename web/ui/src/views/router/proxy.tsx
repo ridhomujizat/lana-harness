@@ -75,7 +75,7 @@ function CreateKeyDialog({ onClose, onCreated }: { onClose: () => void; onCreate
         }
       >
         <div className="alert warn" role="status">
-          <Ic name="triangle-alert" size={15} />
+          <Ic name="triangle-alert" size={16} />
           <p className="grow">
             Copy this key now. It is shown only once; lana keeps a hash, not the key. If you lose it,
             revoke it and create a new one.

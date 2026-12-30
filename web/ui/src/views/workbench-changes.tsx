@@ -143,7 +143,7 @@ export function DiffView({
   return (
     <div className="wbg-viewer" tabIndex={-1} onKeyDown={onKey}>
       <header className="wbg-viewer-head">
-        <FileIcon name={path} size={15} />
+        <FileIcon name={path} size={14} />
         <b className="wbg-viewer-name" title={path}>
           {baseName(path)}
         </b>
@@ -161,7 +161,7 @@ export function DiffView({
         </span>
         {onOpenFile && change?.status !== "D" ? (
           <button type="button" className="wbg-icon-btn" aria-label="Open file" data-tip="Open file" onClick={() => onOpenFile(path)}>
-            <Ic name="file-text" size={15} />
+            <Ic name="file-text" size={16} />
           </button>
         ) : null}
       </header>
@@ -476,17 +476,17 @@ export function ChangesTab({
       <div className="wbg-phone-diff">
         <div className="wbg-phone-diff-head">
           <button type="button" className="wbg-back" onClick={() => onSelect(null)}>
-            <Ic name="chevron-left" size={20} /> Changes
+            <Ic name="arrow-left" size={20} /> Changes
           </button>
           <span className="wb-spacer" />
           <span className="wbg-pos">
             {index + 1}/{files.length}
           </span>
           <button type="button" className="wbg-icon-btn" aria-label="Previous file" disabled={index <= 0} onClick={() => step(-1)}>
-            <Ic name="chevron-up" size={18} />
+            <Ic name="chevron-up" size={20} />
           </button>
           <button type="button" className="wbg-icon-btn" aria-label="Next file" disabled={index >= files.length - 1} onClick={() => step(1)}>
-            <Ic name="chevron-down" size={18} />
+            <Ic name="chevron-down" size={20} />
           </button>
         </div>
         <DiffView worktree={worktree} path={current.path} scope={scope} change={current} onOpenFile={onOpenFile} />

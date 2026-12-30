@@ -147,7 +147,7 @@ function AddSkillsDialog({
 
         <label className="agent-tabs-search agent-skills-search">
           <span className="sr-only">Search skills</span>
-          <Ic name="search" size={13} />
+          <Ic name="search" size={14} />
           <input
             data-autofocus
             type="search"
@@ -434,7 +434,7 @@ export function SkillsTab({ name }: SkillsTabProps) {
       <div className="agent-tabs-toolbar">
         <label className="agent-tabs-search">
           <span className="sr-only">Search skills</span>
-          <Ic name="search" size={13} />
+          <Ic name="search" size={14} />
           <input
             type="search"
             placeholder="Search skills"
@@ -453,7 +453,7 @@ export function SkillsTab({ name }: SkillsTabProps) {
           disabled={saving}
           onClick={() => setAddOpen(true)}
         >
-          <Ic name="plus" size={13} />
+          <Ic name="plus" size={14} />
           Add skill
         </button>
       </div>
@@ -498,7 +498,7 @@ export function SkillsTab({ name }: SkillsTabProps) {
                     <th scope="row" className="agent-skills-name-cell">
                       <span className="agent-tabs-namecell">
                         <span className="agent-tabs-tile">
-                          <Ic name="sparkles" size={15} />
+                          <Ic name="sparkles" size={16} />
                         </span>
                         <span className="agent-mcp-text">
                           <span className="agent-skills-name">{row.name}</span>

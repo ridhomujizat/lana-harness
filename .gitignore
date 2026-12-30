@@ -21,3 +21,6 @@ web/ui/node_modules/
 
 # Local implementer switch for .claude/bin/dsh-implement
 .claude/implementer.local
+
+# FigCraft exports: the design file is the source
+design/export/**/*.png

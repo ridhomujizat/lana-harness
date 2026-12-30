@@ -420,7 +420,7 @@ function ConnectDialog({
             />
             <p>{entry.token.hint} It is stored on this laptop.</p>
             <a className="btn btn-secondary btn-sm" href={entry.token.url} target="_blank" rel="noopener noreferrer">
-              <Ic name="external-link" size={13} />
+              <Ic name="external-link" size={14} />
               Create a token
             </a>
           </div>

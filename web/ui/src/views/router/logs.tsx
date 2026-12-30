@@ -60,7 +60,7 @@ function CallDetail({
       onClose={onClose}
       className="rt-call-drawer"
       header={
-        <span className="row" style={{ gap: 8 }}>
+        <span className="row">
           <Badge tone={outcomeTone(call.outcome)} dot>
             {outcomeLabel(call.outcome)}
           </Badge>

@@ -122,7 +122,6 @@ func (c *rootCache) get(key string, now time.Time) (RootInfo, bool) {
 	return entry.info, true
 }
 
-// put caches info for key at now.
 func (c *rootCache) put(key string, info RootInfo, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

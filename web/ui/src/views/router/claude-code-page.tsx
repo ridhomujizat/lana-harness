@@ -99,9 +99,7 @@ function signedInText(account: ClaudeAccount | undefined): string {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Sign-in flow                                                        */
-/* ------------------------------------------------------------------ */
+/* Sign-in flow */
 
 /* One sign-in the page follows. command is the terminal fallback. */
 export interface SignInFlow {
@@ -167,9 +165,7 @@ export function SignInCard({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Account row                                                         */
-/* ------------------------------------------------------------------ */
+/* Account row */
 
 function LabelEditor({
   account,
@@ -303,7 +299,7 @@ function accountItem(props: AccountRowProps): OrderItem {
     ),
     rowActions:
       !account.logged_in && !running ? (
-        <Button size="sm" variant="primary" icon="log-in" className="rt-acct-signin" disabled={busy} onClick={props.onSignIn}>
+        <Button size="sm" variant="secondary" icon="log-in" className="rt-acct-signin" disabled={busy} onClick={props.onSignIn}>
           {SIGN_IN_BUTTON}
         </Button>
       ) : null,
@@ -414,9 +410,7 @@ function accountItem(props: AccountRowProps): OrderItem {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Confirm dialogs                                                     */
-/* ------------------------------------------------------------------ */
+/* Confirm dialogs */
 
 function ConfirmDialog({
   title,
@@ -468,9 +462,7 @@ export function signOutText(account: ClaudeAccount): string {
   return "Agents that use " + account.name + " stop until you sign in again. The account and its folder stay.";
 }
 
-/* ------------------------------------------------------------------ */
-/* Models                                                              */
-/* ------------------------------------------------------------------ */
+/* Models */
 
 const SOURCE_LABELS: Record<string, string> = {
   alias: "Alias",
@@ -714,10 +706,7 @@ function ClaudeModelsPanel({
   );
 }
 
-
-/* ------------------------------------------------------------------ */
-/* Page                                                                */
-/* ------------------------------------------------------------------ */
+/* Page */
 
 export function ClaudeCodeDetail() {
   const emailText = useEmailText();
@@ -1128,12 +1117,11 @@ export function ClaudeCodeDetail() {
           </div>
         </div>
         <div className="rt-dh-acts">
-          <Button variant="secondary" size="sm" icon="bot" onClick={() => setCreating(true)}>
+          <Button variant="secondary" icon="bot" onClick={() => setCreating(true)}>
             Create agent
           </Button>
           <Button
             variant="primary"
-            size="sm"
             icon="plus"
             loading={adding}
             disabled={!version || adding}

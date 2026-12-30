@@ -462,13 +462,13 @@ export function SecretRequestCard({
         ) : null}
         {link ? (
           <a className="secret-link" href={link} target="_blank" rel="noopener noreferrer">
-            <Ic name="external-link" size={13} />
+            <Ic name="external-link" size={14} />
             <span>Where to get it</span>
           </a>
         ) : null}
         {request.replaces ? (
           <div className="alert warn secret-warn" id={warnId} role="note">
-            <Ic name="triangle-alert" size={15} />
+            <Ic name="triangle-alert" size={16} />
             <div>
               <b>{request.name}</b> already has a value. Saving replaces the current value.
             </div>
@@ -476,7 +476,7 @@ export function SecretRequestCard({
         ) : null}
         {isRemote ? (
           <div className="alert info secret-remote-notice" role="note">
-            <Ic name="info" size={15} />
+            <Ic name="info" size={16} />
             <div>
               Enter this secret directly on <b>{targetLaptop}</b>. Secrets are not sent from another laptop.
             </div>

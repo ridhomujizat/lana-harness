@@ -12,6 +12,7 @@ import { groupByWorktree, isUnder, panelWorktree, relativeTo, sessionDir, shared
 import { isFigcraftPath } from "./workbench-figcraft-model";
 import { useRootSummary } from "./workbench-root";
 import { WorktreesTab } from "./workbench-worktrees";
+import { TasksBadge, tasksCountText, WbTasksTabContext } from "./workbench-tasks";
 import { programName, tabSessions, type WbLayout, type WbSpace, type WbTab } from "./workbench-model";
 import { useWbDevice, wbKey } from "./workbench-device";
 
@@ -37,6 +38,22 @@ export interface WbGitContextValue {
 }
 
 export const WbGitContext = createContext<WbGitContextValue | null>(null);
+
+/* The Tasks, Files and Changes buttons, for the header of the focused pane;
+   null while the panel is open. Its own context, so a new count renders the
+   buttons only and not every pane. */
+export const WbPanelButtonsContext = createContext<ReactNode>(null);
+
+export function PanelButtons() {
+  const buttons = useContext(WbPanelButtonsContext);
+  if (!buttons) return null;
+  return (
+    <>
+      {buttons}
+      <i className="wb-pane-tools-sep" aria-hidden="true" />
+    </>
+  );
+}
 
 export function useWbGit(): WbGitContextValue | null {
   return useContext(WbGitContext);
@@ -70,6 +87,25 @@ function usesOf(space: WbSpace, ids: string[], sessions: Sessions): string {
   return parts.join(", ");
 }
 
+function TasksToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  const tasks = useContext(WbTasksTabContext);
+  if (!tasks) return null;
+  const count = tasksCountText(tasks);
+  return (
+    <button
+      type="button"
+      className={"wbg-toggle-seg" + (on ? " is-on" : "")}
+      aria-label={"Tasks" + (count ? ", " + count : "")}
+      aria-pressed={on}
+      data-tip={"Tasks" + (count ? " · " + count : "")}
+      onClick={onToggle}
+    >
+      <Ic name="waypoints" size={14} />
+      <TasksBadge {...tasks} />
+    </button>
+  );
+}
+
 export interface UseWorkbenchGit {
   open: boolean;
   maximized: boolean;
@@ -79,6 +115,8 @@ export interface UseWorkbenchGit {
   /* A spec 61 preview resolved from a ⌘+click (REQ-WG-063). */
   showPreview: (sessionId: string, data: WorkbenchPreview) => void;
   toggle: (tab?: GitTab) => void;
+  /* Opens the panel on a tab, or moves the open one to it. */
+  show: (tab: GitTab) => void;
   /* The tab the panel shows (or shows next time it opens). */
   tab: GitTab;
   /* The worktrees used in the active space, with their tabs (REQ-WG-072). */
@@ -303,6 +341,10 @@ export function useWorkbenchGit({
       return;
     }
     if (t) pickTab(t);
+    if (!open || motion === "out") setOpenSaved(true);
+  };
+  const show = (t: GitTab) => {
+    pickTab(t);
     if (!open || motion === "out") setOpenSaved(true);
   };
   const close = () => {
@@ -534,11 +576,12 @@ export function useWorkbenchGit({
     />
   ) : null;
 
-  /* Workbench UX r2: a pair, each half opens the panel on its tab. Icons and
-     the Changes count only; the tooltip names each (owner, 2026-12-15). */
+  /* Workbench UX r2: one group, each part opens the panel on its tab. Icons and
+     the counts only; the tooltip names each (owner, 2026-12-15). */
   const shownOpen = open && motion !== "out";
   const toggleButton = (
-    <span className="wbg-toggle-pair" role="group" aria-label="Files and changes">
+    <span className="wbg-toggle-pair" role="group" aria-label="Session panel">
+      <TasksToggle on={shownOpen && gitTab === "tasks"} onToggle={() => toggle("tasks")} />
       <button
         type="button"
         className={"wbg-toggle-seg" + (shownOpen && gitTab === "files" ? " is-on" : "")}
@@ -547,7 +590,7 @@ export function useWorkbenchGit({
         data-tip="Files ⇧⌘E"
         onClick={() => toggle("files")}
       >
-        <Ic name="files" size={15} />
+        <Ic name="files" size={14} />
       </button>
       <button
         type="button"
@@ -557,7 +600,7 @@ export function useWorkbenchGit({
         data-tip={"Changes ⇧⌘G" + (count ? " · " + count + " changed" + (shown ? " · " + shown.branch : "") : "")}
         onClick={() => toggle("changes")}
       >
-        <Ic name="git-compare" size={15} />
+        <Ic name="git-compare" size={14} />
         {count ? <span className="wbg-badge">{count}</span> : null}
       </button>
     </span>
@@ -597,6 +640,7 @@ export function useWorkbenchGit({
     context,
     showPreview,
     toggle,
+    show,
     tab: gitTab,
     close,
     changeCount: count,

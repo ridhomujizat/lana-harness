@@ -9,6 +9,7 @@ import type {
 } from "../api/questions";
 import type { SessionEvent } from "../api/sessions";
 import { Markdown } from "../lib/markdown";
+import { Ic } from "../ui/icons";
 import { QuestionBlockCard } from "./question-block";
 
 /* Inline question card of REQ-ASK-012. It sits in the same slot as the
@@ -298,37 +299,6 @@ function waitingText(responder: string, pid: number | null): string {
 
 function emptyAnswer(): Answer {
   return { selected: [], other: "", skipped: false };
-}
-
-function CheckIcon() {
-  return (
-    <svg
-      className="question-check-icon"
-      viewBox="0 0 12 10"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path
-        d="M1 5l3 3 7-7"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      ></path>
-    </svg>
-  );
-}
-
-function CardIcon({ name }: { name: string }) {
-  return (
-    <img
-      className="question-icon"
-      src={"/assets/icons/" + name + ".svg"}
-      alt=""
-      aria-hidden="true"
-    />
-  );
 }
 
 export interface QuestionCardProps {
@@ -853,7 +823,7 @@ function QuestionFormCard({
         />
         <span className="question-key" aria-hidden="true">
           <span className="question-number">{optionIndex + 1}</span>
-          <CheckIcon />
+          <Ic name="check" size={12} className="question-check-icon" />
         </span>
         <span className="question-option-text">
           <span className="question-option-label" id={labelId}>
@@ -903,14 +873,14 @@ function QuestionFormCard({
             type="button"
             className="question-icon-button"
             aria-label="Previous question"
-            title="Previous question"
+            data-tip="Previous question"
             disabled={working || safeIndex === 0}
             onClick={() => {
               setError("");
               goTo(safeIndex - 1, answers, false);
             }}
           >
-            <CardIcon name="chevron-left" />
+            <Ic name="chevron-left" size={16} />
           </button>
           <span className="question-progress" id={ids.progress}>
             {safeIndex + 1} of {total}
@@ -919,25 +889,25 @@ function QuestionFormCard({
             type="button"
             className="question-icon-button"
             aria-label="Next question"
-            title="Next question"
+            data-tip="Next question"
             disabled={working || last}
             onClick={() => {
               setError("");
               goTo(safeIndex + 1, answers, false);
             }}
           >
-            <CardIcon name="chevron-right" />
+            <Ic name="chevron-right" size={16} />
           </button>
           {readOnly ? null : (
             <button
               type="button"
               className="question-icon-button question-close"
               aria-label="Skip all questions"
-              title="Skip all questions"
+              data-tip="Skip all questions"
               disabled={working}
               onClick={() => void skipAll()}
             >
-              <CardIcon name="close" />
+              <Ic name="x" size={16} />
             </button>
           )}
         </div>
@@ -968,7 +938,7 @@ function QuestionFormCard({
           {otherOpen ? (
             <div className="question-else is-open">
               <span className="question-else-icon" aria-hidden="true">
-                <CardIcon name="edit" />
+                <Ic name="pencil" size={14} />
               </span>
               <input
                 ref={otherInputRef}
@@ -993,7 +963,7 @@ function QuestionFormCard({
               onClick={openOther}
             >
               <span className="question-else-icon" aria-hidden="true">
-                <CardIcon name="edit" />
+                <Ic name="pencil" size={14} />
               </span>
               <span
                 className={

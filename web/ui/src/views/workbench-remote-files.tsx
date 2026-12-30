@@ -13,7 +13,10 @@ import type { WorkbenchPreview } from "../api/workbench";
 import { LaptopChip } from "../components/laptop-chip";
 import { Markdown } from "../lib/markdown";
 import { Button, Seg, Skeleton } from "../ui/gr8r";
+import { FileIcon, FolderIcon } from "../ui/file-icon";
 import { Ic } from "../ui/icons";
+import { Counts, StatusLetter } from "./workbench-changes";
+import { baseName, dirName } from "./workbench-git-model";
 
 type ViewerState =
   | { kind: "text"; title: string; text: string }
@@ -211,132 +214,70 @@ export function RemoteWorkbenchFiles({
   };
 
   return (
-    <aside
-      data-testid="remote-wb-files"
-      style={
-        fullWidth
-          ? {
-              flex: 1,
-              width: "100%",
-              background: "var(--surface)",
-              display: "flex",
-              flexDirection: "column",
-              minHeight: 0,
-            }
-          : {
-              width: 340,
-              maxWidth: "45%",
-              borderLeft: "1px solid var(--border)",
-              background: "var(--surface)",
-              display: "flex",
-              flexDirection: "column",
-              minHeight: 0,
-            }
-      }
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 8,
-          padding: "8px 10px",
-          borderBottom: "1px solid var(--border)",
-        }}
-      >
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600 }}>
+    <aside data-testid="remote-wb-files" className={"wbg-remote" + (fullWidth ? " is-full" : "")}>
+      <div className="wbg-head">
+        <span className="wbg-remote-title">
           {!hideDeviceChip ? <LaptopChip name={deviceName} /> : null}
           <span>{tab === "files" ? "Files" : "Changes"}</span>
         </span>
-        <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <Seg
-            value={tab}
-            onChange={(v) => {
-              setTab(v as "files" | "changes");
-              setViewer(null);
-            }}
-            options={[
-              { value: "files", label: "Files" },
-              { value: "changes", label: "Changes" },
-            ]}
-          />
-          <Button size="sm" variant="ghost" aria-label="Close files" onClick={onClose}>
-            <Ic name="x" size={14} />
-          </Button>
-        </div>
+        <span className="wb-spacer" />
+        <Seg
+          value={tab}
+          onChange={(v) => {
+            setTab(v as "files" | "changes");
+            setViewer(null);
+          }}
+          options={[
+            { value: "files", label: "Files" },
+            { value: "changes", label: "Changes" },
+          ]}
+        />
+        <button type="button" className="wbg-icon-btn" aria-label="Close files" data-tip="Close files" onClick={onClose}>
+          <Ic name="x" size={16} />
+        </button>
       </div>
 
-      {error ? (
-        <p style={{ margin: 10, fontSize: 12, color: "var(--danger, #c43)" }}>{error}</p>
-      ) : null}
+      {error ? <p className="wbg-error">{error}</p> : null}
 
       {viewer ? (
-        <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "6px 10px",
-              borderBottom: "1px solid var(--border)",
-              fontSize: 12,
-            }}
-          >
-            <strong className="trunc">{viewer.title}</strong>
-            <Button size="sm" variant="ghost" onClick={() => setViewer(null)}>
+        <div className="wbg-viewer">
+          <div className="wbg-viewer-head">
+            <Button size="sm" variant="ghost" icon="arrow-left" onClick={() => setViewer(null)}>
               Back
             </Button>
+            <strong className="wbg-viewer-name">{viewer.title}</strong>
           </div>
           {viewer.kind === "image" ? (
-            <div style={{ flex: 1, overflow: "auto", padding: 10, textAlign: "center" }}>
-              <img src={viewer.url} alt={viewer.title} style={{ maxWidth: "100%", height: "auto" }} />
+            <div className="wbg-viewer-body wbg-remote-doc is-image">
+              <img src={viewer.url} alt={viewer.title} />
             </div>
           ) : viewer.kind === "iframe" ? (
-            <iframe
-              src={viewer.url}
-              title={viewer.title}
-              sandbox=""
-              style={{ flex: 1, width: "100%", border: 0, background: "#fff" }}
-            />
+            <iframe src={viewer.url} title={viewer.title} sandbox="" className="wbg-frame is-paper" />
           ) : viewer.kind === "markdown" ? (
-            <div style={{ flex: 1, overflow: "auto", padding: 12, fontSize: 13 }}>
+            <div className="wbg-viewer-body wbg-remote-doc">
               <Markdown text={viewer.text} />
             </div>
           ) : (
-            <pre
-              style={{
-                margin: 0,
-                padding: 10,
-                flex: 1,
-                overflow: "auto",
-                fontSize: 11.5,
-                lineHeight: 1.45,
-                fontFamily: "var(--font-mono, monospace)",
-                whiteSpace: "pre",
-              }}
-            >
-              {viewer.text}
-            </pre>
+            <pre className="wbg-viewer-body wbg-remote-doc is-code">{viewer.text}</pre>
           )}
         </div>
       ) : loading ? (
-        <div style={{ padding: 12 }}>
+        <div className="wbg-remote-doc">
           <Skeleton height={80} />
         </div>
       ) : tab === "files" ? (
-        <div style={{ flex: 1, overflow: "auto", padding: 6 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 6px", fontSize: 11.5, color: "var(--text-muted)" }}>
-            <Button size="sm" variant="ghost" onClick={goUp} aria-label="Parent folder">
-              <Ic name="arrow-up" size={12} />
-            </Button>
+        <div className="wbg-remote-list">
+          <div className="wbg-remote-path">
+            <button type="button" className="wbg-icon-btn" aria-label="Parent folder" data-tip="Parent folder" onClick={goUp}>
+              <Ic name="arrow-up" size={14} />
+            </button>
             <code className="trunc">{cwd}</code>
           </div>
           {entries.map((entry) => (
             <button
               key={entry.name}
               type="button"
-              className="btn btn-ghost"
-              style={{ width: "100%", justifyContent: "flex-start", gap: 6, padding: "5px 8px", fontSize: 12.5 }}
+              className="wbg-tree-row"
               onClick={() => {
                 if (entry.kind === "dir") {
                   setCwd(cwd.endsWith("/") ? cwd + entry.name : cwd + "/" + entry.name);
@@ -345,31 +286,29 @@ export function RemoteWorkbenchFiles({
                 }
               }}
             >
-              <Ic name={entry.kind === "dir" ? "folder" : "file-text"} size={13} />
-              <span className="trunc">{entry.name}</span>
+              {entry.kind === "dir" ? <FolderIcon name={entry.name} size={14} /> : <FileIcon name={entry.name} size={14} />}
+              <span className="wbg-tree-name">{entry.name}</span>
             </button>
           ))}
         </div>
+      ) : changes.length === 0 ? (
+        <p className="wbg-note">No uncommitted changes.</p>
       ) : (
-        <div style={{ flex: 1, overflow: "auto", padding: 6 }}>
-          {changes.length === 0 ? (
-            <p style={{ padding: 10, fontSize: 12.5, color: "var(--text-muted)" }}>
-              No uncommitted changes.
-            </p>
-          ) : (
-            changes.map((ch) => (
-              <button
-                key={ch.path}
-                type="button"
-                className="btn btn-ghost"
-                style={{ width: "100%", justifyContent: "space-between", gap: 8, padding: "5px 8px", fontSize: 12 }}
-                onClick={() => openDiff(ch)}
-              >
-                <span className="trunc">{ch.path}</span>
-                <span style={{ color: "var(--text-muted)", fontSize: 11 }}>{ch.status}</span>
+        <div className="wbg-changes-list wbg-remote-list">
+          {changes.map((ch) => {
+            const folder = dirName(ch.path);
+            return (
+              <button key={ch.path} type="button" className="wbg-change" title={ch.path} onClick={() => openDiff(ch)}>
+                <StatusLetter status={ch.status} />
+                <FileIcon name={ch.path} size={14} />
+                <span className="wbg-change-text">
+                  {folder ? <small className="wbg-change-dir">{folder.replace(/\/?$/, "/")}</small> : null}
+                  <span className={"wbg-change-name" + (ch.status === "D" ? " is-deleted" : "")}>{baseName(ch.path)}</span>
+                </span>
+                {ch.binary ? <span className="wbg-bin">bin</span> : <Counts add={ch.add} del={ch.del} />}
               </button>
-            ))
-          )}
+            );
+          })}
         </div>
       )}
     </aside>

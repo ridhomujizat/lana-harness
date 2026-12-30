@@ -3,9 +3,7 @@
    gr8r/pages/auth.css; these are the Lana bindings (password reveal, one-time
    code field, reset options). */
 
-/* ------------------------------------------------------------------ */
-/* Password / secret field with the reveal button                     */
-/* ------------------------------------------------------------------ */
+/* Password / secret field with the reveal button */
 
 .pw-field {
   position: relative;
@@ -24,23 +22,19 @@
   transform: translateY(-50%);
 }
 
-/* ------------------------------------------------------------------ */
-/* One-time code                                                      */
-/* ------------------------------------------------------------------ */
+/* One-time code */
 
 .auth .code-input {
   width: 12em;
   height: 54px;
   padding: 0 16px;
   font-family: var(--mono);
-  font-size: 22px;
+  font-size: var(--fs-2xl);
   letter-spacing: 0.42em;
   text-align: center;
 }
 
-/* ------------------------------------------------------------------ */
-/* Reset options (forgot): text left, action right                    */
-/* ------------------------------------------------------------------ */
+/* Reset options (forgot): text left, action right */
 
 .reset-list {
   display: flex;
@@ -55,6 +49,14 @@
   align-items: center;
   gap: var(--s-3);
   padding: 16px 0;
+}
+
+.reset-list li:first-child {
+  padding-top: 0;
+}
+
+.reset-list li:last-child {
+  padding-bottom: 0;
 }
 
 .reset-list li + li {
@@ -77,9 +79,7 @@
   flex: 0 0 auto;
 }
 
-/* ------------------------------------------------------------------ */
-/* Secondary links                                                    */
-/* ------------------------------------------------------------------ */
+/* Secondary links */
 
 /* The legacy `button` rules would render a `.link` button as a filled button;
    keep it a plain accent link instead. */
@@ -90,7 +90,7 @@
   background: none;
   border: 0;
   box-shadow: none;
-  color: var(--accent);
+  color: var(--accent-ink);
   font: inherit;
   font-size: var(--fs-sm);
   font-weight: 500;
@@ -104,9 +104,7 @@
   text-underline-offset: 3px;
 }
 
-/* ------------------------------------------------------------------ */
-/* Responsive                                                         */
-/* ------------------------------------------------------------------ */
+/* Responsive */
 
 @media (max-width: 520px) {
   .reset-list li {
@@ -125,7 +123,7 @@
   align-items: center;
   gap: var(--s-3);
   margin: 0 0 var(--s-4);
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: var(--r-lg);
   background: var(--surface-2);
   text-align: left;
@@ -168,7 +166,7 @@
   align-items: flex-start;
   gap: var(--s-2);
   margin: var(--s-4) 0 0;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: var(--r);
   background: var(--surface-2);
   color: var(--text-3);
@@ -181,9 +179,7 @@
   margin-top: 2px;
 }
 
-/* ------------------------------------------------------------------ */
-/* Recovery door cards (expired sign-in link, unreachable Lana)       */
-/* ------------------------------------------------------------------ */
+/* Recovery door cards (expired sign-in link, unreachable Lana) */
 
 .recovery {
   display: flex;
@@ -230,7 +226,7 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: var(--r-lg);
   background: var(--surface-2);
   text-align: left;

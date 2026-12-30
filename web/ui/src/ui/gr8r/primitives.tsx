@@ -9,12 +9,12 @@ import type {
   Ref,
   TextareaHTMLAttributes,
 } from "react";
+import { useActiveInView } from "../use-active-in-view";
 import { Ic } from "../icons";
+import type { IconSize } from "../icons";
 import { cn, initials } from "./util";
 
-/* ------------------------------------------------------------------ */
-/* Button                                                             */
-/* ------------------------------------------------------------------ */
+/* Button */
 
 export type ButtonVariant =
   | "primary"
@@ -35,7 +35,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   href?: string;
 }
 
-const BUTTON_ICON_SIZE: Record<ButtonSize, number> = { sm: 13, md: 14, lg: 15 };
+const BUTTON_ICON_SIZE: Record<ButtonSize, IconSize> = { sm: 14, md: 14, lg: 16 };
 
 export function Button({
   variant = "secondary",
@@ -93,9 +93,7 @@ export function Button({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* IconButton                                                         */
-/* ------------------------------------------------------------------ */
+/* IconButton */
 
 export type IconButtonSize = "md" | "sm" | "xs";
 
@@ -110,10 +108,10 @@ export interface IconButtonProps
   label?: string;
 }
 
-const IBUTTON_ICON_SIZE: Record<IconButtonSize, number> = {
+const IBUTTON_ICON_SIZE: Record<IconButtonSize, IconSize> = {
   md: 16,
-  sm: 15,
-  xs: 13,
+  sm: 16,
+  xs: 14,
 };
 
 export function IconButton({
@@ -149,9 +147,7 @@ export function IconButton({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Badge / Lbl / Chip                                                 */
-/* ------------------------------------------------------------------ */
+/* Badge / Lbl / Chip */
 
 export type BadgeTone =
   | "green"
@@ -221,9 +217,7 @@ export function Chip({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Avatar                                                             */
-/* ------------------------------------------------------------------ */
+/* Avatar */
 
 export type AvatarSize = "sm" | "md" | "lg" | "xl";
 
@@ -266,7 +260,7 @@ export function Avatar({
         data-tip="Unassigned"
         {...rest}
       >
-        {children ?? <Ic name="user" size={11} />}
+        {children ?? <Ic name="user" size={12} />}
       </span>
     );
   }
@@ -283,41 +277,7 @@ export function Avatar({
   );
 }
 
-export interface AvatarStackProps extends HTMLAttributes<HTMLSpanElement> {
-  items: Array<{ name?: string | null; color?: string }>;
-  max?: number;
-  size?: AvatarSize;
-}
-
-export function AvatarStack({
-  items,
-  max = 4,
-  size = "sm",
-  className,
-  ...rest
-}: AvatarStackProps) {
-  const shown = items.slice(0, max);
-  const extra = items.length - shown.length;
-  return (
-    <span className={cn("avs", className)} {...rest}>
-      {shown.map((item, index) => (
-        <Avatar key={index} name={item.name} color={item.color} size={size} />
-      ))}
-      {extra > 0 ? (
-        <span
-          className={cn("av", size, "more")}
-          style={{ "--c": "var(--gray)" } as CSSProperties}
-        >
-          +{extra}
-        </span>
-      ) : null}
-    </span>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Seg / Tabs                                                         */
-/* ------------------------------------------------------------------ */
+/* Seg / Tabs */
 
 export interface SegOption {
   value: string;
@@ -353,7 +313,7 @@ export function Seg({ options, value, onChange, className, ...rest }: SegProps) 
             onClick={() => onChange(option.value)}
           >
             {typeof option.icon === "string" ? (
-              <Ic name={option.icon} size={13} />
+              <Ic name={option.icon} size={14} />
             ) : (
               option.icon || null
             )}
@@ -383,8 +343,9 @@ export interface TabsProps
 }
 
 export function Tabs({ items, value, onChange, className, ...rest }: TabsProps) {
+  const list = useActiveInView<HTMLDivElement>(".tab.on", value);
   return (
-    <div className={cn("tabs", className)} role="tablist" {...rest}>
+    <div ref={list} className={cn("tabs", className)} role="tablist" {...rest}>
       {items.map((item) => {
         const on = item.value === value;
         return (
@@ -408,9 +369,7 @@ export function Tabs({ items, value, onChange, className, ...rest }: TabsProps) 
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Progress / Stackbar                                                */
-/* ------------------------------------------------------------------ */
+/* Progress / Stackbar */
 
 export type ProgressTone = "green" | "amber" | "red";
 
@@ -475,9 +434,7 @@ export function Stackbar({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Toggle / Checkbox / Radio                                          */
-/* ------------------------------------------------------------------ */
+/* Toggle / Checkbox / Radio */
 
 export interface ToggleProps
   extends Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "onChange"> {
@@ -540,9 +497,7 @@ export function Radio({ checked, onChange, className, ...rest }: RadioProps) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Field + Input / Textarea                                           */
-/* ------------------------------------------------------------------ */
+/* Field + Input / Textarea */
 
 export interface FieldContextValue {
   id: string;
@@ -638,9 +593,7 @@ export function Textarea({ invalid, className, id, ...rest }: TextareaProps) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Kbd / SearchInput                                                  */
-/* ------------------------------------------------------------------ */
+/* Kbd / SearchInput */
 
 export function Kbd({ className, children, ...rest }: HTMLAttributes<HTMLElement>) {
   return (
@@ -666,7 +619,7 @@ export function SearchInput({
 }: SearchInputProps) {
   return (
     <div className={cn("inwrap", wrapClassName)}>
-      <Ic name="search" size={13} />
+      <Ic name="search" size={14} />
       <input
         className={cn("input", size === "sm" && "search-sm", className)}
         {...rest}

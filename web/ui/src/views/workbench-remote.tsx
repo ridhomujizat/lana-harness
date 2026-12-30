@@ -134,7 +134,7 @@ export function RemoteControlBar({ control }: { control: RemoteControl }) {
     <>
       <div className={"wb-remote-bar" + (unlocked ? " on" : "")} role="status">
         <span className="wb-remote-ic" aria-hidden="true">
-          <Ic name={unlocked ? "lock-open" : "lock"} size={15} />
+          <Ic name={unlocked ? "lock-open" : "lock"} size={16} />
         </span>
         <span className="grow">
           <span className="t">
@@ -312,7 +312,7 @@ function UnlockSheet({
         ) : null}
         {session ? (
           <p className="wb-unlock-meta">
-            <Ic name="globe" size={13} />
+            <Ic name="globe" size={14} />
             Signed in as{" "}
             {[session.login, session.device].filter(Boolean).join(" on ") ||
               "a remote browser"}

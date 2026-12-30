@@ -392,7 +392,7 @@ function CartesianChart({
                       />
                       {(spec.showPoints || count === 1)
                         ? pts.map((p, idx) => (
-                            <circle key={idx} cx={p[0]} cy={p[1]} r={3} fill={color} stroke="var(--bg-primary, #fff)" strokeWidth={1.2} />
+                            <circle key={idx} cx={p[0]} cy={p[1]} r={3} fill={color} stroke="var(--surface)" strokeWidth={1.2} />
                           ))
                         : null}
                     </g>
@@ -418,7 +418,7 @@ function CartesianChart({
                     cy={yOf(yVal)}
                     r={3.5}
                     fill={chartSeriesColor(sIdx, s.color)}
-                    stroke="var(--bg-primary, #fff)"
+                    stroke="var(--surface)"
                     strokeWidth={1.5}
                   />
                 );
@@ -640,7 +640,7 @@ function GaugeChart({ spec }: { spec: GaugeChartSpec }): ReactElement {
             y1={targetPos.y1}
             x2={targetPos.x2}
             y2={targetPos.y2}
-            stroke="var(--text-primary)"
+            stroke="var(--text)"
             strokeWidth={2}
             strokeLinecap="round"
           />

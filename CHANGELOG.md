@@ -7,6 +7,33 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.7.0-beta.6] - 2026-12-30
+
+### Added
+
+- A chat that started several tasks shows one summary of them, and one notice when the last one is done.
+
+### Changed
+
+- Workbench: one session has one side panel with the tabs Tasks, Files, Changes and Worktrees. Its buttons are in the
+  header of the terminal you work in, and the top bar keeps only Usage. On the phone they are in the bar at the bottom.
+- Workbench: the header of a terminal shows a state only when it needs you or has ended. Working, Idle and Restored are
+  gone from it.
+- Subagents and background jobs each have one small button under the message field, in the Workbench and in agent chats. A
+  click opens the list.
+- One design for spacing, text sizes and icons in the whole dashboard. The panel of a task has two columns, and every
+  question to you has the same card.
+- When a step fails, the lead plans a repair first. A step has a fixed number of tries, and then it comes to you.
+
+### Fixed
+
+- A message in the chat view of the Workbench no longer shows twice, and "Queued" no longer stays after the agent is idle.
+  A message you send while Claude Code works now shows in the conversation.
+- The icons of the permission modes show on older Android phones, and long descriptions in that menu stay inside it.
+- A session no longer stays locked when, after a restart of the laptop, another program got the process ID of the old daemon.
+- A plan no longer asks for the same approval twice because Lana picked the agent of a step.
+- "Retries for a failed step" works again for values above one.
+
 ## [0.7.0-beta.5] - 2026-12-30
 
 ### Added

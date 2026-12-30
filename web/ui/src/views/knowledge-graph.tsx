@@ -257,13 +257,13 @@ export function PageSummary({
       <div className="kg-panel-grip sheet-grip" {...sheetGrip} />
       <div className="kg-panel-head">
         {remoteDev ? (
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+          <div className="kg-remote">
             <LaptopChip name={remoteDev.name} />
-            <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Saved on {remoteDev.name}</span>
+            <span>Saved on {remoteDev.name}</span>
           </div>
         ) : null}
         {remoteOffline ? (
-          <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>Remote device is offline.</div>
+          <div className="kg-remote">Remote device is offline.</div>
         ) : doc ? (
           <>
             <span className="kg-scope-chip" style={{ color: colors(scope) }}>
@@ -273,11 +273,11 @@ export function PageSummary({
             {doc.type ? <span className="kg-type-chip">{typeLabel(doc.type)}</span> : null}
           </>
         ) : null}
-        <IconButton icon="x" size="sm" label="Close" onClick={onClose} className="kg-panel-x" />
+        <IconButton icon="x" size="sm" label="Close" tip="Close" onClick={onClose} className="kg-panel-x" />
       </div>
       {error ? (
         <div className="alert danger" role="alert">
-          <Ic name="circle-alert" size={15} />
+          <Ic name="circle-alert" size={16} />
           <span className="grow">{error}</span>
         </div>
       ) : !doc ? (
@@ -303,7 +303,7 @@ export function PageSummary({
               <span className="kg-change-h">Changed {change.since}</span>
               <span className="kg-change-l">
                 <del>{change.old}</del>
-                <Ic name="arrow-right" size={13} />
+                <Ic name="arrow-right" size={14} />
                 <span>{change.current}</span>
               </span>
             </div>
@@ -855,7 +855,7 @@ export function GraphTab({
         </div>
         {error ? (
           <div className="alert danger" role="alert">
-            <Ic name="circle-alert" size={15} />
+            <Ic name="circle-alert" size={16} />
             <span className="grow">{error}</span>
           </div>
         ) : null}

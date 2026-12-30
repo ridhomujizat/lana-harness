@@ -312,7 +312,7 @@ describe("Project chip (REQ-PJ-035)", () => {
     render(<RoomView room={room()} project="" />);
     const input = (await screen.findByLabelText("Message dana")) as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: "/task" } });
-    expect(await screen.findByRole("option", { name: "Background tasks /tasks" })).toBeTruthy();
+    expect(await screen.findByRole("option", { name: "Background jobs /tasks" })).toBeTruthy();
     expect(screen.queryByRole("option", { name: "Lana task /task" })).toBeNull();
   });
 

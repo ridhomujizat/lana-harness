@@ -9,7 +9,7 @@ import {
   type ProjectGroup,
 } from "../api/projects";
 import { agentCssColor } from "../lib/pixel-avatar";
-import { Button, Checkbox, cn, Field, Input, Menu, MenuItem, Modal } from "../ui/gr8r";
+import { Badge, Button, Checkbox, cn, Field, Input, Menu, MenuItem, Modal } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { AgentAvatar } from "./agent-avatar";
 import "../styles/pages/project-groups.css";
@@ -73,9 +73,7 @@ export function MemberStack({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* New group dialog                                                   */
-/* ------------------------------------------------------------------ */
+/* New group dialog */
 
 export interface NewGroupDialogProps {
   project: Project;
@@ -215,10 +213,10 @@ function NewGroupDialogBody({
                       {sub ? <span className="cpg-member-sub">{sub}</span> : null}
                     </span>
                     {isLead ? (
-                      <span className="cpg-lead">
-                        <Ic name="crown" size={11} />
+                      <Badge tone="accent">
+                        <Ic name="crown" size={12} />
                         Lead
-                      </span>
+                      </Badge>
                     ) : null}
                   </label>
                 </li>
@@ -246,9 +244,7 @@ function NewGroupDialogBody({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Group list                                                         */
-/* ------------------------------------------------------------------ */
+/* Group list */
 
 export interface GroupListProps {
   project: Project;
@@ -313,7 +309,7 @@ function GroupRow({
           data-tip="More"
           onClick={() => setMenuOpen((open) => !open)}
         >
-          <Ic name="ellipsis" size={15} />
+          <Ic name="ellipsis" size={16} />
         </button>
         <Menu
           anchorRef={anchorRef}

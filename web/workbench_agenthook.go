@@ -422,7 +422,6 @@ func (s *Server) agentHookEnabledPath() string {
 	return filepath.Join(s.cfg.Home, "workbench", "agent-hook.json")
 }
 
-// agentHookState is the state of agentHookSwitch.
 func (s *Server) agentHookState() (agentHookState, error) {
 	state, _, err := s.agentHookSwitch()
 	return state, err

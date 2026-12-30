@@ -288,17 +288,17 @@ export function ZoomImage({
       )}
       <div className="zi-bar" role="toolbar" aria-label="Zoom">
         <button type="button" className="zi-btn" aria-label="Zoom out" data-tip="Zoom out" onClick={() => zoomBy(1 / STEP)}>
-          <Ic name="zoom-out" size={15} />
+          <Ic name="zoom-out" size={16} />
         </button>
         <button type="button" className="zi-btn zi-pct" aria-label="Fit to view" data-tip="Fit" onClick={fit}>
           {pct}%
         </button>
         <button type="button" className="zi-btn" aria-label="Zoom in" data-tip="Zoom in" onClick={() => zoomBy(STEP)}>
-          <Ic name="zoom-in" size={15} />
+          <Ic name="zoom-in" size={16} />
         </button>
         <span className="zi-sep" />
         <button type="button" className={"zi-btn" + (view.fit ? " is-on" : "")} aria-label="Fit to view" data-tip="Fit" onClick={fit}>
-          <Ic name="scan" size={15} />
+          <Ic name="scan" size={16} />
         </button>
         <button type="button" className={"zi-btn zi-txt" + (!view.fit && pct === 100 ? " is-on" : "")} aria-label="Actual size" data-tip="Actual size" onClick={actual}>
           1:1
@@ -307,7 +307,7 @@ export function ZoomImage({
         {extra}
         {onExpand ? (
           <button type="button" className="zi-btn" aria-label="Expand" data-tip="Expand" onClick={onExpand}>
-            <Ic name="maximize-2" size={15} />
+            <Ic name="maximize-2" size={16} />
           </button>
         ) : null}
       </div>
@@ -346,7 +346,7 @@ export function ZoomOverlay({ src, name, detail, onClose }: { src: string; name:
             Open original
           </a>
           <button ref={closeRef} type="button" className="iv-btn iv-close" aria-label="Close" onClick={onClose}>
-            <Ic name="x" size={18} />
+            <Ic name="x" size={20} />
           </button>
         </div>
       </div>

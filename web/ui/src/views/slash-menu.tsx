@@ -140,7 +140,7 @@ export function SlashMenu({ state, compact = false }: { state: SlashMenuState; c
               onClick={() => state.pick(command)}
             >
               <span className="slash-option-icon">
-                <Ic name={command.icon} size={15} />
+                <Ic name={command.icon} size={16} />
               </span>
               <span className="slash-option-text">
                 <code className="slash-option-name">{"/" + command.name}</code>
@@ -168,7 +168,7 @@ export function SlashMenu({ state, compact = false }: { state: SlashMenuState; c
 export function NewSessionBanner({ name, onCancel }: { name: string; onCancel: () => void }) {
   return (
     <div className="new-session-banner" role="status">
-      <Ic name="square-pen" size={13} className="new-session-icon" />
+      <Ic name="square-pen" size={14} className="new-session-icon" />
       <span className="new-session-title">New session</span>
       <span className="new-session-sub">
         {name + " won't see the messages above"}

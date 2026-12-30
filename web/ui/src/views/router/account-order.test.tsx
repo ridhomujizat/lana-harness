@@ -200,9 +200,7 @@ describe("AccountOrderList", () => {
   });
 });
 
-/* ------------------------------------------------------------------ */
-/* Keys of an API provider (AC-PAF-008, UI side)                       */
-/* ------------------------------------------------------------------ */
+/* Keys of an API provider (AC-PAF-008, UI side) */
 
 const STATS = {
   calls: 0,
@@ -345,9 +343,7 @@ describe("provider keys", () => {
   });
 });
 
-/* ------------------------------------------------------------------ */
-/* Claude Code account order                                           */
-/* ------------------------------------------------------------------ */
+/* Claude Code account order */
 
 function claudeAccount(overrides: Partial<api.ClaudeAccount> & { name: string }): api.ClaudeAccount {
   return {

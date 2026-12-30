@@ -274,9 +274,7 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-/* ------------------------------------------------------------------ */
-/* Files                                                              */
-/* ------------------------------------------------------------------ */
+/* Files */
 
 describe("ProjectFilesTab", () => {
   it("uses FilesTab rooted at the project folder when it is the git root", () => {
@@ -358,9 +356,7 @@ describe("ProjectFilesTab", () => {
   });
 });
 
-/* ------------------------------------------------------------------ */
-/* Instructions                                                       */
-/* ------------------------------------------------------------------ */
+/* Instructions */
 
 function instructionsFile(
   overrides: Partial<ProjectInstructionsFile> = {}
@@ -533,9 +529,7 @@ describe("ProjectInstructionsTab", () => {
   });
 });
 
-/* ------------------------------------------------------------------ */
-/* Agents                                                             */
-/* ------------------------------------------------------------------ */
+/* Agents */
 
 describe("ProjectAgentsTab", () => {
   it("shows roles, activity, status chips and Chat links", async () => {
@@ -770,9 +764,7 @@ describe("ProjectAgentsTab", () => {
   });
 });
 
-/* ------------------------------------------------------------------ */
-/* Settings                                                           */
-/* ------------------------------------------------------------------ */
+/* Settings */
 
 describe("ProjectSettingsTab", () => {
   it("renames the project and saves the identity", async () => {

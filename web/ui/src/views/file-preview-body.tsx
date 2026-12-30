@@ -130,7 +130,7 @@ export function DesktopOpenButtons({
         disabled={!!busy}
         onClick={() => run("open")}
       >
-        <Ic name="app-window" size={13} /> Open app
+        <Ic name="app-window" size={14} /> Open app
       </button>
       <button
         type="button"
@@ -139,7 +139,7 @@ export function DesktopOpenButtons({
         disabled={!!busy}
         onClick={() => run("reveal")}
       >
-        <Ic name="folder-open" size={13} /> Finder
+        <Ic name="folder-open" size={14} /> Finder
       </button>
     </>
   );
@@ -161,7 +161,7 @@ function ImagePreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean
           <div className="fp-pdf-actions">
             <DesktopOpenButtons path={data.path} phone={phone} />
             <a className="fp-action" href={data.raw_url} download={data.name}>
-              <Ic name="download" size={13} /> Download
+              <Ic name="download" size={14} /> Download
             </a>
           </div>
         </div>
@@ -233,10 +233,10 @@ export function PdfPreview({ data, phone }: { data: WorkbenchPreview; phone?: bo
         <div className="fp-pdf-actions">
           <DesktopOpenButtons path={data.path} phone={phone} />
           <a className="fp-action" href={blobUrl} target="_blank" rel="noopener noreferrer">
-            <Ic name="external-link" size={13} /> Open
+            <Ic name="external-link" size={14} /> Open
           </a>
           <a className="fp-action" href={data.raw_url} download={data.name}>
-            <Ic name="download" size={13} /> Download
+            <Ic name="download" size={14} /> Download
           </a>
         </div>
       </div>
@@ -370,7 +370,7 @@ function DocxPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean 
         <div className="fp-pdf-actions">
           <DesktopOpenButtons path={data.path} phone={phone} />
           <a className="fp-action" href={data.raw_url} download={data.name}>
-            <Ic name="download" size={13} /> Download
+            <Ic name="download" size={14} /> Download
           </a>
         </div>
       </div>
@@ -432,7 +432,7 @@ function XlsxPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean 
         <div className="fp-pdf-actions">
           <DesktopOpenButtons path={data.path} phone={phone} />
           <a className="fp-action" href={data.raw_url} download={data.name}>
-            <Ic name="download" size={13} /> Download
+            <Ic name="download" size={14} /> Download
           </a>
         </div>
       </div>
@@ -637,7 +637,7 @@ function PptxPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean 
             disabled={safeIdx === 0}
             onClick={() => setSlideIdx((i) => Math.max(0, i - 1))}
           >
-            <Ic name="chevron-left" size={13} />
+            <Ic name="chevron-left" size={14} />
           </button>
           <button
             type="button"
@@ -646,7 +646,7 @@ function PptxPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean 
             disabled={safeIdx >= deck.slides.length - 1}
             onClick={() => setSlideIdx((i) => Math.min(deck.slides.length - 1, i + 1))}
           >
-            <Ic name="chevron-right" size={13} />
+            <Ic name="chevron-right" size={14} />
           </button>
           {hasNotes ? (
             <button
@@ -659,7 +659,7 @@ function PptxPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean 
           ) : null}
           <DesktopOpenButtons path={data.path} phone={phone} />
           <a className="fp-action" href={data.raw_url} download={data.name}>
-            <Ic name="download" size={13} /> Download
+            <Ic name="download" size={14} /> Download
           </a>
         </div>
       </div>
@@ -750,10 +750,10 @@ function AudioPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean
         <div className="fp-card-actions">
           <DesktopOpenButtons path={data.path} phone={phone} />
           <a className="fp-action" href={data.raw_url} download={data.name}>
-            <Ic name="download" size={13} /> Download
+            <Ic name="download" size={14} /> Download
           </a>
           <a className="fp-action" href={data.raw_url} target="_blank" rel="noopener noreferrer">
-            <Ic name="external-link" size={13} /> Open
+            <Ic name="external-link" size={14} /> Open
           </a>
         </div>
       </div>
@@ -802,10 +802,10 @@ function VideoPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean
         <div className="fp-pdf-actions">
           <DesktopOpenButtons path={data.path} phone={phone} />
           <a className="fp-action" href={data.raw_url} target="_blank" rel="noopener noreferrer">
-            <Ic name="external-link" size={13} /> Open
+            <Ic name="external-link" size={14} /> Open
           </a>
           <a className="fp-action" href={data.raw_url} download={data.name}>
-            <Ic name="download" size={13} /> Download
+            <Ic name="download" size={14} /> Download
           </a>
         </div>
       </div>
@@ -862,7 +862,7 @@ function FontPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean 
         <div className="fp-pdf-actions">
           <DesktopOpenButtons path={data.path} phone={phone} />
           <a className="fp-action" href={data.raw_url} download={data.name}>
-            <Ic name="download" size={13} /> Download
+            <Ic name="download" size={14} /> Download
           </a>
         </div>
       </div>
@@ -903,10 +903,10 @@ function FallbackCard({ data, note, phone }: { data: WorkbenchPreview; note?: st
           <div className="fp-card-actions">
             <DesktopOpenButtons path={data.path} phone={phone} />
             <a className="fp-action is-primary" href={data.raw_url} download={data.name}>
-              <Ic name="download" size={13} /> Download
+              <Ic name="download" size={14} /> Download
             </a>
             <a className="fp-action" href={data.raw_url} target="_blank" rel="noopener noreferrer">
-              <Ic name="external-link" size={13} /> Open
+              <Ic name="external-link" size={14} /> Open
             </a>
           </div>
         ) : null}

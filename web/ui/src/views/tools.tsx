@@ -44,7 +44,7 @@ export function StateBadge({ pkg }: { pkg: PackageView }) {
 export function AppIcon({ pkg, size = "md" }: { pkg: PackageView; size?: "md" | "lg" }) {
   return (
     <span className={"tl-app-ico " + size + (isInstalled(pkg) ? " on" : "")}>
-      <Ic name={pkg.icon || "package"} size={size === "lg" ? 24 : 20} />
+      <Ic name={pkg.icon || "package"} size={20} />
     </span>
   );
 }
@@ -97,6 +97,7 @@ export function AddToolModal({ onClose, onAdded }: { onClose: () => void; onAdde
       onClose={onClose}
       footer={
         <>
+          <span className="sp" />
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" loading={busy} onClick={() => void save()}>
             Add tool

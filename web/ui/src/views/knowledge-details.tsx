@@ -62,7 +62,7 @@ function SourceRow({
         className={"knowledge-tile" + (error ? " is-error" : "")}
         aria-hidden="true"
       >
-        <Ic name={icon} size={15} />
+        <Ic name={icon} size={16} />
       </span>
       <span className="knowledge-source-main">
         <code className="mono knowledge-path">{path}</code>
@@ -128,7 +128,7 @@ export function KnowledgeDetails({
           </p>
           {data.agent_error ? (
             <div className="alert danger" role="alert">
-              <Ic name="circle-alert" size={15} />
+              <Ic name="circle-alert" size={16} />
               <span className="grow">{data.agent_error}</span>
             </div>
           ) : null}
@@ -146,7 +146,7 @@ export function KnowledgeDetails({
         </dl>
         {consolidation.last_error ? (
           <div className="alert danger knowledge-inline-alert" role="alert">
-            <Ic name="circle-alert" size={15} />
+            <Ic name="circle-alert" size={16} />
             <span className="grow">
               {"Last consolidation error: " + consolidation.last_error}
             </span>

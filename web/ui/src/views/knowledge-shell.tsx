@@ -50,9 +50,7 @@ export function useShell(): KnowledgeShell {
   return shell;
 }
 
-/* ------------------------------------------------------------------ */
-/* What stays as it was while the owner reads another note            */
-/* ------------------------------------------------------------------ */
+/* What stays as it was while the owner reads another note */
 
 const positions = new Map<string, number>();
 const memories = new Map<string, unknown>();
@@ -114,9 +112,7 @@ export function useSessionState<T>(key: string, initial: T): [T, (value: T) => v
   return [value, set];
 }
 
-/* ------------------------------------------------------------------ */
-/* Bars                                                               */
-/* ------------------------------------------------------------------ */
+/* Bars */
 
 export interface Crumb {
   label: string;
@@ -140,7 +136,7 @@ export function NoteBar({
     return (
       <div className="kn-bar">
         <a className="kn-back" href={back.href} aria-label={"Back to " + back.label}>
-          <Ic name="arrow-left" size={18} />
+          <Ic name="arrow-left" size={20} />
           <span className="trunc">{back.label}</span>
         </a>
         <span className="kn-bar-acts">{phoneActions}</span>
@@ -154,7 +150,7 @@ export function NoteBar({
       <nav className="kn-crumbs" aria-label="Location">
         {crumbs.map((crumb, index) => (
           <Fragment key={index}>
-            {index > 0 ? <Ic name="chevron-right" size={13} /> : null}
+            {index > 0 ? <Ic name="chevron-right" size={14} /> : null}
             {crumb.href ? (
               <a href={crumb.href} className="trunc">{crumb.label}</a>
             ) : (
@@ -182,7 +178,7 @@ export function PhoneBar({ actions }: { actions: PhoneAction[] }) {
       {actions.map((action) => {
         const inner = (
           <>
-            <Ic name={action.icon} size={19} />
+            <Ic name={action.icon} size={20} />
             <span className="trunc">{action.label}</span>
           </>
         );
@@ -196,9 +192,7 @@ export function PhoneBar({ actions }: { actions: PhoneAction[] }) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Details panel                                                      */
-/* ------------------------------------------------------------------ */
+/* Details panel */
 
 export interface SideSection {
   id: string;
@@ -290,9 +284,7 @@ export function LinkRows({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Note body                                                          */
-/* ------------------------------------------------------------------ */
+/* Note body */
 
 export function Properties({ rows }: { rows: { icon: string; label: string; value: ReactNode }[] }) {
   return (
@@ -363,9 +355,7 @@ export function useOutline(ref: RefObject<HTMLDivElement | null>, items: Outline
   return { track, section };
 }
 
-/* ------------------------------------------------------------------ */
-/* States                                                             */
-/* ------------------------------------------------------------------ */
+/* States */
 
 export function NoteLoading({ label = "Loading note…" }: { label?: string }) {
   return (
@@ -412,9 +402,7 @@ export function NoteGone({ text, back }: { text: string; back: Crumb }) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Link preview                                                       */
-/* ------------------------------------------------------------------ */
+/* Link preview */
 
 const PREVIEW_MS = 350;
 const LEAVE_MS = 180;

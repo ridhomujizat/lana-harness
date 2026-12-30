@@ -283,7 +283,7 @@ export function SidebarPins({
           data-tip={adding ? undefined : "Pin more"}
           onClick={() => setAdding((value) => !value)}
         >
-          <Ic name="plus" size={13} />
+          <Ic name="plus" size={14} />
         </button>
         <Menu anchorRef={addRef} open={adding} onClose={() => setAdding(false)} className="side-pins-menu" width={220}>
           {choices.length ? (
@@ -323,7 +323,7 @@ export function SidebarPins({
               <i className={"side-dot" + (row.dot ? " is-" + row.dot : "")} aria-hidden="true" />
             </a>
             <button type="button" className="ibtn ibtn-xs side-unpin" aria-label={"Unpin " + row.label} data-tip="Unpin" onClick={row.unpin}>
-              <Ic name="pin-off" size={13} />
+              <Ic name="pin-off" size={14} />
             </button>
           </li>
         ))}

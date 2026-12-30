@@ -60,8 +60,8 @@ export function ReviewDecision({ task, decision, feed }: {
     }
   }
   return (
-    <section className="dw-decision" aria-label={decision.title}>
-      <b>{decision.title}</b>
+    <section className="tk-decision dw-decision" aria-label={decision.title}>
+      <h3>{decision.title}</h3>
       {held
         ? <p>Change the files in this folder. When you give the work back, Lana saves your changes, then runs the checks and the review again.</p>
         : decision.reason && <DecisionText text={reviewReason(decision.reason)} {...ERROR_FOLD} />}
@@ -89,7 +89,7 @@ export function ReviewDecision({ task, decision, feed }: {
           {item.reason && <DecisionText text={reviewReason(item.reason)} {...ERROR_FOLD} />}
         </div>
       ))}
-      <div className="dw-actions">
+      <div className="tk-choices">
         {options.map(([id, label]) => (
           <Button key={id} size="sm" disabled={!!busy} loading={busy === id}
             variant={id === main ? "primary" : "secondary"} onClick={() => void answer(id)}>

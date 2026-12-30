@@ -259,7 +259,7 @@ export function useDaemonRestart(
 function RestartError({ message, details }: { message: string; details: unknown[] }) {
   return (
     <div className="alert danger" role="alert">
-      <Ic name="circle-alert" size={15} />
+      <Ic name="circle-alert" size={16} />
       <div className="grow">
         <p className="settings-alert-msg">{message}</p>
         <ErrorDetails details={details} />

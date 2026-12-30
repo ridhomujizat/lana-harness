@@ -21,8 +21,6 @@ export const DEFAULT_RANGE: DashboardRange = "24h";
 
 const REFRESH_MS = 30000;
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 function hashQuery(): URLSearchParams {
   if (typeof window === "undefined") {
     return new URLSearchParams();
@@ -105,14 +103,6 @@ function pad2(value: number): string {
 export function clockTime(ms: number): string {
   const date = new Date(Number(ms) || 0);
   return pad2(date.getHours()) + ":" + pad2(date.getMinutes());
-}
-
-export function bucketLabel(ms: number, bucketMs: number): string {
-  const date = new Date(Number(ms) || 0);
-  if (bucketMs < 86400000) {
-    return pad2(date.getHours()) + ":" + pad2(date.getMinutes());
-  }
-  return MONTHS[date.getMonth()] + " " + date.getDate();
 }
 
 export function duration(ms: number): string {
@@ -251,6 +241,7 @@ export function DashboardFilters({ state }: { state: DashboardState }) {
         </label>
         <Select
           id="home-agent-select"
+          size="sm"
           placeholder="All agents"
           options={[
             { value: "", label: "All agents" },

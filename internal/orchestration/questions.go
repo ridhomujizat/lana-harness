@@ -179,6 +179,10 @@ func (s *Service) askLead(ctx context.Context, t *Task, decisionID string) bool 
 		Assignee: cmp.Or(lead.ProfileID, t.Coordinator), ChoiceID: lead.ID, ProfileID: lead.ProfileID, DependsOn: []string{}, RetryLimit: 1,
 		Goal: "Answer the question of a worker.", Instructions: t.answerInstructions(*d),
 	}
+	if d.Action == reviewRepair {
+		node.Title = "Plan review fixes"
+		node.Goal = "Diagnose the review findings and give the worker a repair plan."
+	}
 	if d.Action == verifyCandidate {
 		node.Title = "Check review evidence"
 		node.Goal = "Locate proof for the independent reviewer without changing the candidate."
@@ -272,7 +276,7 @@ func (d Decision) answer() string {
 }
 
 // finishAnswer takes the lead's answer. Without a usable one the owner is asked.
-func (t *Task) finishAnswer(n *PlanNode, att *Attempt, status ExecutionStatus, events *[]Event, now time.Time) {
+func (t *Task) finishAnswer(n *PlanNode, att *Attempt, status ExecutionStatus, stages []Stage, events *[]Event, now time.Time) {
 	var reply struct {
 		Owner  bool   `json:"owner"`
 		Answer string `json:"answer"`
@@ -290,6 +294,10 @@ func (t *Task) finishAnswer(n *PlanNode, att *Attempt, status ExecutionStatus, e
 	reply.Answer, reply.Why = strings.TrimSpace(RedactSensitive(reply.Answer)), strings.TrimSpace(RedactSensitive(reply.Why))
 	if status.State != "completed" || err != nil || reply.Owner || reply.Answer == "" {
 		why := "The lead leaves this to you."
+		leadWhy := ""
+		if err == nil {
+			leadWhy = capRunes(reply.Why, 600)
+		}
 		switch {
 		case status.State != "completed":
 			att.State = "failed"
@@ -299,18 +307,26 @@ func (t *Task) finishAnswer(n *PlanNode, att *Attempt, status ExecutionStatus, e
 		case reply.Why != "":
 			why += " " + capRunes(reply.Why, 600)
 		}
+		ownerWhy := why
+		if d.Action == reviewRepair {
+			ownerWhy = leadWhy
+		}
 		att.Summary = why
-		t.askOwner(d, why, now)
+		t.askOwner(d, ownerWhy, stages, now)
 		*events = append(*events, taskEvent(t.Scope, *t, "question.passed_on", "lead", map[string]any{"decision_id": d.ID, "node_id": d.NodeID, "reason": why}, now))
 		return
 	}
 	att.Summary = "Answered: " + capRunes(reply.Answer, 2000)
 	d.Comment = capRunes(reply.Why, 1000)
-	t.takeAnswer(d, "lead:"+n.Assignee, capRunes(reply.Answer, 4000), events, now)
+	t.takeAnswer(d, "lead:"+n.Assignee, capRunes(reply.Answer, 4000), stages, events, now)
 }
 
 // askOwner moves a question from the lead to the owner.
-func (t *Task) askOwner(d *Decision, why string, now time.Time) {
+func (t *Task) askOwner(d *Decision, why string, stages []Stage, now time.Time) {
+	if d.Action == reviewRepair {
+		t.handOffReviewRepair(d, why, stages, now)
+		return
+	}
 	d.Status, d.CreatedAt = "pending", now
 	if d.Action == changeStrategy {
 		// The lead found no other way, so the owner decides about the failure.
@@ -326,7 +342,7 @@ func (t *Task) askOwner(d *Decision, why string, now time.Time) {
 }
 
 // takeAnswer closes a question and lets its step go on from its last work.
-func (t *Task) takeAnswer(d *Decision, actor, answer string, events *[]Event, now time.Time) {
+func (t *Task) takeAnswer(d *Decision, actor, answer string, stages []Stage, events *[]Event, now time.Time) {
 	d.Status, d.Resolution, d.Actor, d.ResolvedAt = "resolved", answer, actor, &now
 	*events = append(*events, taskEvent(t.Scope, *t, "question.answered", actor, map[string]any{"decision_id": d.ID, "node_id": d.NodeID, "reason": answer}, now))
 	i := findNodeIndex(t.Plan.Nodes, d.NodeID)
@@ -340,7 +356,7 @@ func (t *Task) takeAnswer(d *Decision, actor, answer string, events *[]Event, no
 	}
 	// Earlier notes stay, the newest is the one that must not be cut off.
 	note := fmt.Sprintf("You asked: %s\n%s answered: %s\nGo on from your earlier work with this answer.", d.Reason, who, RedactSensitive(d.answer()))
-	if d.Action == changeStrategy {
+	if d.Action == changeStrategy || d.Action == reviewRepair {
 		note = fmt.Sprintf("%s changes the approach of this step: %s", who, RedactSensitive(d.answer()))
 	}
 	if n.RetryNote != "" {
@@ -348,6 +364,9 @@ func (t *Task) takeAnswer(d *Decision, actor, answer string, events *[]Event, no
 		note = string(old[max(0, len(old)-4000):]) + "\n\n" + note
 	}
 	n.RetryNote = capRunes(note, 12000)
+	if d.Action == reviewRepair {
+		t.startReviewRepair(*d, stages, now)
+	}
 	n.State, n.Reason = NodePending, ""
 }
 
@@ -385,7 +404,7 @@ func (t *Task) syncQuestions(stages []Stage, now time.Time) {
 		}
 		j := findNodeIndex(t.Plan.Nodes, answerNodeID(d.ID))
 		if d.Status == withLead && (j < 0 || t.Plan.Nodes[j].State.IsTerminal()) {
-			t.askOwner(d, "", now)
+			t.askOwner(d, "", stages, now)
 		} else if d.Status != withLead && j >= 0 && !t.Plan.Nodes[j].State.IsTerminal() {
 			t.Plan.Nodes[j].State, t.Plan.Nodes[j].Reason = NodeSkipped, "The question is closed"
 			t.dropStepQuestions(func(id string) bool { return id == t.Plan.Nodes[j].ID })
@@ -414,8 +433,8 @@ func (t *Task) syncQuestions(stages []Stage, now time.Time) {
 }
 
 // resolveQuestion takes the owner's answer to a question of a worker.
-func (t *Task) resolveQuestion(d *Decision, actor, answer string, events *[]Event, now time.Time) {
-	t.takeAnswer(d, actor, answer, events, now)
+func (t *Task) resolveQuestion(d *Decision, actor, answer string, stages []Stage, events *[]Event, now time.Time) {
+	t.takeAnswer(d, actor, answer, stages, events, now)
 	if t.State == TaskNeedsInput && !slices.ContainsFunc(t.Decisions, func(o Decision) bool { return o.Status == "pending" && o.Kind != workerQuestion }) {
 		t.State, t.Reason = TaskQueued, ""
 	}
@@ -432,9 +451,10 @@ func (s *Service) setQuestions(ctx context.Context, t *Task, mode string, settin
 	}
 	t.Questions = mode
 	if !t.leadAnswers(settings) {
-		for i := range t.Decisions {
+		stages, _, _ := s.resolveStagesForScope(ctx, t.Scope, t.BoardID)
+		for i := range slices.Clone(t.Decisions) {
 			if d := &t.Decisions[i]; d.Status == withLead {
-				t.askOwner(d, "", s.now().UTC())
+				t.askOwner(d, "", stages, s.now().UTC())
 			}
 		}
 		return nil

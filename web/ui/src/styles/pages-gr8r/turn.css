@@ -8,13 +8,18 @@
   margin: 2px 0 6px;
 }
 
+/* The chevron starts on the edge of the answer text; the hover pill hangs out. */
+.turn-process > .tp-head {
+  margin-left: -6px;
+}
+
 .tp-head {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   max-width: 100%;
   min-height: 28px;
-  padding: 3px 10px 3px 6px;
+  padding: 2px 12px 2px 6px;
   border: 1px solid transparent;
   border-radius: var(--r-full);
   background: transparent;
@@ -34,7 +39,7 @@
   color: var(--text-2);
 }
 .tp-head:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 .tp-chev {
@@ -69,7 +74,7 @@
 /* The live thought under the process head (owner request 2026-11-24): the
    end of what the model is thinking, two quiet lines at most. */
 .tp-live-thought {
-  margin: 2px 0 0 26px;
+  margin: 2px 0 0 20px;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -99,7 +104,7 @@
 /* The timeline. */
 .tp-list {
   list-style: none;
-  margin: 6px 0 4px 13px;
+  margin: 6px 0 4px 6px;
   padding: 2px 0 2px 12px;
   border-left: 1px solid var(--divider);
   display: flex;
@@ -116,7 +121,7 @@
   gap: 8px;
   width: 100%;
   min-height: 28px;
-  padding: 3px 6px;
+  padding: 2px 6px;
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
@@ -128,20 +133,13 @@
 .tp-row:hover {
   background: var(--surface-2);
 }
-.tp-row-static {
-  cursor: default;
-  align-items: flex-start;
-}
-.tp-row-static:hover {
-  background: transparent;
-}
 .tp-ico {
   display: inline-grid;
   place-items: center;
   width: 20px;
   height: 20px;
   flex-shrink: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--surface-3);
   color: var(--text-3);
 }
@@ -170,7 +168,7 @@
 .tp-bg-tag {
   flex: 0 0 auto;
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: var(--r-xs);
   background: var(--surface-3);
   color: var(--text-3);
   font-size: var(--fs-2xs);
@@ -228,7 +226,7 @@
   font-family: var(--mono);
   font-size: var(--fs-xs);
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--surface-3);
   color: var(--text-2);
 }
@@ -244,7 +242,7 @@
   margin: 0;
   max-height: 280px;
   overflow: auto;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border-radius: var(--r-sm);
   background: var(--sunken);
   border: 1px solid var(--divider);
@@ -310,7 +308,7 @@
 .turn-question-answer {
   align-self: flex-start;
   max-width: 100%;
-  padding: 5px 10px;
+  padding: 4px 12px;
   border: 1px solid var(--accent-line);
   border-radius: var(--r-sm);
   background: var(--accent-soft);
@@ -371,7 +369,6 @@
   margin: 0 0 var(--s-2);
   padding: 6px 8px;
   border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
   border-radius: var(--r-sm);
   background: var(--surface-2);
 }

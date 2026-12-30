@@ -18,9 +18,7 @@ import { COORDINATOR_ID, attemptsOf, dependenciesOf, isReview, nodeLook, plainRe
 /* Spec 99, the Project task graph: the pure rules of groups, plan changes,
    pause and the final report. Only Project tasks use this file. */
 
-/* ------------------------------------------------------------------ */
-/* Groups                                                              */
-/* ------------------------------------------------------------------ */
+/* Groups */
 
 /* A plan with more steps than this starts with its groups collapsed. */
 export const FLAT_LIMIT = 20;
@@ -169,9 +167,7 @@ export function shownPlan(task: Task, groups: StepGroup[], open: ReadonlySet<str
   return { ...task.plan, nodes, edges: [] };
 }
 
-/* ------------------------------------------------------------------ */
-/* Selection                                                           */
-/* ------------------------------------------------------------------ */
+/* Selection */
 
 export function consumersOf(plan: TaskPlan, id: string): TaskNode[] {
   const deps = dependenciesOf(plan);
@@ -200,9 +196,7 @@ export function activeSteps(task: Task): TaskNode[] {
   return stepOrder(task.plan).filter((n) => nodeLook(n.state).live);
 }
 
-/* ------------------------------------------------------------------ */
-/* Plan changes                                                        */
-/* ------------------------------------------------------------------ */
+/* Plan changes */
 
 export type PlanOp = PlanEdit["op"];
 
@@ -304,9 +298,7 @@ export function planDiff(now: TaskPlan, next: TaskPlan): PlanImpact {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Pause, priority and strategy                                        */
-/* ------------------------------------------------------------------ */
+/* Pause, priority and strategy */
 
 /* The steps whose agent did not confirm the stop yet. */
 export function pauseWaiting(task: Task): TaskNode[] {
@@ -339,9 +331,7 @@ export function strategyText(task: Pick<Task, "strategy" | "workers" | "workers_
   return name + ", " + (task.workers_exact ? "exactly " : "at most ") + task.workers + (task.workers === 1 ? " worker" : " workers");
 }
 
-/* ------------------------------------------------------------------ */
-/* One step                                                            */
-/* ------------------------------------------------------------------ */
+/* One step */
 
 /* Only what was counted. A share in percent would be made up. */
 export function progressWords(progress: StepProgress): string {
@@ -407,9 +397,7 @@ export function canPreview(item: TaskArtifact): boolean {
   return PREVIEW.test(item.path || item.name || item.title);
 }
 
-/* ------------------------------------------------------------------ */
-/* The final report                                                    */
-/* ------------------------------------------------------------------ */
+/* The final report */
 
 export interface Report {
   summary: string;

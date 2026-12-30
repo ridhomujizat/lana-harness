@@ -60,27 +60,48 @@ vi.mock("./workbench-git-hooks", async (orig) => ({
 }));
 vi.mock("./workbench-git-state", async () => {
   const React = await import("react");
+  const { WbTasksTabContext } = await import("./workbench-tasks");
+  /* The side panel on its Tasks tab, without git. */
+  function Tasks({ onOpen, onClose }: { onOpen?: () => void; onClose?: () => void }) {
+    const tasks = React.useContext(WbTasksTabContext);
+    if (onOpen) return <button type="button" aria-label={"Tasks, " + tasks?.running + " working"} onClick={onOpen} />;
+    return (
+      <aside aria-label="Session panel">
+        {tasks?.content}
+        <button type="button" onClick={onClose}>
+          Close panel
+        </button>
+      </aside>
+    );
+  }
+  const WbPanelButtonsContext = React.createContext<import("react").ReactNode>(null);
   return {
     WbGitContext: React.createContext(null),
+    WbPanelButtonsContext,
+    PanelButtons: () => React.useContext(WbPanelButtonsContext),
     useWbGit: () => null,
-    useWorkbenchGit: () => ({
-      context: null,
-      toggleButton: null,
-      panel: null,
-      open: false,
-      maximized: false,
-      focusMode: false,
-      setFocusMode: () => {},
-      toggle: () => {},
-      tab: "changes",
-      close: () => {},
-      changeCount: 0,
-      inSpace: [],
-      focused: undefined,
-      openNewWorktree: () => {},
-      openWorktrees: () => {},
-      showPreview: () => {},
-    }),
+    useWorkbenchGit: () => {
+      const [open, setOpen] = React.useState(false);
+      return {
+        context: null,
+        toggleButton: <Tasks onOpen={() => setOpen(true)} />,
+        panel: open ? <Tasks onClose={() => setOpen(false)} /> : null,
+        open,
+        maximized: false,
+        focusMode: false,
+        setFocusMode: () => {},
+        toggle: () => {},
+        show: () => setOpen(true),
+        tab: "tasks",
+        close: () => setOpen(false),
+        changeCount: 0,
+        inSpace: [],
+        focused: undefined,
+        openNewWorktree: () => {},
+        openWorktrees: () => {},
+        showPreview: () => {},
+      };
+    },
   };
 });
 vi.mock("./workbench-accounts", async (orig) => ({
@@ -324,19 +345,19 @@ describe("Workbench tasks (spec 99)", () => {
     expect(tabs()).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Tasks, 1 working" }));
-    const panel = screen.getByRole("complementary", { name: "Tasks" });
+    const panel = screen.getByRole("complementary", { name: "Session panel" });
     fireEvent.click(within(panel).getByRole("button", { name: /Export CSV/ }));
     expect(within(panel).getByRole("group", { name: "Graph of Export CSV" })).toBeTruthy();
     expect(tabs().filter((t) => !panel.contains(t))).toHaveLength(1);
     expect(screen.getByTestId("term")).toBeTruthy();
 
-    fireEvent.click(within(panel).getByRole("button", { name: "Close tasks" }));
-    expect(screen.queryByRole("complementary", { name: "Tasks" })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Close panel" }));
+    expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull();
   });
 });
 
 describe("Workbench pane header", () => {
-  it("shows the folder, one state pill and the account chip that opens Accounts", async () => {
+  it("shows the folder, the panel buttons and the account chip that opens Accounts", async () => {
     const dir = "/Users/me/.lana/claude/claude-3";
     vi.mocked(router.getClaudeAgent).mockResolvedValue({
       accounts: [
@@ -350,6 +371,7 @@ describe("Workbench pane header", () => {
           agent: "claude",
           program: "claude",
           state: "working",
+          restored: "2026-12-30T08:00:00Z",
           cwd: "/Users/me/code/usage-proxy",
           account_switch: "ready",
           conversation_agent: "claude",
@@ -363,8 +385,11 @@ describe("Workbench pane header", () => {
     await flush();
     const head = container.querySelector(".wb-pane-head") as HTMLElement;
     expect(within(head).getByText("usage-proxy").getAttribute("title")).toContain("/Users/me/code/usage-proxy");
-    expect(container.querySelectorAll(".wb-pane-state")).toHaveLength(1);
-    expect(head.querySelector(".wb-pane-state")?.textContent).toContain("Working");
+    /* Working and Restored are not said here (owner, 2026-12-30); the
+       buttons of the session panel are. */
+    expect(container.querySelector(".wb-pane-state")).toBeNull();
+    expect(within(head).queryByText("Restored")).toBeNull();
+    expect(within(head).getByRole("button", { name: /^Tasks/ })).toBeTruthy();
     const chip = within(head).getByRole("button", { name: "Account: work" });
     expect(screen.queryByTestId("accounts-popover")).toBeNull();
     fireEvent.click(chip);
@@ -389,6 +414,8 @@ describe("Workbench pane header", () => {
     const { container } = render(<WorkbenchPage />);
     await flush();
     expect(screen.getByRole("button", { name: "Account: Account" })).toBeTruthy();
+    /* Only the focused pane has the buttons: the panel follows it. */
+    expect(screen.getAllByRole("button", { name: /^Tasks/ })).toHaveLength(1);
     /* The shell at its prompt gets Run agent instead of an account chip. */
     expect(screen.getByRole("button", { name: "Run an agent here" })).toBeTruthy();
     expect(container.querySelectorAll(".wb-pane-account")).toHaveLength(2);

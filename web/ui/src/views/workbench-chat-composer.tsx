@@ -15,7 +15,9 @@ import {
   type ChatPickerModel,
   type ChatContext,
   type ChatMode,
+  type ChatTask,
 } from "../api/workbench-chat";
+import { useBackgroundTray } from "./workbench-chat-tasks";
 import { CLAUDE_AGENT, pickerModelLabel, sameEffort, samePickerModel, useChatAgent, type ChatModeInfo } from "./workbench-chat-agent";
 import { useWbDevice } from "./workbench-device";
 
@@ -184,6 +186,8 @@ function attachmentMeta(a: Attachment): string {
   return fmtK(a.size) + "B";
 }
 
+const NO_TASKS: ChatTask[] = [];
+
 export interface ComposerProps {
   sessionId: string;
   cwd: string;
@@ -200,7 +204,8 @@ export interface ComposerProps {
   model: string;
   effort: string;
   context?: ChatContext;
-  onSent: (text: string, images: string[]) => void;
+  /* Called before a send; what it returns is called once it went through. */
+  onSend: (text: string, images: string[], paths: string[]) => () => void;
   onError: (message: string) => void;
   onOpenFiles?: () => void;
   dropFiles: File[] | null;
@@ -211,8 +216,8 @@ export interface ComposerProps {
   dropPaths?: string[] | null;
   dropDirs?: string[] | null;
   onDropsTaken: () => void;
-  /* Background shells and subagents, shown inside the shell above the field. */
-  tray?: ReactNode;
+  /* Background shells and subagents, each behind a button in the toolbar. */
+  background?: ChatTask[];
 }
 
 interface MenuEntry {
@@ -509,6 +514,8 @@ export function Composer(props: ComposerProps) {
     }
   }
 
+  const background = props.background ?? NO_TASKS;
+  const tray = useBackgroundTray(background);
   const uploading = attachments.some((a) => !a.path && !a.error);
 
   const send = async () => {
@@ -517,8 +524,9 @@ export function Composer(props: ComposerProps) {
     if ((!body && !paths.length) || disabled || starting || uploading || busy) return;
     setBusy(true);
     try {
+      const sent = props.onSend(body, attachments.filter((a) => a.image && a.url).map((a) => a.url!), paths);
       await chatSay(sessionId, body, paths, undefined, device);
-      props.onSent(body, attachments.filter((a) => a.image && a.url).map((a) => a.url!));
+      sent();
       setText("");
       setTokens([]);
       setAttachments([]);
@@ -723,7 +731,7 @@ export function Composer(props: ComposerProps) {
       if (s.start > pos) out.push(text.slice(pos, s.start));
       out.push(
         <span key={s.token.id + ":" + s.start} className="wbc-pill">
-          <Ic name="folder" size={11} className="wbc-pill-ic" />
+          <Ic name="folder" size={12} className="wbc-pill-ic" />
           {text.slice(s.start, s.end)}
         </span>,
       );
@@ -788,7 +796,7 @@ export function Composer(props: ComposerProps) {
           {touchInput ? null : <div className="wbc-bigmenu-foot">↑↓ choose · ⇥ or Enter insert · Esc close</div>}
         </div>
       ) : null}
-      {props.tray}
+      {tray.list}
       <div className={"wbc-field" + (disabled ? " is-locked" : "")}>
         {attachments.length ? (
           <div className="wbc-attachments">
@@ -801,7 +809,7 @@ export function Composer(props: ComposerProps) {
                   ) : (
                     <>
                       <span className="wbc-att-ic">
-                        <Ic name="file" size={15} />
+                        <Ic name="file" size={16} />
                       </span>
                       <span className="wbc-att-body">
                         <span className="wbc-att-name">{a.name}</span>
@@ -816,7 +824,7 @@ export function Composer(props: ComposerProps) {
                     </>
                   )}
                   <button type="button" className="wbc-att-x" aria-label={"Remove " + a.name} onClick={() => setAttachments((cur) => cur.filter((x) => x.key !== a.key))}>
-                    <Ic name="x" size={11} />
+                    <Ic name="x" size={12} />
                   </button>
                 </div>
               );
@@ -890,7 +898,7 @@ export function Composer(props: ComposerProps) {
       <div className="wbc-toolbar">
         <Anchor open={menu === "attach"}>
           <button type="button" className={"wbc-tool" + (menu === "attach" ? " is-on" : "")} aria-label="Attach" disabled={disabled} onClick={() => setMenu(menu === "attach" ? null : "attach")}>
-            <Ic name="plus" size={15} />
+            <Ic name="plus" size={16} />
           </button>
           <Pop className="wbc-pop-left" width={260}>
             <PopRow
@@ -949,20 +957,24 @@ export function Composer(props: ComposerProps) {
         {modeInfo ? (
           <Anchor open={menu === "mode"}>
             <button type="button" className={"wbc-tool wbc-mode tone-" + (modeInfo.tone || "plain") + (menu === "mode" ? " is-on" : "")} disabled={disabled || !!starting} onClick={() => setMenu(menu === "mode" ? null : "mode")}>
+              <Ic name={modeInfo.icon} size={12} />
               <span>{modeInfo.short}</span>
-              {!compact ? <kbd>⇧⇥</kbd> : null}
+              {!touchInput ? <kbd>⇧⇥</kbd> : null}
               <Ic name="chevron-down" size={12} />
             </button>
             <Pop className="wbc-pop-left" width={330}>
               {agent.modes.map((m) => (
-                <PopRow key={m.id} label={m.label} desc={m.desc} tone={m.tone} checked={m.id === modeInfo.id} onClick={() => pickMode(m.id)} />
+                <PopRow key={m.id} icon={m.icon} label={m.label} desc={m.desc} tone={m.tone} checked={m.id === modeInfo.id} onClick={() => pickMode(m.id)} />
               ))}
-              <div className="wbc-pop-foot">
-                {agent.id === "codex" ? "⇧⇥ toggles Plan mode · presets use /permissions" : "⇧⇥ to cycle · sent as Shift+Tab"}
-              </div>
+              {touchInput && agent.id !== "codex" ? null : (
+                <div className="wbc-pop-foot">
+                  {agent.id === "codex" ? (touchInput ? "Presets" : "Shift+Tab toggles Plan mode · presets") + " use /permissions" : "Shift+Tab goes to the next mode"}
+                </div>
+              )}
             </Pop>
           </Anchor>
         ) : null}
+        {tray.buttons}
         <span className="wb-spacer" />
         {/* Model and context show on the phone too (owner, 2026-11-23); the
             phone label drops the effort to fit the row. */}
@@ -1006,7 +1018,7 @@ export function Composer(props: ComposerProps) {
               <div className="wbc-pop-sec">Model</div>
               {!agyModels ? (
                 <div className="wbc-pop-wait">
-                  <Ic name="loader" size={13} className="wbc-spin" /> Reading the models from {agent.name}…
+                  <Ic name="loader-circle" size={14} className="wbc-spin" /> Reading the models from {agent.name}…
                 </div>
               ) : (
                 (() => {
@@ -1051,7 +1063,8 @@ export function Composer(props: ComposerProps) {
         <Anchor open={menu === "ctx"} hover={!compact}>
           <button type="button" className={"wbc-tool wbc-ctx" + (menu === "ctx" ? " is-on" : "")} aria-label="Context" onClick={() => setMenu(menu === "ctx" ? null : "ctx")}>
             {ctx && !ctx.window ? null : <Donut pct={pct} />}
-            <span>{ctx ? (ctx.window ? pct + "%" : fmtK(ctx.used)) : "–"}</span>
+            {/* The phone row has no room for the number beside the two counts. */}
+            {compact && background.length ? null : <span>{ctx ? (ctx.window ? pct + "%" : fmtK(ctx.used)) : "–"}</span>}
           </button>
           <Pop className="wbc-pop-right" width={280}>
             <div className="wbc-ctx-head">
@@ -1111,11 +1124,12 @@ function Pop({ children, className, width }: { children: ReactNode; className: s
   );
 }
 
-function PopRow({ label, tag, desc, right, tone, checked, onClick }: { label: string; tag?: string; desc?: string; right?: string; tone?: string; checked?: boolean; onClick: () => void }) {
+function PopRow({ icon, label, tag, desc, right, tone, checked, onClick }: { icon?: string; label: string; tag?: string; desc?: string; right?: string; tone?: string; checked?: boolean; onClick: () => void }) {
   return (
     <button type="button" className={"wbc-pop-row" + (checked ? " is-checked" : "")} onClick={onClick}>
       <span className="wbc-pop-text">
         <span className={"wbc-pop-label" + (tone ? " tone-" + tone : "")}>
+          {icon ? <Ic name={icon} size={12} /> : null}
           {label}
           {tag ? <em className="wbc-pop-tag">{tag}</em> : null}
         </span>

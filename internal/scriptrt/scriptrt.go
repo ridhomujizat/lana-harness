@@ -104,12 +104,6 @@ type Program struct {
 	hash string
 }
 
-// Hash returns the SHA-256 hex digest of the script source, computed at
-// Compile time.
-func (p *Program) Hash() string {
-	return p.hash
-}
-
 // ScriptError reports a compile-time syntax error or a runtime exception in a
 // script. Line and Col are zero when the position is unknown.
 type ScriptError struct {

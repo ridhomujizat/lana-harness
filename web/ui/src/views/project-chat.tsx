@@ -161,9 +161,9 @@ function RailRowLink({ row }: { row: RailRow }) {
       {row.chip ? (
         <span className={"pcv-chip " + row.chip}>
           {row.chip === "waiting" ? (
-            <Ic name="clock" size={11} />
+            <Ic name="clock" size={12} />
           ) : row.chip === "failed" ? (
-            <Ic name="x" size={11} />
+            <Ic name="x" size={12} />
           ) : (
             <span className="pcv-chip-dot" />
           )}
@@ -420,7 +420,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
             href={"#/projects/" + encodeURIComponent(project.id)}
             aria-label="Back to project page"
           >
-            <Ic name="chevron-left" size={15} />
+            <Ic name="arrow-left" size={16} />
           </a>
           <ProjectIcon icon={project.icon} color={project.color} size={22} />
           <span className="pcv-project-name" title={project.name}>
@@ -432,7 +432,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
             aria-label="New chat"
             data-tip="New chat"
           >
-            <Ic name="plus" size={15} />
+            <Ic name="plus" size={16} />
           </a>
         </div>
         <nav className="pcv-tabs" aria-label="Project tabs">
@@ -478,7 +478,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
           href={"#/projects/" + encodeURIComponent(project.id)}
           aria-label="Back to project"
         >
-          <Ic name="chevron-left" size={18} />
+          <Ic name="arrow-left" size={20} />
         </a>
         <RoomView
           key={project.id + ":" + agent}
@@ -643,7 +643,7 @@ export function ProjectComposer({
                 disabled={sending || !draft.trim()}
                 onClick={() => void send()}
               >
-                <Ic name="arrow-up" size={19} />
+                <Ic name="arrow-up" size={20} />
               </button>
             </span>
           </div>

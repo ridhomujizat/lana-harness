@@ -145,7 +145,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { key: "projects", label: "Projects", icon: "folder", href: "#/projects" },
       { key: "workflows", label: "Workflows", icon: "workflow", href: "#/workflows" },
       /* Spec 55 REQ-WB-050. */
-      { key: "workbench", label: "Workbench", icon: "terminal", href: "#/workbench" },
+      { key: "workbench", label: "Workbench", icon: "square-terminal", href: "#/workbench" },
       { key: "calendar", label: "Calendar", icon: "calendar-days", href: "#/calendar" },
     ],
   },
@@ -407,7 +407,7 @@ function RouterTree({
                 aria-label={item.ariaLabel || item.label}
                 onClick={onNavigate}
               >
-                <Ic name={item.icon} size={15} />
+                <Ic name={item.icon} size={16} />
                 <span className="trunc">{item.label}</span>
               </a>
             </li>
@@ -531,7 +531,7 @@ function AllToolsRail({
                         aria-label="Router"
                         onClick={go}
                       >
-                        <Ic name={item.icon} size={15} />
+                        <Ic name={item.icon} size={16} />
                         <span className="trunc">Router</span>
                       </a>
                       {ROUTER_ITEMS.map((sub) => {
@@ -547,7 +547,7 @@ function AllToolsRail({
                             aria-label={sub.ariaLabel || sub.label}
                             onClick={go}
                           >
-                            <Ic name={sub.icon} size={15} />
+                            <Ic name={sub.icon} size={16} />
                             <span className="trunc">{sub.label}</span>
                           </a>
                         );
@@ -567,7 +567,7 @@ function AllToolsRail({
                     aria-label={item.ariaLabel || item.label}
                     onClick={go}
                   >
-                    <Ic name={item.icon} size={15} />
+                    <Ic name={item.icon} size={16} />
                     <span className="trunc">{item.label}</span>
                   </a>
                 );
@@ -674,7 +674,7 @@ export function Sidebar({
       title="Collapse sidebar"
       onClick={onToggle}
     >
-      <Ic name="panel-left" size={15} />
+      <Ic name="panel-left" size={16} />
     </button>
   );
   return (
@@ -815,7 +815,7 @@ export function Sidebar({
               }
             }}
           >
-            <Ic name="message-circle" />
+            <Ic name="messages-square" />
             <span className="trunc">Show agent bubble</span>
           </button>
         ) : null}
@@ -841,7 +841,7 @@ export function Sidebar({
             title="Log out"
             onClick={onLogout}
           >
-            <Ic name="log-out" size={15} />
+            <Ic name="log-out" size={16} />
           </button>
         </div>
       </div>

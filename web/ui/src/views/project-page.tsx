@@ -16,6 +16,7 @@ import type {
   ProjectGroup,
 } from "../api/projects";
 import {
+  Badge,
   Button,
   ErrorState,
   IconButton,
@@ -171,9 +172,7 @@ function byUpdated(a: ProjectChat, b: ProjectChat): number {
   return b.updated_at - a.updated_at;
 }
 
-/* ------------------------------------------------------------------ */
-/* Chat rows                                                           */
-/* ------------------------------------------------------------------ */
+/* Chat rows */
 
 interface ChatRowProps {
   chat: ProjectChat;
@@ -248,12 +247,14 @@ function ChatRow({
       </a>
       <span className="pj-chat-side">
         {variant === "attention" ? (
-          <Button variant="primary" size="sm" className="pj-answer-btn" onClick={open}>
+          <Button size="sm" className="pj-answer-btn" onClick={open}>
             Answer
           </Button>
         ) : null}
         {variant === "working" ? (
-          <span className="pj-working-chip">{folderMissing ? "Paused" : "Working"}</span>
+          <Badge tone={folderMissing ? "gray" : "violet"} dot className="pj-working-chip">
+            {folderMissing ? "Paused" : "Working"}
+          </Badge>
         ) : null}
         {variant !== "attention" && when ? (
           <span className="pj-chat-time">{when}</span>
@@ -263,9 +264,7 @@ function ChatRow({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Empty state / composer                                              */
-/* ------------------------------------------------------------------ */
+/* Empty state / composer */
 
 interface ProjectStartProps {
   project: Project;
@@ -337,9 +336,7 @@ function ProjectStart({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Page                                                                */
-/* ------------------------------------------------------------------ */
+/* Page */
 
 export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
   const [project, setProject] = useState<Project | null>(null);
@@ -716,7 +713,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                 {folderInfo?.git ? (
                   <>
                     <span className="pj-git-line">
-                      <Ic name="git-branch" size={13} />
+                      <Ic name="git-branch" size={14} />
                       <span className="pj-mono">{folderInfo.branch || "detached"}</span>
                       {folderInfo.head ? (
                         <>
@@ -821,50 +818,13 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
             {waiting.length > 0 ? (
               <section className="pj-section pj-section-attention" aria-label="Needs your attention">
                 <h3 className="pj-section-title">NEEDS YOUR ATTENTION {waiting.length}</h3>
-                {waiting.map((chat) => (
-                  <ChatRow
-                    key={chat.session_id}
-                    chat={chat}
-                    projectId={id}
-                    variant="attention"
-                    folderMissing={folderMissing}
-                    group={groupFor(chat.agent)}
-                    labelOf={labelOf}
-                    onOpen={goHash}
-                    device={project.device}
-                  />
-                ))}
-              </section>
-            ) : null}
-            {working.length > 0 ? (
-              <section className="pj-section pj-section-working" aria-label="Working">
-                <h3 className="pj-section-title">WORKING {working.length}</h3>
-                {working.map((chat) => (
-                  <ChatRow
-                    key={chat.session_id}
-                    chat={chat}
-                    projectId={id}
-                    variant="working"
-                    folderMissing={folderMissing}
-                    group={groupFor(chat.agent)}
-                    labelOf={labelOf}
-                    onOpen={goHash}
-                    device={project.device}
-                  />
-                ))}
-              </section>
-            ) : null}
-            {recent.length > 0 ? (
-              <section className="pj-section pj-section-recent" aria-label="Recent">
-                <h3 className="pj-section-title">RECENT</h3>
-                {recent
-                  .slice(0, showAllRecent ? recent.length : 8)
-                  .map((chat) => (
+                <div className="pj-chat-box">
+                  {waiting.map((chat) => (
                     <ChatRow
                       key={chat.session_id}
                       chat={chat}
                       projectId={id}
-                      variant="recent"
+                      variant="attention"
                       folderMissing={folderMissing}
                       group={groupFor(chat.agent)}
                       labelOf={labelOf}
@@ -872,6 +832,49 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                       device={project.device}
                     />
                   ))}
+                </div>
+              </section>
+            ) : null}
+            {working.length > 0 ? (
+              <section className="pj-section pj-section-working" aria-label="Working">
+                <h3 className="pj-section-title">WORKING {working.length}</h3>
+                <div className="pj-chat-box">
+                  {working.map((chat) => (
+                    <ChatRow
+                      key={chat.session_id}
+                      chat={chat}
+                      projectId={id}
+                      variant="working"
+                      folderMissing={folderMissing}
+                      group={groupFor(chat.agent)}
+                      labelOf={labelOf}
+                      onOpen={goHash}
+                      device={project.device}
+                    />
+                  ))}
+                </div>
+              </section>
+            ) : null}
+            {recent.length > 0 ? (
+              <section className="pj-section pj-section-recent" aria-label="Recent">
+                <h3 className="pj-section-title">RECENT</h3>
+                <div className="pj-chat-box">
+                  {recent
+                    .slice(0, showAllRecent ? recent.length : 8)
+                    .map((chat) => (
+                      <ChatRow
+                        key={chat.session_id}
+                        chat={chat}
+                        projectId={id}
+                        variant="recent"
+                        folderMissing={folderMissing}
+                        group={groupFor(chat.agent)}
+                        labelOf={labelOf}
+                        onOpen={goHash}
+                        device={project.device}
+                      />
+                    ))}
+                </div>
                 {!showAllRecent && recent.length > 8 ? (
                   <button
                     type="button"
@@ -889,6 +892,9 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
       {summary}
     </div>
   );
+
+  /* Only one filled button per view: these tabs have their own main action. */
+  const newChatVariant = ["tasks", "instructions", "settings"].includes(activeTab) ? "secondary" : "primary";
 
   const tabBody =
     activeTab === "tasks" ? (
@@ -913,7 +919,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
           href="#/projects"
           aria-label="Back to projects"
         >
-          <Ic name="chevron-left" size={18} />
+          <Ic name="arrow-left" size={20} />
         </a>
         <ProjectIcon icon={project.icon} color={project.color} size={26} />
         <span className="pj-phone-name" title={project.name}>
@@ -936,7 +942,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
           align="end"
         >
           <MenuItem
-            icon="terminal"
+            icon="square-terminal"
             onClick={() => {
               setPhoneMenuOpen(false);
               goHash("#/workbench?dir=" + encodeURIComponent(project.folder));
@@ -989,7 +995,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
                     ·
                   </span>
                   <span className="pj-meta-branch">
-                    <Ic name="git-branch" size={13} />
+                    <Ic name="git-branch" size={14} />
                     <span className="pj-mono">{folderInfo.branch}</span>
                   </span>
                 </>
@@ -1000,7 +1006,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
         <div className="acts pj-header-actions">
           <Button
             variant="secondary"
-            icon="terminal"
+            icon="square-terminal"
             className="pj-workbench-btn"
             onClick={() => goHash("#/workbench?dir=" + encodeURIComponent(project.folder))}
           >
@@ -1008,7 +1014,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
           </Button>
           <div className="pj-newchat">
             <Button
-              variant="primary"
+              variant={newChatVariant}
               icon="plus"
               className="pj-newchat-main"
               disabled={newChatDisabled}
@@ -1019,7 +1025,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
             <button
               ref={agentMenuRef}
               type="button"
-              className="btn btn-primary pj-newchat-more"
+              className={"btn btn-" + newChatVariant + " pj-newchat-more"}
               aria-label="Choose agent"
               aria-haspopup="menu"
               aria-expanded={agentMenuOpen}
@@ -1051,7 +1057,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
 
       {archived ? (
         <div className="pj-banner pj-banner-info" role="status">
-          <Ic name="archive" size={18} className="pj-banner-icon" />
+          <Ic name="archive" size={20} className="pj-banner-icon" />
           <div className="pj-banner-text">
             <strong>Archived · chats are read-only</strong>
           </div>
@@ -1065,7 +1071,7 @@ export function ProjectPage({ id, tab, agent, session }: ProjectPageProps) {
 
       {folderMissing ? (
         <div className="pj-banner pj-banner-error" role="alert">
-          <Ic name="folder-x" size={18} className="pj-banner-icon" />
+          <Ic name="folder-x" size={20} className="pj-banner-icon" />
           <div className="pj-banner-text">
             <strong>Folder not found</strong>
             <p>

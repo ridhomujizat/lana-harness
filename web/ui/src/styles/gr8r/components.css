@@ -1,7 +1,5 @@
 /* gr8r-studio: src/styles/components.css */
-/* ============================================================
-   BUTTONS
-   ============================================================ */
+/* BUTTONS */
 .btn {
   --h: var(--h-md);
   height: var(--h);
@@ -9,7 +7,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: var(--r-sm);
   font-size: var(--fs-sm);
   font-weight: 500;
@@ -39,7 +37,7 @@
 }
 .btn-lg {
   --h: var(--h-lg);
-  padding: 0 14px;
+  padding: 0 16px;
   font-size: var(--fs);
 }
 .btn-block {
@@ -170,12 +168,12 @@
   width: max-content;
   max-width: 280px;
   margin: 0;
-  padding: 5px 7px;
+  padding: 4px 8px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-xs);
   background: var(--text);
   color: var(--text-inv);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 500;
   line-height: 1;
   white-space: pre-line;
@@ -193,9 +191,7 @@
   }
 }
 
-/* ============================================================
-   INPUTS
-   ============================================================ */
+/* INPUTS */
 .field {
   display: flex;
   flex-direction: column;
@@ -222,7 +218,7 @@
 .textarea {
   width: 100%;
   height: var(--h-md);
-  padding: 0 10px;
+  padding: 0 12px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border-strong);
   background: var(--surface);
@@ -237,7 +233,7 @@
 .textarea {
   height: auto;
   min-height: 72px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   resize: vertical;
   line-height: 1.5;
 }
@@ -253,8 +249,8 @@
 .input:focus,
 .select:focus,
 .textarea:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent-ink);
+  box-shadow: var(--ring);
   outline: none;
 }
 .input.is-error {
@@ -301,7 +297,7 @@
   appearance: none;
   width: 15px;
   height: 15px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   border: 1.5px solid var(--border-strong);
   background: var(--surface);
   display: inline-grid;
@@ -344,7 +340,7 @@
   appearance: none;
   width: 30px;
   height: 18px;
-  border-radius: 9px;
+  border-radius: var(--r-full);
   background: var(--border-strong);
   position: relative;
   cursor: pointer;
@@ -386,7 +382,7 @@
   flex-shrink: 0;
 }
 .radio:checked {
-  border-color: var(--accent);
+  border-color: var(--accent-ink);
 }
 .radio:checked::after {
   content: '';
@@ -404,16 +400,17 @@
   background: var(--surface-3);
   gap: 2px;
 }
+/* The whole control is --h-md, level with a field or a select in a toolbar. */
 .seg button {
-  height: calc(var(--h-sm) - 2px);
-  padding: 0 9px;
-  border-radius: 5px;
+  height: calc(var(--h-md) - 4px);
+  padding: 0 8px;
+  border-radius: var(--r-xs);
   font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--text-2);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   transition:
     background var(--dur),
     color var(--dur);
@@ -430,9 +427,11 @@
 }
 
 /* tabs */
+/* The first label starts on the page edge, under the title. Each tab also takes
+   the click in half of the gap beside it. */
 .tabs {
   display: flex;
-  gap: 2px;
+  gap: 24px;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   scrollbar-width: none;
@@ -442,7 +441,7 @@
 }
 .tab {
   height: 36px;
-  padding: 0 10px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -453,6 +452,11 @@
   white-space: nowrap;
   transition: color var(--dur);
 }
+.tab::before {
+  content: '';
+  position: absolute;
+  inset: 0 -12px;
+}
 .tab:hover {
   color: var(--text);
 }
@@ -462,11 +466,11 @@
 .tab.on::after {
   content: '';
   position: absolute;
-  left: 8px;
-  right: 8px;
+  left: 0;
+  right: 0;
   bottom: -1px;
   height: 2px;
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--text);
 }
 .fx-tabs .tab.on::after {
@@ -492,10 +496,10 @@
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 20px;
-  padding: 0 7px;
-  border-radius: 5px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
   font-size: var(--fs-xs);
   font-weight: 500;
   white-space: nowrap;
@@ -525,13 +529,13 @@
   border-color: transparent;
 }
 .badge.accent {
-  color: var(--accent);
+  color: var(--accent-ink);
   background: var(--accent-soft);
   border-color: transparent;
 }
 .badge.violet {
   color: var(--violet);
-  background: color-mix(in srgb, var(--violet) 11%, transparent);
+  background: var(--violet-soft);
   border-color: transparent;
 }
 .badge.gray {
@@ -540,10 +544,10 @@
 .lbl {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 20px;
-  padding: 0 7px 0 6px;
-  border-radius: 5px;
+  padding: 0 8px 0 6px;
+  border-radius: var(--r-xs);
   font-size: var(--fs-xs);
   color: var(--text-2);
   border: 1px solid var(--border);
@@ -553,7 +557,7 @@
 .lbl i {
   width: 6px;
   height: 6px;
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--c);
 }
 .chip {
@@ -582,7 +586,7 @@
   align-items: center;
   gap: 6px;
   height: var(--h-sm);
-  padding: 0 7px;
+  padding: 0 8px;
   border-radius: var(--r-sm);
   font-size: var(--fs-sm);
   color: var(--text);
@@ -595,9 +599,6 @@
 }
 .pillbtn.empty {
   color: var(--text-3);
-}
-.pillbtn.bordered {
-  border: 1px solid var(--border);
 }
 .pillbtn.over {
   color: var(--red);
@@ -643,7 +644,7 @@
   display: inline-flex;
 }
 .avs .av + .av {
-  margin-left: -5px;
+  margin-left: -6px;
 }
 .avs .more {
   --c: var(--gray);
@@ -667,7 +668,8 @@
 /* progress */
 .prog {
   height: 4px;
-  border-radius: 4px;
+  min-height: 4px;
+  border-radius: var(--r-xs);
   background: var(--surface-3);
   overflow: hidden;
   flex: 1;
@@ -677,8 +679,8 @@
   display: block;
   height: 100%;
   width: 100%;
-  border-radius: 4px;
-  background: var(--accent);
+  border-radius: var(--r-xs);
+  background: var(--accent-ink);
   transform-origin: left;
   transform: scaleX(var(--p, 0));
   transition: transform 0.3s var(--ease);
@@ -695,7 +697,7 @@
 .stackbar {
   display: flex;
   height: 6px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   gap: 2px;
   background: var(--surface-3);
@@ -705,15 +707,6 @@
   height: 100%;
 }
 /* design-system select (see js/ui/select.js) */
-.select-native {
-  position: absolute !important;
-  width: 1px !important;
-  height: 1px !important;
-  opacity: 0;
-  pointer-events: none;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-}
 .select-btn {
   display: inline-flex;
   align-items: center;
@@ -722,8 +715,8 @@
   color: var(--text);
 }
 .select-btn[aria-expanded='true'] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent-ink);
+  box-shadow: var(--ring);
 }
 .select-menu {
   max-width: 360px;

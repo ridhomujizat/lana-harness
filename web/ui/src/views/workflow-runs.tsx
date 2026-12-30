@@ -338,13 +338,13 @@ function NodePanel({
     <div className="wf-insp">
       <header className="wf-insp-h">
         <span className={"wf-ico tint-" + meta.tint}>
-          <Ic name={meta.icon} size={18} />
+          <Ic name={meta.icon} size={20} />
         </span>
         <div className="wf-insp-title">
           <b className="trunc">{node.name}</b>
           <span className="muted trunc">{sub}</span>
         </div>
-        <button type="button" className="wf-x" aria-label="Close" onClick={onClose}>
+        <button type="button" className="wf-x" aria-label="Close" data-tip="Close" onClick={onClose}>
           <Ic name="x" size={16} />
         </button>
       </header>
@@ -600,7 +600,7 @@ export function WorkflowRuns({
                   {run && run.status === "waiting" ? "Stop run" : "Cancel run"}
                 </Button>
               ) : null}
-              <Button as="a" href={"#/workflows/" + encodeURIComponent(workflow.id)} variant="primary">
+              <Button as="a" href={"#/workflows/" + encodeURIComponent(workflow.id)} variant="secondary">
                 Open in editor
               </Button>
             </>
@@ -690,7 +690,7 @@ export function WorkflowRuns({
             />
           ) : (
             <div className="wf-side-empty">
-              <Ic name="mouse-pointer-click" size={18} />
+              <Ic name="mouse-pointer-click" size={20} />
               <p>Pick a node to see its output, input and logs.</p>
               {detail && detail.decisions.length > 0 ? (
                 <div className="wf-side-decisions">

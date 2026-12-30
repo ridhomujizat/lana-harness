@@ -83,9 +83,7 @@ export function codexStatus(status: CodexStatus | null, failed: boolean): { labe
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Sign-in dialog                                                      */
-/* ------------------------------------------------------------------ */
+/* Sign-in dialog */
 
 export interface CodexFlow {
   name: string;
@@ -174,7 +172,7 @@ export function CodexSignInDialog({
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  <Ic name="external-link" size={13} />
+                  <Ic name="external-link" size={14} />
                   Open this link
                 </a>
                 <span className="hint mono trunc" title={flow.signIn.url}>
@@ -186,7 +184,7 @@ export function CodexSignInDialog({
               <div className="rt-login">
                 <span className="rt-login-k">One-time code</span>
                 <span className="rt-login-cmd">
-                  <code className="mono" style={{ fontSize: "1.15rem", letterSpacing: "0.14em" }}>
+                  <code className="mono rt-device-code">
                     {flow.signIn.code}
                   </code>
                   <CopyButton text={flow.signIn.code} label="Copy code" />
@@ -201,9 +199,7 @@ export function CodexSignInDialog({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Account row                                                         */
-/* ------------------------------------------------------------------ */
+/* Account row */
 
 function LabelForm({
   account,
@@ -322,7 +318,7 @@ export function codexAccountItem(props: CodexRowProps): OrderItem {
     ),
     rowActions:
       !account.signed_in && !active ? (
-        <Button size="sm" variant="primary" icon="log-in" disabled={busy || !props.canSignIn} onClick={props.onSignIn}>
+        <Button size="sm" variant="secondary" icon="log-in" disabled={busy || !props.canSignIn} onClick={props.onSignIn}>
           Sign in
         </Button>
       ) : null,
@@ -388,9 +384,7 @@ export function codexAccountItem(props: CodexRowProps): OrderItem {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Remove dialog                                                       */
-/* ------------------------------------------------------------------ */
+/* Remove dialog */
 
 function RemoveDialog({
   account,
@@ -437,9 +431,7 @@ function RemoveDialog({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Page                                                                */
-/* ------------------------------------------------------------------ */
+/* Page */
 
 export function CodexDetail() {
   const emailText = useEmailText();
@@ -757,7 +749,7 @@ export function CodexDetail() {
           </div>
         </div>
         <div className="rt-dh-acts">
-          <Button variant="primary" size="sm" icon="plus" loading={adding} disabled={adding} onClick={() => void addAccount()}>
+          <Button variant="primary" icon="plus" loading={adding} disabled={adding} onClick={() => void addAccount()}>
             Add account
           </Button>
         </div>
@@ -769,7 +761,7 @@ export function CodexDetail() {
 
       {showInstall ? (
         <div className="rt-agy-install" role="note" aria-label="Install the Codex CLI to sign in">
-          <Ic name="download" size={18} />
+          <Ic name="download" size={20} />
           <div>
             <b>Install the Codex CLI to sign in</b>
             <p className="hint">

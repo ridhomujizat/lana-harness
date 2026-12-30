@@ -665,7 +665,6 @@ func (s *updateService) runJob(ctx context.Context, job *updateJob) {
 		return
 	}
 
-	// verifying
 	if !s.setJobState(job, web.UpdateStateVerifying) {
 		s.failJob(ctx, job, context.Canceled)
 		return
@@ -695,7 +694,6 @@ func (s *updateService) runJob(ctx context.Context, job *updateJob) {
 		return
 	}
 
-	// probing
 	if !s.setJobState(job, web.UpdateStateProbing) {
 		s.failJob(ctx, job, context.Canceled)
 		return

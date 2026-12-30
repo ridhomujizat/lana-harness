@@ -138,7 +138,7 @@ export function MemoryNoteView({ project, id, version }: { project: string; id: 
           phoneActions={
             note ? (
               <button type="button" className="ibtn" aria-label="On this page" onClick={() => setSheet("outline")}>
-                <Ic name="list" size={18} />
+                <Ic name="list" size={20} />
               </button>
             ) : null
           }
@@ -222,7 +222,7 @@ export function MemoryNoteView({ project, id, version }: { project: string; id: 
         {note ? (
           <PhoneBar
             actions={[
-              { icon: "message-circle", label: "Preview", onClick: () => setSheet("prompt") },
+              { icon: "eye", label: "Preview", onClick: () => setSheet("prompt") },
               { icon: "users", label: "Access", onClick: () => setSheet("access") },
               ...(canShare ? [{ icon: "plus", label: "Add to wiki", onClick: () => setPublishing(true) }] : []),
             ]}
@@ -374,16 +374,16 @@ export function MemoryProjectView({ project }: { project: string }) {
                   ...writers.map((name) => ({ value: name, label: writer(name) })),
                 ]}
               />
-              <div className="kg-chips" role="group" aria-label="Status">
+              <div className="seg" role="group" aria-label="Status">
                 {(Object.keys(groups) as Filter[]).map((name) => (
                   <button
                     key={name}
                     type="button"
-                    className={"kg-chip" + (name === filter ? " on" : "")}
+                    className={name === filter ? "on" : undefined}
                     aria-pressed={name === filter}
                     onClick={() => setFilters({ ...filters, filter: name })}
                   >
-                    {name} <span className="kg-chip-n">{found ? groups[name].length : "–"}</span>
+                    {name} <span className="cnt">{found ? groups[name].length : "–"}</span>
                   </button>
                 ))}
               </div>

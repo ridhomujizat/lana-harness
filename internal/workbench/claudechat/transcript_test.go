@@ -552,6 +552,37 @@ func TestImageBytesDecodesBase64(t *testing.T) {
 	}
 }
 
+func TestQueuedPromptIsAUserItemInTheRunningTurn(t *testing.T) {
+	path := writeFile(t,
+		`{"type":"user","uuid":"u1","timestamp":"2026-12-30T11:00:00Z","message":{"role":"user","content":"start"}}`,
+		`{"type":"assistant","uuid":"a1","timestamp":"2026-12-30T11:00:01Z","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"working"}]}}`,
+		`{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-30T11:00:02Z","content":"and this too"}`,
+		`{"type":"attachment","uuid":"q1","timestamp":"2026-12-30T11:00:02Z","attachment":{"type":"queued_command","prompt":"and this too","commandMode":"prompt","origin":{"kind":"human"}}}`,
+		`{"type":"attachment","uuid":"q2","timestamp":"2026-12-30T11:00:03Z","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"look"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAE="}}],"commandMode":"prompt","origin":{"kind":"human"}}}`,
+		`{"type":"attachment","uuid":"q3","timestamp":"2026-12-30T11:00:04Z","attachment":{"type":"queued_command","prompt":"<agent-message from=\"x\">report</agent-message>","commandMode":"prompt","isMeta":true,"origin":{"kind":"peer"}}}`,
+		`{"type":"attachment","uuid":"q4","timestamp":"2026-12-30T11:00:05Z","attachment":{"type":"queued_command","prompt":"note","commandMode":"task-notification"}}`,
+		`{"type":"attachment","uuid":"f1","timestamp":"2026-12-30T11:00:06Z","attachment":{"type":"file","filename":"a.go"}}`,
+	)
+	tr := Open(path, "/work")
+	items, _, err := tr.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No turn ends between the messages: they joined the running one.
+	if got, want := idsOf(items), []string{"u1", "a1:0", "q1", "q2"}; !equalStrings(got, want) {
+		t.Fatalf("items = %v, want %v", got, want)
+	}
+	if q, _ := itemByID(items, "q1"); q.Kind != "user" || q.Text != "and this too" {
+		t.Errorf("q1 = %+v", q)
+	}
+	if q, _ := itemByID(items, "q2"); q.Text != "look" || len(q.Images) != 1 {
+		t.Errorf("q2 = %+v", q)
+	}
+	if _, data, ok := tr.ImageBytes("q2:1"); !ok || len(data) != 2 {
+		t.Errorf("image of a queued message = %v %v", data, ok)
+	}
+}
+
 func equalStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

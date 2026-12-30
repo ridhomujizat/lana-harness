@@ -6,8 +6,8 @@ import { Badge, Button } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { EditDone } from "./task-done-editor";
 import type { TaskFeed } from "./task-feed";
-import { assigneesOf, isPlanApproval, pendingDecision, planSentence, repairing, reviewReason } from "./task-model";
-import { AgentMarks, DecisionCard } from "./task-parts";
+import { isPlanApproval, pendingDecision, repairing, reviewReason } from "./task-model";
+import { DecisionCard } from "./task-parts";
 import { isReviewDecision } from "./task-review-decision";
 import { TaskProof } from "./task-proof";
 import { Section } from "./task-section";
@@ -52,7 +52,7 @@ function author(item: DoneItem, lead: string) {
 function FindingRow({ finding }: { finding: Finding }) {
   return (
     <div className="dw-finding">
-      <Ic name={finding.kind === "bug" ? "bug" : "message-square"} size={15} />
+      <Ic name={finding.kind === "bug" ? "bug" : "message-square"} size={16} />
       <div>
         {reviewReason(finding.title)}
         {finding.trigger && <small>To see it, {reviewReason(finding.trigger)}</small>}
@@ -75,7 +75,7 @@ function Findings({ task }: { task: Task }) {
     </div>}
     {!!notes.length && <div className="dw-notes">
       <Button variant="ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <Ic name="message-square" size={15} />
+        <Ic name="message-square" size={16} />
         {notes.length} {notes.length === 1 ? "note" : "notes"}
         <small>Suggestions only. They do not hold the task back.</small>
         <Ic name="chevron-right" size={14} />
@@ -119,18 +119,16 @@ function ResultDetails({ task, item, feed, lead }: { task: Task; item: DoneItem;
   );
 }
 
-function ResultRow({ task, item, feed, lead, draft, plain }: {
+function ResultRow({ task, item, feed, lead, draft }: {
   task: Task;
   item: DoneItem;
   feed: TaskFeed;
   lead: string;
   draft: boolean;
-  plain: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [status, icon] = states[item.status] ?? states.open;
-  const attention = item.status === "not_met" || item.status === "needs_owner";
-  const reason = item.reason && (!plain || attention) ? reviewReason(item.reason) : "";
+  const reason = item.reason ? reviewReason(item.reason) : "";
   const preview = reason.replace(/^Insufficient proof \(\d+ proof items?\)\.\s+(?=\S)/, "");
   return (
     <div className={"dw-item dw-" + (item.status || "open")}>
@@ -150,52 +148,40 @@ function ResultRow({ task, item, feed, lead, draft, plain }: {
   );
 }
 
-export function DoneList({ task, feed, labelOf, panel = false, edit = true }: Props & { panel?: boolean; edit?: boolean }) {
+export function DoneList({ task, feed, labelOf, edit = true }: Props & { edit?: boolean }) {
   const decision = pendingDecision(task);
   const items = task.done_when ?? [];
   const draft = task.state === "todo" || !!(decision && isPlanApproval(decision));
-  const plain = !panel && !draft;
   const lead = task.coordinator ? labelOf(task.coordinator) : "";
   const results = items.some(item => item.status && item.status !== "open");
   const rank = (item: DoneItem) => (states[item.status] ?? states.open)[2];
   const ordered = !draft ? [...items].sort((a, b) => rank(a) - rank(b)) : items;
-  const notes = task.findings?.filter(f => f.kind === "note" && f.status !== "dismissed").length;
   const met = items.filter(i => i.status === "met").length;
   const summary = results ? met + " of " + items.length + " met" : items.length + (items.length === 1 ? " item" : " items");
   const attention = repairing(task) || items.some(i => i.status === "not_met" || i.status === "needs_owner") || isReviewDecision(decision);
   const list = (
     <div className="dw-list">
-      {!panel && <div className="dw-summary">
-        <b>Done when</b>
-        {results && <span>{met} of {items.length} met</span>}
-      </div>}
       {results && met < items.length && <small className="dw-counts">{resultCounts(items)}</small>}
       {ordered.map(item => (
-        <ResultRow key={item.id} task={task} item={item} feed={feed} lead={lead} draft={draft} plain={plain} />
+        <ResultRow key={item.id} task={task} item={item} feed={feed} lead={lead} draft={draft} />
       ))}
-      {!panel && draft && task.plan.nodes.length > 0 && <div className="dw-plan">
-        <AgentMarks names={assigneesOf(task)} labelOf={labelOf} device={feed.scope?.device} size={20} />
-        {planSentence(task, labelOf)}
-      </div>}
-      {!panel && task.state === "done" && !!notes && <small>{notes} {notes === 1 ? "note" : "notes"} from the review</small>}
-      {(panel || isReviewDecision(decision)) && <Findings task={task} />}
+      <Findings task={task} />
     </div>
   );
-  if (!panel) return list;
   return (
     <Section id="overview.done_when" title="Done when" summary={summary} defaultOpen={draft || attention} attention={attention}>
       {list}
-      {edit && <div className="dw-actions"><EditList task={task} feed={feed} panel /></div>}
+      {edit && <div className="dw-actions"><EditList task={task} feed={feed} /></div>}
     </Section>
   );
 }
 
-export function EditList({ task, feed, panel = false }: Pick<Props, "task" | "feed"> & { panel?: boolean }) {
+function EditList({ task, feed }: Pick<Props, "task" | "feed">) {
   const [mode, setMode] = useState<"edit" | "add" | null>(null);
   if (!task.allowed_actions.includes("set_done_when") && !mode) return null;
   return <>
     <Button size="sm" icon="pencil" onClick={() => setMode("edit")}>Edit list</Button>
-    {panel && (task.done_when?.length ?? 0) < 20 && <Button size="sm" icon="plus" onClick={() => setMode("add")}>Add a result</Button>}
+    {(task.done_when?.length ?? 0) < 20 && <Button size="sm" icon="plus" onClick={() => setMode("add")}>Add a result</Button>}
     {mode && <EditDone task={task} feed={feed} add={mode === "add"} close={() => setMode(null)} />}
   </>;
 }
@@ -205,8 +191,8 @@ export function DonePanel(props: Props) {
   const decision = pendingDecision(task);
   return (
     <div className="tk-scroll dw-panel">
-      <DoneList {...props} panel edit={!isReviewDecision(decision)} />
-      {decision && <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} plain />}
+      <DoneList {...props} edit={!isReviewDecision(decision)} />
+      {decision && <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} />}
     </div>
   );
 }

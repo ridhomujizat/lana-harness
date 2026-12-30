@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
 
+# A newer push to a branch replaces the run of the older one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name != 'main' }}
+
 jobs:
   frontend:
     name: frontend
@@ -31,9 +36,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - macos-15
-          - ubuntu-24.04
+        # GitHub gives this account few macOS runners, and a job that gets none in
+        # 15 minutes fails the run. So macOS runs for development and pull
+        # requests only; main gets the same tree from development.
+        os: ${{ fromJSON((github.ref_name == 'development' || github.event_name == 'pull_request') && '["ubuntu-24.04","macos-15"]' || '["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: cachix/install-nix-action@v30
@@ -45,7 +51,9 @@ jobs:
       - name: Lint
         run: nix develop -c golangci-lint run ./...
       - name: Test
-        run: nix develop -c sh -c 'CGO_ENABLED=1 go test -race ./...'
+        run: nix develop -c sh -c 'CGO_ENABLED=1 go test -race $(go list ./... | grep -v /internal/orchestration$)'
+      - name: Test orchestration
+        run: nix develop -c .github/test-shards.sh internal/orchestration 3
       - name: Release
         run: nix develop -c make release
       - name: Static Linux check

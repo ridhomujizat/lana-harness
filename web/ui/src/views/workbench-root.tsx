@@ -338,17 +338,17 @@ export function RootChangesTab({
       <div className="wbg-phone-diff">
         <div className="wbg-phone-diff-head">
           <button type="button" className="wbg-back" onClick={() => setSel(null)}>
-            <Ic name="chevron-left" size={20} /> Changes
+            <Ic name="arrow-left" size={20} /> Changes
           </button>
           <span className="wb-spacer" />
           <span className="wbg-pos">
             {idx + 1}/{fileRows.length}
           </span>
           <button type="button" className="wbg-icon-btn" aria-label="Previous file" disabled={idx <= 0} onClick={() => select(fileRows[idx - 1]!.repo, fileRows[idx - 1]!.file)}>
-            <Ic name="chevron-up" size={18} />
+            <Ic name="chevron-up" size={20} />
           </button>
           <button type="button" className="wbg-icon-btn" aria-label="Next file" disabled={idx >= fileRows.length - 1} onClick={() => select(fileRows[idx + 1]!.repo, fileRows[idx + 1]!.file)}>
-            <Ic name="chevron-down" size={18} />
+            <Ic name="chevron-down" size={20} />
           </button>
         </div>
         <DiffView worktree={current.repo.worktree} path={current.file.path} scope="uncommitted" change={current.file} onOpenFile={(p) => onOpenFile(current.repo.worktree, p)} />
@@ -385,9 +385,7 @@ export function RootChangesTab({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Files on a root (REQ-WM-040…042)                                    */
-/* ------------------------------------------------------------------ */
+/* Files on a root (REQ-WM-040…042) */
 
 interface TreeNode {
   key: string; // absolute path
@@ -567,7 +565,7 @@ export function RootFilesTab({
         {onClose ? (
           <>
             <span className="wbg-summary-path" title={root.path}>
-              <Ic name="folder-open" size={13} /> {root.path.replace(/^\/(?:Users|home)\/[^/]+/, "~")}
+              <Ic name="folder-open" size={14} /> {root.path.replace(/^\/(?:Users|home)\/[^/]+/, "~")}
             </span>
             <button type="button" className="wbg-icon-btn" aria-label="Close folder" data-tip="Close folder" onClick={onClose}>
               <Ic name="x" size={14} />
@@ -591,17 +589,17 @@ export function RootFilesTab({
               key={n.key}
               type="button"
               className={"wbg-tree-row" + tone + (n.ignored ? " is-ignored" : "") + (selected === n.key ? " is-on" : "")}
-              style={{ paddingLeft: 6 + depth * 14 }}
+              style={{ paddingLeft: 8 + depth * 14 }}
               onClick={() => (n.kind === "dir" ? toggle(n) : onSelect(n.key))}
               title={n.key}
             >
-              {n.kind === "dir" ? <Ic name={isOpen ? "chevron-down" : "chevron-right"} size={13} /> : <span className="wbr-indent" />}
+              {n.kind === "dir" ? <Ic name={isOpen ? "chevron-down" : "chevron-right"} size={12} /> : <span className="wbr-indent" />}
               {n.repo ? (
                 <RepoDot color={n.repo.color} />
               ) : n.kind === "dir" ? (
-                <FolderIcon name={n.name} open={isOpen} size={15} />
+                <FolderIcon name={n.name} open={isOpen} size={14} />
               ) : (
-                <FileIcon name={n.name} size={15} />
+                <FileIcon name={n.name} size={14} />
               )}
               <span className="wbg-tree-name">{n.name}</span>
               {n.repo?.short ? <span className="wbr-tree-branch mono">{n.repo.short}</span> : null}
@@ -642,7 +640,7 @@ export function RootFilesTab({
       <div className="wbg-phone-diff">
         <div className="wbg-phone-diff-head">
           <button type="button" className="wbg-back" onClick={() => onSelect(null)}>
-            <Ic name="chevron-left" size={20} /> Files
+            <Ic name="arrow-left" size={20} /> Files
           </button>
         </div>
         {viewer}
@@ -659,9 +657,7 @@ export function RootFilesTab({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Picker and Worktrees on a root (REQ-WM-020, 050)                    */
-/* ------------------------------------------------------------------ */
+/* Picker and Worktrees on a root (REQ-WM-020, 050) */
 
 export function RootPicker({
   root,
@@ -701,7 +697,7 @@ export function RootPicker({
         <small>{r.short || r.branch || r.error || ""}</small>
       </span>
       <span className="wbg-menu-count wbg-amber">{r.changed || ""}</span>
-      {current === r.worktree ? <Ic name="check" size={13} /> : null}
+      {current === r.worktree ? <Ic name="check" size={14} /> : null}
     </button>
   );
   return (
@@ -717,7 +713,7 @@ export function RootPicker({
           <b>All repos</b>
           <small>{summary ? summary.changed_repos + " changed · " + summary.changed_files + " files" : "…"}</small>
         </span>
-        {current === null ? <Ic name="check" size={13} /> : null}
+        {current === null ? <Ic name="check" size={14} /> : null}
       </button>
       <div className="wbg-menu-scroll">
         {changed.length ? <div className="wbg-section">Changed · {changed.length}</div> : null}
@@ -771,10 +767,4 @@ export function RootRepoChooser({ root, summary, onPick }: { root: GitRootInfo; 
       </div>
     </div>
   );
-}
-
-/* The repo of the reported worktree, when it lies in the root. */
-export function reportedIn(root: GitRootInfo | undefined, workDir: string | undefined, worktree: string | undefined): string | undefined {
-  if (!root || !workDir || !worktree) return undefined;
-  return isUnder(worktree, root.path) ? worktree : undefined;
 }
