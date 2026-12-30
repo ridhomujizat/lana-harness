@@ -1397,6 +1397,22 @@ var pidAlive = func(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
+var processStartTime = readProcessStart
+
+// leaseStale reports whether a lease row on this host is left over from a
+// process that is gone. A PID still alive is stale when the process started
+// after the lease was acquired; an unknown start time keeps the alive check.
+func leaseStale(pid int, acquiredAt int64) bool {
+	if !pidAlive(pid) {
+		return true
+	}
+	start, ok := processStartTime(pid)
+	if !ok {
+		return false
+	}
+	return start.After(time.UnixMilli(acquiredAt).Add(10 * time.Second))
+}
+
 func currentHost() string {
 	h, err := os.Hostname()
 	if err != nil {
@@ -1414,15 +1430,15 @@ func (s *Store) LeaseHolder(ctx context.Context, sessionID string) (int, bool, e
 	}
 	var heldPID int
 	var heldHost string
-	err := s.db.QueryRowContext(ctx, "SELECT pid, host FROM session_leases WHERE session_id = ?", sessionID).Scan(&heldPID, &heldHost)
+	var acquiredAt int64
+	err := s.db.QueryRowContext(ctx, "SELECT pid, host, acquired_at FROM session_leases WHERE session_id = ?", sessionID).Scan(&heldPID, &heldHost, &acquiredAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
 	if err != nil {
 		return 0, false, err
 	}
-	pid, host := os.Getpid(), currentHost()
-	if heldHost != host || heldPID == pid || pidAlive(heldPID) {
+	if heldHost != currentHost() || !leaseStale(heldPID, acquiredAt) {
 		return heldPID, true, nil
 	}
 	return 0, false, nil
@@ -1436,13 +1452,14 @@ func (s *Store) TryLease(ctx context.Context, sessionID string) (func() error, e
 	pid, host := os.Getpid(), currentHost()
 	var heldPID int
 	var heldHost string
+	var acquiredAt int64
 	err := s.withWrite(ctx, func(conn *sql.Conn) error {
-		err := conn.QueryRowContext(ctx, "SELECT pid, host FROM session_leases WHERE session_id = ?", sessionID).Scan(&heldPID, &heldHost)
+		err := conn.QueryRowContext(ctx, "SELECT pid, host, acquired_at FROM session_leases WHERE session_id = ?", sessionID).Scan(&heldPID, &heldHost, &acquiredAt)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		if err == nil {
-			if heldHost != host || (heldPID != pid && pidAlive(heldPID)) || heldPID == pid {
+			if heldHost != host || !leaseStale(heldPID, acquiredAt) {
 				return &core.LeaseHeldError{SessionID: sessionID, PID: heldPID, Host: heldHost}
 			}
 		}
