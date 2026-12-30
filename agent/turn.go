@@ -126,6 +126,12 @@ func (rn *Runner) runChain(ctx context.Context, initial inboxItem, turnID, conti
 		rn.mu.Lock()
 		turnCancel := rn.cancel
 		rn.mu.Unlock()
+		// A decision notice can arrive just after the chat proposed the
+		// same change. Only a standalone notice may end silently.
+		if initial.job != nil && initial.job.Status == "needs_owner" {
+			initial.quiet = true
+			initial.text += " If your last reply already asked for this same decision and nothing has changed, respond only with NO_UPDATE. Otherwise ask the owner now."
+		}
 		result := rn.runTurn(ctx, initial, turnID, continueReason)
 		if turnCancel != nil {
 			turnCancel(context.Canceled)

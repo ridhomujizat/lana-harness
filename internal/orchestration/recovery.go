@@ -105,7 +105,10 @@ func (s *Service) recoverStep(ctx context.Context, t *Task, n *PlanNode, att *At
 	}
 	later := n.StrategyChanges > 0
 	why := fmt.Sprintf("%s failed %d times: %s", n.Assignee, t.lastTries(n.ID, func(a Attempt) bool { return a.State == "failed" }), capRunes(diag, 1500))
-	question := why + "\n\nWhat must the worker do differently? Look for the cause before you answer."
+	question := why + "\n\nWhat must the worker do differently? Identify the cause from the failed attempt, give concrete repair steps within scope and a check that proves the fix. Keep working changes. Do not weaken checks or permissions."
+	if att.ErrorCode == CodeOutOfScope && strings.Contains(diag, ".npm-cache/") {
+		question += " Check whether npm artifacts came from an earlier checkpoint. Keep source edits, exclude only newly generated cache files from the candidate, preserve project files and use npm_config_cache outside the repository. Verify the diff against the project base."
+	}
 	if later {
 		question += "\n\nThis is a new failure after an earlier strategy change: the step failed again for a different reason. You may give exact commands for the worker to run in the step's own folder."
 	}
