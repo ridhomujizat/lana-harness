@@ -731,7 +731,7 @@ describe("ProjectPage", () => {
     const newBar = document.querySelector(".pj-phone-newbar") as HTMLElement;
     const newChat = within(newBar).getByRole("button", { name: "New chat in Postmen" });
     fireEvent.click(newChat);
-    expect(screen.getByText("Composer").getAttribute("data-agent")).toBe("postman-creater");
+    expect((await screen.findByText("Composer")).getAttribute("data-agent")).toBe("postman-creater");
     fireEvent.click(screen.getByRole("tab", { name: /^Chats/ }));
 
     fireEvent.click(screen.getByRole("button", { name: "Project actions" }));
