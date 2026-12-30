@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -233,8 +234,8 @@ func TestNewCauseAfterStrategyChangeAsksTheLead(t *testing.T) {
 	}
 }
 
-// A step gets at most three strategy changes, also with another worker.
-func TestStrategyChangesStopAtThree(t *testing.T) {
+// A step gets at most two strategy changes, also with another worker.
+func TestStrategyChangesStopAtTwo(t *testing.T) {
 	var leadRuns atomic.Int32
 	g := newGraphRun(t, func(r ExecutionRequest, try int) (ExecutionStatus, error) {
 		if r.NodeID == "a" {
@@ -266,7 +267,7 @@ func TestStrategyChangesStopAtThree(t *testing.T) {
 	g.startAs(t, AutonomyAuto, "", []PlanNode{easy, workStep("a")})
 	got := g.wait(t, func(v Task) bool { return hasPendingDecision(v.Decisions, "escalation") })
 	n := findPlanNode(got.Plan.Nodes, "a")
-	if n.StrategyChanges != maxStrategyChanges || leadRuns.Load() != 2 || g.count("a") != 5 {
+	if n.StrategyChanges != maxStrategyChanges || leadRuns.Load() != 1 || g.count("a") != 4 {
 		t.Fatalf("changes %d lead runs %d step runs %d cause %q", n.StrategyChanges, leadRuns.Load(), g.count("a"), n.StrategyCause)
 	}
 }
@@ -412,7 +413,7 @@ func TestResolveDecisionOwnerRetryResetsStrategyChanges(t *testing.T) {
 func TestLostConnectionWaitsAndIsNotARepair(t *testing.T) {
 	quickTransport(t, 30*time.Millisecond)
 	g := newGraphRun(t, func(r ExecutionRequest, try int) (ExecutionStatus, error) {
-		if try < 3 {
+		if try < maxTransportTries {
 			return ExecutionStatus{State: "failed", Error: "read: connection reset by peer"}, nil
 		}
 		return passed(r)
@@ -420,7 +421,7 @@ func TestLostConnectionWaitsAndIsNotARepair(t *testing.T) {
 	g.tick(t, g.Service)
 	g.start(t, []PlanNode{workStep("a")})
 	done := g.wait(t, func(v Task) bool { return over(v) || v.State == TaskNeedsInput })
-	if done.State != TaskDone || g.count("a") != 3 || done.Plan.Nodes[0].RetryCount != 0 {
+	if done.State != TaskDone || g.count("a") != maxTransportTries || done.Plan.Nodes[0].RetryCount != 0 {
 		t.Fatalf("%s %q tries=%d repairs=%d", done.State, done.Reason, g.count("a"), done.Plan.Nodes[0].RetryCount)
 	}
 	for i, a := range done.Attempts[1:] {
@@ -740,5 +741,31 @@ func TestLeadDiagnosesNewBlockerOnce(t *testing.T) {
 	done := g.wait(t, func(v Task) bool { return over(v) || v.State == TaskNeedsInput })
 	if done.State != TaskNeedsInput || answers.Load() != 2 || g.count("front") != 4 {
 		t.Fatalf("state=%s reason=%s answers=%d tries=%d", done.State, done.Reason, answers.Load(), g.count("front"))
+	}
+}
+
+// A step repairs as often as its retry limit says, by default once.
+func TestRecoverRetryLimitIsHonored(t *testing.T) {
+	for name, tc := range map[string]struct {
+		limit int
+		runs  int
+	}{
+		"limit 3": {limit: 3, runs: 4},
+		"limit 1": {limit: 1, runs: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGraphRun(t, func(r ExecutionRequest, try int) (ExecutionStatus, error) {
+				write(t, filepath.Join(r.WorktreePath, "a.txt"), fmt.Sprint(try))
+				return ExecutionStatus{State: "failed", Error: fmt.Sprintf("failure %d", try)}, nil
+			})
+			g.lead = "boss" // No lead adapter: the coordinator cannot help.
+			step := workStep("a")
+			step.RetryLimit = tc.limit
+			g.start(t, []PlanNode{step})
+			got := g.wait(t, func(v Task) bool { return over(v) })
+			if got.State != TaskNeedsInput || g.count("a") != tc.runs || len(got.Decisions) != 1 || got.Decisions[0].Kind != "escalation" {
+				t.Fatalf("state=%s runs=%d decisions=%+v", got.State, g.count("a"), got.Decisions)
+			}
+		})
 	}
 }

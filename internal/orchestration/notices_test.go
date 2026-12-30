@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -118,5 +119,215 @@ func TestMissedNoticesComeAtTheNextStart(t *testing.T) {
 	}
 	if got := start(); len(got) != 0 {
 		t.Fatalf("again %q", got)
+	}
+}
+
+func newNoticeRecorder() (noticeStore, chan Notice) {
+	heard := make(chan Notice, 20)
+	return noticeStore{NewMemStore(), func(n Notice) { heard <- n }}, heard
+}
+
+func batchChatTask(id, key, title, session string, state TaskState, at time.Time) Task {
+	return Task{ID: id, Key: key, Title: title, Scope: Scope{Kind: ScopeProject, ProjectID: "batch"},
+		ProjectID: "batch", SourceSessionID: session, State: state, Revision: 1, CreatedAt: at.Add(-time.Minute), UpdatedAt: at}
+}
+
+func saveChatTask(t *testing.T, s noticeStore, task Task) {
+	t.Helper()
+	if _, err := s.SaveTask(t.Context(), task, -1, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func nextNotice(t *testing.T, heard chan Notice) Notice {
+	t.Helper()
+	select {
+	case n := <-heard:
+		return n
+	case <-time.After(5 * time.Second):
+		t.Fatal("no notice")
+		return Notice{}
+	}
+}
+
+func noNotice(t *testing.T, heard chan Notice) {
+	t.Helper()
+	select {
+	case n := <-heard:
+		t.Fatalf("one notice too many: %+v", n)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func TestBatchSendsOneClosingNoticeForLastTask(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	store, heard := newNoticeRecorder()
+	a := batchChatTask("a", "A-1", "Alpha work", "chat", TaskRunning, now)
+	b := batchChatTask("b", "B-2", "Beta work", "chat", TaskRunning, now)
+	c := batchChatTask("c", "C-3", "Gamma work", "chat", TaskRunning, now)
+	for _, task := range []Task{a, b, c} {
+		saveChatTask(t, store, task)
+	}
+	a.State, a.UpdatedAt = TaskDone, now.Add(time.Second)
+	saveChatTask(t, store, a)
+	b.State, b.UpdatedAt = TaskDone, now.Add(2*time.Second)
+	saveChatTask(t, store, b)
+	c.State, c.UpdatedAt = TaskDone, now.Add(3*time.Second)
+	saveChatTask(t, store, c)
+
+	got := nextNotice(t, heard)
+	if got.TaskID != c.ID || got.Label != c.Key+" is done" {
+		t.Fatalf("got %+v, want the closing notice of %s", got, c.ID)
+	}
+	for _, peer := range []Task{a, b} {
+		line := fmt.Sprintf("- %s %q: done", peer.Key, peer.Title)
+		if !strings.Contains(got.Text, line) {
+			t.Fatalf("missing %q in %s", line, got.Text)
+		}
+	}
+	if !strings.Contains(got.Text, "These tasks ran at the same time and are over too:") {
+		t.Fatal(got.Text)
+	}
+	if !strings.Contains(got.Text, "Summarise the whole batch") {
+		t.Fatal(got.Text)
+	}
+	if !IsNotice(got.Text, c.ID) || !strings.Contains(got.Text, "state: done") {
+		t.Fatal(got.Text)
+	}
+	noNotice(t, heard)
+}
+
+func TestBatchClosingNoticeAfterFailure(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	store, heard := newNoticeRecorder()
+	a := batchChatTask("a", "A-1", "Alpha work", "chat", TaskRunning, now)
+	b := batchChatTask("b", "B-2", "Beta work", "chat", TaskRunning, now)
+	c := batchChatTask("c", "C-3", "Gamma work", "chat", TaskRunning, now)
+	for _, task := range []Task{a, b, c} {
+		saveChatTask(t, store, task)
+	}
+	a.State, a.UpdatedAt = TaskFailed, now.Add(time.Second)
+	saveChatTask(t, store, a)
+	failed := nextNotice(t, heard)
+	if failed.TaskID != a.ID || failed.Label != a.Key+" failed" || !failed.Failed {
+		t.Fatalf("got %+v, want the failed notice of %s", failed, a.ID)
+	}
+	if strings.Contains(failed.Text, "These tasks ran at the same time") {
+		t.Fatal(failed.Text)
+	}
+	b.State, b.UpdatedAt = TaskDone, now.Add(2*time.Second)
+	saveChatTask(t, store, b)
+	c.State, c.UpdatedAt = TaskDone, now.Add(3*time.Second)
+	saveChatTask(t, store, c)
+
+	got := nextNotice(t, heard)
+	if got.TaskID != c.ID || got.Label != c.Key+" is done" {
+		t.Fatalf("got %+v, want the closing notice of %s", got, c.ID)
+	}
+	for _, line := range []string{
+		fmt.Sprintf("- %s %q: failed", a.Key, a.Title),
+		fmt.Sprintf("- %s %q: done", b.Key, b.Title),
+	} {
+		if !strings.Contains(got.Text, line) {
+			t.Fatalf("missing %q in %s", line, got.Text)
+		}
+	}
+	noNotice(t, heard)
+}
+
+func TestTwoOverlappingTasksKeepNormalNotices(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	store, heard := newNoticeRecorder()
+	a := batchChatTask("a", "A-1", "Alpha work", "chat", TaskRunning, now)
+	b := batchChatTask("b", "B-2", "Beta work", "chat", TaskRunning, now)
+	for _, task := range []Task{a, b} {
+		saveChatTask(t, store, task)
+	}
+	a.State, a.UpdatedAt = TaskDone, now.Add(time.Second)
+	saveChatTask(t, store, a)
+	first := nextNotice(t, heard)
+	if first.TaskID != a.ID || first.Label != a.Key+" is done" {
+		t.Fatalf("got %+v, want the done notice of %s", first, a.ID)
+	}
+	if strings.Contains(first.Text, "These tasks ran at the same time") || strings.Contains(first.Text, "Summarise the whole batch") {
+		t.Fatal(first.Text)
+	}
+	b.State, b.UpdatedAt = TaskDone, now.Add(2*time.Second)
+	saveChatTask(t, store, b)
+	second := nextNotice(t, heard)
+	if second.TaskID != b.ID || second.Label != b.Key+" is done" {
+		t.Fatalf("got %+v, want the done notice of %s", second, b.ID)
+	}
+	if strings.Contains(second.Text, "These tasks ran at the same time") || strings.Contains(second.Text, "Summarise the whole batch") {
+		t.Fatal(second.Text)
+	}
+	noNotice(t, heard)
+}
+
+func TestTodoPeerDoesNotHoldClosingNoticeBack(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	store, heard := newNoticeRecorder()
+	a := batchChatTask("a", "A-1", "Alpha work", "chat", TaskRunning, now)
+	b := batchChatTask("b", "B-2", "Beta work", "chat", TaskRunning, now)
+	c := batchChatTask("c", "C-3", "Gamma work", "chat", TaskTodo, now)
+	for _, task := range []Task{a, b, c} {
+		saveChatTask(t, store, task)
+	}
+	a.State, a.UpdatedAt = TaskDone, now.Add(time.Second)
+	saveChatTask(t, store, a)
+	b.State, b.UpdatedAt = TaskDone, now.Add(2*time.Second)
+	saveChatTask(t, store, b)
+
+	got := nextNotice(t, heard)
+	if got.TaskID != b.ID || got.Label != b.Key+" is done" {
+		t.Fatalf("got %+v, want the closing notice of %s", got, b.ID)
+	}
+	if !strings.Contains(got.Text, fmt.Sprintf("- %s %q: done", a.Key, a.Title)) {
+		t.Fatal(got.Text)
+	}
+	if strings.Contains(got.Text, c.Key) || strings.Contains(got.Text, c.Title) {
+		t.Fatalf("todo peer named in closing notice: %s", got.Text)
+	}
+	noNotice(t, heard)
+}
+
+func TestMissedClosingNoticeComesOnce(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	scope := Scope{Kind: ScopeProject, ProjectID: "p"}
+	store := NewMemStore()
+	makeTask := func(id, key string, at time.Time) Task {
+		return Task{ID: id, Key: key, Title: key + " work", Scope: scope, ProjectID: "p", SourceSessionID: "chat",
+			State: TaskDone, Revision: 1, CreatedAt: now.Add(-time.Minute), UpdatedAt: at}
+	}
+	a := makeTask("a", "A-1", now.Add(-3*time.Second))
+	b := makeTask("b", "B-2", now.Add(-2*time.Second))
+	c := makeTask("c", "C-3", now.Add(-time.Second))
+	for _, task := range []Task{a, b, c} {
+		if _, err := store.SaveTask(t.Context(), task, -1, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := map[string][]string{}
+	start := func() []Notice {
+		s := NewService(ServiceOptions{Store: store, DisableAutoExec: true, Notify: func(Notice) {}, Heard: func(_ context.Context, _, id string) ([]string, bool) { return log[id], true }})
+		defer s.Close()
+		var out []Notice
+		for _, n := range s.missedNotices(t.Context()) {
+			out = append(out, n)
+			log[n.TaskID] = append(log[n.TaskID], n.Text)
+		}
+		return out
+	}
+	got := start()
+	if len(got) != 1 || got[0].TaskID != c.ID || got[0].Label != c.Key+" is done" {
+		t.Fatalf("missed %+v, want only the closing notice of %s", got, c.ID)
+	}
+	for _, peer := range []Task{a, b} {
+		if !strings.Contains(got[0].Text, fmt.Sprintf("- %s %q: done", peer.Key, peer.Title)) {
+			t.Fatal(got[0].Text)
+		}
+	}
+	if again := start(); len(again) != 0 {
+		t.Fatalf("again %+v", again)
 	}
 }

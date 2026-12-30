@@ -1099,8 +1099,35 @@ function needsOwner(task: Task) {
   return isOpen(task) && (task.state === "needs_input" || !!pendingDecision(task));
 }
 
+function chatRecovering(task: Task) {
+  return task.recovering && !task.pause && ["queued", "running", "reviewing"].includes(task.state) && !needsOwner(task);
+}
+
+function chatCounts(tasks: Task[]) {
+  const counts = new Map<string, number>();
+  for (const task of tasks) {
+    const label = needsOwner(task) ? "need you" : task.pause ? "paused" : chatRecovering(task) ? "recovering" :
+      taskLook(task.state).live ? "running" : taskLook(task.state).label.toLowerCase();
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  const order = ["need you", "failed", "recovering", "running", "queued", "paused", "todo", "done", "canceled"];
+  return [...counts].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
+}
+
+function ChatTaskCounts({ counts }: { counts: [string, number][] }) {
+  return (
+    <span className="tk-chat-counts">
+      {counts.map(([label, count]) => (
+        <span key={label} className={cn(label === "need you" && "tone-amber", label === "failed" && "tone-red",
+          label === "recovering" && "tone-accent")}>{count} {label}</span>
+      ))}
+    </span>
+  );
+}
+
 function ChatTaskStatus({ task }: { task: Task }) {
   if (needsOwner(task)) return <TaskBadge state="needs_input" />;
+  if (chatRecovering(task)) return <TaskBadge state="running" label="Recovering" />;
   const paused = task.pause ? (task.pause.state === "paused" ? "Paused" : "Pausing") : undefined;
   return <TaskBadge state={task.state} label={paused} />;
 }
@@ -1116,6 +1143,8 @@ function ChatTaskPicker({ tasks, selected, onPick }: {
   const active = tasks.filter(isOpen);
   const finished = tasks.filter((task) => !isOpen(task));
   const waiting = active.filter(needsOwner).length;
+  const counts = tasks.length >= 3 ? chatCounts(tasks) : [];
+  const summary = counts.map(([label, count]) => count + " " + label).join(" · ");
   const item = (task: Task) => (
     <MenuItem
       key={task.id}
@@ -1141,7 +1170,8 @@ function ChatTaskPicker({ tasks, selected, onPick }: {
         ref={anchor}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={tasks.length + " tasks in this chat" + (waiting ? ", " + waiting + " awaiting your input" : "")}
+        data-tip={summary || undefined}
+        aria-label={tasks.length + " tasks in this chat" + (summary ? ", " + summary : waiting ? ", " + waiting + " awaiting your input" : "")}
         onClick={() => {
           setExpanded(!isOpen(selected));
           setOpen(!open);
@@ -1149,10 +1179,12 @@ function ChatTaskPicker({ tasks, selected, onPick }: {
       >
         <Ic name="workflow" size={16} />
         <span>{tasks.length}<span className="tk-chat-unit"> Tasks</span></span>
+        {!!counts.length && counts.length <= 4 && <ChatTaskCounts counts={counts} />}
         {waiting > 0 && !needsOwner(selected) && <Ic name="circle-alert" size={14} className="tone-amber" />}
         <Ic name="chevron-down" size={14} />
       </button>
       <Menu anchorRef={anchor} open={open} onClose={() => setOpen(false)} className="tk-chat-menu" width="min(430px, 100vw - 16px)">
+        {open && !!counts.length && <ChatTaskCounts counts={counts} />}
         {open && active.map(item)}
         {!!finished.length && (
           <>

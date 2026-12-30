@@ -659,7 +659,7 @@ func (s *Service) runLocalNodeAttempt(
 	// worktree, and never touch unrelated owner edits.
 	settings, _ := s.loadOrDefaultSettings(runCtx, scope)
 	inputRefs := collectInputCandidateRefs(taskSnapshot, node)
-	if taskSnapshot.RepairPending && node.Kind == "work" && node.CandidateRef != "" {
+	if taskSnapshot.repairingStep(node.ID) && node.Kind == "work" && node.CandidateRef != "" {
 		inputRefs = append([]string{node.CandidateRef}, inputRefs...)
 	}
 	if node.ResumeRef != "" && taskSnapshot.Workspace != "" && !strings.HasPrefix(node.ResumeRef, "nogit-") && !strings.Contains(node.ResumeRef, "-dirty-") {
@@ -1779,7 +1779,7 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 		dispatchNext, _ = s.finishTask(ctx, &task, nodeID, status.CandidateRef, stages, &events, now)
 
 	case "answered":
-		task.finishAnswer(&task.Plan.Nodes[nIdx], att, status, &events, now)
+		task.finishAnswer(&task.Plan.Nodes[nIdx], att, status, stages, &events, now)
 		dispatchNext, _ = s.finishTask(ctx, &task, nodeID, "", stages, &events, now)
 
 	case "uncertain":

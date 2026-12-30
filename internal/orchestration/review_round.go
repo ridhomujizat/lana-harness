@@ -48,6 +48,15 @@ func (t *Task) askReviewOwner(n *PlanNode, a *Attempt, stages []Stage, now time.
 }
 
 func (t *Task) queueRepair(n *PlanNode, stages []Stage, now time.Time) bool {
+	idx, issues := t.repairTarget(n)
+	if idx < 0 {
+		return false
+	}
+	t.beginRepair(n, idx, issues, stages, now)
+	return true
+}
+
+func (t *Task) repairTarget(n *PlanNode) (int, []string) {
 	target := ""
 	var issues []string
 	for i := len(t.Attempts) - 1; i >= 0; i-- {
@@ -87,9 +96,10 @@ func (t *Task) queueRepair(n *PlanNode, stages []Stage, now time.Time) bool {
 			idx = i
 		}
 	}
-	if idx < 0 {
-		return false
-	}
+	return idx, issues
+}
+
+func (t *Task) beginRepair(n *PlanNode, idx int, issues []string, stages []Stage, now time.Time) {
 	w := &t.Plan.Nodes[idx]
 	w.ScopePaths = repairScope(t.Plan, *w)
 	InvalidateEvidenceForNode(t, w.ID, now)
@@ -104,7 +114,6 @@ func (t *Task) queueRepair(n *PlanNode, stages []Stage, now time.Time) bool {
 	t.State = TaskQueued
 	t.Reason = ""
 	t.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
-	return true
 }
 
 // leaveRepairFor ends the repair when the owner writes new work for a step that
@@ -128,7 +137,7 @@ func (t *Task) leaveRepairFor(stepIDs []string) {
 	}
 }
 
-// maxAutoReviews is how often Lana reviews a Project result by itself.
+// maxAutoReviews is the base allowance before a new finding needs a Lead plan.
 const maxAutoReviews = 2
 
 // reviewsUsed reports whether the next review is for the owner to ask. Each
@@ -223,6 +232,7 @@ func (s *Service) finishReview(ctx context.Context, t *Task, nIdx int, a *Attemp
 		failed = failed || d.Status == "not_met"
 	}
 	var verification []string
+	reviewed := false
 	returned := false
 	if !failed {
 		result, err := parseReview(rawSummary, t.DoneWhen)
@@ -245,6 +255,7 @@ func (s *Service) finishReview(ctx context.Context, t *Task, nIdx int, a *Attemp
 			return false, false
 		}
 		n.RetryCount = 0
+		reviewed = true
 		t.ReviewRound++
 		for _, r := range result.Results {
 			for i := range t.DoneWhen {
@@ -272,6 +283,9 @@ func (s *Service) finishReview(ctx context.Context, t *Task, nIdx int, a *Attemp
 		needsOwner = needsOwner || d.Status == "needs_owner"
 	}
 	if failed || len(t.blockers()) > 0 {
+		if t.project() && t.ReviewRound >= maxProgressReviews && t.reviewsUsed() {
+			return stop("The repair limit was reached.")
+		}
 		if reason := rejectedEvidenceReason(t); reason != "" && t.rejectEvidence(nIdx, a, reason, settings, stages, now, events) {
 			if t.State != TaskNeedsInput {
 				t.RepairCount++
@@ -281,6 +295,9 @@ func (s *Service) finishReview(ctx context.Context, t *Task, nIdx int, a *Attemp
 		if returned {
 			return stop("A fixed finding returned.")
 		}
+		if reviewed && t.reviewsUsed() && s.planReviewRepair(ctx, t, nIdx, a, settings, stages, events, now) {
+			return false, true
+		}
 		if t.RepairCount >= t.ReviewLimit-1 || t.reviewsUsed() || !t.queueRepair(n, stages, now) {
 			return stop("The repair limit was reached.")
 		}
@@ -288,8 +305,9 @@ func (s *Service) finishReview(ctx context.Context, t *Task, nIdx int, a *Attemp
 	}
 	if len(verification) > 0 {
 		reason := RedactSensitive("What evidence can confirm the following?\n" + strings.Join(verification, "\n"))
-		canAskLead := !needsOwner && t.project() && t.leadAnswers(settings) && !t.reviewsUsed()
+		canAskLead := !needsOwner && t.project() && t.leadAnswers(settings) && t.ReviewRound < maxProgressReviews
 		if canAskLead && s.askVerificationLead(ctx, t, n, a, reason, events, now) {
+			t.ReviewLimit = max(t.ReviewLimit, t.ReviewRound+1)
 			return false, true
 		}
 		t.askReviewOwner(n, a, stages, now, "done_when_owner", reason, "retry", "cancel")
@@ -337,7 +355,7 @@ func (s *Service) resolveDoneWhen(ctx context.Context, t *Task, d *Decision, act
 		n.RetryCount = 0
 		n.resetStrategy()
 		if d.Kind == "review_not_converging" {
-			t.ReviewLimit = t.RepairCount + 2
+			t.ReviewLimit = max(t.ReviewRound+1, t.RepairCount+2)
 			before := ancestorNodes(t.Plan, n.ID)
 			if slices.ContainsFunc(t.Plan.Nodes, func(w PlanNode) bool { return w.Kind == "work" && w.State == NodePending && before[w.ID] }) {
 				// The plan changed since the question. The changed step runs as it is now written.
