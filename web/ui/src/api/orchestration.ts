@@ -846,6 +846,7 @@ const DECISION_TITLE: Record<string, string> = {
   resolve_candidate_conflict: "Two steps changed the same lines",
   resume_after_sign_in: "Sign in to continue",
   worker_question: "A step has a question",
+  verify_candidate: "Review needs evidence",
   stage_assignment: "Who does this work?",
   plan_change: "Change the plan?",
   allow_external: "Act outside the project?",

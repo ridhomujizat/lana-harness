@@ -1226,7 +1226,8 @@ export function activityRows(events: TaskEvent[], task: Task): ActivityRow[] {
     const id = event.attempt_id;
     const attempt = id ? attempts.get(id) : undefined;
     const node = event.node_id || attempt?.node_id;
-    const phase = event.type === "review.checks" || event.type === "review.blocked" ||
+    const verification = event.type === "question.asked" && node && reviews.has(node);
+    const phase = verification || event.type === "review.checks" || event.type === "review.blocked" ||
       (node && reviews.has(node) && /^attempt\.(started|completed|failed)$/.test(event.type));
     if (!id || !phase) {
       rows.set(event.id, event);
@@ -1242,7 +1243,8 @@ export function activityRows(events: TaskEvent[], task: Task): ActivityRow[] {
     const retried = phases[0]?.attempt_id !== id;
     const round = !unreadable && event.review_round ? " " + event.review_round : "";
     let message = event.message;
-    if (unreadable) message = "Could not read the review";
+    if (verification) message = "Review asked the lead to check evidence";
+    else if (unreadable) message = "Could not read the review";
     else if (event.type === "review.blocked") message = "Review" + round + (event.detail ? " blocked" : " requested changes");
     else if (event.type === "review.checks") message = "Running review checks";
     const row = {

@@ -19,10 +19,11 @@ const askBlock = "I set up the table.\n```lana-question\n" + `{"question":"Which
 // worker beside it.
 type asker struct {
 	*Service
-	scope Scope
-	mu    sync.Mutex
-	runs  map[string][]ExecutionRequest
-	lead  func(ExecutionRequest) (ExecutionStatus, error)
+	scope  Scope
+	mu     sync.Mutex
+	runs   map[string][]ExecutionRequest
+	review func(ExecutionRequest, int) string
+	lead   func(ExecutionRequest) (ExecutionStatus, error)
 	// ask is what the worker says in its run number n, from 1. Empty: it works.
 	ask func(n int) string
 }
@@ -64,8 +65,11 @@ func newAsker(t *testing.T, ask func(int) string, lead string) *asker {
 		return ExecutionStatus{State: "completed", Summary: "done"}, os.WriteFile(filepath.Join(r.WorktreePath, r.NodeID+".txt"), []byte("x"), 0o600)
 	}))
 	reg.Register(newFakeAdapter("lead", fullCaps(false), func(_ context.Context, r ExecutionRequest) (ExecutionStatus, error) {
-		a.note(r)
+		count := a.note(r)
 		if r.Role == RoleReviewer {
+			if a.review != nil {
+				return ExecutionStatus{State: "completed", Summary: a.review(r, count)}, nil
+			}
 			var ids []reviewItem
 			task, _ := a.GetTask(context.Background(), a.scope, r.TaskID)
 			for _, d := range task.DoneWhen {
