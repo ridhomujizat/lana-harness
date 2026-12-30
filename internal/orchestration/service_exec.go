@@ -1063,14 +1063,14 @@ func (s *Service) verifyAndCompleteAttempt(
 					outOfScope = s.withoutInheritedFiles(bgCtx, scope, taskID, node, alloc, workDir, outOfScope)
 				}
 				if len(outOfScope) > 0 && status.confirmed && alloc.TaskOwned && s.leaveOut(bgCtx, scope, taskID, node, alloc, workDir, origBaseRef, outOfScope, &status) {
-					status.accept("Lana left out " + strings.Join(outOfScope, ", ") + ", which is outside the files of this step")
+					status.accept("Lana left out " + limitedPathList(outOfScope) + ", which is outside the files of this step")
 				} else if len(outOfScope) > 0 && status.confirmed {
 					// The action stays done, but these files do not go into the project.
 					status.CandidateRef, status.ChangedFiles = cmp.Or(origBaseRef, status.CandidateRef), nil
-					status.accept("Lana left out its files, because it changed " + strings.Join(outOfScope, ", "))
+					status.accept("Lana left out its files, because it changed " + limitedPathList(outOfScope))
 				} else if len(outOfScope) > 0 {
 					status.State = "failed"
-					status.Error = fmt.Sprintf("out-of-scope edits detected: %s", strings.Join(outOfScope, ", "))
+					status.Error = fmt.Sprintf("out-of-scope edits detected: %s", limitedPathList(outOfScope))
 				}
 			}
 		} else if node.Kind == "review" {
@@ -3332,6 +3332,16 @@ func (s *Service) leaveOut(ctx context.Context, scope Scope, taskID string, node
 	}
 	status.CandidateRef, status.ChangedFiles = sha, changed
 	return true
+}
+
+// limitedPathList names at most 10 paths and counts the rest. The full list
+// stays in the attempt's changed_files.
+func limitedPathList(paths []string) string {
+	const max = 10
+	if len(paths) <= max {
+		return strings.Join(paths, ", ")
+	}
+	return strings.Join(paths[:max], ", ") + fmt.Sprintf(", and %d more", len(paths)-max)
 }
 
 // collectInputCandidateRefs collects distinct candidate commits/branches from

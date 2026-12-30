@@ -9,6 +9,7 @@ import type { ActionInput, Task, TaskAction, TaskArtifact, TaskAttempt, TaskEven
 import { useLiveDeviceName } from "../api/devices";
 import { Badge, Button, IconButton, cn, Menu, MenuItem, MenuSeparator, Progress, Seg, Tabs, Textarea } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
+import { DecisionText, ERROR_FOLD } from "./decision-text";
 import { taskErrorText } from "./task-feed";
 import type { TaskFeed } from "./task-feed";
 import { NodeStatus, StepList, TaskBadge, TaskGraph, useGraphMemory } from "./task-graph";
@@ -499,7 +500,7 @@ function TaskDetailContent(props: TaskDetailProps) {
                       <div className="tk-graph-foot">
                         <div className="tk-graph-foot-text">
                           {summary.title ? <b>{summary.title}</b> : null}
-                          {summary.detail ? <span>{summary.detail}</span> : null}
+                          {summary.detail ? <DecisionText text={summary.detail} {...ERROR_FOLD} /> : null}
                         </div>
                         <Button size="sm" icon="activity" onClick={() => onTab("activity")}>
                           Activity
@@ -797,7 +798,7 @@ function Overview({
                       <StatusGlyph glyph={state.glyph} size={16} />
                       <span className="tk-ov-step-text">
                         <b>{group.title}</b>
-                        <span>{groupCount(group) + " · " + groupLine(task, group)}</span>
+                        <span className="tk-clamp-2">{groupCount(group) + " · " + groupLine(task, group)}</span>
                       </span>
                       <Badge tone={state.tone} className="tk-badge">
                         {state.label}
@@ -820,7 +821,7 @@ function Overview({
                     <StatusGlyph glyph={look.glyph} size={16} />
                     <span className="tk-ov-step-text">
                       <b>{node.title}</b>
-                      <span>{sub}</span>
+                      <span className="tk-clamp-2">{sub}</span>
                     </span>
                     <Badge tone={look.tone} className="tk-badge">
                       {look.label}
@@ -832,7 +833,7 @@ function Overview({
             })}
           </ul>
         ) : (
-          <p>{(task.state === "done" ? "" : now) || taskProgressText(task)}</p>
+          <p className="tk-clamp-2">{(task.state === "done" ? "" : now) || taskProgressText(task)}</p>
         )}
         <div className="tk-ov-acts">
           <Button size="sm" icon="workflow" onClick={() => onTab("graph")}>
@@ -1115,7 +1116,11 @@ function NodeDetail({
       </p>
       {question ? (
         <DecisionCard key={question.id} feed={feed} task={task} decision={question} labelOf={labelOf} />
-      ) : reason ? <p className="tk-note">{reason}</p> : null}
+      ) : reason ? (
+        <div className="tk-note">
+          <DecisionText text={reason} {...ERROR_FOLD} />
+        </div>
+      ) : null}
       {project && node.recovery !== attempt?.recovery ? <Recovery text={node.recovery} /> : null}
       {node.activity ? (
         <p className="tk-running">
@@ -1225,7 +1230,7 @@ function NodeDetail({
           <ul className="tk-answered">
             {answered.map((d) => (
               <li key={d.id}>
-                <p className="tk-question">{d.reason}</p>
+                <DecisionText text={d.reason} {...ERROR_FOLD} />
                 <p className="tk-question">
                   <b>{d.actor}</b>: {d.response}
                 </p>
@@ -1357,7 +1362,11 @@ function Activity({
                       <b className="tk-activity-text">{view.title}</b>
                       {when ? <time className="tk-tl-time">{when}</time> : null}
                     </div>
-                    {sub ? <span className="tk-tl-sub">{sub}</span> : null}
+                    {sub ? (
+                      <div className="tk-tl-sub">
+                        {view.detail ? <DecisionText text={sub} {...ERROR_FOLD} /> : sub}
+                      </div>
+                    ) : null}
                   </div>
                 </li>
               );

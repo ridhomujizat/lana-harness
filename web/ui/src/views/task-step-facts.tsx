@@ -5,7 +5,8 @@ import type { Task, TaskArtifact, TaskAttempt, TaskNode, TaskScope } from "../ap
 import { Badge, Button } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { dateTimeOf, nodeLook, plainReason, summaryText } from "./task-model";
-import { StatusGlyph } from "./task-parts";
+import { DecisionText, ERROR_FOLD } from "./decision-text";
+import { InlineError, StatusGlyph } from "./task-parts";
 import { canPreview, earlierVersions, failureText, progressWords, shortDigest, versionName } from "./task-plan-model";
 import "../styles/pages/task-plan.css";
 
@@ -144,10 +145,10 @@ export function ArtifactList({ title, items, ...row }: ArtifactProps & { title: 
 export function Recovery({ text }: { text?: string }) {
   if (!text) return null;
   return (
-    <p className="tk-recovery">
+    <div className="tk-recovery">
       <Ic name="history" size={14} />
-      <span>{plainReason(summaryText(text))}</span>
-    </p>
+      <DecisionText text={plainReason(summaryText(text))} {...ERROR_FOLD} />
+    </div>
   );
 }
 
@@ -187,7 +188,7 @@ export function AttemptFacts({ task, attempt }: { task: Task; attempt: TaskAttem
   const source = (id: string) => task.plan.nodes.find((n) => n.id === id)?.title ?? "";
   return (
     <div className="tk-attempt-facts">
-      {failure ? <p className="tk-error"><Ic name="circle-alert" size={14} /><span>{failure}</span></p> : null}
+      {failure ? <InlineError>{failure}</InlineError> : null}
       <Recovery text={attempt.recovery} />
       {assignmentLines(attempt).map((line) => (
         <p key={line} className="tk-attempt-line tk-muted">{line}</p>

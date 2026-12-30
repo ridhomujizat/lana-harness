@@ -83,7 +83,10 @@
 .tk-error > .i,
 .tk-stale > .i,
 .tk-running > .i { flex: none; margin-top: 2px; }
-.tk-error > span { min-width: 0; overflow-wrap: anywhere; }
+.tk-error > span,
+.tk-error > .tk-decision-text { min-width: 0; overflow-wrap: anywhere; }
+.tk-error > .tk-decision-text { flex: 1 1 auto; }
+.tk-error > .tk-decision-text p { color: inherit; }
 
 .tk-running {
   padding: 8px 10px;
@@ -99,6 +102,7 @@
   color: var(--text-2);
   font-size: var(--fs-sm);
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .tk-notice {
@@ -378,8 +382,7 @@
   color: var(--text-3);
   font-size: var(--fs-xs);
   line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .tk-node-foot {
@@ -628,6 +631,8 @@
 
 .tk-graph-foot-text > b { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
 .tk-graph-foot-text > span { font-size: var(--fs-xs); color: var(--text-3); line-height: 1.4; }
+.tk-graph-foot-text > .tk-decision-text { min-width: 0; }
+.tk-graph-foot-text .tk-decision-text p { color: var(--text-3); font-size: var(--fs-xs); line-height: 1.4; }
 
 /* Maximized wide graph + activity split (WG) */
 .tk-graph-split {
@@ -787,6 +792,7 @@
 .tk-rows > .tk-check { flex-wrap: wrap; align-items: flex-start; }
 .tk-check > .tk-row-text { flex: 1 1 0; }
 .tk-clamp { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 6; }
+.tk-clamp-2 { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .tk-row-text > .tk-clamp { display: -webkit-box; -webkit-line-clamp: 2; }
 .tk-fold {
   display: inline-flex;
@@ -1038,7 +1044,8 @@
 .tk-question { white-space: pre-line; overflow-wrap: anywhere; }
 .tk-answered { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
 .tk-answered p { margin: 0; }
-.tk-answered p + p { margin-top: 2px; color: var(--text-2); }
+.tk-answered p + p,
+.tk-answered .tk-decision-text + p { margin-top: 2px; color: var(--text-2); }
 
 .tk-choices {
   display: flex;

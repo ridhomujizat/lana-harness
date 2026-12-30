@@ -606,3 +606,51 @@ describe("the laptop of a step", () => {
     __setDevicesForTest([]);
   });
 });
+
+describe("a long reason", () => {
+  const long = "a".repeat(95000);
+  const withReason = (on: string, reason: string) => {
+    const base = task();
+    return task({ plan: { ...base.plan, nodes: base.plan.nodes.map((n) => (n.id === on ? { ...n, reason } : n)) } });
+  };
+
+  it("folds the failure of a failed task and opens it again", () => {
+    const t = task({ state: "failed", reason: long });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const alert = screen.getByRole("alert");
+    expect(alert.querySelector(".is-folded")?.textContent).toHaveLength(95000);
+    fireEvent.click(within(alert).getByRole("button", { name: /^Show all 95,000 characters$/ }));
+    expect(alert.querySelector(".is-folded")).toBeNull();
+    fireEvent.click(within(alert).getByRole("button", { name: "Show less" }));
+    expect(alert.querySelector(".is-folded")?.textContent).toHaveLength(95000);
+  });
+
+  it("shows no fold button for a short failed task reason", () => {
+    const t = task({ state: "failed", reason: "The agent stopped." });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const alert = screen.getByRole("alert");
+    expect(alert.querySelector(".is-folded")).toBeNull();
+    expect(within(alert).queryByRole("button", { name: /^Show all/ })).toBeNull();
+  });
+
+  it("folds the reason of a step and opens it again", () => {
+    const t = withReason("query", long);
+    render(<Detail feed={feedOf([t])} task={t} />);
+    fireEvent.click(screen.getByRole("group", { name: /Graph of/ }).querySelector<HTMLElement>('[data-node="query"]')!);
+    const step = screen.getByRole("region", { name: "Step: Filtered query" });
+    expect(step.querySelector(".is-folded")?.textContent).toHaveLength(95000);
+    fireEvent.click(within(step).getByRole("button", { name: /^Show all 95,000 characters$/ }));
+    expect(step.querySelector(".is-folded")).toBeNull();
+    fireEvent.click(within(step).getByRole("button", { name: "Show less" }));
+    expect(step.querySelector(".is-folded")?.textContent).toHaveLength(95000);
+  });
+
+  it("shows no fold button for a short step reason", () => {
+    const t = withReason("query", "Stopped for a moment.");
+    render(<Detail feed={feedOf([t])} task={t} />);
+    fireEvent.click(screen.getByRole("group", { name: /Graph of/ }).querySelector<HTMLElement>('[data-node="query"]')!);
+    const step = screen.getByRole("region", { name: "Step: Filtered query" });
+    expect(step.querySelector(".is-folded")).toBeNull();
+    expect(within(step).queryByRole("button", { name: /^Show all/ })).toBeNull();
+  });
+});

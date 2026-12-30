@@ -14,7 +14,7 @@ import { Ic, LanaMark } from "../ui/icons";
 import { AgentAvatar } from "./agent-avatar";
 import { useAgentLabel } from "./agent-label";
 import { AgentLogo, hasAgentLogo } from "./agent-logo";
-import { DecisionText } from "./decision-text";
+import { DecisionText, ERROR_FOLD } from "./decision-text";
 import { ProviderLogo } from "./router/provider-logo";
 import { PROGRAM_TILES } from "./workbench-tiles";
 import { taskErrorText } from "./task-feed";
@@ -338,10 +338,10 @@ export function AgentMarks({
 
 export function InlineError({ children }: { children: ReactNode }) {
   return (
-    <p className="tk-error" role="alert">
+    <div className="tk-error" role="alert">
       <Ic name="circle-alert" size={14} />
-      <span>{children}</span>
-    </p>
+      {typeof children === "string" ? <DecisionText text={children} {...ERROR_FOLD} /> : <span>{children}</span>}
+    </div>
   );
 }
 
@@ -444,7 +444,7 @@ export function DecisionCard({
   return (
     <section className={cn("tk-decision", plain && "is-plain")} aria-label={"Decision: " + decision.title}>
       <h3>{heading}</h3>
-      {reason ? <p className="tk-decision-body">{reason}</p> : null}
+      {reason ? planApproval ? <p className="tk-decision-body">{reason}</p> : <DecisionText text={reason} {...ERROR_FOLD} /> : null}
       <DecisionText text={exact} />
       {uncommitted > 0 ? (
         <p className="tk-decision-quiet">
@@ -537,7 +537,7 @@ function QuestionCard({ feed, task, decision, plain }: { feed: TaskFeed; task: T
     <section className={cn("tk-decision", plain && "is-plain")} aria-label={"Decision: " + decision.title}>
       <h3>{decision.title}</h3>
       {step ? <p className="tk-decision-quiet">{step.title}</p> : null}
-      <p className="tk-question">{decision.reason}</p>
+      <DecisionText text={decision.reason} {...ERROR_FOLD} />
       {own ? (
         <div className="tk-choices">
           {decision.choices.map((choice, index) => (

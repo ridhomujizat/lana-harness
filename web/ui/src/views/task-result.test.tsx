@@ -198,6 +198,25 @@ describe("a result that needs the owner", () => {
     expect(screen.getByRole("heading", { name: "You have unsaved changes" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Save mine and add the result" })).toBeTruthy();
   });
+
+  it("folds a 95,000-character one-line reason and opens it again", () => {
+    const long = "a".repeat(95000);
+    const task = waiting({ reason: long });
+    const { container } = render(<DecisionCard feed={feedOf()} task={task} decision={task.decisions[0]!} />);
+    const folded = container.querySelector(".is-folded");
+    expect(folded?.textContent).toHaveLength(95000);
+    fireEvent.click(screen.getByRole("button", { name: /^Show all 95,000 characters$/ }));
+    expect(container.querySelector(".is-folded")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(container.querySelector(".is-folded")?.textContent).toHaveLength(95000);
+  });
+
+  it("shows no fold button for a short reason", () => {
+    const task = waiting({});
+    const { container } = render(<DecisionCard feed={feedOf()} task={task} decision={task.decisions[0]!} />);
+    expect(container.querySelector(".is-folded")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+  });
 });
 it("audit: show external terms on approval card",()=>{
   const reason="Approve this plan. These steps act outside the project, and your approval allows them: Publish the campaign to destination B";

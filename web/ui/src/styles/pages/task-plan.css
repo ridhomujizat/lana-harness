@@ -109,7 +109,10 @@
 .tk-steplinks .tk-steplink-state { flex: none; font-size: var(--fs-xs); }
 .tk-recovery { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-sm); line-height: 1.45; }
 .tk-recovery > .i { flex: none; margin-top: 3px; }
-.tk-recovery > span { min-width: 0; overflow-wrap: anywhere; }
+.tk-recovery > span,
+.tk-recovery > .tk-decision-text { min-width: 0; overflow-wrap: anywhere; }
+.tk-recovery > .tk-decision-text { flex: 1 1 auto; }
+.tk-recovery > .tk-decision-text p { color: inherit; }
 .tk-attempt-facts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .tk-attempt-facts:empty { display: none; }
 .tk-attempt-line { margin: 0; font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }

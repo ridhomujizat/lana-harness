@@ -899,12 +899,7 @@ export function ApplyBoardDialog({
           ))}
         </>
       )}
-      {error ? (
-        <p className="tk-error" role="alert">
-          <Ic name="circle-alert" size={14} />
-          <span>{error}</span>
-        </p>
-      ) : null}
+      {error ? <InlineError>{error}</InlineError> : null}
     </Modal>
   );
 }
