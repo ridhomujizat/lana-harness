@@ -248,24 +248,6 @@
   white-space: nowrap;
 }
 
-.wb-restored-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: var(--r-full);
-  background: #24323a;
-  color: #a9cfdf;
-  font-size: var(--fs-2xs);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-:root:not([data-theme="dark"]) .wb-restored-chip {
-  background: #e4eef2;
-  color: #31657a;
-}
-
 /* ---------------------------------------------------------------- */
 /* Main: tabs + workspace                                           */
 /* ---------------------------------------------------------------- */
@@ -534,10 +516,6 @@
   color: var(--wb-term-dim);
   font-size: var(--fs-xs);
   font-weight: 500;
-}
-
-.wb-pane-state-working {
-  color: #7fd39a;
 }
 
 .wb-pane-state-blocked,
@@ -1333,10 +1311,6 @@
 
 .wb-pane-state {
   font-weight: 500;
-}
-
-:root:not([data-theme="dark"]) .wb-pane-state-working {
-  color: #2f8a4e;
 }
 
 :root:not([data-theme="dark"]) .wb-pane-state-blocked,
@@ -2970,18 +2944,10 @@ body:has(.wb-tabbar) .wbg-panel.wbg-sheet {
   font-size: var(--fs-2xs);
 }
 
-.wb-phone-state.wb-pane-state-working {
-  color: #7fd39a;
-}
-
 .wb-phone-state.wb-pane-state-blocked,
 .wb-phone-state.wb-pane-state-exited {
   background: var(--amber-soft);
   color: #f0a860;
-}
-
-:root:not([data-theme="dark"]) .wb-phone-state.wb-pane-state-working {
-  color: #2f8a4e;
 }
 
 :root:not([data-theme="dark"]) .wb-phone-state.wb-pane-state-blocked,

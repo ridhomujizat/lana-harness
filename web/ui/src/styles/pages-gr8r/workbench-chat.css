@@ -1530,19 +1530,19 @@
   font-size: var(--fs-xs);
 }
 
-.wbc-mode.tone-amber > span {
+.wbc-mode.tone-amber > :is(span, .i:first-child) {
   color: var(--amber);
 }
 
-.wbc-mode.tone-blue > span {
+.wbc-mode.tone-blue > :is(span, .i:first-child) {
   color: var(--blue);
 }
 
-.wbc-mode.tone-green > span {
+.wbc-mode.tone-green > :is(span, .i:first-child) {
   color: var(--green);
 }
 
-.wbc-mode.tone-red > span {
+.wbc-mode.tone-red > :is(span, .i:first-child) {
   color: var(--red);
 }
 
@@ -1636,12 +1636,25 @@
   gap: 2px;
 }
 
+.wbc-pop-label > .i {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+
+/* The mode icons are solid, like the ones in the terminal. */
+.wbc-pop-label > .i,
+.wbc-mode > .i:first-child {
+  fill: currentColor;
+}
+
 .wbc-pop-label {
   font-size: var(--fs-sm);
   font-weight: 500;
 }
 
 .wbc-pop-desc {
+  white-space: normal;
   color: var(--text-3);
   font-size: var(--fs-xs);
 }

@@ -13,7 +13,6 @@ const KEY_LABELS: Record<string, string> = {
   down: "↓",
   left: "←",
   right: "→",
-  "^C": "⌃C",
 };
 
 const KEY_ARIA: Record<string, string> = {

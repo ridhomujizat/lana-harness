@@ -81,6 +81,8 @@ vi.mock("./workbench-git-state", async () => {
   const React = await import("react");
   return {
     WbGitContext: React.createContext(null),
+    WbPanelButtonsContext: React.createContext(null),
+    PanelButtons: () => null,
     useWbGit: () => null,
     useWorkbenchGit: () => ({
       context: null,
@@ -253,7 +255,7 @@ describe("TermKeyBar", () => {
     );
     expect(container.querySelector(".wb-keybar.is-pane")).not.toBeNull();
     const buttons = container.querySelectorAll(".wb-keybar-keys button");
-    expect(Array.from(buttons).map((b) => b.textContent)).toEqual(["esc", "tab", "ctrl", "⌃C", "↑", "↓", "←", "→", "/"]);
+    expect(Array.from(buttons).map((b) => b.textContent)).toEqual(["esc", "tab", "ctrl", "^C", "↑", "↓", "←", "→", "/"]);
     fireEvent.click(buttons[2]!);
     expect(onKey).toHaveBeenCalledWith("ctrl");
     expect(buttons[2]!.className).toContain("is-on");

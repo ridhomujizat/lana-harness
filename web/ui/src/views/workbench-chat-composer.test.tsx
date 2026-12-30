@@ -82,16 +82,16 @@ describe("Composer (Codex model picker)", () => {
       </ChatAgentContext.Provider>,
     );
 
-    const modeBtn = screen.getByRole("button", { name: /⏸ ask/ });
+    const modeBtn = screen.getByRole("button", { name: /^ask/ });
     fireEvent.click(modeBtn);
-    expect(screen.getByText("⏸ Plan mode")).toBeTruthy();
-    expect(screen.getByText("⏵⏵ Approve for me")).toBeTruthy();
-    expect(screen.getByText("⏸ Read only")).toBeTruthy();
-    expect(screen.getByText("⏵⏵ Full access")).toBeTruthy();
+    expect(screen.getByText("Plan mode")).toBeTruthy();
+    expect(screen.getByText("Approve for me")).toBeTruthy();
+    expect(screen.getByText("Read only")).toBeTruthy();
+    expect(screen.getByText("Full access")).toBeTruthy();
 
-    fireEvent.click(screen.getByText("⏵⏵ Approve for me"));
+    fireEvent.click(screen.getByText("Approve for me"));
     expect(chat.chatMode).toHaveBeenCalledWith("s1", "auto", undefined);
-    expect(screen.getByRole("button", { name: /⏵⏵ auto/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^auto/ })).toBeTruthy();
   });
 });
 

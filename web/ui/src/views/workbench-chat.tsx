@@ -1419,8 +1419,8 @@ export function ChatPane(props: ChatPaneProps) {
                 </button>
               </>
             ) : working
-              ? agent.name + " is working: new messages join its queue · ■ = Esc"
-              : "Enter to send · ⇧Enter new line · Esc to stop — typed into the same " + agent.command + " terminal"}
+              ? agent.name + " is working: new messages join its queue · Esc stops it"
+              : "Enter to send · Shift+Enter new line · Esc to stop — typed into the same " + agent.command + " terminal"}
           </div>
         ) : null}
       </div>

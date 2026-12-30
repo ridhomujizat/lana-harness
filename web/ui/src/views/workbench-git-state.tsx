@@ -39,6 +39,22 @@ export interface WbGitContextValue {
 
 export const WbGitContext = createContext<WbGitContextValue | null>(null);
 
+/* The Tasks, Files and Changes buttons, for the header of the focused pane;
+   null while the panel is open. Its own context, so a new count renders the
+   buttons only and not every pane. */
+export const WbPanelButtonsContext = createContext<ReactNode>(null);
+
+export function PanelButtons() {
+  const buttons = useContext(WbPanelButtonsContext);
+  if (!buttons) return null;
+  return (
+    <>
+      {buttons}
+      <i className="wb-pane-tools-sep" aria-hidden="true" />
+    </>
+  );
+}
+
 export function useWbGit(): WbGitContextValue | null {
   return useContext(WbGitContext);
 }
@@ -84,7 +100,7 @@ function TasksToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
       data-tip={"Tasks" + (count ? " · " + count : "")}
       onClick={onToggle}
     >
-      <Ic name="waypoints" size={16} />
+      <Ic name="waypoints" size={14} />
       <TasksBadge {...tasks} />
     </button>
   );
@@ -574,7 +590,7 @@ export function useWorkbenchGit({
         data-tip="Files ⇧⌘E"
         onClick={() => toggle("files")}
       >
-        <Ic name="files" size={16} />
+        <Ic name="files" size={14} />
       </button>
       <button
         type="button"
@@ -584,7 +600,7 @@ export function useWorkbenchGit({
         data-tip={"Changes ⇧⌘G" + (count ? " · " + count + " changed" + (shown ? " · " + shown.branch : "") : "")}
         onClick={() => toggle("changes")}
       >
-        <Ic name="git-compare" size={16} />
+        <Ic name="git-compare" size={14} />
         {count ? <span className="wbg-badge">{count}</span> : null}
       </button>
     </span>

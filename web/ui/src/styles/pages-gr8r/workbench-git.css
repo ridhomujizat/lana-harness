@@ -5,13 +5,6 @@
 /* Changes button in the tab strip (REQ-WG-060)                        */
 /* ------------------------------------------------------------------ */
 
-.wbg-toggle-sep {
-  width: 1px;
-  height: 16px;
-  margin: 0 2px 0 6px;
-  background: var(--border);
-}
-
 .wbg-toggle {
   display: inline-flex;
   flex: none;
@@ -1751,8 +1744,7 @@ html:not([data-shell="macos-app"]) .wb-page.wbg-open .wb-acc-btn > span:last-chi
   display: none;
 }
 
-.wb-tabs > .wbg-toggle,
-.wb-tabs > .wbg-toggle-sep {
+.wb-tabs > .wbg-toggle {
   flex: none;
 }
 
@@ -2498,8 +2490,8 @@ body.wb-resizing-col * {
 }
 
 /* Many panes side by side (owner, 2026-12-16): the header gives its room to
-   the folder and the branch. Under 680 px the state is its bare dot, Restored
-   a round icon and the account a quiet icon button like the pane tools; each
+   the folder and the branch. Under 680 px the state is its bare dot and the
+   account a quiet icon button like the pane tools; each
    keeps its text in the tooltip. Under 420 px the account loses its chevron. */
 .wb-pane-head > .wb-pane-account {
   flex: 0 1 auto;
@@ -2514,15 +2506,6 @@ body.wb-resizing-col * {
     font-size: 0;
   }
 
-  .wb-pane-head > .wb-restored-chip {
-    display: inline-grid;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    padding: 0;
-  }
-
-  .wb-pane-head > .wb-restored-chip > .wb-restored-text,
   .wb-pane-head > .wb-pane-account > .wb-pane-account-name {
     display: none;
   }
@@ -3183,41 +3166,18 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   flex: none;
   align-items: center;
   gap: 2px;
-  height: 28px;
-  padding: 2px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-sm);
-  background: transparent;
 }
 
-.wb-tabs > .wbg-toggle-pair {
-  flex: none;
-}
-
-.wbg-toggle-seg {
+/* In the pane header they look like the other pane tools; a count makes the
+   button wider. */
+.wb-pane-tools .wbg-toggle-seg {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--r-xs);
-  background: transparent;
-  color: var(--text-3);
-  font: inherit;
-  font-size: var(--fs-sm);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.wbg-toggle-seg:hover {
-  background: var(--wb-btn-hover);
-  color: var(--text);
-}
-
-.wbg-toggle-seg.is-on {
-  background: var(--surface-3);
-  color: var(--text);
+  justify-content: center;
+  gap: 4px;
+  width: auto;
+  min-width: 24px;
+  padding: 0 4px;
 }
 
 .wbg-toggle-seg > .i {

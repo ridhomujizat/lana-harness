@@ -103,8 +103,6 @@ export function dropDoubles(layout: WbLayout): WbLayout {
 
 export class WorkbenchStore {
   state: StoreState = EMPTY_STATE;
-  /* When each session started working, as this page saw it. */
-  readonly workingSince = new Map<string, number>();
   /* Every session this page has seen in the layout: a closed one is never
      placed again, even while its kill is in flight. */
   readonly everPlaced = new Set<string>();
@@ -284,7 +282,6 @@ export class WorkbenchStore {
           this.show(where ? removeSession(this.leaveFocus(this.doc, id), id) : this.doc, sessions);
           if (where && !this.device) this.save();
           this.forget(id);
-          this.workingSince.delete(id);
           this.onSession(before, undefined, id, this);
           return;
         }
@@ -298,8 +295,6 @@ export class WorkbenchStore {
             }, PLACE_MS)
           );
         }
-        if (after.state !== "working") this.workingSince.delete(id);
-        else if (before && before.state !== "working") this.workingSince.set(id, Date.now());
         this.onSession(before, after, id, this);
         this.putSession(after);
       },

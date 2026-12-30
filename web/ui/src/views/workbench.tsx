@@ -24,7 +24,6 @@ import {
   activeTab as pickTab,
   addSpace,
   addTab,
-  age,
   closeTab,
   focusPane,
   agentFinished,
@@ -77,7 +76,7 @@ import { markAgentStarting, startingAgent, usePaneChat, useStartingAgent, useSta
 import { WbDeviceContext, useWbDevice, wbKey } from "./workbench-device";
 import { WorkbenchHub, storeState, type Sessions, type SessionChange, type WorkbenchStore } from "./workbench-store";
 import { parentDir } from "./workbench-git-hooks";
-import { WbGitContext, useWbGit, useWorkbenchGit } from "./workbench-git-state";
+import { PanelButtons, WbGitContext, WbPanelButtonsContext, useWbGit, useWorkbenchGit } from "./workbench-git-state";
 import { baseName, isUnder, repoDisplay } from "./workbench-git-model";
 import { ProgramTile, TabTiles, programKey } from "./workbench-tile";
 import { WorkbenchUsageButton, WorkbenchUsagePanel } from "./workbench-usage";
@@ -176,22 +175,6 @@ function LanaChip({ session, compact }: { session?: WorkbenchSession; compact?: 
         {agent[0]?.toUpperCase()}
       </span>
       {compact ? null : <span>{task ? agent + " · " + task : agent}</span>}
-    </span>
-  );
-}
-
-/* Spec 60 REQ-WR-041: the session came back after a restart. */
-function RestoredChip({ session }: { session?: WorkbenchSession }) {
-  if (!session?.restored || session.state === "exited") return null;
-  const tip = session.resume_pending && session.resumed_agent
-    ? "Restored after restart · " + session.resumed_agent + " resumes when you open this pane"
-    : session.resumed_agent
-      ? "Restored after restart · resumed " + session.resumed_agent
-      : "Restored after restart";
-  return (
-    <span className="wb-restored-chip" data-tip={tip} aria-label={tip}>
-      <Ic name="history" size={12} />
-      <span className="wb-restored-text">Restored</span>
     </span>
   );
 }
@@ -311,7 +294,6 @@ interface PaneActions {
   accountOf: (session: WorkbenchSession | undefined) => PaneAccount | null;
   onAccounts: (id: string, anchor: HTMLElement) => void;
   /* When the pane started working, if this page saw it start. */
-  workingSince: (id: string) => number | undefined;
 }
 
 /* The account chip of a pane: the account's short name ("Account" when it
@@ -322,14 +304,17 @@ interface PaneAccount {
 }
 
 /* One state pill: "Working · 4m", "Needs you", "Done", "Idle", "Exited 1". */
-function paneStateText(status: Status, session: WorkbenchSession | undefined, since: number | undefined): string {
-  if (status === "blocked") return "Needs you";
-  if (status === "exited") return "Exited" + (session?.exit_code ? " " + session.exit_code : "");
-  if (status === "working") {
-    const took = since ? age(new Date(since).toISOString()) : "";
-    return took ? "Working · " + took : "Working";
-  }
-  return STATUS_LABEL[status];
+/* A pane says its state only when the owner must know it: it waits for an
+   answer or it ended. The tab and the list show the rest (owner, 2026-12-30). */
+function PaneState({ status, session, phone }: { status: Status; session?: WorkbenchSession; phone?: boolean }) {
+  if (status !== "blocked" && status !== "exited") return null;
+  const text = status === "blocked" ? "Needs you" : "Exited" + (session?.exit_code ? " " + session.exit_code : "");
+  return (
+    <span className={"wb-pane-state wb-pane-state-" + status + (phone ? " wb-phone-state" : "")} data-tip-compact={text}>
+      <StatusDot status={status} quiet />
+      {text}
+    </span>
+  );
 }
 
 /* Spec 66 REQ-WG-078: drag a pane by its header icon onto another pane of the
@@ -587,12 +572,8 @@ function PaneView({
             <span>shared with {git.describe(shared[0] ?? "")}</span>
           </button>
         ) : null}
-        <span className={"wb-pane-state wb-pane-state-" + status} data-tip-compact={paneStateText(status, session, actions.workingSince(id))}>
-          <StatusDot status={status} quiet />
-          {paneStateText(status, session, actions.workingSince(id))}
-        </span>
+        <PaneState status={status} session={session} />
         <LanaChip session={session} />
-        <RestoredChip session={session} />
         {cycle ? (
           <span className="wbg-cycle" onMouseDown={(e) => e.stopPropagation()}>
             <button type="button" aria-label="Previous pane" data-tip="Previous pane" onClick={() => cycle.go(-1)}>
@@ -637,6 +618,9 @@ function PaneView({
           </button>
         ) : null}
         <span className="wb-pane-tools">
+          {/* The panel is the session's, so its buttons are on the terminal
+              it follows (owner, 2026-12-30). */}
+          {focused ? <PanelButtons /> : null}
           {/* Terminal ⇄ Chat (spec 71) leads the pane tools, set off from
               them by a rule (owner, 2026-11-23: it floated mid-header). */}
           {support !== "none" ? (
@@ -933,7 +917,6 @@ interface PhoneProps {
   onTerminals: () => void;
   changeCount: number;
   /* When the shown pane started working, for its state pill. */
-  workingSince: (id: string) => number | undefined;
 }
 
 const PHONE_FONT_KEY = "lana.workbench.phoneFont";
@@ -1276,10 +1259,7 @@ function PhoneWorkbench(props: PhoneProps) {
               <span className="wb-phone-sub-text">{spaceLabel(space, sessions)}</span>
             )}
             {session && current ? (
-              <span className={"wb-pane-state wb-phone-state wb-pane-state-" + status}>
-                <StatusDot status={status} />
-                {paneStateText(status, session, props.workingSince(current))}
-              </span>
+              <PaneState status={status} session={session} phone />
             ) : null}
           </span>
         </div>
@@ -2285,7 +2265,6 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       actions.onFocus(id);
       setAccountsAnchor((prev) => (prev === anchor ? null : anchor));
     },
-    workingSince: (id) => store.workingSince.get(id),
   };
 
   /* Spec 77: the Accounts popup reads the Router's Claude Code and
@@ -3145,7 +3124,6 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
           onGitTab={(t) => git.toggle(t)}
           onTerminals={git.close}
           changeCount={git.changeCount}
-          workingSince={actions.workingSince}
         />
         )}
         <RemoteControlBar control={remoteControl} />
@@ -3171,6 +3149,9 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     <WbGitContext.Provider value={git.context}>
     <WbTasksContext.Provider value={tasks.context}>
       <WbTasksTabContext.Provider value={tasks.tab}>
+      {/* Hidden while the panel is open: it has the same tabs and its own
+          close (owner, 2026-11-22). */}
+      <WbPanelButtonsContext.Provider value={git.open ? null : git.toggleButton}>
     <main
       id="main"
       className={"wb-page" + (git.open ? " wbg-open" : "") + (git.maximized ? " wbg-maxed" : "")}
@@ -3362,14 +3343,6 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
           </button>
           {tabHover ? <TabWorktreeCard tabId={tabHover.id} rect={tabHover.rect} tab={space?.tabs.find((x) => x.id === tabHover.id)} sessions={sessions} /> : null}
           <span className="wb-spacer" />
-          {/* The panel buttons hide while the panel is open: it has the same
-              tabs and its own close (owner, 2026-11-22). */}
-          {git.open ? null : (
-            <>
-              <span className="wbg-toggle-sep" />
-              {git.toggleButton}
-            </>
-          )}
           <WorkbenchUsageButton />
         </div>
         {/* The panel belongs to the session: it is under the tabs, beside the
@@ -3449,6 +3422,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       </section>
       {tasks.dialog}
     </main>
+    </WbPanelButtonsContext.Provider>
     </WbTasksTabContext.Provider>
       </WbTasksContext.Provider>
     </WbGitContext.Provider>

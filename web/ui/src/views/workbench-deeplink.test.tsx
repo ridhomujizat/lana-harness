@@ -51,6 +51,8 @@ vi.mock("./workbench-remote", async () => {
 vi.mock("./workbench-git-state", async () => {
   return {
     WbGitContext: (await import("react")).createContext(null),
+    WbPanelButtonsContext: (await import("react")).createContext(null),
+    PanelButtons: () => null,
     useWbGit: () => null,
     useWorkbenchGit: () => ({
       context: null,

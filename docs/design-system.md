@@ -148,6 +148,10 @@ Lucide through `Ic`. Decided by the owner on 2026-12-30.
 - The panel is under the tab strip, beside the panes. With one pane shown, the
   two are one card with a line between them. With split panes the panel is a
   card of its own and follows the focused pane.
+- The buttons that open the panel are in the header of the focused terminal.
+  The strip of tabs keeps only Usage.
+- A terminal header says a state only for "Needs you" and "Exited". The tab and
+  the list show working and idle.
 - The row under the tabs says what the panel is about: the branch for files,
   the session or the open task for tasks.
 - Subagents and background jobs each have one button in the composer's toolbar:

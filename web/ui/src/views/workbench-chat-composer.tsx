@@ -957,17 +957,20 @@ export function Composer(props: ComposerProps) {
         {modeInfo ? (
           <Anchor open={menu === "mode"}>
             <button type="button" className={"wbc-tool wbc-mode tone-" + (modeInfo.tone || "plain") + (menu === "mode" ? " is-on" : "")} disabled={disabled || !!starting} onClick={() => setMenu(menu === "mode" ? null : "mode")}>
+              <Ic name={modeInfo.icon} size={12} />
               <span>{modeInfo.short}</span>
-              {!compact ? <kbd>⇧⇥</kbd> : null}
+              {!touchInput ? <kbd>⇧⇥</kbd> : null}
               <Ic name="chevron-down" size={12} />
             </button>
             <Pop className="wbc-pop-left" width={330}>
               {agent.modes.map((m) => (
-                <PopRow key={m.id} label={m.label} desc={m.desc} tone={m.tone} checked={m.id === modeInfo.id} onClick={() => pickMode(m.id)} />
+                <PopRow key={m.id} icon={m.icon} label={m.label} desc={m.desc} tone={m.tone} checked={m.id === modeInfo.id} onClick={() => pickMode(m.id)} />
               ))}
-              <div className="wbc-pop-foot">
-                {agent.id === "codex" ? "⇧⇥ toggles Plan mode · presets use /permissions" : "⇧⇥ to cycle · sent as Shift+Tab"}
-              </div>
+              {touchInput && agent.id !== "codex" ? null : (
+                <div className="wbc-pop-foot">
+                  {agent.id === "codex" ? (touchInput ? "Presets" : "Shift+Tab toggles Plan mode · presets") + " use /permissions" : "Shift+Tab goes to the next mode"}
+                </div>
+              )}
             </Pop>
           </Anchor>
         ) : null}
@@ -1121,11 +1124,12 @@ function Pop({ children, className, width }: { children: ReactNode; className: s
   );
 }
 
-function PopRow({ label, tag, desc, right, tone, checked, onClick }: { label: string; tag?: string; desc?: string; right?: string; tone?: string; checked?: boolean; onClick: () => void }) {
+function PopRow({ icon, label, tag, desc, right, tone, checked, onClick }: { icon?: string; label: string; tag?: string; desc?: string; right?: string; tone?: string; checked?: boolean; onClick: () => void }) {
   return (
     <button type="button" className={"wbc-pop-row" + (checked ? " is-checked" : "")} onClick={onClick}>
       <span className="wbc-pop-text">
         <span className={"wbc-pop-label" + (tone ? " tone-" + tone : "")}>
+          {icon ? <Ic name={icon} size={12} /> : null}
           {label}
           {tag ? <em className="wbc-pop-tag">{tag}</em> : null}
         </span>
