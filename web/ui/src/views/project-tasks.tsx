@@ -29,7 +29,6 @@ import {
 import type { BadgeTone } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { BoardEditor } from "./board-editor";
-import { InlineTaskCard } from "./task-card";
 import { TaskDetail, moveTo } from "./task-detail";
 import type { TaskTab } from "./task-detail";
 import { taskErrorText, useTaskFeed } from "./task-feed";
@@ -42,6 +41,7 @@ import {
   boardTasks,
   childrenOf,
   defaultBoard,
+  isOpen,
   mainAgent,
   pendingDecision,
   progressFraction,
@@ -50,7 +50,6 @@ import {
   taskById,
   taskKey,
   taskLook,
-  taskOfSession,
   taskProgressText,
   topTasks,
 } from "./task-model";
@@ -122,7 +121,8 @@ function taskFromHash(): string {
 }
 
 function tabFromHash(): TaskTab {
-  return /[?&]view=files\b/.test(window.location.hash) ? "files" : "overview";
+  const view = new URLSearchParams(window.location.hash.split("?")[1]).get("view");
+  return view === "files" || view === "activity" || view === "proof" || view === "graph" ? view : "overview";
 }
 
 function projectScope(id: string, device?: string): TaskScope {
@@ -1067,7 +1067,7 @@ function NewBoardDialog({ onClose, onCreate }: { onClose: () => void; onCreate: 
 /* In a project chat                                                   */
 /* ------------------------------------------------------------------ */
 
-/* The task a project chat started, inside the conversation. */
+/* Only tasks started in this chat belong in its picker. */
 export function ProjectSessionTask({
   project,
   sessionId,
@@ -1080,30 +1080,180 @@ export function ProjectSessionTask({
   const scope = useMemo(() => (feed ? null : projectScope(project.id, project.device)), [feed, project.id, project.device]);
   const own: TaskFeed = useTaskFeed(scope);
   const active = feed ?? own;
-  const task = taskOfSession(active.tasks, sessionId);
-  if (!task) return null;
+  const tasks = useMemo(
+    () => active.tasks
+      .filter((task) => task.source_session_id === sessionId)
+      .sort((a, b) =>
+        Number(needsOwner(b)) - Number(needsOwner(a)) ||
+        Number(isOpen(b)) - Number(isOpen(a)) ||
+        b.created_at.localeCompare(a.created_at)
+      ),
+    [active.tasks, sessionId]
+  );
+  if (!tasks.length) return null;
+  const pref = "lana.chat.task." + JSON.stringify([project.device, project.id, sessionId]);
+  return <ChatTaskBar key={pref} pref={pref} project={project} feed={active} tasks={tasks} />;
+}
+
+function needsOwner(task: Task) {
+  return isOpen(task) && (task.state === "needs_input" || !!pendingDecision(task));
+}
+
+function ChatTaskStatus({ task }: { task: Task }) {
+  if (needsOwner(task)) return <TaskBadge state="needs_input" />;
+  const paused = task.pause ? (task.pause.state === "paused" ? "Paused" : "Pausing") : undefined;
+  return <TaskBadge state={task.state} label={paused} />;
+}
+
+function ChatTaskPicker({ tasks, selected, onPick }: {
+  tasks: Task[];
+  selected: Task;
+  onPick: (task: Task) => void;
+}) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const active = tasks.filter(isOpen);
+  const finished = tasks.filter((task) => !isOpen(task));
+  const waiting = active.filter(needsOwner).length;
+  const item = (task: Task) => (
+    <MenuItem
+      key={task.id}
+      role="menuitemradio"
+      aria-checked={selected.id === task.id}
+      title={task.title}
+      right={<ChatTaskStatus task={task} />}
+      onFocus={(event) => event.currentTarget.scrollIntoView?.({ block: "nearest" })}
+      onClick={() => {
+        setOpen(false);
+        onPick(task);
+      }}
+    >
+      <span className="tk-mono">{taskKey(task)}</span>
+      {task.title}
+    </MenuItem>
+  );
   return (
-    <InlineTaskCard
-      feed={active}
-      task={task}
-      onViewGraph={(id) => {
-        window.location.hash = taskHash(project.id, id);
-      }}
-      onViewFiles={(id) => {
-        window.location.hash = taskHash(project.id, id, "files");
-      }}
-    />
+    <>
+      <button
+        type="button"
+        className="tk-chat-picker"
+        ref={anchor}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={tasks.length + " tasks in this chat" + (waiting ? ", " + waiting + " awaiting your input" : "")}
+        onClick={() => {
+          setExpanded(!isOpen(selected));
+          setOpen(!open);
+        }}
+      >
+        <Ic name="workflow" size={16} />
+        <span>{tasks.length}<span className="tk-chat-unit"> Tasks</span></span>
+        {waiting > 0 && !needsOwner(selected) && <Ic name="circle-alert" size={14} className="tone-amber" />}
+        <Ic name="chevron-down" size={14} />
+      </button>
+      <Menu anchorRef={anchor} open={open} onClose={() => setOpen(false)} className="tk-chat-menu" width="min(430px, 100vw - 16px)">
+        {open && active.map(item)}
+        {!!finished.length && (
+          <>
+            {!!active.length && <MenuSeparator />}
+            <MenuItem
+              icon={expanded ? "chevron-down" : "chevron-right"}
+              aria-expanded={expanded}
+              onFocus={(event) => event.currentTarget.scrollIntoView?.({ block: "nearest" })}
+              onClick={() => setExpanded(!expanded)}
+            >
+              Finished ({finished.length})
+            </MenuItem>
+            {open && expanded && finished.map(item)}
+          </>
+        )}
+      </Menu>
+    </>
   );
 }
 
-/* One live task feed per project chat, slotted at the end of the session that
-   started each task. */
+function ChatTaskBar({ project, feed, tasks, pref }: { project: Project; feed: TaskFeed; tasks: Task[]; pref: string }) {
+  const [picked, setPicked] = useState(() => readPref(pref));
+  const [tab, setTab] = useState<TaskTab | null>(null);
+  const task = taskById(tasks, picked) ?? tasks[0];
+  if (!task) return null;
+  const pick = (next: Task) => {
+    setPicked(next.id);
+    savePref(pref, next.id);
+    setTab("overview");
+  };
+  const showProgress = task.progress.total > 0 && isOpen(task);
+  const opened = picked === task.id && tab;
+  return (
+    <>
+      <div className="tk-chat-bar">
+        {tasks.length > 1 && <ChatTaskPicker tasks={tasks} selected={task} onPick={pick} />}
+        <button
+          type="button"
+          className="tk-chat-summary"
+          aria-haspopup="dialog"
+          aria-expanded={!!opened}
+          title={task.title}
+          onClick={() => opened ? setTab(null) : pick(task)}
+        >
+          {tasks.length === 1 && <Ic name="workflow" size={16} />}
+          <span className="tk-mono">{taskKey(task)}</span>
+          <span className="tk-chat-title">{task.title}</span>
+          {showProgress && (
+            <span className="tk-chat-progress">
+              <Progress value={task.progress.completed / task.progress.total} aria-label={taskProgressText(task)} />
+              {progressFraction(task)}
+            </span>
+          )}
+          <span aria-live="polite">
+            {feed.stale ? <Badge tone="gray">Offline</Badge> : <ChatTaskStatus task={task} />}
+          </span>
+          <Ic name="chevron-right" size={15} />
+        </button>
+      </div>
+      {opened && (
+        <Drawer
+          key={task.id}
+          title={task.title}
+          className="tk-drawer"
+          onClose={() => setTab(null)}
+          header={
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="external-link"
+              onClick={() => { window.location.hash = taskHash(project.id, task.id, opened); }}
+            >
+              Open in Tasks
+            </Button>
+          }
+        >
+          <TaskDetail
+            task={task}
+            feed={feed}
+            tab={opened}
+            onTab={setTab}
+            onOpenTask={(id) => { window.location.hash = taskHash(project.id, id); }}
+            onOpenSession={(attempt) => { window.location.hash = "#/sessions/" + encodeURIComponent(attempt.session_id); }}
+            canOpenSession={(attempt) => attempt.session_kind === "chat"}
+            onAskLeader={project.device || project.archived_at ? undefined : async (message) => {
+              await sendMessage(task.source_session_id, message);
+              setTab(null);
+            }}
+          />
+        </Drawer>
+      )}
+    </>
+  );
+}
+
+/* Share one live feed as the owner switches between project chats. */
 export function useProjectSessionTasks(project: Project): (sessionId: string) => ReactNode {
   const scope = useMemo(() => projectScope(project.id, project.device), [project.id, project.device]);
   const feed = useTaskFeed(scope);
   return useCallback(
     (sessionId: string) => {
-      if (!taskOfSession(feed.tasks, sessionId)) return null;
       return <ProjectSessionTask project={project} sessionId={sessionId} feed={feed} />;
     },
     [feed, project]

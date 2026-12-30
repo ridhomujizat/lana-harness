@@ -1,14 +1,15 @@
 import { useState, type KeyboardEvent } from "react";
 import type { DoneItem, Finding } from "../api/done-when";
-import { checkTip } from "../api/done-when";
+import { checkLabel } from "../api/done-when";
 import type { Task } from "../api/orchestration";
 import { Badge, Button } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
-import { checks, EditDone } from "./task-done-editor";
+import { EditDone } from "./task-done-editor";
 import type { TaskFeed } from "./task-feed";
-import { assigneesOf, isPlanApproval, pendingDecision, planSentence } from "./task-model";
+import { assigneesOf, isPlanApproval, pendingDecision, planSentence, reviewReason } from "./task-model";
 import { AgentMarks, DecisionCard } from "./task-parts";
 import { isReviewDecision } from "./task-review-decision";
+import { TaskProof } from "./task-proof";
 import { Section } from "./task-section";
 import "../styles/pages/task-done-when.css";
 
@@ -53,9 +54,9 @@ function FindingRow({ finding }: { finding: Finding }) {
     <div className="dw-finding">
       <Ic name={finding.kind === "bug" ? "bug" : "message-square"} size={15} />
       <div>
-        {finding.title}
-        {finding.trigger && <small>To see it, {finding.trigger}</small>}
-        {finding.reason && <small>{finding.reason}</small>}
+        {reviewReason(finding.title)}
+        {finding.trigger && <small>To see it, {reviewReason(finding.trigger)}</small>}
+        {finding.reason && <small>{reviewReason(finding.reason)}</small>}
         {finding.file && <code>{finding.file}{finding.line ? ":" + finding.line : ""}</code>}
       </div>
       {finding.kind === "bug" && <Badge tone="red">Open</Badge>}
@@ -84,17 +85,80 @@ function Findings({ task }: { task: Task }) {
   </>;
 }
 
+function resultCounts(items: DoneItem[]) {
+  const count = (status: DoneItem["status"]) => items.filter(item => (item.status || "open") === status).length;
+  const failed = count("not_met");
+  const owner = count("needs_owner");
+  const pending = count("open");
+  const accepted = count("accepted");
+  return [
+    failed && failed + (failed === 1 ? " needs work" : " need work"),
+    owner && owner + " awaiting your input",
+    pending && pending + " pending",
+    accepted && accepted + " accepted by you",
+  ].filter(Boolean).join(" · ");
+}
+
+function ResultDetails({ task, item, feed, lead }: { task: Task; item: DoneItem; feed: TaskFeed; lead: string }) {
+  const ids = new Set(item.reason?.match(/\bev[dr]_\w+/gi));
+  if (item.check.request_id) ids.add(item.check.request_id);
+  const evidence = task.evidence?.filter(e => ids.has(e.id) || (e.request_id && ids.has(e.request_id)));
+  const requests = task.evidence_requests?.filter(r => r.id && ids.has(r.id));
+  const findings = task.findings?.filter(f => f.done_when_id === item.id && f.status === "open");
+  const step = task.plan.nodes.find(n => n.id === item.node_id);
+  return (
+    <div className="dw-details">
+      {item.reason && <div className="dw-reason tk-pre">{reviewReason(item.reason)}</div>}
+      {findings?.map(f => <FindingRow key={f.id} finding={f} />)}
+      <small>{author(item, lead)}{step && " · " + step.title}</small>
+      <small>Check: {checkLabel(item.check, task.evidence_requests)}</small>
+      {(!!evidence?.length || !!requests?.length) && (
+        <TaskProof mode="decision" feed={feed} task={{ ...task, evidence, evidence_requests: requests }} />
+      )}
+    </div>
+  );
+}
+
+function ResultRow({ task, item, feed, lead, draft, plain }: {
+  task: Task;
+  item: DoneItem;
+  feed: TaskFeed;
+  lead: string;
+  draft: boolean;
+  plain: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [status, icon] = states[item.status] ?? states.open;
+  const attention = item.status === "not_met" || item.status === "needs_owner";
+  const reason = item.reason && (!plain || attention) ? reviewReason(item.reason) : "";
+  const preview = reason.replace(/^Insufficient proof \(\d+ proof items?\)\.\s+(?=\S)/, "");
+  return (
+    <div className={"dw-item dw-" + (item.status || "open")}>
+      <button className="dw-toggle" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <Ic name={icon} size={16} />
+        <span className="dw-content">
+          <span className={draft || expanded ? "" : "tk-clamp-2"}>
+            {item.text}<span className="sr-only">{status}</span>
+          </span>
+          {draft && !expanded && <small><span>{author(item, lead)}</span> · {checkLabel(item.check, task.evidence_requests)}</small>}
+          {!expanded && preview && <span className="dw-preview">{preview.slice(0, 240)}</span>}
+        </span>
+        <Ic name={expanded ? "chevron-down" : "chevron-right"} size={14} />
+      </button>
+      {expanded && <ResultDetails task={task} item={item} feed={feed} lead={lead} />}
+    </div>
+  );
+}
+
 export function DoneList({ task, feed, labelOf, panel = false, edit = true }: Props & { panel?: boolean; edit?: boolean }) {
   const decision = pendingDecision(task);
   const items = task.done_when ?? [];
-  const draft = task.state === "todo" || (decision && isPlanApproval(decision));
-  /* The chat card is only the list. Who wrote an item and how it is checked
-     are on the task page. */
+  const draft = task.state === "todo" || !!(decision && isPlanApproval(decision));
   const plain = !panel && !draft;
   const lead = task.coordinator ? labelOf(task.coordinator) : "";
   const results = items.some(item => item.status && item.status !== "open");
   const rank = (item: DoneItem) => (states[item.status] ?? states.open)[2];
-  const ordered = panel || isReviewDecision(decision) ? [...items].sort((a, b) => rank(a) - rank(b)) : items;
+  const ordered = !draft ? [...items].sort((a, b) => rank(a) - rank(b)) : items;
   const notes = task.findings?.filter(f => f.kind === "note" && f.status !== "dismissed").length;
   const met = items.filter(i => i.status === "met").length;
   const summary = results ? met + " of " + items.length + " met" : items.length + (items.length === 1 ? " item" : " items");
@@ -105,25 +169,10 @@ export function DoneList({ task, feed, labelOf, panel = false, edit = true }: Pr
         <b>Done when</b>
         {results && <span>{met} of {items.length} met</span>}
       </div>}
-      {ordered.map(item => {
-        const [status, icon] = states[item.status] ?? states.open;
-        const check = checks.find(c => c.value === item.check.kind);
-        const quiet = plain && item.status !== "not_met" && item.status !== "needs_owner";
-        return (
-          <div key={item.id} className={"dw-item dw-" + item.status}>
-            <Ic name={icon} size={16} />
-            <div>
-              {item.text}
-              {quiet ? <span className="sr-only">{status}</span> : <small>
-                {item.status && <strong>{status}</strong>}
-                {!plain && (!results || draft) && <span>{author(item, lead)}</span>}{!plain && (!results || draft) && item.reason && " · "}
-                {item.reason}
-              </small>}
-            </div>
-            {check && !plain && <span className="dw-check" data-tip={checkTip(item.check, task.evidence_requests)}>{check.icon}{check.label}</span>}
-          </div>
-        );
-      })}
+      {results && met < items.length && <small className="dw-counts">{resultCounts(items)}</small>}
+      {ordered.map(item => (
+        <ResultRow key={item.id} task={task} item={item} feed={feed} lead={lead} draft={draft} plain={plain} />
+      ))}
       {!panel && draft && task.plan.nodes.length > 0 && <div className="dw-plan">
         <AgentMarks names={assigneesOf(task)} labelOf={labelOf} device={feed.scope?.device} size={20} />
         {planSentence(task, labelOf)}

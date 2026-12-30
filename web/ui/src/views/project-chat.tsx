@@ -215,7 +215,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
     };
   }, [project.id]);
 
-  const sessionFooter = useProjectSessionTasks(project);
+  const sessionTask = useProjectSessionTasks(project);
 
   /* A link without a chat opens the agent's newest one, the row the rail
      marks. */
@@ -486,7 +486,7 @@ export function ProjectChatView({ project, agent, sessionId }: ProjectChatViewPr
           project={project.id}
           focusSession={sessionId || newestChat}
           readOnlyReason={readOnlyReason}
-          sessionFooter={sessionFooter}
+          sessionTask={sessionTask}
         />
       </section>
     </div>

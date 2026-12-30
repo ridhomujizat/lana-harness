@@ -671,8 +671,8 @@ describe("Project chat clear and reload rules", () => {
   });
 });
 
-describe("Session footer slot (Spec 99)", () => {
-  it("places a session footer at the end of its own session inside the timeline, before any later session", async () => {
+describe("Pinned project task", () => {
+  it("pins only the selected chat’s task between the header and the message scroller", async () => {
     vi.mocked(roomSegments).mockResolvedValue({
       segments: [
         segment({ session_id: "s1", created_at: 1000, updated_at: 2000, project: "postmen" }),
@@ -690,24 +690,22 @@ describe("Session footer slot (Spec 99)", () => {
       <RoomView
         room={room()}
         project="postmen"
-        sessionFooter={(id) => (id === "s1" ? <div data-testid="task-card">CL-1 card</div> : null)}
+        focusSession="s1"
+        sessionTask={(id) => <div data-testid="task-card">{id}</div>}
       />
     );
 
-    const msg1 = await screen.findByText("Start the task");
-    const msg2 = await screen.findByText("Later topic message");
+    await screen.findByText("Start the task");
     const card = screen.getByTestId("task-card");
     const header = container.querySelector(".room-head") as HTMLElement;
-    const timeline = container.querySelector(".room-timeline") as HTMLElement;
-
-    expect(timeline.contains(card)).toBe(true);
+    const scroller = container.querySelector(".room-timeline-scroll") as HTMLElement;
+    expect(card.textContent).toBe("s1");
+    expect(card.parentElement).toBe(scroller.parentElement);
     expect(header.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(msg1.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(card.compareDocumentPosition(msg2) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(container.querySelectorAll("[data-session-footer]")).toHaveLength(1);
+    expect(card.compareDocumentPosition(scroller) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("leaves rooms without a sessionFooter unchanged and follows the bottom when the slot appears", async () => {
+  it("leaves rooms without a sessionTask unchanged and follows the bottom when the slot appears", async () => {
     vi.mocked(roomSegments).mockResolvedValue({
       segments: [segment({ session_id: "s1", created_at: 1000, updated_at: 2000, project: "postmen" })],
       has_more: false,
@@ -719,7 +717,7 @@ describe("Session footer slot (Spec 99)", () => {
 
     const { container, rerender } = render(<RoomView room={room()} project="postmen" />);
     await screen.findByText("Run task");
-    expect(container.querySelector("[data-session-footer]")).toBeNull();
+    expect(screen.queryByTestId("late-card")).toBeNull();
 
     const scroller = container.querySelector(".room-timeline-scroll") as HTMLElement;
     let height = 400;
@@ -732,7 +730,7 @@ describe("Session footer slot (Spec 99)", () => {
       <RoomView
         room={room()}
         project="postmen"
-        sessionFooter={(id) => (id === "s1" ? <div data-testid="late-card">Task appeared</div> : null)}
+        sessionTask={(id) => (id === "s1" ? <div data-testid="late-card">Task appeared</div> : null)}
       />
     );
     expect(screen.getByTestId("late-card")).toBeTruthy();

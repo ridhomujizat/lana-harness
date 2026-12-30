@@ -330,11 +330,59 @@ describe("ProjectTasks view and states", () => {
 });
 
 describe("ProjectSessionTask", () => {
-  it("shows the task this chat started and links to its graph", async () => {
-    vi.mocked(listTasks).mockResolvedValue({ tasks: [task("t1", "Export CSV", { source_session_id: "s1" })], cursor: 1 });
+  it("keeps the task compact and opens details without leaving the chat", async () => {
+    window.location.hash = "#/projects/postmen/chats/lana?session=s1";
+    vi.mocked(listTasks).mockResolvedValue({ tasks: [task("t1", "Export CSV", { key: "PM-1", source_session_id: "s1" })], cursor: 1 });
     render(<ProjectSessionTask project={PROJECT} sessionId="s1" />);
-    fireEvent.click(await screen.findByRole("button", { name: "View graph" }));
-    expect(window.location.hash).toBe("#/projects/postmen/tasks?task=t1");
+    const bar = await screen.findByRole("button", { name: /Export CSV/ });
+    expect(bar.textContent).toContain("1/3");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    bar.focus();
+    fireEvent.click(bar);
+    const drawer = screen.getByRole("dialog", { name: "Export CSV" });
+    expect(within(drawer).getByText("Progress")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(bar);
+    expect(window.location.hash).toBe("#/projects/postmen/chats/lana?session=s1");
+    fireEvent.click(bar);
+    fireEvent.click(screen.getByRole("button", { name: "Open in Tasks" }));
+    expect(window.location.hash).toBe("#/projects/postmen/tasks?task=t1&view=overview");
+  });
+
+  it("prioritizes pending decisions, folds finished tasks and remembers a choice for this chat", async () => {
+    const mine = { source_session_id: "multi" };
+    const tasks = [
+      task("a", "New dashboard", { ...mine, created_at: "2026-12-30T10:00:00Z" }),
+      task("b", "Approve access", { ...mine, decisions: [{ id: "d", kind: "plan_approval", status: "pending" }] }),
+      task("c", "Finished export", { ...mine, state: "done" }),
+      task("d", "Canceled import", { ...mine, state: "canceled" }),
+      task("e", "Another chat", { source_session_id: "other" }),
+    ];
+    vi.mocked(listTasks).mockResolvedValue({ tasks, cursor: 1 });
+    const view = render(<ProjectSessionTask project={PROJECT} sessionId="multi" />);
+    const picker = await screen.findByRole("button", { name: /4 tasks in this chat/ });
+    expect(screen.getByRole("button", { name: /Approve access/ }).textContent).toContain("Needs you");
+    fireEvent.click(picker);
+    const menu = within(screen.getByRole("menu"));
+    const rows = menu.getAllByRole("menuitemradio");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain("Approve access");
+    expect(menu.queryByText("Another chat")).toBeNull();
+    fireEvent.click(menu.getByRole("menuitem", { name: /Finished \(2\)/ }));
+    expect(menu.getAllByRole("menuitemradio")).toHaveLength(4);
+    fireEvent.click(menu.getByRole("menuitemradio", { name: /New dashboard/ }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "New dashboard" })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    view.unmount();
+    render(<ProjectSessionTask project={PROJECT} sessionId="multi" />);
+    expect(await screen.findByRole("button", { name: /New dashboard/ })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /4 tasks in this chat/ }));
+    expect(screen.getByRole("menuitemradio", { name: /New dashboard/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("shows nothing for an ordinary chat", async () => {
