@@ -1036,3 +1036,35 @@ describe("a long reason", () => {
     expect(within(step).queryByRole("button", { name: /^Show all/ })).toBeNull();
   });
 });
+
+describe("Activity timeline", () => {
+  it("keeps a legacy cache failure out of the timeline until its details are opened", () => {
+    const t = task();
+    const feed = feedOf([t]);
+    const detail = 'Step "Frontend" failed after 4 tries: out-of-scope edits detected: web/ui/.npm-cache/_cacache/' + "a".repeat(95000);
+    feed.events = [{ id: "error", cursor: 1, task_id: t.id, type: "decision.requested", message: "", detail, node_id: "", actor: "Lana", at: "" }];
+    render(<Detail task={t} feed={feed} start="activity" />);
+    expect(screen.getByText(/out-of-scope edits detected/).textContent).toMatch(/\.npm-cache\/…$/);
+    expect(document.body.textContent).not.toContain("_cacache");
+    const toggle = screen.getByRole("button", { name: "Show details" });
+    fireEvent.click(toggle);
+    expect(screen.getByRole("region", { name: "Activity details" }).textContent).toBe(detail);
+    fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
+    expect(document.body.textContent).not.toContain("_cacache");
+  });
+
+  it("shows recent events first and reveals older events on demand", () => {
+    const t = task();
+    const feed = feedOf([t]);
+    feed.events = Array.from({ length: 23 }, (_, i) => ({
+      id: String(i), cursor: i + 1, task_id: t.id, type: "plan.revised", message: "Revision " + i,
+      node_id: "", actor: "Lana", at: "",
+    }));
+    render(<Detail task={t} feed={feed} start="activity" />);
+    expect(screen.getByText("Revision 22")).toBeTruthy();
+    expect(screen.queryByText("Revision 2")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show older activity (3)" }));
+    expect(screen.getByText("Revision 0")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Show older activity/ })).toBeNull();
+  });
+});

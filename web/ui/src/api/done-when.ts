@@ -52,6 +52,7 @@ export interface DoneItem extends DoneInput {
 }
 
 export interface Finding {
+  done_when_id?: string;
   id: string;
   kind: "bug" | "missing" | "unrequested" | "note";
   status: "open" | "fixed" | "dismissed";

@@ -101,6 +101,18 @@ const REASONS: [RegExp, string][] = [
   [/^(.+?) binary "[^"]*" is not installed.*$/i, "$1 is not installed"],
 ];
 
+/* Reviewers sometimes cite every attachment in one sentence. Keep the
+   references in the task for the viewer, but read the list as a count. */
+export function reviewReason(text: string) {
+  return text.replace(
+    /\b(?:requests? +)?ev[dr]_\w+\b(?:(?:, *|,? +and +)ev[dr]_\w+\b)*/gi,
+    (group) => {
+      const count = new Set(group.match(/\bev[dr]_\w+/gi)).size;
+      return count === 1 ? "1 proof item" : count + " proof items";
+    }
+  ).replace(/^Rejected for inadequate evidence, (\d+ proof items?)\./i, "Insufficient proof ($1).");
+}
+
 /* "Missing evidence: image: Login page (evr_1)" without the kind and the id. */
 const proofWords = (text: string) =>
   text.replace(/^missing evidence:/i, "Missing proof:").replace(/(^Missing proof:|[;,]) (?:text|image|video|file|link): /g, "$1 ").replace(/ \(evr_\w+\)/g, "");

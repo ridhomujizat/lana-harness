@@ -26,6 +26,9 @@
 /* The global legacy button rule in app.css gives every <button> a fixed 30px
    height, accent fill, centered layout, line-height 1, nowrap text and an
    active scale. Every custom button surface in tasks resets those here. */
+.tk-tl-toggle,
+.tk-chat-summary,
+.tk-chat-picker,
 .tk-card-hit,
 .tk-add-card,
 .tk-canceled-toggle,
@@ -52,6 +55,9 @@
   box-shadow: none;
 }
 
+.tk-tl-toggle:active:not(:disabled),
+.tk-chat-summary:active:not(:disabled),
+.tk-chat-picker:active:not(:disabled),
 .tk-card-hit:active:not(:disabled),
 .tk-add-card:active:not(:disabled),
 .tk-canceled-toggle:active:not(:disabled),
@@ -1095,6 +1101,32 @@
   overflow-wrap: anywhere;
 }
 
+.tk-tl-toggle {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 4px;
+  padding-block: 3px;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.tk-tl-toggle:hover { color: var(--text); text-decoration: underline; }
+.tk-tl-toggle:focus-visible, .tk-tl-log:focus-visible { outline: 2px solid var(--fg-brand-primary); }
+.tk-tl-log {
+  max-height: min(220px, 32vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Decision (W7: plain question under graph, soft card in overview) */
 .tk-decision {
   display: flex;
@@ -1183,6 +1215,64 @@
 /* ------------------------------------------------------------------ */
 /* In a conversation (W2, W5, W7, W9, M4)                              */
 /* ------------------------------------------------------------------ */
+
+/* Keep the task reachable while the chat scrolls. */
+.tk-chat-bar {
+  display: flex;
+  flex: none;
+  min-width: 0;
+  height: 42px;
+  border-bottom: 1px solid var(--border);
+  container-type: inline-size;
+}
+.tk-chat-bar > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 var(--gutter);
+  border-radius: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tk-chat-bar > .tk-chat-picker { flex: none; gap: 6px; padding-right: 12px; }
+.tk-chat-summary { flex: 1; }
+.tk-chat-picker + .tk-chat-summary { padding-left: 12px; }
+.tk-chat-picker + .tk-chat-summary::before {
+  content: "";
+  height: 16px;
+  width: 1px;
+  background: var(--border);
+  margin-left: -12px;
+}
+.tk-chat-bar > button:hover, .tk-chat-bar > button[aria-expanded="true"] { background: var(--surface-2); }
+.tk-chat-bar > button:focus-visible { outline: 2px solid var(--fg-brand-primary); outline-offset: -2px; }
+.pop.tk-chat-menu { max-width: calc(100vw - 16px); }
+.tk-chat-menu .mi { min-height: 38px; }
+.tk-chat-menu .mi[aria-checked="true"] { background: var(--surface-2); }
+.tk-chat-menu .mi:focus-visible { outline: 2px solid var(--fg-brand-primary); outline-offset: -2px; }
+.tk-chat-menu .mi .r { flex: none; }
+.tk-chat-menu .tk-mono { display: inline-block; min-width: 5ch; margin-right: 10px; color: var(--text-2); }
+.tk-chat-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-weight: 500;
+}
+.tk-chat-progress { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.tk-chat-progress .prog { width: 64px; }
+@container (max-width: 540px) {
+  .tk-chat-progress .prog, .tk-chat-unit { display: none; }
+}
+@container (max-width: 380px) {
+  .tk-chat-progress, .tk-chat-summary > .i:first-child { display: none; }
+  .tk-chat-bar > button { gap: 6px; }
+  .tk-chat-bar > .tk-chat-picker { padding-right: 8px; }
+}
 
 .tk-inline {
   display: flex;

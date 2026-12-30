@@ -559,8 +559,7 @@ type TimelineNode =
   | { key: string; at: number; kind: "learned"; learnedText: string }
   | { key: string; at: number; kind: "user"; sessionId: string; item: UserThreadItem }
   | { key: string; at: number; kind: "job"; sessionId: string; job: JobNoticePayload }
-  | { key: string; at: number; kind: "turn"; sessionId: string; turn: ChatTurn }
-  | { key: string; at: number; kind: "footer"; sessionId: string };
+  | { key: string; at: number; kind: "turn"; sessionId: string; turn: ChatTurn };
 
 /* Phone tidy (owner, 2026-12-18): several compactions with no message in
    between leave back-to-back summary pills; keep only the newest one. */
@@ -697,8 +696,8 @@ export interface RoomViewProps {
   /* Spec 95 REQ-MDV-041 / MD·8: keep an open remote chat readable when its
      linked laptop goes offline, with its composer disabled. */
   offline?: boolean;
-  /* Spec 99: optional content rendered after the last message of a session. */
-  sessionFooter?: (sessionId: string) => ReactNode;
+  /* Spec 99: the active chat’s task stays outside the scrolling messages. */
+  sessionTask?: (sessionId: string) => ReactNode;
 }
 
 export function RoomView({
@@ -711,7 +710,7 @@ export function RoomView({
   focusSession,
   readOnlyReason,
   offline = false,
-  sessionFooter,
+  sessionTask,
 }: RoomViewProps) {
   const narrow = useNarrow();
   /* API-WF-021: the reply of a workflow chat command shown above the composer. */
@@ -1632,8 +1631,6 @@ export function RoomView({
     };
   }, [room.name, room.device, offline, lastMessageAt, lastMessageSession, room.unread, project]);
 
-  const hasSessionFooter = Boolean(sessionFooter);
-
   const nodes = useMemo<TimelineNode[]>(() => {
     /* REQ-ROOM-002: build the visible items of each segment first, so a segment
        with no visible turn or notice is left out along with its divider. Each
@@ -1709,14 +1706,6 @@ export function RoomView({
       for (const item of block.items) {
         list.push(item);
       }
-      if (hasSessionFooter) {
-        list.push({
-          key: "footer-" + block.segment.session_id,
-          at: 0,
-          kind: "footer",
-          sessionId: block.segment.session_id,
-        });
-      }
       first = false;
       previousChannel = channel;
       previousDay = day;
@@ -1764,7 +1753,7 @@ export function RoomView({
       }
     }
     return finalNodes;
-  }, [segments, events, activeSessionId, turnRunning, liveTurnId, liveStartedAt, clearedAt, hasSessionFooter, project, focusSession]);
+  }, [segments, events, activeSessionId, turnRunning, liveTurnId, liveStartedAt, clearedAt, project, focusSession]);
 
   useStickToBottom(scrollRef, stickRef);
 
@@ -1805,7 +1794,7 @@ export function RoomView({
     if (stickRef.current) {
       node.scrollTop = node.scrollHeight;
     }
-  }, [nodes, liveText, visibleQueued, sessionFooter]);
+  }, [nodes, liveText, visibleQueued, sessionTask]);
 
   /* Spec 94 REQ-PJ-026: a project chat opened at one topic scrolls to its
      divider once the first page is in. */
@@ -3203,21 +3192,6 @@ export function RoomView({
             )}
           </div>
         );
-      case "footer": {
-        const content = sessionFooter?.(node.sessionId);
-        if (!content) {
-          return null;
-        }
-        return (
-          <div
-            className={rowClass(node.key, node.sessionId)}
-            key={node.key}
-            data-session-footer={node.sessionId}
-          >
-            {content}
-          </div>
-        );
-      }
       default:
         return null;
     }
@@ -3516,6 +3490,7 @@ export function RoomView({
         </div>
       ) : null}
 
+      {activeSessionId && sessionTask?.(activeSessionId)}
       <div className="room-timeline-scroll" ref={scrollRef} onScroll={onScroll}>
         {!loading && !focusResolving && nodes.length === 0 && visibleQueued.length === 0 ? (
           clearedAt > 0 ? (

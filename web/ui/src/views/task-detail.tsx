@@ -282,7 +282,7 @@ function TaskDetailContent(props: TaskDetailProps) {
       {gone}
     </p>
   ) : null;
-  const activity = <Activity task={task} events={events} labelOf={labelOf} device={device} showDays={Boolean(wide)} />;
+  const activity = <Activity key={task.id} task={task} events={events} labelOf={labelOf} device={device} showDays={Boolean(wide)} />;
   const summary = taskSummary(task, labelOf);
   const nextStep = upNext(task, labelOf);
   /* Wide has no Activity tab: it sits beside the graph. */
@@ -1437,6 +1437,46 @@ function NodeDetail({
 /* Activity timeline (D7, WG) and the message field                    */
 /* ------------------------------------------------------------------ */
 
+const ACTIVITY_PAGE = 20;
+
+/* Older runs can contain thousands of cache paths in a single event.
+   Keep the cause visible without mounting the whole log until asked. */
+function activityPreview(text: string, limit: number) {
+  if (text.length <= limit && text.split("\n").length <= 2) return text;
+  const start = text.slice(0, limit).replace(/\s+/g, " ").trim();
+  const cache = /(?:^|\s)([^\s,]*\.npm-cache\/)/.exec(start);
+  if (cache && cache[1]) return start.slice(0, cache.index + cache[0].length) + "…";
+  return start + "…";
+}
+
+function ActivityText({ title, detail, when }: { title: string; detail: string; when: string }) {
+  const [open, setOpen] = useState(false);
+  const heading = activityPreview(title, 110);
+  const preview = activityPreview(detail, 160);
+  const long = heading !== title || preview !== detail;
+  return (
+    <div className="tk-tl-body">
+      <div className="tk-tl-head">
+        <b className="tk-activity-text">{heading}</b>
+        {when ? <time className="tk-tl-time">{when}</time> : null}
+      </div>
+      {preview && !open && <div className={cn("tk-tl-sub", long && "tk-clamp-2")}>{preview}</div>}
+      {long && (
+        <button type="button" className="tk-tl-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "Hide details" : "Show details"}
+          <Ic name={open ? "chevron-up" : "chevron-down"} size={13} />
+        </button>
+      )}
+      {open && (
+        <div className="tk-tl-log" role="region" aria-label="Activity details" tabIndex={0}>
+          {heading !== title && <b>{title}</b>}
+          {detail && <div>{detail}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Activity({
   task,
   events,
@@ -1450,11 +1490,12 @@ function Activity({
   device?: string;
   showDays?: boolean;
 }) {
+  const [limit, setLimit] = useState(ACTIVITY_PAGE);
   const shown = timelineEvents(events);
   if (!shown.length) {
     return <p className="tk-muted">No activity yet. Every step, decision and change of the plan shows here.</p>;
   }
-  const ordered = shown.reverse();
+  const ordered = shown.slice(-limit).reverse();
   const groups: { day: string; items: TaskEvent[] }[] = [];
   for (const event of ordered) {
     const day = dayOf(event.at);
@@ -1480,23 +1521,18 @@ function Activity({
                   <span className="tk-tl-rail">
                     <AgentMark name={actor} device={device} size={28} />
                   </span>
-                  <div className="tk-tl-body">
-                    <div className="tk-tl-head">
-                      <b className="tk-activity-text">{view.title}</b>
-                      {when ? <time className="tk-tl-time">{when}</time> : null}
-                    </div>
-                    {sub ? (
-                      <div className="tk-tl-sub">
-                        {view.detail ? <DecisionText text={sub} {...ERROR_FOLD} /> : sub}
-                      </div>
-                    ) : null}
-                  </div>
+                  <ActivityText title={view.title} detail={sub} when={when} />
                 </li>
               );
             })}
           </ol>
         </div>
       ))}
+      {shown.length > limit && (
+        <Button size="sm" variant="ghost" icon="chevron-down" onClick={() => setLimit(limit + ACTIVITY_PAGE)}>
+          Show older activity ({shown.length - limit})
+        </Button>
+      )}
     </div>
   );
 }
