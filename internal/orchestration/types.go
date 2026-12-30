@@ -404,6 +404,7 @@ type PlanNode struct {
 	Contracts            []string       `json:"contracts,omitempty"`        // names of the shared contracts this step works from
 	InputProblems        int            `json:"input_problems,omitempty"`   // times a consumer rejected an output of this step
 	StrategyChanges      int            `json:"strategy_changes,omitempty"` // recoveries that changed the worker or the instructions
+	StrategyCause        string         `json:"strategy_cause,omitempty"`   // short cause of the last strategy change
 	Recovery             string         `json:"recovery,omitempty"`         // what the current try reuses and why it runs again
 	DeviceAuto           bool           `json:"device_auto,omitempty"`      // Lana picked the device and may pick another
 	OutputDigest         string         `json:"output_digest,omitempty"`    // content of the whole result; empty is unknown

@@ -91,6 +91,8 @@ func (s *Service) giveBackCandidate(ctx context.Context, t *Task, n *PlanNode, d
 	n.Reason = ""
 	n.RetryCount = 0
 	w.RetryCount = 0
+	n.resetStrategy()
+	w.resetStrategy()
 	t.RepairPending = false
 	t.ReviewLimit = t.RepairCount + 2 // One repair may follow the owner's changes.
 	t.Reason = ""

@@ -174,17 +174,21 @@ func (m *WorkspaceManager) commitWithoutEvidence(ctx context.Context, dir, msg s
 	if len(spec) == 0 {
 		return "", false, nil
 	}
-	toolSpec, err := m.codingToolArtifactPathspec(ctx, dir)
+	// Stage tracked files first so tracked files inside cache folders still
+	// commit, then add new files while skipping evidence paths and caches.
+	if _, err := m.gitCmd(ctx, dir, append([]string{"add", "--sparse", "-u"}, spec...)...); err != nil {
+		return "", true, err
+	}
+	addSpec := append(append([]string{}, spec...), codingToolArtifactExcludes()...)
+	if _, err := m.gitCmd(ctx, dir, append([]string{"add", "--sparse", "-A"}, addSpec...)...); err != nil {
+		return "", true, err
+	}
+	staged, err := m.gitCmd(ctx, dir, append([]string{"diff", "--cached", "--name-only"}, spec...)...)
 	if err != nil {
 		return "", true, err
 	}
-	spec = combinePathspecs(spec, toolSpec)
-	changes, err := m.gitCmd(ctx, dir, append([]string{"status", "--porcelain"}, spec...)...)
-	if err != nil || len(changes) == 0 {
-		return m.CommitSHA(ctx, dir), true, err
-	}
-	if _, err = m.gitCmd(ctx, dir, append([]string{"add", "--sparse", "-A"}, spec...)...); err != nil {
-		return "", true, err
+	if len(strings.TrimSpace(string(staged))) == 0 {
+		return m.CommitSHA(ctx, dir), true, nil
 	}
 	_, err = m.gitCmd(ctx, dir, append([]string{"-c", "commit.gpgsign=false", "commit", "--only", "-m", msg}, spec...)...)
 	return m.CommitSHA(ctx, dir), true, err
