@@ -208,6 +208,12 @@ function firstLine(text: string): string {
   return (text.trim().split("\n")[0] ?? "").trim();
 }
 
+/* Tooltips and screen-reader words stay short; the full text is in the step
+   detail. */
+export function briefText(text: string, max = 200): string {
+  return text.length > max ? text.slice(0, max).trimEnd() + "…" : text;
+}
+
 /* Worker summaries can carry a fenced lana-result block meant for the daemon.
    The owner sees plain words only: what was delivered, what was left out and
    what was added. A broken or cut-off block is dropped and the rest stays. */

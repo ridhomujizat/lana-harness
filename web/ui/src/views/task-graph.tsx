@@ -6,6 +6,7 @@ import { Ic } from "../ui/icons";
 import {
   COORDINATOR_ID,
   attemptsOf,
+  briefText,
   dependenciesOf,
   isOpen,
   layoutGraph,
@@ -417,13 +418,13 @@ export function TaskGraph({
                     className={cn("tk-node", "is-skipped", "is-pill", on && "is-on", relation(placed.id))}
                     style={place}
                     aria-pressed={on}
-                    data-tip={reason}
+                    data-tip={briefText(reason)}
                     onClick={() => onSelect(node.id)}
                   >
                     <StatusGlyph glyph="dashed" size={14} />
                     <span className="tk-node-title">{node.title}</span>
                     <span className="tk-skip-tag">Skipped</span>
-                    <span className="sr">{reason}</span>
+                    <span className="sr">{briefText(reason)}</span>
                   </button>
                 );
               }
@@ -447,7 +448,7 @@ export function TaskGraph({
                     <AgentMark name={node.assignee} device={device} size={narrow ? 18 : 22} />
                     <span className="tk-node-title" data-tip-compact={groups ? node.title : undefined}>{node.title}</span>
                   </span>
-                  <span className="tk-node-line" data-tip-compact={groups ? summary || undefined : undefined}>
+                  <span className="tk-node-line" data-tip-compact={groups && summary ? briefText(summary) : undefined}>
                     {progress ? <b>{progressWords(progress)}</b> : null}
                     {progress && node.activity ? " · " + node.activity : progress ? "" : summary || "\u00A0"}
                   </span>
@@ -591,7 +592,7 @@ export function StepList({ task, selected = "", onSelect, labelOf: labelOfProp, 
           )}
           <span className="tk-step-text">
             <b id={id + "-title"}>{node.title}</b>
-            <span id={id + "-detail"}>
+            <span id={id + "-detail"} className="tk-clamp-2">
               {[who, progress ? progressWords(progress) : "", detail].filter(Boolean).join(" · ")}
             </span>
           </span>

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 vi.mock("./presence", () => ({
   useRooms: () => ({ rows: [], byName: {}, connected: true, loading: false }),
@@ -187,6 +187,7 @@ describe("a result that needs the owner", () => {
   it("asks above the Done when list", () => {
     const listed = { ...waiting({}), done_when: done({ done_when: [{ id: "a", text: "Tests pass", check: { kind: "command", command: "npm test" } }] }).done_when };
     const { container } = render(<TaskDetail feed={feedOf()} task={listed} tab="overview" onTab={vi.fn()} />);
+    fireEvent.click(within(screen.getByRole("region", { name: "Done when" })).getByRole("button", { name: /^Done when/ }));
     const text = container.textContent ?? "";
     expect(text).toContain("Tests pass");
     expect(text.indexOf("Use this result")).toBeLessThan(text.indexOf("Tests pass"));
@@ -197,6 +198,25 @@ describe("a result that needs the owner", () => {
     render(<DecisionCard feed={feedOf()} task={task} decision={task.decisions[0]!} />);
     expect(screen.getByRole("heading", { name: "You have unsaved changes" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Save mine and add the result" })).toBeTruthy();
+  });
+
+  it("folds a 95,000-character one-line reason and opens it again", () => {
+    const long = "a".repeat(95000);
+    const task = waiting({ reason: long });
+    const { container } = render(<DecisionCard feed={feedOf()} task={task} decision={task.decisions[0]!} />);
+    const folded = container.querySelector(".is-folded");
+    expect(folded?.textContent).toHaveLength(95000);
+    fireEvent.click(screen.getByRole("button", { name: /^Show all 95,000 characters$/ }));
+    expect(container.querySelector(".is-folded")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(container.querySelector(".is-folded")?.textContent).toHaveLength(95000);
+  });
+
+  it("shows no fold button for a short reason", () => {
+    const task = waiting({});
+    const { container } = render(<DecisionCard feed={feedOf()} task={task} decision={task.decisions[0]!} />);
+    expect(container.querySelector(".is-folded")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
   });
 });
 it("audit: show external terms on approval card",()=>{

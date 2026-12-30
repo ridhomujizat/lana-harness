@@ -202,7 +202,7 @@ function InlineTaskCardContent({
           })}
         </ul>
       ) : line ? (
-        <p className="tk-inline-line">{line}</p>
+        <p className="tk-inline-line tk-clamp-2">{line}</p>
       ) : null}
 
       {!graphOpen && !decision && (!hasList || !!task.evidence?.length) && <TaskProof mode="chat" feed={feed} task={task} onView={onViewProof ? () => onViewProof(task.id) : undefined} />}

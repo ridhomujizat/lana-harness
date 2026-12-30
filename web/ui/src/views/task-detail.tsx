@@ -1,14 +1,15 @@
-import { DoneList, DonePanel, EditList, roundText, switchTaskView } from "./task-done-when";
+import { DoneList, DonePanel, roundText, switchTaskView } from "./task-done-when";
 import { effortName } from "./effort";
 import { isReviewDecision } from "./task-review-decision";
 import { proofTab, TaskProof } from "./task-proof";
 import { TaskFiles, TaskResult } from "./task-result";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
-import type { ActionInput, Task, TaskAction, TaskArtifact, TaskAttempt, TaskEvent, TaskNode } from "../api/orchestration";
+import type { ActionInput, Task, TaskAction, TaskArtifact, TaskAttempt, TaskCheck, TaskEvent, TaskNode } from "../api/orchestration";
 import { useLiveDeviceName } from "../api/devices";
 import { Badge, Button, IconButton, cn, Menu, MenuItem, MenuSeparator, Progress, Seg, Tabs, Textarea } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
+import { DecisionText, ERROR_FOLD } from "./decision-text";
 import { taskErrorText } from "./task-feed";
 import type { TaskFeed } from "./task-feed";
 import { NodeStatus, StepList, TaskBadge, TaskGraph, useGraphMemory } from "./task-graph";
@@ -54,8 +55,9 @@ import { groupCount, useStepGroups } from "./task-groups";
 import type { StepGroups } from "./task-groups";
 import { PlanEditDialog, PlanHistory, StepPlanMenu } from "./task-plan-edit";
 import { consumersOf, groupLine, groupState, strategyText, survivor, versionName } from "./task-plan-model";
-import type { PlanOp } from "./task-plan-model";
+import type { PlanOp, StepGroup } from "./task-plan-model";
 import { ArtifactList, AttemptFacts, Recovery, StepLinks } from "./task-step-facts";
+import { ExpandAllSections, Section, SectionGroup, firstTextLine } from "./task-section";
 import { QUESTION_OPTIONS } from "./task-new";
 import "../styles/pages/tasks.css";
 
@@ -499,7 +501,7 @@ function TaskDetailContent(props: TaskDetailProps) {
                       <div className="tk-graph-foot">
                         <div className="tk-graph-foot-text">
                           {summary.title ? <b>{summary.title}</b> : null}
-                          {summary.detail ? <span>{summary.detail}</span> : null}
+                          {summary.detail ? <DecisionText text={summary.detail} {...ERROR_FOLD} /> : null}
                         </div>
                         <Button size="sm" icon="activity" onClick={() => onTab("activity")}>
                           Activity
@@ -600,18 +602,6 @@ function planChange(message: string, step?: string): Confirm {
 /* Overview (D1)                                                       */
 /* ------------------------------------------------------------------ */
 
-function Section({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="tk-section" aria-label={title}>
-      <div className="tk-sec-head">
-        <h3>{title}</h3>
-        {right ? <span className="tk-muted tk-sec-right">{right}</span> : null}
-      </div>
-      {children}
-    </section>
-  );
-}
-
 const CHECK_LOOK = {
   passed: { glyph: "check", tone: "green", label: "Passed" },
   failed: { glyph: "cross", tone: "red", label: "Failed" },
@@ -619,13 +609,73 @@ const CHECK_LOOK = {
   pending: { glyph: "empty", tone: "gray", label: "Not run yet" },
 } as const;
 
-function Checks({ checks }: { checks: Task["checks"] }) {
+function checkStepTitle(task: Task, check: TaskCheck): string {
+  if (!check.node_id) return "";
+  return task.plan.nodes.find((node) => node.id === check.node_id)?.title ?? "";
+}
+
+/* An old run of a step, or a failed check that the passed step outgrew. */
+function isEarlierCheck(task: Task, check: TaskCheck): boolean {
+  if (!check.attempt_id || !check.node_id) return false;
+  const newest = attemptsOf(task, check.node_id)[0];
+  if (newest && check.attempt_id !== newest.id) return true;
+  const node = task.plan.nodes.find((n) => n.id === check.node_id);
+  return check.title === "The run" && check.state === "failed" && node?.state === "passed";
+}
+
+function splitChecks(task: Task, checks: TaskCheck[]) {
+  const current: TaskCheck[] = [];
+  const earlier: TaskCheck[] = [];
+  for (const check of checks) (isEarlierCheck(task, check) ? earlier : current).push(check);
+  return { current, earlier };
+}
+
+function checksSummary(groups: { current: TaskCheck[]; earlier: TaskCheck[] }): string {
+  const failed = groups.current.filter((c) => c.state === "failed").length;
+  if (failed) return failed + " failed";
+  if (groups.current.length) {
+    if (groups.current.every((c) => c.state === "passed")) return "All passed";
+    const passed = groups.current.filter((c) => c.state === "passed").length;
+    return passed + " of " + groups.current.length + " passed";
+  }
+  return groups.earlier.length ? groups.earlier.length + " earlier" : "";
+}
+
+const OUTDATED_LOOK = { glyph: "empty", tone: "gray", label: "Outdated" } as const;
+
+function Checks({ task, checks, showStep = false }: { task: Task; checks: TaskCheck[]; showStep?: boolean }) {
+  const { current, earlier } = splitChecks(task, checks);
+  const stepTitle = (check: TaskCheck) => (showStep ? checkStepTitle(task, check) : "");
   return (
-    <ul className="tk-rows">
-      {checks.map((check) => (
-        <CheckRow key={check.id || check.title} check={check} />
-      ))}
-    </ul>
+    <>
+      {current.length ? (
+        <ul className="tk-rows">
+          {current.map((check, index) => (
+            <CheckRow key={check.id || check.title + "-" + index} check={check} stepTitle={stepTitle(check)} />
+          ))}
+        </ul>
+      ) : null}
+      {earlier.length ? <EarlierChecks checks={earlier} stepTitle={stepTitle} /> : null}
+    </>
+  );
+}
+
+function EarlierChecks({ checks, stepTitle }: { checks: TaskCheck[]; stepTitle: (check: TaskCheck) => string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="tk-earlier-checks">
+      <button type="button" className="tk-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {checks.length} from earlier runs
+        <Ic name={open ? "chevron-up" : "chevron-down"} size={12} />
+      </button>
+      {open ? (
+        <ul className="tk-rows tk-earlier-list">
+          {checks.map((check, index) => (
+            <CheckRow key={check.id || check.title + "-" + index} check={check} stepTitle={stepTitle(check)} earlier />
+          ))}
+        </ul>
+      ) : null}
+    </div>
   );
 }
 
@@ -652,18 +702,23 @@ function LongText({ text }: { text: string }) {
 
 /* The output of a command and a long explanation stay closed until asked for.
    The output of a failed command starts open: it says what went wrong. */
-function CheckRow({ check }: { check: Task["checks"][number] }) {
-  const look = CHECK_LOOK[check.state];
-  const detail = cleanCheckDetail(check.detail);
+function CheckRow({ check, stepTitle = "", earlier = false }: { check: TaskCheck; stepTitle?: string; earlier?: boolean }) {
+  const outdated = earlier && check.invalidated;
+  const look = outdated ? OUTDATED_LOOK : CHECK_LOOK[check.state];
+  const detail = outdated ? "An earlier run. It no longer counts." : cleanCheckDetail(check.detail);
   const output = detail.includes("\n");
   const long = output || detail.length > 160;
   const [chosen, setChosen] = useState<boolean | null>(null);
   const open = chosen ?? (output && check.state === "failed");
+  const name = check.title === "evidence_missing" ? "Proof" : check.title;
   return (
     <li className="tk-check">
       <StatusGlyph glyph={look.glyph} size={15} />
       <span className="tk-row-text">
-        <b>{check.title === "evidence_missing" ? "Proof" : check.title}</b>
+        <span className="tk-check-name">
+          <b>{name}</b>
+          {stepTitle ? <span className="tk-check-step">{stepTitle}</span> : null}
+        </span>
         {detail && !output ? <span className={cn(long && !open && "tk-clamp")}>{detail}</span> : null}
         {long ? (
           <Fold open={open} what={output ? "output" : "details"} onToggle={() => setChosen(!open)} />
@@ -672,7 +727,7 @@ function CheckRow({ check }: { check: Task["checks"][number] }) {
       <Badge tone={look.tone} className="tk-badge">
         {look.label}
       </Badge>
-      {output && open ? <pre className="tk-check-output" tabIndex={0} aria-label={"Output of " + check.title}>{detail}</pre> : null}
+      {output && open ? <pre className="tk-check-output" tabIndex={0} aria-label={"Output of " + name}>{detail}</pre> : null}
     </li>
   );
 }
@@ -682,6 +737,10 @@ const sessionLabel = (a: TaskAttempt) => (a.session_kind === "chat" ? "Open chat
 const sessionIcon = (a: TaskAttempt) => (a.session_kind === "chat" ? "message-square" : "square-terminal");
 
 const AUTONOMY_LABEL: Record<string, string> = { ask_first: "Ask first", auto: "Auto", full_auto: "Full auto" };
+
+type ProgressRow =
+  | { kind: "group"; key: string; group: StepGroup; finished: boolean }
+  | { kind: "node"; key: string; node: TaskNode; finished: boolean };
 
 function Overview({
   feed,
@@ -714,6 +773,7 @@ function Overview({
   const decision = pendingDecision(task);
   const now = currentLine(task, labelOf);
   const stepAgent = useStepAgent(labelOf);
+  const [finishedOpen, setFinishedOpen] = useState(false);
   const steps = useMemo(() => stepOrder(task.plan), [task.plan]);
   const children = childrenOf(feed.tasks, task.id);
   const parent = task.parent_id ? taskById(feed.tasks, task.parent_id) : undefined;
@@ -726,7 +786,6 @@ function Overview({
   const report = Boolean(groups) && task.state === "done";
   const listed = report ? results.filter((a) => !reportFiles(task).includes(a)) : results;
   const home = new Map(groups?.list.flatMap((g) => g.nodes.map((n) => [n.id, g] as const)));
-  const drawn = new Set<string>();
   const openable = useMemo(
     () =>
       task.attempts.find(
@@ -735,6 +794,76 @@ function Overview({
     [task.attempts, onOpenSession, canOpenSession]
   );
   const working = task.attempts.find((a) => a.state === "running");
+
+  const seen = new Set<string>();
+  const stepRows: ProgressRow[] = [];
+  for (const node of steps) {
+    const group = home.get(node.id);
+    if (group) {
+      if (seen.has(group.id)) continue;
+      seen.add(group.id);
+      stepRows.push({
+        kind: "group",
+        key: group.id,
+        group,
+        finished: group.nodes.every((n) => n.state === "passed" || n.state === "skipped"),
+      });
+      continue;
+    }
+    stepRows.push({ kind: "node", key: node.id, node, finished: node.state === "passed" || node.state === "skipped" });
+  }
+  const folding = steps.length > 6;
+  const activeRows = folding ? stepRows.filter((row) => !row.finished) : stepRows;
+  const finishedRows = folding ? stepRows.filter((row) => row.finished) : [];
+  const finishedCount = finishedRows.reduce((total, row) => total + (row.kind === "group" ? row.group.nodes.length : 1), 0);
+  const checkGroups = splitChecks(task, task.checks);
+  const requestLine = firstTextLine(task.brief);
+  const linked = children.length ? children : parent ? [parent] : [];
+  const linkedTitle = children.length ? "Child tasks" : "Part of";
+  const linkedSummary = children.length
+    ? children.length + (children.length === 1 ? " child" : " children")
+    : "1 parent";
+
+  const progressRow = (row: ProgressRow) => {
+    if (row.kind === "group") {
+      const group = row.group;
+      const state = nodeLook(groupState(task, group));
+      return (
+        <button type="button" className="tk-ov-step" onClick={() => onOpenGroup(group.id)}>
+          <StatusGlyph glyph={state.glyph} size={16} />
+          <span className="tk-ov-step-text">
+            <b>{group.title}</b>
+            <span className="tk-clamp-2">{groupCount(group) + " · " + groupLine(task, group)}</span>
+          </span>
+          <Badge tone={state.tone} className="tk-badge">
+            {state.label}
+          </Badge>
+          <Ic name="chevron-right" size={14} className="tk-muted" />
+        </button>
+      );
+    }
+    const node = row.node;
+    const look = nodeLook(node.state);
+    const sub =
+      node.state === "skipped"
+        ? node.reason
+          ? plainReason(summaryText(node.reason))
+          : "Not needed"
+        : stepAgent(node);
+    return (
+      <button type="button" className="tk-ov-step" onClick={() => onSelectStep(node.id)}>
+        <StatusGlyph glyph={look.glyph} size={16} />
+        <span className="tk-ov-step-text">
+          <b>{node.title}</b>
+          <span className="tk-clamp-2">{sub}</span>
+        </span>
+        <Badge tone={look.tone} className="tk-badge">
+          {look.label}
+        </Badge>
+        <Ic name="chevron-right" size={14} className="tk-muted" />
+      </button>
+    );
+  };
 
   const onFiles = task.changed_files.length ? () => onTab("files") : undefined;
 
@@ -745,7 +874,7 @@ function Overview({
   ) : null;
 
   return (
-    <>
+    <SectionGroup>
       {report ? (
         <FinalReport
           feed={feed}
@@ -762,10 +891,8 @@ function Overview({
         <TaskResult feed={feed} task={task} onFiles={onFiles} />
       )}
       {reviewing ? null : question}
-      {!!task.done_when?.length && <>
-        <DoneList task={task} feed={feed} labelOf={labelOf} panel />
-        <div className="dw-actions"><EditList task={task} feed={feed} panel /></div>
-      </>}
+      {!!task.done_when?.length && <ExpandAllSections />}
+      {!!task.done_when?.length && <DoneList task={task} feed={feed} labelOf={labelOf} panel />}
       {reviewing ? question : null}
       {task.state === "failed" ? (
         <InlineError>{task.reason ? plainReason(task.reason) : "A step failed and could not recover. Retry it, change the plan, or cancel the task."}</InlineError>
@@ -775,7 +902,8 @@ function Overview({
           Stopping the agents. The task is canceled when every one of them confirms.
         </p>
       ) : null}
-      <Section title="Progress" right={taskProgressText(task)}>
+      {!task.done_when?.length ? <ExpandAllSections /> : null}
+      <Section id="overview.progress" title="Progress" summary={taskProgressText(task)} defaultOpen>
         {task.progress.total > 0 ? (
           <Progress
             value={task.progress.completed / task.progress.total}
@@ -785,54 +913,34 @@ function Overview({
         ) : null}
         {steps.length ? (
           <ul className="tk-ov-steps">
-            {steps.map((node) => {
-              const group = home.get(node.id);
-              if (group) {
-                if (drawn.has(group.id)) return null;
-                drawn.add(group.id);
-                const state = nodeLook(groupState(task, group));
-                return (
-                  <li key={group.id}>
-                    <button type="button" className="tk-ov-step" onClick={() => onOpenGroup(group.id)}>
-                      <StatusGlyph glyph={state.glyph} size={16} />
-                      <span className="tk-ov-step-text">
-                        <b>{group.title}</b>
-                        <span>{groupCount(group) + " · " + groupLine(task, group)}</span>
-                      </span>
-                      <Badge tone={state.tone} className="tk-badge">
-                        {state.label}
-                      </Badge>
-                      <Ic name="chevron-right" size={14} className="tk-muted" />
-                    </button>
-                  </li>
-                );
-              }
-              const look = nodeLook(node.state);
-              const sub =
-                node.state === "skipped"
-                  ? node.reason
-                    ? plainReason(summaryText(node.reason))
-                    : "Not needed"
-                  : stepAgent(node);
-              return (
-                <li key={node.id}>
-                  <button type="button" className="tk-ov-step" onClick={() => onSelectStep(node.id)}>
-                    <StatusGlyph glyph={look.glyph} size={16} />
-                    <span className="tk-ov-step-text">
-                      <b>{node.title}</b>
-                      <span>{sub}</span>
-                    </span>
-                    <Badge tone={look.tone} className="tk-badge">
-                      {look.label}
-                    </Badge>
-                    <Ic name="chevron-right" size={14} className="tk-muted" />
-                  </button>
-                </li>
-              );
-            })}
+            {activeRows.map((row) => (
+              <li key={row.key}>{progressRow(row)}</li>
+            ))}
+            {folding && finishedRows.length ? (
+              <li key="__finished">
+                <button
+                  type="button"
+                  className="tk-ov-step tk-ov-finish"
+                  aria-expanded={finishedOpen}
+                  onClick={() => setFinishedOpen(!finishedOpen)}
+                >
+                  <Ic name={finishedOpen ? "chevron-down" : "chevron-right"} size={16} />
+                  <span className="tk-ov-step-text">
+                    <b>{finishedCount} finished {finishedCount === 1 ? "step" : "steps"}</b>
+                  </span>
+                </button>
+                {finishedOpen ? (
+                  <ul className="tk-ov-finished">
+                    {finishedRows.map((row) => (
+                      <li key={row.key}>{progressRow(row)}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </li>
+            ) : null}
           </ul>
         ) : (
-          <p>{(task.state === "done" ? "" : now) || taskProgressText(task)}</p>
+          <p className="tk-clamp-2">{(task.state === "done" ? "" : now) || taskProgressText(task)}</p>
         )}
         <div className="tk-ov-acts">
           <Button size="sm" icon="workflow" onClick={() => onTab("graph")}>
@@ -853,19 +961,19 @@ function Overview({
         <TaskProof mode="overview" feed={feed} task={task} onView={() => onTab("proof")} onOpenTask={onOpenTask} />
       )}
       {outcome && !report ? (
-        <Section title="Outcome">
+        <Section id="overview.outcome" title="Outcome" defaultOpen>
           <p className="tk-pre">{outcome}</p>
         </Section>
       ) : null}
       {task.brief ? (
-        <Section title="Request">
+        <Section id="overview.request" title="Request" summary={requestLine} defaultOpen={task.state === "todo"}>
           <LongText key={task.id} text={task.brief} />
         </Section>
       ) : null}
-      {parent || children.length ? (
-        <Section title={children.length ? "Child tasks" : "Part of"}>
+      {linked.length ? (
+        <Section id="overview.children" title={linkedTitle} summary={linkedSummary} defaultOpen>
           <ul className="tk-rows">
-            {(children.length ? children : parent ? [parent] : []).map((t) => (
+            {linked.map((t) => (
               <li key={t.id}>
                 <button type="button" className="tk-link-row" disabled={!onOpenTask} onClick={() => onOpenTask?.(t.id)}>
                   <span className="tk-row-text">
@@ -881,44 +989,51 @@ function Overview({
       ) : null}
       {groups ? <FollowUps tasks={feed.tasks} task={task} onOpenTask={onOpenTask} /> : null}
       {task.checks.length ? (
-        <Section title="Checks">
-          <Checks checks={task.checks} />
+        <Section
+          id="overview.checks"
+          title="Checks"
+          summary={checksSummary(checkGroups)}
+          defaultOpen={false}
+          attention={checkGroups.current.some((c) => c.state === "failed")}
+        >
+          <Checks task={task} checks={task.checks} showStep />
         </Section>
       ) : null}
       {changes && changeSummary ? (
-        <Section title="Changes">
-          <ul className="tk-rows">
-            <li>
-              <Ic name="git-compare" size={15} />
-              <span className="tk-row-text">
-                <b>{changeSummary.title}</b>
-                {changeSummary.detail ? <span>{changeSummary.detail}</span> : null}
-              </span>
-              <ViewChanges feed={feed} task={task} />
-            </li>
-          </ul>
+        <Section
+          id="overview.changes"
+          title="Changes"
+          summary={changeSummary.title}
+          defaultOpen
+          static={!changeSummary.detail}
+          actions={<ViewChanges feed={feed} task={task} />}
+        >
+          {changeSummary.detail ? <p>{changeSummary.detail}</p> : null}
         </Section>
       ) : null}
       {groups ? (
-        <ArtifactList title="Results" scope={feed.scope} task={task} items={listed} onRestore={onRestoreFile} />
-      ) : results.length ? (
-        <Section title="Results">
-          <ul className="tk-rows">
-            {results.map((a) => (
-              <li key={a.id || a.title}>
-                <Ic name="file-text" size={15} />
-                <span className="tk-row-text">
-                  <b>{a.title}</b>
-                  {a.detail ? <span>{summaryText(a.detail)}</span> : null}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Section>
-      ) : null}
+        <ArtifactList
+          title="Results"
+          sectionId="overview.results"
+          defaultOpen={false}
+          scope={feed.scope}
+          task={task}
+          items={listed}
+          onRestore={onRestoreFile}
+        />
+      ) : (
+        <ArtifactList
+          title="Results"
+          sectionId="overview.results"
+          defaultOpen={false}
+          scope={feed.scope}
+          task={task}
+          items={results}
+          onRestore={onRestoreFile}
+        />
+      )}
       {groups ? <PlanHistory scope={feed.scope} task={task} onRestore={onRestore} /> : null}
-      <details className="tk-advanced">
-        <summary>Advanced</summary>
+      <Section id="overview.advanced" title="Advanced" defaultOpen={false} className="tk-advanced">
         <dl>
           <Fact label="Task ID" value={task.id} mono />
           <Fact label="Branch" value={changes?.branch ?? ""} mono midCut />
@@ -931,8 +1046,8 @@ function Overview({
           <Fact label="Plan version" value={task.plan.revision ? String(task.plan.revision) : ""} />
           <Fact label="Source session" value={task.source_session_id} mono />
         </dl>
-      </details>
-    </>
+      </Section>
+    </SectionGroup>
   );
 }
 
@@ -996,10 +1111,11 @@ function CoordinatorDetail({
   );
 }
 
-function Lines({ title, items }: { title: string; items: string[] }) {
+function Lines({ id, title, items, single = true }: { id: string; title: string; items: string[]; single?: boolean }) {
   if (!items.length) return null;
+  const summary = single && items.length === 1 ? items[0] : items.length + (items.length === 1 ? " item" : " items");
   return (
-    <Section title={title}>
+    <Section id={id} title={title} summary={summary} defaultOpen={false}>
       <ul className="tk-lines">
         {items.map((item, index) => (
           <li key={index}>{item}</li>
@@ -1062,6 +1178,7 @@ function NodeDetail({
     ? [...actions.filter((a) => a !== "stop_attempt"), "plan", ...actions.filter((a) => a === "stop_attempt")]
     : actions;
   const checks = task.checks.filter((c) => c.node_id === node.id);
+  const checkGroups = splitChecks(task, checks);
   const before = node.depends_on.map((id) => task.plan.nodes.find((n) => n.id === id)?.title ?? id);
   const beforeSteps = project ? (dependenciesOf(task.plan).get(node.id) ?? []).flatMap((id) => task.plan.nodes.find((n) => n.id === id) ?? []) : [];
   const made = project ? resultArtifacts(task.artifacts).filter((a) => a.node_id === node.id) : [];
@@ -1075,6 +1192,8 @@ function NodeDetail({
     ) : null;
   const owned = attempt?.input_owner === "owner";
   const reason = node.reason ? plainReason(summaryText(node.reason)) : "";
+  const goalLong = node.goal.length > 300;
+  const goalFirst = firstTextLine(node.goal);
   /* The step says that it needs the owner, so it also takes the answer. */
   const question = task.decisions.find((d) => d.pending && d.node_id === node.id);
   const answered = task.decisions.filter((d) => d.kind === "worker_question" && d.node_id === node.id && d.response);
@@ -1115,19 +1234,12 @@ function NodeDetail({
       </p>
       {question ? (
         <DecisionCard key={question.id} feed={feed} task={task} decision={question} labelOf={labelOf} />
-      ) : reason ? <p className="tk-note">{reason}</p> : null}
+      ) : reason ? (
+        <div className="tk-note">
+          <DecisionText text={reason} {...ERROR_FOLD} />
+        </div>
+      ) : null}
       {project && node.recovery !== attempt?.recovery ? <Recovery text={node.recovery} /> : null}
-      {node.activity ? (
-        <p className="tk-running">
-          <Ic name="square-terminal" size={14} />
-          <span className="tk-mono">{node.activity}</span>
-        </p>
-      ) : null}
-      {owned ? (
-        <p className="tk-note" role="status">
-          You control this session. The coordinator waits until you give it back.
-        </p>
-      ) : null}
       {attempt || actions.length || project ? (
         <div className="tk-node-acts">
           {attempt && openable(attempt) ? (
@@ -1215,17 +1327,28 @@ function NodeDetail({
         </form>
       ) : null}
       {attempt && feed.scope && shown === attempt.id ? <StepTerminal key={attempt.id} scope={feed.scope} task={task} attempt={attempt} /> : null}
+      {node.activity ? (
+        <p className="tk-running">
+          <Ic name="square-terminal" size={14} />
+          <span className="tk-mono">{node.activity}</span>
+        </p>
+      ) : null}
+      {owned ? (
+        <p className="tk-note" role="status">
+          You control this session. The coordinator waits until you give it back.
+        </p>
+      ) : null}
       {node.goal && node.goal !== node.title ? (
-        <Section title="Goal">
+        <Section id="step.goal" title="Goal" summary={goalLong ? goalFirst : undefined} defaultOpen={!goalLong}>
           <p className="tk-pre">{node.goal}</p>
         </Section>
       ) : null}
       {answered.length ? (
-        <Section title="Questions">
+        <Section id="step.questions" title="Questions" defaultOpen>
           <ul className="tk-answered">
             {answered.map((d) => (
               <li key={d.id}>
-                <p className="tk-question">{d.reason}</p>
+                <DecisionText text={d.reason} {...ERROR_FOLD} />
                 <p className="tk-question">
                   <b>{d.actor}</b>: {d.response}
                 </p>
@@ -1241,20 +1364,25 @@ function NodeDetail({
           <StepLinks title="Used by" nodes={consumersOf(task.plan, node.id)} onSelect={onSelect} />
         </>
       ) : (
-        <Lines title="Starts after" items={before} />
+        <Lines id="step.starts_after" title="Starts after" items={before} />
       )}
-      <Lines title="Inputs" items={node.inputs} />
-      <Lines title="Works from these agreements" items={project ? node.contracts ?? [] : []} />
+      <Lines id="step.inputs" title="Inputs" items={node.inputs} />
+      <Lines id="step.contracts" title="Works from these agreements" items={project ? node.contracts ?? [] : []} />
       <ArtifactList title="Results" scope={feed.scope} task={task} items={made} onRestore={onRestoreFile} />
-      <Lines title="Expected results" items={node.outputs} />
-      <Lines title="Done when" items={node.acceptance} />
+      <Lines id="step.expected_results" title="Expected results" items={node.outputs} />
+      <Lines id="step.done_when" title="Done when" items={node.acceptance} single={false} />
       {checks.length ? (
-        <Section title="Checks">
-          <Checks checks={checks} />
+        <Section id="step.checks" title="Checks" summary={checksSummary(checkGroups)} defaultOpen>
+          <Checks task={task} checks={checks} />
         </Section>
       ) : null}
       {attempts.length ? (
-        <Section title={attempts.length === 1 ? "Attempt" : "Attempts"}>
+        <Section
+          id="step.attempts"
+          title={attempts.length === 1 ? "Attempt" : "Attempts"}
+          summary={attempts.length + (attempts.length === 1 ? " run" : " runs")}
+          defaultOpen
+        >
           <ul className="tk-attempts">
             {attempts.map((a) => {
               const open = folded[a.id] ?? a === attempt;
@@ -1357,7 +1485,11 @@ function Activity({
                       <b className="tk-activity-text">{view.title}</b>
                       {when ? <time className="tk-tl-time">{when}</time> : null}
                     </div>
-                    {sub ? <span className="tk-tl-sub">{sub}</span> : null}
+                    {sub ? (
+                      <div className="tk-tl-sub">
+                        {view.detail ? <DecisionText text={sub} {...ERROR_FOLD} /> : sub}
+                      </div>
+                    ) : null}
                   </div>
                 </li>
               );

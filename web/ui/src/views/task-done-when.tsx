@@ -9,6 +9,7 @@ import type { TaskFeed } from "./task-feed";
 import { assigneesOf, isPlanApproval, pendingDecision, planSentence } from "./task-model";
 import { AgentMarks, DecisionCard } from "./task-parts";
 import { isReviewDecision } from "./task-review-decision";
+import { Section } from "./task-section";
 import "../styles/pages/task-done-when.css";
 
 const states = {
@@ -83,7 +84,7 @@ function Findings({ task }: { task: Task }) {
   </>;
 }
 
-export function DoneList({ task, feed, labelOf, panel = false }: Props & { panel?: boolean }) {
+export function DoneList({ task, feed, labelOf, panel = false, edit = true }: Props & { panel?: boolean; edit?: boolean }) {
   const decision = pendingDecision(task);
   const items = task.done_when ?? [];
   const draft = task.state === "todo" || (decision && isPlanApproval(decision));
@@ -95,12 +96,15 @@ export function DoneList({ task, feed, labelOf, panel = false }: Props & { panel
   const rank = (item: DoneItem) => (states[item.status] ?? states.open)[2];
   const ordered = panel || isReviewDecision(decision) ? [...items].sort((a, b) => rank(a) - rank(b)) : items;
   const notes = task.findings?.filter(f => f.kind === "note" && f.status !== "dismissed").length;
-  return (
+  const met = items.filter(i => i.status === "met").length;
+  const summary = results ? met + " of " + items.length + " met" : items.length + (items.length === 1 ? " item" : " items");
+  const attention = items.some(i => i.status === "not_met" || i.status === "needs_owner") || isReviewDecision(decision);
+  const list = (
     <div className="dw-list">
-      <div className="dw-summary">
-        {(!panel || !results) && <b>Done when</b>}
-        {results && <span>{items.filter(i => i.status === "met").length} of {items.length} met</span>}
-      </div>
+      {!panel && <div className="dw-summary">
+        <b>Done when</b>
+        {results && <span>{met} of {items.length} met</span>}
+      </div>}
       {ordered.map(item => {
         const [status, icon] = states[item.status] ?? states.open;
         const check = checks.find(c => c.value === item.check.kind);
@@ -128,6 +132,13 @@ export function DoneList({ task, feed, labelOf, panel = false }: Props & { panel
       {(panel || isReviewDecision(decision)) && <Findings task={task} />}
     </div>
   );
+  if (!panel) return list;
+  return (
+    <Section id="overview.done_when" title="Done when" summary={summary} defaultOpen={draft || attention} attention={attention}>
+      {list}
+      {edit && <div className="dw-actions"><EditList task={task} feed={feed} panel /></div>}
+    </Section>
+  );
 }
 
 export function EditList({ task, feed, panel = false }: Pick<Props, "task" | "feed"> & { panel?: boolean }) {
@@ -145,9 +156,8 @@ export function DonePanel(props: Props) {
   const decision = pendingDecision(task);
   return (
     <div className="tk-scroll dw-panel">
-      <DoneList {...props} panel />
+      <DoneList {...props} panel edit={!isReviewDecision(decision)} />
       {decision && <DecisionCard key={decision.id} feed={feed} task={task} decision={decision} labelOf={labelOf} plain />}
-      {!isReviewDecision(decision) && <div className="dw-actions"><EditList task={task} feed={feed} panel /></div>}
     </div>
   );
 }

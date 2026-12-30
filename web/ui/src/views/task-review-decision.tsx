@@ -3,7 +3,8 @@ import { checkLabel, doneChange, sameCheck } from "../api/done-when";
 import type { Task, TaskDecision } from "../api/orchestration";
 import { Button } from "../ui/gr8r";
 import { taskLook } from "./task-model";
-import { MidCut } from "./task-parts";
+import { DecisionText, ERROR_FOLD } from "./decision-text";
+import { InlineError, MidCut } from "./task-parts";
 import { taskErrorText, type TaskFeed } from "./task-feed";
 import "../styles/pages/task-done-when.css";
 
@@ -63,7 +64,7 @@ export function ReviewDecision({ task, decision, feed }: {
       <b>{decision.title}</b>
       {held
         ? <p>Change the files in this folder. When you give the work back, Lana saves your changes, then runs the checks and the review again.</p>
-        : decision.reason && <p>{decision.reason}</p>}
+        : decision.reason && <DecisionText text={decision.reason} {...ERROR_FOLD} />}
       {folder && <p className="dw-folder"><MidCut value={folder} className="tk-mono" /></p>}
       {diff && <p>The reviewer checks this list before the task is done.{taskLook(task.state).live ? " The agents go on working while you decide." : ""}</p>}
       {diff && diff.added.map((item, i) =>
@@ -85,7 +86,7 @@ export function ReviewDecision({ task, decision, feed }: {
       {openItems.map(item => (
         <div key={item.id}>
           <p><b>{item.text}</b></p>
-          {item.reason && <p>{item.reason}</p>}
+          {item.reason && <DecisionText text={item.reason} {...ERROR_FOLD} />}
         </div>
       ))}
       <div className="dw-actions">
@@ -101,7 +102,7 @@ export function ReviewDecision({ task, decision, feed }: {
       </div>
       {!change && !owner && options.some(([id]) => id === "accept") &&
         <small>Accepting marks the task Done and records the open results.</small>}
-      {error && <p role="alert">{error}</p>}
+      {error && <InlineError>{error}</InlineError>}
     </section>
   );
 }
