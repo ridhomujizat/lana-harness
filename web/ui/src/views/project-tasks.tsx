@@ -1170,7 +1170,7 @@ function ChatTaskPicker({ tasks, selected, onPick }: {
         ref={anchor}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={summary || undefined}
+        data-tip={summary || undefined}
         aria-label={tasks.length + " tasks in this chat" + (summary ? ", " + summary : waiting ? ", " + waiting + " awaiting your input" : "")}
         onClick={() => {
           setExpanded(!isOpen(selected));

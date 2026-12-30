@@ -1041,6 +1041,7 @@ func (s *Service) applyPlanChange(task *Task, c planChange, actor, reason string
 	task.dropStepQuestions(func(id string) bool {
 		return slices.Contains(c.redo, id) || slices.Contains(c.skipped, id) || findNodeIndex(task.Plan.Nodes, id) < 0
 	})
+	task.dropReviewRepairFor(c.redo)
 	if ownerAction(actor) {
 		task.leaveRepairFor(c.redo)
 	}

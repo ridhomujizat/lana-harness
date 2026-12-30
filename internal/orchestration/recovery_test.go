@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -740,5 +741,31 @@ func TestLeadDiagnosesNewBlockerOnce(t *testing.T) {
 	done := g.wait(t, func(v Task) bool { return over(v) || v.State == TaskNeedsInput })
 	if done.State != TaskNeedsInput || answers.Load() != 2 || g.count("front") != 4 {
 		t.Fatalf("state=%s reason=%s answers=%d tries=%d", done.State, done.Reason, answers.Load(), g.count("front"))
+	}
+}
+
+// A step repairs as often as its retry limit says, by default once.
+func TestRecoverRetryLimitIsHonored(t *testing.T) {
+	for name, tc := range map[string]struct {
+		limit int
+		runs  int
+	}{
+		"limit 3": {limit: 3, runs: 4},
+		"limit 1": {limit: 1, runs: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGraphRun(t, func(r ExecutionRequest, try int) (ExecutionStatus, error) {
+				write(t, filepath.Join(r.WorktreePath, "a.txt"), fmt.Sprint(try))
+				return ExecutionStatus{State: "failed", Error: fmt.Sprintf("failure %d", try)}, nil
+			})
+			g.lead = "boss" // No lead adapter: the coordinator cannot help.
+			step := workStep("a")
+			step.RetryLimit = tc.limit
+			g.start(t, []PlanNode{step})
+			got := g.wait(t, func(v Task) bool { return over(v) })
+			if got.State != TaskNeedsInput || g.count("a") != tc.runs || len(got.Decisions) != 1 || got.Decisions[0].Kind != "escalation" {
+				t.Fatalf("state=%s runs=%d decisions=%+v", got.State, g.count("a"), got.Decisions)
+			}
+		})
 	}
 }

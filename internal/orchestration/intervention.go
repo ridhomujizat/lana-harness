@@ -44,11 +44,103 @@ func (s *Service) planReviewRepair(ctx context.Context, t *Task, review int, a *
 		t.Decisions = t.Decisions[:len(t.Decisions)-1]
 		return false
 	}
-	t.beginRepair(&t.Plan.Nodes[review], idx, issues, stages, now)
-	t.Plan.Nodes[idx].Reason = leadReads
-	t.ReviewLimit = max(t.ReviewLimit, t.ReviewRound+1)
+	rev := &t.Plan.Nodes[review]
+	rev.State, rev.Reason = NodePending, "Waiting for the lead's repair plan"
 	*events = append(*events, taskEvent(t.Scope, *t, "question.asked", "system", map[string]any{"node_id": w.ID, "decision_id": d.ID, "action": reviewRepair, "reason": reason}, now))
 	return true
+}
+
+// reviewForRepair finds the review step and its attempt of a repair question.
+func (t *Task) reviewForRepair(d Decision) (int, *Attempt) {
+	ai := slices.IndexFunc(t.Attempts, func(a Attempt) bool { return a.ID == d.AttemptID })
+	idx := -1
+	if ai >= 0 {
+		idx = findNodeIndex(t.Plan.Nodes, t.Attempts[ai].NodeID)
+	}
+	if idx < 0 || t.Plan.Nodes[idx].Kind != "review" {
+		idx = slices.IndexFunc(t.Plan.Nodes, func(n PlanNode) bool {
+			return n.Kind == "review" && slices.Contains(n.DependsOn, d.NodeID)
+		})
+	}
+	if idx < 0 {
+		return -1, nil
+	}
+	if ai < 0 || t.Attempts[ai].NodeID != t.Plan.Nodes[idx].ID {
+		ai = slices.IndexFunc(t.Attempts, func(a Attempt) bool { return a.ID == d.AttemptID && a.NodeID == t.Plan.Nodes[idx].ID })
+	}
+	if ai < 0 {
+		return idx, nil
+	}
+	return idx, &t.Attempts[ai]
+}
+
+// startReviewRepair opens the repair only after the lead gave its plan.
+func (t *Task) startReviewRepair(d Decision, stages []Stage, now time.Time) bool {
+	idx, att := t.reviewForRepair(d)
+	if idx < 0 || att == nil {
+		return false
+	}
+	work, issues := t.repairTarget(&t.Plan.Nodes[idx])
+	if work < 0 {
+		return false
+	}
+	t.beginRepair(&t.Plan.Nodes[idx], work, issues, stages, now)
+	t.ReviewLimit = max(t.ReviewLimit, t.ReviewRound+1)
+	return true
+}
+
+// dropReviewRepairFor ends the planning of a repair when a step that its review
+// builds on starts again. The findings are about the earlier result, so the held
+// step compares its inputs and the review looks at the new one.
+func (t *Task) dropReviewRepairFor(stepIDs []string) {
+	for i := range t.Decisions {
+		d := &t.Decisions[i]
+		if d.Action != reviewRepair || !d.open() {
+			continue
+		}
+		review, _ := t.reviewForRepair(*d)
+		if review < 0 {
+			continue
+		}
+		before := ancestorNodes(t.Plan, t.Plan.Nodes[review].ID)
+		if !slices.ContainsFunc(stepIDs, func(id string) bool { return before[id] }) {
+			continue
+		}
+		d.Status = "invalidated"
+		if w := findNodeIndex(t.Plan.Nodes, d.NodeID); w >= 0 && t.Plan.Nodes[w].State == NodePending {
+			t.Plan.Nodes[w].Reason, t.Plan.Nodes[w].Recheck = "", true
+		}
+	}
+}
+
+// handOffReviewRepair gives a review repair to the owner when the lead cannot
+// plan it. The work step goes back to its passed state; no repair ran.
+func (t *Task) handOffReviewRepair(d *Decision, why string, stages []Stage, now time.Time) {
+	reason := "The repair limit was reached."
+	if why = strings.TrimSpace(why); why != "" {
+		reason += " " + why
+	}
+	d.Status = "invalidated"
+	if j := findNodeIndex(t.Plan.Nodes, answerNodeID(d.ID)); j >= 0 && !t.Plan.Nodes[j].State.IsTerminal() {
+		t.Plan.Nodes[j].State, t.Plan.Nodes[j].Reason = NodeSkipped, "The question is closed"
+		t.dropStepQuestions(func(id string) bool { return id == t.Plan.Nodes[j].ID })
+	}
+	if i := findNodeIndex(t.Plan.Nodes, d.NodeID); i >= 0 {
+		w := &t.Plan.Nodes[i]
+		if w.State == NodePending || w.State == NodeNeedsInput {
+			w.State, w.Reason = NodePassed, ""
+		}
+	}
+	idx, att := t.reviewForRepair(*d)
+	if idx < 0 {
+		t.State, t.Reason = TaskQueued, ""
+		t.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
+		return
+	}
+	if att == nil {
+		att = &Attempt{ID: d.AttemptID, CandidateRef: d.CandidateRef}
+	}
+	t.askReviewOwner(&t.Plan.Nodes[idx], att, stages, now, "review_not_converging", reason, "retry", "accept", "take_over", "cancel")
 }
 
 // Recovery breaks ties within the owner's priority. Aging also promotes

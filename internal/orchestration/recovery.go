@@ -75,10 +75,11 @@ func (s *Service) noProgress(t *Task, nodeID string) bool {
 }
 
 // recoverStep decides how a failed work step of a Project goes on: a lost
-// connection is tried again later, then the same worker repairs once, then the
-// approach changes up to maxStrategyChanges times, each time for a cause that
-// differs from the last one, and then the owner decides. The lead never does
-// the work itself. It reports whether the step goes on without the owner.
+// connection is tried again later, then the same worker repairs up to the retry
+// limit (once by default), then the approach changes up to maxStrategyChanges
+// times, each time for a cause that differs from the last one, and then the
+// owner decides. The lead never does the work itself. It reports whether the
+// step goes on without the owner.
 func (s *Service) recoverStep(ctx context.Context, t *Task, n *PlanNode, att *Attempt, retryLimit int, settings ScopeSettings, stages []Stage, events *[]Event, now time.Time) bool {
 	diag := att.Error
 	if transportFailure(*att) {
@@ -92,7 +93,7 @@ func (s *Service) recoverStep(ctx context.Context, t *Task, n *PlanNode, att *At
 		}
 		return false
 	}
-	if n.RetryCount < min(1, retryLimit) && att.ErrorCode != CodeNoProgress && !s.noProgress(t, n.ID) {
+	if n.RetryCount < retryLimit && att.ErrorCode != CodeNoProgress && !s.noProgress(t, n.ID) {
 		n.RetryCount++
 		n.State = NodePending
 		n.Reason = "Repairs its last try"

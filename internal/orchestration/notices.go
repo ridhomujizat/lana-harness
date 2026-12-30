@@ -37,12 +37,54 @@ func (n noticeStore) SaveTask(ctx context.Context, task Task, expectedRevision i
 	if saveErr == nil && err == nil && task.SourceSessionID != "" {
 		if notice, ok := taskNotice(old, task); ok {
 			if task.project() && !notice.Asks && !notice.Failed && n.busyChat(ctx, task) {
+				// In a batch only the last done task tells the chat, with the closing notice.
+				if task.State == TaskDone && old.State != TaskDone && !n.openChatPeer(ctx, task) {
+					if closing, ok := taskNoticeWith(old, task, n.chatPeers(ctx, task), true); ok {
+						go n.send(closing)
+					}
+				}
 				return cursor, saveErr
 			}
 			go n.send(notice)
 		}
 	}
 	return cursor, saveErr
+}
+
+// chatPeer reports whether other overlaps task in the same project chat.
+func chatPeer(task, other Task) bool {
+	if other.ID == task.ID || other.SourceSessionID != task.SourceSessionID || other.Scope.Key() != task.Scope.Key() {
+		return false
+	}
+	if other.CreatedAt.UnixMilli() > task.UpdatedAt.UnixMilli() {
+		return false
+	}
+	if other.State.IsTerminal() && other.UpdatedAt.UnixMilli() < task.CreatedAt.UnixMilli() {
+		return false
+	}
+	return true
+}
+
+// OpenChatPeer reports whether other is an overlapping peer that is still open
+// for task, so task must not send the closing notice of its batch.
+func OpenChatPeer(task, other Task) bool {
+	if !chatPeer(task, other) || other.State == TaskTodo {
+		return false
+	}
+	switch other.State {
+	case TaskDone, TaskCanceled, TaskFailed:
+		return other.UpdatedAt.UnixMilli() > task.UpdatedAt.UnixMilli()
+	}
+	return true
+}
+
+func hasOpenPeer(task Task, peers []Task) bool {
+	for _, other := range peers {
+		if OpenChatPeer(task, other) {
+			return true
+		}
+	}
+	return false
 }
 
 const chatBatchSize = 3
@@ -63,6 +105,27 @@ func (n noticeStore) busyChat(ctx context.Context, task Task) bool {
 	return err == nil && quietInChat(task, Notice{}, peers)
 }
 
+// openChatPeer reports whether an overlapping peer of task is still open.
+func (n noticeStore) openChatPeer(ctx context.Context, task Task) bool {
+	if store, ok := n.Store.(interface {
+		HasOpenChatPeers(context.Context, Task) (bool, error)
+	}); ok {
+		open, err := store.HasOpenChatPeers(ctx, task)
+		return err == nil && open
+	}
+	peers, _, err := n.ListTasks(ctx, task.Scope.Key())
+	return err == nil && hasOpenPeer(task, peers)
+}
+
+// chatPeers reads the tasks of the scope for the closing notice.
+func (n noticeStore) chatPeers(ctx context.Context, task Task) []Task {
+	peers, _, err := n.ListTasks(ctx, task.Scope.Key())
+	if err != nil {
+		return nil
+	}
+	return peers
+}
+
 // The task bar carries routine status updates for a batch. Suppress the
 // same notices during replay, but always deliver owner decisions and failures.
 func quietInChat(task Task, notice Notice, peers []Task) bool {
@@ -71,10 +134,7 @@ func quietInChat(task Task, notice Notice, peers []Task) bool {
 	}
 	count := 1
 	for _, other := range peers {
-		if other.ID == task.ID || other.SourceSessionID != task.SourceSessionID || other.Scope.Key() != task.Scope.Key() || other.CreatedAt.After(task.UpdatedAt) {
-			continue
-		}
-		if other.State.IsTerminal() && other.UpdatedAt.Before(task.CreatedAt) {
+		if !chatPeer(task, other) {
 			continue
 		}
 		count++
@@ -107,8 +167,17 @@ func (s *Service) missedNotices(ctx context.Context) (missed []Notice) {
 		if !task.project() || task.SourceSessionID == "" || s.now().Sub(task.UpdatedAt) > noticesKept {
 			continue
 		}
-		if n, ok := taskNotice(Task{}, task); !ok || quietInChat(task, n, tasks) {
+		n, ok := taskNotice(Task{}, task)
+		if !ok {
 			continue
+		}
+		closing := false
+		if quietInChat(task, n, tasks) {
+			// In a batch only the last done task tells the chat, with the closing notice.
+			if task.State != TaskDone || hasOpenPeer(task, tasks) {
+				continue
+			}
+			closing = true
 		}
 		texts, ok := s.heard(ctx, task.SourceSessionID, task.ID)
 		if !ok {
@@ -126,6 +195,12 @@ func (s *Service) missedNotices(ctx context.Context) (missed []Notice) {
 		}
 		if wait := task.quotaWait(); wait != "" && strings.Contains(log, capRunes(wait, 400)) {
 			old.Plan, old.State, old.Scope = task.Plan, task.State, task.Scope
+		}
+		if closing {
+			if notice, ok := taskNoticeWith(old, task, tasks, true); ok {
+				missed = append(missed, notice)
+			}
+			continue
 		}
 		if n, ok := taskNotice(old, task); ok {
 			missed = append(missed, n)
@@ -167,6 +242,12 @@ func (t *Task) quotaWait() string {
 }
 
 func taskNotice(old, task Task) (Notice, bool) {
+	return taskNoticeWith(old, task, nil, false)
+}
+
+// taskNoticeWith builds the notice; a closing notice names the other tasks of
+// the batch and asks the agent to summarise the whole batch.
+func taskNoticeWith(old, task Task, peers []Task, closing bool) (Notice, bool) {
 	out := Notice{SessionID: task.SourceSessionID, TaskID: task.ID, Key: task.Key, Title: capRunes(task.Title, 200)}
 	var b strings.Builder
 	fmt.Fprintf(&b, noticeStart+"%s %q\ntask_id: %s\n", task.Key, capRunes(task.Title, 200), task.ID)
@@ -225,6 +306,9 @@ func taskNotice(old, task Task) (Notice, bool) {
 	case task.State == TaskDone && old.State != TaskDone:
 		out.Label = task.Key + " is done"
 		tell = "Tell the owner what is ready and how to open it."
+		if closing {
+			tell += " Summarise the whole batch for the owner in one message."
+		}
 		for _, d := range task.Decisions {
 			if d.Kind == workerQuestion && d.byLead() {
 				fmt.Fprintf(&b, "the lead answered a step: %s Answer: %s\n", capRunes(d.Reason, 300), capRunes(d.Resolution, 300))
@@ -258,7 +342,31 @@ func taskNotice(old, task Task) (Notice, bool) {
 	if len(files) > 0 {
 		fmt.Fprintf(&b, "changed files: %s\n", strings.Join(files[:min(len(files), 20)], ", "))
 	}
+	if closing {
+		if lines := chatPeerLines(task, peers); lines != "" {
+			b.WriteString("These tasks ran at the same time and are over too:\n")
+			b.WriteString(lines)
+		}
+	}
 	b.WriteString("</task-notification>\nThis note is from Lana, not from the owner. " + tell + " Send a file with send_file when the owner should see it. Use at most five short sentences, in the owner's language. Do not start other work.")
 	out.Text = b.String()
 	return out, true
+}
+
+// chatPeerLines lists the other tasks of the batch, without todo peers.
+func chatPeerLines(task Task, peers []Task) string {
+	var b strings.Builder
+	n := 0
+	for _, other := range peers {
+		if n >= 20 {
+			break
+		}
+		if other.State == TaskTodo || !chatPeer(task, other) {
+			continue
+		}
+		title := capRunes(strings.Join(strings.Fields(other.Title), " "), 200)
+		fmt.Fprintf(&b, "- %s %q: %s\n", other.Key, title, other.State)
+		n++
+	}
+	return b.String()
 }

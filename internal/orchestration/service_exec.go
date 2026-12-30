@@ -1779,7 +1779,7 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 		dispatchNext, _ = s.finishTask(ctx, &task, nodeID, status.CandidateRef, stages, &events, now)
 
 	case "answered":
-		task.finishAnswer(&task.Plan.Nodes[nIdx], att, status, &events, now)
+		task.finishAnswer(&task.Plan.Nodes[nIdx], att, status, stages, &events, now)
 		dispatchNext, _ = s.finishTask(ctx, &task, nodeID, "", stages, &events, now)
 
 	case "uncertain":

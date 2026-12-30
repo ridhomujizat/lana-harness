@@ -2101,7 +2101,7 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 	}
 	if dec.Kind == workerQuestion {
 		// The answer is a text of its own, also when it reads like "cancel".
-		task.resolveQuestion(dec, actor, capRunes(RedactSensitive(strings.TrimSpace(req.Response)), 4000), &events, now)
+		task.resolveQuestion(dec, actor, capRunes(RedactSensitive(strings.TrimSpace(req.Response)), 4000), stages, &events, now)
 		dispatchAfter = true
 		response = ""
 	}
