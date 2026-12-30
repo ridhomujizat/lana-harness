@@ -69,8 +69,11 @@ func (f folderFiles) isNew(name string) bool {
 
 // skipped reports whether a path is in a folder that Lana does not look into.
 func skipped(name string) bool {
-	return isCodingToolArtifact(name) || slices.ContainsFunc(strings.Split(name, "/"), func(p string) bool {
-		return slices.Contains([]string{".git", ".hg", ".svn", "node_modules", ".venv", ".cache", "__pycache__"}, p)
+	if isCodingToolArtifact(name) {
+		return true
+	}
+	return slices.ContainsFunc(strings.Split(filepath.ToSlash(name), "/"), func(p string) bool {
+		return slices.Contains([]string{".git", ".hg", ".svn", ".venv", ".cache"}, p)
 	})
 }
 

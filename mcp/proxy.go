@@ -86,6 +86,25 @@ func addProxyTool(proxy *sdk.Server, tool *sdk.Tool, handler sdk.ToolHandler) {
 	proxy.AddTool(tool, handler)
 }
 
+// upstreamMeta copies downstream request meta without the per-connection keys,
+// which belong to the downstream connection; the upstream session sets its own
+// values for its negotiated protocol version.
+func upstreamMeta(meta sdk.Meta) sdk.Meta {
+	if len(meta) == 0 {
+		return nil
+	}
+	copied := make(sdk.Meta, len(meta))
+	for key, value := range meta {
+		switch key {
+		case sdk.MetaKeyProtocolVersion, sdk.MetaKeyClientInfo, sdk.MetaKeyClientCapabilities,
+			sdk.MetaKeyLogLevel, sdk.MetaKeySubscriptionID: //nolint:staticcheck // per-connection log level key still sent by clients
+			continue
+		}
+		copied[key] = value
+	}
+	return copied
+}
+
 func proxyHandler(session *sdk.ClientSession, name string, timeout time.Duration) sdk.ToolHandler {
 	return func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -96,7 +115,7 @@ func proxyHandler(session *sdk.ClientSession, name string, timeout time.Duration
 			args = json.RawMessage("{}")
 		}
 		result, err := session.CallTool(ctx, &sdk.CallToolParams{
-			Name: name, Arguments: args, Meta: params.Meta,
+			Name: name, Arguments: args, Meta: upstreamMeta(params.Meta),
 			InputResponses: params.InputResponses, RequestState: params.RequestState,
 		})
 		if err != nil {

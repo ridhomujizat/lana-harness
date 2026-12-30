@@ -321,6 +321,7 @@ func (s *Service) resolveDoneWhen(ctx context.Context, t *Task, d *Decision, act
 	switch d.Resolution {
 	case "retry":
 		n.RetryCount = 0
+		n.resetStrategy()
 		if d.Kind == "review_not_converging" {
 			t.ReviewLimit = t.RepairCount + 2
 			before := ancestorNodes(t.Plan, n.ID)

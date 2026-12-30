@@ -6,7 +6,7 @@ import { Button, Select, Toggle, cn } from "../ui/gr8r";
 import { taskErrorText } from "./task-feed";
 import type { TaskFeed } from "./task-feed";
 import { plainReason } from "./task-model";
-import { DecisionText } from "./decision-text";
+import { DecisionText, ERROR_FOLD } from "./decision-text";
 import { InlineError, PlanImpactView, useTaskAgentLabel } from "./task-parts";
 import { planDiff } from "./task-plan-model";
 import { agentOptions } from "./task-plan-edit";
@@ -82,7 +82,7 @@ export function StageAssignmentDecision({ feed, task, decision, plain }: Props) 
   return (
     <section className={cn("tk-decision", plain && "is-plain")} aria-label={"Decision: " + decision.title}>
       <h3>{decision.title}</h3>
-      <p>{decision.reason ? plainReason(decision.reason) : "No agent is set for these stages. The work starts when you choose."}</p>
+      <DecisionText text={decision.reason ? plainReason(decision.reason) : "No agent is set for these stages. The work starts when you choose."} {...ERROR_FOLD} />
       <ul className="tk-assign">
         {missing.map((m) => {
           const steps = m.node_ids.flatMap((id) => task.plan.nodes.find((n) => n.id === id)?.title ?? []);

@@ -206,6 +206,13 @@ The step %q: %s
 
 The question:
 %s`, shorten(t.Brief, 4000), step.Title, shorten(step.Goal, 2000), d.Reason)
+	for _, a := range t.Attempts {
+		if a.ID == d.AttemptID && a.State == "failed" {
+			fmt.Fprintf(&b, "\nFailure code: %s\nStep scope: %v\nProject base: %s\nFailed candidate: %s\nCheckpoint: %s", a.ErrorCode, step.ScopePaths, a.BaseRef, a.CandidateRef, step.ResumeRef)
+			report, files = a.Summary, a.ChangedFiles
+			break
+		}
+	}
 	if len(d.Choices) > 0 {
 		b.WriteString("\nThe choices of the worker:\n- " + strings.Join(d.Choices, "\n- "))
 	}

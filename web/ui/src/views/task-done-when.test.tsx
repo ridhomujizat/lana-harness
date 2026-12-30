@@ -169,6 +169,42 @@ describe("Done when", () => {
     for (const noise of ["From you", "Default", "waiting", "Proof", "Waiting", "Test"]) expect(screen.queryByText(noise)).toBeNull();
   });
 
+  it("shows the cause first and opens only the findings and proof of the selected result", async () => {
+    const user = userEvent.setup();
+    const task = snapshot({
+      done_when: [
+        { ...items[0], status: "open", reason: "" },
+        { ...items[1], reason: "Rejected for inadequate evidence, requests evd_one, evd_two and evd_three. The terminal was simulated." },
+        items[2],
+      ],
+      findings: [
+        { id: "first", done_when_id: "dw_2", title: "Terminal is clipped", kind: "missing", status: "open" },
+        { id: "other", done_when_id: "dw_1", title: "Missing header", kind: "missing", status: "open" },
+      ],
+      evidence: [
+        { id: "evd_one", kind: "text", title: "Terminal capture", status: "valid", excerpt: "Test capture" },
+        { id: "evd_other", kind: "text", title: "Unrelated report", status: "valid", excerpt: "Other work" },
+      ],
+    });
+    render(card(task));
+    expect(screen.getByText("1 needs work · 1 awaiting your input · 1 pending")).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: /Exclude archives/ });
+    expect(toggle.textContent).toContain("The terminal was simulated.");
+    expect(toggle.textContent).not.toContain("evd_");
+    expect(screen.queryByText("Terminal is clipped")).toBeNull();
+    toggle.focus();
+    await user.keyboard("{Enter}");
+    const row = within(toggle.parentElement!);
+    expect(row.getByText(/Insufficient proof \(3 proof items\)/)).toBeTruthy();
+    expect(row.getByText("Terminal is clipped")).toBeTruthy();
+    expect(row.getByText("Terminal capture")).toBeTruthy();
+    expect(row.queryByText("Missing header")).toBeNull();
+    expect(row.queryByText("Unrelated report")).toBeNull();
+    expect(toggle.parentElement?.textContent).not.toContain("evd_");
+    await user.keyboard("{Enter}");
+    expect(row.queryByText("Terminal capture")).toBeNull();
+  });
+
   it("edits a draft with provenance and approves the plan in chat", async () => {
     const feed = fake();
     const task = snapshot({
@@ -403,6 +439,8 @@ describe("Done when", () => {
     expect(screen.queryByText("Done when")).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Steps" }));
     fireEvent.click(screen.getByRole("button", { name: /Export/ }));
+    const done = screen.getByRole("region", { name: "Done when" });
+    fireEvent.click(within(done).getByRole("button", { name: /^Done when/ }));
     expect(screen.getByText("Keep titles")).toBeTruthy();
   });
 });

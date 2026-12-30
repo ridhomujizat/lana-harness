@@ -72,16 +72,13 @@
 .dw-decision small,
 .dw-fields small,
 .dw-finding code,
-.dw-plan,
-.dw-check { color: var(--text-2); font-size: var(--fs-xs); }
+.dw-plan { color: var(--text-2); font-size: var(--fs-xs); }
 .dw-summary,
 .dw-actions,
-.dw-check,
 .dw-plan,
 .dw-notes .btn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .dw-summary { margin-bottom: 6px; }
 .dw-panel .dw-summary { font-size: var(--fs-md); font-weight: 600; }
-.dw-item,
 .dw-finding {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
@@ -89,19 +86,55 @@
   padding-block: 12px;
   border-bottom: 1px solid var(--divider);
 }
-.dw-item > svg,
 .dw-finding > svg { margin-top: 2px; }
 .dw-item small,
 .dw-finding small,
 .dw-finding code { display: block; margin-top: 2px; }
-.dw-item strong { margin-right: 6px; font-weight: 550; }
-.dw-check { gap: 5px; align-self: start; min-width: 64px; }
-.dw-met > svg { color: var(--green); }
-.dw-not_met > svg,
-.dw-not_met small,
-.dw-bugs svg { color: var(--red); }
-.dw-needs_owner > svg { color: var(--amber); }
-.dw-open > svg { color: var(--text-3); }
+.dw-counts { display: block; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+.dw-item { border-bottom: 1px solid var(--divider); }
+.dw-item .dw-toggle {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 14px;
+  align-items: start;
+  gap: 9px;
+  width: 100%;
+  height: auto;
+  padding: 10px 4px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+.dw-item .dw-toggle:hover { background: var(--surface-2); }
+.dw-item .dw-toggle:focus-visible { outline: 2px solid var(--fg-brand-primary); outline-offset: -2px; }
+.dw-item .dw-toggle:active:not(:disabled) { transform: none; }
+.dw-toggle > svg { margin-top: 2px; color: var(--text-3); }
+.dw-met .dw-toggle > svg:first-child { color: var(--green); }
+.dw-not_met .dw-toggle > svg:first-child, .dw-bugs svg { color: var(--red); }
+.dw-needs_owner .dw-toggle > svg:first-child { color: var(--amber); }
+.dw-content { min-width: 0; overflow-wrap: anywhere; }
+.dw-preview {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+.dw-details { padding: 0 4px 12px 29px; overflow-wrap: anywhere; }
+.dw-reason {
+  max-height: min(200px, 28vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-bottom: 8px;
+  color: var(--text-2);
+}
 .dw-bugs { margin-top: 22px; }
 .dw-bugs .dw-finding,
 .dw-notes { border: 1px solid var(--border); border-radius: 9px; padding: 12px; margin-top: 10px; }
@@ -115,15 +148,9 @@
 .dw-decision .dw-folder { color: var(--text); font-size: var(--fs-xs); }
 .dw-decision .dw-actions { margin: 16px 0 10px; }
 .tk-inline > .dw-list { border-top: 1px solid var(--divider); padding-top: 12px; } .tk-inline .dw-item:last-child { border-bottom: 0; }
-/* The chat card names the result; the full review text is in the task panel. */
-.tk-inline .dw-met small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dw-plan { border-top: 1px solid var(--divider); padding-top: 12px; margin-top: 10px; }
 .tk-graph-bar { flex-wrap: wrap; }
 .tk-graph-bar .seg button { white-space: nowrap; }
-@media (min-width: 721px) {
-  .tk-inline .dw-item { padding-block: 5px; border: 0; }
-  .tk-inline .dw-item > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; }
-}
 @media (max-width: 720px) {
   .tk-graph-bar .seg button svg { display: none; }
   .tk-graph-bar .seg { width: 100%; }

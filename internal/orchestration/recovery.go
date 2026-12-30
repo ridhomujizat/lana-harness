@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,11 +13,24 @@ const (
 	// maxTransportTries is how often a step starts again after a lost connection.
 	// The worker did nothing wrong, so these tries are not repairs.
 	maxTransportTries = 3
-	// maxStrategyChanges is how often a step gets another worker or approach.
-	maxStrategyChanges = 1
+	// maxStrategyChanges is how many times a step may get another worker or
+	// approach, once for each new cause of failure.
+	maxStrategyChanges = 3
 
 	changeStrategy = "change_strategy"
 )
+
+// failureCause is the short identity of a failure: its error code and a hash of
+// the words of its error. It is never the full error text.
+func failureCause(a Attempt) string {
+	sum := sha256.Sum256([]byte(a.ErrorCode + "\n" + plainWords(a.Error)))
+	return a.ErrorCode + ":" + fmt.Sprintf("%x", sum[:6])
+}
+
+// resetStrategy lets the owner grant a step its strategy changes again.
+func (n *PlanNode) resetStrategy() {
+	n.StrategyChanges, n.StrategyCause = 0, ""
+}
 
 var transportWait = 30 * time.Second
 
@@ -62,8 +76,9 @@ func (s *Service) noProgress(t *Task, nodeID string) bool {
 
 // recoverStep decides how a failed work step of a Project goes on: a lost
 // connection is tried again later, then the same worker repairs once, then the
-// approach changes once, and then the owner decides. The lead never does the
-// work itself. It reports whether the step goes on without the owner.
+// approach changes up to maxStrategyChanges times, each time for a cause that
+// differs from the last one, and then the owner decides. The lead never does
+// the work itself. It reports whether the step goes on without the owner.
 func (s *Service) recoverStep(ctx context.Context, t *Task, n *PlanNode, att *Attempt, retryLimit int, settings ScopeSettings, stages []Stage, events *[]Event, now time.Time) bool {
 	diag := att.Error
 	if transportFailure(*att) {
@@ -84,41 +99,77 @@ func (s *Service) recoverStep(ctx context.Context, t *Task, n *PlanNode, att *At
 		n.Recovery = "Repairs the last try. " + goesOn(*n)
 		return true
 	}
-	if n.StrategyChanges >= maxStrategyChanges {
+	cause := failureCause(*att)
+	if n.StrategyChanges >= maxStrategyChanges || n.StrategyChanges > 0 && n.StrategyCause == cause {
 		return false
 	}
+	later := n.StrategyChanges > 0
 	why := fmt.Sprintf("%s failed %d times: %s", n.Assignee, t.lastTries(n.ID, func(a Attempt) bool { return a.State == "failed" }), capRunes(diag, 1500))
+	question := why + "\n\nWhat must the worker do differently? Identify the cause from the failed attempt, give concrete repair steps within scope and a check that proves the fix. Keep working changes. Do not weaken checks or permissions."
+	if att.ErrorCode == CodeOutOfScope && strings.Contains(diag, ".npm-cache/") {
+		question += " Check whether npm artifacts came from an earlier checkpoint. Keep source edits, exclude only newly generated cache files from the candidate, preserve project files and use npm_config_cache outside the repository. Verify the diff against the project base."
+	}
+	if later {
+		question += "\n\nThis is a new failure after an earlier strategy change: the step failed again for a different reason. You may give exact commands for the worker to run in the step's own folder."
+	}
+	if !later {
+		if other, choice, ok := s.otherWorker(ctx, t, *n, stages); ok {
+			s.changeWorker(t, n, att, other, choice, why, cause, stages, events, now)
+			return true
+		}
+	} else if n.SideEffectRisk {
+		return false
+	}
+	if t.leadAnswers(settings) {
+		before := *n
+		summary, inputKey := att.Summary, att.InputKey
+		state, code := att.State, att.ErrorCode
+		eventsBefore := len(*events)
+		s.askQuestion(ctx, t, n, att, stepQuestion{Question: question}, settings, events, now)
+		att.State, att.ErrorCode = state, code
+		d := &t.Decisions[len(t.Decisions)-1]
+		if d.Status == withLead {
+			d.Action = changeStrategy
+			n = &t.Plan.Nodes[findNodeIndex(t.Plan.Nodes, d.NodeID)] // askLead added a step.
+			n.StrategyChanges++
+			n.StrategyCause = cause
+			n.Recovery = "The lead changes the approach. " + goesOn(*n)
+			*events = append(*events, taskEvent(t.Scope, *t, "step.strategy_changed", "system", map[string]any{"node_id": n.ID, "attempt_id": att.ID, "to": "lead", "reason": why}, now))
+			return true
+		}
+		t.Decisions = t.Decisions[:len(t.Decisions)-1]
+		*events = (*events)[:eventsBefore]
+		if !later {
+			return false
+		}
+		*n, att.Summary, att.InputKey = before, summary, inputKey
+	} else if !later {
+		return false
+	}
+	if n.SideEffectRisk {
+		return false
+	}
 	if other, choice, ok := s.otherWorker(ctx, t, *n, stages); ok {
-		from := n.Assignee
-		pinned := n.Pinned
-		n.reassign(other.ProfileID, stages)
-		n.Pinned, n.ProfileID, n.Assignee, n.AccountAuto = pinned, other.ProfileID, other.Name, false
-		n.use(choice)
-		n.AssignmentReason = "Took over after " + capRunes(why, 300)
-		n.StrategyChanges++
-		n.State, n.Reason = NodePending, other.Name+" takes over from "+from
-		n.Recovery = "Another worker takes over: " + why + "\nDo not repeat the same approach. " + goesOn(*n)
-		*events = append(*events, taskEvent(t.Scope, *t, "step.strategy_changed", "system", map[string]any{"node_id": n.ID, "attempt_id": att.ID, "from": from, "to": other.Name, "reason": why}, now))
+		s.changeWorker(t, n, att, other, choice, why, cause, stages, events, now)
 		return true
 	}
-	if !t.leadAnswers(settings) {
-		return false
-	}
-	// No other worker may do it. The lead finds another way for the same one.
-	state, code := att.State, att.ErrorCode
-	s.askQuestion(ctx, t, n, att, stepQuestion{Question: why + "\n\nWhat must the worker do differently? Look for the cause before you answer."}, settings, events, now)
-	att.State, att.ErrorCode = state, code
-	d := &t.Decisions[len(t.Decisions)-1]
-	if d.Status != withLead {
-		t.Decisions = t.Decisions[:len(t.Decisions)-1]
-		return false
-	}
-	d.Action = changeStrategy
-	n = &t.Plan.Nodes[findNodeIndex(t.Plan.Nodes, d.NodeID)] // askLead added a step.
+	return false
+}
+
+// changeWorker gives a failed step to another allowed worker for a strategy
+// change and keeps the pin that the owner set.
+func (s *Service) changeWorker(t *Task, n *PlanNode, att *Attempt, other ChoiceCatalogItem, choice StageChoice, why, cause string, stages []Stage, events *[]Event, now time.Time) {
+	from := n.Assignee
+	pinned := n.Pinned
+	n.reassign(other.ProfileID, stages)
+	n.Pinned, n.ProfileID, n.Assignee, n.AccountAuto = pinned, other.ProfileID, other.Name, false
+	n.use(choice)
+	n.AssignmentReason = "Took over after " + capRunes(why, 300)
 	n.StrategyChanges++
-	n.Recovery = "The lead changes the approach. " + goesOn(*n)
-	*events = append(*events, taskEvent(t.Scope, *t, "step.strategy_changed", "system", map[string]any{"node_id": n.ID, "attempt_id": att.ID, "to": "lead", "reason": why}, now))
-	return true
+	n.StrategyCause = cause
+	n.State, n.Reason = NodePending, other.Name+" takes over from "+from
+	n.Recovery = "Another worker takes over: " + why + "\nDo not repeat the same approach. " + goesOn(*n)
+	*events = append(*events, taskEvent(t.Scope, *t, "step.strategy_changed", "system", map[string]any{"node_id": n.ID, "attempt_id": att.ID, "from": from, "to": other.Name, "reason": why}, now))
 }
 
 func goesOn(n PlanNode) string {

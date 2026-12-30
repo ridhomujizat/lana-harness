@@ -11,7 +11,7 @@ vi.mock("./room-timeline", () => ({
     project?: string;
     focusSession?: string;
     readOnlyReason?: string;
-    sessionFooter?: (sessionId: string) => ReactNode;
+    sessionTask?: (sessionId: string) => ReactNode;
   }) => (
     <div
       data-testid="room-view"
@@ -21,7 +21,7 @@ vi.mock("./room-timeline", () => ({
       data-kind={props.room?.kind}
       data-reason={props.readOnlyReason}
     >
-      {props.sessionFooter && props.focusSession ? props.sessionFooter(props.focusSession) : null}
+      {props.sessionTask && props.focusSession ? props.sessionTask(props.focusSession) : null}
     </div>
   ),
 }));
@@ -287,7 +287,7 @@ describe("Project chat view (REQ-PJ-026)", () => {
 
 /* Spec 94 wave 2: the rail lists the project's group chats with avatar stacks. */
 describe("Project chat tasks (spec 99)", () => {
-  it("slots the session task card inside the room conversation, not above it", () => {
+  it("passes the selected session task to the room", () => {
     render(<ProjectChatView project={project()} agent="ui-designer" sessionId="s1" />);
     const room = screen.getByTestId("room-view");
     const card = screen.getByTestId("session-task");

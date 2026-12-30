@@ -580,7 +580,7 @@ function TaskSpaceList({
             <b>{task.title}</b>
             <TaskBadge state={task.state} />
           </span>
-          {line ? <span className="tk-row-card-line">{line}</span> : null}
+          {line ? <span className="tk-row-card-line tk-clamp-2">{line}</span> : null}
           <span className="tk-row-card-foot">
             <AgentMarks names={assigneesOf(task)} labelOf={labelOf} device={feed.scope?.device} />
             <span>{taskProgressText(task)}</span>

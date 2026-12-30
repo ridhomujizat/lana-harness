@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -327,15 +328,12 @@ func (m *WorkspaceManager) SnapshotTaskWorktree(ctx context.Context, wtPath, tas
 	if sha, handled, err := m.commitWithoutEvidence(ctx, wtPath, fmt.Sprintf("Lana candidate: %s/%s", taskID, nodeID)); handled {
 		return sha, err
 	}
-	excludes, err := m.codingToolArtifactPathspec(ctx, wtPath)
-	if err != nil {
-		return "", fmt.Errorf("snapshot git status: %w", err)
+	// Tracked files, including ones inside cache folders, are normal project
+	// files, so they are staged without the directory excludes.
+	if _, err := m.gitCmd(ctx, wtPath, "add", "--sparse", "-u"); err != nil {
+		return "", fmt.Errorf("snapshot git add: %w", err)
 	}
-	addArgs := []string{"add", "--sparse", "-A"}
-	if len(excludes) > 0 {
-		addArgs = append(addArgs, excludes...)
-	}
-	if _, err := m.gitCmd(ctx, wtPath, addArgs...); err != nil {
+	if _, err := m.gitCmd(ctx, wtPath, append([]string{"add", "--sparse", "-A"}, codingToolArtifactPathspec()...)...); err != nil {
 		return "", fmt.Errorf("snapshot git add: %w", err)
 	}
 	msg := fmt.Sprintf("Lana candidate: %s/%s", taskID, nodeID)
@@ -549,13 +547,35 @@ func (m *WorkspaceManager) CaptureAdoptedSessionCandidate(ctx context.Context, m
 // codingToolArtifactDirs lists directories that coding CLI tools write into a
 // worktree on their own when a session ends. The list must stay short and hold
 // only directories a tool is known to write; files under them are never
-// deleted or modified, only ignored while untracked (`??`).
+// modified, only ignored while untracked (`??`).
 var codingToolArtifactDirs = []string{".commandcode/taste/"}
+
+// cacheDirs lists dependency and tool cache directories. Untracked files below
+// one of them, at any depth, are never part of a step's work; a tracked file
+// inside one still counts as a normal project file.
+var cacheDirs = []string{
+	".npm-cache",
+	".npm",
+	".pnpm-store",
+	"node_modules",
+	".gocache",
+	".gomodcache",
+	".nix-cache",
+	"__pycache__",
+	".pytest_cache",
+	".mypy_cache",
+	".ruff_cache",
+}
 
 func isCodingToolArtifact(rel string) bool {
 	rel = filepath.ToSlash(filepath.Clean(rel))
 	for _, dir := range codingToolArtifactDirs {
 		if strings.HasPrefix(rel, filepath.ToSlash(dir)) {
+			return true
+		}
+	}
+	for _, part := range strings.Split(rel, "/") {
+		if slices.Contains(cacheDirs, part) {
 			return true
 		}
 	}
@@ -611,39 +631,22 @@ func stripCodingToolArtifactStatusZ(out []byte) []byte {
 	return b.Bytes()
 }
 
-// codingToolArtifactPathspec returns a Git pathspec covering the worktree while
-// excluding untracked coding-tool artifact files, or nil when none exist.
-func (m *WorkspaceManager) codingToolArtifactPathspec(ctx context.Context, dir string) ([]string, error) {
-	out, err := m.gitCmd(ctx, dir, "status", "--porcelain", "-z", "-uall")
-	if err != nil {
-		return nil, err
+// codingToolArtifactExcludes returns Git pathspecs that leave coding-tool
+// artifact and cache directories out of a worktree-wide add. The directory
+// globs keep the argument list short even when a cache holds thousands of files.
+func codingToolArtifactExcludes() []string {
+	excludes := make([]string, 0, len(cacheDirs)+1)
+	excludes = append(excludes, ":(exclude,glob)**/.commandcode/taste/**")
+	for _, dir := range cacheDirs {
+		excludes = append(excludes, ":(exclude,glob)**/"+dir+"/**")
 	}
-	paths := codingToolArtifactStatusPaths(out)
-	if len(paths) == 0 {
-		return nil, nil
-	}
-	spec := []string{"--", "."}
-	for _, rel := range paths {
-		spec = append(spec, ":(exclude,literal)"+rel)
-	}
-	return spec, nil
+	return excludes
 }
 
-func combinePathspecs(base, extra []string) []string {
-	if len(extra) == 0 {
-		return base
-	}
-	if len(base) == 0 {
-		return extra
-	}
-	merged := append([]string(nil), base...)
-	for _, p := range extra {
-		if p == "--" || p == "." {
-			continue
-		}
-		merged = append(merged, p)
-	}
-	return merged
+// codingToolArtifactPathspec returns a worktree-wide Git pathspec covering the
+// worktree while staying out of coding-tool artifact and cache directories.
+func codingToolArtifactPathspec() []string {
+	return append([]string{"--", "."}, codingToolArtifactExcludes()...)
 }
 
 // parseGitStatusZ parses `git status --porcelain -z` output without quoting or
@@ -1013,15 +1016,10 @@ func (m *WorkspaceManager) CommitChanges(ctx context.Context, dir, message strin
 	if sha, handled, err := m.commitWithoutEvidence(ctx, dir, message); handled {
 		return sha, err
 	}
-	excludes, err := m.codingToolArtifactPathspec(ctx, dir)
-	if err != nil {
-		return "", fmt.Errorf("git status: %w", err)
+	if _, err := m.gitCmd(ctx, dir, "add", "--sparse", "-u"); err != nil {
+		return "", fmt.Errorf("git add: %w", err)
 	}
-	addArgs := []string{"add", "--sparse", "-A"}
-	if len(excludes) > 0 {
-		addArgs = append(addArgs, excludes...)
-	}
-	if _, err := m.gitCmd(ctx, dir, addArgs...); err != nil {
+	if _, err := m.gitCmd(ctx, dir, append([]string{"add", "--sparse", "-A"}, codingToolArtifactPathspec()...)...); err != nil {
 		return "", fmt.Errorf("git add: %w", err)
 	}
 	clean, err := m.IsClean(ctx, dir)
@@ -1128,6 +1126,143 @@ func (m *WorkspaceManager) removeCodingToolArtifacts(ctx context.Context, wtPath
 		}
 	}
 	return nil
+}
+
+// removeNewCacheArtifacts takes cache files that the candidate added since
+// baseRef out of the candidate commit, keeping the files on disk. Tracked
+// cache files that already existed in baseRef stay as they are. The commit is
+// built in a temporary index from HEAD plus the real worktree changes, so
+// uncommitted work is kept while cache files cannot come back. HEAD and the
+// real index stay unchanged when any step fails. It returns the new commit SHA
+// and the recomputed changed files, or an empty SHA when there was nothing to
+// remove.
+func (m *WorkspaceManager) removeNewCacheArtifacts(ctx context.Context, dir, baseRef, taskID, nodeID string) (string, []string, error) {
+	if dir == "" || baseRef == "" || strings.Contains(baseRef, "-dirty-") || strings.HasPrefix(baseRef, "nogit-") {
+		return "", nil, nil
+	}
+	out, err := m.gitCmd(ctx, dir, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", baseRef)
+	if err != nil {
+		return "", nil, err
+	}
+	var paths []string
+	for _, rel := range parseNullSeparated(out) {
+		if isCodingToolArtifact(rel) {
+			paths = append(paths, rel)
+		}
+	}
+	if len(paths) == 0 {
+		return "", nil, nil
+	}
+	const chunk = 500
+	old, err := m.gitCmd(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		return "", nil, err
+	}
+	oldSHA := strings.TrimSpace(string(old))
+	oldTree, err := m.gitCmd(ctx, dir, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		return "", nil, err
+	}
+	oldTreeSHA := strings.TrimSpace(string(oldTree))
+	tmpDir, err := os.MkdirTemp("", "lana-index-")
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	env := []string{"GIT_INDEX_FILE=" + filepath.Join(tmpDir, "index")}
+	if _, err := m.gitRun(ctx, dir, nil, env, "read-tree", "HEAD"); err != nil {
+		return "", nil, err
+	}
+	// Stage the real worktree changes into the temporary index so uncommitted
+	// work stays in the commit, leaving evidence and cache files out.
+	evSpec := evidencePathspec(ctx, dir)
+	if _, err := m.gitRun(ctx, dir, nil, env, append([]string{"add", "--sparse", "-u"}, evSpec...)...); err != nil {
+		return "", nil, err
+	}
+	addSpec := append([]string{}, evSpec...)
+	if len(addSpec) == 0 {
+		addSpec = []string{"--", "."}
+	}
+	addSpec = append(addSpec, codingToolArtifactExcludes()...)
+	if _, err := m.gitRun(ctx, dir, nil, env, append([]string{"add", "--sparse", "-A"}, addSpec...)...); err != nil {
+		return "", nil, err
+	}
+	for start := 0; start < len(paths); start += chunk {
+		args := append([]string{"--literal-pathspecs", "update-index", "--force-remove", "--"}, paths[start:min(start+chunk, len(paths))]...)
+		if _, err := m.gitRun(ctx, dir, nil, env, args...); err != nil {
+			return "", nil, err
+		}
+	}
+	treeOut, err := m.gitRun(ctx, dir, nil, env, "write-tree")
+	if err != nil {
+		return "", nil, err
+	}
+	newTreeSHA := strings.TrimSpace(string(treeOut))
+	if newTreeSHA == oldTreeSHA {
+		return "", nil, nil
+	}
+	msg := fmt.Sprintf("Lana candidate: %s/%s", taskID, nodeID)
+	shaOut, err := m.gitRun(ctx, dir, nil, env, "-c", "commit.gpgsign=false", "commit-tree", newTreeSHA, "-p", oldSHA, "-m", msg)
+	if err != nil {
+		return "", nil, err
+	}
+	sha := strings.TrimSpace(string(shaOut))
+
+	// Snapshot the real index so a failure while changing it leaves the index
+	// exactly as it was.
+	indexOut, err := m.gitCmd(ctx, dir, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return "", nil, err
+	}
+	realIndex := strings.TrimSpace(string(indexOut))
+	indexBackup := filepath.Join(tmpDir, "real-index")
+	indexExisted := true
+	if err := copyFile(realIndex, indexBackup); err != nil {
+		if !os.IsNotExist(err) {
+			return "", nil, err
+		}
+		indexExisted = false
+	}
+	restoreIndex := func() {
+		if indexExisted {
+			_ = copyFile(indexBackup, realIndex)
+			return
+		}
+		_ = os.Remove(realIndex)
+	}
+	for start := 0; start < len(paths); start += chunk {
+		args := append([]string{"--literal-pathspecs", "rm", "-r", "--cached", "--ignore-unmatch", "--"}, paths[start:min(start+chunk, len(paths))]...)
+		if _, err := m.gitCmd(ctx, dir, args...); err != nil {
+			restoreIndex()
+			return "", nil, err
+		}
+	}
+	if _, err := m.gitCmd(ctx, dir, "update-ref", "HEAD", sha, oldSHA); err != nil {
+		restoreIndex()
+		return "", nil, err
+	}
+	changed, err := m.ChangedFiles(ctx, dir, baseRef)
+	if err != nil {
+		_, _ = m.gitCmd(ctx, dir, "update-ref", "HEAD", oldSHA, sha)
+		restoreIndex()
+		return "", nil, err
+	}
+	return sha, changed, nil
+}
+
+func copyFile(src, dst string) error {
+	info, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(dst, data, info.Mode().Perm()); err != nil {
+		return err
+	}
+	return os.Chmod(dst, info.Mode().Perm())
 }
 
 func (m *WorkspaceManager) gitCmd(ctx context.Context, dir string, args ...string) (out []byte, err error) {

@@ -52,6 +52,7 @@ export interface DoneItem extends DoneInput {
 }
 
 export interface Finding {
+  done_when_id?: string;
   id: string;
   kind: "bug" | "missing" | "unrequested" | "note";
   status: "open" | "fixed" | "dismissed";
@@ -65,6 +66,7 @@ export interface Finding {
 export interface ReviewFields {
   done_when?: DoneItem[];
   findings?: Finding[];
+  repair_pending?: boolean;
   review_round?: number;
   review_limit?: number;
 }
@@ -76,6 +78,7 @@ export function doneItems(value: unknown): DoneItem[] | undefined {
 
 export function reviewFields(raw: Record<string, unknown>): ReviewFields {
   const result: ReviewFields = {};
+  if (raw.repair_pending === true) result.repair_pending = true;
   const done = doneItems(raw.done_when);
   if (done) result.done_when = done;
   if (Array.isArray(raw.findings)) {

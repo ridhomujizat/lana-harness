@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { normalizeBoard, normalizeSettings, normalizeTask, type EvidenceRequest, type Task } from "../api/orchestration";
 import { ProofField, proofTab, TaskProof } from "./task-proof";
@@ -42,6 +42,7 @@ function feed(t: Task = task): TaskFeed {
 }
 const button = (name: string) => screen.getByRole("button", { name });
 const path = "/v1/devices/mac/api/workbench/spaces/notes/tasks/csv/evidence/";
+beforeEach(() => window.localStorage.clear());
 afterEach(() => vi.unstubAllGlobals());
 
 it("stays absent without evidence fields or action support", () => {
@@ -101,6 +102,7 @@ it("shows requested kinds in chat until a result arrives, omits outdated items, 
 
   const overview = render(<TaskProof mode="overview" task={mixed} feed={feed(mixed)} />);
   expect(within(overview.container).getByText("5 items")).toBeTruthy();
+  fireEvent.click(within(overview.container).getByRole("button", { name: /^Proof/ }));
   const overviewTitles = [...overview.container.querySelectorAll(".proof-title")].map((el) => el.textContent);
   expect(overviewTitles).toEqual(["Result shot", "Demo video", "Test log"]);
   expect(within(overview.container).queryByText("Old shot")).toBeNull();
@@ -480,4 +482,80 @@ it("opens the file and displays PDF failure using the existing preview", async (
   expect((await dialog.findByRole("link", { name: "Open notes.csv" })).getAttribute("href")).toBe(path + "d");
   fireEvent.click(button("Next proof"));
   expect(await dialog.findByText(/HTTP 410/)).toBeTruthy();
+});
+
+describe("failure decision proof", () => {
+  const nodes = [
+    { id: "design", title: "Design", assignee: "claude-code", state: "passed" },
+    { id: "work", title: "Work", assignee: "claude-code", state: "failed" },
+  ];
+  const designShot = { ...shot, id: "design-shot", node_id: "design", title: "Design shot", status: "valid" };
+  const workShot = { ...shot, id: "work-shot", node_id: "work", title: "Work shot", status: "valid" };
+
+  it("shows only the failed step's own proof", () => {
+    const t = normalizeTask({
+      ...base,
+      plan: { nodes },
+      evidence: [designShot, workShot],
+      decisions: [
+        {
+          id: "f1",
+          kind: "escalation",
+          node_id: "work",
+          title: "A step failed again",
+          reason: "It failed again",
+          choices: ["retry", "cancel"],
+          status: "pending",
+        },
+      ],
+    });
+    render(<DecisionCard task={t} feed={feed(t)} decision={t.decisions[0]!} />);
+    expect(button("Open Work shot")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open Design shot" })).toBeNull();
+  });
+
+  it("shows no proof when the failed step has none", () => {
+    const t = normalizeTask({
+      ...base,
+      plan: { nodes },
+      evidence: [designShot],
+      decisions: [
+        {
+          id: "f2",
+          action: "resolve_failure",
+          node_id: "work",
+          title: "A step failed again",
+          reason: "It failed again",
+          choices: ["retry", "cancel"],
+          status: "pending",
+        },
+      ],
+    });
+    render(<DecisionCard task={t} feed={feed(t)} decision={t.decisions[0]!} />);
+    expect(screen.queryByRole("button", { name: "Open Design shot" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Proof" })).toBeNull();
+    expect(document.querySelector(".proof-decision")).toBeNull();
+  });
+
+  it("keeps the whole-task fallback for a result decision", () => {
+    const t = normalizeTask({
+      ...base,
+      plan: { nodes },
+      evidence: [designShot],
+      decisions: [
+        {
+          id: "r1",
+          kind: "result_approval",
+          action: "result_approval",
+          node_id: "work",
+          title: "Approve the result",
+          reason: "Ready",
+          choices: ["approve", "reject"],
+          status: "pending",
+        },
+      ],
+    });
+    render(<DecisionCard task={t} feed={feed(t)} decision={t.decisions[0]!} />);
+    expect(button("Open Design shot")).toBeTruthy();
+  });
 });

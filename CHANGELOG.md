@@ -7,6 +7,33 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.7.0-beta.5] - 2026-12-30
+
+### Added
+
+- The sections of a task open and close, and Lana remembers your choice. "Expand all" opens them together. A section
+  that needs you starts open.
+- The task of a project chat stays at the top of that chat, above the messages. Its details open without leaving the chat.
+
+### Changed
+
+- The pages of a task are much shorter. A long error folds with "Show all", results are grouped per step, finished
+  steps fold in a long plan, and failed checks of earlier runs are apart from current ones.
+- A step that fails again for a new reason goes back to the lead before it comes to you, up to three times per step.
+  The same reason twice comes to you. Your Retry gives the step these chances again.
+- The activity of a task groups the parts of one review and shows recent events first. When a review sends work back, the
+  graph shows which step is being fixed.
+- When a failed step needs you, the agent explains the likely cause and the fix it recommends, and you can answer in your
+  own words.
+
+### Fixed
+
+- Tool caches such as `.npm-cache` and `node_modules` are no longer saved into the result of a step. A step was refused
+  for changes outside its scope because of them, and each retry failed the same way.
+- A failed step no longer shows its error twice or pictures of another step.
+- Codex and Antigravity can call the tools of a server behind `lana mcp proxy`. They saw the tools, but calls failed with
+  "upstream MCP call failed" when that server used an older MCP protocol version.
+
 ## [0.7.0-beta.4] - 2026-12-30
 
 ### Added

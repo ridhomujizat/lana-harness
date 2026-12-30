@@ -220,3 +220,21 @@ func (o ownerTurnTool) Call(_ context.Context, tc core.ToolCtx, _ json.RawMessag
 	*o.seen = append(*o.seen, tc.OwnerTurn)
 	return core.ToolOutput{Status: core.ToolStatusSuccess}, nil
 }
+
+func TestRepeatedDecisionNoticeCanStayQuiet(t *testing.T) {
+	h := newHarness(t, mock.Script{Responses: []mock.Response{textResponse("NO_UPDATE")}}, nil)
+	if err := h.reg.SendJobNotice(h.info.ID, core.JobNotice{ID: "task", Status: "needs_owner"}, "same proposal"); err != nil {
+		t.Fatal(err)
+	}
+	waitForIdle(t, h)
+	for _, ev := range h.events(t) {
+		if ev.Kind == core.KindTurnEnd {
+			var end core.TurnEnd
+			if err := json.Unmarshal(ev.Payload, &end); err != nil || !end.Quiet || !end.Hidden {
+				t.Fatalf("end=%+v err=%v", end, err)
+			}
+			return
+		}
+	}
+	t.Fatal("missing turn end")
+}

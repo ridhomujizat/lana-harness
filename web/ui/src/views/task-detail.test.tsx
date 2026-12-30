@@ -21,6 +21,7 @@ import { InlineTaskCard } from "./task-card";
 import { TaskDetail } from "./task-detail";
 import type { TaskDetailProps, TaskTab } from "./task-detail";
 import type { TaskFeed } from "./task-feed";
+import { SECTION_STORE_KEY } from "./task-section";
 
 function task(over: Record<string, unknown> = {}): Task {
   return normalizeTask({
@@ -73,6 +74,7 @@ function Detail(props: Omit<TaskDetailProps, "tab" | "onTab"> & { start?: TaskTa
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   vi.mocked(previewTaskAction).mockReset();
   vi.mocked(previewTaskAction).mockResolvedValue(impact());
 });
@@ -141,6 +143,15 @@ describe("TaskGraph in the detail", () => {
     const shorter = { ...t, revision: 5, plan: { ...t.plan, nodes: t.plan.nodes.filter((n) => n.id !== "review") } };
     rerender(<Detail feed={feedOf([shorter])} task={shorter} />);
     expect(stops()).toHaveLength(1);
+  });
+
+  it("keeps the graph line on one clamped line", () => {
+    const t = task();
+    render(<Detail feed={feedOf([t])} task={t} />);
+    const graph = screen.getByRole("group", { name: /Graph of/ });
+    const lines = Array.from(graph.querySelectorAll(".tk-node-line"));
+    expect(lines.length).toBeGreaterThan(0);
+    lines.forEach((line) => expect(line.className).not.toContain("tk-clamp-2"));
   });
 
   it("moves the focus into an opened step and back to it", () => {
@@ -259,6 +270,8 @@ describe("TaskGraph in the detail", () => {
   it("shows the start of a long request, and all of it on demand", () => {
     const t = task({ brief: "line\n".repeat(20) });
     render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const request = screen.getByRole("region", { name: "Request" });
+    fireEvent.click(within(request).getByRole("button", { name: /^Request/ }));
     const toggle = screen.getByRole("button", { name: "Show full request" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
@@ -316,6 +329,8 @@ describe("TaskGraph in the detail", () => {
     );
     expect(screen.getByText("NL-1")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open chat" })).toBeTruthy();
+    const checks = screen.getByRole("region", { name: "Checks" });
+    fireEvent.click(within(checks).getByRole("button", { name: /^Checks/ }));
     expect(screen.getByText("File checked.")).toBeTruthy();
     expect(screen.queryByText(/VERDICT:/)).toBeNull();
 
@@ -328,7 +343,8 @@ describe("TaskGraph in the detail", () => {
 
     /* Branch and worktree live under Advanced with data-tip-compact. */
     expect(within(changes).queryByText(longBranch)).toBeNull();
-    const advanced = document.querySelector("details.tk-advanced")!;
+    const advanced = screen.getByRole("region", { name: "Advanced" });
+    fireEvent.click(within(advanced).getByRole("button", { name: "Advanced" }));
     expect(advanced.querySelector(`[data-tip-compact="${longBranch}"]`)).not.toBeNull();
     expect(advanced.querySelector(`[data-tip-compact="${longPath}"]`)).not.toBeNull();
   });
@@ -338,10 +354,68 @@ describe("Overview results", () => {
   const verified = { id: "verified_changes", kind: "verified_changes", title: "Verified changes", detail: "/tmp/wt/task_csv" };
   const report = { id: "notes", kind: "report", title: "Test report", detail: "61 passed" };
 
+  it("groups files by producing step in plan order, closed until opened", () => {
+    const steps = Array.from({ length: 12 }, (_, i) => ({
+      id: "p" + i,
+      title: "Part " + i,
+      state: "passed",
+      assignee: "claude-code",
+      depends_on: [],
+    }));
+    const artifacts = Array.from({ length: 86 }, (_, i) => ({
+      id: "f" + i,
+      node_id: "p" + (i % 12),
+      kind: "file",
+      title: "File " + i,
+      detail: "Saved under exports",
+      version: 1,
+      validation: "verified",
+      path: "out/file" + i + ".csv",
+      digest: "sha256:" + String(i).padStart(7, "0"),
+    }));
+    const t = task({ plan: { nodes: steps, edges: [] }, artifacts });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const results = within(screen.getByRole("region", { name: "Results" }));
+    fireEvent.click(results.getByRole("button", { name: /^Results/ }));
+    const groups = Array.from(screen.getByRole("region", { name: "Results" }).querySelectorAll(".tk-result-group"));
+    expect(groups).toHaveLength(12);
+    expect(groups.map((group) => group.querySelector(".tk-sec-title")?.textContent)).toEqual(steps.map((step) => step.title));
+    for (const group of groups) {
+      expect(within(group as HTMLElement).getByRole("button", { name: /^Part \d/ }).getAttribute("aria-expanded")).toBe("false");
+      expect(within(group as HTMLElement).getAllByText("Saved under exports")).toHaveLength(1);
+    }
+    const first = groups[0] as HTMLElement;
+    fireEvent.click(within(first).getByRole("button", { name: /^Part 0/ }));
+    expect(within(first).getByText("File 0")).toBeTruthy();
+    expect(within(first).getAllByText("Saved under exports")).toHaveLength(1);
+    expect(within(first).getAllByText("v1 · Checked by Lana")[0]!.getAttribute("data-tip")).toBe("sha256:0000000");
+    expect(within(first).getByText("File 0").getAttribute("data-tip-compact")).toBe("File 0");
+  });
+
+  it("opens a single result group", () => {
+    const steps = Array.from({ length: 12 }, (_, i) => ({
+      id: "p" + i,
+      title: "Part " + i,
+      state: "passed",
+      assignee: "claude-code",
+      depends_on: [],
+    }));
+    const t = task({
+      plan: { nodes: steps, edges: [] },
+      artifacts: [{ id: "f1", node_id: "p3", kind: "file", title: "Only file", path: "out/only.csv", digest: "sha256:1234567" }],
+    });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const results = within(screen.getByRole("region", { name: "Results" }));
+    fireEvent.click(results.getByRole("button", { name: /^Results/ }));
+    expect(results.getByRole("button", { name: /^Part 3/ }).getAttribute("aria-expanded")).toBe("true");
+    expect(results.getByText("Only file")).toBeTruthy();
+  });
+
   it("leaves the verified-changes artifact out of Results", () => {
     const t = task({ artifacts: [verified, report] });
     render(<Detail feed={feedOf([t])} task={t} start="overview" />);
     const results = screen.getByRole("region", { name: "Results" });
+    fireEvent.click(within(results).getByRole("button", { name: /^Results/ }));
     expect(within(results).getByText("Test report")).toBeTruthy();
     expect(within(results).queryByText("Verified changes")).toBeNull();
     expect(within(results).queryByText(/task_csv/)).toBeNull();
@@ -358,8 +432,316 @@ describe("Overview results", () => {
     const t = task({ artifacts: [report] });
     render(<Detail feed={feedOf([t])} task={t} start="overview" />);
     const results = screen.getByRole("region", { name: "Results" });
+    fireEvent.click(within(results).getByRole("button", { name: /^Results/ }));
     expect(within(results).getByText("Test report")).toBeTruthy();
     expect(within(results).getByText("61 passed")).toBeTruthy();
+  });
+});
+
+describe("collapsible overview", () => {
+  const overviewSteps = () =>
+    Array.from({ length: 12 }, (_, i) => ({
+      id: "s" + i,
+      title: "Step " + i,
+      state: i < 8 ? "passed" : i === 8 ? "skipped" : i === 9 ? "running" : "pending",
+      assignee: "claude-code",
+      depends_on: [],
+    }));
+
+  function bigTask(over: Record<string, unknown> = {}): Task {
+    return task({
+      brief: "First line of the request\nMore detail below",
+      plan: { nodes: overviewSteps(), edges: [] },
+      progress: { completed: 9, total: 12 },
+      attempts: [{ id: "at1", node_id: "s9", sequence: 1, state: "running", agent: "claude-code", model: "opus" }],
+      artifacts: Array.from({ length: 86 }, (_, i) => ({ id: "a" + i, kind: "file", title: "Result " + i })),
+      evidence: Array.from({ length: 26 }, (_, i) => ({
+        id: "ev" + i,
+        kind: "image",
+        title: "Shot " + i,
+        origin: "agent",
+        status: "valid",
+      })),
+      checks: [
+        { id: "c1", node_id: "s9", title: "Review", state: "passed", detail: "Fine" },
+        { id: "c2", node_id: "s10", title: "Review", state: "passed", detail: "Fine" },
+      ],
+      done_when: Array.from({ length: 9 }, (_, i) => ({
+        id: "dw" + i,
+        text: "Goal " + i,
+        source: "owner",
+        status: "accepted",
+        check: { kind: "review" },
+      })),
+      ...over,
+    });
+  }
+
+  it("opens with the long parts folded and shows the summaries", () => {
+    const t = bigTask();
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const head = (name: string, pattern: RegExp) =>
+      within(screen.getByRole("region", { name })).getByRole("button", { name: pattern });
+
+    const progress = screen.getByRole("region", { name: "Progress" });
+    expect(within(progress).getByText("9 of 12 steps")).toBeTruthy();
+    expect(head("Progress", /^Progress/).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "9 finished steps" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText("Step 9")).toBeTruthy();
+    expect(screen.queryByText("Step 0")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "9 finished steps" }));
+    expect(screen.getByRole("button", { name: "9 finished steps" }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Step 0")).toBeTruthy();
+    expect(screen.getByText("Step 8")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "View graph" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show terminal" })).toBeTruthy();
+
+    const done = screen.getByRole("region", { name: "Done when" });
+    expect(within(done).getByText("0 of 9 met")).toBeTruthy();
+    expect(head("Done when", /^Done when/).getAttribute("aria-expanded")).toBe("false");
+    expect(within(done).queryByText("Goal 0")).toBeNull();
+
+    const proof = screen.getByRole("region", { name: "Proof" });
+    expect(within(proof).getByText("26 items")).toBeTruthy();
+    expect(head("Proof", /^Proof/).getAttribute("aria-expanded")).toBe("false");
+
+    const request = screen.getByRole("region", { name: "Request" });
+    expect(within(request).getByText("First line of the request")).toBeTruthy();
+    expect(head("Request", /^Request/).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(/More detail below/)).toBeNull();
+
+    const checks = screen.getByRole("region", { name: "Checks" });
+    expect(within(checks).getByText("All passed")).toBeTruthy();
+    expect(head("Checks", /^Checks/).getAttribute("aria-expanded")).toBe("false");
+    expect(within(checks).queryByText("Fine")).toBeNull();
+
+    const results = screen.getByRole("region", { name: "Results" });
+    expect(within(results).getByText("86 files")).toBeTruthy();
+    expect(head("Results", /^Results/).getAttribute("aria-expanded")).toBe("false");
+    expect(within(results).queryByText("Result 0")).toBeNull();
+  });
+
+  it("lets a stored choice win for a section", () => {
+    window.localStorage.setItem(SECTION_STORE_KEY, JSON.stringify({ "overview.results": true }));
+    const t = bigTask();
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const results = screen.getByRole("region", { name: "Results" });
+    expect(within(results).getByRole("button", { name: /^Results/ }).getAttribute("aria-expanded")).toBe("true");
+    expect(within(results).getByText("Result 0")).toBeTruthy();
+  });
+
+  it("opens the sections that need attention even over a stored close", () => {
+    window.localStorage.setItem(
+      SECTION_STORE_KEY,
+      JSON.stringify({
+        "overview.done_when": false,
+        "overview.proof": false,
+        "overview.checks": false,
+        "overview.request": false,
+      })
+    );
+    const t = task({
+      state: "running",
+      brief: "Wait for me",
+      done_when: [{ id: "dw", text: "Goal", source: "owner", status: "not_met", check: { kind: "review" } }],
+      evidence_requests: [{ id: "r1", kind: "image", description: "The screen", required: true, source: "owner" }],
+      checks: [{ id: "c1", node_id: "query", title: "Review", state: "failed", detail: "Broken" }],
+    });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const open = (name: string, pattern: RegExp) =>
+      within(screen.getByRole("region", { name })).getByRole("button", { name: pattern }).getAttribute("aria-expanded");
+    expect(open("Done when", /^Done when/)).toBe("true");
+    expect(screen.getByText("Goal")).toBeTruthy();
+    expect(open("Proof", /^Proof/)).toBe("true");
+    expect(screen.getByText(/Waiting for: The screen/)).toBeTruthy();
+    expect(open("Checks", /^Checks/)).toBe("true");
+    expect(screen.getByText("Broken")).toBeTruthy();
+    expect(open("Request", /^Request/)).toBe("false");
+  });
+
+  it("opens the request and Done when before the plan starts", () => {
+    const t = task({
+      state: "todo",
+      brief: "Do it",
+      done_when: [{ id: "dw", text: "Goal", source: "owner", status: "open", check: { kind: "review" } }],
+    });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    expect(within(screen.getByRole("region", { name: "Request" })).getByRole("button", { name: /^Request/ }).getAttribute("aria-expanded")).toBe("true");
+    expect(within(screen.getByRole("region", { name: "Done when" })).getByRole("button", { name: /^Done when/ }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("opens Done when for a pending review decision", () => {
+    const t = task({
+      state: "needs_input",
+      allowed_actions: ["cancel"],
+      done_when: [{ id: "dw", text: "Goal", source: "owner", status: "open", check: { kind: "review" } }],
+      decisions: [
+        {
+          id: "d1",
+          kind: "done_when_owner",
+          action: "done_when_owner",
+          reason: "Confirm the remaining items.",
+          open_item_ids: ["dw"],
+          choices: ["approve", "retry", "cancel"],
+          status: "pending",
+        },
+      ],
+    });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    expect(within(screen.getByRole("region", { name: "Done when" })).getByRole("button", { name: /^Done when/ }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("expands and collapses every rendered section without storing", () => {
+    const t = bigTask();
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const results = () => within(screen.getByRole("region", { name: "Results" })).getByRole("button", { name: /^Results/ });
+    expect(results().getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    expect(results().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Result 0")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Request" })).getByRole("button", { name: /^Request/ }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "Collapse all" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(results().getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Result 0")).toBeNull();
+    expect(screen.getByRole("button", { name: "Expand all" })).toBeTruthy();
+    expect(window.localStorage.getItem(SECTION_STORE_KEY)).toBeNull();
+  });
+
+  it("puts an old failure of a passed step under earlier runs and keeps a current failure open", () => {
+    window.localStorage.setItem(SECTION_STORE_KEY, JSON.stringify({ "overview.checks": false }));
+    const t = task({
+      plan: {
+        nodes: [
+          { id: "passed", title: "Passed step", state: "passed", assignee: "claude-code", depends_on: [] },
+          { id: "running", title: "Running step", state: "running", assignee: "claude-code", depends_on: [] },
+        ],
+        edges: [],
+      },
+      attempts: [
+        { id: "a1", node_id: "passed", sequence: 1, state: "completed", agent: "claude-code" },
+        { id: "a2", node_id: "running", sequence: 1, state: "running", agent: "claude-code" },
+      ],
+      checks: [
+        { id: "c1", node_id: "passed", attempt_id: "a0", name: "execution_verification", status: "failed", observed: "Old attempt failed" },
+        { id: "c2", node_id: "passed", attempt_id: "a1", name: "execution_verification", status: "failed", observed: "Passed step still failed" },
+        { id: "c3", node_id: "running", attempt_id: "a2", name: "execution_verification", status: "failed", observed: "Now it failed" },
+      ],
+    });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const checks = within(screen.getByRole("region", { name: "Checks" }));
+    expect(checks.getByRole("button", { name: /^Checks/ }).getAttribute("aria-expanded")).toBe("true");
+    expect(checks.getByText("1 failed")).toBeTruthy();
+    expect(checks.getByText("The run")).toBeTruthy();
+    expect(checks.getByText("Running step")).toBeTruthy();
+    expect(checks.getByText("Now it failed")).toBeTruthy();
+    expect(checks.queryByText("Old attempt failed")).toBeNull();
+    expect(checks.queryByText("Passed step")).toBeNull();
+    const earlier = checks.getByRole("button", { name: "2 from earlier runs" });
+    expect(earlier.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(earlier);
+    expect(earlier.getAttribute("aria-expanded")).toBe("true");
+    expect(checks.getByText("Old attempt failed")).toBeTruthy();
+    expect(checks.getByText("Passed step still failed")).toBeTruthy();
+    expect(checks.getAllByText("Passed step")).toHaveLength(2);
+  });
+
+  it("uses the first real line of the request as its summary, not a heading", () => {
+    const t = task({ state: "running", brief: "GOAL\nBuild the login page\nA longer detail" });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const request = within(screen.getByRole("region", { name: "Request" }));
+    expect(request.getByText("Build the login page")).toBeTruthy();
+    expect(request.queryByText("GOAL")).toBeNull();
+  });
+});
+
+describe("Changes section", () => {
+  const diff = {
+    id: "chg",
+    kind: "text",
+    origin: "runtime",
+    title: "Candidate diff",
+    excerpt: " 1 file changed, 1 insertion(+)",
+    status: "valid",
+  };
+
+  it("puts View changes in the head and only the detail text in the body", () => {
+    const t = task({ changed_files: ["a.ts", "b.ts"], candidate_branch: "work", evidence: [diff] });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const region = screen.getByRole("region", { name: "Changes" });
+    const changes = within(region);
+    const toggle = changes.getByRole("button", { name: /^Changes/ });
+    const view = changes.getByRole("button", { name: "View changes" });
+    expect(toggle.contains(view)).toBe(false);
+    expect(changes.getByText("2 files changed")).toBeTruthy();
+    const body = region.querySelector(".tk-sec-body")!;
+    expect(body.textContent).toBe("a.ts, b.ts");
+    expect(body.querySelector("svg")).toBeNull();
+    expect(body.contains(view)).toBe(false);
+  });
+
+  it("renders a static Changes head without a toggle or body when there is no detail text", () => {
+    const t = task({ candidate_branch: "work", changed_files: [], evidence: [diff] });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const region = screen.getByRole("region", { name: "Changes" });
+    const changes = within(region);
+    expect(changes.queryByRole("button", { name: /^Changes/ })).toBeNull();
+    expect(changes.getByText("Changes")).toBeTruthy();
+    expect(changes.getByText("Changes ready")).toBeTruthy();
+    expect(changes.getByRole("button", { name: "View changes" })).toBeTruthy();
+    expect(region.querySelector(".tk-sec-body")).toBeNull();
+  });
+});
+
+describe("Checks step title", () => {
+  const withCheck = () =>
+    task({
+      checks: [{ id: "c1", node_id: "query", title: "Review", state: "passed", detail: "File checked." }],
+    });
+
+  it("shows the step title next to a check only in Overview", () => {
+    const t = withCheck();
+    const overview = render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const checks = within(screen.getByRole("region", { name: "Checks" }));
+    fireEvent.click(checks.getByRole("button", { name: /^Checks/ }));
+    expect(checks.getByText("Filtered query")).toBeTruthy();
+    overview.unmount();
+
+    render(<Detail feed={feedOf([t])} task={t} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Steps" }));
+    fireEvent.click(
+      within(screen.getByRole("list", { name: "Steps of Export CSV" })).getByRole("button", { name: /Filtered query/ })
+    );
+    const stepChecks = within(screen.getByRole("region", { name: "Checks" }));
+    expect(stepChecks.getByText("Review")).toBeTruthy();
+    expect(stepChecks.getByText("File checked.")).toBeTruthy();
+    expect(stepChecks.queryByText("Filtered query")).toBeNull();
+    expect(screen.getByRole("region", { name: "Checks" }).querySelector(".tk-check-step")).toBeNull();
+  });
+
+  it("marks an invalidated check from an earlier run as outdated and keeps a current one as not run yet", () => {
+    const t = task({
+      state: "running",
+      plan: {
+        nodes: [{ id: "query", title: "Filtered query", state: "passed", assignee: "claude-code", depends_on: [] }],
+        edges: [],
+      },
+      attempts: [{ id: "a2", node_id: "query", sequence: 2, state: "passed", agent: "claude-code" }],
+      checks: [
+        { id: "cur", node_id: "query", name: "Review", status: "invalidated" },
+        { id: "old", node_id: "query", attempt_id: "a1", name: "Tests", status: "invalidated" },
+      ],
+    });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const checks = within(screen.getByRole("region", { name: "Checks" }));
+    fireEvent.click(checks.getByRole("button", { name: /^Checks/ }));
+    const current = checks.getByText("The work changed after this check, so it must run again.").closest("li") as HTMLElement;
+    expect(within(current).getByText("Not run yet")).toBeTruthy();
+    expect(within(current).queryByText("Outdated")).toBeNull();
+    fireEvent.click(checks.getByRole("button", { name: "1 from earlier runs" }));
+    const earlier = checks.getByText("An earlier run. It no longer counts.").closest("li") as HTMLElement;
+    expect(within(earlier).getByText("Outdated")).toBeTruthy();
+    expect(checks.getAllByText("The work changed after this check, so it must run again.")).toHaveLength(1);
   });
 });
 
@@ -604,5 +986,126 @@ describe("the laptop of a step", () => {
     expect(rows[1]).not.toMatch(/ on /);
     unmount();
     __setDevicesForTest([]);
+  });
+});
+
+describe("a long reason", () => {
+  const long = "a".repeat(95000);
+  const withReason = (on: string, reason: string) => {
+    const base = task();
+    return task({ plan: { ...base.plan, nodes: base.plan.nodes.map((n) => (n.id === on ? { ...n, reason } : n)) } });
+  };
+
+  it("folds the failure of a failed task and opens it again", () => {
+    const t = task({ state: "failed", reason: long });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const alert = screen.getByRole("alert");
+    expect(alert.querySelector(".is-folded")?.textContent).toHaveLength(95000);
+    fireEvent.click(within(alert).getByRole("button", { name: /^Show all 95,000 characters$/ }));
+    expect(alert.querySelector(".is-folded")).toBeNull();
+    fireEvent.click(within(alert).getByRole("button", { name: "Show less" }));
+    expect(alert.querySelector(".is-folded")?.textContent).toHaveLength(95000);
+  });
+
+  it("shows no fold button for a short failed task reason", () => {
+    const t = task({ state: "failed", reason: "The agent stopped." });
+    render(<Detail feed={feedOf([t])} task={t} start="overview" />);
+    const alert = screen.getByRole("alert");
+    expect(alert.querySelector(".is-folded")).toBeNull();
+    expect(within(alert).queryByRole("button", { name: /^Show all/ })).toBeNull();
+  });
+
+  it("folds the reason of a step and opens it again", () => {
+    const t = withReason("query", long);
+    render(<Detail feed={feedOf([t])} task={t} />);
+    fireEvent.click(screen.getByRole("group", { name: /Graph of/ }).querySelector<HTMLElement>('[data-node="query"]')!);
+    const step = screen.getByRole("region", { name: "Step: Filtered query" });
+    expect(step.querySelector(".is-folded")?.textContent).toHaveLength(95000);
+    fireEvent.click(within(step).getByRole("button", { name: /^Show all 95,000 characters$/ }));
+    expect(step.querySelector(".is-folded")).toBeNull();
+    fireEvent.click(within(step).getByRole("button", { name: "Show less" }));
+    expect(step.querySelector(".is-folded")?.textContent).toHaveLength(95000);
+  });
+
+  it("shows no fold button for a short step reason", () => {
+    const t = withReason("query", "Stopped for a moment.");
+    render(<Detail feed={feedOf([t])} task={t} />);
+    fireEvent.click(screen.getByRole("group", { name: /Graph of/ }).querySelector<HTMLElement>('[data-node="query"]')!);
+    const step = screen.getByRole("region", { name: "Step: Filtered query" });
+    expect(step.querySelector(".is-folded")).toBeNull();
+    expect(within(step).queryByRole("button", { name: /^Show all/ })).toBeNull();
+  });
+});
+
+describe("Activity timeline", () => {
+  it("groups unreadable retries with their review and preserves other rounds", () => {
+    const t = task({ attempts: ["a", "b", "c"].map(id => ({
+      id, node_id: "review", agent: "claude-code", error: id === "a" ? "The review could not be read. Missing results." : "",
+    })) });
+    t.plan.nodes[3]!.kind = "review";
+    const feed = feedOf([t]);
+    feed.events = ["a", "b", "c"].flatMap((id, i) =>
+      ["attempt.started", "review.checks", "review.blocked"].map((type, j) => ({
+        type, id: id + j, cursor: i * 3 + j, task_id: t.id, attempt_id: id, review_round: i,
+        node_id: "", actor: "Lana", at: "", message: "", detail: i === 0 && j === 2 ? "stale timeout" : "",
+      })));
+    render(<Detail task={t} feed={feed} start="activity" />);
+    expect(screen.getByText("Review 2 requested changes")).toBeTruthy();
+    const row = screen.getByText("Review 1 requested changes").closest("li")!;
+    expect(row.parentElement?.children.length).toBe(2);
+    fireEvent.click(within(row).getByText("Show details"));
+    expect(row.textContent).toContain("Missing results");
+    expect(row.textContent).not.toContain("stale timeout");
+  });
+
+  it("marks the return to work only while a repair is active", () => {
+    const t = task({ repair_pending: true, review_round: 2, done_when: [{ text: "Export works", check: { kind: "review" } }] });
+    t.plan.nodes[3]!.kind = "review";
+    const { rerender } = render(<Detail task={t} feed={feedOf([t])} />);
+    expect(screen.getByText("Review 2 → In Progress")).toBeTruthy();
+    expect(screen.getByText("Waiting for fixes")).toBeTruthy();
+    expect(screen.getByText("Sent back")).toBeTruthy();
+    expect(screen.getByText("Fixing")).toBeTruthy();
+    expect(document.querySelector('[data-edge="review>query"]')).toBeTruthy();
+    expect(document.querySelector('[data-edge="query>review"]')).toBeNull();
+    fireEvent.click(screen.getByText("View feedback"));
+    expect(screen.getByText("Export works")).toBeTruthy();
+    const views = screen.getByRole("tablist", { name: "Graph view" });
+    fireEvent.click(within(views).getByRole("tab", { name: "Graph" }));
+    const next = { ...t, state: "reviewing" as const };
+    rerender(<Detail task={next} feed={feedOf([next])} />);
+    expect(screen.queryByText("Review 2 → In Progress")).toBeNull();
+    expect(screen.queryByText("Waiting for fixes")).toBeNull();
+    expect(document.querySelector('[data-edge="query>review"]')).toBeTruthy();
+  });
+
+  it("keeps a legacy cache failure out of the timeline until its details are opened", () => {
+    const t = task();
+    const feed = feedOf([t]);
+    const detail = 'Step "Frontend" failed after 4 tries: out-of-scope edits detected: web/ui/.npm-cache/_cacache/' + "a".repeat(95000);
+    feed.events = [{ id: "error", cursor: 1, task_id: t.id, type: "decision.requested", message: "", detail, node_id: "", actor: "Lana", at: "" }];
+    render(<Detail task={t} feed={feed} start="activity" />);
+    expect(screen.getByText(/out-of-scope edits detected/).textContent).toMatch(/\.npm-cache\/…$/);
+    expect(document.body.textContent).not.toContain("_cacache");
+    const toggle = screen.getByRole("button", { name: "Show details" });
+    fireEvent.click(toggle);
+    expect(screen.getByRole("region", { name: "Activity details" }).textContent).toBe(detail);
+    fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
+    expect(document.body.textContent).not.toContain("_cacache");
+  });
+
+  it("shows recent events first and reveals older events on demand", () => {
+    const t = task();
+    const feed = feedOf([t]);
+    feed.events = Array.from({ length: 23 }, (_, i) => ({
+      id: String(i), cursor: i + 1, task_id: t.id, type: "plan.revised", message: "Revision " + i,
+      node_id: "", actor: "Lana", at: "",
+    }));
+    render(<Detail task={t} feed={feed} start="activity" />);
+    expect(screen.getByText("Revision 22")).toBeTruthy();
+    expect(screen.queryByText("Revision 2")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show older activity (3)" }));
+    expect(screen.getByText("Revision 0")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Show older activity/ })).toBeNull();
   });
 });

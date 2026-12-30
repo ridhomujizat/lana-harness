@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -533,5 +534,427 @@ func TestGitToolArtifactsRemovalOfTrackedFileIsKept(t *testing.T) {
 	}
 	if clean, err := m.IsClean(t.Context(), dir); err != nil || !clean {
 		t.Fatalf("IsClean after the snapshot = %v, %v, want clean", clean, err)
+	}
+}
+
+func TestGitCacheArtifactsNeverBecomeWork(t *testing.T) {
+	ctx := context.Background()
+	repo := initToolArtifactRepo(t)
+	const trackedRel = "node_modules/keep/index.js"
+	trackedPath := filepath.Join(repo, filepath.FromSlash(trackedRel))
+	writeToolArtifactFile(t, trackedPath, "old\n")
+	runToolArtifactGit(t, repo, "add", trackedRel)
+	runToolArtifactGit(t, repo, "commit", "-m", "track a node_modules file")
+	wm := NewWorkspaceManager(nil)
+	base := wm.CommitSHA(ctx, repo)
+
+	caches := []string{
+		"web/ui/.npm-cache/index.bin",
+		"web/ui/.npm-cache/nested/data.bin",
+		".npm-cache/root.bin",
+		".gocache/pkg/a",
+		"apps/api/__pycache__/mod.pyc",
+	}
+	for _, rel := range caches {
+		writeToolArtifactFile(t, filepath.Join(repo, filepath.FromSlash(rel)), "cache\n")
+	}
+	pkgDir := filepath.Join(repo, "node_modules", "pkg")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3000; i++ {
+		if err := os.WriteFile(filepath.Join(pkgDir, fmt.Sprintf("file%04d.js", i)), []byte("cache\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const notesRel = ".npm-cache-notes.md"
+	notesPath := filepath.Join(repo, notesRel)
+	writeToolArtifactFile(t, notesPath, "notes\n")
+	writeToolArtifactFile(t, trackedPath, "new\n")
+
+	changed, err := wm.ChangedFiles(ctx, repo, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changed) != 2 || !slices.Contains(changed, trackedRel) || !slices.Contains(changed, notesRel) {
+		t.Fatalf("ChangedFiles = %v, want [%s %s]", changed, notesRel, trackedRel)
+	}
+	added, deleted, ok := wm.DiffStat(ctx, repo, base)
+	if !ok || added != 2 || deleted != 1 {
+		t.Fatalf("DiffStat = +%d -%d ok=%v, want +2 -1 true", added, deleted, ok)
+	}
+	if n := wm.CountUncommittedFiles(ctx, repo); n != 2 {
+		t.Fatalf("CountUncommittedFiles = %d, want 2", n)
+	}
+
+	sha, err := wm.SnapshotTaskWorktree(ctx, repo, "task", "node")
+	if err != nil {
+		t.Fatalf("SnapshotTaskWorktree: %v", err)
+	}
+	if sha == "" || sha == base {
+		t.Fatalf("SnapshotTaskWorktree sha=%q base=%q, want new commit", sha, base)
+	}
+	committed := showToolArtifactCommitFiles(t, repo, sha)
+	if len(committed) != 2 || !slices.Contains(committed, trackedRel) || !slices.Contains(committed, notesRel) {
+		t.Fatalf("snapshot committed %d files: %v, want only [%s %s]", len(committed), committed, notesRel, trackedRel)
+	}
+	if clean, err := wm.IsClean(ctx, repo); err != nil || !clean {
+		t.Fatalf("IsClean after snapshot = %v, %v, want true, nil", clean, err)
+	}
+	for _, rel := range append(caches, filepath.ToSlash(filepath.Join("node_modules", "pkg", "file0000.js"))) {
+		if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("cache file %s must stay on disk: %v", rel, err)
+		}
+	}
+}
+
+func TestGitCacheArtifactsCommitChanges(t *testing.T) {
+	ctx := context.Background()
+	repo := initToolArtifactRepo(t)
+	const trackedRel = "node_modules/keep/index.js"
+	trackedPath := filepath.Join(repo, filepath.FromSlash(trackedRel))
+	writeToolArtifactFile(t, trackedPath, "old\n")
+	runToolArtifactGit(t, repo, "add", trackedRel)
+	runToolArtifactGit(t, repo, "commit", "-m", "track a node_modules file")
+	wm := NewWorkspaceManager(nil)
+	base := wm.CommitSHA(ctx, repo)
+
+	writeToolArtifactFile(t, trackedPath, "new\n")
+	writeToolArtifactFile(t, filepath.Join(repo, "web/ui/.npm-cache/one.bin"), "cache\n")
+	writeToolArtifactFile(t, filepath.Join(repo, "node_modules/untracked.js"), "cache\n")
+
+	head, err := wm.CommitChanges(ctx, repo, "commit tracked only")
+	if err != nil {
+		t.Fatalf("CommitChanges: %v", err)
+	}
+	if head == base {
+		t.Fatal("CommitChanges did not create a commit")
+	}
+	committed := showToolArtifactCommitFiles(t, repo, head)
+	if !slices.Equal(committed, []string{trackedRel}) {
+		t.Fatalf("CommitChanges committed %v, want [%s]", committed, trackedRel)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "web/ui/.npm-cache/one.bin")); err != nil {
+		t.Fatalf("cache file must stay on disk: %v", err)
+	}
+}
+
+func TestGitCacheArtifactsRemovalWithEvidenceExclusions(t *testing.T) {
+	ctx := context.Background()
+	repo := initToolArtifactRepo(t)
+	wm := NewWorkspaceManager(nil)
+	base := wm.CommitSHA(ctx, repo)
+
+	caches := []string{"web/ui/.npm-cache/pkg.bin", "web/ui/.npm-cache/nested/data.bin"}
+	for _, rel := range caches {
+		writeToolArtifactFile(t, filepath.Join(repo, filepath.FromSlash(rel)), "cached bytes\n")
+	}
+	runToolArtifactGit(t, repo, "add", "web/ui/.npm-cache")
+	runToolArtifactGit(t, repo, "commit", "-m", "start commit with npm cache")
+
+	writeToolArtifactFile(t, filepath.Join(repo, "web/ui/src/app.js"), "export const ready = true;\n")
+	const evidenceRel = "evidence/shot.png"
+	evidencePath := filepath.Join(repo, filepath.FromSlash(evidenceRel))
+	writeToolArtifactFile(t, evidencePath, "png bytes\n")
+	runToolArtifactGit(t, repo, "add", evidenceRel)
+	resolvedEvidence, err := filepath.EvalSymlinks(evidencePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evCtx := context.WithValue(ctx, evidencePathsKey{}, map[string]bool{resolvedEvidence: true})
+
+	if _, err := wm.SnapshotTaskWorktree(evCtx, repo, "task", "node"); err != nil {
+		t.Fatalf("first SnapshotTaskWorktree: %v", err)
+	}
+	sha, changed, err := wm.removeNewCacheArtifacts(evCtx, repo, base, "task", "node")
+	if err != nil {
+		t.Fatalf("removeNewCacheArtifacts: %v", err)
+	}
+	if sha == "" {
+		t.Fatal("removeNewCacheArtifacts returned empty commit")
+	}
+	if head := strings.TrimSpace(runToolArtifactGit(t, repo, "rev-parse", "HEAD")); head != sha {
+		t.Fatalf("HEAD = %q, want %q", head, sha)
+	}
+	tree := runToolArtifactGit(t, repo, "ls-tree", "-r", "--name-only", sha)
+	if strings.Contains(tree, ".npm-cache") {
+		t.Fatalf("candidate tree still holds cache files:\n%s", tree)
+	}
+	if strings.Contains(tree, evidenceRel) {
+		t.Fatalf("candidate tree holds the evidence image:\n%s", tree)
+	}
+	if !strings.Contains(tree, "web/ui/src/app.js") {
+		t.Fatalf("candidate tree missing web/ui/src/app.js:\n%s", tree)
+	}
+	for _, rel := range append(caches, evidenceRel) {
+		if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("%s must stay on disk: %v", rel, err)
+		}
+	}
+	if indexed := runToolArtifactGit(t, repo, "ls-files"); strings.Contains(indexed, ".npm-cache") {
+		t.Fatalf("real index still holds cache files:\n%s", indexed)
+	}
+	if staged := runToolArtifactGit(t, repo, "diff", "--cached", "--name-only"); !strings.Contains(staged, evidenceRel) {
+		t.Fatalf("staged evidence was dropped: %q", staged)
+	}
+	if !slices.Equal(changed, []string{"web/ui/src/app.js"}) {
+		t.Fatalf("ChangedFiles = %v, want [web/ui/src/app.js]", changed)
+	}
+
+	writeToolArtifactFile(t, filepath.Join(repo, "web/ui/src/edit.js"), "export const edited = true;\n")
+	again, err := wm.SnapshotTaskWorktree(evCtx, repo, "task", "node")
+	if err != nil {
+		t.Fatalf("second SnapshotTaskWorktree: %v", err)
+	}
+	if again == "" || again == sha {
+		t.Fatalf("second SnapshotTaskWorktree = %q, want new commit after %q", again, sha)
+	}
+	tree = runToolArtifactGit(t, repo, "ls-tree", "-r", "--name-only", again)
+	if strings.Contains(tree, ".npm-cache") || strings.Contains(tree, evidenceRel) {
+		t.Fatalf("second candidate tree holds cache or evidence:\n%s", tree)
+	}
+	if !strings.Contains(tree, "web/ui/src/edit.js") {
+		t.Fatalf("second candidate tree missing the edit:\n%s", tree)
+	}
+	changed, err = wm.ChangedFiles(evCtx, repo, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(changed, "web/ui/src/app.js") || !slices.Contains(changed, "web/ui/src/edit.js") || slices.Contains(changed, "web/ui/.npm-cache/pkg.bin") {
+		t.Fatalf("ChangedFiles after second snapshot = %v", changed)
+	}
+	for _, rel := range caches {
+		if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("cache file %s must still be on disk: %v", rel, err)
+		}
+	}
+}
+
+func TestGitCacheArtifactsScopeCheckWithEvidenceExclusions(t *testing.T) {
+	ctx := context.Background()
+	repo := initToolArtifactRepo(t)
+	wm := NewWorkspaceManager(nil)
+	base := wm.CommitSHA(ctx, repo)
+
+	const cacheRel = "web/ui/.npm-cache/pkg.bin"
+	writeToolArtifactFile(t, filepath.Join(repo, filepath.FromSlash(cacheRel)), "cached bytes\n")
+	writeToolArtifactFile(t, filepath.Join(repo, "web/ui/.npm-cache/nested/data.bin"), "more bytes\n")
+	runToolArtifactGit(t, repo, "add", "web/ui/.npm-cache")
+	runToolArtifactGit(t, repo, "commit", "-m", "checkpoint with npm cache")
+	checkpoint := strings.TrimSpace(runToolArtifactGit(t, repo, "rev-parse", "HEAD"))
+	runToolArtifactGit(t, repo, "branch", "checkpoint")
+	runToolArtifactGit(t, repo, "reset", "--hard", base)
+
+	const evidenceRel = "evidence/report.txt"
+	g := newGraphRun(t, func(r ExecutionRequest, _ int) (ExecutionStatus, error) {
+		evidencePath := filepath.Join(r.WorktreePath, filepath.FromSlash(evidenceRel))
+		write(t, evidencePath, "evidence text\n")
+		write(t, filepath.Join(r.WorktreePath, "web/ui/src/app.js"), "export const ready = true;\n")
+		return ExecutionStatus{State: "completed", Summary: "All done.", Evidence: []EvidenceInput{{Path: evidencePath}}}, nil
+	})
+	node := workStep("a")
+	node.ResumeRef = checkpoint
+	node.ScopePaths = []string{"web/ui/src"}
+	g.startIn(t, repo, []PlanNode{node})
+	done := g.wait(t, over)
+	if done.State != TaskDone {
+		t.Fatalf("state=%s reason=%s attempts=%+v", done.State, done.Reason, done.Attempts)
+	}
+	passed := findPlanNode(done.Plan.Nodes, "a")
+	if passed.State != NodePassed || passed.CandidateRef == "" {
+		t.Fatalf("node = %+v, want passed with a candidate", passed)
+	}
+	var last Attempt
+	for _, a := range done.Attempts {
+		if a.NodeID == "a" {
+			last = a
+		}
+	}
+	if last.WorktreePath == "" || last.WorktreePath == repo {
+		t.Fatalf("attempt worktree = %q, want a task-owned worktree", last.WorktreePath)
+	}
+	if len(last.ChangedFiles) != 1 || last.ChangedFiles[0] != "web/ui/src/app.js" {
+		t.Fatalf("ChangedFiles = %v, want [web/ui/src/app.js]", last.ChangedFiles)
+	}
+	tree := runToolArtifactGit(t, last.WorktreePath, "ls-tree", "-r", "--name-only", passed.CandidateRef)
+	if strings.Contains(tree, ".npm-cache") {
+		t.Fatalf("candidate tree still holds cache files:\n%s", tree)
+	}
+	if strings.Contains(tree, evidenceRel) {
+		t.Fatalf("candidate tree holds the evidence file:\n%s", tree)
+	}
+	if !strings.Contains(tree, "web/ui/src/app.js") {
+		t.Fatalf("candidate tree missing web/ui/src/app.js:\n%s", tree)
+	}
+	for _, rel := range []string{cacheRel, "web/ui/.npm-cache/nested/data.bin", evidenceRel} {
+		if _, err := os.Stat(filepath.Join(last.WorktreePath, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("%s must stay on disk in the worktree: %v", rel, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(cacheRel))); !os.IsNotExist(err) {
+		t.Fatalf("owner folder must not receive the cache file (stat err=%v)", err)
+	}
+}
+
+func TestGitCacheArtifactsCommittedInStartCommitAreTakenOut(t *testing.T) {
+	ctx := context.Background()
+	repo := initToolArtifactRepo(t)
+	wm := NewWorkspaceManager(nil)
+	base := wm.CommitSHA(ctx, repo)
+
+	const cacheRel = "web/ui/.npm-cache/pkg.bin"
+	writeToolArtifactFile(t, filepath.Join(repo, filepath.FromSlash(cacheRel)), "cached bytes\n")
+	writeToolArtifactFile(t, filepath.Join(repo, "web/ui/.npm-cache/nested/data.bin"), "more bytes\n")
+	runToolArtifactGit(t, repo, "add", "web/ui/.npm-cache")
+	runToolArtifactGit(t, repo, "commit", "-m", "checkpoint with npm cache")
+	checkpoint := strings.TrimSpace(runToolArtifactGit(t, repo, "rev-parse", "HEAD"))
+	runToolArtifactGit(t, repo, "branch", "checkpoint")
+	runToolArtifactGit(t, repo, "reset", "--hard", base)
+
+	g := newGraphRun(t, func(r ExecutionRequest, _ int) (ExecutionStatus, error) {
+		write(t, filepath.Join(r.WorktreePath, "web/ui/src/app.js"), "export const ready = true;\n")
+		return ExecutionStatus{State: "completed", Summary: "All done."}, nil
+	})
+	node := workStep("a")
+	node.ResumeRef = checkpoint
+	node.ScopePaths = []string{"web/ui/src"}
+	g.startIn(t, repo, []PlanNode{node})
+	done := g.wait(t, over)
+	if done.State != TaskDone {
+		t.Fatalf("state=%s reason=%s attempts=%+v", done.State, done.Reason, done.Attempts)
+	}
+	passed := findPlanNode(done.Plan.Nodes, "a")
+	if passed.State != NodePassed || passed.CandidateRef == "" {
+		t.Fatalf("node = %+v, want passed with a candidate", passed)
+	}
+	var last Attempt
+	for _, a := range done.Attempts {
+		if a.NodeID == "a" {
+			last = a
+		}
+	}
+	if last.WorktreePath == "" || last.WorktreePath == repo {
+		t.Fatalf("attempt worktree = %q, want a task-owned worktree", last.WorktreePath)
+	}
+	if len(last.ChangedFiles) != 1 || last.ChangedFiles[0] != "web/ui/src/app.js" {
+		t.Fatalf("ChangedFiles = %v, want [web/ui/src/app.js]", last.ChangedFiles)
+	}
+	tree := runToolArtifactGit(t, last.WorktreePath, "ls-tree", "-r", "--name-only", passed.CandidateRef)
+	if strings.Contains(tree, ".npm-cache") {
+		t.Fatalf("candidate tree still holds cache files:\n%s", tree)
+	}
+	if !strings.Contains(tree, "web/ui/src/app.js") {
+		t.Fatalf("candidate tree missing web/ui/src/app.js:\n%s", tree)
+	}
+	if _, err := os.Stat(filepath.Join(last.WorktreePath, filepath.FromSlash(cacheRel))); err != nil {
+		t.Fatalf("cache file must stay on disk in the worktree: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(cacheRel))); !os.IsNotExist(err) {
+		t.Fatalf("owner folder must not receive the cache file (stat err=%v)", err)
+	}
+}
+
+func TestGitCacheArtifactsRemovalKeepsUncommittedWork(t *testing.T) {
+	ctx := context.Background()
+	repo := initToolArtifactRepo(t)
+	const editRel = "web/ui/src/x.ts"
+	editPath := filepath.Join(repo, filepath.FromSlash(editRel))
+	writeToolArtifactFile(t, editPath, "export const x = 1;\n")
+	runToolArtifactGit(t, repo, "add", editRel)
+	runToolArtifactGit(t, repo, "commit", "-m", "add x")
+	wm := NewWorkspaceManager(nil)
+	base := wm.CommitSHA(ctx, repo)
+
+	caches := []string{"web/ui/.npm-cache/pkg.bin", "web/ui/.npm-cache/nested/data.bin"}
+	for _, rel := range caches {
+		writeToolArtifactFile(t, filepath.Join(repo, filepath.FromSlash(rel)), "cached bytes\n")
+	}
+	runToolArtifactGit(t, repo, "add", "web/ui/.npm-cache")
+	runToolArtifactGit(t, repo, "commit", "-m", "start commit with npm cache")
+
+	const evidenceRel = "evidence/shot.png"
+	evidencePath := filepath.Join(repo, filepath.FromSlash(evidenceRel))
+	writeToolArtifactFile(t, evidencePath, "png bytes\n")
+	resolvedEvidence, err := filepath.EvalSymlinks(evidencePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evCtx := context.WithValue(ctx, evidencePathsKey{}, map[string]bool{resolvedEvidence: true})
+
+	writeToolArtifactFile(t, editPath, "export const x = 2;\n")
+
+	sha, changed, err := wm.removeNewCacheArtifacts(evCtx, repo, base, "task", "node")
+	if err != nil {
+		t.Fatalf("removeNewCacheArtifacts: %v", err)
+	}
+	if sha == "" {
+		t.Fatal("removeNewCacheArtifacts returned empty commit")
+	}
+	if head := strings.TrimSpace(runToolArtifactGit(t, repo, "rev-parse", "HEAD")); head != sha {
+		t.Fatalf("HEAD = %q, want %q", head, sha)
+	}
+	tree := runToolArtifactGit(t, repo, "ls-tree", "-r", "--name-only", sha)
+	if strings.Contains(tree, ".npm-cache") {
+		t.Fatalf("candidate tree still holds cache files:\n%s", tree)
+	}
+	if strings.Contains(tree, evidenceRel) {
+		t.Fatalf("candidate tree holds the evidence image:\n%s", tree)
+	}
+	if !strings.Contains(tree, editRel) {
+		t.Fatalf("candidate tree missing the uncommitted edit:\n%s", tree)
+	}
+	if got := runToolArtifactGit(t, repo, "show", sha+":"+editRel); got != "export const x = 2;\n" {
+		t.Fatalf("candidate edit content = %q, want the uncommitted worktree content", got)
+	}
+	if !slices.Equal(changed, []string{editRel}) {
+		t.Fatalf("ChangedFiles = %v, want [%s]", changed, editRel)
+	}
+	for _, rel := range append(caches, evidenceRel) {
+		if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("%s must stay on disk: %v", rel, err)
+		}
+	}
+}
+
+func TestGitCacheArtifactsRemovalRollsBackOnFailure(t *testing.T) {
+	ctx := context.Background()
+	repo := initToolArtifactRepo(t)
+	wm := NewWorkspaceManager(nil)
+	base := wm.CommitSHA(ctx, repo)
+
+	const cacheRel = "web/ui/.npm-cache/pkg.bin"
+	writeToolArtifactFile(t, filepath.Join(repo, filepath.FromSlash(cacheRel)), "cached bytes\n")
+	runToolArtifactGit(t, repo, "add", "web/ui/.npm-cache")
+	runToolArtifactGit(t, repo, "commit", "-m", "start commit with npm cache")
+	headBefore := strings.TrimSpace(runToolArtifactGit(t, repo, "rev-parse", "HEAD"))
+
+	indexPath := strings.TrimSpace(runToolArtifactGit(t, repo, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+	indexBefore, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatalf("read index: %v", err)
+	}
+
+	// Hold the branch ref lock so update-ref fails after the real index has
+	// already been changed.
+	branch := strings.TrimSpace(runToolArtifactGit(t, repo, "symbolic-ref", "--short", "HEAD"))
+	lockPath := strings.TrimSpace(runToolArtifactGit(t, repo, "rev-parse", "--path-format=absolute", "--git-path", "refs/heads/"+branch+".lock"))
+	writeToolArtifactFile(t, lockPath, "locked\n")
+
+	sha, changed, err := wm.removeNewCacheArtifacts(ctx, repo, base, "task", "node")
+	if err == nil {
+		t.Fatalf("removeNewCacheArtifacts succeeded with sha=%q changed=%v, want failure", sha, changed)
+	}
+	if headAfter := strings.TrimSpace(runToolArtifactGit(t, repo, "rev-parse", "HEAD")); headAfter != headBefore {
+		t.Fatalf("HEAD = %q after failed removal, want unchanged %q", headAfter, headBefore)
+	}
+	indexAfter, rerr := os.ReadFile(indexPath)
+	if rerr != nil {
+		t.Fatalf("read index after failure: %v", rerr)
+	}
+	if !slices.Equal(indexAfter, indexBefore) {
+		t.Fatal("real index changed after failed removal")
+	}
+	if indexed := runToolArtifactGit(t, repo, "ls-files"); !strings.Contains(indexed, cacheRel) {
+		t.Fatalf("real index lost the cache path after failure:\n%s", indexed)
 	}
 }

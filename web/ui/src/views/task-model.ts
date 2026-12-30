@@ -7,6 +7,7 @@ import type {
   TaskArtifact,
   TaskAttempt,
   TaskDecision,
+  TaskEvent,
   TaskNode,
   TaskState,
 } from "../api/orchestration";
@@ -100,6 +101,18 @@ const REASONS: [RegExp, string][] = [
   [/^queued: (this computer is busy|waiting for device pressure|cpu load|available ram).*$/i, "This computer is busy. The step starts when the load drops"],
   [/^(.+?) binary "[^"]*" is not installed.*$/i, "$1 is not installed"],
 ];
+
+/* Reviewers sometimes cite every attachment in one sentence. Keep the
+   references in the task for the viewer, but read the list as a count. */
+export function reviewReason(text: string) {
+  return text.replace(
+    /\b(?:requests? +)?ev[dr]_\w+\b(?:(?:, *|,? +and +)ev[dr]_\w+\b)*/gi,
+    (group) => {
+      const count = new Set(group.match(/\bev[dr]_\w+/gi)).size;
+      return count === 1 ? "1 proof item" : count + " proof items";
+    }
+  ).replace(/^Rejected for inadequate evidence, (\d+ proof items?)\./i, "Insufficient proof ($1).");
+}
 
 /* "Missing evidence: image: Login page (evr_1)" without the kind and the id. */
 const proofWords = (text: string) =>
@@ -208,6 +221,12 @@ function firstLine(text: string): string {
   return (text.trim().split("\n")[0] ?? "").trim();
 }
 
+/* Tooltips and screen-reader words stay short; the full text is in the step
+   detail. */
+export function briefText(text: string, max = 200): string {
+  return text.length > max ? text.slice(0, max).trimEnd() + "…" : text;
+}
+
 /* Worker summaries can carry a fenced lana-result block meant for the daemon.
    The owner sees plain words only: what was delivered, what was left out and
    what was added. A broken or cut-off block is dropped and the rest stays. */
@@ -280,9 +299,17 @@ function waitingLine(task: Task, reason: string): string | null {
 }
 
 /* What one step does now, or what it waits for. */
+export function repairing(task: Task) {
+  return task.repair_pending && (task.state === "running" || task.state === "queued") &&
+    task.plan.nodes.some(n => (n.kind === "review" || n.role === "reviewer") && n.state === "pending");
+}
+
 export function nodeLine(task: Task, node: TaskNode): string {
   const asks = task.decisions.find((d) => d.pending && d.node_id === node.id);
   if (asks) return asks.title;
+  if ((node.kind === "review" || node.role === "reviewer") && node.state === "pending" && repairing(task)) {
+    return "Waiting for fixes";
+  }
   if (node.state === "pending" || node.state === "queued") {
     if (node.reason) return waitingLine(task, node.reason) ?? plainReason(summaryText(node.reason));
     const before = (dependenciesOf(task.plan).get(node.id) ?? []).flatMap((id) =>
@@ -1184,6 +1211,48 @@ export function timelineEvents<T extends EventLike & { quiet?: boolean }>(events
     waiting.add(event.node_id);
     return !again;
   });
+}
+
+export type ActivityRow = TaskEvent & { phases?: TaskEvent[] };
+
+/* Only the timeline folds review phases. Keep the original events for details,
+   and combine a retry only when the reviewer returned no readable verdict. */
+export function activityRows(events: TaskEvent[], task: Task): ActivityRow[] {
+  const attempts = new Map(task.attempts.map(a => [a.id, a]));
+  const reviews = new Set(task.plan.nodes.filter(n => n.kind === "review" || n.role === "reviewer").map(n => n.id));
+  const rows = new Map<string, ActivityRow>();
+  let retry: ActivityRow | undefined;
+  for (const event of timelineEvents(events)) {
+    const id = event.attempt_id;
+    const attempt = id ? attempts.get(id) : undefined;
+    const node = event.node_id || attempt?.node_id;
+    const phase = event.type === "review.checks" || event.type === "review.blocked" ||
+      (node && reviews.has(node) && /^attempt\.(started|completed|failed)$/.test(event.type));
+    if (!id || !phase) {
+      rows.set(event.id, event);
+      if (event.type.startsWith("decision.") || event.type === "attempt.started") retry = undefined;
+      continue;
+    }
+    const key = "review:" + id;
+    const previous = rows.get(key) ?? (event.type === "attempt.started" && node && retry?.node_id === node ? retry : undefined);
+    if (previous) rows.delete("review:" + previous.attempt_id);
+    const unreadable = event.type === "review.blocked" && attempt?.error?.startsWith("The review could not be read.");
+    const current = unreadable ? { ...event, detail: attempt?.error } : event;
+    const phases = [...(previous?.phases ?? []), current];
+    const retried = phases[0]?.attempt_id !== id;
+    const round = !unreadable && event.review_round ? " " + event.review_round : "";
+    let message = event.message;
+    if (unreadable) message = "Could not read the review";
+    else if (event.type === "review.blocked") message = "Review" + round + (event.detail ? " blocked" : " requested changes");
+    else if (event.type === "review.checks") message = "Running review checks";
+    const row = {
+      ...current, phases, node_id: node || "", actor: attempt?.agent || event.actor,
+      message, detail: [current.detail, retried && "Retried after an unreadable review"].filter(Boolean).join(" · "),
+    };
+    rows.set(key, row);
+    retry = unreadable ? row : undefined;
+  }
+  return [...rows.values()];
 }
 
 /* The same words with the step named, and the reason on its own line. */

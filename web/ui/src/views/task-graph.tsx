@@ -6,6 +6,7 @@ import { Ic } from "../ui/icons";
 import {
   COORDINATOR_ID,
   attemptsOf,
+  briefText,
   dependenciesOf,
   isOpen,
   layoutGraph,
@@ -13,6 +14,7 @@ import {
   nodeLine,
   nodeLook,
   plainReason,
+  repairing,
   stepOrder,
   summaryText,
   taskLook,
@@ -178,7 +180,20 @@ export function TaskGraph({
   /* Fit never overflows, also below ZOOM_MIN: a plan with many branches side
      by side would otherwise lose its first card at the edge. */
   const fit = fitScale(room, layout.width);
-  const scale = zoom ?? fit;
+  // Route the return over the existing dependency, without adding a cycle to the plan.
+  const feedback = repairing(task) ? task.checks.filter(c => c.review_feedback && !c.invalidated).at(-1) : undefined;
+  const candidates = repairing(task) ? layout.nodes.filter(({ node }) => node && node.kind !== "review" &&
+    (feedback ? node.id === feedback.node_id : node.state === "running")) : [];
+  const target = candidates.length === 1 ? candidates[0] : undefined;
+  const returns = target ? layout.edges.filter(edge => {
+    if (edge.from !== target.id) return false;
+    const node = layout.nodes.find(n => n.id === edge.to)?.node;
+    return node?.state === "pending" && (node.kind === "review" || node.role === "reviewer");
+  }) : [];
+  const back = returns.length === 1 ? returns[0] : undefined;
+  const [fitRequested, setFitRequested] = useState(false);
+  const focusRepair = back && !fitRequested && zoom === null;
+  const scale = zoom ?? (focusRepair ? 1 : fit);
   const sizeW = Math.floor(layout.width * scale);
   const sizeH = Math.floor(layout.height * scale);
 
@@ -195,6 +210,19 @@ export function TaskGraph({
   useEffect(() => {
     memory?.save({ zoom });
   }, [memory, zoom]);
+
+  // Center once per return, leaving manual pan and zoom alone on live updates.
+  const centered = useRef("");
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (!back) centered.current = "";
+    if (!view || !room || !target || !back || !focusRepair) return;
+    const key = [task.id, task.review_round, back.id].join("/");
+    if (centered.current === key) return;
+    centered.current = key;
+    view.scrollLeft = (target.x + target.w / 2 + back.tip.x - view.clientWidth) / 2;
+    view.scrollTop = target.y - Math.max(0, (view.clientHeight - (back.tip.y + target.h - target.y)) / 2);
+  }, [back, target, focusRepair, room, task.id, task.review_round]);
 
   /* A step to go to. Its group may have to open first, so it waits for the
      drawing that has it. */
@@ -303,7 +331,7 @@ export function TaskGraph({
           disabled={scale >= ZOOM_MAX}
           onClick={() => setZoom(clampZoom(scale + 0.15))}
         />
-        <IconButton size="sm" icon="maximize" tip="Fit to width" on={zoom === null} onClick={() => setZoom(null)} />
+        <IconButton size="sm" icon="maximize" tip="Fit to width" on={zoom === null && !focusRepair} onClick={() => { setFitRequested(true); setZoom(null); }} />
       </div>
       <div
         ref={viewRef}
@@ -337,7 +365,7 @@ export function TaskGraph({
             style={{ width: layout.width, height: layout.height, transform: `scale(${scale})` }}
           >
             <svg className="tk-edges" width={layout.width} height={layout.height} aria-hidden="true">
-              {edges.map((edge) => (
+              {edges.filter(edge => edge !== back).map((edge) => (
                 <g
                   key={edge.id}
                   className={cn(
@@ -355,6 +383,16 @@ export function TaskGraph({
                   />
                 </g>
               ))}
+              {back && target && (
+                <g className="tk-edge" data-edge={back.to + ">" + target.id}>
+                  <path className="tk-edge-line" d={back.path} />
+                  <path
+                    className="tk-edge-tip"
+                    transform={`translate(${target.x + target.w / 2} ${target.y + target.h + 2})`}
+                    d="M-4.5 5.5 L0 0 L4.5 5.5"
+                  />
+                </g>
+              )}
             </svg>
             {layout.nodes.map((placed) => {
               const node = placed.node;
@@ -417,16 +455,18 @@ export function TaskGraph({
                     className={cn("tk-node", "is-skipped", "is-pill", on && "is-on", relation(placed.id))}
                     style={place}
                     aria-pressed={on}
-                    data-tip={reason}
+                    data-tip={briefText(reason)}
                     onClick={() => onSelect(node.id)}
                   >
                     <StatusGlyph glyph="dashed" size={14} />
                     <span className="tk-node-title">{node.title}</span>
                     <span className="tk-skip-tag">Skipped</span>
-                    <span className="sr">{reason}</span>
+                    <span className="sr">{briefText(reason)}</span>
                   </button>
                 );
               }
+              const sentBack = back?.to === node.id;
+              const fixing = back?.from === node.id;
               const progress = groups ? stepProgress(task, node) : undefined;
               /* A failed step says why, also when only its last run knows. */
               const summary =
@@ -437,7 +477,7 @@ export function TaskGraph({
                   type="button"
                   data-node={placed.id}
                   tabIndex={tabStop === placed.id ? 0 : -1}
-                  className={cn("tk-node", "is-work", "is-" + state, look.live && "is-live", on && "is-on", relation(placed.id))}
+                  className={cn("tk-node", "is-work", "is-" + state, sentBack && "is-returned", fixing && "is-fixing", look.live && "is-live", on && "is-on", relation(placed.id))}
                   style={place}
                   aria-pressed={on}
                   onClick={() => onSelect(node.id)}
@@ -447,14 +487,18 @@ export function TaskGraph({
                     <AgentMark name={node.assignee} device={device} size={narrow ? 18 : 22} />
                     <span className="tk-node-title" data-tip-compact={groups ? node.title : undefined}>{node.title}</span>
                   </span>
-                  <span className="tk-node-line" data-tip-compact={groups ? summary || undefined : undefined}>
+                  <span className="tk-node-line" data-tip-compact={groups && summary ? briefText(summary) : undefined}>
                     {progress ? <b>{progressWords(progress)}</b> : null}
                     {progress && node.activity ? " · " + node.activity : progress ? "" : summary || "\u00A0"}
                   </span>
                   <span className="tk-node-foot">
                     {progress ? <Measured progress={progress} /> : null}
                     <span className="tk-node-who" data-tip-compact={stepAgent(node)}>{stepAgent(node)}</span>
-                    {groups && state === "passed" ? <TaskBadge state="done" /> : <NodeStatus state={state} />}
+                    {sentBack ? (
+                      <span className="tk-status tone-amber"><Ic name="undo-2" size={13} />Sent back</span>
+                    ) : fixing && state === "running" ? (
+                      <span className="tk-status tone-blue"><StatusGlyph glyph="pie" size={13} />Fixing</span>
+                    ) : groups && state === "passed" ? <TaskBadge state="done" /> : <NodeStatus state={state} />}
                   </span>
                   {relation(placed.id) ? <span className="sr">{relationText(placed.id)}</span> : null}
                 </button>
@@ -591,7 +635,7 @@ export function StepList({ task, selected = "", onSelect, labelOf: labelOfProp, 
           )}
           <span className="tk-step-text">
             <b id={id + "-title"}>{node.title}</b>
-            <span id={id + "-detail"}>
+            <span id={id + "-detail"} className="tk-clamp-2">
               {[who, progress ? progressWords(progress) : "", detail].filter(Boolean).join(" · ")}
             </span>
           </span>

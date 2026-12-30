@@ -10,6 +10,7 @@ import { consumersOf, planOps } from "./task-plan-model";
 import type { PlanOp } from "./task-plan-model";
 import { dependenciesOf, stepOrder, timeAgo } from "./task-model";
 import { ImpactDialog, InlineError } from "./task-parts";
+import { Section } from "./task-section";
 import "../styles/pages/task-plan.css";
 
 /* Spec 99, the Project task graph: changing a plan. Each change is previewed by
@@ -282,15 +283,15 @@ export function PlanHistory({ scope, task, onRestore }: { scope: TaskScope | nul
   const history = useMemo(() => [...(found?.list ?? [])].sort((a, b) => b.revision - a.revision), [found]);
   if (found && !found.list) {
     return (
-      <section className="tk-section" aria-label="Plan history">
-        <h3>Plan history</h3>
+      <Section id="overview.plan_history" title="Plan history" defaultOpen={false}>
         <p className="tk-muted">Could not load the history of the plan.</p>
-      </section>
+      </Section>
     );
   }
   if (!history.length) return null;
   const canRestore = task.allowed_actions.includes("restore_plan");
   const first = history[history.length - 1]!.revision - 1;
+  const total = history.length + (first > 0 ? 1 : 0);
   const rows = all ? history : history.slice(0, HISTORY_SHOWN);
   const back = (revision: number) =>
     canRestore && revision !== task.plan.revision ? (
@@ -299,8 +300,7 @@ export function PlanHistory({ scope, task, onRestore }: { scope: TaskScope | nul
       </Button>
     ) : null;
   return (
-    <section className="tk-section" aria-label="Plan history">
-      <h3>Plan history</h3>
+    <Section id="overview.plan_history" title="Plan history" summary={total + (total === 1 ? " version" : " versions")} defaultOpen={false}>
       <ul className="tk-rows tk-history">
         {rows.map((change) => (
           <li key={change.revision}>
@@ -328,9 +328,9 @@ export function PlanHistory({ scope, task, onRestore }: { scope: TaskScope | nul
       </ul>
       {history.length > HISTORY_SHOWN ? (
         <Button size="sm" variant="ghost" className="tk-more" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? "Show less" : "Show all " + (history.length + (first > 0 ? 1 : 0)) + " versions"}
+          {all ? "Show less" : "Show all " + total + " versions"}
         </Button>
       ) : null}
-    </section>
+    </Section>
   );
 }
