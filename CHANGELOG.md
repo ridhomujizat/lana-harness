@@ -7,6 +7,18 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+### Changed
+
+- Lana opens on Chats, and Home is gone from the menu. An agent that works has a loading icon in the chat list.
+
+### Fixed
+
+- The filters of Usage & cost keep you on that page after a reload. They changed the address to Home.
+
+### Removed
+
+- `make tag`: the Release workflow creates the tag.
+
 ## [0.7.0-beta.6] - 2026-12-30
 
 ### Added

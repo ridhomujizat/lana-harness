@@ -54,7 +54,7 @@ renamed config key, or a removed tool, goes under "Upgrade notes" in `CHANGELOG.
    dashboards on the matching channel show the update card within 6 hours, or at once with
    **Check now**.
 6. Locally, `make build` gives the daily binary `./lana` and `make release` the cross-platform
-   binaries in `dist/`. Do not run `make tag` for a release; the workflow creates the tag.
+   binaries in `dist/`. Do not create the tag by hand; the workflow creates it.
 
 ## Daily use
 
