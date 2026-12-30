@@ -7,6 +7,24 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+### Added
+
+- The sections of a task open and close, and Lana remembers your choice. "Expand all" opens them together. A section
+  that needs you starts open.
+
+### Changed
+
+- The pages of a task are much shorter. A long error folds with "Show all", results are grouped per step, finished
+  steps fold in a long plan, and failed checks of earlier runs are apart from current ones.
+- A step that fails again for a new reason goes back to the lead before it comes to you, up to three times per step.
+  The same reason twice comes to you. Your Retry gives the step these chances again.
+
+### Fixed
+
+- Tool caches such as `.npm-cache` and `node_modules` are no longer saved into the result of a step. A step was refused
+  for changes outside its scope because of them, and each retry failed the same way.
+- A failed step no longer shows its error twice or pictures of another step.
+
 ## [0.7.0-beta.4] - 2026-12-30
 
 ### Added
