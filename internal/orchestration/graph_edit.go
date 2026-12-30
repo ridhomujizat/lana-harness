@@ -1194,7 +1194,7 @@ func (s *Service) resolvePlanChange(ctx context.Context, task *Task, i int, acto
 		}
 		// renewApprovals keeps the part about the external steps up to date.
 		seenReason, _, _ = strings.Cut(seenReason, externalNote)
-		if !samePlan(c.plan, *seen) || strings.TrimSuffix(planChangeReason(c, *req), ".") != strings.TrimSuffix(seenReason, ".") {
+		if !samePlan(c.plan, seen.withChoices(c.plan)) || strings.TrimSuffix(planChangeReason(c, *req), ".") != strings.TrimSuffix(seenReason, ".") {
 			d.Status, d.Resolution = "invalidated", ""
 			task.askPlanChange(c, req.Meta["requested_by"], nodeID, *req, events, now)
 			return task.State != TaskNeedsInput, nil, nil
