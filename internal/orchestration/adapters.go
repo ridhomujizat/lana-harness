@@ -678,7 +678,10 @@ func formatScopedPrompt(req ExecutionRequest) string {
 	if req.PriorDiagnostic != "" {
 		fmt.Fprintf(&b, "\nPrior diagnostic to fix: %s", req.PriorDiagnostic)
 	}
-	if req.Role == RoleReviewer && !req.StructuredReview {
+	if req.StructuredReview {
+		b.WriteString("\n\nYour final answer must end with this exact fence and JSON shape. Replace the example with the requested IDs and actual findings. Both arrays are required, even when empty. Do not return a worker report or a VERDICT line.\n```lana-review\n" +
+			`{"results":[{"id":"item-id","status":"met","reason":"observed result"}],"findings":[]}` + "\n```")
+	} else if req.Role == RoleReviewer {
 		fmt.Fprintf(&b, "\n\n%s", ReviewVerdictPromptInstruction)
 	}
 	return b.String()

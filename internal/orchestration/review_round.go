@@ -187,7 +187,7 @@ func rejectedEvidenceReason(t *Task) string {
 
 // Called under the same attempt fence and transaction as normal completion.
 // A passing result continues through the existing gate and Git finalization.
-func (s *Service) finishReview(t *Task, nIdx int, a *Attempt, settings ScopeSettings, stages []Stage, now time.Time, events *[]Event) (passed, dispatch bool) {
+func (s *Service) finishReview(ctx context.Context, t *Task, nIdx int, a *Attempt, settings ScopeSettings, stages []Stage, now time.Time, events *[]Event) (passed, dispatch bool) {
 	n := &t.Plan.Nodes[nIdx]
 	rawSummary, failure := a.Summary, a.Error
 	a.State = "failed"
@@ -222,6 +222,7 @@ func (s *Service) finishReview(t *Task, nIdx int, a *Attempt, settings ScopeSett
 		}
 		failed = failed || d.Status == "not_met"
 	}
+	var verification []string
 	returned := false
 	if !failed {
 		result, err := parseReview(rawSummary, t.DoneWhen)
@@ -249,6 +250,10 @@ func (s *Service) finishReview(t *Task, nIdx int, a *Attempt, settings ScopeSett
 			for i := range t.DoneWhen {
 				d := &t.DoneWhen[i]
 				if d.ID == r.ID {
+					if r.Status == "needs_verification" {
+						verification = append(verification, d.Text+" — "+r.Reason)
+						r.Status = "open" // Only another review can mark this item met.
+					}
 					d.Status = r.Status
 					d.Reason = r.Reason
 					d.CandidateRef = a.CandidateRef
@@ -280,6 +285,15 @@ func (s *Service) finishReview(t *Task, nIdx int, a *Attempt, settings ScopeSett
 			return stop("The repair limit was reached.")
 		}
 		return false, true
+	}
+	if len(verification) > 0 {
+		reason := RedactSensitive("What evidence can confirm the following?\n" + strings.Join(verification, "\n"))
+		canAskLead := !needsOwner && t.project() && t.leadAnswers(settings) && !t.reviewsUsed()
+		if canAskLead && s.askVerificationLead(ctx, t, n, a, reason, events, now) {
+			return false, true
+		}
+		t.askReviewOwner(n, a, stages, now, "done_when_owner", reason, "retry", "cancel")
+		return false, false
 	}
 	if needsOwner {
 		t.askReviewOwner(n, a, stages, now, "done_when_owner", "Confirm the remaining items.", "approve", "retry", "cancel")
@@ -408,4 +422,29 @@ func (s *Service) resolveDoneWhen(ctx context.Context, t *Task, d *Decision, act
 		return true, dispatch, err
 	}
 	return true, false, nil
+}
+
+// A missing observation is not a request to edit the candidate. The lead
+// can locate proof once. Only the independent reviewer can mark an item met.
+const verifyCandidate = "verify_candidate"
+
+func (s *Service) askVerificationLead(ctx context.Context, t *Task, n *PlanNode, a *Attempt, reason string, events *[]Event, now time.Time) bool {
+	if a.CandidateRef == "" || slices.ContainsFunc(t.Decisions, func(d Decision) bool {
+		return d.Action == verifyCandidate && d.NodeID == n.ID && d.CandidateRef == a.CandidateRef
+	}) {
+		return false
+	}
+	d := Decision{ID: newID("dec"), TaskID: t.ID, NodeID: n.ID, AttemptID: a.ID, Kind: workerQuestion,
+		Action: verifyCandidate, Reason: reason, CandidateRef: a.CandidateRef, Status: "pending", Choices: []string{}, CreatedAt: now}
+	t.Decisions = append(t.Decisions, d)
+	if !s.askLead(ctx, t, d.ID) {
+		t.Decisions = t.Decisions[:len(t.Decisions)-1]
+		return false
+	}
+	a.InputKey = ""
+	t.State, t.Reason = TaskQueued, ""
+	*events = append(*events, taskEvent(t.Scope, *t, "question.asked", n.Assignee, map[string]any{
+		"decision_id": d.ID, "node_id": d.NodeID, "attempt_id": a.ID, "reason": reason, "action": verifyCandidate,
+	}, now))
+	return true
 }

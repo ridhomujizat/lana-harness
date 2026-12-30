@@ -25,12 +25,15 @@ but their config keys, events, and tools may still change between betas.
   graph shows which step is being fixed.
 - When a failed step needs you, the agent explains the likely cause and the fix it recommends, and you can answer in your
   own words.
+- When a reviewer misses proof for an item, the lead looks for it once before the question comes to you. Only the reviewer
+  can mark the item met.
 
 ### Fixed
 
 - Tool caches such as `.npm-cache` and `node_modules` are no longer saved into the result of a step. A step was refused
   for changes outside its scope because of them, and each retry failed the same way.
 - A failed step no longer shows its error twice or pictures of another step.
+- A new result of a step no longer keeps the review verdicts of the result before it.
 - Codex and Antigravity can call the tools of a server behind `lana mcp proxy`. They saw the tools, but calls failed with
   "upstream MCP call failed" when that server used an older MCP protocol version.
 

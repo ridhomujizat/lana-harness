@@ -779,7 +779,6 @@ func (s *Service) runLocalNodeAttempt(
 			}
 			node.Checks = nil // Already checked before reviewer dispatch.
 			ctxRefs = s.reviewContext(runCtx, taskSnapshot, node, alloc, ref)
-			reviewInstructions += taskSnapshot.reviewPrompt()
 		} else {
 			ctxRefs = s.collectReviewEvidence(runCtx, taskSnapshot, node, alloc)
 		}
@@ -791,7 +790,10 @@ func (s *Service) runLocalNodeAttempt(
 		if evText := formatReviewEvidence(ctxRefs); evText != "" {
 			reviewInstructions = strings.TrimSpace(reviewInstructions + "\n\n" + evText)
 		}
-		if len(taskSnapshot.DoneWhen) == 0 && !strings.Contains(reviewInstructions, "VERDICT:") {
+		// Keep the output contract and item IDs after the potentially large diff.
+		if len(taskSnapshot.DoneWhen) > 0 {
+			reviewInstructions += taskSnapshot.reviewPrompt()
+		} else if !strings.Contains(reviewInstructions, "VERDICT:") {
 			reviewInstructions = strings.TrimSpace(reviewInstructions + "\n\n" + ReviewVerdictPromptInstruction)
 		}
 	}
@@ -1832,10 +1834,16 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 		// once more within bounded retry, then owner decision); explicit rejection
 		// always wins and returns work for bounded repair.
 		if nIdx >= 0 && task.Plan.Nodes[nIdx].Kind == "review" && len(task.DoneWhen) > 0 {
-			passed, dispatch := s.finishReview(&task, nIdx, att, settings, stages, now, &events)
+			passed, dispatch := s.finishReview(ctx, &task, nIdx, att, settings, stages, now, &events)
 			if !passed {
 				dispatchNext = dispatch
-				events = append(events, taskEvent(scope, task, "review.blocked", "system", map[string]any{"attempt_id": att.ID, "reason": task.Reason, "review_round": task.ReviewRound}, now))
+				reason := task.Reason
+				if att.Error != "" {
+					reason = att.Error
+				}
+				if !task.leadHas(nodeID) {
+					events = append(events, taskEvent(scope, task, "review.blocked", "system", map[string]any{"attempt_id": att.ID, "reason": reason, "review_round": task.ReviewRound}, now))
+				}
 				break
 			}
 		} else if nIdx >= 0 && task.Plan.Nodes[nIdx].Kind == "review" {
