@@ -136,7 +136,31 @@ export interface TaskEdge {
   to: string;
 }
 
+export interface AttemptMetrics {
+  turns: number;
+  tools: number;
+  reads: number;
+  unique_reads: number;
+  edits: number;
+  commands: number;
+  repeated_reads: number;
+  files: number;
+  context_tokens: number;
+  wait_ms: number;
+  wait_rounds: number;
+  tool_ms: number;
+  estimated_model_ms: number;
+  check_ms: number;
+  checks: number;
+  reused_checks: number;
+  stalled_turns: number;
+  phase: string;
+  warning: string;
+  last_progress_at: string;
+}
+
 export interface TaskAttempt {
+  metrics?: AttemptMetrics;
   id: string;
   node_id: string;
   sequence: number;
@@ -767,6 +791,33 @@ function taskUsage(value: unknown): string {
   return known && num(rec(value).unknown) > 0 ? "at least " + known : known;
 }
 
+function metricsOf(value: unknown): AttemptMetrics | undefined {
+  const m = rec(value);
+  if (!Object.keys(m).length) return undefined;
+  return {
+    turns: num(m.turns),
+    tools: num(m.tools),
+    reads: num(m.reads),
+    unique_reads: num(m.unique_reads),
+    edits: num(m.edits),
+    commands: num(m.commands),
+    repeated_reads: num(m.repeated_reads),
+    files: num(m.files),
+    context_tokens: num(m.context_tokens),
+    wait_ms: num(m.wait_ms),
+    wait_rounds: num(m.wait_rounds),
+    tool_ms: num(m.tool_ms),
+    estimated_model_ms: num(m.estimated_model_ms),
+    check_ms: num(m.check_ms),
+    checks: num(m.checks),
+    reused_checks: num(m.reused_checks),
+    stalled_turns: num(m.stalled_turns),
+    phase: str(m.phase),
+    warning: str(m.warning),
+    last_progress_at: str(m.last_progress_at),
+  };
+}
+
 function normalizeAttempt(value: unknown): TaskAttempt {
   const r = rec(value);
   const profile = str(r.agent, r.profile_id, r.executor);
@@ -797,6 +848,7 @@ function normalizeAttempt(value: unknown): TaskAttempt {
     ended_at: str(r.ended_at),
     allowed_actions: Array.isArray(r.allowed_actions) ? actionsOf(r.allowed_actions) : null,
     open: OPEN_ATTEMPT.includes(str(r.state)) && !str(r.ended_at),
+    metrics: metricsOf(r.metrics),
     progress: progressOf(r.progress ?? rec(r.result).progress),
     inputs: list(r.inputs).map(rec).map((i) => ({
       name: str(i.name),

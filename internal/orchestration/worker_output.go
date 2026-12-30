@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -143,6 +144,7 @@ func (s *Service) ReadAttemptOutput(ctx context.Context, scope Scope, taskID, at
 // eventReader turns the event stream of a coding tool into readable text and
 // keeps its last answer. Lines that are no event count as plain output.
 type eventReader struct {
+	meter     *attemptMeter
 	log       io.Writer
 	part      []byte
 	plain     strings.Builder
@@ -207,6 +209,7 @@ func (r *eventReader) line(raw []byte) {
 	var e struct {
 		Type    string `json:"type"`
 		Message struct {
+			Usage   cliUsage        `json:"usage"`
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
 		Result    json.RawMessage `json:"result"`
@@ -234,6 +237,10 @@ func (r *eventReader) line(raw []byte) {
 	}
 	switch {
 	case e.Type == "assistant" || e.Type == "user":
+		if e.Type == "assistant" {
+			u := e.Message.Usage
+			r.meter.contextSize(u.Input + u.ClaudeCached + u.Created)
+		}
 		// Claude Code
 		for _, c := range contentOf(e.Message.Content) {
 			switch {
@@ -364,6 +371,7 @@ func (r *eventReader) show(s string) {
 }
 
 func (r *eventReader) tool(name string, input map[string]any) {
+	r.meter.tool(time.Now(), name, input)
 	if (name == "read_file" || name == "Read") && len(input) > 0 {
 		data, _ := json.Marshal(input)
 		if string(data) != r.lastRead {
@@ -392,6 +400,7 @@ func (r *eventReader) tool(name string, input map[string]any) {
 }
 
 func (r *eventReader) result(s string) {
+	r.meter.result(time.Now(), s)
 	lines := strings.Split(strings.TrimRight(s, "\n "), "\n")
 	if len(lines) == 1 && lines[0] == "" {
 		return

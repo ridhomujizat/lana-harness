@@ -281,6 +281,8 @@ type ApplicabilityRule struct {
 
 // StageGate defines automated checks, agent reviews or human approvals at a stage.
 type StageGate struct {
+	// CacheKey opts deterministic review commands into reuse. Change it with external dependencies.
+	CacheKey          string   `json:"cache_key,omitempty"`
 	ID                string   `json:"id"`
 	Kind              string   `json:"kind"` // "automated_check" | "agent_review" | "human_approval" | "publication_receipt"
 	Name              string   `json:"name"`
@@ -436,6 +438,7 @@ type UsageMetrics struct {
 
 // Attempt records one execution attempt of a node.
 type Attempt struct {
+	Metrics              *AttemptMetrics   `json:"metrics,omitempty"`
 	ReviewInputs         map[string]string `json:"review_inputs,omitempty"`
 	EvidenceErrors       []string          `json:"evidence_errors,omitempty"`
 	ReviewStale          bool              `json:"review_stale,omitempty"`
@@ -931,6 +934,7 @@ type Profile struct {
 
 // ResourceLimits configures concurrency and budget guardrails (REQ-OR-17).
 type ResourceLimits struct {
+	ProgressWindow      int      `json:"progress_window,omitempty"`
 	MaxScopeConcurrent  int      `json:"max_scope_concurrent"`
 	MaxDeviceConcurrent int      `json:"max_device_concurrent"`
 	CPUHighWatermark    float64  `json:"cpu_high_watermark"`
@@ -1296,6 +1300,7 @@ func DefaultResourceLimits(cpus int) ResourceLimits {
 		scopeMax = 2
 	}
 	return ResourceLimits{
+		ProgressWindow:      defaultProgressWindow,
 		MaxScopeConcurrent:  scopeMax,
 		MaxDeviceConcurrent: devMax,
 		CPUHighWatermark:    0.85,

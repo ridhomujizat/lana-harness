@@ -2,6 +2,8 @@ package orchestration
 
 import (
 	"context"
+	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -56,6 +58,39 @@ func (t *Task) queueRepair(n *PlanNode, stages []Stage, now time.Time) bool {
 	return true
 }
 
+// Compiler locations are routing hints only. Never execute text in diagnostics.
+var failureLocation = regexp.MustCompile(`(?:^|\s)(?:\./)?([a-zA-Z0-9_][a-zA-Z0-9_./-]*\.[a-zA-Z0-9]+):[0-9]+`)
+
+func (t *Task) diagnosticOwner(n *PlanNode, issues []string) string {
+	owner := ""
+	for _, issue := range issues {
+		matches := failureLocation.FindAllStringSubmatch(issue, -1)
+		if len(matches) == 0 {
+			return ""
+		}
+		for _, loc := range matches {
+			if path.Clean(loc[1]) != loc[1] {
+				return ""
+			}
+			found := ""
+			for _, w := range t.Plan.Nodes {
+				if w.Kind != "work" || w.State != NodePassed || !slices.Contains(n.DependsOn, w.ID) || len(InspectScope([]string{loc[1]}, w.ScopePaths)) != 0 {
+					continue
+				}
+				if w.SideEffectRisk || len(w.ScopePaths) == 0 || found != "" {
+					return ""
+				}
+				found = w.ID
+			}
+			if found == "" || owner != "" && owner != found {
+				return ""
+			}
+			owner = found
+		}
+	}
+	return owner
+}
+
 func (t *Task) repairTarget(n *PlanNode) (int, []string) {
 	target := ""
 	var issues []string
@@ -79,6 +114,9 @@ func (t *Task) repairTarget(n *PlanNode) (int, []string) {
 		if f.File != "" {
 			files = append(files, f.File)
 		}
+	}
+	if target == "" && len(files) == 0 && t.project() {
+		target = t.diagnosticOwner(n, issues)
 	}
 	if w := t.reworkTarget(files); target == "" && w != nil && len(files) > len(InspectScope(files, w.ScopePaths)) && slices.Contains(n.DependsOn, w.ID) {
 		target = w.ID // One of several parallel steps, whose own files need the repair.

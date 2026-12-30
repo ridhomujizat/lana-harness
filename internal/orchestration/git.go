@@ -959,6 +959,9 @@ func InspectScope(changedFiles, scopePaths []string) (outOfScope []string) {
 
 // CheckExecutionResult holds the outcome of running an independent verification command.
 type CheckExecutionResult struct {
+	durationMS     int64
+	reused         bool
+	cacheID        string
 	evidenceOutput string
 	Passed         bool
 	ExitCode       int

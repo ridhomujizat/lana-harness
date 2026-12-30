@@ -769,6 +769,17 @@ func (s *Service) runLocalNodeAttempt(
 		startRef = earlier.StartRef // Its worktree already holds the work of that try.
 	}
 
+	var meter *attemptMeter
+	if taskSnapshot.project() && !att.ReusedSourceSession && !linked {
+		meter = s.beginMeter(att.ID, settings.Limits.ProgressWindow)
+		defer s.meters.Delete(att.ID)
+		if node.Kind == "work" && alloc.TaskOwned && alloc.IsGit && !node.SideEffectRisk {
+			meter.interrupt = true
+			meter.lead = taskSnapshot.leadAnswers(settings)
+			meter.fingerprint = func() string { return s.workFingerprint(runCtx, alloc.WorktreePath) }
+		}
+	}
+
 	// For independent review nodes, assemble actual combined candidate evidence
 	// AND unified diff, and ALWAYS include explicit verdict format instructions
 	// for every executor (native and CLI — Round 3 Point 1).
@@ -825,6 +836,7 @@ func (s *Service) runLocalNodeAttempt(
 	}
 
 	execReq := ExecutionRequest{
+		meter:              meter,
 		StructuredReview:   node.Kind == "review" && len(taskSnapshot.DoneWhen) > 0,
 		Scope:              scope,
 		TaskID:             taskSnapshot.ID,
@@ -896,7 +908,11 @@ func (s *Service) runLocalNodeAttempt(
 			execReq.Log = log
 			log.seen = func(text string) {
 				if p := readProgress(text, s.now().UTC()); p != nil {
-					s.progress.Store(att.ID, p)
+					if prev, ok := s.progress.Swap(att.ID, p); meter != nil && p.Done > 0 && (!ok || p.Done > prev.(*StepProgress).Done) {
+						meter.mu.Lock()
+						meter.progress(p.At)
+						meter.mu.Unlock()
+					}
 				}
 			}
 			defer s.progress.Delete(att.ID)
@@ -1122,7 +1138,7 @@ func (s *Service) verifyAndCompleteAttempt(
 		if status.State == "completed" && !asks && !rejects {
 			for _, g := range node.Checks {
 				if g.Kind == "automated_check" && strings.TrimSpace(g.Command) != "" {
-					res := s.workspace.RunVerificationCommand(bgCtx, workDir, g.Command, 2*time.Minute)
+					res := s.verify(bgCtx, nil, attemptID, workDir, g.Command, "")
 					if status.collected != nil {
 						status.collected.runtime(g.Name, res.evidenceOutput)
 					}
@@ -1616,6 +1632,7 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 		return
 	}
 	att := &task.Attempts[attIdx]
+	s.observeAttempt(att)
 	if p, ok := s.progress.Load(attemptID); ok {
 		att.Progress = p.(*StepProgress)
 	}
@@ -1734,6 +1751,7 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 	att.CandidateRef = status.CandidateRef
 	if len(status.ChangedFiles) > 0 {
 		att.ChangedFiles = slices.Clone(status.ChangedFiles)
+		s.observeAttempt(att)
 	}
 	att.Disconnected = false
 	if worktreePath != "" {

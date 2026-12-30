@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -46,6 +47,7 @@ func (c AdapterCapabilities) SupportsRole(role string) bool {
 // (REQ-OR-11). Only permitted references and scoped brief are included;
 // unrelated chat, raw terminal output and credentials are never passed.
 type ExecutionRequest struct {
+	meter              *attemptMeter
 	EvidenceDir        string            `json:"-"`
 	Log                io.Writer         `json:"-"` // shows the work of a background worker
 	StructuredReview   bool              `json:"structured_review,omitempty"`
@@ -605,7 +607,7 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 		cmd.Env = append(cmd.Env, "CLAUDE_CODE_TMPDIR="+os.TempDir())
 	}
 	var stderr bytes.Buffer
-	stdout := &eventReader{log: req.Log}
+	stdout := &eventReader{log: req.Log, meter: req.meter}
 	if req.Scope.Kind == ScopeProject {
 		stdout.loop = &loopWatch{stop: func(call string) {
 			end(fmt.Errorf("the same tool call failed %d times in a row: %s", maxSameFailure, call))
@@ -620,8 +622,10 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 		}
 	}
 	started := time.Now()
+	req.meter.start(started, func(reason string) { end(errors.New(reason)) })
 	err = runWithTree(cmd, 2*time.Second)
 	answer := stdout.text()
+	req.meter.finish(time.Now())
 	usage := stdout.usage
 	usage.DurationMS = time.Since(started).Milliseconds()
 	usage.Unknown = usage.InputTokens == 0 && usage.OutputTokens == 0

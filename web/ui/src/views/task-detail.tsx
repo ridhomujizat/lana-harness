@@ -1098,6 +1098,38 @@ function Fact({ label, value, mono, midCut }: { label: string; value: string; mo
   );
 }
 
+function elapsed(ms: number) {
+  if (ms < 1000) return "<1 s";
+  const seconds = Math.floor(ms / 1000);
+  return seconds < 60 ? seconds + " s" : Math.floor(seconds / 60) + " m " + (seconds % 60) + " s";
+}
+
+function RunMetrics({ attempt }: { attempt: TaskAttempt }) {
+  const m = attempt.metrics;
+  if (!m) return null;
+  return (
+    <section className="tk-run-metrics" aria-label="Run activity">
+      {m.warning && <p role="status">{m.warning}</p>}
+      <dl>
+        <Fact label="Activity" value={m.phase} />
+        <Fact label="Last progress" value={m.last_progress_at ? dateTimeOf(m.last_progress_at) : ""} />
+        {m.tools > 0 && <>
+          <Fact label="Tool calls" value={m.tools + " in " + m.turns + " rounds"} />
+          <Fact label="Tool time" value={elapsed(m.tool_ms)} />
+          {m.wait_rounds > 0 && <Fact label="Of which waiting" value={elapsed(m.wait_ms) + " in " + m.wait_rounds + " rounds"} />}
+          <Fact label="Model and overhead (est.)" value={elapsed(m.estimated_model_ms)} />
+          <Fact label="Reads" value={m.reads + (m.unique_reads ? " across " + m.unique_reads + " files" : "") + " · " + m.repeated_reads + " repeated"} />
+          <Fact label="Edits and commands" value={m.edits + " edits · " + m.commands + " commands"} />
+          <Fact label="Rounds without progress" value={String(m.stalled_turns)} />
+        </>}
+        {m.files > 0 && <Fact label="Files changed" value={String(m.files)} />}
+        {m.context_tokens > 0 && <Fact label="Last input" value={m.context_tokens.toLocaleString() + " tokens"} />}
+        {m.checks > 0 && <Fact label="Verification" value={m.checks + " checks · " + m.reused_checks + " reused · " + elapsed(m.check_ms)} />}
+      </dl>
+    </section>
+  );
+}
+
 /* One step */
 
 function BackRow({ onBack }: { onBack: () => void }) {
@@ -1436,6 +1468,7 @@ function NodeDetail({
                   {open ? (
                     <div className="tk-attempt-body">
                       {project ? <AttemptFacts task={task} attempt={a} /> : null}
+                      <RunMetrics attempt={a} />
                       <dl>
                         <Fact label="Agent" value={a.agent ? labelOf(a.agent) : ""} />
                         <Fact label="Model" value={a.model || (project ? "Unknown" : "")} />

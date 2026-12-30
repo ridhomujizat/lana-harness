@@ -75,6 +75,7 @@ type Service struct {
 	workspace    *WorkspaceManager
 	projects     ProjectResolver
 	peers        PeerTransport
+	meters       sync.Map // attempt ID -> *attemptMeter while running
 	reviewDrafts sync.Map // short-lived corrections keyed by attempt, never in task snapshots
 	progress     sync.Map // attempt id -> *StepProgress of a running worker
 	workflows    WorkflowBridge
@@ -601,7 +602,10 @@ func (s *Service) PatchSettings(ctx context.Context, scope Scope, actor string, 
 	}
 	if patch.Limits != nil {
 		lim := *patch.Limits
-		if lim.MaxScopeConcurrent < 0 || lim.MaxDeviceConcurrent < 0 || lim.DefaultRetryLimit < 0 || lim.MaxRuntimeSeconds < 0 || lim.MaxTokens < 0 || (lim.MaxCostUSD != nil && *lim.MaxCostUSD < 0) {
+		if lim.ProgressWindow > 10000 {
+			return ScopeSettings{}, codedErr(ErrInvalidInput, "invalid_limits", "the progress window cannot exceed 10000 rounds", nil)
+		}
+		if lim.ProgressWindow < 0 || lim.MaxScopeConcurrent < 0 || lim.MaxDeviceConcurrent < 0 || lim.DefaultRetryLimit < 0 || lim.MaxRuntimeSeconds < 0 || lim.MaxTokens < 0 || (lim.MaxCostUSD != nil && *lim.MaxCostUSD < 0) {
 			return ScopeSettings{}, codedErr(ErrInvalidInput, "invalid_limits", "limits and budgets must be non-negative", nil)
 		}
 		if lim.CPUHighWatermark < 0 || lim.CPUHighWatermark > 1.0 || lim.CPULowWatermark < 0 || lim.CPULowWatermark > 1.0 {
@@ -639,6 +643,9 @@ func (s *Service) PatchSettings(ctx context.Context, scope Scope, actor string, 
 		}
 		if lim.ResumeAvailRAMMB > 0 {
 			cur.Limits.ResumeAvailRAMMB = lim.ResumeAvailRAMMB
+		}
+		if lim.ProgressWindow > 0 {
+			cur.Limits.ProgressWindow = lim.ProgressWindow
 		}
 		if lim.DefaultRetryLimit > 0 {
 			cur.Limits.DefaultRetryLimit = lim.DefaultRetryLimit
