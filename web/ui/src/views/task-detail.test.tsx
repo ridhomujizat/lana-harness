@@ -1058,6 +1058,20 @@ describe("Activity timeline", () => {
     expect(row.textContent).not.toContain("stale timeout");
   });
 
+  it("shows a reviewer request for proof as one handoff to the lead", () => {
+    const t = task();
+    t.plan.nodes[3]!.kind = "review";
+    const feed = feedOf([t]);
+    feed.events = ["attempt.started", "review.checks", "question.asked"].map((type, i) => ({
+      type, id: String(i), cursor: i + 1, task_id: t.id, attempt_id: "r1", node_id: "review",
+      actor: "Lana", at: "", message: "", detail: i === 2 ? "Missing browser capture" : "",
+    }));
+    render(<Detail task={t} feed={feed} start="activity" />);
+    expect(screen.getByText("Review asked the lead to check evidence")).toBeTruthy();
+    expect(screen.getByText("Missing browser capture")).toBeTruthy();
+    expect(screen.queryByText("Running review checks")).toBeNull();
+  });
+
   it("marks the return to work only while a repair is active", () => {
     const t = task({ repair_pending: true, review_round: 2, done_when: [{ text: "Export works", check: { kind: "review" } }] });
     t.plan.nodes[3]!.kind = "review";

@@ -53,7 +53,14 @@ func parseReview(message string, items []DoneWhenItem) (reviewResult, error) {
 	bad := func(msg string) (reviewResult, error) {
 		return reviewResult{}, fmt.Errorf("invalid lana-review: %s", msg)
 	}
-	if err := json.Unmarshal([]byte(lastReviewBlock(message)), &result); err != nil || result.Results == nil || result.Findings == nil {
+	block := lastReviewBlock(message)
+	if strings.TrimSpace(block) == "" {
+		return bad("end the final answer with a complete fenced lana-review block")
+	}
+	if err := json.Unmarshal([]byte(block), &result); err != nil {
+		return bad("use valid JSON with the required field types in the lana-review block")
+	}
+	if result.Results == nil || result.Findings == nil {
 		return bad("supply a results array and a findings array")
 	}
 	pending := map[string]bool{}
@@ -74,7 +81,7 @@ func parseReview(message string, items []DoneWhenItem) (reviewResult, error) {
 		if !pending[r.ID] {
 			continue
 		}
-		if strings.TrimSpace(r.Reason) == "" || !slices.Contains([]string{"met", "not_met", "needs_owner"}, r.Status) {
+		if strings.TrimSpace(r.Reason) == "" || !slices.Contains([]string{"met", "not_met", "needs_owner", "needs_verification"}, r.Status) {
 			return bad("unexpected, duplicate or invalid item " + r.ID)
 		}
 		delete(pending, r.ID)
@@ -145,7 +152,7 @@ func reviewOutcomeSummary(t *Task) string {
 	}
 	if detail == "" {
 		for _, d := range t.DoneWhen {
-			if d.Status == "needs_owner" {
+			if d.Status == "needs_owner" || d.Status == "open" && d.Reason != "" {
 				detail = firstSummaryLine(d.Reason)
 				if detail == "" {
 					detail = firstSummaryLine(d.Text)
@@ -316,5 +323,5 @@ func (t Task) reviewPrompt() string {
 		commandNote = " For a command item without a command, name the test you used in reason."
 	}
 	return "\nAssignments: " + strings.Join(assignments, "\n") + "\nDone when: " + asPrompt(t.DoneWhen) + "\nChecks: " + asPrompt(t.promptChecks()) + "\nOpen blockers: " + asPrompt(t.blockers()) +
-		"\nCompare the assignments with the reports and diff. Identify missing and unrequested work. Recheck open blockers by ID, marking fixed ones. Report new issues only on changed lines except critical security or data loss. Return one JSON object in a fenced lana-review block. Use results [{\"id\":\"...\",\"status\":\"met|not_met|needs_owner\",\"reason\":\"...\"}] for exactly these IDs: " + asPrompt(pending) + "." + commandNote + " Use findings [] or up to six blockers and six notes with kind bug|missing|unrequested|note, title, file, line, trigger, severity, category, optional id, status and done_when_id. Bugs need concrete triggers."
+		"\nCompare the assignments with the reports and diff. Identify missing and unrequested work. Recheck open blockers by ID, marking fixed ones. Report new issues only on changed lines except critical security or data loss. Return one JSON object in a fenced lana-review block. Use results [{\"id\":\"...\",\"status\":\"met|not_met|needs_owner|needs_verification\",\"reason\":\"...\"}] for exactly these IDs: " + asPrompt(pending) + "." + commandNote + " Use findings [] or up to six blockers and six notes with kind bug|missing|unrequested|note, title, file, line, trigger, severity, category, optional id, status and done_when_id. Bugs need concrete triggers. Use not_met for observed defects. When only proof is missing or inaccessible (for example real browser screenshots), use needs_verification and specify the missing observation. Do not invent a defect. Reserve needs_owner for decisions only the owner can make."
 }

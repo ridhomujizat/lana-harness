@@ -23,9 +23,9 @@ func (s *Service) checkItems(ctx context.Context, t *Task, node PlanNode, att At
 			d.CandidateRef = ref
 			continue
 		case d.Check.reviewerDecides():
-			if d.CandidateRef != ref && d.Status == "met" {
-				d.Status = "open"
-				d.Reason = ""
+			if d.CandidateRef != ref {
+				// A rejection or request for proof is as candidate-specific as a pass.
+				d.Status, d.Reason, d.CandidateRef, d.Prior = "open", "", "", ""
 			}
 			continue
 		}
