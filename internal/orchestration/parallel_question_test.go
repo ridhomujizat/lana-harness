@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -35,5 +36,14 @@ func TestQuestionStaysWhenAnotherStepEnds(t *testing.T) {
 	got := waitForTaskState(t, svc, scope, task.ID, func(tk Task) bool { return tk.Plan.Nodes[2].State == NodePassed })
 	if got.State != TaskNeedsInput || got.Reason != got.Decisions[0].Reason || len(got.Decisions) != 1 || got.Decisions[0].Status != "pending" {
 		t.Fatalf("state %s reason %q decisions %+v", got.State, got.Reason, got.Decisions)
+	}
+	list, _, _, err := svc.store.ListEvents(t.Context(), scope.Key(), 0, 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range list {
+		if strings.HasPrefix(e.Type, "question.") {
+			t.Fatalf("a taken-back question left events behind: %q", e.Type)
+		}
 	}
 }

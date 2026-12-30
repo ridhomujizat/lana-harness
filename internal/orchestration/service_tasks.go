@@ -1395,6 +1395,9 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			mu.Unlock()
 			return Task{}, codedErr(ErrControlConflict, "reconcile_required", "node carries external side-effect risk; reconcile before retrying", map[string]any{"node_id": node.ID})
 		}
+		if ownerAction(actor) {
+			node.resetStrategy()
+		}
 		if req.ChoiceOverride != "" {
 			if !ownerAction(actor) {
 				if err := s.refusePaidAgent(ctx, stages, task, node.ID, req.ChoiceOverride); err != nil {
@@ -1536,6 +1539,9 @@ func (s *Service) PerformTaskAction(ctx context.Context, scope Scope, taskID, ac
 			}
 			n.State = NodePending
 			n.RetryCount = 0
+			if ownerAction(actor) {
+				n.resetStrategy()
+			}
 			if n.Kind == "work" && n.CandidateRef != "" {
 				n.ResumeRef = n.CandidateRef
 			}
@@ -2203,8 +2209,12 @@ func (s *Service) ResolveDecision(ctx context.Context, scope Scope, taskID, acto
 				if finishOnly {
 					// Every step is done; do not reset completed work.
 				} else {
-					task.Plan.Nodes[nIdx].State = NodePending
-					task.Plan.Nodes[nIdx].Reason = ""
+					n := &task.Plan.Nodes[nIdx]
+					n.State = NodePending
+					n.Reason = ""
+					if ownerAction(actor) && (response == "retry" || response == "reassign") {
+						n.resetStrategy()
+					}
 				}
 			}
 		}

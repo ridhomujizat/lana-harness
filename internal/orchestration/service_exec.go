@@ -1057,6 +1057,17 @@ func (s *Service) verifyAndCompleteAttempt(
 						status.Error = "read the changed files failed: " + cerr.Error()
 					}
 				}
+				if status.State == "completed" && alloc.TaskOwned && node.Kind == "work" {
+					// A worker or an earlier checkpoint can commit a cache folder.
+					// Take those files out of the candidate but leave them on disk.
+					sha, changed, rerr := s.workspace.removeNewCacheArtifacts(bgCtx, workDir, origBaseRef, taskID, node.ID)
+					if rerr != nil {
+						s.logger.Warn("Could not take cache files out of the candidate", "task", taskID, "node", node.ID, "error", rerr)
+					} else if sha != "" {
+						status.CandidateRef = sha
+						status.ChangedFiles = changed
+					}
+				}
 				// Verify edits stayed within declared scope paths.
 				outOfScope := InspectScope(status.ChangedFiles, node.ScopePaths)
 				if len(outOfScope) > 0 {

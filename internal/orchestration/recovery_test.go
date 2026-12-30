@@ -61,6 +61,22 @@ func quickTransport(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { transportWait = old })
 }
 
+func (g *graphRun) startAs(t *testing.T, autonomy AutonomyMode, questions string, nodes []PlanNode) {
+	t.Helper()
+	board, _ := g.EnsureDefaultBoard(t.Context(), g.scope.ProjectID)
+	coordinator := g.lead
+	if coordinator == "" {
+		coordinator = "worker"
+	}
+	saveReviewB(t, g.Service, Task{
+		ID: "task", Title: "task", Scope: g.scope, ProjectID: g.scope.ProjectID, BoardID: board.ID,
+		State: TaskQueued, StageID: StageInProgress, Revision: 1, PlanRevision: 1,
+		Autonomy: autonomy, Questions: questions, Coordinator: coordinator,
+		Workspace: initTempGitRepo(t), Plan: Plan{Revision: 1, Nodes: nodes}, CreatedAt: time.Now(),
+	})
+	g.DispatchReadyNodes(t.Context(), g.scope, "task")
+}
+
 // The exit test of phase 2: Backend fails after its files are there, Frontend
 // goes on, and the answer of the owner repairs Backend from those files.
 func TestFailedBranchGoesOnFromItsCheckpoint(t *testing.T) {
@@ -166,6 +182,230 @@ func TestLeadChangesTheApproachOnce(t *testing.T) {
 	done := g.wait(t, func(v Task) bool { return over(v) || v.State == TaskNeedsInput })
 	if done.State != TaskDone || !fixed.Load() || g.count("parse") != 3 {
 		t.Fatalf("%s %q tries=%d", done.State, done.Reason, g.count("parse"))
+	}
+}
+
+// A new cause after an earlier strategy change is allowed again. The lead is
+// asked first, and the same cause after that goes to the owner.
+func TestNewCauseAfterStrategyChangeAsksTheLead(t *testing.T) {
+	const (
+		turnLimit = "the worker reached its turn limit"
+		npmCache  = "out-of-scope edits: npm cache files in the candidate commit"
+	)
+	g := newGraphRun(t, func(r ExecutionRequest, try int) (ExecutionStatus, error) {
+		if r.NodeID == "a" {
+			if try <= 2 {
+				return ExecutionStatus{State: "failed", Code: CodeRunTimeLimit, Error: turnLimit}, nil
+			}
+			return ExecutionStatus{State: "failed", Code: CodeOutOfScope, Error: npmCache}, nil
+		}
+		return passed(r)
+	})
+	var leadRuns atomic.Int32
+	g.adapters.Register(g.adapter("boss", func(ExecutionRequest, int) (ExecutionStatus, error) {
+		leadRuns.Add(1)
+		return ExecutionStatus{State: "completed", Summary: "```lana-answer\n{\"answer\":\"remove the npm cache files in the step folder\"}\n```"}, nil
+	}))
+	g.lead = "boss"
+	g.startAs(t, AutonomyAuto, "", []PlanNode{workStep("a")})
+	got := g.wait(t, func(v Task) bool { return hasPendingDecision(v.Decisions, "escalation") })
+	n := findPlanNode(got.Plan.Nodes, "a")
+	if n.StrategyChanges != 2 || n.StrategyCause == "" || len(n.StrategyCause) > 100 || strings.Contains(n.StrategyCause, "npm") || leadRuns.Load() != 2 {
+		t.Fatalf("changes %d cause %q lead runs %d", n.StrategyChanges, n.StrategyCause, leadRuns.Load())
+	}
+	if g.count("a") != 4 {
+		t.Fatalf("the step ran %d times", g.count("a"))
+	}
+	var questions []Decision
+	for _, d := range got.Decisions {
+		if d.Kind == workerQuestion && d.Action == changeStrategy {
+			if d.Actor != "lead:boss" || d.Status != "resolved" {
+				t.Fatalf("a strategy question did not go to the lead: %+v", d)
+			}
+			questions = append(questions, d)
+		}
+	}
+	if len(questions) != 2 {
+		t.Fatalf("the lead was asked %d times: %+v", len(questions), got.Decisions)
+	}
+	if !strings.Contains(questions[1].Reason, "new failure after an earlier strategy change") || !strings.Contains(questions[1].Reason, "exact commands") || !strings.Contains(questions[1].Reason, "step's own folder") {
+		t.Fatalf("the lead does not know why it is asked again: %q", questions[1].Reason)
+	}
+}
+
+// A step gets at most three strategy changes, also with another worker.
+func TestStrategyChangesStopAtThree(t *testing.T) {
+	var leadRuns atomic.Int32
+	g := newGraphRun(t, func(r ExecutionRequest, try int) (ExecutionStatus, error) {
+		if r.NodeID == "a" {
+			return ExecutionStatus{State: "failed", Code: CodeRunTimeLimit, Error: "turn limit"}, nil
+		}
+		return passed(r)
+	})
+	g.adapters.Register(g.adapter("other", func(r ExecutionRequest, try int) (ExecutionStatus, error) {
+		if r.NodeID != "a" {
+			return passed(r)
+		}
+		switch try {
+		case 3:
+			return ExecutionStatus{State: "failed", Code: CodeVerificationFailed, Error: "verification check failed: tests"}, nil
+		case 4:
+			return ExecutionStatus{State: "failed", Code: CodeInvalidInput, Error: "invalid input: missing manifest"}, nil
+		case 5:
+			return ExecutionStatus{State: "failed", Code: CodeOutputMissing, Error: "output missing: report"}, nil
+		}
+		return passed(r)
+	}))
+	g.adapters.Register(g.adapter("boss", func(ExecutionRequest, int) (ExecutionStatus, error) {
+		leadRuns.Add(1)
+		return ExecutionStatus{State: "completed", Summary: "```lana-answer\n{\"answer\":\"try another way\"}\n```"}, nil
+	}))
+	g.lead = "boss"
+	easy := workStep("easy")
+	easy.Assignee, easy.ProfileID = "other", "other"
+	g.startAs(t, AutonomyAuto, "", []PlanNode{easy, workStep("a")})
+	got := g.wait(t, func(v Task) bool { return hasPendingDecision(v.Decisions, "escalation") })
+	n := findPlanNode(got.Plan.Nodes, "a")
+	if n.StrategyChanges != maxStrategyChanges || leadRuns.Load() != 2 || g.count("a") != 5 {
+		t.Fatalf("changes %d lead runs %d step runs %d cause %q", n.StrategyChanges, leadRuns.Load(), g.count("a"), n.StrategyCause)
+	}
+}
+
+// Ask first and questions=owner never ask the lead, also for a new cause.
+func TestAskFirstOrOwnerNeverAsksTheLead(t *testing.T) {
+	for name, c := range map[string]struct {
+		autonomy  AutonomyMode
+		questions string
+	}{
+		"ask first":       {AutonomyAskFirst, ""},
+		"questions owner": {AutonomyAuto, QuestionsOwner},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGraphRun(t, func(r ExecutionRequest, try int) (ExecutionStatus, error) {
+				if r.NodeID == "a" {
+					return ExecutionStatus{State: "failed", Code: CodeRunTimeLimit, Error: "turn limit"}, nil
+				}
+				return passed(r)
+			})
+			g.adapters.Register(g.adapter("other", func(r ExecutionRequest, try int) (ExecutionStatus, error) {
+				if r.NodeID == "a" {
+					switch try {
+					case 3:
+						return ExecutionStatus{State: "failed", Code: CodeOutOfScope, Error: "out-of-scope edits: npm cache files"}, nil
+					}
+				}
+				return passed(r)
+			}))
+			var leadRuns atomic.Int32
+			g.adapters.Register(g.adapter("boss", func(ExecutionRequest, int) (ExecutionStatus, error) {
+				leadRuns.Add(1)
+				return ExecutionStatus{State: "completed", Summary: "```lana-answer\n{\"answer\":\"do it\"}\n```"}, nil
+			}))
+			g.lead = "boss"
+			easy := workStep("easy")
+			easy.Assignee, easy.ProfileID = "other", "other"
+			g.startAs(t, c.autonomy, c.questions, []PlanNode{easy, workStep("a")})
+			got := g.wait(t, func(v Task) bool { return hasPendingDecision(v.Decisions, "escalation") })
+			n := findPlanNode(got.Plan.Nodes, "a")
+			if leadRuns.Load() != 0 || n.StrategyChanges != 1 || g.count("a") != 3 {
+				t.Fatalf("lead runs %d changes %d step runs %d", leadRuns.Load(), n.StrategyChanges, g.count("a"))
+			}
+		})
+	}
+}
+
+// An older stored node with one strategy change and no cause may change again
+// for a new cause.
+func TestOldStrategyChangeWithoutCauseAllowsNewCause(t *testing.T) {
+	g := newGraphRun(t, func(r ExecutionRequest, try int) (ExecutionStatus, error) {
+		if r.NodeID == "a" && try == 1 {
+			return ExecutionStatus{State: "failed", Code: CodeOutOfScope, Error: "out-of-scope edits: npm cache files"}, nil
+		}
+		return passed(r)
+	})
+	var leadRuns atomic.Int32
+	g.adapters.Register(g.adapter("boss", func(ExecutionRequest, int) (ExecutionStatus, error) {
+		leadRuns.Add(1)
+		return ExecutionStatus{State: "completed", Summary: "```lana-answer\n{\"answer\":\"remove the cache files\"}\n```"}, nil
+	}))
+	g.lead = "boss"
+	old := workStep("a")
+	old.RetryCount = 1
+	old.StrategyChanges = 1
+	g.startAs(t, AutonomyAuto, "", []PlanNode{old})
+	done := g.wait(t, over)
+	n := findPlanNode(done.Plan.Nodes, "a")
+	if done.State != TaskDone || g.count("a") != 2 || leadRuns.Load() != 1 || n.StrategyChanges != 2 || n.StrategyCause == "" {
+		t.Fatalf("state %s runs %d lead runs %d node %+v", done.State, g.count("a"), leadRuns.Load(), n)
+	}
+}
+
+// The owner's retry gives the step its strategy changes again. An agent's
+// retry does not.
+func TestOwnerRetryResetsStrategyChanges(t *testing.T) {
+	for name, c := range map[string]struct {
+		actor string
+		reset bool
+	}{
+		"owner": {"owner", true},
+		"agent": {"lana", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTaskActionService(t, NewAdapterRegistry(), false)
+			scope := taskActionScope(t, s)
+			task := Task{
+				ID: "task", Title: "task", Scope: scope, ProjectID: scope.ProjectID, State: TaskNeedsInput,
+				StageID: StageNeedYou, ReturnStageID: StageInProgress, Revision: 1, PlanRevision: 1, Autonomy: AutonomyAuto, Coordinator: "lana",
+				Plan: Plan{Revision: 1, Nodes: []PlanNode{{ID: "w", Kind: "work", Title: "Work", Goal: "Work", Assignee: "worker", StageID: StageInProgress, State: NodeFailed, RetryCount: 1, StrategyChanges: 2, StrategyCause: "out_of_scope:abc123"}}},
+			}
+			saveReviewB(t, s, task)
+			got, err := s.PerformTaskAction(t.Context(), scope, task.ID, c.actor, TaskActionRequest{Action: "retry", NodeID: "w", ExpectedRevision: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := got.Plan.Nodes[0]
+			if c.reset {
+				if n.StrategyChanges != 0 || n.StrategyCause != "" {
+					t.Fatalf("owner retry kept changes %d cause %q", n.StrategyChanges, n.StrategyCause)
+				}
+			} else if n.StrategyChanges != 2 || n.StrategyCause != "out_of_scope:abc123" {
+				t.Fatalf("agent retry reset changes %d cause %q", n.StrategyChanges, n.StrategyCause)
+			}
+		})
+	}
+}
+
+func TestResolveDecisionOwnerRetryResetsStrategyChanges(t *testing.T) {
+	for name, c := range map[string]struct {
+		actor string
+		reset bool
+	}{
+		"owner": {"owner", true},
+		"agent": {"lana", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTaskActionService(t, NewAdapterRegistry(), false)
+			scope := taskActionScope(t, s)
+			task := Task{
+				ID: "task", Title: "task", Scope: scope, ProjectID: scope.ProjectID, State: TaskNeedsInput,
+				StageID: StageNeedYou, ReturnStageID: StageInProgress, Revision: 1, PlanRevision: 1, Autonomy: AutonomyAuto, Coordinator: "lana",
+				Plan:      Plan{Revision: 1, Nodes: []PlanNode{{ID: "w", Kind: "work", Title: "Work", Goal: "Work", Assignee: "worker", StageID: StageInProgress, State: NodeNeedsInput, StrategyChanges: 2, StrategyCause: "out_of_scope:abc123"}}},
+				Decisions: []Decision{{ID: "d", TaskID: "task", NodeID: "w", Kind: "escalation", Action: "resolve_failure", Choices: []string{"retry", "reassign", "cancel"}, Status: "pending"}},
+			}
+			saveReviewB(t, s, task)
+			got, err := s.ResolveDecision(t.Context(), scope, task.ID, c.actor, ResolveDecisionRequest{DecisionID: "d", Response: "retry"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := got.Plan.Nodes[0]
+			if c.reset {
+				if n.StrategyChanges != 0 || n.StrategyCause != "" {
+					t.Fatalf("owner retry kept changes %d cause %q", n.StrategyChanges, n.StrategyCause)
+				}
+			} else if n.StrategyChanges != 2 || n.StrategyCause != "out_of_scope:abc123" {
+				t.Fatalf("agent retry reset changes %d cause %q", n.StrategyChanges, n.StrategyCause)
+			}
+		})
 	}
 }
 
