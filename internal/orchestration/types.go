@@ -1121,6 +1121,7 @@ type ActivationStep struct {
 	Laptop          string      `json:"laptop,omitempty"` // id or name of a linked laptop
 	Model           string      `json:"model,omitempty"`
 	Effort          string      `json:"effort,omitempty"`
+	Account         string      `json:"account,omitempty"`
 	Approval        string      `json:"approval,omitempty"` // what the owner approves before the next steps start
 	Proof           []string    `json:"proof,omitempty"`    // ids of the proof requests that this step records
 	DependsOn       []string    `json:"depends_on,omitempty"`

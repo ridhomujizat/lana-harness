@@ -562,6 +562,10 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 	if err != nil {
 		return ExecutionStatus{}, fmt.Errorf("%s", a.installHint())
 	}
+	devEnv := a.workerNix(ctx, req)
+	if len(devEnv) > 0 {
+		req.Instructions += "\nLana put the installed tools of the project Nix devShell on PATH. Run the tools directly. The sandbox may refuse a nested nix develop."
+	}
 	args, err := a.headlessArgs(req)
 	if err != nil {
 		return ExecutionStatus{}, err
@@ -587,6 +591,7 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 	}
 	if req.Role == RoleWorker {
 		cmd.Env = append(cmd.Env, "npm_config_cache="+filepath.Join(os.TempDir(), "lana-npm"))
+		cmd.Env = append(cmd.Env, devEnv...)
 		cmd.Env = append(cmd.Env, goCaches(ctx, a.id == "codex")...)
 	}
 	if strings.Contains(req.Instructions, knowledgeHeader) {
@@ -615,25 +620,30 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 		}
 	}
 	started := time.Now()
-	if err := runWithTree(cmd, 2*time.Second); err != nil {
+	err = runWithTree(cmd, 2*time.Second)
+	answer := stdout.text()
+	usage := stdout.usage
+	usage.DurationMS = time.Since(started).Milliseconds()
+	usage.Unknown = usage.InputTokens == 0 && usage.OutputTokens == 0
+	if err != nil {
 		if run.Err() != nil && ctx.Err() == nil {
 			return ExecutionStatus{
 				State: "failed", Code: CodeNoProgress, Error: RedactSensitive(context.Cause(run).Error()),
-				Usage: UsageMetrics{DurationMS: time.Since(started).Milliseconds(), Unknown: true},
+				Usage: usage,
 			}, nil
 		}
 		return ExecutionStatus{
 			State: "failed",
-			Error: a.exitDiagnostic(err, stdout.text(), stderr.String()),
-			Usage: UsageMetrics{DurationMS: time.Since(started).Milliseconds(), Unknown: true},
+			Error: a.exitDiagnostic(err, answer, stderr.String()),
+			Usage: usage,
 		}, nil
 	}
-	outText := RedactSensitive(strings.TrimSpace(stdout.text()))
+	outText := RedactSensitive(strings.TrimSpace(answer))
 	if signInPrompt(outText) || (outText == "" && signInPrompt(stderr.String())) {
 		return ExecutionStatus{
 			State: "failed",
 			Error: a.loginHint(),
-			Usage: UsageMetrics{DurationMS: time.Since(started).Milliseconds(), Unknown: true},
+			Usage: usage,
 		}, nil
 	}
 	if outText == "" {
@@ -646,20 +656,20 @@ func (a *BuiltinCLIAdapter) runHeadlessCLI(ctx context.Context, req ExecutionReq
 			return ExecutionStatus{
 				State: "completed",
 				Error: reason,
-				Usage: UsageMetrics{DurationMS: time.Since(started).Milliseconds(), Unknown: true},
+				Usage: usage,
 			}, nil
 		}
 		return ExecutionStatus{
 			State: "failed",
 			Error: reason,
-			Usage: UsageMetrics{DurationMS: time.Since(started).Milliseconds(), Unknown: true},
+			Usage: usage,
 		}, nil
 	}
 	return ExecutionStatus{
 		State:   "completed",
 		Summary: outText,
 		Outputs: map[string]any{"summary": outText, "executor": a.id},
-		Usage:   UsageMetrics{DurationMS: time.Since(started).Milliseconds(), Unknown: true},
+		Usage:   usage,
 	}, nil
 }
 

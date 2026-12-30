@@ -99,18 +99,68 @@ func (t *Task) repairTarget(n *PlanNode) (int, []string) {
 	return idx, issues
 }
 
+// repairGroups reopens independent, already approved work steps together
+// when each defect has exactly one owner. Unscoped failures stay together.
+func (t *Task) repairGroups(review PlanNode, issues []string) map[int][]string {
+	blockers := t.blockers()
+	if !t.project() || len(blockers) < 2 || len(issues) != len(blockers) || len(review.DependsOn) < 2 {
+		return nil
+	}
+	groups := map[int][]string{}
+	for _, f := range blockers {
+		owner := -1
+		if f.File == "" {
+			return nil
+		}
+		for i, w := range t.Plan.Nodes {
+			if w.Kind != "work" || w.State != NodePassed || !slices.Contains(review.DependsOn, w.ID) || len(InspectScope([]string{f.File}, w.ScopePaths)) > 0 {
+				continue
+			}
+			if w.SideEffectRisk || owner >= 0 || len(w.ScopePaths) == 0 {
+				return nil
+			}
+			owner = i
+		}
+		if owner < 0 {
+			return nil
+		}
+		groups[owner] = append(groups[owner], asPrompt(f))
+	}
+	for i := range groups {
+		before := ancestorNodes(t.Plan, t.Plan.Nodes[i].ID)
+		for j := range groups {
+			if i != j && before[t.Plan.Nodes[j].ID] {
+				return nil
+			}
+		}
+	}
+	return groups
+}
+
 func (t *Task) beginRepair(n *PlanNode, idx int, issues []string, stages []Stage, now time.Time) {
-	w := &t.Plan.Nodes[idx]
-	w.ScopePaths = repairScope(t.Plan, *w)
-	InvalidateEvidenceForNode(t, w.ID, now)
-	w.RetryCount++
-	w.State = NodePending
-	w.Reason = "Repair unmet items and open findings"
+	groups := t.repairGroups(*n, issues)
+	if len(groups) < 2 {
+		groups = map[int][]string{idx: issues}
+	}
+	for i := range t.Plan.Nodes {
+		part, ok := groups[i]
+		if !ok {
+			continue
+		}
+		w := &t.Plan.Nodes[i]
+		if len(groups) == 1 {
+			w.ScopePaths = repairScope(t.Plan, *w)
+		}
+		InvalidateEvidenceForNode(t, w.ID, now)
+		w.RetryCount++
+		w.State = NodePending
+		w.Reason = "Repair unmet items and open findings"
+		t.Checks = append(t.Checks, CheckRecord{ID: newID("chk"), TaskID: t.ID, NodeID: w.ID, Kind: "agent_review", Name: "review_feedback", Reviewer: n.Assignee, Status: "failed", CandidateRef: w.CandidateRef, Diagnostic: strings.Join(part, "\n"), CreatedAt: now})
+	}
 	n.State = NodePending
 	n.Reason = "Waiting for repair"
 	t.RepairPending = true
 	t.RepairCount++
-	t.Checks = append(t.Checks, CheckRecord{ID: newID("chk"), TaskID: t.ID, NodeID: w.ID, Kind: "agent_review", Name: "review_feedback", Reviewer: n.Assignee, Status: "failed", CandidateRef: w.CandidateRef, Diagnostic: strings.Join(issues, "\n"), CreatedAt: now})
 	t.State = TaskQueued
 	t.Reason = ""
 	t.StageID = findStageByKind(stages, StageInProgress, StageInProgress)
@@ -245,6 +295,11 @@ func (s *Service) finishReview(ctx context.Context, t *Task, nIdx int, a *Attemp
 			a.Error = summary
 			t.Checks = append(t.Checks, CheckRecord{ID: newID("chk"), TaskID: t.ID, NodeID: n.ID, AttemptID: a.ID, GateID: "independent_review", Kind: "agent_review", Name: n.Title, Reviewer: n.Assignee, Status: "failed", CandidateRef: a.CandidateRef, Observed: summary, Diagnostic: summary, CreatedAt: now})
 			if n.RetryCount == 0 {
+				if failure == "" && a.CandidateRef != "" && len(rawSummary) <= 24000 {
+					id := a.ID
+					s.reviewDrafts.Store(id, RedactSensitive(strings.TrimSpace(rawSummary)))
+					time.AfterFunc(10*time.Minute, func() { s.reviewDrafts.Delete(id) })
+				}
 				n.RetryCount++
 				n.State = NodePending
 				n.Reason = summary

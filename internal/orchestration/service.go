@@ -67,19 +67,20 @@ type ServiceOptions struct {
 // UI routes, agent tools, Workbench MCP activation, automation triggers and
 // linked-device peers all invoke commands through this service.
 type Service struct {
-	evidence  evidenceStore
-	store     Store
-	adapters  *AdapterRegistry
-	catalog   CatalogProvider
-	admission *ResourceAdmission
-	workspace *WorkspaceManager
-	projects  ProjectResolver
-	peers     PeerTransport
-	progress  sync.Map // attempt id -> *StepProgress of a running worker
-	workflows WorkflowBridge
-	knowledge KnowledgeSink
-	remote    *RemoteExecutor
-	paused    func() bool
+	evidence     evidenceStore
+	store        Store
+	adapters     *AdapterRegistry
+	catalog      CatalogProvider
+	admission    *ResourceAdmission
+	workspace    *WorkspaceManager
+	projects     ProjectResolver
+	peers        PeerTransport
+	reviewDrafts sync.Map // short-lived corrections keyed by attempt, never in task snapshots
+	progress     sync.Map // attempt id -> *StepProgress of a running worker
+	workflows    WorkflowBridge
+	knowledge    KnowledgeSink
+	remote       *RemoteExecutor
+	paused       func() bool
 
 	localDeviceID   string
 	now             func() time.Time
@@ -1698,7 +1699,19 @@ func (s *Service) planNodeFromActivationStep(
 		// The owner can place an agent of a stage on a laptop.
 		device = stageLaptop(stages, stageID, role, resolvedProfile)
 	}
-	adoptedCaller = adoptedCaller && device == ""
+	adoptedCaller = adoptedCaller && device == "" && st.Account == ""
+	var account ChoiceAccountInfo
+	if label := strings.TrimSpace(st.Account); label != "" && !strings.EqualFold(label, "auto") {
+		item, ok := canonicalProfileMatch(catalog, resolvedProfile)
+		if !ok || reqChoice == "" || device != "" && device != "local" && device != s.LocalDeviceID() {
+			return PlanNode{}, codedErr(ErrInvalidInput, "account_profile", "choose a local profile for a step account", nil)
+		}
+		account, err = item.stepAccount(label, s.LocalDeviceID())
+		if err != nil {
+			return PlanNode{}, err
+		}
+		device = s.LocalDeviceID()
+	}
 
 	goal := strings.TrimSpace(st.Goal)
 	if goal == "" {
@@ -1738,6 +1751,9 @@ func (s *Service) planNodeFromActivationStep(
 		ExpectedOutputs:      slices.Clone(st.ExpectedOutputs),
 		DependsOn:            deps,
 		AdoptedCallerSession: adoptedCaller,
+		AccountLabel:         account.Label,
+		AccountRef:           account.Ref,
+		Pinned:               account.Ref != "",
 		Checks:               checks,
 		ProviderID:           provider,
 		ModelID:              model,

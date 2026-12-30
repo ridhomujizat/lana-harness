@@ -151,7 +151,7 @@ func TestOrchestrationToolSpecAndSchema(t *testing.T) {
 		t.Fatalf("invalid input schema JSON: %v", err)
 	}
 	rawSchema := string(spec.InputSchema)
-	for _, want := range []string{`"done_when"`, `"evidence_kind"`, `"command"`, `"evidence"`, `"review"`, `"owner"`, `"text"`} {
+	for _, want := range []string{"\"accounts\"", "\"account\"", `"done_when"`, `"evidence_kind"`, `"command"`, `"evidence"`, `"review"`, `"owner"`, `"text"`} {
 		if !strings.Contains(rawSchema, want) {
 			t.Fatalf("input schema missing %s:\n%s", want, rawSchema)
 		}

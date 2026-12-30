@@ -59,13 +59,13 @@ func (l *workerLog) store(p []byte) {
 	if len(p) == 0 {
 		return
 	}
+	text := RedactSensitive(string(ansiCodes.ReplaceAll(p, nil)))
 	if l.size >= maxWorkerLog {
 		if l.seen != nil {
-			l.seen(string(p))
+			l.seen(text)
 		}
 		return
 	}
-	text := RedactSensitive(string(ansiCodes.ReplaceAll(p, nil)))
 	if l.seen != nil {
 		l.seen(text)
 	}
@@ -143,13 +143,16 @@ func (s *Service) ReadAttemptOutput(ctx context.Context, scope Scope, taskID, at
 // eventReader turns the event stream of a coding tool into readable text and
 // keeps its last answer. Lines that are no event count as plain output.
 type eventReader struct {
-	log   io.Writer
-	part  []byte
-	plain strings.Builder
-	final string
-	done  bool
-	open  bool // a line of the answer is still being written
-	loop  *loopWatch
+	log       io.Writer
+	part      []byte
+	plain     strings.Builder
+	final     string
+	done      bool
+	open      bool // a line of the answer is still being written
+	loop      *loopWatch
+	usage     UsageMetrics
+	lastRead  string
+	readCount int
 }
 
 func (r *eventReader) Write(p []byte) (int, error) {
@@ -185,6 +188,21 @@ type toolContent struct {
 	IsError bool            `json:"is_error"`
 }
 
+type cliUsage struct {
+	Input        int64 `json:"input_tokens"`
+	Output       int64 `json:"output_tokens"`
+	Cached       int64 `json:"cache_read_tokens"`
+	ClaudeCached int64 `json:"cache_read_input_tokens"`
+	Created      int64 `json:"cache_creation_input_tokens"`
+}
+
+func (r *eventReader) recordUsage(u cliUsage) {
+	if u != (cliUsage{}) && u.Input >= 0 && u.Output >= 0 && u.Cached >= 0 && u.ClaudeCached >= 0 && u.Created >= 0 {
+		r.usage.InputTokens = u.Input + u.Cached + u.ClaudeCached + u.Created
+		r.usage.OutputTokens = u.Output
+	}
+}
+
 func (r *eventReader) line(raw []byte) {
 	var e struct {
 		Type    string `json:"type"`
@@ -192,6 +210,7 @@ func (r *eventReader) line(raw []byte) {
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
 		Result    json.RawMessage `json:"result"`
+		Usage     cliUsage        `json:"usage"`
 		FinalText *string         `json:"finalText"`
 		Error     any             `json:"error"`
 		Event     json.RawMessage `json:"event"`
@@ -232,6 +251,7 @@ func (r *eventReader) line(raw []byte) {
 			}
 		}
 	case e.Type == "result":
+		r.recordUsage(e.Usage)
 		r.done = true
 		if e.FinalText != nil {
 			r.final = *e.FinalText
@@ -250,9 +270,12 @@ func (r *eventReader) line(raw []byte) {
 		_ = json.Unmarshal(e.Event, &name)
 		if name == "result" {
 			var res struct {
-				Response string `json:"response"`
+				Usage    cliUsage `json:"usage"`
+				Response string   `json:"response"`
 			}
 			_ = json.Unmarshal(e.Result, &res)
+			r.recordUsage(e.Usage)
+			r.recordUsage(res.Usage)
 			r.done, r.final = true, res.Response
 			return
 		}
@@ -341,6 +364,18 @@ func (r *eventReader) show(s string) {
 }
 
 func (r *eventReader) tool(name string, input map[string]any) {
+	if (name == "read_file" || name == "Read") && len(input) > 0 {
+		data, _ := json.Marshal(input)
+		if string(data) != r.lastRead {
+			r.lastRead, r.readCount = string(data), 0
+		}
+		r.readCount++
+		if r.readCount == 3 {
+			r.show("Lana: repeated read of the same file range")
+		}
+	} else {
+		r.lastRead, r.readCount = "", 0
+	}
 	for _, key := range []string{"command", "CommandLine", "cmd"} {
 		if cmd, ok := input[key].(string); ok {
 			r.show("$ " + capRunes(cmd, 1000))

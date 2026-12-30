@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/ridhomujizat/lana-harness/internal/secretlike"
 )
 
 // A finished result can go to the project's Git remote as a branch of its own,
@@ -341,7 +343,7 @@ func (m *WorkspaceManager) secretFiles(ctx context.Context, dir, from, to string
 			return nil, err
 		}
 		for line := range bytes.Lines(diff) {
-			if line[0] == '+' && (secretValue.Match(line) || privateKey.Match(line)) {
+			if line[0] == '+' && (secretlike.Credential(line) || privateKey.Match(line)) {
 				found = append(found, f)
 				break
 			}

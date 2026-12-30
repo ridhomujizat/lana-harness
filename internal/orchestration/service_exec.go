@@ -659,7 +659,7 @@ func (s *Service) runLocalNodeAttempt(
 	// worktree, and never touch unrelated owner edits.
 	settings, _ := s.loadOrDefaultSettings(runCtx, scope)
 	inputRefs := collectInputCandidateRefs(taskSnapshot, node)
-	if taskSnapshot.repairingStep(node.ID) && node.Kind == "work" && node.CandidateRef != "" {
+	if node.ResumeRef == "" && taskSnapshot.repairingStep(node.ID) && node.Kind == "work" && node.CandidateRef != "" {
 		inputRefs = append([]string{node.CandidateRef}, inputRefs...)
 	}
 	if node.ResumeRef != "" && taskSnapshot.Workspace != "" && !strings.HasPrefix(node.ResumeRef, "nogit-") && !strings.Contains(node.ResumeRef, "-dirty-") {
@@ -752,6 +752,18 @@ func (s *Service) runLocalNodeAttempt(
 		}
 	}
 
+	if earlier == nil && !linked && alloc.TaskOwned && node.ResumeRef != "" {
+		recovered, err := s.recoverQuotaWork(runCtx, taskSnapshot, node, &alloc)
+		if err != nil {
+			releaseLease()
+			s.recordCandidateMergeConflict(scope, taskSnapshot.ID, att.ID, node.ID, err.Error(), nil)
+			return
+		}
+		if recovered != "" {
+			node.ResumeRef = alloc.StartRef
+			node.Instructions += "\nLana has already restored the earlier quota checkpoint " + recovered + " and the paused changes together. The old instructions to restore a base commit are obsolete. Preserve BOTH sets of changes. Run focused tests and reconcile duplicate test helpers before continuing."
+		}
+	}
 	startRef := alloc.StartRef
 	if earlier != nil {
 		startRef = earlier.StartRef // Its worktree already holds the work of that try.
@@ -779,6 +791,7 @@ func (s *Service) runLocalNodeAttempt(
 			}
 			node.Checks = nil // Already checked before reviewer dispatch.
 			ctxRefs = s.reviewContext(runCtx, taskSnapshot, node, alloc, ref)
+			reviewInstructions += s.reviewCorrection(taskSnapshot, node, ref)
 		} else {
 			ctxRefs = s.collectReviewEvidence(runCtx, taskSnapshot, node, alloc)
 		}
@@ -844,6 +857,9 @@ func (s *Service) runLocalNodeAttempt(
 		PlanRevision:       att.PlanRevision,
 		Inputs:             att.Inputs,
 		Checkpoint:         node.ResumeRef,
+	}
+	if node.Kind == "work" && node.ResumeRef != "" && alloc.TaskOwned {
+		execReq.Instructions += s.checkpointReport(runCtx, taskSnapshot, node, alloc)
 	}
 	if earlier != nil {
 		execReq.ConversationID, execReq.ResumeSessionID = earlier.ConversationID, earlier.ConversationID
@@ -1600,6 +1616,9 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 		return
 	}
 	att := &task.Attempts[attIdx]
+	if p, ok := s.progress.Load(attemptID); ok {
+		att.Progress = p.(*StepProgress)
+	}
 	// Superseded attempt from an older plan revision (or whose step changed) cannot silently advance the graph!
 	if att.State == "superseded" || (att.PlanRevision < task.PlanRevision && (att.State == "running" || att.State == "queued" || att.State == "canceling" || att.State == "canceled")) {
 		att.State = "superseded"
@@ -1657,6 +1676,7 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 	if att.State == "canceling" && (status.State != "completed" || att.stoppedByHand()) {
 		// After a pause, a result that was already there still counts.
 		stages, _, _ := s.resolveStagesForScope(ctx, scope, task.BoardID)
+		att.Usage = status.Usage
 		task.stopConfirmed(attIdx, status.checkpoint, stages, &events, now)
 		task.Revision++
 		task.UpdatedAt = now
@@ -2106,6 +2126,10 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 
 		if nIdx >= 0 {
 			node := &task.Plan.Nodes[nIdx]
+			// Account fallback and waiting for quota must inherit work just like a retry.
+			if task.project() && node.Kind == "work" && !node.SideEffectRisk && status.checkpoint != "" {
+				att.Checkpoint, node.ResumeRef = status.checkpoint, status.checkpoint
+			}
 			retryLimit := node.RetryLimit
 			if retryLimit <= 0 {
 				retryLimit = settings.Limits.DefaultRetryLimit
@@ -2162,9 +2186,6 @@ func (s *Service) completeAttempt(scope Scope, taskID, attemptID, nodeID string,
 				task.Reason = dec.Reason
 				events = append(events, taskEvent(scope, task, "decision.requested", "system", map[string]any{"decision_id": dec.ID, "node_id": node.ID}, now))
 			} else if task.project() && node.Kind == "work" {
-				if status.checkpoint != "" {
-					att.Checkpoint, node.ResumeRef = status.checkpoint, status.checkpoint
-				}
 				if s.recoverStep(ctx, &task, node, att, retryLimit, settings, stages, &events, now) {
 					dispatchNext = true
 				} else {

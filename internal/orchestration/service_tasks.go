@@ -2859,7 +2859,7 @@ func (s *Service) applyPlanStepEdit(
 		if st.Laptop != "" {
 			laptops = s.Laptops(ctx)
 		}
-		if keepAgent && (st.Laptop != "" || st.Model != "" || st.Effort != "") {
+		if keepAgent && (st.Account != "" || st.Laptop != "" || st.Model != "" || st.Effort != "") {
 			st.Profile = existing.ProfileID
 		}
 		if idx >= 0 && !keepAgent && st.Model == "" && st.Effort == "" {
@@ -2887,6 +2887,9 @@ func (s *Service) applyPlanStepEdit(
 				converted.Effort = cmp.Or(st.Effort, existing.Effort)
 			}
 		}
+		if idx >= 0 && st.Account != "" && converted.AccountLabel != "" && st.Laptop == "" && existing.DeviceID != "" && existing.DeviceID != "local" && existing.DeviceID != s.LocalDeviceID() {
+			return Plan{}, nil, codedErr(ErrInvalidInput, "account_device", "select an account on the step's device", nil)
+		}
 		if idx >= 0 && st.Laptop == "" {
 			converted.DeviceID = newPlan.Nodes[idx].DeviceID
 		} else if idx >= 0 && converted.DeviceID == "" {
@@ -2912,7 +2915,7 @@ func (s *Service) applyPlanStepEdit(
 		old.Group = converted.Group
 		old.SideEffectRisk = old.SideEffectRisk || converted.SideEffectRisk
 		newModel := old.ModelID != converted.ModelID || old.Effort != converted.Effort
-		changed := planNodeChanged(*old, converted) || newModel || st.Laptop != "" && old.DeviceID != converted.DeviceID ||
+		changed := st.Account != "" || planNodeChanged(*old, converted) || newModel || st.Laptop != "" && old.DeviceID != converted.DeviceID ||
 			st.Inputs != nil || !slices.Equal(old.Contracts, converted.Contracts)
 		if !changed {
 			continue
@@ -2951,6 +2954,10 @@ func (s *Service) applyPlanStepEdit(
 		}
 		if st.Laptop != "" {
 			old.DeviceAuto = false
+		}
+		if st.Account != "" {
+			old.AccountRef, old.AccountLabel, old.AccountAuto = converted.AccountRef, converted.AccountLabel, false
+			old.Pinned = old.Pinned || converted.Pinned
 		}
 		old.ProfileID = converted.ProfileID
 		old.ChoiceID = converted.ChoiceID
