@@ -735,7 +735,8 @@ describe("Queued messages while a turn is running", () => {
 
     const { container } = render(<RoomView room={room()} project="" />);
     await screen.findByText("first task");
-    expect(handlers).not.toBeNull();
+    /* The stream opens just after the messages show. */
+    await waitFor(() => expect(handlers).not.toBeNull());
     act(() => {
       handlers?.onStatus?.({ turn_running: true });
       handlers?.onFrame?.({
@@ -809,6 +810,8 @@ describe("Queued messages while a turn is running", () => {
 
     const { container } = render(<RoomView room={room()} project="" />);
     await screen.findByText("first task");
+    /* The stream opens just after the messages show. */
+    await waitFor(() => expect(handlers).not.toBeNull());
     act(() => {
       handlers?.onStatus?.({ turn_running: true });
     });
@@ -867,6 +870,8 @@ describe("Queued messages while a turn is running", () => {
     vi.mocked(sendToRoom).mockResolvedValue({ session_id: "s_web", created: false, turn: "queued" });
     const { container } = render(<RoomView room={room()} project="" />);
     await screen.findByText("hello");
+    /* The stream opens just after the messages show. */
+    await waitFor(() => expect(handlers).not.toBeNull());
     vi.useFakeTimers();
     try {
       const input = screen.getByPlaceholderText("Message dana…");
