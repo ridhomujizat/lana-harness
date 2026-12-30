@@ -1038,6 +1038,47 @@ describe("a long reason", () => {
 });
 
 describe("Activity timeline", () => {
+  it("groups unreadable retries with their review and preserves other rounds", () => {
+    const t = task({ attempts: ["a", "b", "c"].map(id => ({
+      id, node_id: "review", agent: "claude-code", error: id === "a" ? "The review could not be read. Missing results." : "",
+    })) });
+    t.plan.nodes[3]!.kind = "review";
+    const feed = feedOf([t]);
+    feed.events = ["a", "b", "c"].flatMap((id, i) =>
+      ["attempt.started", "review.checks", "review.blocked"].map((type, j) => ({
+        type, id: id + j, cursor: i * 3 + j, task_id: t.id, attempt_id: id, review_round: i,
+        node_id: "", actor: "Lana", at: "", message: "", detail: i === 0 && j === 2 ? "stale timeout" : "",
+      })));
+    render(<Detail task={t} feed={feed} start="activity" />);
+    expect(screen.getByText("Review 2 requested changes")).toBeTruthy();
+    const row = screen.getByText("Review 1 requested changes").closest("li")!;
+    expect(row.parentElement?.children.length).toBe(2);
+    fireEvent.click(within(row).getByText("Show details"));
+    expect(row.textContent).toContain("Missing results");
+    expect(row.textContent).not.toContain("stale timeout");
+  });
+
+  it("marks the return to work only while a repair is active", () => {
+    const t = task({ repair_pending: true, review_round: 2, done_when: [{ text: "Export works", check: { kind: "review" } }] });
+    t.plan.nodes[3]!.kind = "review";
+    const { rerender } = render(<Detail task={t} feed={feedOf([t])} />);
+    expect(screen.getByText("Review 2 → In Progress")).toBeTruthy();
+    expect(screen.getByText("Waiting for fixes")).toBeTruthy();
+    expect(screen.getByText("Sent back")).toBeTruthy();
+    expect(screen.getByText("Fixing")).toBeTruthy();
+    expect(document.querySelector('[data-edge="review>query"]')).toBeTruthy();
+    expect(document.querySelector('[data-edge="query>review"]')).toBeNull();
+    fireEvent.click(screen.getByText("View feedback"));
+    expect(screen.getByText("Export works")).toBeTruthy();
+    const views = screen.getByRole("tablist", { name: "Graph view" });
+    fireEvent.click(within(views).getByRole("tab", { name: "Graph" }));
+    const next = { ...t, state: "reviewing" as const };
+    rerender(<Detail task={next} feed={feedOf([next])} />);
+    expect(screen.queryByText("Review 2 → In Progress")).toBeNull();
+    expect(screen.queryByText("Waiting for fixes")).toBeNull();
+    expect(document.querySelector('[data-edge="query>review"]')).toBeTruthy();
+  });
+
   it("keeps a legacy cache failure out of the timeline until its details are opened", () => {
     const t = task();
     const feed = feedOf([t]);

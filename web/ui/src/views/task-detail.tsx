@@ -26,7 +26,9 @@ import {
   dayOf,
   eventActor,
   eventView,
-  timelineEvents,
+  activityRows,
+  repairing,
+  type ActivityRow,
   attemptTime,
   dateTimeOf,
   isOpen,
@@ -268,14 +270,25 @@ function TaskDetailContent(props: TaskDetailProps) {
     ) : null;
 
   const graph = (
-    <TaskGraph
-      task={task}
-      selected={node}
-      onSelect={setNode}
-      labelOf={labelOf}
-      device={device}
-      {...(project ? { groups, memory } : {})}
-    />
+    <>
+      {repairing(task) && (
+        <div className="tk-review-return" role="status">
+          <Ic name="undo-2" size={16} />
+          <b>Review{task.review_round ? " " + task.review_round : ""} → In Progress</b>
+          {hasList && !wide && (
+            <Button size="sm" variant="ghost" onClick={() => setGraphView("done_when")}>View feedback</Button>
+          )}
+        </div>
+      )}
+      <TaskGraph
+        task={task}
+        selected={node}
+        onSelect={setNode}
+        labelOf={labelOf}
+        device={device}
+        {...(project ? { groups, memory } : {})}
+      />
+    </>
   );
   const goneNote = gone ? (
     <p className="tk-note" role="status">
@@ -1449,11 +1462,11 @@ function activityPreview(text: string, limit: number) {
   return start + "…";
 }
 
-function ActivityText({ title, detail, when }: { title: string; detail: string; when: string }) {
+function ActivityText({ title, detail, when, history }: { title: string; detail: string; when: string; history?: string }) {
   const [open, setOpen] = useState(false);
   const heading = activityPreview(title, 110);
   const preview = activityPreview(detail, 160);
-  const long = heading !== title || preview !== detail;
+  const long = heading !== title || preview !== detail || !!history;
   return (
     <div className="tk-tl-body">
       <div className="tk-tl-head">
@@ -1470,7 +1483,7 @@ function ActivityText({ title, detail, when }: { title: string; detail: string; 
       {open && (
         <div className="tk-tl-log" role="region" aria-label="Activity details" tabIndex={0}>
           {heading !== title && <b>{title}</b>}
-          {detail && <div>{detail}</div>}
+          {history ? <div>{history}</div> : detail && <div>{detail}</div>}
         </div>
       )}
     </div>
@@ -1491,12 +1504,12 @@ function Activity({
   showDays?: boolean;
 }) {
   const [limit, setLimit] = useState(ACTIVITY_PAGE);
-  const shown = timelineEvents(events);
+  const shown = activityRows(events, task);
   if (!shown.length) {
     return <p className="tk-muted">No activity yet. Every step, decision and change of the plan shows here.</p>;
   }
   const ordered = shown.slice(-limit).reverse();
-  const groups: { day: string; items: TaskEvent[] }[] = [];
+  const groups: { day: string; items: ActivityRow[] }[] = [];
   for (const event of ordered) {
     const day = dayOf(event.at);
     const last = groups[groups.length - 1];
@@ -1516,12 +1529,16 @@ function Activity({
               const actor = eventActor(event, task);
               const actorName = labelOf(actor);
               const sub = view.detail || actorName;
+              const history = event.phases && event.phases.length > 1 ? event.phases.map(phase => {
+                const entry = eventView(phase, task);
+                return [clockOf(phase.at), entry.title, entry.detail].filter(Boolean).join(" · ");
+              }).join("\n") : undefined;
               return (
                 <li key={event.id}>
                   <span className="tk-tl-rail">
                     <AgentMark name={actor} device={device} size={28} />
                   </span>
-                  <ActivityText title={view.title} detail={sub} when={when} />
+                  <ActivityText title={view.title} detail={sub} when={when} history={history} />
                 </li>
               );
             })}

@@ -233,6 +233,7 @@ export interface TaskPlan {
 }
 
 export interface TaskCheck {
+  review_feedback?: boolean;
   id: string;
   title: string;
   state: "passed" | "failed" | "running" | "pending";
@@ -408,6 +409,7 @@ export interface TaskEvent {
   node_id: string;
   /* Some events name only the attempt, which belongs to one step. */
   attempt_id?: string;
+  review_round?: number;
   actor: string;
   message: string;
   /* Why it happened, when the server recorded a reason. */
@@ -938,6 +940,7 @@ function normalizeCheck(value: unknown): TaskCheck {
   const invalidated = state === "invalidated";
   return {
     id: str(r.id),
+    ...(name === "review_feedback" ? { review_feedback: true } : {}),
     title:
       name === "review_feedback"
         ? "Review asked for changes"
@@ -1155,7 +1158,9 @@ function normalizeEvent(value: unknown): TaskEvent {
     node_id: str(data.node_id),
     attempt_id: str(data.attempt_id),
     actor: actorOf(r.actor),
-    message: str(r.message),
+    ...(r.type === "review.blocked" ? { review_round: num(data.review_round) } : {}),
+    message: r.type === "decision.resolved" && data.kind === "review_not_converging" && data.response === "retry"
+      ? "Requested another repair" : str(r.message),
     detail: eventDetail(str(r.type), data),
     quiet: r.type === "attempt.session_bound" || (r.type === "evidence.collected" && data.count === 0 && !list(data.errors).length),
     at: str(r.created_at),

@@ -6,7 +6,7 @@ import { Badge, Button } from "../ui/gr8r";
 import { Ic } from "../ui/icons";
 import { EditDone } from "./task-done-editor";
 import type { TaskFeed } from "./task-feed";
-import { assigneesOf, isPlanApproval, pendingDecision, planSentence, reviewReason } from "./task-model";
+import { assigneesOf, isPlanApproval, pendingDecision, planSentence, repairing, reviewReason } from "./task-model";
 import { AgentMarks, DecisionCard } from "./task-parts";
 import { isReviewDecision } from "./task-review-decision";
 import { TaskProof } from "./task-proof";
@@ -162,7 +162,7 @@ export function DoneList({ task, feed, labelOf, panel = false, edit = true }: Pr
   const notes = task.findings?.filter(f => f.kind === "note" && f.status !== "dismissed").length;
   const met = items.filter(i => i.status === "met").length;
   const summary = results ? met + " of " + items.length + " met" : items.length + (items.length === 1 ? " item" : " items");
-  const attention = items.some(i => i.status === "not_met" || i.status === "needs_owner") || isReviewDecision(decision);
+  const attention = repairing(task) || items.some(i => i.status === "not_met" || i.status === "needs_owner") || isReviewDecision(decision);
   const list = (
     <div className="dw-list">
       {!panel && <div className="dw-summary">

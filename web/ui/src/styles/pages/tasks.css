@@ -238,6 +238,14 @@
 .tk-graph-canvas { position: relative; transform-origin: 0 0; }
 .tk-edges { position: absolute; inset: 0; overflow: visible; }
 
+.tk-node.is-work.is-returned {
+  background: color-mix(in srgb, var(--amber) 10%, var(--surface));
+  border-color: var(--amber);
+}
+.tk-node.is-work.is-fixing {
+  background: color-mix(in srgb, var(--fg-brand-primary) 9%, var(--surface));
+}
+
 .tk-edge-line {
   fill: none;
   stroke: var(--border-strong);
@@ -651,7 +659,22 @@
   min-width: 0;
 }
 
+.tk-review-return {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--fg-brand-primary);
+  font-size: var(--fs-sm);
+}
+.tk-review-return b { margin-right: auto; font-weight: 600; }
+
 .tk-graph-stage {
+  flex-direction: column;
+  gap: 12px;
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
