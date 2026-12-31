@@ -7,6 +7,23 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.7.0-beta.9] - 2026-12-31
+
+### Added
+
+- Chats: a small rail at the right edge appears while you scroll. It shows where you are, previews your messages and jumps to
+  one with a click, a drag or the arrow keys.
+
+### Changed
+
+- A long chat stays smooth while an answer streams in. Clocks, polling and automatic scrolling pause while the window is
+  hidden.
+
+### Fixed
+
+- `make web` and `make web-check` work again. They were removed by mistake together with `make tag`, so CI did not compare
+  the built dashboard with its source.
+
 ## [0.7.0-beta.8] - 2026-12-31
 
 ### Added
