@@ -35,6 +35,8 @@ function setup(count: number) {
 }
 
 async function getRail() {
+  // The rail mounts from a timer. Let it fire inside act, so its listeners are attached too.
+  await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
   const rail = await screen.findByRole("slider");
   rail.hasPointerCapture = () => false;
   return rail;

@@ -96,8 +96,8 @@
   max-width: min(280px, 100cqi - 48px);
   transform: translateY(-50%);
   gap: var(--s-2);
-  padding: 5px 7px;
-  border-radius: 5px;
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--r-sm);
   background: var(--text);
   color: var(--text-inv);
   box-shadow: var(--shadow-sm);
