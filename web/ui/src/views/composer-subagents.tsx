@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState } from "react";
+import { useVisibleActivity } from "../lib/use-visible-activity";
 import { createPortal } from "react-dom";
 import type { SessionEvent } from "../api/sessions";
 import { Ic } from "../ui/icons";
@@ -74,11 +75,12 @@ export function SubagentTray({ events, running, slot }: { events?: SessionEvent[
   const listId = useId();
   const live = list.filter((item) => item.status === "running").length;
   const [now, setNow] = useState(() => Date.now());
+  const clockActive = useVisibleActivity(!!live && open && !!slot);
   useEffect(() => {
-    if (!live) return undefined;
+    if (!clockActive) return undefined;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [live]);
+  }, [clockActive]);
   if (!list.length || !slot) return null;
   const summary = live ? live + " running" : list.length + " finished";
   return (
@@ -92,7 +94,7 @@ export function SubagentTray({ events, running, slot }: { events?: SessionEvent[
           summary={summary}
           open={open}
           listId={listId}
-          onClick={() => setOpen(!open)}
+          onClick={() => { setNow(Date.now()); setOpen(!open); }}
         />,
         slot
       )}

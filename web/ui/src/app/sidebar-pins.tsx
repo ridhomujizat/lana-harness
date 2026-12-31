@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useVisibleActivity } from "../lib/use-visible-activity";
 import type { ReactNode } from "react";
 
 import { listProjects, PROJECTS_CHANGED_EVENT, updateProject } from "../api/projects";
@@ -56,7 +57,9 @@ const DOT_LABEL: Record<Exclude<Dot, "">, string> = {
 
 /* Reads now, on focus, on the given event and every 20 seconds. */
 function useRefreshed(load: () => Promise<void>, event: string): void {
+  const visible = useVisibleActivity(true);
   useEffect(() => {
+    if (!visible) return;
     const run = () => {
       load().catch(() => {
         /* The last known pins stay on screen. */
@@ -71,7 +74,7 @@ function useRefreshed(load: () => Promise<void>, event: string): void {
       window.removeEventListener("focus", run);
       window.removeEventListener(event, run);
     };
-  }, [load, event]);
+  }, [load, event, visible]);
 }
 
 function useProjects(): Project[] {
