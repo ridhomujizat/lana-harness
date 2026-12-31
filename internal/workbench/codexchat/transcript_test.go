@@ -567,3 +567,21 @@ func TestTranscriptTurnContextMode(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkIdleTranscriptPoll(b *testing.B) {
+	path := filepath.Join(b.TempDir(), "idle.jsonl")
+	if err := os.WriteFile(path, []byte("{}\n"), 0600); err != nil {
+		b.Fatal(err)
+	}
+	tr := Open(path, "")
+	if _, _, err := tr.Poll(); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, _, err := tr.Poll(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
