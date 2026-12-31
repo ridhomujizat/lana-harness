@@ -88,6 +88,9 @@ func serveAgentFile(w http.ResponseWriter, r *http.Request, f io.ReadSeeker, id,
 	w.Header().Set("Content-Type", media)
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if base == "application/pdf" {
+		setPDFPolicy(w)
+	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
 	http.ServeContent(w, r, id, mod, f)
 }

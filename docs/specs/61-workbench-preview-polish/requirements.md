@@ -34,7 +34,7 @@ The native Workbench app (spec 58, `feature/desktop-workbench`) got a file previ
   - an image centred on the page background, max 100% width and height.
 
   HTML, PDF and raw images are served as they are, with their content type.
-- **REQ-WP-006** Every preview response carries `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self'`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. A previewed page therefore runs in an opaque origin even when it is opened directly, and it cannot read Lana's cookies or call its API. The global security headers must not block same-origin framing of this route; this route alone may be framed by `'self'`.
+- **REQ-WP-006** Every preview response carries `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self'`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. A previewed page therefore runs in an opaque origin even when it is opened directly, and it cannot read Lana's cookies or call its API. The global security headers must not block same-origin framing of this route; this route alone may be framed by `'self'`. A PDF is the exception: it carries `default-src 'none'; frame-ancestors 'self'` without `sandbox`, because the PDF viewer of the browser does not start in a sandboxed document.
 - **REQ-WP-007** The rendering code (link parsing, kinds, markdown, text and image pages) lives in one package of the root module, `internal/workbench/preview`, with unit tests.
 
 ### Web: file preview (TypeScript)

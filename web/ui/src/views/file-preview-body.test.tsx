@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { WorkbenchPreview } from "../api/workbench";
 import { indexToColLetters } from "../lib/xlsx-preview";
 import { FilePreviewBody, previewModeOf } from "./file-preview-body";
@@ -49,6 +49,15 @@ describe("FilePreviewBody", () => {
     const { container } = render(<FilePreviewBody data={preview("icon.png", "image")} />);
     expect(container.querySelector(".fp-image.is-checker")).toBeTruthy();
     expect(screen.getByAltText("icon.png")).toBeTruthy();
+  });
+
+  it("loads a PDF from its own URL, not from a blob", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("%PDF")));
+    render(<FilePreviewBody data={preview("report.pdf", "pdf")} />);
+    const url = "/v1/workbench/preview/tok/report.pdf";
+    expect((await screen.findByTitle("report.pdf")).getAttribute("src")).toBe(url);
+    expect(screen.getByRole("link", { name: "Open" }).getAttribute("href")).toBe(url);
+    vi.unstubAllGlobals();
   });
 
   it("renders audio player with download link", () => {
