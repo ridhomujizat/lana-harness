@@ -210,3 +210,14 @@ func TestObserveLagged(t *testing.T) {
 		}
 	}
 }
+
+func TestObserveReleasesReadPayload(t *testing.T) {
+	events := NewHooks().SessionEvent
+	sub := events.Subscribe()
+	defer sub.Close()
+	events.Publish(SessionEvent{Payload: []byte("large payload")})
+	got, err := sub.Recv(t.Context())
+	if err != nil || len(got.Value.Payload) == 0 || sub.buf[0].Payload != nil {
+		t.Fatalf("consumed payload retained or lost: %v", err)
+	}
+}
