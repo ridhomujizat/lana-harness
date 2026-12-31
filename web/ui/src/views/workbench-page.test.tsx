@@ -43,7 +43,7 @@ vi.mock("./workbench-sound", () => ({
   unlockAudio: () => {},
 }));
 vi.mock("./workbench-core", () => ({
-  useWorkbenchRestart: () => ({ outdated: false, open: () => {}, notice: null, dialog: null }),
+  useWorkbenchRestart: () => ({ open: () => {}, notice: null, dialog: null }),
 }));
 vi.mock("./workbench-remote", async () => {
   const React = await import("react");

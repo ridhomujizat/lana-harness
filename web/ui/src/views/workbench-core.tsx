@@ -16,7 +16,6 @@ export const RESTART_TITLE = "Restart Workbench";
 export const RESTART_CONFIRM =
   "All terminal panes close and reopen. Claude Code, Antigravity and Codex conversations resume; a running turn stops.";
 export const CORE_OUTDATED_NOTICE = "The Workbench is running an older version. Restart it to use the new features.";
-export const SWITCH_CORE_OUTDATED = "Restart the Workbench to switch accounts in place";
 
 /* Sent on window after a restart, so an open Workbench reloads its panes and
    every reader of the core state updates. detail is the new WorkbenchCore. */
@@ -272,7 +271,6 @@ export function useWorkbenchRestart(onRestarted: () => void) {
   const show = useCallback(() => setOpen(true), []);
   return {
     core,
-    outdated: Boolean(core?.outdated),
     open: show,
     notice: <WorkbenchCoreNotice core={core} onRestart={show} />,
     dialog: open ? <RestartWorkbenchDialog onClose={() => setOpen(false)} /> : null,

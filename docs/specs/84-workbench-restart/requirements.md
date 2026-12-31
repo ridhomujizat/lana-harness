@@ -54,8 +54,9 @@ stops." It shows progress, then "Restarted. N panes restored." or the error.
 
 While the core is outdated the Workbench shows one slim dismissible notice at the top (tint, no colored left
 bar): "The Workbench is running an older version. Restart it to use the new features." with **Restart** (the
-same confirm). In the Accounts popup, Switch here's tooltip then reads "Restart the Workbench to switch accounts
-in place" and the popup offers **Restart Workbench**.
+same confirm). In the Accounts popup, Switch here stays on: a version difference alone does not stop a switch. When the
+core has no `switch_account` feature the daemon answers `core_outdated`, and the row then says "Restart the Workbench
+to switch accounts in place" and offers **Restart Workbench**.
 
 ## Out of scope
 

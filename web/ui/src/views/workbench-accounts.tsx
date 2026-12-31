@@ -31,7 +31,6 @@ import { Ic } from "../ui/icons";
 import { AGENT_HOOK_SETTINGS_HREF, AGENT_HOOK_TITLE, agentHookSummary } from "./agent-hook-settings";
 import { AgentLogo } from "./agent-logo";
 import { planLabel } from "./router/limits";
-import { SWITCH_CORE_OUTDATED } from "./workbench-core";
 import { canRunHere } from "./workbench-model";
 import { useWbDevice, wbKey } from "./workbench-device";
 import { clearAgentStarting, markAgentStarting } from "./workbench-chat-boot";
@@ -71,9 +70,8 @@ export interface AccountActions {
   /* The focused pane's session, which Switch here acts on; null or absent
      when the space has no pane. */
   focused?: WorkbenchSession | null;
-  /* Spec 84 REQ-WBR-006: the core is older than the daemon, so Switch here
-     cannot work in place; restartWorkbench opens the restart confirm. */
-  coreOutdated?: boolean;
+  /* Opens the restart confirm, offered when the daemon answers core_outdated:
+     the running core is too old to switch in place (spec 84 REQ-WBR-006). */
   restartWorkbench?: () => void;
 }
 
@@ -629,8 +627,6 @@ export function AccountsPanel({
     else actions.newTab(t.line, undefined, t.name);
     onClose();
   };
-  /* Spec 84 REQ-WBR-006: an outdated core cannot switch in place. */
-  const coreOutdated = Boolean(actions.coreOutdated);
   const restartWorkbench = actions.restartWorkbench
     ? () => {
         onClose();
@@ -674,13 +670,12 @@ export function AccountsPanel({
         </button>
       );
     }
-    const blocked = coreOutdated ? SWITCH_CORE_OUTDATED : reason;
     return (
       <button
         type="button"
         className="wb-acc-act"
-        disabled={Boolean(blocked) || switching !== null}
-        title={blocked || "Continue this pane's conversation on " + t.label}
+        disabled={Boolean(reason) || switching !== null}
+        title={reason || "Continue this pane's conversation on " + t.label}
         onClick={() => askSwitch(t)}
       >
         <Ic name="arrow-left-right" size={14} /> {switching === keyOf(t) ? "Switching…" : "Switch here"}
@@ -771,12 +766,6 @@ export function AccountsPanel({
       </div>
 
       <div className="wb-acc-scroll">
-        {coreOutdated ? (
-          <div className="wb-acc-core" role="status">
-            <p className="wb-acc-note">{SWITCH_CORE_OUTDATED}.</p>
-            {restartButton}
-          </div>
-        ) : null}
         {noMatch ? (
           <p className="wb-acc-note wb-acc-empty" role="status">
             No accounts match

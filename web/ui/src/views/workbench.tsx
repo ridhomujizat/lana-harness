@@ -2273,7 +2273,6 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
   const coreRestart = useWorkbenchRestart(() => void hub.local.load());
   const accountActions: AccountActions = {
     focused: accountsFocusId ? sessions[accountsFocusId] ?? null : null,
-    coreOutdated: !device && coreRestart.outdated,
     restartWorkbench: device ? undefined : coreRestart.open,
     /* The pane is the owner's shell with the account's line typed in, so
        exiting the agent returns to the prompt (spec 77 revision 7). */
