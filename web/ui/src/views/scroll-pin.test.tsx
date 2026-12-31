@@ -55,3 +55,33 @@ describe("useStickToBottom", () => {
     expect(mutations.calls.count).toBe(1);
   });
 });
+
+it("defers pinned layout while hidden and restores it when visible", () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const frame = vi.fn((callback: FrameRequestCallback) => {
+    callback(0);
+    return 1;
+  });
+  vi.stubGlobal("requestAnimationFrame", frame);
+  let resize!: () => void;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  const { getByTestId, unmount } = render(<Host />);
+  const node = getByTestId("scroller");
+  try {
+    Object.defineProperty(node, "scrollHeight", { value: 900 });
+    resize();
+    expect(frame).not.toHaveBeenCalled();
+    expect(node.scrollTop).toBe(0);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(node.scrollTop).toBe(900);
+  } finally {
+    unmount();
+    hidden.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

@@ -1,3 +1,4 @@
+import { useVisibleActivity } from "../lib/use-visible-activity";
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { Ic } from "../ui/icons";
 import { Markdown } from "../lib/markdown";
@@ -86,8 +87,9 @@ export function SubagentRow({ item }: { item: ChatItem }) {
   const status = task?.status || (item.status === "done" ? "completed" : item.status === "error" ? "failed" : "running");
   const running = status === "running";
 
+  const poll = useVisibleActivity(open && !!agentId);
   useEffect(() => {
-    if (!open || !agentId) return;
+    if (!poll) return;
     let stop = false;
     let timer = 0;
     const load = () => {
@@ -107,7 +109,7 @@ export function SubagentRow({ item }: { item: ChatItem }) {
       stop = true;
       window.clearTimeout(timer);
     };
-  }, [open, agentId, sessionId, device]);
+  }, [poll, agentId, sessionId, device]);
 
   return (
     <div className={"wbc-tool-row wbc-agent" + (open ? " is-open" : "")}>
@@ -166,11 +168,12 @@ export function useBackgroundTray(tasks: ChatTask[]): { buttons: ReactNode; list
   if (open && open !== last) setLast(open);
   const listId = useId();
   const [, tick] = useState(0);
+  const clockActive = useVisibleActivity(running && !!open);
   useEffect(() => {
-    if (!running || !open) return;
+    if (!clockActive) return;
     const t = window.setInterval(() => tick((n) => n + 1), 1000);
     return () => window.clearInterval(t);
-  }, [running, open]);
+  }, [clockActive]);
   const groups = TRAYS.map((tray) => {
     const mine = tasks.filter(tray.has);
     const live = mine.filter((t) => t.status === "running").reverse();

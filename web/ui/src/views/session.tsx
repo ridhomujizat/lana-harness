@@ -1,5 +1,8 @@
+import { PromptScroll } from "./prompt-scroll";
+import { useStreamState } from "../lib/use-stream-state";
 import { fileMeta } from "../lib/attachment-blocks";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -87,6 +90,7 @@ import { displayLabel } from "./agent-label";
 import { openQuestionFromEvents, QuestionCard } from "./question";
 import type { OpenQuestion } from "./question";
 import { SecretRequestCard, useSecretRequest } from "./secret-request";
+import type { ThreadItem, UserBubbleProps } from "./turn";
 import { buildTurns, friendlyTurnError, ReplyChip, TurnBlock, UserBubble } from "./turn";
 import type { ReplyTarget, UserAttachment, UserAttachmentRef } from "./turn";
 import { JobNoticeLine } from "./job-notice";
@@ -213,6 +217,30 @@ export function storedAttachments(
     };
   });
 }
+
+/* Resolve attachment URLs only when this message or its delivery context
+   changes, even while a different message is streaming. */
+export const StoredUserBubble = memo(function StoredUserBubble({
+  item, sessionId, device, renderText, at,
+}: {
+  item: Extract<ThreadItem, { kind: "user" }>;
+  sessionId: string;
+  device?: string;
+  renderText?: UserBubbleProps["renderText"];
+  at: number;
+}) {
+  return (
+    <UserBubble
+      stored
+      text={item.text}
+      renderText={renderText}
+      continue={item.continue === true}
+      attachments={storedAttachments(sessionId, item.attachments, device)}
+      replyTo={item.replyTo || null}
+      at={at}
+    />
+  );
+});
 
 /* pendingAttachments renders the chosen files of an optimistic bubble from
    their local object URLs. */
@@ -1241,11 +1269,11 @@ export function SessionPage({ id, view }: SessionPageProps) {
   const [turnRunning, setTurnRunning] = useState(false);
   const [liveTurnId, setLiveTurnId] = useState("");
   const [liveStartedAt, setLiveStartedAt] = useState(0);
-  const [streamText, setStreamText] = useState("");
+  const [streamText, setStreamText] = useStreamState<string>("");
   const [liveThinking, setLiveThinking] = useState(false);
   /* The streamed text of the thought in progress: the process line shows its
      end while the model thinks (owner request 2026-11-24). */
-  const [liveThought, setLiveThought] = useState("");
+  const [liveThought, setLiveThought] = useStreamState<string>("");
   const [holder, setHolder] = useState("none");
   const [holderPid, setHolderPid] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
@@ -1613,7 +1641,7 @@ export function SessionPage({ id, view }: SessionPageProps) {
         refreshRef.current();
       }
     },
-    [announce, showNotice]
+    [announce, showNotice, setStreamText, setLiveThought]
   );
 
   /* Older turns load their child logs only when the owner expands the work
@@ -1763,7 +1791,7 @@ export function SessionPage({ id, view }: SessionPageProps) {
     return () => {
       alive = false;
     };
-  }, [id, announce]);
+  }, [id, announce, setStreamText, setLiveThought]);
 
   useEffect(() => {
     if (!streamReady) {
@@ -2099,6 +2127,8 @@ export function SessionPage({ id, view }: SessionPageProps) {
   }, [
     id,
     streamReady,
+    setStreamText,
+    setLiveThought,
     announce,
     finishTurn,
     markApprovalDecided,
@@ -2106,6 +2136,14 @@ export function SessionPage({ id, view }: SessionPageProps) {
     announceQuestionResult,
     receiveSecret,
   ]);
+
+  const agentLabels = useMemo(() => {
+    const labels: Record<string, string> = {};
+    for (const entry of agents) {
+      if (entry?.name) labels[entry.name] = displayLabel(entry);
+    }
+    return labels;
+  }, [agents]);
 
   const thread = useMemo(
     () =>
@@ -2138,7 +2176,7 @@ export function SessionPage({ id, view }: SessionPageProps) {
 
   useEffect(() => {
     const node = messagesRef.current;
-    if (node && stickRef.current) {
+    if (node && stickRef.current && !document.hidden) {
       node.scrollTop = node.scrollHeight;
     }
   }, [thread, pendingText, pendingFiles, streamText]);
@@ -2536,14 +2574,6 @@ export function SessionPage({ id, view }: SessionPageProps) {
       ? agents.find((entry) => entry.name === String(team.name)) || null
       : null;
   const teamLabel = team ? displayLabel(teamEntry) || String(team.name || "") : "";
-  /* The display names of every loaded agent, so the team block names its
-     members without another request. */
-  const agentLabels: Record<string, string> = {};
-  for (const entry of agents) {
-    if (entry && entry.name) {
-      agentLabels[entry.name] = displayLabel(entry);
-    }
-  }
   const activeApproval =
     approvals.find((approval) => !approval.decided) ||
     (approvals.length > 0 ? approvals[approvals.length - 1] || null : null);
@@ -2711,21 +2741,14 @@ export function SessionPage({ id, view }: SessionPageProps) {
           running={turnRunning}
         />
       ) : (
-        <div className="chat-messages" ref={messagesRef} onScroll={handleScroll}>
+        <PromptScroll stick={stickRef} className="chat-messages" ref={messagesRef} onScroll={handleScroll}>
           <div className="chat-thread">
             {thread.map((item) =>
               item.kind === "user" ? (
                 item.job ? (
                   <JobNoticeLine key={item.key} job={item.job} />
                 ) : (
-                  <UserBubble
-                    key={item.key}
-                    text={item.text}
-                    continue={item.continue === true}
-                    attachments={storedAttachments(id, item.attachments)}
-                    replyTo={item.replyTo || null}
-                    at={item.at || 0}
-                  />
+                  <StoredUserBubble key={item.key} item={item} sessionId={id} at={item.at || 0} />
                 )
               ) : (
                 <TurnBlock
@@ -2737,13 +2760,13 @@ export function SessionPage({ id, view }: SessionPageProps) {
                   team={team}
                   teamLabels={agentLabels}
                   onReply={readOnly ? null : handleReply}
-                  rootEvents={turnEvents.get(item.turn.id) || []}
+                  rootEvents={turnEvents.get(item.turn.id)}
                   childEvents={childEvents}
                   childLive={childLive}
                   onLoadChildren={loadChildEvents}
                   waitingForInput={waitingForInput}
                   showStatusCard={item.key === lastTurnKey && !turnRunning}
-                  onContinue={continueLastTurn}
+                  onContinue={item.key === lastTurnKey && !turnRunning ? continueLastTurn : null}
                   continueBusy={continueBusy}
                   continueError={continueError}
                   streamingText={
@@ -2782,7 +2805,7 @@ export function SessionPage({ id, view }: SessionPageProps) {
               </div>
             ) : null}
           </div>
-        </div>
+        </PromptScroll>
       )}
       <div className="chat-composer">
         <div className="chat-composer-inner">

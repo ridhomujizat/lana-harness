@@ -700,7 +700,8 @@ describe("Pinned project task", () => {
     const header = container.querySelector(".room-head") as HTMLElement;
     const scroller = container.querySelector(".room-timeline-scroll") as HTMLElement;
     expect(card.textContent).toBe("s1");
-    expect(card.parentElement).toBe(scroller.parentElement);
+    expect(card.parentElement).toBe(scroller.closest(".prompt-frame")?.parentElement);
+    expect(scroller.contains(card)).toBe(false);
     expect(header.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(card.compareDocumentPosition(scroller) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
