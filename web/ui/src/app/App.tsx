@@ -478,6 +478,23 @@ export function App() {
       setWorkbenchOverride(null);
     }
   }
+  // Pause decorative loops in background windows without rendering the app
+  // again or interrupting transitions, streams and notification delivery.
+  useEffect(() => {
+    const root = document.documentElement;
+    const sync = () => root.toggleAttribute("data-window-inactive", document.hidden || !document.hasFocus());
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("focus", sync);
+    window.addEventListener("blur", sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("blur", sync);
+      root.removeAttribute("data-window-inactive");
+    };
+  }, []);
+
   const [mnav, setMnav] = useState(false);
   /* Pages without the topbar (the Workbench) open the phone navigation
      drawer with this event. */

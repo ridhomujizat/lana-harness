@@ -2070,6 +2070,15 @@ func (rt *Runtime) ScanEvents(ctx context.Context, kinds []string, sinceMS int64
 	}
 }
 
+// SubscribeRoomEvents observes committed session events for the room list.
+// The caller must close the subscription when the last stream disconnects.
+func (rt *Runtime) SubscribeRoomEvents() *core.Subscription[core.SessionEvent] {
+	if rt.coreCtx == nil || rt.coreCtx.Hooks == nil || rt.coreCtx.Hooks.SessionEvent == nil {
+		return nil
+	}
+	return rt.coreCtx.Hooks.SessionEvent.Subscribe()
+}
+
 // CountAgentEvents counts the events of the given kinds in the sessions of
 // agent created after sinceMS (REQ-ROOM-002, REQ-ROOM-005). It requires the
 // store to implement core.AgentEventCounter and yields ErrRoomStoreUnsupported

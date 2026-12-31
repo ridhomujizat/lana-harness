@@ -1906,6 +1906,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
   const [soundOn, setSoundOn] = useState(soundEnabled);
   useEffect(() => {
     /* Browsers allow audio only after a gesture: unlock on the first one. */
+    if (!soundOn) return;
     const unlock = () => unlockAudio();
     window.addEventListener("pointerdown", unlock);
     window.addEventListener("keydown", unlock);
@@ -1913,7 +1914,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       window.removeEventListener("pointerdown", unlock);
       window.removeEventListener("keydown", unlock);
     };
-  }, []);
+  }, [soundOn]);
   const setError = (message: string, on: WorkbenchStore = store) => on.setError(message);
   /* A preview that could not open (spec 61 REQ-WP-011): a notice with a close
      button, not the load error's Retry; it also goes away on its own. */
@@ -2272,7 +2273,6 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
   const coreRestart = useWorkbenchRestart(() => void hub.local.load());
   const accountActions: AccountActions = {
     focused: accountsFocusId ? sessions[accountsFocusId] ?? null : null,
-    coreOutdated: !device && coreRestart.outdated,
     restartWorkbench: device ? undefined : coreRestart.open,
     /* The pane is the owner's shell with the account's line typed in, so
        exiting the agent returns to the prompt (spec 77 revision 7). */

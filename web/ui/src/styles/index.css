@@ -78,3 +78,16 @@
 @import "./pages-gr8r/model-picker.css" layer(gr8r);
 @import "./pages/projects.css" layer(gr8r);
 @import "./pages-gr8r/prompt-scroll.css" layer(gr8r);
+
+/* Keep status indicators visible while the window is inactive. Only pause
+   repeating motion, since other animations can drive UI completion events. */
+:root[data-window-inactive] :is(
+  .px-sprite.is-animated .px-f, .px-bubble .px-dot, .agent-face-ring,
+  .handoff-chip.handoff-working, .ov-step-dot, .typing-dots span,
+  .tp-live-dot, .spin, .cx-spin, .room-compact.is-pending > svg,
+  .wb-status-working, .wbp-spin, .wbc-spin, .wbc-tool-st.st-running .i,
+  .wbc-att-progress i
+),
+:root[data-window-inactive] .agent-face-dot::after {
+  animation-play-state: paused;
+}

@@ -1439,3 +1439,28 @@ agent = "lana"
 		t.Fatalf("effort after clear = %q, want high", got)
 	}
 }
+
+// Exercise the actual store -> runtime -> room stream wiring with periodic
+// reconciliation disabled for the duration of the test.
+func TestWebRoomStreamFromCommittedEvents(t *testing.T) {
+	text, end := "room event reply", "end_turn"
+	rt, home := webRuntime(t, mock.Script{Responses: []mock.Response{
+		{Events: []mock.Event{{Text: &text}, {Stop: &end}}},
+	}})
+	srv, ts, cookie, _ := webServer(t, rt, home)
+	srv.SetRoomTickInterval(time.Hour)
+	info := webCreateSession(t, rt, t.Context())
+	stream := openWebStream(t, ts, cookie, "/v1/rooms/stream")
+	defer func() { _ = stream.Body.Close() }()
+	r := bufio.NewReader(stream.Body)
+	waitWebSSE(t, r, "rooms")
+	if _, err := rt.Run(t.Context(), lana.Request{SessionID: info.ID, Prompt: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		event := waitWebSSE(t, r, "room")
+		if strings.Contains(event.Data, text) {
+			return
+		}
+	}
+}

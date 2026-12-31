@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useVisibleActivity } from "../lib/use-visible-activity";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { errorMessage } from "../api/client";
@@ -184,22 +185,23 @@ function SessionJobs({
     }
   }, [sessionId, device, offline]);
 
+  const visible = useVisibleActivity(!!sessionId && !offline);
   useEffect(() => {
-    void load();
-  }, [load, refreshKey]);
+    if (visible) void load();
+  }, [load, refreshKey, visible]);
 
   const runningCount = jobs.filter((job) => job.status === "running").length;
   const hasRunning = runningCount > 0;
 
   useEffect(() => {
-    if (!hasRunning || offline) {
+    if (!hasRunning || !visible) {
       return undefined;
     }
     const timer = window.setInterval(() => {
       void load();
     }, JOB_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [hasRunning, offline, load]);
+  }, [hasRunning, visible, load]);
 
   /* Running jobs first, then ended, each newest first. */
   const rows = useMemo(

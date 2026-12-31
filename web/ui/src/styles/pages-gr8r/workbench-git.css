@@ -2976,22 +2976,6 @@ html[data-shell="macos-app"]:not([data-shell-fullscreen]) .wbg-panel.wbg-sheet.i
   margin-top: 4px;
 }
 
-/* The Accounts popup's restart line. */
-.wb-acc-core {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 6px 12px 6px 16px;
-  border-bottom: 1px solid var(--divider);
-  background: var(--amber-soft);
-}
-
-.wb-acc-core > .wb-acc-note {
-  color: var(--text-2);
-}
-
 /* Workbench UX r2: labelled toggle, branch row, Changes stacked */
 
 /* Tab strip: "Files | Changes N", each half opens the panel on its tab. */

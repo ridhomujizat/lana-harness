@@ -7,6 +7,20 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.7.0-beta.10] - 2026-12-31
+
+### Changed
+
+- Lana does less work while idle. The daemon updates the chat list when something happens in a session instead of reading
+  every chat each 1.5 seconds.
+- Animations pause while the Lana window is not in front, and background polling stops while it is hidden. The audio output
+  is released between notification sounds.
+
+### Fixed
+
+- Workbench: Switch here works after an update without a restart of the Workbench, for Claude Code, Codex and Antigravity.
+  It was off whenever the running Workbench had another version than Lana.
+
 ## [0.7.0-beta.9] - 2026-12-31
 
 ### Added
