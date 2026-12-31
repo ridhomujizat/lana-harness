@@ -1451,7 +1451,7 @@ func TestWebRoomStreamFromCommittedEvents(t *testing.T) {
 	srv.SetRoomTickInterval(time.Hour)
 	info := webCreateSession(t, rt, t.Context())
 	stream := openWebStream(t, ts, cookie, "/v1/rooms/stream")
-	defer stream.Body.Close()
+	defer func() { _ = stream.Body.Close() }()
 	r := bufio.NewReader(stream.Body)
 	waitWebSSE(t, r, "rooms")
 	if _, err := rt.Run(t.Context(), lana.Request{SessionID: info.ID, Prompt: "hello"}); err != nil {
