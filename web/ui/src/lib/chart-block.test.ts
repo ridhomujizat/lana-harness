@@ -1,6 +1,6 @@
-import { render, fireEvent } from "@testing-library/react";
+import { act, render, fireEvent } from "@testing-library/react";
 import { createElement as h } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseChartSpec, MAX_CHART_POINTS, MAX_CHART_SERIES } from "./chart-spec";
 import { Markdown } from "./markdown";
 import { formatCompact } from "../views/chart";
@@ -210,4 +210,25 @@ describe("Markdown chart fence", () => {
     expect(container.querySelector(".md-chart")).toBeNull();
     expect(container.querySelector(".md-chart-fallback .md-code-text")?.textContent).toBe(bad);
   });
+});
+
+it("delays chart parsing until near the viewport, then releases the observer", () => {
+  let notify!: (entries: Partial<IntersectionObserverEntry>[]) => void;
+  const unobserve = vi.fn();
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: typeof notify) { notify = callback; }
+    observe() {}
+    unobserve = unobserve;
+    disconnect() {}
+  });
+  try {
+    const { container } = render(h(Markdown, { text: chartFence("invalid") }));
+    const target = container.querySelector(".md-code")!.parentElement!;
+    expect(container.querySelector(".md-chart-error")).toBeNull();
+    act(() => notify([{ target, isIntersecting: true }]));
+    expect(container.querySelector(".md-chart-error")).toBeTruthy();
+    expect(unobserve).toHaveBeenCalledWith(target);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -1,3 +1,4 @@
+import { useVisibleActivity } from "../lib/use-visible-activity";
 import { applyDiscussionEvent } from "../lib/discussion";
 import { DiscussionCard } from "./discussion";
 import type { DiscussionLog } from "../lib/discussion";
@@ -1171,15 +1172,16 @@ export const TurnBlock = memo(function TurnBlock({
   const [now, setNow] = useState(() => Date.now());
   const [cardDismissed, setCardDismissed] = useState(false);
 
+  const clockActive = useVisibleActivity(!!turn.running);
   useEffect(() => {
-    if (!turn.running) {
+    if (!clockActive) {
       return undefined;
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the running clock starts from the current time, as in turn.js
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [turn.running]);
+  }, [clockActive]);
 
   if (turn.quiet && turn.hidden) {
     return null;
@@ -1527,6 +1529,7 @@ function TurnFoot({
 }
 
 export interface UserBubbleProps {
+  stored?: boolean;
   text: string;
   renderText?: (text: string) => React.ReactNode;
   continue?: boolean;
@@ -1589,6 +1592,7 @@ export function ReplyChip({
 const ATTACHMENTS_PLACEHOLDER = "(attachments)";
 
 export function UserBubble({
+  stored,
   text,
   renderText,
   continue: isContinue = false,
@@ -1621,7 +1625,7 @@ export function UserBubble({
   const shownText =
     attachments.length > 0 && text.trim() === ATTACHMENTS_PLACEHOLDER ? "" : text;
   return (
-    <div className="chat-user-row">
+    <div className="chat-user-row" data-chat-prompt={stored ? shownText.slice(0, 180) || "Attachment" : undefined}>
       <div className="chat-user-stack">
         {attachments.length > 0 ? <MessageFiles attachments={attachments} /> : null}
         {shownText || replyTo ? (

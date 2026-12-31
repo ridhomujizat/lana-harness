@@ -1,3 +1,5 @@
+import { PromptScroll } from "./prompt-scroll";
+import { useStreamState } from "../lib/use-stream-state";
 import {
   useCallback,
   useEffect,
@@ -92,7 +94,7 @@ import { NewGroupDialog } from "./project-groups";
 import { buildContextBlock, InviteDialog, type ContextMessage } from "./project-invite";
 import { SendToAgentDialog } from "./project-send";
 import { ContinueElsewhereDialog } from "./project-continue";
-import { storedAttachments } from "./session";
+import { StoredUserBubble } from "./session";
 import { SessionDeviceContext } from "./session-device";
 import { useNarrow } from "../app/Sidebar";
 import { activityPhrase, buildTurns, ReplyChip, TurnBlock, turnMood, UserBubble } from "./turn";
@@ -741,7 +743,7 @@ export function RoomView({
   const [turnRunning, setTurnRunning] = useState(false);
   const [liveTurnId, setLiveTurnId] = useState("");
   const [liveStartedAt, setLiveStartedAt] = useState(0);
-  const [liveText, setLiveText] = useState("");
+  const [liveText, setLiveText] = useStreamState<string>("");
   const [liveThinking, setLiveThinking] = useState(false);
   const [liveTool, setLiveTool] = useState("");
   /* Group rooms: the agent whose turn it is, its session, and the events of
@@ -1363,7 +1365,7 @@ export function RoomView({
     /* A turn that ended waits for no approval. The stored decision carries an
        id of its own, so it does not close the card. */
     setApprovals((current) => current.filter((item) => item.decided));
-  }, []);
+  }, [setLiveText]);
 
   /* REQ-ROOM-004: a turn started elsewhere shows up in the timeline. When the
      hub names a new last session, reload the newest page, merge it in ascending
@@ -1613,7 +1615,7 @@ export function RoomView({
       stream.close();
       finishLive();
     };
-  }, [activeSessionId, activeLoaded, room.device, offline, finishLive, receiveSecret]);
+  }, [activeSessionId, activeLoaded, room.device, offline, finishLive, receiveSecret, setLiveText]);
 
   /* REQ-ROOM-005: debounce visible reads. A question can increase unread
      without changing last_message. A background tab should never clear it. */
@@ -1821,7 +1823,7 @@ export function RoomView({
       prependRef.current = null;
       return;
     }
-    if (stickRef.current) {
+    if (stickRef.current && !document.hidden) {
       node.scrollTop = node.scrollHeight;
     }
   }, [nodes, liveText, visibleQueued, sessionTask]);
@@ -3120,16 +3122,11 @@ export function RoomView({
       case "user":
         return (
           <div className={rowClass(node.key, node.sessionId)} key={node.key}>
-            <UserBubble
-              text={node.item.text}
+            <StoredUserBubble
+              item={node.item}
+              sessionId={node.sessionId}
+              device={room.device}
               renderText={mentions?.format}
-              continue={node.item.continue === true}
-              attachments={
-                room.device
-                  ? storedAttachments(node.sessionId, node.item.attachments, room.device)
-                  : storedAttachments(node.sessionId, node.item.attachments)
-              }
-              replyTo={node.item.replyTo || null}
               at={node.at}
             />
           </div>
@@ -3521,7 +3518,7 @@ export function RoomView({
       ) : null}
 
       {activeSessionId && sessionTask?.(activeSessionId)}
-      <div className="room-timeline-scroll" ref={scrollRef} onScroll={onScroll}>
+      <PromptScroll stick={stickRef} className="room-timeline-scroll" ref={scrollRef} onScroll={onScroll}>
         {!loading && !focusResolving && nodes.length === 0 && visibleQueued.length === 0 ? (
           clearedAt > 0 ? (
             <RoomCleared room={room} team={team} teamFaces={teamFaces} />
@@ -3601,7 +3598,7 @@ export function RoomView({
             ) : null}
           </div>
         )}
-      </div>
+      </PromptScroll>
 
       {compactStatus ? (
         <div

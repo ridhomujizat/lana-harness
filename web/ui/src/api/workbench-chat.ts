@@ -303,6 +303,15 @@ export function mergeItems(current: ChatItem[], update: ChatUpdate): ChatItem[] 
   const incoming = update.items ?? [];
   if (update.reset) return incoming.slice();
   if (!incoming.length) return current;
+  // A streaming reply usually replaces just the final item. Avoid building
+  // a transcript-sized index on each chunk.
+  const tail = incoming[0];
+  if (incoming.length === 1 && tail && current.at(-1)?.id === tail.id) {
+    if (current.at(-1) === tail) return current;
+    const next = current.slice();
+    next[next.length - 1] = tail;
+    return next;
+  }
   const index = new Map(current.map((item, i) => [item.id, i] as const));
   const next = current.slice();
   for (const item of incoming) {

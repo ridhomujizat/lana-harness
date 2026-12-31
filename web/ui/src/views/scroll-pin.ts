@@ -37,13 +37,14 @@ export function useStickToBottom(
       return;
     }
     const pin = () => {
-      if (stickRef.current) {
+      if (stickRef.current && !document.hidden) {
         node.scrollTop = node.scrollHeight;
       }
     };
     /* At most one scrollHeight read/write per frame; call pin() directly where
        requestAnimationFrame is missing (jsdom). */
     const pinSoon = () => {
+      if (!stickRef.current || document.hidden) return;
       if (typeof requestAnimationFrame !== "function") {
         pin();
         return;
@@ -61,14 +62,23 @@ export function useStickToBottom(
     for (const child of Array.from(node.children)) {
       observer.observe(child);
     }
-    const mutations = new MutationObserver(() => {
-      for (const child of Array.from(node.children)) {
-        observer.observe(child);
+    // The column resize already covers streamed text, images and nested rows.
+    // Only watch direct children so replacing a column updates the observer.
+    const mutations = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const child of record.removedNodes) {
+          if (child instanceof Element) observer.unobserve(child);
+        }
+        for (const child of record.addedNodes) {
+          if (child instanceof Element) observer.observe(child);
+        }
       }
       pinSoon();
     });
-    mutations.observe(node, { childList: true, subtree: true, characterData: true });
+    mutations.observe(node, { childList: true });
+    document.addEventListener("visibilitychange", pinSoon);
     teardownRef.current = () => {
+      document.removeEventListener("visibilitychange", pinSoon);
       observer.disconnect();
       mutations.disconnect();
       if (frameRef.current !== null && typeof cancelAnimationFrame === "function") {
