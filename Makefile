@@ -21,6 +21,20 @@ install: build
 	install -m 0755 lana "$(PREFIX)/bin/lana"
 	@echo "installed $(PREFIX)/bin/lana"
 
+web:
+	cd web/ui && npm ci && npm run build
+
+web-check:
+	@set -e; tmp=$$(mktemp -d); log=$$(mktemp); trap 'rm -rf "$$tmp" "$$log"' EXIT; \
+	if ! (cd web/ui && npx vite build --outDir "$$tmp") >"$$log" 2>&1; then \
+		cat "$$log" >&2; \
+		exit 1; \
+	fi; \
+	if ! diff -rq "$$tmp" web/dist; then \
+		echo "web-check: web/dist is stale; run make web and commit the rebuilt dashboard" >&2; \
+		exit 1; \
+	fi
+
 release: web
 	@mkdir -p $(DIST)
 	@for target in $(PLATFORMS); do \
