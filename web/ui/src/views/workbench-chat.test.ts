@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mergeItems, type ChatItem } from "../api/workbench-chat";
-import { PATH_LINKER, answerPairs, answerText, chatCodePath, chatPathMatches, dedupeTools, filterPending, pathLinkLabel, planTextFor, plainUserText, replyTexts, splitImagePaths, toBlocks, userParts } from "./workbench-chat";
+import { createBlockBuilder, PATH_LINKER, answerPairs, answerText, chatCodePath, chatPathMatches, dedupeTools, filterPending, pathLinkLabel, planTextFor, plainUserText, replyTexts, splitImagePaths, toBlocks, userParts } from "./workbench-chat";
 import { modelLabel } from "./workbench-chat-composer";
 import { tabKeys } from "./workbench-chat-cards";
 
@@ -259,4 +259,30 @@ describe("filterPending", () => {
     expect(left(sent("", ["/tmp/a.go"]), "something else")).toBe(1);
     expect(left(sent("agent T is who?", [shot]), "agent Lana is who?")).toBe(1);
   });
+});
+
+describe("incremental transcript", () => {
+  it("keeps history stable while grouping the live tail and accepts late tool corrections", () => {
+    const build = createBlockBuilder();
+    const items = [u("1", "hi"), t("2", "Read", "running"), a("3", "ok"), u("4", "next")];
+    const previous = build(items);
+    const live = [...items, t("5", "Edit"), t("6", "Read")];
+    const next = build(live);
+    expect(next).toEqual(toBlocks(live));
+    previous.forEach((block, i) => expect(next[i]).toBe(block));
+    const corrected = live.slice();
+    corrected[1] = t("2", "Read", "done");
+    expect(build(corrected)).toEqual(toBlocks(corrected));
+    expect(build(corrected.slice(0, 3))).toEqual(toBlocks(corrected.slice(0, 3)));
+    expect(build([])).toEqual([]);
+  });
+});
+
+it("replaces the streamed tail without mutating history or duplicating the item", () => {
+  const before = [u("1", "hi"), a("2", "he")];
+  const reply = a("2", "hello");
+  const next = mergeItems(before, { available: true, items: [reply] });
+  expect(next).toEqual([before[0], reply]);
+  expect(next[0]).toBe(before[0]);
+  expect(before[1]?.text).toBe("he");
 });

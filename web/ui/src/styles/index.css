@@ -77,3 +77,4 @@
 @import "./pages-gr8r/composer.css" layer(gr8r);
 @import "./pages-gr8r/model-picker.css" layer(gr8r);
 @import "./pages/projects.css" layer(gr8r);
+@import "./pages-gr8r/prompt-scroll.css" layer(gr8r);

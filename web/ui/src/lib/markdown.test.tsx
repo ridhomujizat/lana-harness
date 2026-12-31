@@ -155,3 +155,31 @@ describe("markdown", () => {
     expect(third.container.querySelector("strong.md-strong")?.textContent).toBe("*");
   });
 });
+
+describe("streamed Markdown", () => {
+  it("reuses finished paragraphs and resets on edits and renderer changes", () => {
+    const wiki = vi.fn((target: string) => <span>{target}</span>);
+    const { rerender } = render(<Markdown text={"[[Home]]\n\nopen"} wikiLink={wiki} />);
+    rerender(<Markdown text={"[[Home]]\n\nopen **now**"} wikiLink={wiki} />);
+    expect(wiki).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("now").tagName).toBe("STRONG");
+    rerender(<Markdown text={"[[Next]]\n\nopen"} wikiLink={wiki} />);
+    expect(screen.queryByText("Home")).toBeNull();
+    rerender(<Markdown text={"[[Next]]\n\nopen"} wikiLink={() => <span>changed</span>} />);
+    expect(screen.getByText("changed")).toBeTruthy();
+  });
+
+  it("matches a full parse through partial fences, tables, lists and rewinds", () => {
+    const { container, rerender } = render(<Markdown />);
+    let text = "";
+    for (const delta of ["a\r", "\n\r\n", "```js\nlet x\n\n", "x = 2\n``", "`\n\n", "> note\n\n- a\n", "\t- b\n\n", "a|b\n---", "|---\n1|2", "\n\nend"]) {
+      text += delta;
+      rerender(<Markdown text={text} />);
+      const full = render(<Markdown text={text} />);
+      expect(container.innerHTML).toBe(full.container.innerHTML);
+      full.unmount();
+    }
+    rerender(<Markdown text="short" />);
+    expect(container.textContent).toBe("short");
+  });
+});

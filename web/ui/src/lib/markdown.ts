@@ -1,4 +1,4 @@
-import { Fragment, createElement as h, memo, useEffect, useRef, useState } from "react";
+import { Fragment, createElement as h, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import { ChartBlock } from "./chart-block";
 import { MermaidBlock } from "./mermaid-block";
@@ -458,6 +458,35 @@ function renderCode(code: string, language: string): ReactElement {
   );
 }
 
+// Keep source readable and copyable until the diagram approaches the viewport.
+// Activate once, so scrolling away never resets zoom or the source toggle.
+const pendingDiagrams = new Map<Element, () => void>();
+let diagramObserver: IntersectionObserver | undefined;
+
+function Diagram({ code, language }: { code: string; language: string }) {
+  const [ready, setReady] = useState(() => typeof IntersectionObserver === "undefined");
+  const observe = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    const observer = diagramObserver ??= new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) pendingDiagrams.get(entry.target)?.();
+      }
+    }, { rootMargin: "600px 0px" });
+    pendingDiagrams.set(node, () => setReady(true));
+    observer.observe(node);
+    return () => {
+      observer.unobserve(node);
+      pendingDiagrams.delete(node);
+      if (!pendingDiagrams.size) {
+        observer.disconnect();
+        diagramObserver = undefined;
+      }
+    };
+  }, []);
+  if (!ready) return h("div", { ref: observe }, renderCode(code, language));
+  return h(language.toLowerCase() === "chart" ? ChartBlock : MermaidBlock, { code, language });
+}
+
 function parseFence(
   lines: string[],
   start: number
@@ -478,11 +507,8 @@ function parseFence(
   }
   const code = content.join("\n");
   const langKey = language.trim().toLowerCase();
-  if (langKey === "mermaid") {
-    return { node: h(MermaidBlock, { code, language }), next: index };
-  }
-  if (langKey === "chart") {
-    return { node: h(ChartBlock, { code, language }), next: index };
+  if (langKey === "mermaid" || langKey === "chart") {
+    return { node: h(Diagram, { code, language }), next: index };
   }
   return { node: renderCode(code, language), next: index };
 }
@@ -730,13 +756,19 @@ function isBlockStart(lines: string[], index: number): boolean {
   return tableAt(lines, index);
 }
 
-function parseBlocks(lines: string[]): ReactNode[] {
+function parseBlocks(
+  lines: string[],
+  boundary?: (line: number, count: number) => void
+): ReactNode[] {
   const nodes: ReactNode[] = [];
   let index = 0;
 
   while (index < lines.length) {
     const line = lines[index] || "";
     if (!line.trim()) {
+      // Only a complete, top-level blank line closes all possible continuations.
+      // Blank lines inside a fence are consumed by parseFence instead.
+      if (index + 1 < lines.length) boundary?.(index + 1, nodes.length);
       index += 1;
       continue;
     }
@@ -806,28 +838,46 @@ export interface MarkdownProps {
   pathLink?: PathLinker;
 }
 
-/* Assistant text as a markdown block. Empty and null input render an empty
-   `.md` container; callers decide whether to render the component at all. */
+// One bounded cache per message. A replacement, a rewind into the frozen
+// prefix, or a new link renderer must never reuse stale nodes.
+function createParser(wikiLink?: WikiLinkRenderer, pathLink?: PathLinker) {
+  let prefix = "";
+  let frozen: ReactNode[] = [];
+  return (source: string) => {
+    if (!source.startsWith(prefix)) {
+      prefix = "";
+      frozen = [];
+    }
+    const previous = wikiLinkRenderer;
+    const previousPath = pathLinker;
+    wikiLinkRenderer = wikiLink || null;
+    pathLinker = pathLink || null;
+    try {
+      const raw = source.slice(prefix.length).split("\n");
+      const lines = raw.map((line) => line.replace(/^\t+/, (tabs) => "  ".repeat(tabs.length)));
+      let cut = 0;
+      let count = 0;
+      const tail = parseBlocks(lines, (line, size) => {
+        cut = line;
+        count = size;
+      });
+      const blocks = frozen.concat(tail);
+      if (cut) {
+        prefix += raw.slice(0, cut).join("\n") + "\n";
+        frozen = blocks.slice(0, frozen.length + count);
+      }
+      return blocks;
+    } finally {
+      wikiLinkRenderer = previous;
+      pathLinker = previousPath;
+    }
+  };
+}
+
 function MarkdownImpl({ text, wikiLink, pathLink }: MarkdownProps): ReactElement {
-  const source = text === null || text === undefined ? "" : String(text);
-  const previous = wikiLinkRenderer;
-  const previousPath = pathLinker;
-  wikiLinkRenderer = wikiLink || null;
-  pathLinker = pathLink || null;
-  try {
-    const blocks = source.trim()
-      ? parseBlocks(
-          source
-            .replace(/\r\n?/g, "\n")
-            .split("\n")
-            .map((line) => line.replace(/^\t+/, (tabs) => "  ".repeat(tabs.length)))
-        )
-      : [];
-    return h("div", { className: "md" }, ...blocks);
-  } finally {
-    wikiLinkRenderer = previous;
-    pathLinker = previousPath;
-  }
+  const parse = useMemo(() => createParser(wikiLink, pathLink), [wikiLink, pathLink]);
+  const source = String(text ?? "").replace(/\r\n?/g, "\n");
+  return h("div", { className: "md" }, ...parse(source));
 }
 
 /* Memoized so a re-render with the same text and wikiLink (a busy timeline

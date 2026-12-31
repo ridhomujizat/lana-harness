@@ -1,3 +1,5 @@
+import { PromptScroll } from "./prompt-scroll";
+import { useStreamState } from "../lib/use-stream-state";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Ic } from "../ui/icons";
 import { Markdown, type PathLinker } from "../lib/markdown";
@@ -231,7 +233,6 @@ function isQuiet(b: Block): boolean {
 export function toBlocks(items: ChatItem[]): Block[] {
   const out: Block[] = [];
   let needHead = true;
-  let texts: string[] = [];
   for (const item of items) {
     switch (item.kind) {
       case "user":
@@ -260,9 +261,7 @@ export function toBlocks(items: ChatItem[]): Block[] {
         const parts = [];
         if (item.duration_ms) parts.push(duration(item.duration_ms));
         if (item.output_tokens) parts.push(tokens(item.output_tokens));
-        out.push({ type: "turn_end", item, text: texts.join("\n\n") || parts.join(" · ") });
-        (out[out.length - 1] as { text: string }).text = parts.join(" · ");
-        texts = [];
+        out.push({ type: "turn_end", item, text: parts.join(" · ") });
         needHead = true;
         break;
       }
@@ -282,7 +281,6 @@ export function toBlocks(items: ChatItem[]): Block[] {
           needHead = false;
         }
         if (item.kind === "assistant" || item.kind === "commentary") {
-          texts.push(item.text || "");
           out.push({ type: "text", item });
         } else if (item.kind === "thinking") {
           out.push({ type: "thinking", item });
@@ -319,6 +317,29 @@ export function toBlocks(items: ChatItem[]): Block[] {
     }
   }
   return out;
+}
+
+/* A user message or turn end closes the preceding tool group and resets
+   the model header. Rebuild from that boundary when the live tail changes.
+   Compare immutable inputs, not just ids: a late tool result can replace
+   any earlier item. Each pane retains only its latest projection. */
+export function createBlockBuilder() {
+  let previous: ChatItem[] = [];
+  let blocks: Block[] = [];
+  return (items: ChatItem[]) => {
+    let boundary = 0;
+    for (let i = 0; i < items.length && items[i] === previous[i]; i++) {
+      const kind = items[i]!.kind;
+      if (kind === "turn_end" || kind === "user") boundary = i + 1;
+    }
+    const last = items[boundary - 1];
+    const end = last && blocks.findIndex((b) => "item" in b && b.item.id === last.id);
+    blocks = end !== undefined && end >= 0
+      ? blocks.slice(0, end + 1).concat(toBlocks(items.slice(boundary)))
+      : toBlocks(items);
+    previous = items;
+    return blocks;
+  };
 }
 
 const VERB_TONE: Record<string, string> = { Write: "green", Edit: "amber", MultiEdit: "amber", Bash: "blue", Exec: "blue", Read: "", Grep: "", Glob: "" };
@@ -775,7 +796,7 @@ const BlockView = memo(function BlockView({ block, sessionId, replyText }: { blo
     case "user": {
       const it = block.item;
       return (
-        <div className="wbc-user">
+        <div className="wbc-user" data-chat-prompt={it.text?.slice(0, 180) || "Attachment"}>
           {it.images?.length ? (
             <div className="wbc-user-images">
               {it.images.map((img) => {
@@ -907,7 +928,7 @@ export function ChatPane(props: ChatPaneProps) {
   const cacheKey = wbKey(sessionId, device);
   /* A new agent in this pane is a new conversation: no old one is shown. */
   const [cached] = useState(() => (starting && !starting.resume ? undefined : readChatCache(cacheKey)));
-  const [items, setItems] = useState<ChatItem[]>(cached?.items ?? []);
+  const [items, setItems] = useStreamState<ChatItem[]>(cached?.items ?? []);
   const [meta, setMeta] = useState<ChatMeta | null>(cached?.meta ?? null);
   const [screen, setScreen] = useState<ChatLive | null>(null);
   /* What the screen said before a start belongs to the shell or to the old
@@ -964,18 +985,28 @@ export function ChatPane(props: ChatPaneProps) {
       setScreen(u.live ?? null);
       return;
     }
-    setState((s) => ({
-      available: u.available,
-      reason: u.reason || "",
-      agent: u.agent || s.agent,
-      conversation: u.conversation?.id ?? (u.reset ? "" : s.conversation),
-      started: u.conversation?.started ?? (u.reset ? "" : s.started),
-      truncated: u.reset ? !!u.truncated_before : s.truncated,
-    }));
-    if (u.items || u.reset) setItems((cur) => mergeItems(cur, u));
+    setState((s) => {
+      const next = {
+        available: u.available,
+        reason: u.reason || "",
+        agent: u.agent || s.agent,
+        conversation: u.conversation?.id ?? (u.reset ? "" : s.conversation),
+        started: u.conversation?.started ?? (u.reset ? "" : s.started),
+        truncated: u.reset ? !!u.truncated_before : s.truncated,
+      };
+      return s.available === next.available && s.reason === next.reason && s.agent === next.agent &&
+        s.conversation === next.conversation && s.started === next.started && s.truncated === next.truncated
+        ? s : next;
+    });
+    if (u.items?.length || u.reset) {
+      const textOnly = !u.reset && u.items?.every((item) =>
+        item.kind === "assistant" || item.kind === "thinking" || item.kind === "commentary"
+      );
+      setItems((cur) => mergeItems(cur, u), textOnly);
+    }
     if (u.meta) setMeta(u.meta);
     if (u.live !== undefined) setScreen(u.live ?? null);
-  }, []);
+  }, [setItems]);
 
   useEffect(() => {
     if (!active) return;
@@ -1009,13 +1040,15 @@ export function ChatPane(props: ChatPaneProps) {
   }, [toast]);
 
   const view = useMemo(() => dedupeTools(items), [items]);
-  const blocks = useMemo(() => toBlocks(view), [view]);
+  const [buildBlocks] = useState(createBlockBuilder);
+  const blocks = useMemo(() => buildBlocks(view), [buildBlocks, view]);
+  const taskContext = useMemo(() => ({ sessionId, tasks: meta?.tasks ?? [] }), [sessionId, meta?.tasks]);
 
   /* Keep the view pinned to the bottom unless the owner scrolled up. */
   const pinned = useRef({ content: 0, view: 0 });
   const pinToBottom = useCallback(() => {
     const el = scroller.current;
-    if (!el || !stick.current) return;
+    if (!el || !stick.current || document.hidden) return;
     el.scrollTop = el.scrollHeight;
     pinned.current = { content: el.scrollHeight, view: el.clientHeight };
   }, []);
@@ -1028,7 +1061,11 @@ export function ChatPane(props: ChatPaneProps) {
     const pin = new ResizeObserver(pinToBottom);
     pin.observe(col);
     if (scroller.current) pin.observe(scroller.current);
-    return () => pin.disconnect();
+    document.addEventListener("visibilitychange", pinToBottom);
+    return () => {
+      document.removeEventListener("visibilitychange", pinToBottom);
+      pin.disconnect();
+    };
   }, [pinToBottom]);
 
   const loadOlder = async () => {
@@ -1037,7 +1074,7 @@ export function ChatPane(props: ChatPaneProps) {
     try {
       const u = await getChat(sessionId, first.id, device);
       const older = u.items ?? [];
-      setItems((cur) => [...older.filter((o) => !cur.some((c) => c.id === o.id)), ...cur]);
+      setItems((cur) => [...older.filter((o) => !cur.some((c) => c.id === o.id)), ...cur], false);
       setState((s) => ({ ...s, truncated: !!u.truncated_before }));
     } catch (err) {
       setToast(errorMessage(err));
@@ -1154,7 +1191,7 @@ export function ChatPane(props: ChatPaneProps) {
     );
   }
 
-  const tasks = meta?.tasks ?? [];
+  const { tasks } = taskContext;
   /* Foreground subagents that are still running join the tray too. */
   const trayTasks = [
     ...tasks,
@@ -1174,7 +1211,7 @@ export function ChatPane(props: ChatPaneProps) {
   return (
     <ChatAgentContext.Provider value={agent}>
     <OpenFileContext.Provider value={props.onOpenFile ?? null}>
-    <TasksContext.Provider value={{ sessionId, tasks }}>
+    <TasksContext.Provider value={taskContext}>
     <div
       className={"wbc" + (compact ? " is-compact" : "")}
       onDragOver={(e) => {
@@ -1211,7 +1248,8 @@ export function ChatPane(props: ChatPaneProps) {
       }}
     >
       <SessionTaskBar sessionId={sessionId} />
-      <div
+      <PromptScroll
+        stick={stick}
         className="wbc-scroll"
         ref={scroller}
         onScroll={(e) => {
@@ -1373,7 +1411,7 @@ export function ChatPane(props: ChatPaneProps) {
             );
           })}
         </div>
-      </div>
+      </PromptScroll>
       {dragging ? (
         <div className="wbc-drop">
           <Ic name="file" size={20} />

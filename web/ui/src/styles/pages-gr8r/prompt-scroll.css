@@ -1,0 +1,144 @@
+.prompt-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.prompt-rail {
+  --mark-width: 7px;
+  --rail-width: 24px;
+  --rail-ink: var(--wb-term-text, var(--text));
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: var(--s-1);
+  top: 50%;
+  transform: translateY(-50%);
+  width: var(--rail-width);
+  max-height: 62%;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--rail-ink);
+  border-radius: var(--r-sm);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease-out;
+}
+
+.prompt-rail:is([data-scrolling], [data-engaged], :focus-visible) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prompt-rail { transition: none; }
+}
+
+.prompt-rail:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* One tiled background for the entire rail. Only the hovered mark expands. */
+.prompt-track,
+.prompt-active,
+.prompt-rail:not([data-engaged])::before,
+.prompt-peek::after {
+  position: absolute;
+  pointer-events: none;
+  width: var(--mark-width);
+  left: 50%;
+}
+
+.prompt-track {
+  inset-block: 0;
+  transform: translateX(-50%);
+  opacity: .3;
+  background-repeat: repeat-y;
+  background-position: center top;
+  background-image:
+    radial-gradient(circle at 1px 50%, currentColor 1px, transparent 1px),
+    radial-gradient(circle at calc(100% - 1px) 50%, currentColor 1px, transparent 1px),
+    linear-gradient(transparent calc(50% - 1px), currentColor calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px));
+}
+
+.prompt-active,
+.prompt-rail:not([data-engaged])::before,
+.prompt-peek::after {
+  content: "";
+  height: 2px;
+  transform: translate(-50%, -50%);
+  border-radius: var(--r-full);
+  background: currentColor;
+}
+
+.prompt-rail:not([data-engaged])::before {
+  top: var(--reading, 50%);
+}
+
+.prompt-rail:has(.prompt-peek) .prompt-active {
+  opacity: .5;
+}
+
+.prompt-peek {
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  position: absolute;
+  right: 100%;
+  width: max-content;
+  max-width: min(280px, 65vw);
+  max-width: min(280px, 100cqi - 48px);
+  transform: translateY(-50%);
+  gap: var(--s-2);
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--r-sm);
+  background: var(--text);
+  color: var(--text-inv);
+  box-shadow: var(--shadow-sm);
+  font: 500 var(--fs-2xs)/1.35 var(--font);
+}
+
+.prompt-peek::after {
+  left: calc(100% + var(--rail-width) / 2);
+  top: 50%;
+  background: var(--rail-ink);
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .prompt-rail:hover .prompt-peek::after {
+    transform-origin: right center;
+    animation: prompt-extend 120ms ease-out forwards;
+  }
+}
+
+@keyframes prompt-extend {
+  from { transform: translate(-50%, -50%) scaleX(1); }
+  to { transform: translate(-50%, -50%) scaleX(1.6); }
+}
+
+.prompt-count {
+  flex: none;
+  padding-inline-start: var(--s-2);
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  opacity: .75;
+}
+
+.prompt-excerpt {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .prompt-rail { inset-inline-end: 0; --rail-width: 28px; }
+}
