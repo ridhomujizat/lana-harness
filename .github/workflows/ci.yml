@@ -40,6 +40,10 @@ jobs:
         # 15 minutes fails the run. So macOS runs for development and pull
         # requests only; main gets the same tree from development.
         os: ${{ fromJSON((github.ref_name == 'development' || github.event_name == 'pull_request') && '["ubuntu-24.04","macos-15"]' || '["ubuntu-24.04"]') }}
+    env:
+      # The macOS runner is slow. The race detector and the release build run on
+      # Linux only; every test still runs on both.
+      RACE: ${{ startsWith(matrix.os, 'ubuntu') && '-race' || '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: cachix/install-nix-action@v30
@@ -51,16 +55,17 @@ jobs:
       - name: Lint
         run: nix develop -c golangci-lint run ./...
       - name: Test
-        run: nix develop -c sh -c 'CGO_ENABLED=1 go test -race $(go list ./... | grep -v /internal/orchestration$)'
+        run: nix develop -c sh -c 'CGO_ENABLED=1 go test $RACE $(go list ./... | grep -v /internal/orchestration$)'
       - name: Test orchestration
         run: nix develop -c .github/test-shards.sh internal/orchestration 3
       - name: Release
+        if: runner.os == 'Linux'
         run: nix develop -c make release
       - name: Static Linux check
         if: runner.os == 'Linux'
         run: file dist/lana-linux-amd64 | grep -q 'statically linked'
       - name: Binary size summary
-        if: success()
+        if: runner.os == 'Linux'
         run: |
           {
             echo '### Binary sizes'
