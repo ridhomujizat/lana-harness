@@ -236,12 +236,11 @@ func (s *Server) pumpWSRooms(ctx context.Context, id, topic string, send eventWS
 		send(id, topic, "error", map[string]string{"message": "rooms backend unavailable"})
 		return
 	}
-	rows, err := s.computeRooms(ctx)
+	rows, events, unsubscribe, err := s.roomHub.open(ctx)
 	if err != nil {
 		send(id, topic, "error", map[string]string{"message": err.Error()})
 		return
 	}
-	events, unsubscribe := s.roomHub.subscribe(rows)
 	defer unsubscribe()
 
 	send(id, topic, "ready", struct{}{})

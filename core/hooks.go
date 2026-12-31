@@ -291,6 +291,9 @@ func (s *Subscription[T]) Recv(ctx context.Context) (Received[T], error) {
 		}
 		if s.size > 0 {
 			v := s.buf[s.head]
+			// Release consumed payloads even when no new events arrive.
+			var zero T
+			s.buf[s.head] = zero
 			s.head = (s.head + 1) % ObserveBuffer
 			s.size--
 			s.mu.Unlock()

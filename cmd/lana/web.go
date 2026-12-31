@@ -1814,6 +1814,10 @@ func (b *webBackend) Holder(ctx context.Context, id string) (web.Holder, error) 
 	return web.Holder{State: web.HolderNone}, nil
 }
 
+func (b *webBackend) SubscribeRoomEvents() *core.Subscription[core.SessionEvent] {
+	return b.rt.SubscribeRoomEvents()
+}
+
 // ListAgentSessions implements web.Backend. It delegates to the runtime's
 // session list with the store filter, backing a room's segments and its newest
 // web session (REQ-ROOM-002).

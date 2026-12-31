@@ -1189,6 +1189,12 @@ func countSessionFacets(views []sessionView) sessionFacets {
 // running. questionOpen reports an open request the broker still holds, which
 // covers a request whose log write has not been polled yet.
 func deriveSessionStatusPreview(info core.SessionInfo, events []core.SessionEvent, turnActive, questionOpen bool) (string, string) {
+	return sessionStatusPreview(info, events, turnActive, questionOpen, true)
+}
+
+// Room presence only uses the failure preview. Tool payloads are needed
+// exclusively for approval and running previews, and can be very large.
+func sessionStatusPreview(info core.SessionInfo, events []core.SessionEvent, turnActive, questionOpen, includeTools bool) (string, string) {
 	calls := map[string]core.ToolCallPayload{}
 	activeCalls := make([]string, 0)
 	var openApproval core.ApprovalAsked
@@ -1201,6 +1207,9 @@ func deriveSessionStatusPreview(info core.SessionInfo, events []core.SessionEven
 	for _, event := range events {
 		switch event.Kind {
 		case core.KindToolCall:
+			if !includeTools {
+				continue
+			}
 			var payload core.ToolCallPayload
 			if json.Unmarshal(event.Payload, &payload) != nil {
 				continue
@@ -1208,6 +1217,9 @@ func deriveSessionStatusPreview(info core.SessionInfo, events []core.SessionEven
 			calls[payload.CallID] = payload
 			activeCalls = append(activeCalls, payload.CallID)
 		case core.KindToolResult:
+			if !includeTools {
+				continue
+			}
 			var payload core.ToolResultPayload
 			if json.Unmarshal(event.Payload, &payload) != nil {
 				continue

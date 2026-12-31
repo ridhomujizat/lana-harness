@@ -19,8 +19,7 @@ import (
 )
 
 const (
-	// defaultRoomTickInterval is how often the room hub recomputes the rows
-	// (API-ROOM-005).
+	// Polling cadence for backends without session notifications (API-ROOM-005).
 	defaultRoomTickInterval = 1500 * time.Millisecond
 	// roomPreviewLimit is the maximum length of a room's last-message preview
 	// (API-ROOM-001).
@@ -414,6 +413,7 @@ func (s *Server) handleRoomRead(w http.ResponseWriter, r *http.Request) {
 		s.writeBackendError(w, "room read", err)
 		return
 	}
+	s.roomHub.changed(name)
 	writeJSON(w, http.StatusOK, roomReadResponse{ReadAt: readAt})
 }
 
@@ -454,6 +454,7 @@ func (s *Server) handleRoomArchive(w http.ResponseWriter, r *http.Request) {
 		s.writeBackendError(w, "room archive", err)
 		return
 	}
+	s.roomHub.changed(name)
 	writeJSON(w, http.StatusOK, roomArchiveResponse{ArchivedAt: at})
 }
 
@@ -487,6 +488,7 @@ func (s *Server) handleRoomPin(w http.ResponseWriter, r *http.Request) {
 		s.writeBackendError(w, "room pin", err)
 		return
 	}
+	s.roomHub.changed(name)
 	writeJSON(w, http.StatusOK, roomPinResponse{PinnedAt: at})
 }
 
@@ -524,6 +526,7 @@ func (s *Server) handleRoomClear(w http.ResponseWriter, r *http.Request) {
 			s.writeBackendError(w, "room clear", err)
 			return
 		}
+		s.roomHub.changed(name)
 		writeJSON(w, http.StatusOK, roomClearResponse{ClearedAt: restore, Previous: previous})
 		return
 	}
@@ -538,6 +541,7 @@ func (s *Server) handleRoomClear(w http.ResponseWriter, r *http.Request) {
 		s.writeBackendError(w, "room clear", err)
 		return
 	}
+	s.roomHub.changed(name)
 	writeJSON(w, http.StatusOK, roomClearResponse{ClearedAt: now, Previous: previous})
 }
 
@@ -554,6 +558,11 @@ func (s *Server) roomState(ctx context.Context, backend Backend, name string) (c
 // computeRooms builds one row per configured agent and team. The hub and the
 // list handler share it so the two cannot drift (API-ROOM-001).
 func (s *Server) computeRooms(ctx context.Context) ([]roomJSON, error) {
+	return s.refreshRooms(ctx, nil, nil)
+}
+
+// A nil selection reconciles every room, including time-dependent counts.
+func (s *Server) refreshRooms(ctx context.Context, selected map[string]bool, cache roomCache) ([]roomJSON, error) {
 	if s.backend == nil {
 		return nil, errors.New("backend is not configured")
 	}
@@ -568,7 +577,10 @@ func (s *Server) computeRooms(ctx context.Context) ([]roomJSON, error) {
 	}
 	rows := make([]roomJSON, 0, len(agents))
 	for _, agent := range agents {
-		row, err := s.roomRow(ctx, agent, meta, waiting, states[agent.Name], now)
+		if selected != nil && !selected[agent.Name] {
+			continue
+		}
+		row, err := s.cachedRoomRow(ctx, agent, meta, waiting, states[agent.Name], now, cache)
 		if err != nil {
 			return nil, err
 		}
@@ -617,6 +629,10 @@ func (s *Server) roomAgentMeta(ctx context.Context) map[string]agentMeta {
 
 // roomRow builds one API-ROOM-001 row.
 func (s *Server) roomRow(ctx context.Context, agent Agent, meta map[string]agentMeta, waiting map[string]presenceJSON, state core.RoomState, now int64) (roomJSON, error) {
+	return s.cachedRoomRow(ctx, agent, meta, waiting, state, now, nil)
+}
+
+func (s *Server) cachedRoomRow(ctx context.Context, agent Agent, meta map[string]agentMeta, waiting map[string]presenceJSON, state core.RoomState, now int64, cache roomCache) (roomJSON, error) {
 	row := roomJSON{
 		Name:       agent.Name,
 		Kind:       "agent",
@@ -654,22 +670,22 @@ func (s *Server) roomRow(ctx context.Context, agent Agent, meta map[string]agent
 
 	// Presence is agent-wide: it covers project work too. The preview,
 	// last_active_at, and unread are the room's own no-project chat only.
-	newestAny, eventsAny, err := s.roomNewestSession(ctx, s.backend, agent.Name, false)
+	anySession, err := s.roomSummary(ctx, agent.Name, false, cache)
 	if err != nil {
 		return roomJSON{}, err
 	}
-	newest, events := newestAny, eventsAny
-	if newestAny != nil && newestAny.Project != "" {
-		newest, events, err = s.roomNewestSession(ctx, s.backend, agent.Name, true)
+	chat := anySession
+	if anySession.info.Project != "" {
+		chat, err = s.roomSummary(ctx, agent.Name, true, cache)
 		if err != nil {
 			return roomJSON{}, err
 		}
 	}
-	if newest != nil {
-		row.LastActiveAt = newest.UpdatedAt
+	if chat.info.ID != "" {
+		row.LastActiveAt = chat.info.UpdatedAt
 		// A message at or before the clear is no longer a preview
 		// (REQ-ARC-004). An uncleared room keeps every message.
-		if last := s.roomLastMessage(*newest, events); last != nil && (state.ClearedAt == 0 || last.At > state.ClearedAt) {
+		if last := chat.last; last != nil && (state.ClearedAt == 0 || last.At > state.ClearedAt) {
 			row.LastMessage = last
 		}
 	}
@@ -694,27 +710,67 @@ func (s *Server) roomRow(ctx context.Context, agent Agent, meta map[string]agent
 		return roomJSON{}, err
 	}
 	row.Turns7d = turns
-	row.Presence = s.roomPresence(ctx, agent.Name, newestAny, eventsAny, waiting, now)
+	row.Presence = s.roomPresence(ctx, agent.Name, anySession, waiting, now)
 	return row, nil
 }
 
-// roomNewestSession returns the newest top-level session of an agent and its
-// events (API-ROOM-001). When noProject is true only no-project sessions are
-// considered. The second result is nil when the room has no session.
-func (s *Server) roomNewestSession(ctx context.Context, backend Backend, name string, noProject bool) (*core.SessionInfo, []core.SessionEvent, error) {
-	sessions, err := backend.ListAgentSessions(ctx, core.SessionFilter{Agent: name, TopLevelOnly: true, NoProject: noProject, ExcludeChannels: core.ChatHiddenChannels(), Limit: 1})
+// Keep only the newest projection per agent and scope, never the event
+// payloads. The stream loop owns the cache and drops it on disconnect.
+type roomScope struct {
+	agent     string
+	noProject bool
+}
+type roomSummary struct {
+	info             core.SessionInfo
+	active, question bool
+	last             *roomMessageJSON
+	failed           bool
+	problem          string
+	activity         string
+	since            int64
+}
+type roomCache map[roomScope]roomSummary
+
+func (s *Server) roomSummary(ctx context.Context, name string, noProject bool, cache roomCache) (roomSummary, error) {
+	key := roomScope{name, noProject}
+	sessions, err := s.backend.ListAgentSessions(ctx, core.SessionFilter{Agent: name, TopLevelOnly: true, NoProject: noProject, ExcludeChannels: core.ChatHiddenChannels(), Limit: 1})
 	if err != nil {
-		return nil, nil, err
+		return roomSummary{}, err
 	}
 	if len(sessions) == 0 {
-		return nil, nil, nil
+		delete(cache, key)
+		return roomSummary{}, nil
 	}
-	newest := sessions[0]
-	page, err := backend.Events(ctx, newest.ID, 0)
+	info := sessions[0]
+	r := roomSummary{info: info}
+	if !noProject {
+		r.active = s.backend.TurnActive(info.ID)
+		r.question = s.questions != nil && s.questions.hasOpenQuestion(info.ID)
+	}
+	if prev, ok := cache[key]; ok && info.LastSeq > 0 && prev.info == info && prev.active == r.active && prev.question == r.question {
+		return prev, nil
+	}
+	page, err := s.backend.Events(ctx, info.ID, 0)
 	if err != nil {
-		return nil, nil, err
+		return roomSummary{}, err
 	}
-	return &newest, page.Events, nil
+	if info.Project == "" {
+		r.last = s.roomLastMessage(info, page.Events)
+	}
+	if r.active && info.Status == SessionStatusRunning {
+		r.activity, r.since = runningLabel(info, page.Events)
+	}
+	if !noProject && !r.active && !r.question && info.Status != SessionStatusRunning {
+		status, preview := sessionStatusPreview(info, page.Events, false, false, false)
+		if status == SessionStatusFailed {
+			r.failed = true
+			r.problem = preview
+		}
+	}
+	if cache != nil && page.LastSeq == info.LastSeq {
+		cache[key] = r
+	}
+	return r, nil
 }
 
 // Keep the room preview in sync with CountRoomUnread. Tool preambles belong
@@ -735,8 +791,8 @@ func roomReplyText(raw json.RawMessage) string {
 // roomLastMessage returns the newest user or assistant message of a session,
 // with runtime notes hidden (API-ROOM-001).
 func (s *Server) roomLastMessage(info core.SessionInfo, events []core.SessionEvent) *roomMessageJSON {
-	var last *roomMessageJSON
-	for _, event := range events {
+	for i := len(events) - 1; i >= 0; i-- {
+		event := events[i]
 		switch event.Kind {
 		case core.KindUserMessage:
 			var payload core.UserMessage
@@ -747,16 +803,16 @@ func (s *Server) roomLastMessage(info core.SessionInfo, events []core.SessionEve
 			if text == "" {
 				continue
 			}
-			last = &roomMessageJSON{Role: "user", Agent: info.Agent, Preview: roomPreview(text), At: event.CreatedAt, SessionID: info.ID, Channel: info.Channel}
+			return &roomMessageJSON{Role: "user", Agent: info.Agent, Preview: roomPreview(text), At: event.CreatedAt, SessionID: info.ID, Channel: info.Channel}
 		case core.KindAssistantMessage:
 			text := roomReplyText(event.Payload)
 			if text == "" {
 				continue
 			}
-			last = &roomMessageJSON{Role: "assistant", Agent: info.Agent, Preview: roomPreview(text), At: event.CreatedAt, SessionID: info.ID, Channel: info.Channel}
+			return &roomMessageJSON{Role: "assistant", Agent: info.Agent, Preview: roomPreview(text), At: event.CreatedAt, SessionID: info.ID, Channel: info.Channel}
 		}
 	}
-	return last
+	return nil
 }
 
 // userMessageText returns the owner text of a user message, skipping the
@@ -923,20 +979,17 @@ func resolvePresence(f presenceFacts) presenceJSON {
 }
 
 // roomPresence gathers the facts of one room and resolves its presence.
-func (s *Server) roomPresence(ctx context.Context, name string, newest *core.SessionInfo, events []core.SessionEvent, waiting map[string]presenceJSON, now int64) presenceJSON {
+func (s *Server) roomPresence(ctx context.Context, name string, summary roomSummary, waiting map[string]presenceJSON, now int64) presenceJSON {
 	facts := presenceFacts{now: now}
 	if p, ok := waiting[name]; ok {
 		facts.waiting, facts.waitingLabel, facts.waitingSince, facts.waitingSession = true, p.Label, p.Since, p.SessionID
 	}
-	if label, since, sessionID, ok := s.roomWorking(ctx, name); ok {
+	if label, since, sessionID, ok := s.roomWorking(ctx, name, summary); ok {
 		facts.working, facts.workingLabel, facts.workingSince, facts.workingSession = true, label, since, sessionID
 	}
-	if newest != nil {
-		facts.lastActiveAt = newest.UpdatedAt
-		status, preview := deriveSessionStatusPreview(*newest, events, s.backend.TurnActive(newest.ID), s.questions != nil && s.questions.hasOpenQuestion(newest.ID))
-		if status == SessionStatusFailed {
-			facts.problem, facts.problemLabel, facts.problemSince, facts.problemSession = true, preview, newest.UpdatedAt, newest.ID
-		}
+	facts.lastActiveAt = summary.info.UpdatedAt
+	if summary.failed {
+		facts.problem, facts.problemLabel, facts.problemSince, facts.problemSession = true, summary.problem, summary.info.UpdatedAt, summary.info.ID
 	}
 	presence := resolvePresence(facts)
 	presence.Project, presence.ProjectAgent, presence.ProjectSessionID = s.presenceProject(ctx, presence.SessionID)
@@ -960,7 +1013,7 @@ func (s *Server) presenceProject(ctx context.Context, sessionID string) (project
 
 // roomWorking reports the newest running session of an agent, including child
 // sessions, with its label (REQ-ROOM-006).
-func (s *Server) roomWorking(ctx context.Context, name string) (label string, since int64, sessionID string, ok bool) {
+func (s *Server) roomWorking(ctx context.Context, name string, summary roomSummary) (label string, since int64, sessionID string, ok bool) {
 	sessions, err := s.backend.ListAgentSessions(ctx, core.SessionFilter{
 		Agent: name, ExcludeChannels: core.ChatHiddenChannels(), Limit: roomWorkingScan,
 	})
@@ -985,6 +1038,9 @@ func (s *Server) roomWorking(ctx context.Context, name string) (label string, si
 				elsewhere = &sessions[i]
 			}
 			continue
+		}
+		if info == summary.info && summary.activity != "" {
+			return summary.activity, summary.since, info.ID, true
 		}
 		label, since = s.roomRunningLabel(ctx, info)
 		return label, since, info.ID, true
@@ -1051,9 +1107,13 @@ func (s *Server) roomRunningLabel(ctx context.Context, info core.SessionInfo) (s
 	if err != nil {
 		return "Thinking", info.UpdatedAt
 	}
+	return runningLabel(info, page.Events)
+}
+
+func runningLabel(info core.SessionInfo, events []core.SessionEvent) (string, int64) {
 	finished := make(map[string]bool)
-	for i := len(page.Events) - 1; i >= 0; i-- {
-		event := page.Events[i]
+	for i := len(events) - 1; i >= 0; i-- {
+		event := events[i]
 		switch event.Kind {
 		case core.KindTurnStart, core.KindTurnEnd:
 			return "Thinking", info.UpdatedAt
@@ -1318,12 +1378,15 @@ type roomEvent struct {
 type roomHub struct {
 	s *Server
 
-	mu       sync.Mutex
-	subs     map[chan roomEvent]struct{}
-	last     map[string]string
-	interval time.Duration
-	running  bool
-	stop     chan struct{}
+	refreshMu sync.Mutex // order initial snapshots and subsequent broadcasts
+	mu        sync.Mutex
+	cache     roomCache // entries protected by refreshMu
+	changes   chan string
+	subs      map[chan roomEvent]struct{}
+	last      map[string]string
+	interval  time.Duration
+	running   bool
+	stop      chan struct{}
 }
 
 func newRoomHub(s *Server) *roomHub {
@@ -1351,9 +1414,12 @@ func (h *roomHub) setInterval(d time.Duration) {
 func (h *roomHub) subscribe(rows []roomJSON) (<-chan roomEvent, func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, row := range rows {
-		if data, err := json.Marshal(row); err == nil {
-			h.last[row.Name] = string(data)
+	if !h.running {
+		h.last = make(map[string]string)
+		for _, row := range rows {
+			if data, err := json.Marshal(row); err == nil {
+				h.last[row.Name] = string(data)
+			}
 		}
 	}
 	ch := make(chan roomEvent, roomSubscriberBuffer)
@@ -1361,7 +1427,13 @@ func (h *roomHub) subscribe(rows []roomJSON) (<-chan roomEvent, func()) {
 	if !h.running {
 		h.running = true
 		h.stop = make(chan struct{})
-		go h.loop(h.stop)
+		h.changes = make(chan string, 64)
+		h.cache = make(roomCache)
+		var sub *core.Subscription[core.SessionEvent]
+		if src, ok := h.s.backend.(roomEventSource); ok {
+			sub = src.SubscribeRoomEvents()
+		}
+		go h.loop(h.stop, h.changes, sub, h.interval, h.cache)
 	}
 	return ch, func() { h.unsubscribe(ch) }
 }
@@ -1371,45 +1443,36 @@ func (h *roomHub) subscribe(rows []roomJSON) (<-chan roomEvent, func()) {
 func (h *roomHub) unsubscribe(ch chan roomEvent) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, ok := h.subs[ch]; !ok {
-		return
-	}
+	h.removeLocked(ch)
+}
+
+func (h *roomHub) removeLocked(ch chan roomEvent) {
 	delete(h.subs, ch)
 	if len(h.subs) == 0 && h.running {
 		h.running = false
+		h.cache = nil
+		h.last = make(map[string]string)
+		h.changes = nil
 		close(h.stop)
 	}
 }
 
-// loop recomputes the rows every interval and pushes the changed ones.
-func (h *roomHub) loop(stop chan struct{}) {
-	h.mu.Lock()
-	interval := h.interval
-	h.mu.Unlock()
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-stop:
-			return
-		case <-h.s.stopping():
-			return
-		case <-ticker.C:
-			h.tick()
-		}
-	}
-}
+// tick forces a full reconciliation.
+func (h *roomHub) tick() { h.refresh(context.Background(), nil, nil, nil) }
 
-// tick computes all rows once, compares each row with the last broadcast, and
-// sends the changed ones (API-ROOM-005).
-func (h *roomHub) tick() {
-	rows, err := h.s.computeRooms(context.Background())
+func (h *roomHub) refresh(ctx context.Context, stop <-chan struct{}, selected map[string]bool, cache roomCache) {
+	h.refreshMu.Lock()
+	defer h.refreshMu.Unlock()
+	rows, err := h.s.refreshRooms(ctx, selected, cache)
 	if err != nil {
 		h.s.logger.Warn("web: rooms stream", "error", err)
 		return
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if !h.running || (stop != nil && stop != h.stop) {
+		return
+	}
 	seen := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		data, err := json.Marshal(row)
@@ -1422,6 +1485,17 @@ func (h *roomHub) tick() {
 		}
 		h.last[row.Name] = string(data)
 		h.sendLocked(roomEvent{name: "room", data: data})
+		if !h.running {
+			return
+		}
+	}
+	if selected != nil {
+		return
+	}
+	for key := range cache {
+		if !seen[key.agent] {
+			delete(cache, key)
+		}
 	}
 	for name := range h.last {
 		if !seen[name] {
@@ -1437,7 +1511,8 @@ func (h *roomHub) sendLocked(event roomEvent) {
 		select {
 		case ch <- event:
 		default:
-			delete(h.subs, ch)
+			close(ch)
+			h.removeLocked(ch)
 		}
 	}
 }
@@ -1454,7 +1529,7 @@ func (s *Server) handleRoomsStream(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
 		return
 	}
-	rows, err := s.computeRooms(r.Context())
+	rows, events, unsubscribe, err := s.roomHub.open(r.Context())
 	if err != nil {
 		s.logger.Error("web: rooms stream", "error", err)
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "internal server error")
@@ -1465,7 +1540,6 @@ func (s *Server) handleRoomsStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "keep-alive")
 
-	events, unsubscribe := s.roomHub.subscribe(rows)
 	defer unsubscribe()
 
 	w.WriteHeader(http.StatusOK)
@@ -1490,7 +1564,10 @@ func (s *Server) handleRoomsStream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			flusher.Flush()
-		case event := <-events:
+		case event, ok := <-events:
+			if !ok {
+				return
+			}
 			if err := writeSSE(w, flusher, event.name, "", json.RawMessage(event.data)); err != nil {
 				return
 			}
