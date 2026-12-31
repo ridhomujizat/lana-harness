@@ -65,7 +65,7 @@ func (s *Server) libraryRequest(w http.ResponseWriter, r *http.Request) {
 			defer func() { _ = data.Close() }()
 			w.Header().Set("Content-Type", "application/pdf")
 			w.Header().Set("Content-Disposition", "inline")
-			w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'")
+			setPDFPolicy(w)
 			http.ServeContent(w, r, "source.pdf", time.Time{}, data)
 			return
 		}

@@ -7,6 +7,11 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+### Fixed
+
+- PDF files show in the Workbench file preview and in the proof of a task again. The security policy blocked them, so the
+  preview stayed empty.
+
 ## [0.7.0-beta.10] - 2026-12-31
 
 ### Changed

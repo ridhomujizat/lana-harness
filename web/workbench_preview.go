@@ -98,6 +98,14 @@ func setPreviewHeaders(w http.ResponseWriter) {
 	h.Set("Referrer-Policy", "no-referrer")
 }
 
+// setPDFPolicy lets the web UI show a PDF response in a same-origin frame. The
+// PDF viewer of the browser does not start in a sandboxed document, so a PDF
+// gets no sandbox. It cannot run code on the origin: the caller sends a fixed
+// PDF content type with nosniff.
+func setPDFPolicy(w http.ResponseWriter) {
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'")
+}
+
 // isPreviewPath reports whether path is one of the Workbench file preview
 // routes of spec 61: the authenticated POST and the token GET. Their responses
 // carry the sandbox CSP of setPreviewHeaders (REQ-WP-006), so securityHeaders
@@ -352,6 +360,9 @@ func (s *Server) servePreviewRaw(w http.ResponseWriter, r *http.Request, path st
 	}
 	defer func() { _ = f.Close() }()
 	w.Header().Set("Content-Type", previewContentType(path, kind))
+	if kind == preview.KindPDF {
+		setPDFPolicy(w)
+	}
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 }
 

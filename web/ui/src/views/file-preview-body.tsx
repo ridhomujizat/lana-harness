@@ -14,8 +14,8 @@ import { ZoomImage, ZoomOverlay } from "./zoom-image";
 
 /* Unified rich file preview shared by Project Files, Workbench Files, and the
    terminal link preview panel. Supports images (with transparency checkerboard
-   and zoom/pan), PDFs (via same-origin Blob URL so CSP sandbox does not block
-   native PDF viewers), Word (.docx rendered safely as structured HTML), audio,
+   and zoom/pan), PDFs (the native viewer of the browser in a
+   same-origin frame), Word (.docx rendered safely as structured HTML), audio,
    video, fonts (live specimen), HTML/Markdown iframes, and a polished binary
    fallback with Download / Open actions. */
 
@@ -181,31 +181,25 @@ function ImagePreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean
 }
 
 export function PdfPreview({ data, phone }: { data: WorkbenchPreview; phone?: boolean }) {
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
 
+  /* A frame cannot report an HTTP error, so read the status first. The frame
+     then loads the URL itself: a blob: document gets the CSP of this page,
+     which stops the PDF viewer of WebKit. */
   useEffect(() => {
-    let active = true;
-    let created: string | null = null;
-    fetch(data.raw_url)
+    const controller = new AbortController();
+    fetch(data.raw_url, { signal: controller.signal })
       .then((res) => {
+        void res.body?.cancel().catch(() => undefined);
         if (!res.ok) throw new Error("HTTP " + res.status);
-        return res.blob();
-      })
-      .then((blob) => {
-        if (!active) return;
-        const typed = blob.type === "application/pdf" ? blob : new Blob([blob], { type: "application/pdf" });
-        created = URL.createObjectURL(typed);
-        setBlobUrl(created);
+        setReady(true);
       })
       .catch((err: unknown) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setError(err instanceof Error ? err.message : "Could not load PDF.");
       });
-    return () => {
-      active = false;
-      if (created) URL.revokeObjectURL(created);
-    };
+    return () => controller.abort();
   }, [data.raw_url]);
 
   if (error) {
@@ -216,7 +210,7 @@ export function PdfPreview({ data, phone }: { data: WorkbenchPreview; phone?: bo
       />
     );
   }
-  if (!blobUrl) {
+  if (!ready) {
     return (
       <div className="fp-state">
         <span>Loading PDF…</span>
@@ -232,7 +226,7 @@ export function PdfPreview({ data, phone }: { data: WorkbenchPreview; phone?: bo
         </span>
         <div className="fp-pdf-actions">
           <DesktopOpenButtons path={data.path} phone={phone} />
-          <a className="fp-action" href={blobUrl} target="_blank" rel="noopener noreferrer">
+          <a className="fp-action" href={data.raw_url} target="_blank" rel="noopener noreferrer">
             <Ic name="external-link" size={14} /> Open
           </a>
           <a className="fp-action" href={data.raw_url} download={data.name}>
@@ -240,7 +234,7 @@ export function PdfPreview({ data, phone }: { data: WorkbenchPreview; phone?: bo
           </a>
         </div>
       </div>
-      <iframe className="fp-pdf-frame" src={blobUrl} title={data.name} />
+      <iframe className="fp-pdf-frame" src={data.raw_url} title={data.name} />
     </div>
   );
 }

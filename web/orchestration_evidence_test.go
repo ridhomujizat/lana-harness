@@ -133,6 +133,9 @@ func TestAgentFilePreview(t *testing.T) {
 		if got := strings.HasPrefix(rec.Header().Get("Content-Disposition"), "inline"); got != inline || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("%q opens in the browser: %v", media, got)
 		}
+		if got := rec.Header().Get("Content-Security-Policy"); (got == pdfPolicy) != (media == "application/pdf") {
+			t.Errorf("%q policy = %q", media, got)
+		}
 	}
 }
 

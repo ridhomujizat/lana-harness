@@ -574,6 +574,28 @@ func TestWorkbenchPreviewGETRawAndHeaders(t *testing.T) {
 	}
 }
 
+const pdfPolicy = "default-src 'none'; frame-ancestors 'self'"
+
+// The PDF viewer of the browser does not start in a sandboxed document.
+func TestWorkbenchPreviewGETPDFHasNoSandbox(t *testing.T) {
+	s, cookie, csrf, root := newPreviewServer(t)
+	cwd := filepath.Join(root, "proj")
+	writePreviewFile(t, filepath.Join(cwd, "report.pdf"), "%PDF-1.4\n")
+	setPreviewSession(s, "s1", cwd)
+
+	resp, _ := previewPOSTToken(t, s, cookie, csrf, `{"session":"s1","link":"report.pdf"}`)
+	rr := previewGET(s, resp.RawURL)
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "application/pdf" {
+		t.Fatalf("status = %d, headers = %v", rr.Code, rr.Header())
+	}
+	if got := rr.Header().Values("Content-Security-Policy"); len(got) != 1 || got[0] != pdfPolicy {
+		t.Fatalf("Content-Security-Policy = %q", got)
+	}
+	if got := rr.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q", got)
+	}
+}
+
 func TestWorkbenchPreviewGETView(t *testing.T) {
 	s, cookie, csrf, root := newPreviewServer(t)
 	cwd := filepath.Join(root, "proj")
