@@ -7,6 +7,13 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+## [0.7.0-beta.12] - 2026-12-31
+
+### Changed
+
+- Workbench: an idle pane costs less. Lana reads a chat transcript only after it changes, reuses the terminal screen it
+  already has, and redraws only the terminals on screen when the window comes back.
+
 ## [0.7.0-beta.11] - 2026-12-31
 
 ### Fixed

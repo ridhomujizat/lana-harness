@@ -3,6 +3,7 @@
 # Usage: .github/test-shards.sh <package directory> <shards>
 # internal/orchestration needs this: in one process it takes longer than the
 # 10 minutes that go test allows on the macOS runner.
+# The race detector is on. Set RACE to an empty value to turn it off.
 set -euo pipefail
 
 pkg="$1"
@@ -10,7 +11,8 @@ shards="$2"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-CGO_ENABLED=1 go test -race -c -o "$tmp/tests" "./$pkg"
+# shellcheck disable=SC2086 # an empty RACE must add no argument
+CGO_ENABLED=1 go test ${RACE--race} -c -o "$tmp/tests" "./$pkg"
 cd "$pkg"
 "$tmp/tests" -test.list . >"$tmp/all"
 [ -s "$tmp/all" ] || { echo "no tests in $pkg" >&2; exit 1; }

@@ -70,6 +70,10 @@ type Mirror struct {
 	emu    *vt.SafeEmulator
 	closed bool
 
+	// Reuse immutable rows across polls until terminal output or a resize.
+	lines []string
+	marks [][]bool
+
 	// carry holds a trailing piece of a Write that may be the head of an OSC
 	// 7701 or 7702 marker split across two chunks, so it is prepended to the
 	// next Write instead of being fed to the emulator as ordinary bytes.
@@ -107,6 +111,7 @@ func (m *Mirror) Write(p []byte) (int, error) {
 	if m.closed {
 		return 0, nil
 	}
+	m.lines, m.marks = nil, nil
 	buf := p
 	if len(m.carry) > 0 {
 		buf = append(append([]byte(nil), m.carry...), p...)
@@ -241,10 +246,11 @@ func (m *Mirror) Resize(cols, rows int) {
 	if m.closed {
 		return
 	}
+	m.lines, m.marks = nil, nil
 	m.emu.Resize(cols, rows)
 }
 
-// Lines returns the visible screen rows, right-trimmed of spaces.
+// Lines returns the read-only visible screen rows, right-trimmed of spaces.
 func (m *Mirror) Lines() []string {
 	lines, _ := m.Snapshot()
 	return lines
@@ -255,9 +261,14 @@ func (m *Mirror) Lines() []string {
 // of lines[row] sits in a cell drawn with a non-default background or in reverse
 // video. The parser uses the marks to tell which chip of a question dialog is
 // active (spec 71 REQ-WC-021). Lines returns only the strings.
+// The returned slices are shared and must not be modified. They remain
+// valid after subsequent writes and resizes.
 func (m *Mirror) Snapshot() (lines []string, marked [][]bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.lines != nil {
+		return m.lines, m.marks
+	}
 	h, w := m.emu.Height(), m.emu.Width()
 	lines = make([]string, 0, h)
 	marked = make([][]bool, 0, h)
@@ -266,6 +277,7 @@ func (m *Mirror) Snapshot() (lines []string, marked [][]bool) {
 		lines = append(lines, line)
 		marked = append(marked, marks)
 	}
+	m.lines, m.marks = lines, marked
 	return lines, marked
 }
 

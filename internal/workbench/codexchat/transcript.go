@@ -216,6 +216,10 @@ func (t *Transcript) Poll() ([]claudechat.Item, bool, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	if claudechat.AtTranscriptEnd(t.path, t.offset, t.lastInfo) {
+		return nil, false, nil
+	}
+
 	f, err := os.Open(t.path)
 	if err != nil {
 		if os.IsNotExist(err) {

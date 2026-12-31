@@ -76,8 +76,8 @@ const fake = vi.hoisted(() => {
     clear() {}
     scrollToBottom() {}
     scrollLines() {}
-    refresh() {}
-    clearTextureAtlas() {}
+    refresh = vi.fn();
+    clearTextureAtlas = vi.fn();
     reset() {
       this.resets++;
     }
@@ -176,6 +176,29 @@ afterEach(() => {
 });
 
 describe("terminal cache lifetime", () => {
+  it("rebuilds visible glyphs once on return and skips detached terminals", () => {
+    vi.useFakeTimers();
+    try {
+      const entry = getOrCreate(init("visible"));
+      Object.defineProperties(entry.host, { clientWidth: { value: 800 }, clientHeight: { value: 600 } });
+      entry.attach(document.createElement("div"));
+      const term = fake.terminals[0]!;
+      expect(term.refresh).toHaveBeenCalledWith(0, 23);
+      expect(term.clearTextureAtlas).not.toHaveBeenCalled();
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      vi.advanceTimersByTime(32);
+      expect(term.clearTextureAtlas).toHaveBeenCalledOnce();
+      window.dispatchEvent(new Event("focus"));
+      entry.detach();
+      window.dispatchEvent(new Event("focus"));
+      vi.advanceTimersByTime(32);
+      expect(term.clearTextureAtlas).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps one terminal and one socket across a remount", () => {
     const first = mount("s1");
     expect(fake.terminals).toHaveLength(1);

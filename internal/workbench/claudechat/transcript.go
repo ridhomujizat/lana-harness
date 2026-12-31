@@ -129,6 +129,17 @@ func ReadSubagentMeta(path string) (SubagentMeta, bool) {
 	return m, true
 }
 
+// AtTranscriptEnd skips opening and buffering an unchanged transcript.
+// A partial line leaves the offset before EOF. Readers tracking replacement
+// pass the previous file info so an equally sized new file is still read.
+func AtTranscriptEnd(path string, offset int64, previous os.FileInfo) bool {
+	if offset == 0 {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Size() == offset && (previous == nil || os.SameFile(previous, info))
+}
+
 // Poll reads everything appended since the last call and returns the items that
 // are new or changed, in transcript order. A partial last line (no trailing
 // newline) is left for the next call. A missing file is not an error: Poll
@@ -136,6 +147,10 @@ func ReadSubagentMeta(path string) (SubagentMeta, bool) {
 func (t *Transcript) Poll() ([]Item, bool, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
+	if AtTranscriptEnd(t.path, t.offset, nil) {
+		return nil, false, nil
+	}
 
 	f, err := os.Open(t.path)
 	if err != nil {
