@@ -302,3 +302,25 @@ describe("composer tray", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
+
+it("pauses job polling in a hidden tab and refreshes on return", async () => {
+  vi.useFakeTimers();
+  vi.mocked(listSessionJobs).mockResolvedValue([makeJob()]);
+  const hidden = vi.spyOn(document, "hidden", "get");
+  try {
+    const { rerender } = render(<ComposerTray sessionId="s1" />);
+    await act(async () => {});
+    expect(listSessionJobs).toHaveBeenCalledTimes(1);
+    hidden.mockReturnValue(true);
+    fireEvent(document, new Event("visibilitychange"));
+    rerender(<ComposerTray sessionId="s1" refreshKey={1} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    expect(listSessionJobs).toHaveBeenCalledTimes(1);
+    hidden.mockReturnValue(false);
+    fireEvent(document, new Event("visibilitychange"));
+    await act(async () => {});
+    expect(listSessionJobs).toHaveBeenCalledTimes(2);
+  } finally {
+    hidden.mockRestore();
+  }
+});

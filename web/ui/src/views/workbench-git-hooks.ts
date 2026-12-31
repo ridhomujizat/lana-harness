@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useVisibleActivity } from "../lib/use-visible-activity";
 import { errorMessage } from "../api/client";
 import { getGitStatus, isGitInfo, resolveGitDirs, type GitResolved, type GitScope, type GitStatus } from "../api/workbench-git";
 import { useWbDevice, wbKey } from "./workbench-device";
@@ -28,7 +29,9 @@ export function useGitResolve(dirs: string[], on?: { device?: string }): { map: 
   const key = Array.from(new Set(dirs.filter(Boolean))).sort().join("\n");
   const [nonce, setNonce] = useState(0);
   const [failed, setFailed] = useState(false);
+  const visible = useVisibleActivity(!!key);
   useEffect(() => {
+    if (!visible) return;
     const list = key ? key.split("\n") : [];
     const now = Date.now();
     const stale = list.filter((d) => {
@@ -59,12 +62,13 @@ export function useGitResolve(dirs: string[], on?: { device?: string }): { map: 
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [device, key, nonce]);
+  }, [device, key, nonce, visible]);
   /* Re-resolve on a timer so branch switches inside a session show up. */
   useEffect(() => {
+    if (!visible) return;
     const timer = window.setInterval(() => setNonce((n) => n + 1), RESOLVE_TTL_MS);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [visible]);
   const map: Record<string, GitResolved> = {};
   const list = key ? key.split("\n") : [];
   for (const d of list) {

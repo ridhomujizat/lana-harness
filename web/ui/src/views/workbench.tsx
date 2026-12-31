@@ -1906,6 +1906,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
   const [soundOn, setSoundOn] = useState(soundEnabled);
   useEffect(() => {
     /* Browsers allow audio only after a gesture: unlock on the first one. */
+    if (!soundOn) return;
     const unlock = () => unlockAudio();
     window.addEventListener("pointerdown", unlock);
     window.addEventListener("keydown", unlock);
@@ -1913,7 +1914,7 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
       window.removeEventListener("pointerdown", unlock);
       window.removeEventListener("keydown", unlock);
     };
-  }, []);
+  }, [soundOn]);
   const setError = (message: string, on: WorkbenchStore = store) => on.setError(message);
   /* A preview that could not open (spec 61 REQ-WP-011): a notice with a close
      button, not the load error's Retry; it also goes away on its own. */
