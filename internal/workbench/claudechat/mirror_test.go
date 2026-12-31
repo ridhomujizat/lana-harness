@@ -377,3 +377,31 @@ func TestMirrorConcurrentAccess(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+func BenchmarkMirrorIdleSnapshot(b *testing.B) {
+	m := NewMirror(160, 48)
+	defer m.Close()
+	_, _ = m.Write([]byte(strings.Repeat("terminal output\r\n", 40)))
+	m.Snapshot()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m.Snapshot()
+	}
+}
+
+func TestMirrorSnapshotAfterWriteAndResize(t *testing.T) {
+	m := NewMirror(20, 3)
+	defer m.Close()
+	_, _ = m.Write([]byte("a"))
+	before, marks := m.Snapshot()
+	_, _ = m.Write([]byte("\r\x1b[7mb"))
+	after, next := m.Snapshot()
+	if before[0] != "a" || marks[0][0] || after[0] != "b" || !next[0][0] {
+		t.Fatalf("snapshots before %q %v, after %q %v", before, marks, after, next)
+	}
+	m.Resize(20, 5)
+	if got := len(m.Lines()); got != 5 {
+		t.Fatalf("height after resize = %d, want 5", got)
+	}
+}

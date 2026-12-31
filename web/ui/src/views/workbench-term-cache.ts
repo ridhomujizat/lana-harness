@@ -293,13 +293,28 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
      WebKit can lose or corrupt (sleep, a hidden tab, GPU pressure); the screen
      then shows rows with missing characters until the atlas is rebuilt. */
   const repaint = () => {
-    if (disposed || !opened) return;
+    if (disposed || !shown || document.hidden) return;
     try {
       term.clearTextureAtlas();
     } catch {
       /* Not open yet. */
     }
     term.refresh(0, Math.max(0, term.rows - 1));
+  };
+
+  /* WebKit can send both visibilitychange and focus before the next frame.
+     Rebuild the atlas once, and only for panes that are still on screen. */
+  let repaintFrame: number | undefined;
+  const scheduleRepaint = () => {
+    if (!shown || document.hidden || repaintFrame !== undefined) return;
+    repaintFrame = window.requestAnimationFrame(() => {
+      repaintFrame = undefined;
+      repaint();
+    });
+  };
+  const cancelRepaint = () => {
+    if (repaintFrame !== undefined) window.cancelAnimationFrame(repaintFrame);
+    repaintFrame = undefined;
   };
 
   const updateHostClass = () => {
@@ -581,6 +596,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
   const hide = () => {
     const active = term.buffer.active;
     wasAtBottom = active.viewportY >= active.baseY;
+    cancelRepaint();
     disposeWebgl();
   };
   const show = () => {
@@ -592,7 +608,9 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
       const size = sessionSize;
       if (size) follow(size.cols, size.rows);
     }
-    repaint();
+    /* The new renderer already has fresh GPU textures. Keep the glyph
+       atlas shared with other panes instead of clearing it on every mount. */
+    term.refresh(0, Math.max(0, term.rows - 1));
     if (wasAtBottom) term.scrollToBottom();
   };
   const refreshShown = () => {
@@ -677,10 +695,10 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
   };
   const windowFocus = () => {
     if (!owner && shown) claim();
-    repaint();
+    scheduleRepaint();
   };
   const visibility = () => {
-    if (document.visibilityState === "visible") repaint();
+    if (document.visibilityState === "visible") scheduleRepaint();
   };
   document.addEventListener("visibilitychange", visibility);
   /* ⌘K (Workbench shortcuts): clear this terminal's screen and scrollback. */
@@ -837,6 +855,7 @@ function createEntry(init: TermCacheInit): TermCacheEntry {
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    cancelRepaint();
     dragHover.end();
     clearTimeout(retryTimer);
     clearTimeout(resizeTimer);
