@@ -25,6 +25,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/agent/titles"
 	"github.com/ridhomujizat/lana-harness/config"
 	"github.com/ridhomujizat/lana-harness/core"
+	"github.com/ridhomujizat/lana-harness/internal/agentcontrol"
 	"github.com/ridhomujizat/lana-harness/internal/agenthome"
 	"github.com/ridhomujizat/lana-harness/internal/attach"
 	"github.com/ridhomujizat/lana-harness/internal/calendar"
@@ -344,6 +345,17 @@ type Runtime struct {
 	titles *titles.Service
 	// notify holds the notification bus and its feeders (spec #42).
 	notify notifyState
+	// agentControl owns the Workbench coding agents a Lana agent starts
+	// (spec 101). Nil when the runtime has no home folder.
+	agentControl *agentcontrol.Service
+	// agentNotices is the saved notice layer of agentControl (T-006).
+	agentNotices *agentcontrol.Notices
+	// agentControlCore is the swappable Workbench core port of agentControl.
+	agentControlCore *agentControlCoreSwitch
+	// agentControlOnce makes StartAgentControl run at most once.
+	agentControlOnce sync.Once
+	// agentControlCancel stops the notice watcher loop.
+	agentControlCancel context.CancelFunc
 }
 
 // Jobs returns the runtime's background-job registry (REQ-JOB-018,
@@ -641,6 +653,8 @@ func New(ctx context.Context, opts Options, options ...Option) (*Runtime, error)
 	rt.registerUsageStatsTool()
 	// Spec 99: durable project and standalone Workbench task orchestration.
 	rt.initOrchestration()
+	// Spec 101: coding agents controlled by this Lana agent.
+	rt.initAgentControl()
 	// REQ-TB-001, REQ-TB-004: one toolbox service per runtime, over
 	// <LANA_HOME>/tools, with the secret store as its env resolver. The
 	// installed commands are registered at once and refreshed on every change.
@@ -1357,6 +1371,9 @@ func (rt *Runtime) Close() error {
 	}
 	if rt.orchestration != nil {
 		rt.orchestration.Close()
+	}
+	if rt.agentControlCancel != nil {
+		rt.agentControlCancel()
 	}
 	if rt.workflows != nil {
 		rt.workflows.Close()

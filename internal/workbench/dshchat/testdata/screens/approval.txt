@@ -1,0 +1,5 @@
+Permission requested: bash
+  input: go test ./...
+  1. Allow once
+  2. Reject
+[dsh] permission wait

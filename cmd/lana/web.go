@@ -1275,6 +1275,7 @@ func settingsFromConfig(cfg core.Config) web.ConfigSettings {
 			APIKeyEnv:       agent.APIKeyEnv,
 			Binary:          agent.Binary,
 			AllowScheduled:  agent.AllowScheduled,
+			Workbench:       workbenchSettingsView(agent.Workbench),
 		}
 	}
 	for _, route := range cfg.Routes {
@@ -1305,6 +1306,17 @@ func settingsFromConfig(cfg core.Config) web.ConfigSettings {
 		})
 	}
 	return settings
+}
+
+// workbenchSettingsView returns the workbench object of GET /v1/config
+// (API-WBA-001), with the defaults filled in and the lists copied.
+func workbenchSettingsView(wb *core.WorkbenchConfig) *core.WorkbenchConfig {
+	var value core.WorkbenchConfig
+	if wb != nil {
+		value = *wb
+	}
+	normalized := value.Normalized()
+	return &normalized
 }
 
 func copyStrings(values map[string]string) map[string]string {
@@ -1413,6 +1425,9 @@ func (b *webBackend) Send(ctx context.Context, id, text string, attachments []st
 	root := b.root
 	if root == nil {
 		root = context.Background()
+	}
+	if core.IsLockedOwnerMessage(ctx) {
+		root = core.WithLockedOwnerMessage(root)
 	}
 	beforeSeq := info.LastSeq
 	b.mu.Unlock()

@@ -334,6 +334,184 @@ type AgentConfig struct {
 	// AllowScheduled lets calendar items and workflow nodes run the agent's
 	// Claude Code targets (REQ-CCT-008). The default is false.
 	AllowScheduled bool `toml:"allow_scheduled"`
+	// Workbench is the [agents.<name>.workbench] configuration (spec 101,
+	// API-WBA-001). config.Load fills the defaults; nil means the table was
+	// absent before defaults were applied.
+	Workbench *WorkbenchConfig `toml:"workbench"`
+}
+
+// Workbench settings of an agent (spec 101, API-WBA-001).
+const (
+	WorkbenchAnswersLight     = "light"
+	WorkbenchAnswersFullAuto  = "full_auto"
+	WorkbenchDefaultMaxAgents = 3
+	WorkbenchMinMaxAgents     = 1
+	WorkbenchMaxMaxAgents     = 10
+)
+
+// Coding agent IDs allowed in [agents.<name>.workbench.agents] (API-WBA-001).
+const (
+	WorkbenchAgentClaudeCode  = "claude-code"
+	WorkbenchAgentCodex       = "codex"
+	WorkbenchAgentAntigravity = "antigravity"
+	WorkbenchAgentCommandCode = "command-code"
+	WorkbenchAgentOMP         = "omp"
+	WorkbenchAgentDSH         = "dsh"
+)
+
+var workbenchAgentIDs = []string{
+	WorkbenchAgentClaudeCode,
+	WorkbenchAgentCodex,
+	WorkbenchAgentAntigravity,
+	WorkbenchAgentCommandCode,
+	WorkbenchAgentOMP,
+	WorkbenchAgentDSH,
+}
+
+// WorkbenchConfig is the [agents.<name>.workbench] table.
+type WorkbenchConfig struct {
+	Enabled   bool                   `toml:"enabled" json:"enabled"`
+	MaxAgents int                    `toml:"max_agents" json:"max_agents"`
+	Answers   string                 `toml:"answers" json:"answers"`
+	Folders   []string               `toml:"folders" json:"folders"`
+	Agents    []WorkbenchAgentConfig `toml:"agents" json:"agents"`
+}
+
+// WorkbenchAgentConfig is one [[agents.<name>.workbench.agents]] row.
+type WorkbenchAgentConfig struct {
+	ID         string `toml:"id" json:"id"`
+	Account    string `toml:"account" json:"account"`
+	Model      string `toml:"model" json:"model"`
+	Permission string `toml:"permission" json:"permission"`
+}
+
+// WorkbenchPermission is one permission mode of a coding agent. Default marks
+// the mode a newly allowed coding agent starts with, and NeedsFullAuto marks a
+// mode that never asks and is allowed only with answers = "full_auto".
+type WorkbenchPermission struct {
+	ID            string
+	Label         string
+	NeedsFullAuto bool
+	Default       bool
+}
+
+var workbenchPermissions = map[string][]WorkbenchPermission{
+	WorkbenchAgentClaudeCode: {
+		{ID: "ask", Label: "Ask", Default: true},
+		{ID: "accept-edits", Label: "Accept edits"},
+		{ID: "plan", Label: "Plan"},
+		{ID: "auto", Label: "Auto", NeedsFullAuto: true},
+		{ID: "bypass", Label: "Never ask", NeedsFullAuto: true},
+	},
+	WorkbenchAgentCodex: {
+		{ID: "workspace", Label: "Workspace, ask", Default: true},
+		{ID: "read-only", Label: "Read only"},
+		{ID: "workspace-never", Label: "Workspace, never ask", NeedsFullAuto: true},
+		{ID: "bypass", Label: "Never ask", NeedsFullAuto: true},
+	},
+	WorkbenchAgentAntigravity: {
+		{ID: "accept-edits", Label: "Accept edits", Default: true},
+		{ID: "plan", Label: "Plan"},
+		{ID: "auto", Label: "Auto", NeedsFullAuto: true},
+		{ID: "bypass", Label: "Never ask", NeedsFullAuto: true},
+	},
+	WorkbenchAgentCommandCode: {
+		{ID: "ask", Label: "Ask", Default: true},
+		{ID: "accept-edits", Label: "Accept edits"},
+		{ID: "plan", Label: "Plan"},
+		{ID: "dont-ask", Label: "Don't ask", NeedsFullAuto: true},
+		{ID: "yolo", Label: "Never ask", NeedsFullAuto: true},
+	},
+	WorkbenchAgentOMP: {
+		{ID: "ask-to-run", Label: "Ask to run", Default: true},
+		{ID: "ask", Label: "Ask"},
+		{ID: "yolo", Label: "Never ask", NeedsFullAuto: true},
+	},
+	WorkbenchAgentDSH: {
+		{ID: "ask", Label: "Ask", Default: true},
+	},
+}
+
+// DefaultWorkbenchConfig returns the workbench defaults of API-WBA-001: off,
+// 3 coding agents at once, light requests only, no folders, no agents.
+func DefaultWorkbenchConfig() WorkbenchConfig {
+	return WorkbenchConfig{
+		MaxAgents: WorkbenchDefaultMaxAgents,
+		Answers:   WorkbenchAnswersLight,
+		Folders:   []string{},
+		Agents:    []WorkbenchAgentConfig{},
+	}
+}
+
+// Normalized returns a copy with the defaults filled in and non-nil lists.
+func (w WorkbenchConfig) Normalized() WorkbenchConfig {
+	if w.MaxAgents == 0 {
+		w.MaxAgents = WorkbenchDefaultMaxAgents
+	}
+	if w.Answers == "" {
+		w.Answers = WorkbenchAnswersLight
+	}
+	w.Folders = append([]string{}, w.Folders...)
+	w.Agents = append([]WorkbenchAgentConfig{}, w.Agents...)
+	return w
+}
+
+// WorkbenchAgentIDs returns the allowed coding agent IDs in table order.
+func WorkbenchAgentIDs() []string {
+	return append([]string{}, workbenchAgentIDs...)
+}
+
+// ValidWorkbenchAgentID reports whether id is one of the six coding agents.
+func ValidWorkbenchAgentID(id string) bool {
+	for _, item := range workbenchAgentIDs {
+		if item == id {
+			return true
+		}
+	}
+	return false
+}
+
+// WorkbenchPermissionsFor returns the permission modes of one coding agent.
+func WorkbenchPermissionsFor(agent string) []WorkbenchPermission {
+	return append([]WorkbenchPermission{}, workbenchPermissions[agent]...)
+}
+
+// WorkbenchPermissionDefault returns the default permission mode of agent.
+func WorkbenchPermissionDefault(agent string) string {
+	for _, item := range workbenchPermissions[agent] {
+		if item.Default {
+			return item.ID
+		}
+	}
+	return ""
+}
+
+// ValidWorkbenchPermission reports whether permission is a mode of agent.
+func ValidWorkbenchPermission(agent, permission string) bool {
+	for _, item := range workbenchPermissions[agent] {
+		if item.ID == permission {
+			return true
+		}
+	}
+	return false
+}
+
+// WorkbenchPermissionNeverAsks reports whether permission is a never-ask mode
+// of agent, allowed only with answers = "full_auto".
+func WorkbenchPermissionNeverAsks(agent, permission string) bool {
+	for _, item := range workbenchPermissions[agent] {
+		if item.ID == permission {
+			return item.NeedsFullAuto
+		}
+	}
+	return false
+}
+
+// WorkbenchAccountFixed reports whether the coding agent has no account to
+// choose, so its account value must be "". Command Code uses its own sign-in
+// and dsh its API key.
+func WorkbenchAccountFixed(agent string) bool {
+	return agent == WorkbenchAgentCommandCode || agent == WorkbenchAgentDSH
 }
 
 // DefaultContextFiles is the context file list of an agent whose context_files

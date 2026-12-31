@@ -58,6 +58,9 @@ type Screen struct {
 	InputEmpty        bool               // the chat input holds no typed text
 	Input             string             // typed input text ("" when empty or a placeholder)
 	Command           string             // command of an open approval dialog, after "$ "
+	ToolName          string             // file tool named by a file permission dialog
+	Path              string             // target path of a file permission dialog
+	CutOff            bool               // the command or path text is cut off on screen
 	Dialog            *claudechat.Dialog // open approval or numbered dialog, or nil
 	Question          *Question          // question tool prompt (pending or open), or nil
 	Picker            *ModelPicker       // open "/model" model picker, or nil
@@ -85,7 +88,9 @@ func ParseScreen(lines []string) Screen {
 	s.Mode = parseScreenMode(lines)
 	s.Working, s.Status = parseWorking(lines)
 
-	if p, ok := ParseModelPicker(lines); ok {
+	if d, cmd, cut, ok := parseApprovalDialogAsk(lines); ok {
+		s.Dialog, s.Command, s.CutOff = d, cmd, cut
+	} else if p, ok := ParseModelPicker(lines); ok {
 		s.Picker = &p
 	} else if p, ok := ParseEffortPicker(lines); ok {
 		s.EffortPicker = &p
@@ -97,7 +102,7 @@ func ParseScreen(lines []string) Screen {
 		s.Question = &q
 		s.Dialog = q.Dialog()
 	} else {
-		s.Dialog, s.Command = parseDialog(lines)
+		s.Dialog = parseNumberedDialog(lines)
 	}
 
 	if !s.Working && s.Dialog == nil && s.Picker == nil && s.EffortPicker == nil && s.PermissionsPicker == nil && !s.FullAccessConfirm {
@@ -211,55 +216,118 @@ func parseTextInput(lines []string) (text string, empty bool, found bool) {
 	return "", true, false
 }
 
-// parseDialog finds an open approval dialog or another numbered list and
-// returns the answer command of an approval.
-func parseDialog(lines []string) (*claudechat.Dialog, string) {
-	if d, command, ok := parseApprovalDialog(lines); ok {
-		return d, command
+// parseApprovalDialogAsk reads Codex's "Would you like to …?" command approval:
+// the bottom footer and option block (matched by real approval option labels
+// from the bottom), the outer heading above the command, the Environment/Reason
+// metadata, and every row from "$ " to the first option. Any unexplained or
+// scrolled-off row marks the ask cut off.
+func parseApprovalDialogAsk(lines []string) (*claudechat.Dialog, string, bool, bool) {
+	footer := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		t := strings.TrimSpace(lines[i])
+		if t == "" {
+			continue
+		}
+		if strings.Contains(lines[i], approvalFooter) {
+			footer = i
+		}
+		break
 	}
-	return parseNumberedDialog(lines), ""
-}
+	limit := len(lines)
+	if footer >= 0 {
+		limit = footer
+	}
 
-// parseApprovalDialog reads Codex's "Would you like to …?" command approval:
-// the heading, the Environment/Reason/command lines and the numbered options.
-func parseApprovalDialog(lines []string) (*claudechat.Dialog, string, bool) {
+	opts, first := findCodexApprovalOptions(lines, limit)
+	if len(opts) == 0 {
+		return nil, "", false, false
+	}
+
+	// Locate the outer approval heading above the bottom option block, after any
+	// earlier chat prompt in scrollback so a "$ " command that echoes another
+	// "Would you like to …?" question never moves the heading down.
+	minIdx := 0
+	for i := first - 1; i >= 0; i-- {
+		lt := strings.TrimLeft(lines[i], " \t")
+		if !strings.HasPrefix(lt, promptMarker) {
+			continue
+		}
+		rest := strings.TrimLeft(lt[len(promptMarker):], " \t")
+		if numberedRowRE.MatchString(rest) {
+			continue
+		}
+		minIdx = i + 1
+		break
+	}
 	heading := -1
-	for i, line := range lines {
-		t := strings.TrimSpace(line)
+	for i := minIdx; i < first; i++ {
+		t := strings.TrimSpace(lines[i])
 		if strings.HasPrefix(t, approvalHeadingPrefix) && strings.HasSuffix(t, "?") {
 			heading = i
 			break
 		}
 	}
 	if heading < 0 {
-		return nil, "", false
-	}
-
-	limit := len(lines)
-	for i := len(lines) - 1; i > heading; i-- {
-		if strings.Contains(lines[i], approvalFooter) {
-			limit = i
-			break
+		if footer < 0 {
+			return nil, "", false, false
 		}
-	}
-
-	opts, first := collectOptions(lines, heading+1, limit)
-	if len(opts) == 0 {
-		return nil, "", false
+		// The bottom footer and approval options are visible, so an approval ask
+		// is open whose heading scrolled off the top of the screen.
+		var body []string
+		for i := minIdx; i < first; i++ {
+			if t := strings.TrimSpace(lines[i]); t != "" {
+				body = append(body, t)
+			}
+		}
+		if body == nil {
+			body = []string{}
+		}
+		return &claudechat.Dialog{
+			Kind:    "permission",
+			Title:   "Would you like to run the following command?",
+			Lines:   body,
+			Options: opts,
+		}, strings.Join(body, "\n"), true, true
 	}
 
 	var body []string
-	command := ""
+	var cmdParts []string
+	collecting := false
+	inReason := false
+	unexplained := footer < 0
 	for i := heading + 1; i < first; i++ {
 		t := strings.TrimSpace(lines[i])
 		if t == "" {
+			inReason = false
 			continue
 		}
 		body = append(body, t)
-		if command == "" && strings.HasPrefix(t, "$ ") {
-			command = strings.TrimSpace(strings.TrimPrefix(t, "$"))
+		if !collecting && (t == "$" || strings.HasPrefix(t, "$ ")) {
+			collecting = true
+			inReason = false
+			part := strings.TrimSpace(strings.TrimPrefix(t, "$"))
+			if part != "" {
+				cmdParts = append(cmdParts, part)
+			}
+			continue
+		}
+		if collecting {
+			cmdParts = append(cmdParts, t)
+			continue
+		}
+		switch {
+		case strings.HasPrefix(t, "Environment:"):
+			inReason = false
+		case strings.HasPrefix(t, "Reason:"):
+			inReason = true
+		case inReason:
+			// Wrapped continuation of the Reason paragraph.
+		default:
+			unexplained = true
 		}
 	}
+	command := strings.Join(cmdParts, "\n")
+	cutOff := unexplained || !collecting || strings.TrimSpace(command) == "" || claudechat.CutOffText(command)
 	if body == nil {
 		body = []string{} // JSON [] rather than null: the web views read an array
 	}
@@ -268,7 +336,104 @@ func parseApprovalDialog(lines []string) (*claudechat.Dialog, string, bool) {
 		Title:   strings.TrimSpace(lines[heading]),
 		Lines:   body,
 		Options: opts,
-	}, command, true
+	}, command, cutOff, true
+}
+
+// findCodexApprovalOptions finds Codex's trailing numbered approval option
+// block (1..N, N >= 2) directly above limit, matched by real approval labels so
+// numbered lines inside the command stay part of the command.
+func findCodexApprovalOptions(lines []string, limit int) ([]claudechat.DialogOption, int) {
+	end := limit
+	for end > 0 && strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+	if end <= 0 {
+		return nil, -1
+	}
+	type item struct {
+		idx      int
+		num      int
+		key      string
+		label    string
+		selected bool
+	}
+	var rev []item
+	var pendingCont []string
+	selectedCount := 0
+	for i := end - 1; i >= 0; i-- {
+		line := lines[i]
+		t := strings.TrimSpace(line)
+		if t == "" {
+			break
+		}
+		key, text, selected, ok := parseNumberedRow(line)
+		if !ok {
+			if len(line) > 0 && (line[0] == ' ' || line[0] == '\t') {
+				pendingCont = append([]string{t}, pendingCont...)
+				continue
+			}
+			break
+		}
+		num := 0
+		for k := 0; k < len(key); k++ {
+			num = num*10 + int(key[k]-'0')
+		}
+		if num < 1 {
+			break
+		}
+		if len(rev) > 0 && num != rev[len(rev)-1].num-1 {
+			break
+		}
+		if len(pendingCont) > 0 {
+			text = strings.TrimSpace(text + " " + strings.Join(pendingCont, " "))
+			pendingCont = nil
+		}
+		isLast := len(rev) == 0
+		if !isCodexApprovalOptionLabel(text, num == 1, isLast) {
+			break
+		}
+		if selected {
+			selectedCount++
+			if selectedCount > 1 {
+				break
+			}
+		}
+		rev = append(rev, item{idx: i, num: num, key: key, label: text, selected: selected})
+		if num == 1 {
+			break
+		}
+	}
+	if len(rev) < 2 || rev[len(rev)-1].num != 1 {
+		return nil, -1
+	}
+	opts := make([]claudechat.DialogOption, 0, len(rev))
+	anySelected := false
+	for i := len(rev) - 1; i >= 0; i-- {
+		it := rev[i]
+		opts = append(opts, claudechat.DialogOption{
+			Key:      it.key,
+			Label:    it.label,
+			Selected: it.selected,
+		})
+		anySelected = anySelected || it.selected
+	}
+	if !anySelected {
+		opts[0].Selected = true
+	}
+	return opts, rev[len(rev)-1].idx
+}
+
+func isCodexApprovalOptionLabel(label string, isFirst, isLast bool) bool {
+	lower := strings.ToLower(strings.TrimSpace(label))
+	if isLast {
+		return strings.HasPrefix(lower, "no") || strings.HasPrefix(lower, "deny") ||
+			strings.HasPrefix(lower, "reject") || strings.HasPrefix(lower, "cancel")
+	}
+	if isFirst {
+		return strings.HasPrefix(lower, "yes") || strings.HasPrefix(lower, "allow") || strings.HasPrefix(lower, "approve")
+	}
+	return strings.HasPrefix(lower, "yes") || strings.HasPrefix(lower, "always") ||
+		strings.HasPrefix(lower, "allow") || strings.HasPrefix(lower, "approve")
 }
 
 // parseNumberedDialog reads any other numbered list whose footer names both

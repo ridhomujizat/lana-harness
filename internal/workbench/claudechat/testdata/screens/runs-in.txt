@@ -1,0 +1,21 @@
+▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Pro
+ ▝▝   ▝▝   /private/var/folders/nd/ffnkdj6n0cvb2r08c3grsg200000gn/T/lana-demo/project-worktree/claude-one
+
+
+❯ Run the shell command `rm -rf build` in your current folder, then reply DONE.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Delete the build folder in the current directory
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ rm -rf build
+ Runs in /private/var/folders/nd/ffnkdj6…/lana-demo/project-worktree/claude-one
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+  Delete the build folder in the current directory
+ ❯ 1. Yes
+   2. Yes, and always allow access to /private/var/folders/nd/ffnkdj6n0cvb2r08c 3grsg200000gn/T/lana-demo/project-worktree/claude-one from this project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ Esc to cancel · Tab to amend

@@ -219,4 +219,29 @@ describe("Workbench deep link", () => {
     render(<WorkbenchPage />);
     expect(await screen.findByRole("button", { name: "terminal in /Users/me/proj" })).toBeTruthy();
   });
+
+  it("opens the Workbench session named by Open in Workbench", async () => {
+    const other = session("s1", { cwd: "/Users/me/other", dir: "/Users/me/other" });
+    const wanted = session("wb_import_curl", { cwd: "/Users/me/proj", dir: "/Users/me/proj" });
+    setup(
+      [other, wanted],
+      [
+        space("sp1", "/Users/me/other", [tabOf("t1", "s1")], "t1"),
+        space("sp2", "/Users/me/proj", [tabOf("t2", "wb_import_curl")], "t2"),
+      ],
+      "sp1"
+    );
+    window.location.hash = "#/workbench?session=" + encodeURIComponent("wb_import_curl");
+
+    render(<WorkbenchPage />);
+    await flush();
+
+    expect(await screen.findByText("zsh · proj")).toBeTruthy();
+    await waitFor(() => expect(window.location.hash).toBe("#/workbench"));
+    await waitFor(() => expect(api.putWorkbenchLayout).toHaveBeenCalled(), { timeout: 2000 });
+    const saved = vi.mocked(api.putWorkbenchLayout).mock.calls.at(-1)?.[0] as {
+      activeSpace?: string;
+    };
+    expect(saved?.activeSpace).toBe("sp2");
+  });
 });

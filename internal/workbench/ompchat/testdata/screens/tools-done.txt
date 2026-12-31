@@ -1,0 +1,36 @@
+ Do these steps with your tools. 1) Use write to create note.txt with exactly the text alpha. 2) Use read on note.txt.
+ 3) Use edit to replace alpha with beta in note.txt. 4) Use grep to search for beta. 5) Reply with exactly
+ TOOLS-FINAL-OK.
+
+
+╭─── ✎ Write: 🗒 note.txt · 1 line ─────────────────────────────────────────────────────────────────────────────────────╮
+│   1 alpha                                                                                                            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ Need step 2 read. Then edit etc. Must follow exact. Read note.txt final content? requirement 2 read on note.txt. Do
+ it. Then edit. Then grep. Then final reply exactly TOOLS-FINAL-OK. Must verify after last edit with cheapest checks
+ covering it, and each edge case. We need grep after edit as requested, perhaps also read? Only requested read before
+ edit. We can run grep after. Ensure final response exactly. Let's do read.
+
+ ✓ Read note.txt
+
+ Now edit alpha -> beta. Use edit. Then grep beta. Need check maybe edit tool output. After edit grep path note.txt
+ pattern beta. Then final exactly.
+
+╭─── ✎ Edit: 🗒 /work/note.txt ⟦+1/-1⟧ ───────────╮
+│  -1│alpha                                                                                                            │
+│   +│beta                                                                                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ 🔍 Grep: beta in note.txt 1 match
+ └─ *1│beta
+
+ Now final exactly TOOLS-FINAL-OK. Ensure no extra.
+
+ TOOLS-FINAL-OK
+
+ 11.2s · 1.3K tok this turn
+
+                                                                                       📝 NOTE: Create and edit note.txt
+ π > ◒ DeepSeek V4.1 Flash Uncensored > 📁 …/work ▶─1%──────────────────┃──────────1M─
+╰─

@@ -2889,6 +2889,19 @@ function WorkbenchView({ dir, target, setTarget }: { dir?: string; target: WbTar
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per link after the layout loads.
   }, [snap.local.loaded, requestedSpace]);
 
+  /* Spec 101: #/workbench?session=<id> opens a coding agent's Workbench
+     session, from Open in Workbench in the chat panel. */
+  const requestedSession = deepLinkQuery("session");
+  useEffect(() => {
+    if (!snap.local.loaded || !requestedSession) return;
+    window.history.replaceState(null, "", window.location.pathname + window.location.search + "#/workbench");
+    if (!hub.local.state.sessions[requestedSession]) return;
+    setTarget(null);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- once per link: opens the session it names
+    openSession(requestedSession, hub.local);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per link: opens the session it names.
+  }, [snap.local.loaded, requestedSession]);
+
   /* Sessions in no space. Workbench UX r2 replaces the "N unplaced terminals
      · open here" link with adopting them.
 

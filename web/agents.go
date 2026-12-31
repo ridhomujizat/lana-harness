@@ -41,6 +41,7 @@ const maxAgentDisplayName = 40
 var agentKeys = map[string]bool{
 	"runtime":              true,
 	"auth":                 true,
+	"workbench":            true,
 	"api_key_env":          true,
 	"binary":               true,
 	"allow_scheduled":      true,
@@ -126,6 +127,8 @@ func (s *Server) registerAgentRoutes() {
 	s.Handle("PUT /v1/agents/{name}", http.HandlerFunc(s.handlePutAgent))
 	s.Handle("DELETE /v1/agents/{name}", http.HandlerFunc(s.handleDeleteAgent))
 	s.Handle("POST /v1/agents/{name}/duplicate", http.HandlerFunc(s.handleDuplicateAgent))
+	// The workbench settings options share the agent settings surface (API-WBA-002).
+	s.registerWorkbenchOptionsRoutes()
 	// The model catalog shares the agent settings surface (REQ-MDL-020).
 	s.registerModelRoutes()
 }
@@ -267,12 +270,24 @@ type agentRecord struct {
 	// (API-ROOM-007).
 	Color string
 	Rules agentRules
+	// Workbench is the [agents.<name>.workbench] table (API-WBA-001), nil
+	// when the request or the stored table has none.
+	Workbench *core.WorkbenchConfig
 }
 
 type agentRules struct {
 	Allow []string
 	Deny  []string
 }
+
+// workbenchFieldError is a workbench body error with its field path below
+// workbench (for example "folders.0"), so the handler answers 400 invalid_config.
+type workbenchFieldError struct {
+	field   string
+	message string
+}
+
+func (e *workbenchFieldError) Error() string { return e.message }
 
 // agentValidationError carries config.Check issues through the section writer.
 type agentValidationError struct {
@@ -854,7 +869,22 @@ func (s *Server) handlePutAgent(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if err := applyAgentField(&record, key, raw); err != nil {
+			var wf *workbenchFieldError
+			if errors.As(err, &wf) {
+				keyPath := "agents." + name + ".workbench"
+				if wf.field != "" {
+					keyPath += "." + wf.field
+				}
+				writeInvalidConfigIssues(w, []ConfigIssue{{Key: keyPath, Message: wf.message}})
+				return
+			}
 			writeAgentIssue(w, "agents."+name+"."+key, err.Error())
+			return
+		}
+	}
+	if _, ok := body["workbench"]; ok && record.Workbench != nil {
+		if issues := workbenchFolderIssues(name, record.Workbench.Folders); len(issues) > 0 {
+			writeInvalidConfigIssues(w, issues)
 			return
 		}
 	}
@@ -868,6 +898,11 @@ func (s *Server) handlePutAgent(w http.ResponseWriter, r *http.Request) {
 	table := renderAgentTable(name, record)
 	candidate, changed, err := webfiles.RewriteTable(r.Context(), agentChecker(store), file.Raw, "[agents."+name+"]", table)
 	if err != nil {
+		var validation *agentValidationError
+		if errors.As(err, &validation) && workbenchOnlyIssues(validation.issues, name) {
+			writeInvalidConfigIssues(w, validation.issues)
+			return
+		}
 		s.writeAgentSaveError(w, "save agent", err)
 		return
 	}
@@ -1346,9 +1381,293 @@ func applyAgentField(record *agentRecord, key string, raw json.RawMessage) error
 		}
 		record.Rules = agentRules{Allow: rules.Allow, Deny: rules.Deny}
 		return nil
+	case "workbench":
+		wb, problem := parseWorkbenchJSON(raw)
+		if problem != nil {
+			return problem
+		}
+		record.Workbench = wb
+		return nil
 	default:
 		return fmt.Errorf("unknown key")
 	}
+}
+
+// parseWorkbenchJSON decodes the workbench field of PUT /v1/agents/{name}
+// (API-WBA-001). It fills the defaults and returns a workbenchFieldError with
+// the field path below workbench for an invalid value.
+func parseWorkbenchJSON(raw json.RawMessage) (*core.WorkbenchConfig, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, &workbenchFieldError{message: "must be a table"}
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &fields); err != nil {
+		return nil, &workbenchFieldError{message: "must be a table"}
+	}
+	wb := core.DefaultWorkbenchConfig()
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		raw := fields[key]
+		switch key {
+		case "enabled":
+			var value bool
+			if err := json.Unmarshal(raw, &value); err != nil {
+				return nil, &workbenchFieldError{field: key, message: "must be a boolean"}
+			}
+			wb.Enabled = value
+		case "max_agents":
+			var value int
+			if err := json.Unmarshal(raw, &value); err != nil {
+				return nil, &workbenchFieldError{field: key, message: "must be an integer"}
+			}
+			if value < core.WorkbenchMinMaxAgents || value > core.WorkbenchMaxMaxAgents {
+				return nil, &workbenchFieldError{field: key, message: fmt.Sprintf("must be between %d and %d", core.WorkbenchMinMaxAgents, core.WorkbenchMaxMaxAgents)}
+			}
+			wb.MaxAgents = value
+		case "answers":
+			var value string
+			if err := json.Unmarshal(raw, &value); err != nil {
+				return nil, &workbenchFieldError{field: key, message: "must be a string"}
+			}
+			if value != core.WorkbenchAnswersLight && value != core.WorkbenchAnswersFullAuto {
+				return nil, &workbenchFieldError{field: key, message: fmt.Sprintf("invalid value %q (choices: %s)", value, strings.Join([]string{core.WorkbenchAnswersLight, core.WorkbenchAnswersFullAuto}, ", "))}
+			}
+			wb.Answers = value
+		case "folders":
+			var value []string
+			if err := json.Unmarshal(raw, &value); err != nil {
+				return nil, &workbenchFieldError{field: key, message: "must be an array of strings"}
+			}
+			if value == nil {
+				value = []string{}
+			}
+			wb.Folders = value
+		case "agents":
+			value, err := parseWorkbenchAgentsJSON(raw)
+			if err != nil {
+				return nil, err
+			}
+			wb.Agents = value
+		default:
+			return nil, &workbenchFieldError{field: key, message: "unknown key"}
+		}
+	}
+	normalized := wb.Normalized()
+	return &normalized, nil
+}
+
+// parseWorkbenchAgentsJSON decodes [[agents.NAME.workbench.agents]] rows.
+func parseWorkbenchAgentsJSON(raw json.RawMessage) ([]core.WorkbenchAgentConfig, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return []core.WorkbenchAgentConfig{}, nil
+	}
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return nil, &workbenchFieldError{field: "agents", message: "must be an array"}
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(trimmed, &items); err != nil {
+		return nil, &workbenchFieldError{field: "agents", message: "must be an array"}
+	}
+	out := make([]core.WorkbenchAgentConfig, 0, len(items))
+	for i, item := range items {
+		prefix := fmt.Sprintf("agents.%d", i)
+		item = bytes.TrimSpace(item)
+		if len(item) == 0 || item[0] != '{' {
+			return nil, &workbenchFieldError{field: prefix, message: "must be a table"}
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(item, &fields); err != nil {
+			return nil, &workbenchFieldError{field: prefix, message: "must be a table"}
+		}
+		keys := make([]string, 0, len(fields))
+		for key := range fields {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		var row core.WorkbenchAgentConfig
+		for _, key := range keys {
+			fieldPath := prefix + "." + key
+			var value string
+			switch key {
+			case "id", "account", "model", "permission":
+				if err := json.Unmarshal(fields[key], &value); err != nil {
+					return nil, &workbenchFieldError{field: fieldPath, message: "must be a string"}
+				}
+			default:
+				return nil, &workbenchFieldError{field: fieldPath, message: "unknown key"}
+			}
+			switch key {
+			case "id":
+				row.ID = value
+			case "account":
+				row.Account = value
+			case "model":
+				row.Model = value
+			case "permission":
+				row.Permission = value
+			}
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+// workbenchFromMap reads a stored [agents.<name>.workbench] table.
+func workbenchFromMap(table map[string]any) core.WorkbenchConfig {
+	wb := core.WorkbenchConfig{
+		Enabled:   mapAgentBool(table, "enabled"),
+		MaxAgents: mapAgentInt(table, "max_agents"),
+		Answers:   mapAgentString(table, "answers"),
+		Folders:   mapAgentStrings(table, "folders"),
+	}
+	if list, ok := table["agents"].([]any); ok {
+		for _, item := range list {
+			row, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			wb.Agents = append(wb.Agents, core.WorkbenchAgentConfig{
+				ID:         mapAgentString(row, "id"),
+				Account:    mapAgentString(row, "account"),
+				Model:      mapAgentString(row, "model"),
+				Permission: mapAgentString(row, "permission"),
+			})
+		}
+	}
+	return wb.Normalized()
+}
+
+// workbenchFolderIssues checks the folders of a saved workbench object: shape,
+// existence, and never the root or the home folder (API-WBA-001).
+func workbenchFolderIssues(agentName string, folders []string) []ConfigIssue {
+	var issues []ConfigIssue
+	for i, folder := range folders {
+		if msg := workbenchSaveFolderProblem(folder); msg != "" {
+			issues = append(issues, ConfigIssue{
+				Key:     fmt.Sprintf("agents.%s.workbench.folders.%d", agentName, i),
+				Message: msg,
+			})
+		}
+	}
+	return issues
+}
+
+func workbenchSaveFolderProblem(folder string) string {
+	if msg := workbenchFolderShapeMsg(folder); msg != "" {
+		return msg
+	}
+	home, _ := os.UserHomeDir()
+	full := folder
+	if strings.HasPrefix(folder, "~/") {
+		if home == "" {
+			return "cannot resolve the home folder"
+		}
+		full = filepath.Join(home, folder[2:])
+	}
+	info, err := os.Stat(full)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "folder does not exist"
+		}
+		return "folder cannot be read: " + err.Error()
+	}
+	if !info.IsDir() {
+		return "is not a folder"
+	}
+	real, err := filepath.EvalSymlinks(full)
+	if err == nil {
+		if isRootPath(real) {
+			return "must not be the root folder"
+		}
+		if home != "" {
+			homeReal, herr := filepath.EvalSymlinks(home)
+			if herr != nil {
+				homeReal = filepath.Clean(home)
+			}
+			if filepath.Clean(real) == filepath.Clean(homeReal) {
+				return "must not be the home folder"
+			}
+		}
+	}
+	return ""
+}
+
+func workbenchFolderShapeMsg(folder string) string {
+	if folder == "" {
+		return "must not be empty"
+	}
+	if strings.ContainsAny(folder, "\x00\r\n") {
+		return "must be one line"
+	}
+	var full string
+	switch {
+	case strings.HasPrefix(folder, "~/"):
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			full = filepath.Join(home, folder[2:])
+		}
+	case filepath.IsAbs(folder):
+		full = folder
+	default:
+		return "must be an absolute path or start with ~/"
+	}
+	if full == "" {
+		return ""
+	}
+	if isRootPath(full) {
+		return "must not be the root folder"
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" && filepath.Clean(full) == filepath.Clean(home) {
+		return "must not be the home folder"
+	}
+	return ""
+}
+
+func isRootPath(path string) bool {
+	clean := filepath.Clean(path)
+	return clean == string(filepath.Separator) || filepath.Dir(clean) == clean
+}
+
+// writeInvalidConfigIssues answers 400 invalid_config with the field path
+// (API-WBA-001).
+func writeInvalidConfigIssues(w http.ResponseWriter, issues []ConfigIssue) {
+	details := make([]map[string]any, 0, len(issues))
+	for _, issue := range issues {
+		detail := map[string]any{
+			"key":     issue.Key,
+			"field":   issue.Key,
+			"path":    issue.Key,
+			"message": issue.Message,
+		}
+		if issue.File != "" {
+			detail["file"] = issue.File
+		}
+		details = append(details, detail)
+	}
+	writeAPIErrorDetails(w, http.StatusBadRequest, "invalid_config", "workbench settings are not valid", details)
+}
+
+// workbenchOnlyIssues reports whether every config.Check issue is a workbench
+// field of agentName.
+func workbenchOnlyIssues(issues []ConfigIssue, agentName string) bool {
+	if len(issues) == 0 {
+		return false
+	}
+	prefix := "agents." + agentName + ".workbench"
+	for _, issue := range issues {
+		if issue.Key != prefix && !strings.HasPrefix(issue.Key, prefix+".") {
+			return false
+		}
+	}
+	return true
 }
 
 // engineLabelFor returns the engine name of a runtime (API-CCR-004).
@@ -1667,6 +1986,12 @@ func agentRecordFromMap(table map[string]any) agentRecord {
 		DisplayName:         mapAgentString(table, "display_name"),
 		Color:               mapAgentString(table, "color"),
 	}
+	if raw, ok := table["workbench"]; ok {
+		if wbMap, ok := raw.(map[string]any); ok {
+			wb := workbenchFromMap(wbMap)
+			record.Workbench = &wb
+		}
+	}
 	if rules, ok := table["rules"].(map[string]any); ok {
 		record.Rules = agentRules{
 			Allow: mapAgentStrings(rules, "allow"),
@@ -1801,6 +2126,21 @@ func renderAgentTable(name string, record agentRecord) string {
 			parts = append(parts, "deny = "+agentStringArray(record.Rules.Deny))
 		}
 		fmt.Fprintf(&b, "rules = { %s }\n", strings.Join(parts, ", "))
+	}
+	if record.Workbench != nil {
+		wb := record.Workbench.Normalized()
+		fmt.Fprintf(&b, "\n[agents.%s.workbench]\n", name)
+		fmt.Fprintf(&b, "enabled = %t\n", wb.Enabled)
+		fmt.Fprintf(&b, "max_agents = %d\n", wb.MaxAgents)
+		fmt.Fprintf(&b, "answers = %s\n", agentTOMLString(wb.Answers))
+		fmt.Fprintf(&b, "folders = %s\n", agentStringArray(wb.Folders))
+		for _, row := range wb.Agents {
+			fmt.Fprintf(&b, "\n[[agents.%s.workbench.agents]]\n", name)
+			writeAgentString(&b, "id", row.ID)
+			writeAgentString(&b, "account", row.Account)
+			writeAgentString(&b, "model", row.Model)
+			writeAgentString(&b, "permission", row.Permission)
+		}
 	}
 	return b.String()
 }

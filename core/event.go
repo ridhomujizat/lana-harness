@@ -186,6 +186,9 @@ type UserMessage struct {
 	// Job is set on a background-job notice: a runtime note telling the model a
 	// job ended (REQ-JBN-004).
 	Job *JobNotice `json:"job,omitempty"`
+	// Locked marks a message sent from a device without Workbench control
+	// (REQ-WBA-051). It is never the owner's quote for a coding agent ask.
+	Locked bool `json:"locked,omitempty"`
 }
 
 // JobNotice is the job a background-job notice reports: the id, the command, the
@@ -200,6 +203,22 @@ type JobNotice struct {
 	StoppedBy string `json:"stopped_by,omitempty"`
 	// Label replaces the timeline text, for a notice about a Lana task.
 	Label string `json:"label,omitempty"`
+	// Kind marks a notice about something other than a background job, for
+	// example "coding_agent" (API-WBA-009). Empty for a normal job notice.
+	Kind string `json:"kind,omitempty"`
+	// Notices are the ids of the coding agent notices that woke the chat; they
+	// prove a notice was heard (API-WBA-009).
+	Notices []string `json:"notices,omitempty"`
+	// Agents lists the coding agent events of a coding agent notice.
+	Agents []CodingAgentNotice `json:"agents,omitempty"`
+}
+
+// CodingAgentNotice is one coding agent event in a coding_agent job notice
+// (API-WBA-009). Event is finished, ask, failed or wake_limit.
+type CodingAgentNotice struct {
+	ID    string `json:"id"`
+	Event string `json:"event"`
+	AskID string `json:"ask_id,omitempty"`
 }
 
 type AssistantMessage struct {

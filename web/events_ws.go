@@ -54,7 +54,7 @@ func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(eventsWSMaxMessage)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
 	outCh := make(chan []byte, eventsWSOutBuffer)
@@ -212,6 +212,9 @@ func (s *Server) runEventWSTopic(ctx context.Context, id, topic string, send eve
 	case strings.HasPrefix(topic, "workbench_chat:"):
 		sessionID := strings.TrimPrefix(topic, "workbench_chat:")
 		s.pumpWSWorkbenchChat(ctx, id, topic, sessionID, send)
+	case strings.HasPrefix(topic, "coding_agents:"):
+		chatID := strings.TrimPrefix(topic, "coding_agents:")
+		s.pumpWSCodingAgents(ctx, id, topic, chatID, send)
 	case strings.HasPrefix(topic, "remote_rooms:"):
 		deviceID := strings.TrimPrefix(topic, "remote_rooms:")
 		s.pumpWSRemoteSSE(ctx, id, topic, deviceID, devices.FeatureChats, "/v1/rooms/stream", send)
@@ -372,8 +375,8 @@ func (s *Server) pumpWSWorkbenchChat(ctx context.Context, id, topic, sessionID s
 		return
 	}
 	hub := s.getChatHub(sessionID)
-	events := hub.subscribe()
-	defer hub.unsubscribe(events)
+	events := hub.Subscribe()
+	defer hub.Unsubscribe(events)
 	send(id, topic, "ready", struct{}{})
 	for {
 		select {

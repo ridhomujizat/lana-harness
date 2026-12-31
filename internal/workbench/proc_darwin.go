@@ -174,14 +174,18 @@ func darwinProcArgs2(pid int) (argc int, rest []byte, ok bool) {
 	return argc, rest[pos:], true
 }
 
-// darwinArgv returns a process's argv as KERN_PROCARGS2 reports it: exactly
-// argc NUL-terminated arguments, so environment entries are not mistaken for
-// arguments.
+// darwinArgv returns a process's argv as KERN_PROCARGS2 reports it: up to argc
+// NUL-terminated arguments, skipping empty slots left behind when a Node CLI
+// such as Command Code sets process.title and zeroes argv[1..].
 func darwinArgv(pid int) []string {
 	argc, rest, ok := darwinProcArgs2(pid)
 	if !ok {
 		return nil
 	}
+	return parseDarwinArgv(argc, rest)
+}
+
+func parseDarwinArgv(argc int, rest []byte) []string {
 	argv := make([]string, 0, argc)
 	pos := 0
 	for n := 0; n < argc && pos < len(rest); n++ {
@@ -190,7 +194,11 @@ func darwinArgv(pid int) []string {
 			next = len(rest) - pos
 		}
 		if next == 0 {
-			return nil
+			if len(argv) == 0 {
+				return nil
+			}
+			pos++
+			continue
 		}
 		argv = append(argv, string(rest[pos:pos+next]))
 		pos += next + 1

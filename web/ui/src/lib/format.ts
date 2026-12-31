@@ -247,6 +247,19 @@ export function jobNoticeOf(
     return storedTaskNotice(payload);
   }
   const value = raw as Record<string, unknown>;
+  const notices = Array.isArray(value.notices)
+    ? value.notices.map((entry) => stringOf(entry)).filter(Boolean)
+    : undefined;
+  /* API-WBA-009: the coding agent fields of a report. */
+  const agents = Array.isArray(value.agents)
+    ? value.agents
+        .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+        .map((entry) => ({
+          id: stringOf(entry.id),
+          event: stringOf(entry.event),
+          ask_id: entry.ask_id ? stringOf(entry.ask_id) : undefined,
+        }))
+    : undefined;
   return {
     id: stringOf(value.id),
     command: stringOf(value.command),
@@ -254,6 +267,9 @@ export function jobNoticeOf(
     exit_code: Number(value.exit_code) || 0,
     tail: stringOf(value.tail),
     label: stringOf(value.label),
+    kind: value.kind ? stringOf(value.kind) : undefined,
+    notices,
+    agents,
   };
 }
 

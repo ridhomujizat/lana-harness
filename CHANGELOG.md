@@ -7,6 +7,42 @@ but their config keys, events, and tools may still change between betas.
 
 ## [Unreleased]
 
+### Added
+
+- Lana agents can run coding agents in the Workbench. The new **Workbench** tab in agent settings
+  turns it on, picks the allowed coding agents with account, model and permission mode, allowed
+  folders, the limit of agents at once (default 3) and who answers: light requests only (the Lana
+  agent answers light asks; heavy ones come to the owner as a card) or Full auto. Claude Code,
+  Codex, Antigravity, Command Code, OMP and dsh are supported, each in its own git worktree unless
+  the owner's words allow work in the original folder.
+- A chat shows the coding agents of its Lana agent as a list above the message box. Opening one
+  shows Chat and Terminal for the same running process, with Stop, Resume, Open in Workbench and the
+  answers log. Heavy requests appear as a card in the chat, and the list, answers and Chat/Terminal
+  choice survive a reload and a daemon restart.
+- The Lana agent gets the `workbench_agent` tool when its Workbench tab is on, and is woken once when
+  a coding agent finishes, needs an answer or fails, also when the Lana agent runs on Claude Code.
+- `lana workbench dsh` runs dsh over ACP with a simple terminal view and a 0600 journal; the chat
+  view reads the journal.
+- The Workbench chat view now serves Command Code, OMP and dsh too.
+
+### Fixed
+
+- The coding-agent ask readers keep every line of a wrapped command and mark a cut-off ask heavy, so a hidden second line can never be auto-answered.
+- The light/heavy rule uses an explicit make target list; compound targets such as `build-push`, `build-and-deploy` and `test-and-publish` are heavy. Every `git push` form is heavy and outside, also with Full auto.
+- Permission answers from the Lana agent must be a known this-once option; free text is refused and sanitized to a real write-in field only.
+- Messages from a locked remote device are marked on the Claude Code/Antigravity runtime and group rooms too, so they never count as the owner's quote.
+- A finished coding agent goes back to Working only on proof of a new turn; opening its terminal, a resize or a late status line no longer wakes the chat again.
+- A coding agent is no longer reported as finished when its assignment was never sent. Lana checks the input box, presses Enter
+  again when the text is still there, and reports a failure with the reason when no turn starts.
+- Claude Code no longer fails to start when its input box shows before Lana knows the tool, and Antigravity 1.6.7 starts again
+  (its key hints are now in lower case).
+- A failed start stops the Workbench session it created instead of leaving an uncounted, unstoppable coding agent.
+- `in_place_quote` and `full_auto_quote` judge the whole owner message with one closed grammar. The request counts only when everything else in the message is a plain task, a polite word or another clear request, so “use full auto. actually no, ask me first.” and “work in the original folder. actually no, use a worktree.” no longer count, and neither do questions, conditions, quoted text, code blocks or sentences that avoid, remove or only talk about the subject. A newer owner message that is not harmless ends an older request, and Full auto ignores messages older than the owner's request. The agent then asks the owner, goes on without Full auto, or uses a worktree in a git repository.
+- Text that the Lana agent types into a pane (start, send, resume, free-text answers, panel paths) is cleaned of escape sequences, C0/C1 controls and DEL while keeping newline and tab, and text that starts with `!`, `/` or another command/mode prefix of that tool is refused with guidance to put words before a path.
+- One agent per original folder or git checkout is enforced at start, resume, send to a Done agent and when the panel or terminal wakes a Done agent; two calls at once cannot both pass, the owner is not blocked, and a woken agent shows the overlap. Stop now ends a Done agent's live process and the panel offers Stop for it.
+- A pane resize no longer turns one open ask into a new ask: the dialog fingerprint joins rows without white space and ignores frame-only rows, while any other character difference still counts. A Claude Code Bash dialog's `Runs in` row is read as its working directory, with outside, shortened or wrapped folders staying heavy and outside. Question answers require whole words with at least two words or the complete owner message, and the transcript's structured tool path is compared with the path on the screen, with a relative path read from the session folder so a light edit stays light. A newline or Tab in a write-in answer becomes a space.
+- The Workbench coding-agent panel and list show the overlap error when a Done agent wakes while another active agent uses the same folder.
+
 ## [0.7.0-beta.3] - 2026-12-29
 
 ### Added

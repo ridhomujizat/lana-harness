@@ -1,11 +1,11 @@
 import { createContext, useContext } from "react";
 import type { ChatMode } from "../api/workbench-chat";
 
-/* The chat view serves three agents: Claude Code (spec 71), the Antigravity
-   CLI (agy) and Codex (spec 88). Everything the view says or offers that
-   depends on the agent comes from here. */
+/* The chat view serves all six coding agents (specs 71, 88, 101): Claude Code,
+   the Antigravity CLI (agy), Codex, Command Code (cmd), OMP and dsh. Everything
+   the view says or offers that depends on the agent comes from here. */
 
-export type ChatAgentId = "claude" | "agy" | "codex";
+export type ChatAgentId = "claude" | "agy" | "codex" | "cmd" | "omp" | "dsh";
 
 export interface ChatModeInfo {
   id: ChatMode;
@@ -28,6 +28,10 @@ export interface ChatAgentInfo {
   /* Whether the composer offers Claude's model list; agy's and Codex's come
      from their /model picker instead. */
   pickModel: boolean;
+  /* False when the tool has no interactive /model picker driven by the daemon. */
+  canPickModel?: boolean;
+  /* Spec 101 REQ-WBA-071: dsh ACP reports image: false. */
+  allowImages?: boolean;
 }
 
 const CLAUDE_MODES: ChatModeInfo[] = [
@@ -84,9 +88,43 @@ export const CODEX_AGENT: ChatAgentInfo = {
   pickModel: false,
 };
 
+export const CMD_AGENT: ChatAgentInfo = {
+  id: "cmd",
+  name: "Command Code",
+  product: "Command Code",
+  command: "cmd",
+  modes: [],
+  pickModel: false,
+  canPickModel: false,
+};
+
+export const OMP_AGENT: ChatAgentInfo = {
+  id: "omp",
+  name: "OMP",
+  product: "OMP",
+  command: "omp",
+  modes: [],
+  pickModel: false,
+  canPickModel: false,
+};
+
+export const DSH_AGENT: ChatAgentInfo = {
+  id: "dsh",
+  name: "dsh",
+  product: "dsh",
+  command: "dsh",
+  modes: [],
+  pickModel: false,
+  canPickModel: false,
+  allowImages: false,
+};
+
 export function chatAgentInfo(agent?: string): ChatAgentInfo {
-  if (agent === "agy") return AGY_AGENT;
+  if (agent === "agy" || agent === "antigravity") return AGY_AGENT;
   if (agent === "codex") return CODEX_AGENT;
+  if (agent === "cmd" || agent === "command-code" || agent === "commandcode") return CMD_AGENT;
+  if (agent === "omp") return OMP_AGENT;
+  if (agent === "dsh") return DSH_AGENT;
   return CLAUDE_AGENT;
 }
 

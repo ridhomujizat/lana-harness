@@ -221,7 +221,7 @@ func (rn *Runner) storeOwnerMessage(ctx context.Context, events *Events, turnID 
 			content = append(content, ownerAttachmentBlocks(rn.reg.attachmentRoot(info), item.attachments)...)
 		}
 	}
-	payload := core.UserMessage{V: core.PayloadVersion, Content: content, ContextBlocks: 1}
+	payload := core.UserMessage{V: core.PayloadVersion, Content: content, ContextBlocks: 1, Locked: item.locked}
 	if item.replyTo != nil {
 		payload.ReplyTo = item.replyTo
 	}

@@ -1,0 +1,24 @@
+id = "dsh"
+version = "2026.12.29.1"
+min_engine_version = 1
+updated_at = "2026-12-29T00:00:00Z"
+
+# dsh has no terminal profile of its own; Lana draws the simple terminal and
+# keeps its status line at the bottom of the pane. The screen parser of
+# internal/workbench/dshchat reads the same markers.
+
+[[rules]]
+id = "permission_wait"
+state = "blocked"
+priority = 300
+region = "bottom_non_empty_lines(1)"
+visible_blocker = true
+contains = ["[dsh] permission"]
+
+[[rules]]
+id = "working"
+state = "working"
+priority = 200
+region = "bottom_non_empty_lines(1)"
+visible_working = true
+contains = ["[dsh] working"]

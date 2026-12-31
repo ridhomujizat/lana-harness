@@ -394,6 +394,65 @@ with it like any agent.
 
 See [ADR 0018](docs/adr/0018-claude-code-as-external-agent-runtime.md) for the design.
 
+## Coding agents in the Workbench
+
+A Lana agent can start and steer coding agents (Claude Code, Codex, Antigravity, Command Code, OMP
+and dsh) in the Workbench, keep several at work from one chat, and report back.
+
+Open an agent's settings and choose the **Workbench** tab:
+
+- **Run coding agents** turns the feature on for this agent (off by default). An agent that is off
+  does not get the `workbench_agent` tool.
+- **Coding agents** lists the six tools. For each one you allow, pick its account, model and
+  permission mode. Command Code and dsh have no account to choose; dsh always asks and uses a simple
+  terminal view made by Lana. Command Code and OMP can send images only from the terminal; dsh cannot
+  send images.
+- **Folders** are the folders the coding agents may work in. Each coding agent gets its own git
+  worktree, so two agents never edit the same files. Starting work in the original folder needs clear
+  words in your newest message (for example “work in the original folder”, “langsung di folder asli”,
+  “tanpa worktree” or “no worktree”); ordinary phrases such as “in this repo”, “here” or “in place”
+  still get a worktree, and unclear wording falls back to one. Two active agents may not share a
+  folder, a folder inside the other, or the same git checkout.
+- **Most at once** is the limit across all chats of this agent (1–10, default 3).
+- **When a coding agent asks something**: *Light requests only* lets the Lana agent answer light
+  requests (reading, edits in its worktree, tests and builds) and sends heavy ones (deleting data,
+  push or publish, anything outside the folder, credentials, money, scope or product choices) to you
+  as a card. *Full auto* lets it answer inside the allowed folders; anything outside still comes to
+  you. Say clearly in your newest message that you want full auto (for example “use full auto”,
+  “pakai full auto”, “full auto aja” or “run it in full auto”); questions, negations such as
+  “do not use full auto”, conditions, quoted text and code blocks do not count, and a later “jangan
+  full auto” wins over an earlier yes. When unsure Lana asks you or goes on without Full auto.
+
+In a chat, ask the Lana agent to run a coding agent. A list appears above the message box with each
+agent's name, tool, branch or folder, what it is doing and its state. Open one to see its Chat or
+Terminal; both show the same running process and switching does not restart it. The panel has the
+message box, Stop (also for a Done agent), Resume, Open in Workbench and the answers log showing who
+answered what. Heavy requests also appear as a card in the chat. The list, the Chat/Terminal switch
+and the answers survive a reload and a daemon restart. A finished agent goes back to Working only on
+a new turn, so opening its terminal or a repaint does not wake the chat again; if another agent is
+already working in its folder, it stays Working and shows you the overlap. Text the Lana agent types
+is cleaned of control characters and may not start a shell or slash command; text you type keeps
+working as before.
+
+The settings in `config.toml` look like this:
+
+```toml
+[agents.coder.workbench]
+enabled = true
+max_agents = 3
+answers = "light"            # "light" or "full_auto"
+folders = ["~/coding/project/apikit"]
+
+[[agents.coder.workbench.agents]]
+id = "claude-code"
+account = ""                 # "" = the default; a profile name for omp; "" only for command-code and dsh
+model = "opus"               # "" = the tool's default
+permission = "accept-edits"
+```
+
+Lana agents control only the Workbench sessions they started themselves; they never read, message or
+stop your other Workbench terminals.
+
 ## Turn on memory and knowledge
 
 ### Shared project memory

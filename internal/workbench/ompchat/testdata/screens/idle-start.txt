@@ -1,0 +1,19 @@
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.6.0
+
+                          Tip: Press ⌥P (or /switch) to switch provider, and ⌃P to cycle role
+                                               models smol -> slow -> etc
+
+ Warning: Caveman: direct mode, no compression this session (caveman native runtime unreachable)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Update Available
+ New version 19.8.16 is available. Run: omp update
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ π > ◒ DeepSeek V4.1 Flash Uncensored > 📁 …/work ▶─1%──────────────────┃──────────1M─
+╰─

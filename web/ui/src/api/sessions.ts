@@ -89,16 +89,28 @@ export interface ReplyRef {
   text: string;
 }
 
-/* REQ-JBN-004: the payload of a job notice, a runtime user/message that tells
-   the owner a background job ended. status is "exited" or "killed". */
+export interface JobNoticeAgent {
+  id: string;
+  event: "finished" | "ask" | "failed" | "wake_limit" | string;
+  ask_id?: string;
+}
+
+/* REQ-JBN-004, API-WBA-009: the payload of a job notice, a runtime
+   user/message that tells the owner a background job ended. status is
+   "exited" or "killed". */
 export interface JobNoticePayload {
   id: string;
   command: string;
   status: string;
   exit_code: number;
   tail: string;
-  /* Replaces the timeline text, for a notice about a Lana task. */
+  /* Replaces the timeline text, for a notice about a Lana task or a coding
+     agent. */
   label?: string;
+  /* API-WBA-009: set for a coding agent report. */
+  kind?: "coding_agent" | string;
+  notices?: string[];
+  agents?: JobNoticeAgent[];
 }
 
 /* The user/message payload fields the web surfaces read. reply_to is set when

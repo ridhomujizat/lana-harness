@@ -3,6 +3,7 @@ package agychat
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -69,6 +70,10 @@ func TestParseScreenFixtures(t *testing.T) {
 		},
 		{
 			file: "dialog-trust.txt", dialog: true,
+		},
+		{
+			// Real 1.6.7 screen: the hint is in lower case.
+			file: "dialog-trust-1.6.7.txt", dialog: true,
 		},
 	}
 
@@ -161,7 +166,14 @@ func TestParseScreenPermissionDialogSecondSelected(t *testing.T) {
 }
 
 func TestParseScreenTrustDialog(t *testing.T) {
-	s := ParseScreen(loadScreen(t, "dialog-trust.txt"))
+	for _, file := range []string{"dialog-trust.txt", "dialog-trust-1.6.7.txt"} {
+		t.Run(file, func(t *testing.T) { checkTrustDialog(t, file) })
+	}
+}
+
+func checkTrustDialog(t *testing.T, file string) {
+	t.Helper()
+	s := ParseScreen(loadScreen(t, file))
 	d := s.Dialog
 	if d == nil {
 		t.Fatal("Dialog = nil")
@@ -566,5 +578,33 @@ func TestParseScreenTrustDialogWrapped(t *testing.T) {
 func TestParseScreenModelPickerNotDialog(t *testing.T) {
 	if d := ParseScreen(loadScreen(t, "model-picker-neon.txt")).Dialog; d != nil {
 		t.Errorf("Dialog = %+v, want nil while model picker is open", d)
+	}
+}
+
+// Antigravity 1.6.7 writes its key hints in lower case. Every known screen must
+// read the same with the hints in either case.
+func TestParseScreenHintCase(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("testdata", "screens", "*.txt"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("screens = %v, %v", files, err)
+	}
+	for _, path := range files {
+		name := filepath.Base(path)
+		lines := loadScreen(t, name)
+		lower := append([]string(nil), lines...)
+		for i, line := range lower {
+			if strings.Contains(line, " · ") && strings.Contains(line, "enter ") || strings.Contains(line, "Navigate") {
+				lower[i] = strings.ToLower(line)
+			}
+		}
+		got, want := ParseScreen(lower), ParseScreen(lines)
+		if !reflect.DeepEqual(got.Dialog, want.Dialog) || got.Working != want.Working || got.InputEmpty != want.InputEmpty {
+			t.Errorf("%s: lower case hints changed the screen: %+v, want %+v", name, got, want)
+		}
+		gotPicker, gotOpen := ParseModelPicker(lower)
+		wantPicker, wantOpen := ParseModelPicker(lines)
+		if gotOpen != wantOpen || !reflect.DeepEqual(gotPicker, wantPicker) {
+			t.Errorf("%s: lower case hints changed the model picker", name)
+		}
 	}
 }

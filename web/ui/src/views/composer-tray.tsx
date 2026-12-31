@@ -5,6 +5,7 @@ import { listSessionJobs, stopSessionJob } from "../api/jobs";
 import type { BackgroundJob } from "../api/jobs";
 import { Ic } from "../ui/icons";
 import { useSessionDevice } from "./session-device";
+import { CodingAgentsTray } from "./coding-agent-tray";
 
 /* REQ-JBN-021/022: show running jobs first and refresh on live events.
    Poll only while work is in progress. */
@@ -62,6 +63,10 @@ export interface ComposerTrayProps {
   onOpenChange?: (open: boolean) => void;
   /* Room composers use a single toolbar control for running and finished tasks. */
   taskSlot?: HTMLElement | null;
+  /* Spec 101: where the chat header shows the "N coding agents" button. */
+  agentSlot?: HTMLElement | null;
+  /* The Lana agent of this chat, for its name in the coding agent messages. */
+  agentName?: string;
   /* Spec 95: skip polling and job actions when a remote laptop is offline. */
   offline?: boolean;
 }
@@ -70,7 +75,18 @@ export function ComposerTray(props: ComposerTrayProps) {
   const device = useSessionDevice();
   const key = device ? device + "~" + props.sessionId : props.sessionId;
   // A slow request from a previous topic must not populate the current tray.
-  return <SessionJobs key={key} {...props} />;
+  return (
+    <>
+      <CodingAgentsTray
+        key={"cga:" + key}
+        chatId={props.sessionId}
+        lanaAgent={props.agentName}
+        agentSlot={props.agentSlot}
+        offline={(props.offline ?? false) || Boolean(device)}
+      />
+      <SessionJobs key={key} {...props} />
+    </>
+  );
 }
 
 function SessionJobs({

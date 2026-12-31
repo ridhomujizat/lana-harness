@@ -96,7 +96,7 @@ describe("startingAgent", () => {
 
   it("ignores programs without a chat", () => {
     markAgentStarting("s1", "zsh");
-    markAgentStarting("s1", "omp");
+    markAgentStarting("s1", "cursor");
     expect(startingAgent(session(), "s1")).toBeNull();
   });
 });

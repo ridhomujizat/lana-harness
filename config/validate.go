@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -62,7 +64,14 @@ const antigravityProvider = core.AntigravityKind
 const codexProvider = core.CodexProvider
 
 var knowledgeKeys = []string{"agent", "auto_recall", "consolidate_at", "embedding_model", "embedding_provider", "journal", "path"}
-var agentKeys = []string{"allow_scheduled", "api_key_env", "auth", "binary", "color", "compaction_headroom", "compaction_retain", "compaction_threshold", "context_files", "context_window", "defer_tools", "description", "disabled_tools", "display_name", "fallback", "max_steps", "max_tokens", "mcp", "memory_capture", "model", "permission", "prompt_file", "provider", "reasoning_effort", "rules", "runtime", "skill_write", "skills", "subagents", "title", "tools", "toolset", "vision", "workspace", "workspace_only"}
+var agentKeys = []string{"allow_scheduled", "api_key_env", "auth", "binary", "color", "compaction_headroom", "compaction_retain", "compaction_threshold", "context_files", "context_window", "defer_tools", "description", "disabled_tools", "display_name", "fallback", "max_steps", "max_tokens", "mcp", "memory_capture", "model", "permission", "prompt_file", "provider", "reasoning_effort", "rules", "runtime", "skill_write", "skills", "subagents", "title", "tools", "toolset", "vision", "workbench", "workspace", "workspace_only"}
+
+// workbenchKeys are the keys of [agents.<name>.workbench] (API-WBA-001).
+var workbenchKeys = []string{"agents", "answers", "enabled", "folders", "max_agents"}
+
+// workbenchAgentKeys are the keys of one [[agents.<name>.workbench.agents]]
+// row (API-WBA-001).
+var workbenchAgentKeys = []string{"account", "id", "model", "permission"}
 
 // claudeCodeRuntime is the runtime key of a Claude Agent (ADR 0018,
 // API-CCR-001).
@@ -940,6 +949,166 @@ func validateAgent(v map[string]any, path string, add func(string, string)) {
 			}
 		}
 	}
+	if raw, ok := v["workbench"]; ok {
+		table, ok := asMap(raw)
+		if !ok {
+			add(path+".workbench", typeMsg("table", raw))
+		} else {
+			validateWorkbench(table, path+".workbench", add)
+		}
+	}
+}
+
+// validateWorkbench checks [agents.<name>.workbench] (API-WBA-001): the keys,
+// types, ranges, lists, folder shape and the coding agent choices. The
+// never-ask rule that needs answers = "full_auto" is checked in
+// validateEffective, where the merged answers value is known.
+func validateWorkbench(v map[string]any, path string, add func(string, string)) {
+	for _, key := range sortedKeys(v) {
+		if !contains(workbenchKeys, key) {
+			add(path+"."+key, unknownKeyMsg(key, workbenchKeys))
+		}
+	}
+	if val, ok := v["enabled"]; ok {
+		if _, ok := val.(bool); !ok {
+			add(path+".enabled", typeMsg("boolean", val))
+		}
+	}
+	if val, ok := v["max_agents"]; ok {
+		n, ok := asInt(val)
+		if !ok {
+			add(path+".max_agents", typeMsg("integer", val))
+		} else if n < core.WorkbenchMinMaxAgents || n > core.WorkbenchMaxMaxAgents {
+			add(path+".max_agents", fmt.Sprintf("must be between %d and %d", core.WorkbenchMinMaxAgents, core.WorkbenchMaxMaxAgents))
+		}
+	}
+	if val, ok := v["answers"]; ok {
+		s, ok := val.(string)
+		if !ok {
+			add(path+".answers", typeMsg("string", val))
+		} else if s != core.WorkbenchAnswersLight && s != core.WorkbenchAnswersFullAuto {
+			add(path+".answers", enumMsg(s, []string{core.WorkbenchAnswersLight, core.WorkbenchAnswersFullAuto}))
+		}
+	}
+	if val, ok := v["folders"]; ok {
+		list, ok := asStringSlice(val)
+		if !ok {
+			add(path+".folders", typeMsg("array string", val))
+		} else {
+			for i, folder := range list {
+				if msg := workbenchFolderMsg(folder); msg != "" {
+					add(fmt.Sprintf("%s.folders.%d", path, i), msg)
+				}
+			}
+		}
+	}
+	if val, ok := v["agents"]; ok {
+		list, ok := asSlice(val)
+		if !ok {
+			add(path+".agents", typeMsg("array", val))
+			return
+		}
+		seen := map[string]bool{}
+		for i, item := range list {
+			rowPath := fmt.Sprintf("%s.agents.%d", path, i)
+			row, ok := asMap(item)
+			if !ok {
+				add(rowPath, typeMsg("table", item))
+				continue
+			}
+			for _, key := range sortedKeys(row) {
+				if !contains(workbenchAgentKeys, key) {
+					add(rowPath+"."+key, unknownKeyMsg(key, workbenchAgentKeys))
+				}
+			}
+			id := ""
+			validID := false
+			if raw, ok := row["id"]; !ok {
+				add(rowPath+".id", "is required")
+			} else if parsed, ok := raw.(string); !ok {
+				add(rowPath+".id", typeMsg("string", raw))
+			} else if parsed == "" {
+				add(rowPath+".id", "is required")
+			} else if !core.ValidWorkbenchAgentID(parsed) {
+				add(rowPath+".id", fmt.Sprintf("unknown coding agent %q (choices: %s)", parsed, strings.Join(core.WorkbenchAgentIDs(), ", ")))
+			} else if seen[parsed] {
+				add(rowPath+".id", fmt.Sprintf("coding agent %q is listed twice", parsed))
+			} else {
+				id, validID = parsed, true
+				seen[parsed] = true
+			}
+			if raw, ok := row["account"]; ok {
+				account, ok := raw.(string)
+				if !ok {
+					add(rowPath+".account", typeMsg("string", raw))
+				} else if strings.ContainsAny(account, "\x00\r\n") {
+					add(rowPath+".account", "must be one line")
+				} else if validID && core.WorkbenchAccountFixed(id) && account != "" {
+					add(rowPath+".account", fmt.Sprintf("must be \"\" for %s", id))
+				}
+			}
+			if raw, ok := row["model"]; ok {
+				model, ok := raw.(string)
+				if !ok {
+					add(rowPath+".model", typeMsg("string", raw))
+				} else if strings.ContainsAny(model, "\x00\r\n") {
+					add(rowPath+".model", "must be one line")
+				}
+			}
+			if raw, ok := row["permission"]; ok {
+				permission, ok := raw.(string)
+				if !ok {
+					add(rowPath+".permission", typeMsg("string", raw))
+				} else if validID && permission != "" && !core.ValidWorkbenchPermission(id, permission) {
+					add(rowPath+".permission", workbenchPermissionMsg(id, permission))
+				}
+			}
+		}
+	}
+}
+
+// workbenchFolderMsg checks the shape of one allowed folder of API-WBA-001:
+// an absolute path or one starting with ~/, never the root folder and never
+// the home folder itself. Whether the folder exists is checked when saved.
+func workbenchFolderMsg(folder string) string {
+	if folder == "" {
+		return "must not be empty"
+	}
+	if strings.ContainsAny(folder, "\x00\r\n") {
+		return "must be one line"
+	}
+	var full string
+	switch {
+	case strings.HasPrefix(folder, "~/"):
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			full = filepath.Join(home, folder[2:])
+		}
+	case filepath.IsAbs(folder):
+		full = folder
+	default:
+		return "must be an absolute path or start with ~/"
+	}
+	if full == "" {
+		return ""
+	}
+	clean := filepath.Clean(full)
+	if clean == string(filepath.Separator) || filepath.Dir(clean) == clean {
+		return "must not be the root folder"
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" && clean == filepath.Clean(home) {
+		return "must not be the home folder"
+	}
+	return ""
+}
+
+// workbenchPermissionMsg describes an invalid permission mode of coding agent.
+func workbenchPermissionMsg(agent, permission string) string {
+	options := core.WorkbenchPermissionsFor(agent)
+	choices := make([]string, 0, len(options))
+	for _, item := range options {
+		choices = append(choices, item.ID)
+	}
+	return enumMsg(permission, choices)
 }
 
 // validateTeam checks the keys of one [teams.<name>] table. References to
@@ -1549,6 +1718,30 @@ func validateEffective(m map[string]any, positions map[string]pos, add func(stri
 	for _, name := range agentNames {
 		agent, _ := asMap(agents[name])
 		path := "agents." + name
+		// API-WBA-001, REQ-WBA-005: a never-ask permission mode can be saved
+		// only together with answers = "full_auto".
+		if wb, ok := asMap(agent["workbench"]); ok {
+			answers, _ := wb["answers"].(string)
+			if answers == "" {
+				answers = core.WorkbenchAnswersLight
+			}
+			if answers != core.WorkbenchAnswersFullAuto {
+				if rows, ok := asSlice(wb["agents"]); ok {
+					for i, item := range rows {
+						row, _ := asMap(item)
+						id, _ := row["id"].(string)
+						permission, _ := row["permission"].(string)
+						if permission == "" {
+							continue
+						}
+						if core.WorkbenchPermissionNeverAsks(id, permission) {
+							add(fmt.Sprintf("%s.workbench.agents.%d.permission", path, i),
+								fmt.Sprintf("permission %q needs answers = %q", permission, core.WorkbenchAnswersFullAuto))
+						}
+					}
+				}
+			}
+		}
 		legacy := validateClaudeKeys(agent, path, accounts, add)
 		provider, _ := agent["provider"].(string)
 		if raw, ok := agent["provider"]; ok {

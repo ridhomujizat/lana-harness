@@ -1,0 +1,28 @@
+
+                                  ████████████
+                                     ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                     ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                     ▒▒  ██                  █
+                                         ██       v19.6.0
+
+              Tip: Bulk data to classify or triage? Say `jevify` in your message — the
+               eval kernel's `judge()` processes the batch and you read only what it
+                                 flags — watch it glow as you type
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Update Available
+ New version 19.9.1 is available. Run: omp update
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Connected to MCP server: dbx.
+
+ Warning: Caveman: direct mode, no compression this session (caveman native runtime unreachable)
+╭── 📄 #1 ───╮
+│First line o│
+│Line number │
+│Line number │
+│Line number │
+╰ +14 lines ─╯
+
+ π > ◒ DeepSeek V4.1 Flash Uncensored > 🗑 probe/p2 ▶─1%───────────────────────────┃──────────────1M─
+╰─ 📄 #1

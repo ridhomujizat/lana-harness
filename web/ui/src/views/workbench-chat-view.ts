@@ -57,9 +57,21 @@ export function usePaneView(id: string, phone: boolean): PaneView {
 }
 
 /* Agents that have a chat adapter; spec 60 adapters without one show the
-   button disabled (D4). Codex has one too (spec 88 REQ-WCX-005). */
+   button disabled (D4). Spec 101 REQ-WBA-071: Codex, OMP, Command Code and
+   dsh have their own chat adapters in the livechat registry. */
 export function chatSupport(agent?: string): "yes" | "no" | "none" {
-  if (agent === "claude" || agent === "agy" || agent === "codex") return "yes";
-  if (agent === "omp") return "no";
+  if (!agent) return "none";
+  if (
+    agent === "claude" ||
+    agent === "agy" ||
+    agent === "codex" ||
+    agent === "omp" ||
+    agent === "cmd" ||
+    agent === "command-code" ||
+    agent === "commandcode" ||
+    agent === "dsh"
+  ) {
+    return "yes";
+  }
   return "none";
 }

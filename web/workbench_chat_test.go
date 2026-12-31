@@ -14,14 +14,19 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/ridhomujizat/lana-harness/internal/workbench"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/claudechat"
+	"github.com/ridhomujizat/lana-harness/internal/workbench/livechat"
 )
+
+// Moved chat types keep the test names they had before the livechat package.
+type ChatUpdate = livechat.ChatUpdate
+type chatModel = livechat.Model
+type chatHub = livechat.Hub
 
 // chatTestdataDir is the claudechat package's fixtures, read by the chat tests.
 const chatTestdataDir = "../internal/workbench/claudechat/testdata"
@@ -69,10 +74,10 @@ func appendTranscriptLine(t *testing.T, path, line string) {
 func stubChatLocate(t *testing.T, conv claudechat.Conversation, ok bool) {
 	t.Helper()
 	home := t.TempDir()
-	oldHome, oldLocate := chatHome, chatLocate
-	chatHome = func() (string, error) { return home, nil }
-	chatLocate = func(int, string) (claudechat.Conversation, bool) { return conv, ok }
-	t.Cleanup(func() { chatHome, chatLocate = oldHome, oldLocate })
+	oldHome, oldLocate := livechat.Home, livechat.LocateClaude
+	livechat.Home = func() (string, error) { return home, nil }
+	livechat.LocateClaude = func(int, string) (claudechat.Conversation, bool) { return conv, ok }
+	t.Cleanup(func() { livechat.Home, livechat.LocateClaude = oldHome, oldLocate })
 }
 
 // shortenChatTimers makes the hub poll and its mode waits fast, and restores
@@ -81,24 +86,24 @@ func stubChatLocate(t *testing.T, conv claudechat.Conversation, ok bool) {
 // the middle of a request.
 func shortenChatTimers(t *testing.T) {
 	t.Helper()
-	poll, idle, writer, enter, gap := chatPollInterval, chatIdleStop, chatWriterIdle, chatEnterDelay, chatKeyGap
-	live, modeWait, modePoll, cmdGap := chatLiveInterval, chatModeWait, chatModePoll, chatCmdGap
-	questionWait, questionPoll := chatQuestionOpenWait, chatQuestionPoll
-	chatPollInterval = 5 * time.Millisecond
-	chatIdleStop = time.Minute
-	chatWriterIdle = time.Minute
-	chatEnterDelay = time.Millisecond
-	chatKeyGap = time.Millisecond
-	chatLiveInterval = 0
-	chatModeWait = 25 * time.Millisecond
-	chatModePoll = 2 * time.Millisecond
-	chatCmdGap = time.Millisecond
-	chatQuestionOpenWait = time.Second
-	chatQuestionPoll = 2 * time.Millisecond
+	poll, idle, writer, enter, gap := livechat.PollInterval, livechat.IdleStop, livechat.WriterIdle, livechat.EnterDelay, livechat.KeyGap
+	live, modeWait, modePoll, cmdGap := livechat.LiveInterval, livechat.ModeWait, livechat.ModePoll, livechat.CmdGap
+	questionWait, questionPoll := livechat.QuestionOpenWait, livechat.QuestionPoll
+	livechat.PollInterval = 5 * time.Millisecond
+	livechat.IdleStop = time.Minute
+	livechat.WriterIdle = time.Minute
+	livechat.EnterDelay = time.Millisecond
+	livechat.KeyGap = time.Millisecond
+	livechat.LiveInterval = 0
+	livechat.ModeWait = 25 * time.Millisecond
+	livechat.ModePoll = 2 * time.Millisecond
+	livechat.CmdGap = time.Millisecond
+	livechat.QuestionOpenWait = time.Second
+	livechat.QuestionPoll = 2 * time.Millisecond
 	t.Cleanup(func() {
-		chatPollInterval, chatIdleStop, chatWriterIdle, chatEnterDelay, chatKeyGap = poll, idle, writer, enter, gap
-		chatLiveInterval, chatModeWait, chatModePoll, chatCmdGap = live, modeWait, modePoll, cmdGap
-		chatQuestionOpenWait, chatQuestionPoll = questionWait, questionPoll
+		livechat.PollInterval, livechat.IdleStop, livechat.WriterIdle, livechat.EnterDelay, livechat.KeyGap = poll, idle, writer, enter, gap
+		livechat.LiveInterval, livechat.ModeWait, livechat.ModePoll, livechat.CmdGap = live, modeWait, modePoll, cmdGap
+		livechat.QuestionOpenWait, livechat.QuestionPoll = questionWait, questionPoll
 	})
 }
 
@@ -107,12 +112,7 @@ func shortenChatTimers(t *testing.T) {
 func stopHubsAfter(t *testing.T, s *Server) {
 	t.Helper()
 	t.Cleanup(func() {
-		s.chatMu.Lock()
-		hubs := make([]*chatHub, 0, len(s.chatHubs))
-		for _, hub := range s.chatHubs {
-			hubs = append(hubs, hub)
-		}
-		s.chatMu.Unlock()
+		hubs := s.chats.List()
 		s.stopChatHubs()
 		// stopChatHubs gives each loop a second; wait longer under a loaded
 		// race run, so no loop is left reading the vars being restored.
@@ -132,7 +132,7 @@ func stopHubsAfter(t *testing.T, s *Server) {
 func stopHubAfter(t *testing.T, hub *chatHub) {
 	t.Helper()
 	t.Cleanup(func() {
-		hub.stop()
+		hub.Stop()
 		waitHubLoopDone(t, hub)
 	})
 }
@@ -141,7 +141,7 @@ func stopHubAfter(t *testing.T, hub *chatHub) {
 func waitHubLoopDone(t *testing.T, hub *chatHub) {
 	t.Helper()
 	select {
-	case <-hub.loopDone:
+	case <-hub.LoopDone():
 	case <-time.After(10 * time.Second):
 		t.Error("chat hub poll loop did not end")
 	}
@@ -153,9 +153,9 @@ func waitHubLoopDone(t *testing.T, hub *chatHub) {
 // swap the test sees is the marker's.
 func lengthenChatSwapWait(t *testing.T) {
 	t.Helper()
-	old := chatViewSwapWait
-	chatViewSwapWait = time.Minute
-	t.Cleanup(func() { chatViewSwapWait = old })
+	old := livechat.ViewSwapWait
+	livechat.ViewSwapWait = time.Minute
+	t.Cleanup(func() { livechat.ViewSwapWait = old })
 }
 
 // chatStream reads SSE events off a live chat stream in the background.
@@ -280,7 +280,7 @@ func waitChatDialog(t *testing.T, hub *chatHub) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		if hub.hasDialog() {
+		if hub.HasDialog() {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -308,9 +308,7 @@ func waitFakeStreamChange(t *testing.T, fake *fakeWorkbench, id, mode string, pr
 
 // hubMirror reads the hub's current screen mirror.
 func hubMirror(hub *chatHub) *claudechat.Mirror {
-	hub.mu.Lock()
-	defer hub.mu.Unlock()
-	return hub.mirror
+	return hub.Mirror()
 }
 
 // waitHubMirror waits for the hub's mirror to come up.
@@ -405,45 +403,6 @@ func (b *brokenControlBackend) brokenStreams() []*brokenControlStream {
 	return append([]*brokenControlStream(nil), b.broken...)
 }
 
-// observeControlStream is a control attachment that counts the hub's reads.
-type observeControlStream struct {
-	*fakeWorkbenchStream
-	reads atomic.Int32
-}
-
-func (s *observeControlStream) Read(p []byte) (int, error) {
-	s.reads.Add(1)
-	return s.fakeWorkbenchStream.Read(p)
-}
-
-// observingControlBackend wraps fakeWorkbench and answers control attaches
-// with an observeControlStream.
-type observingControlBackend struct {
-	*fakeWorkbench
-
-	mu     sync.Mutex
-	stream *observeControlStream
-}
-
-func (b *observingControlBackend) Attach(ctx context.Context, id, mode string) (io.ReadWriteCloser, error) {
-	if mode == workbenchModeControl {
-		b.mu.Lock()
-		if b.stream == nil {
-			b.stream = &observeControlStream{fakeWorkbenchStream: newFakeWorkbenchStream()}
-		}
-		stream := b.stream
-		b.mu.Unlock()
-		return stream, nil
-	}
-	return b.fakeWorkbench.Attach(ctx, id, mode)
-}
-
-func (b *observingControlBackend) controlStream() *observeControlStream {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.stream
-}
-
 // waitChatHubGone waits for the server to drop a session's chat hub.
 func waitChatHubGone(t *testing.T, s *Server, id string) {
 	t.Helper()
@@ -535,7 +494,7 @@ func TestWorkbenchChatUnavailableReasons(t *testing.T) {
 		reason string
 	}{
 		{"no agent", "", "no_agent"},
-		{"unsupported", "omp", "unsupported_agent"},
+		{"unsupported", "cursor", "unsupported_agent"},
 		{"waiting", "claude", "waiting"},
 	}
 	for _, tc := range cases {
@@ -708,7 +667,7 @@ func TestWorkbenchChatSayDialog(t *testing.T) {
 
 	hub := s.getChatHub("abc")
 	stopHubAfter(t, hub)
-	hub.addView()
+	hub.AddView()
 
 	view := waitFakeStream(t, fake, "abc", "view")
 	perm := chatTestdata(t, "screens/p-permission.txt")
@@ -721,32 +680,6 @@ func TestWorkbenchChatSayDialog(t *testing.T) {
 	rr = workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/say", `{"text":"hi","force":true}`, cookie, csrf)
 	if rr.Code != http.StatusNoContent {
 		t.Fatalf("force say status = %d, body = %q", rr.Code, rr.Body.String())
-	}
-}
-
-// TestChatHubHasDialog covers that hasDialog follows the hub's live state, the
-// state the stream publishes: a parsed dialog the chat hides must not report an
-// open dialog.
-func TestChatHubHasDialog(t *testing.T) {
-	hub := newChatHub(nil, "abc")
-	mirror := claudechat.NewMirror(200, 40)
-	trust := chatTestdata(t, "screens/00-trust.txt")
-	if _, err := mirror.Write([]byte(strings.ReplaceAll(string(trust), "\n", "\r\n"))); err != nil {
-		t.Fatal(err)
-	}
-	hub.mirror = mirror
-
-	// The trust prompt parses as a dialog, but the session is idle and its
-	// kind is one the chat does not show, so the live state holds none.
-	hub.updateLive(workbench.Session{ID: "abc", AgentState: "idle", Cols: 200, Rows: 40})
-	if hub.hasDialog() {
-		t.Fatal("hasDialog = true, want false for a dialog the live state hides")
-	}
-
-	// A blocked session keeps the dialog, and hasDialog follows it.
-	hub.updateLive(workbench.Session{ID: "abc", AgentState: "blocked", Cols: 200, Rows: 40})
-	if !hub.hasDialog() {
-		t.Fatal("hasDialog = false, want true for a blocked session")
 	}
 }
 
@@ -836,120 +769,6 @@ func TestWorkbenchChatSayReopensBrokenControl(t *testing.T) {
 	}
 	if got, want := string(ctrl.input()), "\x15\x1b[200~hi\x1b[201~\r"; got != want {
 		t.Fatalf("new control input = %q, want %q", got, want)
-	}
-}
-
-func TestChatHubControlStreamDrained(t *testing.T) {
-	shortenChatTimers(t)
-	stubChatLocate(t, claudechat.Conversation{}, false)
-	s, _, _ := newWorkbenchServer(t)
-
-	stopHubsAfter(t, s)
-	backend := &observingControlBackend{fakeWorkbench: newFakeWorkbench()}
-	backend.sessions = []workbench.Session{{ID: "abc", Agent: "claude"}}
-	s.SetWorkbench(backend)
-
-	hub := s.getChatHub("abc")
-	stopHubAfter(t, hub)
-
-	if err := hub.write([]byte("x")); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	stream := backend.controlStream()
-	if stream == nil {
-		t.Fatal("no control stream")
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for stream.reads.Load() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("hub did not read its control stream")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-
-	// A write into the stream must not block while nobody else reads it: the
-	// hub's drain keeps the pipe moving.
-	done := make(chan struct{})
-	go func() {
-		_, _ = stream.outW.Write([]byte("output"))
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("control stream write blocked; the hub is not draining it")
-	}
-}
-
-func TestChatHubControlRetryFails(t *testing.T) {
-	shortenChatTimers(t)
-	stubChatLocate(t, claudechat.Conversation{}, false)
-	s, _, _ := newWorkbenchServer(t)
-
-	stopHubsAfter(t, s)
-	backend := &brokenControlBackend{fakeWorkbench: newFakeWorkbench(), failAll: true}
-	backend.sessions = []workbench.Session{{ID: "abc", Agent: "claude"}}
-	s.SetWorkbench(backend)
-
-	hub := s.getChatHub("abc")
-	stopHubAfter(t, hub)
-
-	if err := hub.write([]byte("x")); err == nil {
-		t.Fatal("write succeeded with a failing control stream")
-	}
-	if got := backend.controlAttaches(); got != 2 {
-		t.Fatalf("control attaches = %d, want 2", got)
-	}
-	broken := backend.brokenStreams()
-	if len(broken) != 2 {
-		t.Fatalf("broken streams = %d, want 2", len(broken))
-	}
-	for _, b := range broken {
-		waitStreamClosed(t, b.fakeWorkbenchStream, "failed control stream was not closed")
-	}
-	hub.writeMu.Lock()
-	ctrl := hub.control
-	hub.writeMu.Unlock()
-	if ctrl != nil {
-		t.Fatal("hub kept a control stream after the retry failed")
-	}
-}
-
-func TestChatHubControlClearedOnDrainEOF(t *testing.T) {
-	shortenChatTimers(t)
-	stubChatLocate(t, claudechat.Conversation{}, false)
-	s, _, _ := newWorkbenchServer(t)
-
-	stopHubsAfter(t, s)
-	backend := &observingControlBackend{fakeWorkbench: newFakeWorkbench()}
-	backend.sessions = []workbench.Session{{ID: "abc", Agent: "codex"}}
-	s.SetWorkbench(backend)
-
-	hub := s.getChatHub("abc")
-	stopHubAfter(t, hub)
-
-	if err := hub.write([]byte("y")); err != nil {
-		t.Fatalf("first write: %v", err)
-	}
-	stream := backend.controlStream()
-	if stream == nil {
-		t.Fatal("no control stream")
-	}
-	// Simulate the core closing the stream from its side; the drain goroutine
-	// must proactively drop the cached reference before the next write.
-	_ = stream.outW.Close()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		hub.writeMu.Lock()
-		ctrl := hub.control
-		hub.writeMu.Unlock()
-		if ctrl == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("hub kept control stream after drain reached EOF")
-		}
-		time.Sleep(2 * time.Millisecond)
 	}
 }
 
@@ -1268,7 +1087,7 @@ func TestWorkbenchChatNotClaude(t *testing.T) {
 
 	stopHubsAfter(t, s)
 	fake := newFakeWorkbench()
-	fake.sessions = []workbench.Session{{ID: "abc", Agent: "omp"}}
+	fake.sessions = []workbench.Session{{ID: "abc", Agent: "cursor"}}
 	s.SetWorkbench(fake)
 
 	rr := workbenchRequest(s, http.MethodPost, "/v1/workbench/sessions/abc/chat/say", `{"text":"hi"}`, cookie, csrf)
@@ -1289,7 +1108,7 @@ func TestWorkbenchChatControlLocked(t *testing.T) {
 
 func TestWorkbenchChatHubIdleStop(t *testing.T) {
 	shortenChatTimers(t)
-	chatIdleStop = 60 * time.Millisecond
+	livechat.IdleStop = 60 * time.Millisecond
 	path := chatTranscriptFile(t, chatTestdata(t, "basic.jsonl"))
 	stubChatLocate(t, claudechat.Conversation{PID: 7, SessionID: "sid-1", Cwd: "/work", Path: path}, true)
 
@@ -1329,7 +1148,7 @@ func TestChatHubResizeReattaches(t *testing.T) {
 
 	hub := s.getChatHub("abc")
 	stopHubAfter(t, hub)
-	hub.addView()
+	hub.AddView()
 
 	view1 := waitFakeStream(t, fake, "abc", "view")
 	mirror1 := waitHubMirror(t, hub)
@@ -1367,7 +1186,7 @@ func TestChatHubResizeWaitsForReplay(t *testing.T) {
 
 	hub := s.getChatHub("abc")
 	stopHubAfter(t, hub)
-	hub.addView()
+	hub.AddView()
 
 	view1 := waitFakeStream(t, fake, "abc", "view")
 	mirror1 := waitHubMirror(t, hub)

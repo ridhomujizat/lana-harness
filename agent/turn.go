@@ -63,6 +63,9 @@ type inboxItem struct {
 	quiet bool
 	// work marks an assignment that Lana wrote for a worker, not the owner.
 	work bool
+	// locked marks a message from a device without Workbench control
+	// (REQ-WBA-051); it never counts as the owner's quote.
+	locked bool
 }
 
 // byOwner reports whether the owner wrote the item.
@@ -454,6 +457,13 @@ func (rn *Runner) offeredTools(ctx context.Context, resolved resolvedAgent) ([]s
 	if !orchestrationEligible {
 		tools = filterDisabledTools(tools, []string{OrchestrationTaskTool})
 	}
+	if rn.workbenchAgentEligible(resolved) {
+		if _, ok := rn.reg.tools.Get(core.WorkbenchAgentTool); ok && !containsString(tools, core.WorkbenchAgentTool) {
+			tools = append(tools, core.WorkbenchAgentTool)
+		}
+	} else {
+		tools = filterDisabledTools(tools, []string{core.WorkbenchAgentTool})
+	}
 	for _, name := range AutoOfferedTools(AutoOfferState{
 		Root:                !resolved.child,
 		MCPManageRegistered: mcpManageRegistered,
@@ -496,6 +506,23 @@ func (rn *Runner) offeredTools(ctx context.Context, resolved resolvedAgent) ([]s
 	// REQ-LTC-003: a deterministic tool order keeps the prefix stable.
 	sort.Strings(tools)
 	return tools, unavailable, skills
+}
+
+// workbenchAgentEligible reports whether this turn gets the workbench_agent
+// tool (REQ-WBA-010): the agent's Workbench tab is on, the turn is a root chat
+// with the owner, and it is not a scheduled run, subagent or task worker.
+func (rn *Runner) workbenchAgentEligible(resolved resolvedAgent) bool {
+	if resolved.child || resolved.cfg.Workbench == nil || !resolved.cfg.Workbench.Enabled {
+		return false
+	}
+	if rn.reg.isScheduled(rn.sessionID) || rn.reg.isBackground(rn.sessionID) {
+		return false
+	}
+	switch resolved.channel {
+	case "web", "cli", "telegram", "library":
+		return true
+	}
+	return false
 }
 
 // toolCtx is the tool context of one turn's calls.
@@ -1481,7 +1508,7 @@ func (rn *Runner) runNativeTurn(ctx context.Context, initial inboxItem, turnID, 
 			promptBuilt = true
 		}
 		if claimed {
-			payload := core.UserMessage{V: core.PayloadVersion, Content: inputMsg.Content, PromptSections: storedSections, ContextBlocks: contextBlocks, Runtime: runtimeNote}
+			payload := core.UserMessage{V: core.PayloadVersion, Content: inputMsg.Content, PromptSections: storedSections, ContextBlocks: contextBlocks, Runtime: runtimeNote, Locked: claimedItem.locked}
 			if !runtimeNote && claimedItem.replyTo != nil {
 				payload.ReplyTo = claimedItem.replyTo
 			}

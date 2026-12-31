@@ -1016,3 +1016,14 @@ func TestParseV339MultiKind(t *testing.T) {
 		wantTabs(t, d.Tabs, []tabWant{{"Color", false}, {"Toppings", false}, {"Size", false}, {"Submit", false}})
 	}
 }
+
+func TestParseScreenBashCommand(t *testing.T) {
+	lines := loadScreen(t, "v339-p1-permission.txt")
+	s := ParseScreenMarked(lines, nil)
+	if s.Dialog == nil {
+		t.Fatal("Dialog = nil")
+	}
+	if s.Command != "mkdir -p zz && touch zz/a.txt" {
+		t.Fatalf("Command = %q", s.Command)
+	}
+}

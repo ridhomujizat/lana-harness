@@ -56,6 +56,7 @@ import { SkillsTab } from "./agent-tabs/skills";
 import { McpTab } from "./agent-tabs/mcp";
 import { RulesTab } from "./agent-tabs/rules";
 import { WorkspaceTab } from "./agent-tabs/workspace";
+import { WorkbenchTab } from "./agent-tabs/workbench";
 import {
   Badge,
   Button,
@@ -104,7 +105,8 @@ type TabId =
   | "skills"
   | "mcp"
   | "rules"
-  | "workspace";
+  | "workspace"
+  | "workbench";
 
 interface TabEntry {
   id: TabId;
@@ -120,6 +122,7 @@ const TABS: readonly TabEntry[] = [
   { id: "mcp", label: "MCP" },
   { id: "rules", label: "Rules" },
   { id: "workspace", label: "Desk & projects" },
+  { id: "workbench", label: "Workbench" },
 ];
 
 type GeneralKey =
@@ -2409,6 +2412,8 @@ export function AgentDetailPage({ name, tab }: AgentDetailPageProps) {
           <RulesTab name={agentName} />
         ) : activeTab === "workspace" ? (
           <WorkspaceTab name={agentName} />
+        ) : activeTab === "workbench" ? (
+          <WorkbenchTab name={agentName} />
         ) : null}
       </section>
       ) : null}

@@ -1,0 +1,13 @@
+Accessing workspace:
+
+/private/tmp/agytest
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ navigate · enter confirm
+                                                                   accept-edits · Gemini Neon · high

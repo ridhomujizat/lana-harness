@@ -16,6 +16,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/internal/workbench"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/agychat"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/claudechat"
+	"github.com/ridhomujizat/lana-harness/internal/workbench/livechat"
 )
 
 const (
@@ -73,17 +74,17 @@ func writeAgyHistory(t *testing.T, home, workspace, id string, at int64) {
 // stubChatHome points the chat home at dir, like stubChatLocate does for Claude.
 func stubChatHome(t *testing.T, dir string) {
 	t.Helper()
-	old := chatHome
-	chatHome = func() (string, error) { return dir, nil }
-	t.Cleanup(func() { chatHome = old })
+	old := livechat.Home
+	livechat.Home = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { livechat.Home = old })
 }
 
 // stubLocateAgy points the agy conversation lookup at a fixed answer.
 func stubLocateAgy(t *testing.T, conv claudechat.Conversation, ok bool) {
 	t.Helper()
-	old := chatLocateAgy
-	chatLocateAgy = func(workbench.Session, string) (claudechat.Conversation, bool) { return conv, ok }
-	t.Cleanup(func() { chatLocateAgy = old })
+	old := livechat.LocateAgy
+	livechat.LocateAgy = func(workbench.Session, string) (claudechat.Conversation, bool) { return conv, ok }
+	t.Cleanup(func() { livechat.LocateAgy = old })
 }
 
 // agyScreenFixture reads a rendered agy screen fixture.
@@ -309,14 +310,14 @@ func TestWorkbenchChatAgyUnsupportedAgent(t *testing.T) {
 // afterwards.
 func shortenAgyPickerTimers(t *testing.T) {
 	t.Helper()
-	open, enter, step, closeWait, lock := chatPickerOpenWait, chatPickerEnterWait, chatPickerStepWait, chatPickerCloseWait, chatPickerLockWait
-	chatPickerOpenWait = 500 * time.Millisecond
-	chatPickerEnterWait = 100 * time.Millisecond
-	chatPickerStepWait = 200 * time.Millisecond
-	chatPickerCloseWait = 200 * time.Millisecond
-	chatPickerLockWait = 100 * time.Millisecond
+	open, enter, step, closeWait, lock := livechat.PickerOpenWait, livechat.PickerEnterWait, livechat.PickerStepWait, livechat.PickerCloseWait, livechat.PickerLockWait
+	livechat.PickerOpenWait = 500 * time.Millisecond
+	livechat.PickerEnterWait = 100 * time.Millisecond
+	livechat.PickerStepWait = 200 * time.Millisecond
+	livechat.PickerCloseWait = 200 * time.Millisecond
+	livechat.PickerLockWait = 100 * time.Millisecond
 	t.Cleanup(func() {
-		chatPickerOpenWait, chatPickerEnterWait, chatPickerStepWait, chatPickerCloseWait, chatPickerLockWait = open, enter, step, closeWait, lock
+		livechat.PickerOpenWait, livechat.PickerEnterWait, livechat.PickerStepWait, livechat.PickerCloseWait, livechat.PickerLockWait = open, enter, step, closeWait, lock
 	})
 }
 
@@ -684,7 +685,7 @@ func TestWorkbenchChatAgyModelSelect(t *testing.T) {
 	fake.controlHook = script.hook
 
 	hub := s.getChatHub("abc")
-	hub.storeModels([]chatModel{
+	hub.StoreModels([]chatModel{
 		{Label: "Gemini 4 Neon", Current: true, Efforts: []string{"low", "medium", "high", "xhigh"}, Effort: "xhigh"},
 		{Label: "Gemini 4 Carbon", Efforts: []string{"low", "medium", "high"}, Effort: "medium"},
 		{Label: "Gemini 4 Hydrogen", Efforts: []string{"low", "medium", "high", "xhigh"}, Effort: "medium"},
@@ -905,96 +906,6 @@ func TestWorkbenchChatAgyStream(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("no agy item delta")
 		}
-	}
-}
-
-// TestChatLiveAgyParser checks updateLive picks the agy screen parser and keeps
-// the screen's version for the transcript meta.
-func TestChatLiveAgyParser(t *testing.T) {
-	hub := newChatHub(nil, "abc")
-	hub.agent = "agy"
-	mirror := claudechat.NewMirror(200, 40)
-	defer mirror.Close()
-	raw := agyScreenFixture(t, "idle-accept-edits.txt")
-	if _, err := mirror.Write([]byte(strings.ReplaceAll(string(raw), "\n", "\r\n"))); err != nil {
-		t.Fatal(err)
-	}
-	hub.mirror = mirror
-
-	hub.updateLive(workbench.Session{ID: "abc", AgentState: "idle"})
-	live := hub.currentLive()
-	if live == nil {
-		t.Fatal("live = nil")
-	}
-	if live.Mode != "acceptEdits" || live.Model != "Gemini 4 Neon" || live.Effort != "xhigh" {
-		t.Fatalf("live = %+v, want the agy parse", live)
-	}
-	if !live.InputEmpty {
-		t.Fatalf("input empty = false, want true")
-	}
-
-	hub.mu.Lock()
-	version := hub.screenVersion
-	hub.mu.Unlock()
-	if version != "1.5.27" {
-		t.Fatalf("screen version = %q, want 1.5.27", version)
-	}
-
-	// The transcript has no version, so metaLocked fills it from the screen.
-	accountHome := t.TempDir()
-	path := writeAgyTranscript(t, accountHome, agyTestID, "pong.jsonl")
-	tr := agychat.Open(path, "/work")
-	if _, _, err := tr.Poll(); err != nil {
-		t.Fatal(err)
-	}
-	hub.mu.Lock()
-	hub.transcript = tr
-	meta := hub.metaLocked()
-	hub.mu.Unlock()
-	if meta == nil || meta.Version != "1.5.27" {
-		t.Fatalf("meta = %+v, want version 1.5.27", meta)
-	}
-}
-
-func TestChatLiveAgyWrappedPermissionDialog(t *testing.T) {
-	hub := newChatHub(nil, "abc")
-	hub.agent = "agy"
-	mirror := claudechat.NewMirror(136, 30)
-	defer mirror.Close()
-
-	screen := strings.Join([]string{
-		"Command",
-		strings.Repeat("─", 100),
-		"Requesting permission for:",
-		"  git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development commit -m \"feat\"",
-		"",
-		"Run this command?",
-		"> 1. Yes, run command",
-		"  2. Yes, and always allow in this conversation for commands that start with 'git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development c...'",
-		"  3. Yes, and always allow for commands that start with 'git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development c...' (Persist to settings.json)",
-		"  4. No, cancel",
-		"",
-		"  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command",
-		"esc to cancel                                                                  Gemini 4 Neon · xhigh",
-	}, "\r\n")
-	if _, err := mirror.Write([]byte(screen)); err != nil {
-		t.Fatal(err)
-	}
-	hub.mirror = mirror
-
-	hub.updateLive(workbench.Session{ID: "abc", AgentState: "blocked"})
-	live := hub.currentLive()
-	if live == nil || live.Dialog == nil {
-		t.Fatalf("live = %+v, want permission dialog", live)
-	}
-	want := []claudechat.DialogOption{
-		{Key: "1", Label: "Yes, run command", Selected: true},
-		{Key: "2", Label: "Yes, and always allow in this conversation for commands that start with 'git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development c...'"},
-		{Key: "3", Label: "Yes, and always allow for commands that start with 'git -C /Users/ridho/coding/project/self-tool/lana-harness-worktree/development c...' (Persist to settings.json)"},
-		{Key: "4", Label: "No, cancel"},
-	}
-	if !reflect.DeepEqual(live.Dialog.Options, want) {
-		t.Fatalf("Options =\n%+v\nwant:\n%+v", live.Dialog.Options, want)
 	}
 }
 

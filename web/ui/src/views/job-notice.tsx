@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Ic } from "../ui/icons";
 import { jobNoticeIcon } from "../lib/format";
 import type { JobNoticePayload } from "../api/sessions";
+import { CodingAgentJobNotice } from "./coding-agent-card";
 
 /* REQ-JBN-020: one compact system line for an ended background job (composer
    redesign 2026-11-25): a tinted status chip, the outcome, the exit code in
@@ -22,8 +23,21 @@ function outcome(job: JobNoticePayload): { label: string; code: string } {
   return { label: "Background task failed", code: "exit " + job.exit_code };
 }
 
-export function JobNoticeLine({ job }: { job: JobNoticePayload }) {
+export function JobNoticeLine({
+  job,
+  chatId = "",
+  lanaAgent,
+}: {
+  job: JobNoticePayload;
+  chatId?: string;
+  lanaAgent?: string;
+}) {
   const [open, setOpen] = useState(false);
+  /* Spec 101 API-WBA-009: a coding agent notice is drawn from the live list of
+     its chat (progress, ask card, settled answer). */
+  if (job.kind === "coding_agent") {
+    return <CodingAgentJobNotice job={job} chatId={chatId} lanaAgent={lanaAgent} />;
+  }
   const icon = jobNoticeIcon(job);
   const detailId = noticeId(job);
   const { label, code } = outcome(job);

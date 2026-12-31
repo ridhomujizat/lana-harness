@@ -176,3 +176,29 @@ func TestWorkbenchWatcherFirstSnapshotIsBaseline(t *testing.T) {
 		t.Fatalf("baseline published %+v", got)
 	}
 }
+
+// TestWorkbenchWatcherSkipsControlled covers spec 101 T-006: a coding agent
+// session started by a Lana agent is not announced twice by the desktop
+// watcher, while other sessions still are.
+func TestWorkbenchWatcherSkipsControlled(t *testing.T) {
+	bus := notify.NewBus()
+	w := newWorkbenchWatcher(bus)
+	now := time.UnixMilli(1_700_000_000_000)
+	w.now = func() time.Time { return now }
+	w.setControlledCheck(func(id string) bool { return id == "s2" })
+	_, events, cancel := bus.Subscribe("")
+	defer cancel()
+	agent := func(id, state string) workbench.Session {
+		return workbench.Session{ID: id, Agent: "claude", State: state, Title: "✳ Fix"}
+	}
+	w.note(agent("s1", "idle"))
+	w.note(agent("s1", "working"))
+	w.note(agent("s1", "idle")) // normal session: published
+	w.note(agent("s2", "idle"))
+	w.note(agent("s2", "working"))
+	w.note(agent("s2", "idle")) // controlled session: quiet
+	got := drainEvents(events)
+	if len(got) != 1 || got[0].SessionID != "s1" {
+		t.Fatalf("published %+v, want only s1", got)
+	}
+}

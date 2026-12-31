@@ -54,6 +54,10 @@ vi.mock("../api/projects", async (importOriginal) => {
     updateProject: vi.fn(),
   };
 });
+vi.mock("../api/workbench-options", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/workbench-options")>();
+  return { ...actual, getWorkbenchOptions: vi.fn() };
+});
 
 import { deleteAgent, duplicateAgent, listAgents, loadAgentTab, updateAgent } from "../api/agents";
 import { configVersion } from "../api/teams";
@@ -68,6 +72,7 @@ import { getConfig } from "../api/settings";
 import type { GetConfigResponse } from "../api/settings";
 import { getClaudeAgent, getRouter } from "../api/router";
 import type { ClaudeAccount, RouterOverview } from "../api/router";
+import { getWorkbenchOptions } from "../api/workbench-options";
 import { AgentDetailPage } from "./agent-detail";
 import { resetAvatarStore, setAgentAvatar } from "../lib/avatar-store";
 import { sampleAvatar } from "../test/pixel-sample";
@@ -940,5 +945,61 @@ describe("delete agent", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate agent" }));
     expect(screen.getByRole("dialog", { name: "Duplicate agent" })).toBeTruthy();
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+/* Spec 101 T-010: the Workbench tab in the agent settings. */
+describe("agent settings Workbench tab", () => {
+  it("adds the Workbench tab after Desk & projects and navigates to it", async () => {
+    mockAgent("deepseek-flash");
+    render(<AgentDetailPage name="coder" tab="general" />);
+    await screen.findByLabelText("Title");
+
+    const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent);
+    expect(tabs).toContain("Workbench");
+    expect(tabs.indexOf("Workbench")).toBe(tabs.length - 1);
+    expect(tabs.indexOf("Desk & projects")).toBe(tabs.length - 2);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Workbench" }));
+    expect(window.location.hash).toBe("#/agents/coder/workbench");
+  });
+
+  it("renders the Workbench tab of the agent", async () => {
+    mockAgent("deepseek-flash");
+    vi.mocked(loadAgentTab).mockResolvedValue({
+      version: "v1",
+      agent: {
+        workbench: {
+          enabled: true,
+          max_agents: 3,
+          answers: "light",
+          folders: [],
+          agents: [],
+        },
+      },
+      row: { name: "coder" },
+    });
+    vi.mocked(getWorkbenchOptions).mockResolvedValue({
+      agents: [
+        {
+          id: "claude-code",
+          name: "Claude Code",
+          installed: true,
+          ready: "signed_in",
+          accounts: [{ id: "main", label: "Main" }],
+          models: [{ id: "opus", label: "Opus" }],
+          permissions: [{ id: "ask", label: "Ask" }],
+          fixed: { account: "" },
+          limits: [],
+        },
+      ],
+    });
+    render(<AgentDetailPage name="coder" tab="workbench" />);
+
+    expect(
+      await screen.findByRole("switch", { name: "Run coding agents" })
+    ).toBeTruthy();
+    expect(screen.getByText("Claude Code")).toBeTruthy();
+    expect(screen.getByText("Coding agents")).toBeTruthy();
   });
 });

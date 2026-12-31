@@ -927,6 +927,12 @@ func toolTarget(paths []string, input string) string {
 // execCommandMarker is the JS helper Codex's exec tool uses to run a command.
 const execCommandMarker = "tools.exec_command("
 
+// ExecCommands returns the cmd string literal of every tools.exec_command call
+// in an exec tool input. Escaped quotes and template literals are decoded.
+func ExecCommands(input string) []string {
+	return execCommands(input)
+}
+
 // execCommands returns the cmd string literal of every tools.exec_command call
 // in an exec tool input. Escaped quotes and template literals are decoded.
 func execCommands(input string) []string {

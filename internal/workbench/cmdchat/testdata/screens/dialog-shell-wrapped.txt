@@ -1,0 +1,38 @@
+│
+└  Continuing without a Command Code account. Connect your own provider in /connect, then pick its model in /model. Sign
+ in any time with /login.
+
+
+   ███████ ███████ ███████████ ███████████ ███████ ████████    ████
+   ███ ███ ██  ███ ███ ███ ███ ███ ███ ███ ███ ███ ███  ███ ███████
+   ███     ██  ███ ███ ███ ███ ███ ███ ███ ███████ ███  ███ ███ ███
+   ███ ███ ██  ███ ███ ███ ███ ███ ███ ███ ███████ ███  ███ ███ ███
+   ███████ ███████ ███ ███ ███ ███ ███ ███ ███ ███ ███  ███ ███████
+
+
+Your 2026 Wrapped is ready. Type /wrapped to see your year in Command Code
+
+# Command Code v1.100.3
+# models: probe/probe-model · probe (byok)
+# /work/project
+
+❯ run it
+
+ SHELL  [go test ./internal/agentcontrol/... -run TestClassifyUncheckedWritersAndWrappersOutside -count=1
+       -v]
+ └  Processing…
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Execute Shell Command
+Command Code needs to execute go test ./internal/agentcontrol/... -run TestClassifyUncheckedWritersAndWrappersOutside
+-count=1 -v.
+
+Press [ctrl+e] to explain this command
+
+❯ 1. Yes
+  2. Yes, don't ask again for `go` commands in this project
+  3. No, or tell Command Code what to do instead…
+
+↑/↓ navigate · enter select · ctrl+e explain

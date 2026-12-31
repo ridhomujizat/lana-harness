@@ -575,7 +575,8 @@ func (r *Registry) StartContinue(ctx context.Context, sessionID, text, reason st
 // and marks the turn's first user message. reply is the automation message the
 // owner message replies to, when it is a reply.
 func (r *Registry) start(ctx context.Context, sessionID, text string, attachments []string, reply *core.ReplyRef, continueReason string) (string, error) {
-	return r.startItem(ctx, sessionID, inboxItem{text: text, attachments: append([]string(nil), attachments...), replyTo: reply}, continueReason)
+	item := inboxItem{text: text, attachments: append([]string(nil), attachments...), replyTo: reply, locked: core.IsLockedOwnerMessage(ctx)}
+	return r.startItem(ctx, sessionID, item, continueReason)
 }
 
 func (r *Registry) startItem(ctx context.Context, sessionID string, item inboxItem, continueReason string) (string, error) {
@@ -666,7 +667,7 @@ func (r *Registry) SendReply(ctx context.Context, sessionID, text string, reply 
 		return ErrClosed
 	}
 	runner := r.runnerLocked(sessionID)
-	item := inboxItem{text: text, attachments: append([]string(nil), attachments...), replyTo: reply}
+	item := inboxItem{text: text, attachments: append([]string(nil), attachments...), replyTo: reply, locked: core.IsLockedOwnerMessage(ctx)}
 	runner.mu.Lock()
 	if runner.running {
 		runner.inbox = append(runner.inbox, item)

@@ -1,0 +1,50 @@
+id = "omp"
+version = "2026.12.29.1"
+min_engine_version = 3
+updated_at = "2026-12-29T00:00:00Z"
+
+# Evidence: real OMP 19.6.0 panes recorded on 2026-12-29 (chat fixtures in
+# internal/workbench/ompchat/testdata/screens). The composer prompt row shows
+# the state: "π >" when idle, "⠦ 0s >" while a turn runs, "❓ 3s >" while the ask
+# tool waits. Approval and ask dialogs are boxed cards above the composer; the
+# answered ask card ("╭─── ? Ask ─…") is not a blocker.
+
+[[rules]]
+id = "approval_dialog"
+state = "blocked"
+priority = 500
+region = "bottom_non_empty_lines(24)"
+visible_blocker = true
+contains = ["╭─ Allow tool: ", "↑/↓ choose"]
+
+[[rules]]
+id = "ask_dialog"
+state = "blocked"
+priority = 490
+region = "bottom_non_empty_lines(24)"
+visible_blocker = true
+contains = ["╭─ Ask ─", "Submit"]
+
+[[rules]]
+id = "working_composer"
+state = "working"
+priority = 200
+region = "bottom_non_empty_lines(4)"
+visible_working = true
+line_regex = ['^\s*[\x{2800}-\x{28FF}]\s+.* > ']
+
+[[rules]]
+id = "working_status"
+state = "working"
+priority = 190
+region = "bottom_non_empty_lines(12)"
+visible_working = true
+line_regex = ['^\s*⎋ .+']
+
+[[rules]]
+id = "osc_title_working"
+state = "working"
+priority = 180
+region = "osc_title"
+visible_working = true
+regex = ['[\x{2800}-\x{28FF}]\s']

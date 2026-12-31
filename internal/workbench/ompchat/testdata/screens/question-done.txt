@@ -1,0 +1,36 @@
+                                               ▒▒  ██                  █
+                                                   ██       v19.6.0
+
+                         Tip: Drop the word `ultrathink` in your message for harder multi-step
+                                     reasoning — watch it glow rainbow as you type
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Update Available
+ New version 19.8.16 is available. Run: omp update
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Warning: Caveman: direct mode, no compression this session (caveman native runtime unreachable)
+
+
+ Use the ask tool now to ask me exactly one question: 'Which color do you choose?' with options Red, Green, Blue. Then
+ wait for my answer.
+
+
+╭─── ? Ask ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│  Which color do you choose?                                                                                          │
+│  ✓ Green                                                                                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ The user answered "Green". The instruction was to ask the question and wait for the answer. Now I just report their
+ answer. No code change, no verification needed.
+
+ Keep terse.
+
+ You chose Green.
+
+ 4.9s · 341 tok this turn
+
+                                                                                                🎨 COLOR: Choose a color
+ π > ◒ DeepSeek V4.1 Flash Uncensored > 📁 …/work ▶─1%──────────────────┃──────────1M─
+╰─ Why did you pick green?

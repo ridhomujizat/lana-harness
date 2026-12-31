@@ -213,6 +213,8 @@ export interface ComposerProps {
   onDropsTaken: () => void;
   /* Background shells and subagents, shown inside the shell above the field. */
   tray?: ReactNode;
+  /* Optional custom placeholder (Spec 101 panel: "Message Claude Code…"). */
+  placeholder?: string;
 }
 
 interface MenuEntry {
@@ -422,7 +424,16 @@ export function Composer(props: ComposerProps) {
   };
 
   async function addFiles(list: File[]) {
-    const added: Attachment[] = list.map((f, i) => ({
+    let accepted = list;
+    if (agent.allowImages === false) {
+      const nonImages = list.filter((f) => !f.type.startsWith("image/") && !IMAGE_PATH.test(f.name));
+      if (nonImages.length !== list.length) {
+        props.onError(agent.product + " does not support images in a message.");
+      }
+      accepted = nonImages;
+      if (!accepted.length) return;
+    }
+    const added: Attachment[] = accepted.map((f, i) => ({
       key: Date.now() + ":" + i + ":" + f.name,
       name: f.name,
       image: f.type.startsWith("image/"),
@@ -432,7 +443,7 @@ export function Composer(props: ComposerProps) {
     }));
     setAttachments((cur) => [...cur, ...added]);
     try {
-      const paths = await uploadWorkbenchDrops(list, device);
+      const paths = await uploadWorkbenchDrops(accepted, device);
       setAttachments((cur) => cur.map((a) => {
         const i = added.findIndex((x) => x.key === a.key);
         return i >= 0 ? { ...a, path: paths[i] } : a;
@@ -834,7 +845,7 @@ export function Composer(props: ComposerProps) {
               rows={1}
               value={text}
               disabled={disabled}
-              placeholder={locked || (starting && !readOnly ? starting + " you can type already" : "") || (readOnly ? "View only: control is locked" : compact ? `Ask ${agent.name} anything…` : `Ask ${agent.name} anything…  / commands · @ files`)}
+              placeholder={locked || (starting && !readOnly ? starting + " you can type already" : "") || (readOnly ? "View only: control is locked" : props.placeholder || (compact ? `Ask ${agent.name} anything…` : `Ask ${agent.name} anything…  / commands · @ files`))}
               onFocus={(e) => {
                 fieldFocused.current = true;
                 const el = e.target as HTMLTextAreaElement;
@@ -901,28 +912,30 @@ export function Composer(props: ComposerProps) {
                 fileInput.current?.click();
               }}
             />
-            <PopRow
-              label="Paste image from clipboard"
-              right="⌘V"
-              onClick={async () => {
-                setMenu(null);
-                try {
-                  const itemsList = await navigator.clipboard.read();
-                  const out: File[] = [];
-                  for (const it of itemsList) {
-                    const type = it.types.find((t) => t.startsWith("image/"));
-                    if (type) {
-                      const blob = await it.getType(type);
-                      out.push(new File([blob], "pasted." + type.split("/")[1], { type }));
+            {agent.allowImages !== false ? (
+              <PopRow
+                label="Paste image from clipboard"
+                right="⌘V"
+                onClick={async () => {
+                  setMenu(null);
+                  try {
+                    const itemsList = await navigator.clipboard.read();
+                    const out: File[] = [];
+                    for (const it of itemsList) {
+                      const type = it.types.find((t) => t.startsWith("image/"));
+                      if (type) {
+                        const blob = await it.getType(type);
+                        out.push(new File([blob], "pasted." + type.split("/")[1], { type }));
+                      }
                     }
+                    if (out.length) void addFiles(out);
+                    else props.onError("The clipboard has no image.");
+                  } catch {
+                    props.onError("The browser did not allow reading the clipboard. Press ⌘V in the field instead.");
                   }
-                  if (out.length) void addFiles(out);
-                  else props.onError("The clipboard has no image.");
-                } catch {
-                  props.onError("The browser did not allow reading the clipboard. Press ⌘V in the field instead.");
-                }
-              }}
-            />
+                }}
+              />
+            ) : null}
             {props.onOpenFiles ? (
               <PopRow
                 label="Pick from the Files panel"
@@ -991,6 +1004,15 @@ export function Composer(props: ComposerProps) {
               <div className="wbc-pop-foot">{working ? "Applies when Claude is idle" : "Applied in the terminal with /model and /effort"}</div>
             </Pop>
           </Anchor>
+        ) : agent.canPickModel === false ? (
+          shownModel ? (
+            <span className="wbc-tool is-static">
+              <span>
+                {shownModel}
+                {shownEffort && !compact ? " · " + shownEffort : ""}
+              </span>
+            </span>
+          ) : null
         ) : (
           /* agy and Codex: the models and effort levels of their /model picker,
              which the daemon drives in the pane. */

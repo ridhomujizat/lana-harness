@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import * as chat from "../api/workbench-chat";
-import { AGY_AGENT, CODEX_AGENT, ChatAgentContext } from "./workbench-chat-agent";
+import { AGY_AGENT, CODEX_AGENT, DSH_AGENT, ChatAgentContext } from "./workbench-chat-agent";
 import { Composer } from "./workbench-chat-composer";
 
 vi.mock("../api/workbench-chat", async (importOriginal) => {
@@ -131,5 +131,43 @@ describe("Composer (context popover compact action)", () => {
     const btn = screen.getByRole("button", { name: /Compact now/ });
     expect(btn.textContent).toContain("/compact");
     expect(btn.hasAttribute("disabled")).toBe(false);
+  });
+});
+
+describe("Composer (Spec 101 controlled coding agents)", () => {
+  it("uses the custom Message placeholder and enforces dsh model/image limits", () => {
+    const onError = vi.fn();
+    render(
+      <ChatAgentContext.Provider value={DSH_AGENT}>
+        <Composer
+          sessionId="s1"
+          cwd="/work"
+          locked=""
+          working={false}
+          readOnly={false}
+          compact={false}
+          mode=""
+          model="deepseek-v3.2"
+          effort=""
+          placeholder="Message dsh…"
+          onSent={vi.fn()}
+          onError={onError}
+          dropFiles={null}
+          onDropsTaken={vi.fn()}
+        />
+      </ChatAgentContext.Provider>,
+    );
+
+    const textarea = screen.getByPlaceholderText("Message dsh…");
+    expect(textarea).toBeTruthy();
+    expect(screen.getByText("deepseek-v3.2")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /deepseek-v3\.2/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Attach" }));
+    expect(screen.queryByText("Paste image from clipboard")).toBeNull();
+
+    const img = new File(["x"], "shot.png", { type: "image/png" });
+    fireEvent.paste(textarea, { clipboardData: { files: [img] } });
+    expect(onError).toHaveBeenCalledWith("dsh does not support images in a message.");
   });
 });

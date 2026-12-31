@@ -51,13 +51,22 @@ type Dialog struct {
 // working, its live status line, the permission mode, the effort, the chat
 // input and any open dialog (spec 71 REQ-WC-021/022).
 type Screen struct {
-	Working    bool    // footer has "esc to interrupt"
-	Status     string  // spinner line, e.g. "✶ Flowing…"
-	Mode       string  // default, acceptEdits, plan, auto, bypassPermissions, "" when no footer seen
-	Effort     string  // from "◐ medium · /effort" (low|medium|high|xhigh|max), "" if absent
-	InputEmpty bool    // the input box holds no typed text
-	Input      string  // typed input text ("" when empty/placeholder)
-	Dialog     *Dialog // open dialog, or nil
+	Working    bool   // footer has "esc to interrupt"
+	Status     string // spinner line, e.g. "✶ Flowing…"
+	Mode       string // default, acceptEdits, plan, auto, bypassPermissions, "" when no footer seen
+	Effort     string // from "◐ medium · /effort" (low|medium|high|xhigh|max), "" if absent
+	InputEmpty bool   // the input box holds no typed text
+	Input      string // typed input text ("" when empty/placeholder)
+	// Command is the shell command named in the Bash command dialog's box.
+	Command string
+	// WorkingDir is the directory named by the Bash dialog's "Runs in" row.
+	WorkingDir string
+	// ToolName and Path name a file permission dialog's tool and target.
+	ToolName string
+	Path     string
+	// CutOff reports that the command or path text was truncated on screen.
+	CutOff bool
+	Dialog *Dialog // open dialog, or nil
 }
 
 // footerLines is how many of the last non-empty screen lines the mode and the
@@ -137,9 +146,20 @@ func ParseScreenMarked(lines []string, marked [][]bool) Screen {
 	}
 
 	// A dialog replaces the input box; while one is open there is no input.
-	s.Dialog = parseDialog(lines, marked)
+	var firstOpt int
+	s.Dialog, firstOpt = parseDialogWithStart(lines, marked)
 	if s.Dialog != nil {
 		s.Input, s.InputEmpty = "", false
+		var hasBashBox bool
+		s.Command, s.WorkingDir, s.CutOff, hasBashBox = parseBashCommandBoxAt(lines, firstOpt)
+		if !hasBashBox && s.Command == "" {
+			tool, path, fileCut := parseFilePermission(s.Dialog)
+			s.ToolName, s.Path = tool, path
+			s.CutOff = s.CutOff || fileCut
+			if s.ToolName == "" && s.Dialog.Kind == "permission" && !isClaudeTrustDialog(s.Dialog) {
+				s.CutOff = true
+			}
+		}
 	}
 
 	if s.Working {
@@ -150,6 +170,313 @@ func ParseScreenMarked(lines []string, marked [][]bool) Screen {
 		s.Status = parseStatus(lines[:limit])
 	}
 	return s
+}
+
+// parseBashCommandBox reads the full boxed command, joining its lines with
+// newlines so separate commands shown on separate rows are never merged into
+// one. It reports cutOff when the box's closing rule is missing or the text
+// carries a truncation marker.
+func parseBashCommandBox(lines []string) (command string, cutOff bool) {
+	cmd, _, cut, _ := parseBashCommandBoxAt(lines, len(lines))
+	return cmd, cut
+}
+
+// claudeRunsInValue reads the directory of a Claude Code "Runs in" row.
+func claudeRunsInValue(row string) (string, bool) {
+	t := strings.TrimSpace(row)
+	if t == "Runs in" {
+		return "", true
+	}
+	if rest, ok := strings.CutPrefix(t, "Runs in "); ok {
+		return strings.TrimSpace(rest), true
+	}
+	return "", false
+}
+
+// parseBashCommandBoxAt reads the Bash command box above limit (the first
+// option row of the active dialog). It finds the outer "Bash command" header
+// and the closing rule directly above the dialog question, so inner rule lines
+// or fake dialog text inside the command itself stay part of the command. A
+// trailing "Runs in <folder>" row after the command is the working directory;
+// when it is shortened or wrapped the box is cut off.
+func parseBashCommandBoxAt(lines []string, limit int) (command, workingDir string, cutOff, found bool) {
+	if limit <= 0 || limit > len(lines) {
+		limit = len(lines)
+	}
+	header := findBashCommandHeader(lines, limit)
+	if header < 0 {
+		return "", "", false, false
+	}
+	first := -1
+	for j := header + 1; j < limit; j++ {
+		if isRule(lines[j]) {
+			first = j
+			break
+		}
+	}
+	if first < 0 {
+		return "", "", true, true
+	}
+	closeRule := -1
+	for j := limit - 1; j > first; j-- {
+		if isRule(lines[j]) {
+			closeRule = j
+			break
+		}
+	}
+	end := limit
+	if closeRule > first {
+		end = closeRule
+		if limit < len(lines) && !validPostBashBoxLines(lines[closeRule+1:limit]) {
+			cutOff = true
+		}
+	} else {
+		cutOff = true
+	}
+	var rows []string
+	for j := first + 1; j < end; j++ {
+		if t := strings.TrimSpace(lines[j]); t != "" {
+			rows = append(rows, t)
+		}
+	}
+	runsIn := -1
+	if len(rows) >= 2 {
+		if _, ok := claudeRunsInValue(rows[len(rows)-1]); ok {
+			runsIn = len(rows) - 1
+		}
+	}
+	if runsIn < 0 && len(rows) >= 2 {
+		for i := 1; i < len(rows); i++ {
+			if _, ok := claudeRunsInValue(rows[i]); ok {
+				cutOff = true
+				break
+			}
+		}
+	}
+	if runsIn >= 0 {
+		workingDir, _ = claudeRunsInValue(rows[runsIn])
+		if workingDir == "" || CutOffText(workingDir) || strings.Contains(workingDir, "...") {
+			cutOff = true
+		}
+	}
+	var parts []string
+	for i, row := range rows {
+		if i == runsIn {
+			continue
+		}
+		parts = append(parts, row)
+	}
+	command = strings.Join(parts, "\n")
+	if strings.TrimSpace(command) == "" || CutOffText(command) {
+		cutOff = true
+	}
+	return command, workingDir, cutOff, true
+}
+
+func findBashCommandHeader(lines []string, limit int) int {
+	firstNonEmpty := -1
+	for i := 0; i < limit; i++ {
+		if strings.TrimSpace(lines[i]) != "" {
+			firstNonEmpty = i
+			break
+		}
+	}
+	fallback := -1
+	for i := 0; i < limit; i++ {
+		if strings.TrimSpace(lines[i]) != "Bash command" {
+			continue
+		}
+		if fallback < 0 {
+			fallback = i
+		}
+		if i == firstNonEmpty {
+			return i
+		}
+		for k := i - 1; k >= 0; k-- {
+			if strings.TrimSpace(lines[k]) == "" {
+				continue
+			}
+			if isInputRule(lines[k]) || isRule(lines[k]) {
+				return i
+			}
+			break
+		}
+	}
+	return fallback
+}
+
+// validPostBashBoxLines checks that only the dialog question ("Do you want to
+// ...?") and at most one glitched v2.1.330 summary row sit between the closing
+// rule of a Bash command box and the bottom options.
+func validPostBashBoxLines(rows []string) bool {
+	var nonEmpty []string
+	for _, r := range rows {
+		if t := strings.TrimSpace(r); t != "" {
+			nonEmpty = append(nonEmpty, t)
+		}
+	}
+	if len(nonEmpty) == 0 {
+		return false
+	}
+	if !strings.HasPrefix(strings.ToLower(nonEmpty[0]), "do you want") {
+		return false
+	}
+	return len(nonEmpty) <= 2
+}
+
+func isClaudeTrustDialog(d *Dialog) bool {
+	if d == nil {
+		return false
+	}
+	for _, opt := range d.Options {
+		lower := strings.ToLower(strings.TrimSpace(opt.Label))
+		if strings.Contains(lower, "i trust this ") || strings.Contains(lower, "trust the files in this folder") {
+			return true
+		}
+	}
+	lower := strings.ToLower(strings.TrimSpace(d.Title))
+	return strings.Contains(lower, "trust this folder") || strings.Contains(lower, "trust this repository") ||
+		strings.Contains(lower, "project you created or one you trust")
+}
+
+var (
+	// editTitleRE matches Claude Code's file edit permission question.
+	editTitleRE = regexp.MustCompile(`(?i)^do you want to (?:make this edit to|apply this edit to|edit)\s+(.+?)\?$`)
+	// writeTitleRE matches Claude Code's file create, write and overwrite
+	// permission questions.
+	writeTitleRE = regexp.MustCompile(`(?i)^do you want to (?:create|write|overwrite)\s+(.+?)\?$`)
+)
+
+// parseFilePermission reads the tool and target path of a Claude Code file
+// permission dialog from its box header first and falls back to the question
+// title. A Claude Code question names only the file's base name while the box
+// header carries the path the tool was called with; the header must win, and a
+// bare name that appears only in the question is not a known path.
+func parseFilePermission(d *Dialog) (toolName, path string, cutOff bool) {
+	if d == nil {
+		return "", "", false
+	}
+	lines := append(append([]string{}, d.Lines...), d.Body...)
+	if tool, p, cut, ok := parseFilePermissionBox(lines); ok {
+		return tool, p, cut
+	}
+	title := strings.TrimSpace(d.Title)
+	if m := editTitleRE.FindStringSubmatch(title); m != nil {
+		p := cleanTitlePath(m[1])
+		if strings.EqualFold(p, "this notebook") {
+			return "NotebookEdit", "", false
+		}
+		if isBareTitlePath(p) {
+			return "Edit", "", false
+		}
+		return "Edit", p, CutOffText(p)
+	}
+	if m := writeTitleRE.FindStringSubmatch(title); m != nil {
+		p := cleanTitlePath(m[1])
+		if isBareTitlePath(p) {
+			return "Write", "", false
+		}
+		return "Write", p, CutOffText(p)
+	}
+	return "", "", false
+}
+
+func isBareTitlePath(p string) bool {
+	return p != "" && !strings.ContainsAny(p, "/\\")
+}
+
+func parseFilePermissionBox(lines []string) (tool, path string, cutOff, ok bool) {
+	for i, line := range lines {
+		label := trimDialogPath(line)
+		lower := strings.ToLower(label)
+		tool = ""
+		rest := ""
+		switch {
+		case lower == "edit file" || lower == "edit file:":
+			tool = "Edit"
+		case strings.HasPrefix(lower, "edit file: ") || strings.HasPrefix(lower, "edit file "):
+			tool, rest = "Edit", strings.TrimSpace(label[len("edit file"):])
+		case lower == "write file" || lower == "write file:" || lower == "create file" || lower == "create file:" || lower == "overwrite file" || lower == "overwrite file:":
+			tool = "Write"
+		case strings.HasPrefix(lower, "write file: ") || strings.HasPrefix(lower, "write file "):
+			tool, rest = "Write", strings.TrimSpace(label[len("write file"):])
+		case strings.HasPrefix(lower, "create file: ") || strings.HasPrefix(lower, "create file "):
+			tool, rest = "Write", strings.TrimSpace(label[len("create file"):])
+		case strings.HasPrefix(lower, "overwrite file: ") || strings.HasPrefix(lower, "overwrite file "):
+			tool, rest = "Write", strings.TrimSpace(label[len("overwrite file"):])
+		case lower == "edit notebook" || lower == "edit notebook:":
+			tool = "NotebookEdit"
+		case strings.HasPrefix(lower, "edit notebook: ") || strings.HasPrefix(lower, "edit notebook "):
+			tool, rest = "NotebookEdit", strings.TrimSpace(label[len("edit notebook"):])
+		}
+		if tool == "" {
+			continue
+		}
+		if rest = strings.TrimLeft(rest, ": "); rest != "" {
+			p := trimDialogPath(rest)
+			return tool, p, CutOffText(p), true
+		}
+		for j := i + 1; j < len(lines); j++ {
+			cand := strings.TrimSpace(lines[j])
+			if cand == "" || isRule(cand) || strings.HasPrefix(cand, "Tip:") {
+				continue
+			}
+			p := trimDialogPath(cand)
+			if p == "" {
+				continue
+			}
+			return tool, p, CutOffText(p), true
+		}
+		return tool, "", false, true
+	}
+	return "", "", false, false
+}
+
+func trimDialogPath(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.TrimLeft(s, "│┃▏▎▍▌▋▊▉ ")
+	s = strings.TrimRight(s, "│┃ ")
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 {
+		if (s[0] == '`' && s[len(s)-1] == '`') || (s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'') {
+			s = s[1 : len(s)-1]
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+func cleanTitlePath(p string) string {
+	p = trimDialogPath(p)
+	lower := strings.ToLower(p)
+	for _, prefix := range []string{"a new file at ", "new file at ", "the file ", "a new file ", "a file "} {
+		if strings.HasPrefix(lower, prefix) {
+			return trimDialogPath(p[len(prefix):])
+		}
+	}
+	return p
+}
+
+// CutOffText reports whether text read from a screen was cut off. Terminal
+// UIs mark truncated text with an ellipsis character or a truncation phrase;
+// three ASCII dots count unless they are a path glob such as "./...".
+func CutOffText(s string) bool {
+	for _, line := range strings.Split(s, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" {
+			continue
+		}
+		if strings.Contains(t, "…") {
+			return true
+		}
+		lower := strings.ToLower(t)
+		if strings.Contains(lower, "elided") || strings.Contains(lower, "truncated") || strings.Contains(lower, "more segment") {
+			return true
+		}
+		if strings.HasSuffix(t, "...") && !strings.HasSuffix(t, "/...") {
+			return true
+		}
+	}
+	return false
 }
 
 // lastNonEmpty returns up to n of the last non-empty lines, bottom-first.
@@ -286,15 +613,15 @@ func matchOption(line string) (rawOption, bool) {
 	}, true
 }
 
-// parseDialog finds the dialog shown near the bottom of the screen, if any. It
-// collects every candidate numbered block, drops the ones that sit above an
-// input box (a dialog replaces the input box), then prefers the block that
-// carries the ❯ cursor. With no marked block it takes the last one, but only
-// when a hint line or a permission title marks it as a real dialog; otherwise
-// it falls back to an unnumbered list (the trust prompt).
-func parseDialog(lines []string, marked [][]bool) *Dialog {
+// parseDialogWithStart finds the dialog shown near the bottom of the screen, if
+// any. It collects every candidate numbered block, drops the ones that sit
+// above an input box (a dialog replaces the input box), then prefers the block
+// that carries the ❯ cursor. With no marked block it takes the last one, but
+// only when a hint line or a permission title marks it as a real dialog;
+// otherwise it falls back to an unnumbered list (the trust prompt).
+func parseDialogWithStart(lines []string, marked [][]bool) (*Dialog, int) {
 	if len(lines) == 0 {
-		return nil
+		return nil, -1
 	}
 	start := len(lines) - dialogScope
 	if start < 0 {
@@ -308,24 +635,24 @@ func parseDialog(lines []string, marked [][]bool) *Dialog {
 		}
 	}
 	if len(opts) == 0 {
-		return parseUnnumbered(lines, start)
+		return parseUnnumbered(lines, start), -1
 	}
 	boxTop, _, hasBox := findInputBox(lines)
 	blocks := candidateDialogs(groupOptions(lines, opts), boxTop, hasBox)
 	if len(blocks) == 0 {
-		return parseUnnumbered(lines, start)
-	}
-	for b := len(blocks) - 1; b >= 0; b-- {
-		if blockHasCursor(blocks[b]) {
-			return buildDialog(lines, blocks[b], marked)
-		}
+		return parseUnnumbered(lines, start), -1
 	}
 	last := blocks[len(blocks)-1]
 	_, title := findTitle(lines, last[0].idx)
-	if dialogHint(lines, last) || strings.HasPrefix(title, "Do you want") {
-		return buildDialog(lines, last, marked)
+	if blockHasCursor(last) || dialogHint(lines, last) || strings.HasPrefix(title, "Do you want") {
+		return buildDialog(lines, last, marked), last[0].idx
 	}
-	return parseUnnumbered(lines, start)
+	for b := len(blocks) - 2; b >= 0; b-- {
+		if blockHasCursor(blocks[b]) && dialogHint(lines, blocks[b]) {
+			return buildDialog(lines, blocks[b], marked), blocks[b][0].idx
+		}
+	}
+	return parseUnnumbered(lines, start), -1
 }
 
 // candidateDialogs keeps the option runs that could be a dialog: two or more
@@ -1314,7 +1641,8 @@ func dialogBody(lines []string, titleIdx, firstOpt int) []string {
 
 // topRuleAbove finds the top border of the box the title sits in: the topmost
 // rule of the run of non-blank lines directly above the title. When the title
-// is separated from its box by a blank, the nearest rule above is used.
+// is separated from its box by a blank, the nearest solid outer border above is
+// used, skipping inner dashed separators such as a diff box's rules.
 func topRuleAbove(lines []string, titleIdx int) int {
 	if titleIdx <= 0 {
 		return -1
@@ -1328,6 +1656,11 @@ func topRuleAbove(lines []string, titleIdx int) int {
 	}
 	for i := blockTop; i < titleIdx; i++ {
 		if isRule(lines[i]) {
+			return i
+		}
+	}
+	for i := titleIdx - 1; i >= 0; i-- {
+		if isInputRule(lines[i]) {
 			return i
 		}
 	}
@@ -1392,7 +1725,7 @@ func parseUnnumbered(lines []string, start int) *Dialog {
 	window := lines[start:end]
 	hasHint := containsHint(window, "enter to confirm") ||
 		containsHint(window, "enter to select") ||
-		(containsHint(window, "esc to cancel") && (containsAny(window, "trust this folder") || containsAny(window, "No, exit")))
+		(containsHint(window, "esc to cancel") && (containsAny(window, "trust this folder") || containsAny(window, "trust this repository") || containsAny(window, "No, exit")))
 	if !hasHint {
 		return nil
 	}

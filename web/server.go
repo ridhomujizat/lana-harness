@@ -20,6 +20,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/ridhomujizat/lana-harness/core"
+	"github.com/ridhomujizat/lana-harness/internal/agentcontrol"
 	"github.com/ridhomujizat/lana-harness/internal/mermaid"
 	"github.com/ridhomujizat/lana-harness/internal/notify"
 	"github.com/ridhomujizat/lana-harness/internal/orchestration"
@@ -27,6 +28,7 @@ import (
 	"github.com/ridhomujizat/lana-harness/internal/webfiles"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/figcraft"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/gitinfo"
+	"github.com/ridhomujizat/lana-harness/internal/workbench/livechat"
 )
 
 // ErrNotLoopback is returned when [web] addr is not a loopback address.
@@ -119,11 +121,9 @@ type Server struct {
 	// after Start; nil makes every route answer 503 workbench_unavailable.
 	workbench   WorkbenchBackend
 	workbenchMu sync.RWMutex
-	// chatHubs holds the per-session Claude Code chat hubs of spec 71. chatMu
-	// guards the map; a hub is built lazily by the first chat stream or chat
-	// write. See web/workbench_chat.go.
-	chatMu   sync.Mutex
-	chatHubs map[string]*chatHub
+	// chats holds the per-session chat hubs of spec 71, built lazily by the
+	// first chat stream or chat write. See web/workbench_chat.go.
+	chats *livechat.Hubs
 	// previewTokens is the in-memory credential store of the preview GET route
 	// (spec 61, REQ-WP-004). New creates it.
 	previewTokens *previewTokens
@@ -194,6 +194,10 @@ type Server struct {
 	tailscale    tailscaleClient
 	devicesRT    *DevicesRuntime
 	codingAgents CodingAgentsConfig
+	// agentControl is the coding agent service of spec 101. It is guarded by
+	// agentControlMu so the daemon can install it after New.
+	agentControl   *agentcontrol.Service
+	agentControlMu sync.RWMutex
 	// agentHookMu orders the changes to the agent hook switch and hook files.
 	agentHookMu sync.Mutex
 	devicesCfg  core.DevicesConfig
@@ -292,6 +296,16 @@ func New(cfg Config) (*Server, error) {
 	s.loginLock = newLoginLock(s.nowTime)
 	s.previewTokens = newPreviewTokens(s.nowTime)
 	s.roomHub = newRoomHub(s)
+	s.chats = livechat.NewHubs(
+		func() livechat.Core {
+			backend := s.workbenchBackend()
+			if backend == nil {
+				return nil
+			}
+			return backend
+		},
+		s.stopping,
+	)
 	s.workbenchReports = newWorkbenchReportStore(cfg.Home)
 	s.workbenchPrompts = newWorkbenchPromptStore(cfg.Home)
 	s.workbenchBus = newWorkbenchEventBus()
@@ -384,6 +398,10 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) Approvals() *Approvals {
 	return s.approvals
 }
+
+// ChatHubs returns the shared chat hub registry, so the coding agent service
+// and the web chat routes see the same panes (spec 101).
+func (s *Server) ChatHubs() *livechat.Hubs { return s.chats }
 
 // Questions returns the broker that opens browser question requests.
 func (s *Server) Questions() *Questions {

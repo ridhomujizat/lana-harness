@@ -6,10 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/ridhomujizat/lana-harness/internal/workbench"
 	"github.com/ridhomujizat/lana-harness/internal/workbench/claudechat"
+	"github.com/ridhomujizat/lana-harness/internal/workbench/livechat"
 )
 
 const resumeConvID = "3f2a9c1e-0000-4000-8000-000000000001"
@@ -43,7 +43,7 @@ func resumingSession() workbench.Session {
 
 func TestWorkbenchChatResumingSnapshot(t *testing.T) {
 	stubChatLocate(t, claudechat.Conversation{}, false)
-	home, _ := chatHome()
+	home, _ := livechat.Home()
 	writeResumeTranscript(t, filepath.Join(home, ".claude"))
 	account := t.TempDir()
 	writeResumeTranscript(t, account)
@@ -93,65 +93,5 @@ func TestWorkbenchChatResumingSnapshot(t *testing.T) {
 				t.Fatalf("say status = %d, want 409", rr.Code)
 			}
 		})
-	}
-}
-
-func TestChatHubResumeHandover(t *testing.T) {
-	stubChatLocate(t, claudechat.Conversation{}, false)
-	oldHold := chatResumeHold
-	t.Cleanup(func() { chatResumeHold = oldHold })
-	home, _ := chatHome()
-	path := writeResumeTranscript(t, filepath.Join(home, ".claude"))
-
-	s, _, _ := newWorkbenchServer(t)
-	fake := newFakeWorkbench()
-	s.SetWorkbench(fake)
-	set := func(sess workbench.Session) {
-		fake.mu.Lock()
-		fake.sessions = []workbench.Session{sess}
-		fake.mu.Unlock()
-	}
-	running := resumingSession()
-	running.Agent, running.AgentState, running.ConversationAgent, running.ConversationID = "claude", "idle", "", ""
-
-	hub := newChatHub(s, "abc")
-	t.Cleanup(hub.cancel)
-	set(resumingSession())
-	hub.refresh(t.Context())
-	if !hub.available || hub.live != nil {
-		t.Fatalf("resuming: available = %v, live = %+v", hub.available, hub.live)
-	}
-	first := hub.transcript
-
-	// The agent runs, but its conversation cannot be located yet.
-	set(running)
-	hub.refresh(t.Context())
-	if !hub.available || hub.transcript != first || hub.live == nil {
-		t.Fatalf("held: available = %v, same = %v, live = %+v", hub.available, hub.transcript == first, hub.live)
-	}
-
-	// Located: the same transcript goes on, with no new reader.
-	chatLocate = func(int, string) (claudechat.Conversation, bool) {
-		return claudechat.Conversation{SessionID: resumeConvID, Cwd: "/work", Path: path}, true
-	}
-	hub.refresh(t.Context())
-	if !hub.available || hub.transcript != first {
-		t.Fatalf("located: available = %v, same = %v", hub.available, hub.transcript == first)
-	}
-
-	// The hold ends: an agent that never names a conversation is waiting.
-	chatLocate = func(int, string) (claudechat.Conversation, bool) { return claudechat.Conversation{}, false }
-	set(resumingSession())
-	hub.refresh(t.Context())
-	chatResumeHold = 20 * time.Millisecond
-	set(running)
-	hub.refresh(t.Context())
-	if !hub.available {
-		t.Fatal("the hold ended at once")
-	}
-	time.Sleep(30 * time.Millisecond)
-	hub.refresh(t.Context())
-	if hub.available || hub.reason != "waiting" {
-		t.Fatalf("after the hold: available = %v, reason = %q", hub.available, hub.reason)
 	}
 }

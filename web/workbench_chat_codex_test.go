@@ -83,14 +83,14 @@ func writeCodexModelsCache(t *testing.T, home, body string) {
 func primeCodexScreen(t *testing.T, s *Server, fake *fakeWorkbench, fixture string) {
 	t.Helper()
 	hub := s.getChatHub("abc")
-	hub.addView()
-	t.Cleanup(hub.removeView)
+	hub.AddView()
+	t.Cleanup(hub.RemoveView)
 	view := waitFakeStream(t, fake, "abc", "view")
 	raw := codexScreenFixture(t, fixture)
 	view.push([]byte(strings.ReplaceAll(string(raw), "\n", "\r\n")))
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		if live := hub.currentLive(); live != nil && live.Effort != "" {
+		if live := hub.CurrentLive(); live != nil && live.Effort != "" {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -155,89 +155,6 @@ func TestWorkbenchChatCodexSnapshot(t *testing.T) {
 	}
 }
 
-// TestWorkbenchChatCodexLive covers the screen state the chat reports for idle,
-// working and an approval dialog (spec 88 REQ-WCX-005).
-func TestWorkbenchChatCodexLive(t *testing.T) {
-	cases := []struct {
-		name   string
-		state  string
-		screen string
-		check  func(*testing.T, *chatLive)
-	}{
-		{
-			name: "idle", state: "idle", screen: "idle-start.txt",
-			check: func(t *testing.T, live *chatLive) {
-				if live.State != "idle" || !live.InputEmpty || live.Dialog != nil {
-					t.Fatalf("live = %+v, want idle with an empty input", live)
-				}
-				if live.Model != "GPT-6.2-Astra" || live.Effort != "low" {
-					t.Fatalf("footer = %q %q", live.Model, live.Effort)
-				}
-			},
-		},
-		{
-			name: "working", state: "working", screen: "working.txt",
-			check: func(t *testing.T, live *chatLive) {
-				if live.State != "working" || !strings.Contains(live.Status, "Working") {
-					t.Fatalf("live = %+v, want working", live)
-				}
-				if live.Model != "GPT-6.2-Astra" || live.Effort != "low" {
-					t.Fatalf("footer = %q %q", live.Model, live.Effort)
-				}
-			},
-		},
-		{
-			name: "approval", state: "blocked", screen: "approval.txt",
-			check: func(t *testing.T, live *chatLive) {
-				if live.State != "blocked" || live.Dialog == nil {
-					t.Fatalf("live = %+v, want a blocked dialog", live)
-				}
-				if live.Dialog.Kind != "permission" || len(live.Dialog.Options) != 3 {
-					t.Fatalf("dialog = %+v", live.Dialog)
-				}
-				if !strings.Contains(live.Dialog.Options[0].Label, "Yes, proceed") {
-					t.Fatalf("first option = %+v", live.Dialog.Options[0])
-				}
-			},
-		},
-		{
-			name: "plan", state: "idle", screen: "v177-plan-mode.txt",
-			check: func(t *testing.T, live *chatLive) {
-				if live.State != "idle" || live.Mode != codexchat.ModePlan {
-					t.Fatalf("live = %+v, want idle + plan mode", live)
-				}
-			},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			hub := newChatHub(nil, "abc")
-			hub.agent = "codex"
-			mirror := claudechat.NewMirror(200, 40)
-			defer mirror.Close()
-			raw := codexScreenFixture(t, tc.screen)
-			if _, err := mirror.Write([]byte(strings.ReplaceAll(string(raw), "\n", "\r\n"))); err != nil {
-				t.Fatal(err)
-			}
-			hub.mirror = mirror
-
-			hub.updateLive(workbench.Session{ID: "abc", AgentState: tc.state})
-			live := hub.currentLive()
-			if live == nil {
-				t.Fatal("live = nil")
-			}
-			wantMode := codexchat.ModeDefault
-			if tc.name == "plan" {
-				wantMode = codexchat.ModePlan
-			}
-			if live.Mode != wantMode {
-				t.Fatalf("mode = %q, want %q", live.Mode, wantMode)
-			}
-			tc.check(t, live)
-		})
-	}
-}
-
 // TestWorkbenchChatCodexApprovalAnswer answers the approval with the first
 // option and checks the keys codexchat.AnswerKeys picked reach the pane.
 func TestWorkbenchChatCodexApprovalAnswer(t *testing.T) {
@@ -251,7 +168,7 @@ func TestWorkbenchChatCodexApprovalAnswer(t *testing.T) {
 
 	hub := s.getChatHub("abc")
 	stopHubAfter(t, hub)
-	hub.addView()
+	hub.AddView()
 	view := waitFakeStream(t, fake, "abc", "view")
 	raw := codexScreenFixture(t, "approval.txt")
 	view.push([]byte(strings.ReplaceAll(string(raw), "\n", "\r\n")))
@@ -606,8 +523,8 @@ func TestWorkbenchChatCodexMode(t *testing.T) {
 	// Start with idle Codex screen on the hub.
 	hub := s.getChatHub("abc")
 	stopHubAfter(t, hub)
-	hub.addView()
-	defer hub.removeView()
+	hub.AddView()
+	defer hub.RemoveView()
 	view := waitFakeStream(t, fake, "abc", "view")
 	view.push([]byte("\x1b[2J\x1b[H" + strings.Join(idle, "\r\n")))
 
@@ -647,7 +564,7 @@ func waitCodexQuestion(t *testing.T, hub *chatHub) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		live := hub.currentLive()
+		live := hub.CurrentLive()
 		if live != nil && live.Dialog != nil && live.Dialog.Kind == "question" {
 			return
 		}
@@ -665,7 +582,7 @@ func newCodexQuestionTest(t *testing.T) (*Server, *http.Cookie, string, *fakeWor
 	s, cookie, csrf, fake := newCodexChatTestServer(t)
 	hub := s.getChatHub("abc")
 	stopHubAfter(t, hub)
-	hub.addView()
+	hub.AddView()
 
 	view := waitFakeStream(t, fake, "abc", "view")
 	raw := codexScreenFixture(t, "question-pending.txt")
@@ -687,7 +604,7 @@ func newCodexQuestionTest(t *testing.T) (*Server, *http.Cookie, string, *fakeWor
 // and presses Enter (spec 88 REQ-WCX-005).
 func TestWorkbenchChatCodexQuestionAnswer(t *testing.T) {
 	s, cookie, csrf, fake, hub := newCodexQuestionTest(t)
-	if hub.hasDialog() {
+	if hub.HasDialog() {
 		t.Fatal("a pending question blocked the chat")
 	}
 
@@ -731,7 +648,7 @@ func TestWorkbenchChatCodexQuestionWriteIn(t *testing.T) {
 // REQ-WCX-005).
 func TestWorkbenchChatCodexQuestionPendingSay(t *testing.T) {
 	s, cookie, csrf, _, hub := newCodexQuestionTest(t)
-	if hub.hasDialog() {
+	if hub.HasDialog() {
 		t.Fatal("a pending question reports an open dialog")
 	}
 

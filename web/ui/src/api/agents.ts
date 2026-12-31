@@ -2,7 +2,7 @@ import { request } from "./client";
 import { devicePath } from "./devices";
 import { rememberAvatars } from "../lib/avatar-store";
 import type { AvatarDoc, AvatarParts } from "../lib/pixel-avatar";
-import type { ConfigAgent, GetConfigResponse } from "./settings";
+import type { ConfigAgent, ConfigWorkbench, GetConfigResponse } from "./settings";
 
 /* Agent calls of API-WEB-012, API-WEB-016, API-WEB-025, and the tab loader of
    api/agent-tabs.js. */
@@ -88,6 +88,7 @@ export interface AgentWriteFields {
   workspace_only?: boolean;
   reasoning_effort?: string;
   rules?: { allow?: string[]; deny?: string[] };
+  workbench?: ConfigWorkbench;
   expected_version?: string;
 }
 

@@ -206,6 +206,7 @@ func load(ctx context.Context, opts Options, candidate *[]byte) (*Result, error)
 	// API-CCT-002: runtime = "claude-code" with model "M" is model
 	// "claude-code/M" in the effective config.
 	cfg.Agents = llmcall.NormalizeAgents(cfg.Agents)
+	applyWorkbenchDefaults(cfg.Agents)
 	applyWebDefaults(&cfg, st.value)
 	applyUpdateDefaults(&cfg, st.value)
 	applyDevicesDefaults(&cfg, st.value)
@@ -252,6 +253,22 @@ func decodeConfig(value map[string]any) (core.Config, error) {
 		cfg.Version = maxSupportedVersion
 	}
 	return cfg, nil
+}
+
+// applyWorkbenchDefaults fills the [agents.<name>.workbench] defaults of
+// API-WBA-001: off, 3 coding agents at once and light requests only. Every
+// loaded agent gets a non-nil Workbench so GET /v1/config returns the default
+// object too.
+func applyWorkbenchDefaults(agents map[string]core.AgentConfig) {
+	for name, agent := range agents {
+		var wb core.WorkbenchConfig
+		if agent.Workbench != nil {
+			wb = *agent.Workbench
+		}
+		normalized := wb.Normalized()
+		agent.Workbench = &normalized
+		agents[name] = agent
+	}
 }
 
 // applyWebDefaults fills [web] defaults: enabled when the table is absent, and

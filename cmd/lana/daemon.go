@@ -323,6 +323,16 @@ func runDaemonLocked(ctx context.Context, stderr io.Writer, signals <-chan os.Si
 	}
 	defer func() { _ = rt.Close() }()
 
+	// Spec 101: the coding agent tool and its notice layer share the Workbench
+	// backend and chat hubs of the web server (or their own hubs when only
+	// Telegram runs).
+	wbBackend := newWorkbenchBackend(home)
+	webStop := runCtx.Done()
+	agentCore, stopAgentCore := newDaemonAgentCore(wbBackend, webServer, webStop)
+	defer stopAgentCore()
+	rt.SetAgentControlCore(agentCore)
+	rt.StartAgentControl(runCtx)
+
 	// REQ-PXA-012: back up every configured agent's spec 43 blob avatar as
 	// avatar.blob.svg before spec 62 pixel avatars take over. Best-effort: a
 	// failure is logged and the daemon continues.
@@ -396,8 +406,9 @@ func runDaemonLocked(ctx context.Context, stderr io.Writer, signals <-chan os.Si
 		// Spec 55: the Workbench page proxies the terminal core. The core is
 		// started lazily on the first API call and is never stopped here, so
 		// its sessions outlive the daemon (REQ-WB-002, REQ-WB-003).
-		wbBackend := newWorkbenchBackend(home)
 		webServer.SetWorkbench(wbBackend)
+		// Spec 101: coding agent routes and events (T-005).
+		webServer.SetAgentControl(rt.AgentControl())
 		// Spec 99: wire real Workbench pane control into all CLI executor adapters
 		// (claude-code, codex, antigravity, command-code, dsh) while preserving
 		// the native Lana agent runner (Round 2 Item D).
@@ -450,6 +461,11 @@ func runDaemonLocked(ctx context.Context, stderr io.Writer, signals <-chan os.Si
 		// subscribes to a core the browser starts through the backend's onLive
 		// hook, and to one already running at start; it never starts a core.
 		notifyWatcher := newWorkbenchWatcher(rt.Notifications())
+		// Spec 101: a Lana agent already wakes the chat for a controlled
+		// session, so the desktop watcher skips it (the owner is not told twice).
+		if ctl := rt.AgentControl(); ctl != nil {
+			notifyWatcher.setControlledCheck(ctl.ControlledSession)
+		}
 		wbBackend.setOnLive(notifyWatcher.attach)
 		go notifyWatcher.run(runCtx)
 		if _, err := os.Stat(workbench.SocketPath(home)); err == nil {

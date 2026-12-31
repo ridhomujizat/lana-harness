@@ -56,6 +56,23 @@ export interface ConfigRules {
   deny?: string[];
 }
 
+/* API-WBA-001: one allowed coding agent of an agent's Workbench tab. */
+export interface ConfigWorkbenchAgent {
+  id: string;
+  account?: string;
+  model?: string;
+  permission?: string;
+}
+
+/* API-WBA-001: the [agents.NAME.workbench] table. */
+export interface ConfigWorkbench {
+  enabled?: boolean;
+  max_agents?: number;
+  answers?: string;
+  folders?: string[];
+  agents?: ConfigWorkbenchAgent[];
+}
+
 export interface ConfigAgent {
   /* Spec 38 (API-CCR-001): "claude-code" runs the agent through Claude Code;
      empty is lana's own loop. */
@@ -85,6 +102,7 @@ export interface ConfigAgent {
   memory_capture?: boolean;
   workspace_only?: boolean;
   rules?: ConfigRules;
+  workbench?: ConfigWorkbench;
 }
 
 export interface ConfigRoute {

@@ -1,0 +1,39 @@
+
+   ███████ ███████ ███████████ ███████████ ███████ ████████    ████
+   ███ ███ ██  ███ ███ ███ ███ ███ ███ ███ ███ ███ ███  ███ ███████
+   ███     ██  ███ ███ ███ ███ ███ ███ ███ ███████ ███  ███ ███ ███
+   ███ ███ ██  ███ ███ ███ ███ ███ ███ ███ ███████ ███  ███ ███ ███
+   ███████ ███████ ███ ███ ███ ███ ███ ███ ███ ███ ███  ███ ███████
+
+
+Your 2026 Wrapped is ready. Type /wrapped to see your year in Command Code
+
+# Command Code v1.100.3
+# models: deepseek-v4.1-flash-(latest) with max effort · taste-1
+# /work/project
+
+❯ Use the ask_user_question tool to ask me one question: which color to pick, with options Red and Blue. Do
+  not do anything else.
+
+✻ Thought for 1 second [ctrl+o to expand]
+
+ QUESTION  [User answered questions]
+ └  Processing…
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+● Color choice | ◯ Review
+
+Which color do you want to pick?
+
+❯ 1. Red
+     Pick red.
+  2. Blue
+     Pick blue.
+  3. Type something...
+
+
+
+
+

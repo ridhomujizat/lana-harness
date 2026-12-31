@@ -776,6 +776,8 @@ export function RoomView({
   /* The composer tray's background task panel; /tasks opens it. */
   const [tasksOpen, setTasksOpen] = useState(false);
   const [taskSlot, setTaskSlot] = useState<HTMLSpanElement | null>(null);
+  /* Spec 101: the "N coding agents" button in the chat header. */
+  const [agentSlot, setAgentSlot] = useState<HTMLSpanElement | null>(null);
   const [cancelling, setCancelling] = useState(false);
   /* Spec 85 REQ-ARC-009: the header ⋯ menu. */
   const [menuOpen, setMenuOpen] = useState(false);
@@ -3215,7 +3217,7 @@ export function RoomView({
       case "job":
         return (
           <div className={rowClass(node.key, node.sessionId)} key={node.key}>
-            <JobNoticeLine job={node.job} />
+            <JobNoticeLine job={node.job} chatId={node.sessionId} lanaAgent={displayLabel(room)} />
           </div>
         );
       case "turn":
@@ -3386,6 +3388,7 @@ export function RoomView({
           ) : null}
         </div>
         <div className="room-head-actions">
+          <span className="cx-tasks-slot cga-head-slot" ref={setAgentSlot} />
           {project ? (
             <IconButton
               icon="panel-right"
@@ -3807,6 +3810,8 @@ export function RoomView({
             open={tasksOpen}
             onOpenChange={setTasksOpen}
             taskSlot={taskSlot}
+            agentSlot={agentSlot}
+            agentName={displayLabel(room)}
             offline={offline}
           />
         ) : null}

@@ -1261,6 +1261,8 @@ export function SessionPage({ id, view }: SessionPageProps) {
   const [queued, setQueued] = useState(false);
   /* REQ-JBN-022: bumped on a tool/result or job notice so JobsPill re-reads. */
   const [jobRefresh, setJobRefresh] = useState(0);
+  /* Spec 101: the "N coding agents" button in the chat header. */
+  const [agentSlot, setAgentSlot] = useState<HTMLSpanElement | null>(null);
   const [notice, setNotice] = useState<{ text: string; tone: string } | null>(
     null
   );
@@ -2627,6 +2629,7 @@ export function SessionPage({ id, view }: SessionPageProps) {
           </div>
         </div>
         <div className="chat-actions">
+          <span className="cx-tasks-slot cga-head-slot" ref={setAgentSlot} />
           <div className="chat-tabs" role="tablist" aria-label="Session view">
             <button
               type="button"
@@ -2716,7 +2719,7 @@ export function SessionPage({ id, view }: SessionPageProps) {
             {thread.map((item) =>
               item.kind === "user" ? (
                 item.job ? (
-                  <JobNoticeLine key={item.key} job={item.job} />
+                  <JobNoticeLine key={item.key} job={item.job} chatId={id} lanaAgent={agentLabel} />
                 ) : (
                   <UserBubble
                     key={item.key}
@@ -2825,7 +2828,7 @@ export function SessionPage({ id, view }: SessionPageProps) {
           </div>
           <div className={"cx" + (turnRunning ? " is-live" : "")}>
           <Composer
-            tray={<ComposerTray sessionId={id} refreshKey={jobRefresh} />}
+            tray={<ComposerTray sessionId={id} refreshKey={jobRefresh} agentSlot={agentSlot} agentName={agentLabel} />}
             agent={agent}
             agentLabel={agentLabel}
             team={team}

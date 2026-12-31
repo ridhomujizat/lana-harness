@@ -17,7 +17,7 @@ import {
   type ChatUpdate,
 } from "../api/workbench-chat";
 import { Composer, modelLabel } from "./workbench-chat-composer";
-import { AgentLogo } from "./agent-logo";
+import { AgentLogo, hasAgentLogo } from "./agent-logo";
 import { createDragHover } from "./drag-hover";
 import { FallbackCard, PermissionCard, PlanCard, QuestionCard, ScreenQuestionCard, type CardActions } from "./workbench-chat-cards";
 import { BackgroundTray, SubagentRow, TasksContext } from "./workbench-chat-tasks";
@@ -30,6 +30,9 @@ import type { Starting } from "./workbench-chat-boot";
 import { readChatCache, writeChatCache, type ChatConn } from "./workbench-chat-cache";
 import { chatSupport } from "./workbench-chat-view";
 import { SessionTaskCard } from "./workbench-tasks";
+import type { CodingAgentLogEntry } from "../api/workbench-agents";
+import { CodingAgentLogo } from "./coding-agent-parts";
+import { answerClassText, answerWho, inlineAnswerLabel, parseTime } from "./coding-agent-model";
 
 /* Spec 71: the Claude Code chat view of a Workbench pane. It reads the
    daemon's chat stream (the transcript plus a mirror of the screen) and is
@@ -52,6 +55,10 @@ export interface ChatPaneProps {
   onOpenFiles?: () => void;
   /* Opens a path in the Files panel, as ⌘+click does in the terminal. */
   onOpenFile?: (link: string, fallback?: string) => void;
+  /* Spec 101: set when hosted inside CodingAgentPanel. */
+  controlledBy?: string;
+  assignment?: string;
+  answerLog?: CodingAgentLogEntry[];
 }
 
 export interface Pending {
@@ -756,7 +763,55 @@ function CopyButton({ text, label = "Copy reply" }: { text: string; label?: stri
   );
 }
 
-const BlockView = memo(function BlockView({ block, sessionId, replyText }: { block: Block; sessionId: string; replyText: string }) {
+function InlineAnswerPill({
+  entry,
+  lanaAgent,
+  compact,
+}: {
+  entry: CodingAgentLogEntry;
+  lanaAgent?: string;
+  compact?: boolean;
+}) {
+  const who = answerWho(entry, lanaAgent);
+  const label = inlineAnswerLabel(entry, lanaAgent);
+  const why = answerClassText(entry);
+  const icon = who.kind === "owner" ? "user" : who.kind === "terminal" ? "square-terminal" : "shield-check";
+  return (
+    <div className={"wbc-allowed is-" + who.kind}>
+      <Ic name={icon} size={13} />
+      <span className="wbc-allowed-who">{label}</span>
+      {entry.asked ? <code className="wbc-allowed-cmd">{entry.asked}</code> : null}
+      {!compact && why ? <span className="wbc-allowed-why">{why}</span> : null}
+    </div>
+  );
+}
+
+function blockEndTime(block: Block): number {
+  if (block.type === "head") return parseTime(block.at);
+  if (block.type === "tools") {
+    let latest = 0;
+    for (const item of block.items) {
+      const t = parseTime(item.at);
+      if (t > latest) latest = t;
+    }
+    return latest;
+  }
+  return parseTime(block.item.at);
+}
+
+const BlockView = memo(function BlockView({
+  block,
+  sessionId,
+  replyText,
+  fromAgent,
+  tiledHead,
+}: {
+  block: Block;
+  sessionId: string;
+  replyText: string;
+  fromAgent?: string;
+  tiledHead?: boolean;
+}) {
   const device = useWbDevice();
   const agent = useChatAgent();
   switch (block.type) {
@@ -764,6 +819,7 @@ const BlockView = memo(function BlockView({ block, sessionId, replyText }: { blo
       const it = block.item;
       return (
         <div className="wbc-user">
+          {fromAgent ? <div className="wbc-user-from">from {fromAgent}</div> : null}
           {it.images?.length ? (
             <div className="wbc-user-images">
               {it.images.map((img) => {
@@ -792,11 +848,12 @@ const BlockView = memo(function BlockView({ block, sessionId, replyText }: { blo
       );
     case "output":
       return block.item.text ? <pre className="wbc-out wbc-local">{block.item.text}</pre> : null;
-    case "head":
+    case "head": {
+      const useTile = tiledHead || !hasAgentLogo(agent.id);
       return (
         <div className="wbc-head">
-          <span className="wbc-head-tile">
-            <AgentLogo agent={agent.id} size={18} />
+          <span className={"wbc-head-tile" + (useTile ? " is-cga" : "")}>
+            {useTile ? <CodingAgentLogo agent={agent.id} size={20} /> : <AgentLogo agent={agent.id} size={18} />}
           </span>
           <span className="wbc-head-name">{agent.name}</span>
           <span className="wbc-head-meta">
@@ -809,6 +866,7 @@ const BlockView = memo(function BlockView({ block, sessionId, replyText }: { blo
           </span>
         </div>
       );
+    }
     case "text":
       return (
         <div className="wbc-text">
@@ -889,7 +947,7 @@ function ChatSkeleton() {
 export function ChatPane(props: ChatPaneProps) {
   const device = useWbDevice();
   const { sessionId, session, active, readOnly, compact } = props;
-  const { starting = null, focused, onReady } = props;
+  const { starting = null, focused, onReady, controlledBy, assignment, answerLog } = props;
   const cacheKey = wbKey(sessionId, device);
   /* A new agent in this pane is a new conversation: no old one is shown. */
   const [cached] = useState(() => (starting && !starting.resume ? undefined : readChatCache(cacheKey)));
@@ -1060,6 +1118,63 @@ export function ChatPane(props: ChatPaneProps) {
   const mode = live?.mode || meta?.mode || "default";
 
   const replyFor = useMemo(() => replyTexts(blocks), [blocks]);
+
+  const firstUserKey = useMemo(() => {
+    if (!controlledBy) return "";
+    const first = blocks.find((b) => b.type === "user");
+    return first && "item" in first ? first.item.id : "";
+  }, [blocks, controlledBy]);
+
+  /* Spec 101: place each answer log pill right after the matching tool block
+     (or chronologically by timestamp); any leftover entries sit after the last
+     block, above the live spinner (design screens 3, 8, 10). */
+  const answersPlacement = useMemo(() => {
+    const afterBlock = new Map<number, CodingAgentLogEntry[]>();
+    const tail: CodingAgentLogEntry[] = [];
+    if (!controlledBy || !answerLog || !answerLog.length) {
+      return { afterBlock, tail };
+    }
+    const pushAt = (idx: number, entry: CodingAgentLogEntry) => {
+      const cur = afterBlock.get(idx);
+      if (cur) cur.push(entry);
+      else afterBlock.set(idx, [entry]);
+    };
+    for (const entry of answerLog) {
+      const asked = (entry.asked || "").trim();
+      let placed = -1;
+      if (asked) {
+        for (let i = blocks.length - 1; i >= 0; i--) {
+          const b = blocks[i]!;
+          if (b.type === "tools") {
+            const hit = b.items.some((it) => {
+              const target = (it.summary?.target || "").trim();
+              const cmd = typeof it.input?.command === "string" ? it.input.command.trim() : "";
+              return (target && (target === asked || target.includes(asked) || asked.includes(target))) ||
+                (cmd && (cmd === asked || cmd.includes(asked) || asked.includes(cmd)));
+            });
+            if (hit) {
+              placed = i;
+              break;
+            }
+          }
+        }
+      }
+      if (placed < 0) {
+        const atMs = parseTime(entry.at);
+        if (atMs > 0) {
+          for (let i = 0; i < blocks.length; i++) {
+            const bt = blockEndTime(blocks[i]!);
+            if (bt > 0 && bt <= atMs) {
+              placed = i;
+            }
+          }
+        }
+      }
+      if (placed >= 0) pushAt(placed, entry);
+      else tail.push(entry);
+    }
+    return { afterBlock, tail };
+  }, [blocks, controlledBy, answerLog]);
 
   const agent = chatAgentInfo(starting?.agent || state.agent || session?.agent);
   const startVerb = starting?.resume ? "Resuming " : "Starting ";
@@ -1240,26 +1355,44 @@ export function ChatPane(props: ChatPaneProps) {
           ) : null}
           {!loaded && !items.length && (!starting || resuming) ? <ChatSkeleton /> : null}
           {fresh && !items.length && (loaded || !resuming) ? (
-            <div className="wbc-fresh">
-              <span className="wbc-head-tile">
-                <AgentLogo agent={agent.id} size={28} />
-              </span>
-              <div className="wbc-fresh-title">
-                {starting ? startVerb + agent.product + "…" : "New " + agent.product + " conversation"}
+            controlledBy && assignment ? (
+              <div className="wbc-user">
+                <div className="wbc-user-from">from {controlledBy}</div>
+                <UserText text={assignment} />
               </div>
-              <div className="wbc-fresh-text">Ask anything below. The message is typed into this pane's {agent.command}.</div>
-              {starting && compact ? (
-                <button type="button" className="wbc-link" onClick={props.onOpenTerminal}>
-                  Open terminal
-                </button>
-              ) : null}
-            </div>
+            ) : (
+              <div className="wbc-fresh">
+                <span className="wbc-head-tile">
+                  {hasAgentLogo(agent.id) ? <AgentLogo agent={agent.id} size={28} /> : <CodingAgentLogo agent={agent.id} size={28} />}
+                </span>
+                <div className="wbc-fresh-title">
+                  {starting ? startVerb + agent.product + "…" : "New " + agent.product + " conversation"}
+                </div>
+                <div className="wbc-fresh-text">Ask anything below. The message is typed into this pane's {agent.command}.</div>
+                {starting && compact ? (
+                  <button type="button" className="wbc-link" onClick={props.onOpenTerminal}>
+                    Open terminal
+                  </button>
+                ) : null}
+              </div>
+            )
           ) : null}
           {blocks.map((b, bi) => {
             const key = "item" in b ? b.item.id : b.key;
+            const after = answersPlacement.afterBlock.get(bi);
+            const pills = after?.length
+              ? after.map((entry, ei) => (
+                  <InlineAnswerPill
+                    key={"ans:" + key + ":" + entry.ask_id + ":" + ei}
+                    entry={entry}
+                    lanaAgent={controlledBy}
+                    compact={compact}
+                  />
+                ))
+              : null;
             /* Thinking says nothing once the step is past: it shows only as
                the live tail of a running turn (owner, 2026-11-23). */
-            if (b.type === "thinking" && !(working && bi === blocks.length - 1)) return null;
+            if (b.type === "thinking" && !(working && bi === blocks.length - 1)) return pills;
             if (b.type === "question") {
               /* Moving the cursor can flip the agent state to idle for a
                  moment; an open question dialog on screen keeps the card. */
@@ -1268,13 +1401,12 @@ export function ChatPane(props: ChatPaneProps) {
                  ticks, tab): Claude Code 2.1.339 writes the question to the
                  transcript before it is answered, and the transcript card
                  cannot see what the terminal holds. */
-              if (isOpen && dialog?.kind === "question" && dialog.options.length) {
-                return <ScreenQuestionCard key={key} dialog={dialog} actions={actions} />;
-              }
-              return isOpen ? (
-                <QuestionCard key={key} item={b.item} dialog={dialog} actions={actions} />
+              const qNode = isOpen && dialog?.kind === "question" && dialog.options.length ? (
+                <ScreenQuestionCard dialog={dialog} actions={actions} />
+              ) : isOpen ? (
+                <QuestionCard item={b.item} dialog={dialog} actions={actions} />
               ) : (
-                <div key={key} className="wbc-answered">
+                <div className="wbc-answered">
                   {answerPairs(b.item).map(([q, a], n) => (
                     <div key={n} className="wbc-answered-row">
                       <Ic name="message-square" size={13} />
@@ -1284,16 +1416,53 @@ export function ChatPane(props: ChatPaneProps) {
                   ))}
                 </div>
               );
+              return pills ? (
+                <div key={key} className="wbc-step-wrap">
+                  {qNode}
+                  {pills}
+                </div>
+              ) : (
+                <div key={key} className="wbc-step-wrap">{qNode}</div>
+              );
             }
             if (b.type === "plan") {
               const text = planTextFor(view, b.item);
               /* A pending plan followed by a newer plan was sent back. */
               const superseded = b.item.state === "pending" && b.item.id !== lastPlanId;
               const shown = { ...b.item, ...(text ? { plan: text } : {}), ...(superseded ? { state: "rejected" as const } : {}) };
-              return <PlanCard key={key} item={shown} dialog={b.item.id === openPlan?.id ? dialog : null} actions={actions} />;
+              return (
+                <div key={key} className="wbc-step-wrap">
+                  <PlanCard item={shown} dialog={b.item.id === openPlan?.id ? dialog : null} actions={actions} />
+                  {pills}
+                </div>
+              );
             }
-            return <BlockView key={key} block={b} sessionId={sessionId} replyText={b.type === "turn_end" ? replyFor.get(b.item.id) || "" : ""} />;
+            const node = (
+              <BlockView
+                key={key}
+                block={b}
+                sessionId={sessionId}
+                replyText={b.type === "turn_end" ? replyFor.get(b.item.id) || "" : ""}
+                fromAgent={b.type === "user" && key === firstUserKey ? controlledBy : undefined}
+                tiledHead={Boolean(controlledBy)}
+              />
+            );
+            if (!pills) return node;
+            return (
+              <div key={key} className="wbc-step-wrap">
+                {node}
+                {pills}
+              </div>
+            );
           })}
+          {answersPlacement.tail.map((entry, ei) => (
+            <InlineAnswerPill
+              key={"ans:tail:" + entry.ask_id + ":" + ei}
+              entry={entry}
+              lanaAgent={controlledBy}
+              compact={compact}
+            />
+          ))}
           {working && live?.status ? (
             <div className="wbc-status">
               <Ic name="loader" size={13} className="wbc-spin" />
@@ -1373,8 +1542,9 @@ export function ChatPane(props: ChatPaneProps) {
           dropDirs={drops ? drops.dirs ?? null : null}
           onDropsTaken={() => setDrops(null)}
           tray={trayTasks.length ? <BackgroundTray tasks={trayTasks} /> : null}
+          placeholder={controlledBy ? `Message ${agent.product}…` : undefined}
         />
-        {!compact ? (
+        {!compact && !controlledBy ? (
           <div className="wbc-hint">
             {wantText ? (
               <>

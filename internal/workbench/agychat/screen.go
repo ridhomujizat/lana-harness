@@ -21,6 +21,10 @@ type Screen struct {
 	Effort     string             // effort named in the footer
 	InputEmpty bool               // the input box holds no typed text
 	Input      string             // typed input text ("" when empty or a placeholder)
+	Command    string             // shell command named by an open permission dialog
+	ToolName   string             // file tool named by a permission dialog
+	Path       string             // target path of a file permission dialog
+	CutOff     bool               // the command or path text is cut off on screen
 	Dialog     *claudechat.Dialog // open dialog, or nil
 	Version    string             // "Antigravity CLI 1.5.27" version
 }
@@ -53,12 +57,19 @@ var (
 	answerRE = regexp.MustCompile(`^\s*Your answer:\s*(.*)$`)
 )
 
-// dialogHint is the hint line that marks an open dialog.
-const dialogHint = "↑/↓ Navigate"
+// dialogHint is the hint line that marks an open dialog, in lower case:
+// Antigravity 1.6.5 writes "↑/↓ Navigate" and 1.6.7 writes "↑/↓ navigate", so
+// every hint is compared without case (see hasHint).
+const dialogHint = "↑/↓ navigate"
 
 // writeinHint is the hint line of the question tool's write-in input state. It
-// replaces the "↑/↓ Navigate" hint while the free-text row is open.
-const writeinHint = "enter Submit · esc Back"
+// replaces the "↑/↓ navigate" hint while the free-text row is open.
+const writeinHint = "enter submit · esc back"
+
+// hasHint reports whether a line holds a key hint, given in lower case.
+func hasHint(line, hint string) bool {
+	return strings.Contains(strings.ToLower(line), hint)
+}
 
 // recommendedTag marks an option the question tool suggests.
 const recommendedTag = "(Recommended)"
@@ -77,7 +88,14 @@ func ParseScreen(lines []string) Screen {
 		s.Input, s.InputEmpty = parseInputLine(lines[mid])
 	}
 
-	s.Dialog = parseDialog(lines)
+	var dialogCutOff bool
+	s.Dialog, dialogCutOff = parseDialogWithCutOff(lines)
+	if s.Dialog != nil {
+		s.Command, s.CutOff = parsePermissionCommand(s.Dialog)
+		if dialogCutOff {
+			s.CutOff = true
+		}
+	}
 
 	if s.Working {
 		limit := len(lines)
@@ -87,6 +105,58 @@ func ParseScreen(lines []string) Screen {
 		s.Status = parseStatus(lines, limit)
 	}
 	return s
+}
+
+// parsePermissionCommand reads the command an Antigravity permission dialog
+// shows under its "Requesting permission for:" header. Wrapped or multi-line
+// commands stay separate lines. Every row between the dialog rule and the
+// options must be explained, or the ask is marked cut off.
+func parsePermissionCommand(d *claudechat.Dialog) (string, bool) {
+	if d == nil || d.Kind != "permission" {
+		return "", false
+	}
+	lines := append(append([]string{}, d.Lines...), d.Body...)
+	for i, line := range lines {
+		if strings.TrimSpace(line) != "Requesting permission for:" {
+			continue
+		}
+		var parts []string
+		for j := i + 1; j < len(lines); j++ {
+			t := strings.TrimSpace(lines[j])
+			if t == "" {
+				continue
+			}
+			parts = append(parts, t)
+		}
+		command := strings.Join(parts, "\n")
+		unexplainedBefore := false
+		for k := 0; k < i; k++ {
+			if strings.TrimSpace(lines[k]) != "" {
+				unexplainedBefore = true
+				break
+			}
+		}
+		cut := unexplainedBefore || strings.TrimSpace(command) == "" || claudechat.CutOffText(command)
+		return command, cut
+	}
+	if isAgyTrustDialog(d) {
+		return "", false
+	}
+	return "", true
+}
+
+func isAgyTrustDialog(d *claudechat.Dialog) bool {
+	if d == nil {
+		return false
+	}
+	for _, opt := range d.Options {
+		lower := strings.ToLower(strings.TrimSpace(opt.Label))
+		if strings.Contains(lower, "i trust this ") {
+			return true
+		}
+	}
+	lower := strings.ToLower(strings.TrimSpace(d.Title))
+	return strings.Contains(lower, "trust the contents of this project") || strings.Contains(lower, "trust this folder")
 }
 
 // parseVersion reads the version from the "Antigravity CLI <v>" header line.
@@ -116,7 +186,7 @@ func parseFooter(lines []string) (working bool, mode, model, effort string) {
 	if !ok {
 		hint = strings.TrimSpace(last)
 	}
-	working = strings.Contains(hint, "esc to cancel")
+	working = hasHint(hint, "esc to cancel")
 	if ok {
 		mode, model, effort = parseFooterParts(tail)
 	}
@@ -255,24 +325,26 @@ func parseStatus(lines []string, limit int) string {
 	return ""
 }
 
-// parseDialog finds the dialog above its hint line, if any. A numbered dialog
-// hint is "↑/↓ Navigate"; the question tool's write-in input state has its own
-// hint and a "Your answer:" line above it.
-func parseDialog(lines []string) *claudechat.Dialog {
-	if _, open := ParseModelPicker(lines); open {
-		return nil
-	}
+// parseDialogWithCutOff finds the dialog above its hint line, if any. A
+// numbered dialog hint is "↑/↓ navigate"; the question tool's write-in input
+// state has its own hint and a "Your answer:" line above it.
+func parseDialogWithCutOff(lines []string) (*claudechat.Dialog, bool) {
 	hint := findDialogHint(lines)
 	if hint < 0 {
-		return nil
+		return nil, false
+	}
+	if hasHint(lines[hint], pickerBackHint) {
+		if _, open := ParseModelPicker(lines); open {
+			return nil, false
+		}
 	}
 
 	answer, typed := -1, ""
-	writein := !strings.Contains(lines[hint], dialogHint)
+	writein := !hasHint(lines[hint], dialogHint)
 	if writein {
 		answer, typed = findAnswerLine(lines, hint)
 		if answer < 0 {
-			return nil
+			return nil, false
 		}
 	}
 
@@ -284,18 +356,12 @@ func parseDialog(lines []string) *claudechat.Dialog {
 		end--
 	}
 	if end < 0 {
-		return nil
+		return nil, false
 	}
 
-	blockStart := 0
-	for j := end; j >= 0; j-- {
-		if isScreenRule(lines[j]) {
-			blockStart = j + 1
-			break
-		}
-	}
+	blockStart := findAgyDialogStart(lines, end)
 	if blockStart > end {
-		return nil
+		return nil, false
 	}
 	paraStart := end
 	for paraStart > blockStart && strings.TrimSpace(lines[paraStart-1]) != "" {
@@ -304,12 +370,33 @@ func parseDialog(lines []string) *claudechat.Dialog {
 
 	opts, first := parseDialogOptions(lines, paraStart, end)
 	if len(opts) == 0 {
-		return nil
+		return nil, false
 	}
 
-	text := dialogText(lines, first)
+	text := dialogTextFrom(lines, blockStart, first)
+	if hasRequestingPermissionHeader(text) {
+		// A "Requesting permission for:" dialog is always a command permission
+		// prompt, even if the command itself prints "Question 1/2: ..." or "?".
+		if !validAgyPermissionOptions(opts) {
+			return nil, false
+		}
+		cutOff := false
+		title := "Run this command?"
+		body := text
+		if len(text) > 1 && strings.EqualFold(strings.TrimSpace(text[len(text)-1]), "Run this command?") {
+			title = strings.TrimSpace(text[len(text)-1])
+			body = append([]string(nil), text[:len(text)-1]...)
+		} else {
+			cutOff = true
+		}
+		if body == nil {
+			body = []string{}
+		}
+		return &claudechat.Dialog{Kind: "permission", Title: title, Lines: body, Options: opts}, cutOff
+	}
+
 	if q, ok := findQuestion(text); ok {
-		return buildQuestionDialog(text, q, opts, writein, typed)
+		return buildQuestionDialog(text, q, opts, writein, typed), false
 	}
 
 	at := -1
@@ -334,18 +421,96 @@ func parseDialog(lines []string) *claudechat.Dialog {
 	if body == nil {
 		body = []string{} // JSON [] rather than null: the web views read an array
 	}
-	return &claudechat.Dialog{Kind: "permission", Title: title, Lines: body, Options: opts}
+	return &claudechat.Dialog{Kind: "permission", Title: title, Lines: body, Options: opts}, false
 }
 
-// findDialogHint returns the index of the last line that marks a dialog: the
-// "↑/↓ Navigate" hint or the question tool's write-in hint.
+// findDialogHint returns the index of the bottom dialog hint line: one of the
+// last two non-empty lines on screen (only the status footer may sit below it).
 func findDialogHint(lines []string) int {
+	nonEmpty := 0
 	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.Contains(lines[i], dialogHint) || strings.Contains(lines[i], writeinHint) {
+		if strings.TrimSpace(lines[i]) == "" {
+			continue
+		}
+		nonEmpty++
+		if hasHint(lines[i], dialogHint) || hasHint(lines[i], writeinHint) {
 			return i
+		}
+		if nonEmpty >= 2 {
+			break
 		}
 	}
 	return -1
+}
+
+// findAgyDialogStart locates the first row below the outer dialog rule above
+// end, skipping any horizontal rule printed inside the command itself.
+func findAgyDialogStart(lines []string, end int) int {
+	minIdx := 0
+	if _, _, hasBox := findInputBox(lines[:end+1]); hasBox {
+		_, mid, _ := findInputBox(lines[:end+1])
+		minIdx = mid + 2
+	}
+	bestRule := -1
+	for j := end; j >= minIdx; j-- {
+		if !isScreenRule(lines[j]) {
+			continue
+		}
+		if bestRule < 0 {
+			bestRule = j
+		}
+		if hasAgyDialogHeaderBelow(lines, j, end) {
+			bestRule = j
+		}
+	}
+	if bestRule >= 0 {
+		return bestRule + 1
+	}
+	return minIdx
+}
+
+func hasAgyDialogHeaderBelow(lines []string, ruleIdx, end int) bool {
+	if ruleIdx > 0 && strings.TrimSpace(lines[ruleIdx-1]) == "Command" {
+		return true
+	}
+	for i := ruleIdx + 1; i <= end; i++ {
+		t := strings.TrimSpace(lines[i])
+		if t == "" {
+			continue
+		}
+		if t == "Requesting permission for:" || t == "Accessing workspace:" || questionRE.MatchString(t) {
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+func hasRequestingPermissionHeader(text []string) bool {
+	if len(text) == 0 {
+		return false
+	}
+	if questionRE.MatchString(strings.TrimSpace(text[0])) {
+		return false
+	}
+	for _, line := range text {
+		if strings.TrimSpace(line) == "Requesting permission for:" {
+			return true
+		}
+	}
+	return false
+}
+
+func validAgyPermissionOptions(opts []claudechat.DialogOption) bool {
+	if len(opts) < 2 {
+		return false
+	}
+	first := strings.ToLower(strings.TrimSpace(opts[0].Label))
+	last := strings.ToLower(strings.TrimSpace(opts[len(opts)-1].Label))
+	if !strings.HasPrefix(first, "yes") && !strings.HasPrefix(first, "allow") {
+		return false
+	}
+	return strings.HasPrefix(last, "no") || strings.HasPrefix(last, "cancel") || strings.HasPrefix(last, "deny")
 }
 
 // findAnswerLine returns the index of the "Your answer:" line above a write-in
@@ -445,15 +610,10 @@ func recommendedLabel(label string) string {
 	return strings.TrimSpace(rest) + " " + recommendedTag
 }
 
-// dialogText returns the non-empty, right-trimmed lines between the rule above
-// the first option and that option.
-func dialogText(lines []string, firstOpt int) []string {
-	start := 0
-	for j := firstOpt - 1; j >= 0; j-- {
-		if isScreenRule(lines[j]) {
-			start = j + 1
-			break
-		}
+// dialogTextFrom returns the non-empty, right-trimmed lines in lines[start..firstOpt).
+func dialogTextFrom(lines []string, start, firstOpt int) []string {
+	if start < 0 {
+		start = 0
 	}
 	var out []string
 	for j := start; j < firstOpt && j < len(lines); j++ {

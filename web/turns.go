@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/attach"
 )
 
@@ -24,6 +25,7 @@ func (s *Server) registerTurnRoutes() {
 	s.Handle("POST /v1/sessions/{id}/cancel", http.HandlerFunc(s.handleCancelTurn))
 	s.Handle("POST /v1/sessions/{id}/continue", http.HandlerFunc(s.handleContinueTurn))
 	s.registerAttachmentRoutes()
+	s.registerSessionCodingAgentRoutes()
 }
 
 type sendMessageResponse struct {
@@ -126,7 +128,14 @@ func (s *Server) sendSessionMessage(w http.ResponseWriter, r *http.Request, back
 	if s.runWorkflowCommand(w, r, text) {
 		return SendResult{}, false
 	}
-	result, err := startMessageTurn(r.Context(), backend, id, text, attachments, replyTo, note)
+	// The remote control lock and the wake counter of the chat follow the
+	// owner message and the device it came from (spec 101 REQ-WBA-051).
+	s.noteOwnerMessage(r, id)
+	sendCtx := r.Context()
+	if !s.controlAllowed(r) {
+		sendCtx = core.WithLockedOwnerMessage(sendCtx)
+	}
+	result, err := startMessageTurn(sendCtx, backend, id, text, attachments, replyTo, note)
 	if err != nil {
 		s.writeBackendError(w, "send message", err)
 		return SendResult{}, false
@@ -170,6 +179,10 @@ func (s *Server) handleCancelTurn(w http.ResponseWriter, r *http.Request) {
 
 // handleContinueTurn resumes the session's last turn (API-TFB-003).
 func (s *Server) handleContinueTurn(w http.ResponseWriter, r *http.Request) {
+	if !s.controlAllowed(r) {
+		refuseControlLocked(w)
+		return
+	}
 	backend := s.backendOrError(w)
 	if backend == nil {
 		return

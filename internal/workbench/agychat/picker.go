@@ -40,7 +40,7 @@ func (p ModelPicker) Row(abs int) (PickerModel, bool) {
 
 const (
 	pickerTitle      = "Switch Model"
-	pickerBackHint   = "esc Go Back"
+	pickerBackHint   = "esc go back" // compared without case, see hasHint
 	pickerSearch     = "Search:"
 	pickerEffort     = "Effort"
 	pickerCurrent    = "(current)"
@@ -114,7 +114,7 @@ func pickerTitleLine(lines []string) int {
 // hint, which a closed picker does not show.
 func pickerHasBackHint(lines []string) bool {
 	for _, line := range lines {
-		if strings.Contains(line, pickerBackHint) {
+		if hasHint(line, pickerBackHint) {
 			return true
 		}
 	}
@@ -201,7 +201,7 @@ func pickerLevels(lines []string, from int) ([]string, string) {
 	for i < len(lines) && strings.TrimSpace(lines[i]) == "" {
 		i++
 	}
-	if i >= len(lines) || isEffortSlider(lines[i]) || strings.Contains(lines[i], pickerBackHint) {
+	if i >= len(lines) || isEffortSlider(lines[i]) || hasHint(lines[i], pickerBackHint) {
 		return nil, ""
 	}
 	levels := strings.Fields(lines[i])

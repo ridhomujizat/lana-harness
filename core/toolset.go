@@ -26,6 +26,11 @@ var StandardTools = []string{
 	"usage_stats",
 }
 
+// WorkbenchAgentTool is the tool a Lana agent uses to steer coding agents in
+// the Workbench (spec 101, API-WBA-003). It is offered only to an agent whose
+// Workbench tab is on, in a chat with the owner.
+const WorkbenchAgentTool = "workbench_agent"
+
 // ToolsetCustom limits an agent to its own tools list.
 const ToolsetCustom = "custom"
 

@@ -1,0 +1,17 @@
+
+
+      ▄▀▀▄        Antigravity CLI 1.6.7
+     ▀▀▀▀▀▀       account (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini Neon (High)
+   ▄▀▀    ▀▀▄     /home/demo/work
+  ▄▀▀      ▀▀▄
+
+
+ ┃ Introducing Gemini Helium
+ ┃ The next evolution of Gemini models for efficient, fast tasks.
+ ┃ esc to dismiss
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Read the README file in this folder, then summarise what the project does in three short
+  sentences, and do not change any file while you do it, thank you.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                   accept-edits · Gemini Neon · high

@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   AGY_AGENT,
   CLAUDE_AGENT,
+  CMD_AGENT,
   CODEX_AGENT,
+  DSH_AGENT,
+  OMP_AGENT,
   agyModelLabel,
   chatAgentInfo,
   codexModelLabel,
@@ -15,9 +18,18 @@ import { chatSupport } from "./workbench-chat-view";
 describe("chat agents", () => {
   it("picks the agent info from the chat's agent", () => {
     expect(chatAgentInfo("agy")).toBe(AGY_AGENT);
+    expect(chatAgentInfo("antigravity")).toBe(AGY_AGENT);
     expect(chatAgentInfo("codex")).toBe(CODEX_AGENT);
+    expect(chatAgentInfo("cmd")).toBe(CMD_AGENT);
+    expect(chatAgentInfo("command-code")).toBe(CMD_AGENT);
+    expect(chatAgentInfo("omp")).toBe(OMP_AGENT);
+    expect(chatAgentInfo("dsh")).toBe(DSH_AGENT);
     expect(chatAgentInfo("claude")).toBe(CLAUDE_AGENT);
     expect(chatAgentInfo(undefined)).toBe(CLAUDE_AGENT);
+    expect(DSH_AGENT.allowImages).toBe(false);
+    expect(CMD_AGENT.canPickModel).toBe(false);
+    expect(OMP_AGENT.canPickModel).toBe(false);
+    expect(DSH_AGENT.canPickModel).toBe(false);
   });
 
   it("offers agy's four Shift+Tab modes and no model picker", () => {
@@ -64,11 +76,16 @@ describe("chat agents", () => {
     expect(sameEffort("low", "high")).toBe(false);
   });
 
-  it("opens the chat for Claude Code, Antigravity and Codex panes", () => {
+  it("opens the chat for Claude Code, Antigravity, Codex, OMP, Command Code and dsh panes", () => {
     expect(chatSupport("claude")).toBe("yes");
     expect(chatSupport("agy")).toBe("yes");
     expect(chatSupport("codex")).toBe("yes");
-    expect(chatSupport("omp")).toBe("no");
+    expect(chatSupport("omp")).toBe("yes");
+    expect(chatSupport("cmd")).toBe("yes");
+    expect(chatSupport("command-code")).toBe("yes");
+    expect(chatSupport("dsh")).toBe("yes");
+    expect(chatSupport("")).toBe("none");
+    expect(chatSupport("cursor")).toBe("none");
   });
 });
 

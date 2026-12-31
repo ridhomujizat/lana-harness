@@ -982,7 +982,7 @@ func (rn *Runner) externalPrepare(ctx context.Context, x *externalTurn, initial 
 		prefix = append(prefix, core.ContentBlock{Kind: core.BlockText, Text: replyQuoteBlock(initial.replyTo)})
 	}
 	input.Content = append(prefix, input.Content...)
-	payload := core.UserMessage{V: core.PayloadVersion, Content: input.Content, ContextBlocks: len(prefix), Runtime: initial.notice(), Job: initial.job}
+	payload := core.UserMessage{V: core.PayloadVersion, Content: input.Content, ContextBlocks: len(prefix), Runtime: initial.notice(), Job: initial.job, Locked: initial.locked}
 	if initial.replyTo != nil {
 		payload.ReplyTo = initial.replyTo
 	}

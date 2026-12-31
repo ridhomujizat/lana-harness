@@ -36,6 +36,25 @@ type workbenchWatcher struct {
 	prev     map[string]workbench.Session
 	lastSent map[string]time.Time
 	nudge    chan struct{}
+	// controlled reports whether a Workbench session was started by a Lana
+	// agent (spec 101). The watcher skips those: the agent control notice
+	// layer wakes the chat itself.
+	controlled func(string) bool
+}
+
+// setControlledCheck installs the check that skips coding agent sessions
+// started by a Lana agent (spec 101, T-006).
+func (w *workbenchWatcher) setControlledCheck(fn func(string) bool) {
+	w.mu.Lock()
+	w.controlled = fn
+	w.mu.Unlock()
+}
+
+func (w *workbenchWatcher) isControlled(sessionID string) bool {
+	w.mu.Lock()
+	fn := w.controlled
+	w.mu.Unlock()
+	return fn != nil && fn(sessionID)
 }
 
 // newWorkbenchWatcher returns a watcher publishing to bus. It does nothing
@@ -188,7 +207,7 @@ func (w *workbenchWatcher) note(next workbench.Session) {
 	prev, seen := w.prev[next.ID]
 	w.prev[next.ID] = next
 	w.mu.Unlock()
-	if !seen {
+	if !seen || w.isControlled(next.ID) {
 		return
 	}
 	event, ok := workbenchTransition(prev, next, at)

@@ -1,0 +1,30 @@
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.6.0
+
+                         Tip: Drop the word `ultrathink` in your message for harder multi-step
+                                     reasoning — watch it glow rainbow as you type
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Update Available
+ New version 19.8.16 is available. Run: omp update
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Warning: Caveman: direct mode, no compression this session (caveman native runtime unreachable)
+
+
+ Use the ask tool now to ask me exactly one question: 'Which color do you choose?' with options Red, Green, Blue. Then
+ wait for my answer.
+
+
+╭─── ? Ask ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│  Which color do you choose?                                                                                          │
+│  ✓ Green                                                                                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  ⎋ Asking user to choose a color                                                               🎨 COLOR: Choose a color
+ ⠇ 4s > ◒ DeepSeek V4.1 Flash Uncensored > 📁 …/work ▶─1%────────────────┃─────────1M─
+╰─

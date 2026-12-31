@@ -1,0 +1,36 @@
+                           Tip: Run `omp auth-broker serve` once and every machine pulls live
+                             tokens over the wire — refresh keys never leave the host; `omp
+                        auth-gateway` fronts it as a drop-in proxy any OpenAI-compatible client
+                                                        can hit
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Update Available
+ New version 19.8.16 is available. Run: omp update
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Warning: Caveman: direct mode, no compression this session (caveman native runtime unreachable)
+
+
+ Use the bash tool to run: echo approved-ok > approval-note.txt && cat approval-note.txt. Then reply DONE.
+
+
+ The user wants me to run the bash command. Simple. But note: command contains &&, and bash tool uses set -e off. Just
+ run it.
+
+╭─── Writing and reading approval note ────────────────────────────────────────────────────────────────────────────────╮
+│   ✎ print("approved-ok") >approval-note.txt                                                                          │
+│     && cat approval-note.txt                                                                                         │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  ⎋ Writing and reading approval note
+╭─ Allow tool: bash ───────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Command: echo approved-ok > approval-note.txt && cat approval-note.txt                                               │
+│ ❯ Approve                                                                                                            │
+│   Approve bash for this session                                                                                      │
+│   Deny                                                                                                               │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ↑/↓ choose · ⏎ select · ⌃⏎/⌃Q approve · ⎋ deny · ⌃O details · type to deny and steer                                 │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ⠹ 2s > ◒ DeepSeek V4.1 Flash Uncensored > 📁 …/work ▶─1%────────────────┃─────────1M─
+╰─

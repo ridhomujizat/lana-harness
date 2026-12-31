@@ -66,6 +66,7 @@ func Identify(job Job) (label string, pid int, ok bool) {
 const (
 	agentPi          = "pi"
 	agentClaude      = "claude"
+	agentCmd         = "cmd"
 	agentCodex       = "codex"
 	agentGemini      = "gemini"
 	agentCursor      = "cursor"
@@ -79,6 +80,7 @@ const (
 	agentKimi        = "kimi"
 	agentKiro        = "kiro"
 	agentDroid       = "droid"
+	agentDsh         = "dsh"
 	agentAmp         = "amp"
 	agentGrok        = "grok"
 	agentHermes      = "hermes"
@@ -99,6 +101,8 @@ func lookupAgent(name string) (string, bool) {
 		return agentPi, true
 	case "claude", "claude-code":
 		return agentClaude, true
+	case "cmd", "command-code", "commandcode":
+		return agentCmd, true
 	case "codex":
 		return agentCodex, true
 	case "gemini":
@@ -125,6 +129,8 @@ func lookupAgent(name string) (string, bool) {
 		return agentKiro, true
 	case "droid":
 		return agentDroid, true
+	case "dsh", "deepseek-harness", "deepseek harness", "deepseek-harness-acp":
+		return agentDsh, true
 	case "amp", "amp-local":
 		return agentAmp, true
 	case "grok", "grok-build":
@@ -198,6 +204,10 @@ func normalizedProcessName(p Process) string {
 	}
 	lowerEffective := strings.ToLower(effective)
 
+	if isLanaWorkbenchDsh(effective, p.Argv) {
+		return agentDsh
+	}
+
 	if isGenericRuntimeOrShell(lowerEffective) {
 		if wrapped, ok := wrappedAgentNameFromRuntimeArgv(lowerEffective, p.Argv); ok {
 			return wrapped
@@ -225,6 +235,22 @@ func normalizedProcessName(p Process) string {
 	}
 
 	return effective
+}
+
+// isLanaWorkbenchDsh recognizes the `lana workbench dsh ...` wrapper that runs
+// dsh's ACP profile for Lana's Workbench, so a pane shows the dsh agent label
+// even though the foreground process is Lana's own binary.
+func isLanaWorkbenchDsh(effective string, argv []string) bool {
+	name := normalizedAgentLookupName(pathBasename(effective))
+	if name != "lana" && name != "lana-harness" {
+		return false
+	}
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == "workbench" && argv[i+1] == "dsh" {
+			return true
+		}
+	}
+	return false
 }
 
 // wrappedAgentNameFromRuntimeArgv reads the script name an interpreter or shell
@@ -412,6 +438,10 @@ func agentNameFromKnownPackagePath(path string) (string, bool) {
 	if endsWith("node_modules", "@moonshot-ai", "kimi-code", "dist", "main.mjs") {
 		return agentKimi, true
 	}
+	if endsWith("node_modules", "command-code", "dist", "index.mjs") ||
+		endsWith("node_modules", "command-code", "dist", "cli.mjs") {
+		return agentCmd, true
+	}
 
 	components := make([]string, len(raw))
 	for i, component := range raw {
@@ -481,7 +511,7 @@ func isGenericRuntimeOrShell(name string) bool {
 		return true
 	}
 	switch name {
-	case "sh", "bash", "zsh", "fish", "tmux", "node", "bun", "cmd", "powershell", "pwsh":
+	case "sh", "bash", "zsh", "fish", "tmux", "node", "bun", "powershell", "pwsh":
 		return true
 	}
 	return false

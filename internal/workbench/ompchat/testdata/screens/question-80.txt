@@ -1,0 +1,24 @@
+
+ I should call it now. The ask blocks until user submits. Then wait for answer
+ — the ask tool itself blocks.
+
+ Should I check conventions first? The user explicitly says use ask tool now.
+ Just do it.
+
+ I'll include title maybe "Color choice". Question exactly 'Which color do you
+ choose?' with options Red, Green, Blue.
+
+ No preselect? Maybe no checked so user must choose. Keep short.
+╭─ Ask ────────────────────────────────────────────────────────────────────────╮
+│ Which color do you choose?                                                   │
+│ ❯ ○ Red                                                                      │
+│   ○ Green                                                                    │
+│   ○ Blue                                                                     │
+│   ○ Other: type your own                                                     │
+│                                                                              │
+│   Submit                                                                     │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+  ⎋ Asking color choice
+ ❓ 3s > ◒ DeepSeek V4.1 Flash Uncensored > 📁 …/work ▶─1%┃─1M─
+╰─

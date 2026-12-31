@@ -1,0 +1,39 @@
+
+   ███████ ███████ ███████████ ███████████ ███████ ████████    ████
+   ███ ███ ██  ███ ███ ███ ███ ███ ███ ███ ███ ███ ███  ███ ███████
+   ███     ██  ███ ███ ███ ███ ███ ███ ███ ███████ ███  ███ ███ ███
+   ███ ███ ██  ███ ███ ███ ███ ███ ███ ███ ███████ ███  ███ ███ ███
+   ███████ ███████ ███ ███ ███ ███ ███ ███ ███ ███ ███  ███ ███████
+
+
+Your 2026 Wrapped is ready. Type /wrapped to see your year in Command Code
+
+# Command Code v1.100.3
+# models: deepseek-v4.1-flash-(latest) with max effort · taste-1
+# /work/project
+
+❯ Run the shell command sleep 6 using your shell_command tool, then reply done.
+
+ ◇ Crafting…  esc to interrupt • 0s • ↓ 0
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Ask your question...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  » permission bypass on [shift+tab]
+  ? for shortcuts · taste on
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

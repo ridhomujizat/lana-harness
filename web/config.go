@@ -14,6 +14,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
 
+	"github.com/ridhomujizat/lana-harness/core"
 	"github.com/ridhomujizat/lana-harness/internal/webfiles"
 )
 
@@ -110,6 +111,8 @@ type ConfigAgent struct {
 	APIKeyEnv       string `json:"api_key_env,omitempty"`
 	Binary          string `json:"binary,omitempty"`
 	AllowScheduled  bool   `json:"allow_scheduled,omitempty"`
+	// Workbench is the [agents.<name>.workbench] object (API-WBA-001).
+	Workbench *core.WorkbenchConfig `json:"workbench,omitempty"`
 }
 
 // ConfigRules is the allow/deny list of an agent.
